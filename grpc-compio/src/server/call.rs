@@ -1,30 +1,18 @@
-// Copyright 2026 The Oxia Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-// Adapted from Oxia crates/oxia-common/src/rpc/grpc_server.rs (at f07ffb00) for
-// grpc-compio: generic over the call-transport boundary.
-
-//! Running one call on the server: reading the request body, handing
-//! messages to the handler, sending its messages, and ending the call.
+//! The engine of one server call: request bytes in, the handler's messages
+//! out, and the end of the call.
 //!
-//! The frames of a request are read as they arrive, so the transport never
-//! holds unread frames, but their window goes back to the client only as the
-//! handler takes their messages. A handler that stops
-//! reading holds back its own stream after one window, not the connection.
-//! While the handler waits for a message that hasn't fully arrived, that
-//! message's bytes are released, so a message larger than the window still
-//! arrives.
+//! The call task is the only code that polls the transport, so every
+//! transport wakeup lands on it. The handler's `Requests` and `Responses`
+//! reach the [`CallState`] through a `RefCell` from inside the handler's
+//! future, which the call task polls; no borrow lives across an await.
+//!
+//! Flow control: request frames are read as soon as they arrive (the
+//! transport never sits on unread frames), but their HTTP/2 window is given
+//! back only as the handler takes messages, so a handler that stops reading
+//! stalls its own stream after one window and never the connection. While
+//! the handler waits for a message that is still arriving, the window of
+//! that message's bytes is given back too, or a message larger than the
+//! window could never arrive.
 
 use std::cell::RefCell;
 use std::future::{Future, poll_fn};
@@ -36,7 +24,7 @@ use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
-use crate::codec::{MessageDeframer, Outbox};
+use crate::codec::{CompressionEncoding, MessageDeframer, Outbox};
 use crate::service::ObservedCall;
 use crate::transport::stream::ServerStream;
 use crate::{Code, Status};
@@ -44,48 +32,74 @@ use crate::{Code, Status};
 /// How a call ended.
 #[derive(Debug)]
 pub(crate) enum Outcome {
-    /// With a status: the handler's, or that of a read or send that failed.
+    /// With this status: the handler's, or that of a failed read or send.
     Done(Status),
-    /// Its deadline passed.
+    /// The deadline passed first.
     Expired,
-    /// The client reset it, or the connection broke: nothing more goes out.
+    /// The client reset the stream or the connection broke: nothing can be
+    /// sent any more.
     Gone,
 }
 
-/// The state of a call, shared by its task and the handler's handles.
-///
-/// The task owns it: it reads the request frames into it, hands the
-/// handler's messages to the transport, and ends the call. The handles
-/// (`Requests` and `Responses`) borrow it from inside the handler's future,
-/// never across an await. Only the task polls the transport, so the
-/// transport always wakes the task.
+/// The request side.
+struct Inbound {
+    deframer: MessageDeframer,
+    /// The client ended the request.
+    ended: bool,
+    /// Bytes read whose window has not been given back.
+    held: usize,
+    /// The handler waiting for a message.
+    reader: Option<Waker>,
+}
+
+impl Inbound {
+    /// How many held bytes to give back now: all but what is buffered, and
+    /// while the handler `waits`, also the part of the buffer that belongs
+    /// to the message it waits for.
+    fn returnable(&self, waits: bool) -> usize {
+        let buffered = self.deframer.buffered();
+        let keep = if waits {
+            self.deframer
+                .next_len()
+                .map_or(0, |next| buffered.saturating_sub(next))
+        } else {
+            buffered
+        };
+        self.held.saturating_sub(keep)
+    }
+}
+
+/// Where the response headers are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Head {
+    /// Not sent; they go with the first message, or become Trailers-Only.
+    Pending,
+    /// Not sent, but the handler wants them out before any message.
+    Wanted,
+    Sent,
+}
+
+/// The response side.
+struct Outbound {
+    head: Head,
+    content_type: HeaderValue,
+    /// The handler's metadata for the response headers.
+    metadata: HeaderMap,
+    /// The handler's messages, framed, until the transport takes them.
+    outbox: Outbox,
+    /// The handler waiting for room in the outbox.
+    sender: Option<Waker>,
+}
+
+/// One call's state, owned by its task.
 pub(crate) struct CallState<S: ServerStream> {
     stream: S,
-    /// The client sent the last frame of the request.
-    body_ended: bool,
-    deframer: MessageDeframer,
-    /// Bytes read from the stream whose window is still held.
-    held: usize,
-    /// The waker of the handler's read, woken by new frames.
-    reader: Option<Waker>,
-    /// The response headers went out.
-    headers_sent: bool,
-    /// The handler asked for the headers to go out before any message.
-    headers_requested: bool,
-    /// The content type of the response.
-    content_type: HeaderValue,
-    /// Metadata for the response headers, set by the handler before its
-    /// first message.
-    initial_metadata: HeaderMap,
-    /// The messages the handler has sent, until the task hands them on.
-    outbox: Outbox,
-    /// The waker of the handler's send, woken when the outbox has room.
-    sender: Option<Waker>,
-    /// The call has ended: reads and sends fail from now on.
+    inbound: Inbound,
+    outbound: Outbound,
+    /// The call ended: reads fail and sends are dropped.
     finished: bool,
-    /// The status of the first read or send that failed; it ends the call.
+    /// The first failure of a read or a send; it becomes the call's status.
     failed: Option<Status>,
-    /// The server's observer following the call, if it has one.
     observed: Option<ObservedCall>,
 }
 
@@ -93,90 +107,33 @@ impl<S: ServerStream> CallState<S> {
     pub(crate) fn new(stream: S, content_type: HeaderValue, max_message_len: usize) -> Self {
         CallState {
             stream,
-            body_ended: false,
-            deframer: MessageDeframer::new(max_message_len),
-            held: 0,
-            reader: None,
-            headers_sent: false,
-            headers_requested: false,
-            content_type,
-            initial_metadata: HeaderMap::new(),
-            outbox: Outbox::default(),
-            sender: None,
+            inbound: Inbound {
+                deframer: MessageDeframer::new(max_message_len),
+                ended: false,
+                held: 0,
+                reader: None,
+            },
+            outbound: Outbound {
+                head: Head::Pending,
+                content_type,
+                metadata: HeaderMap::new(),
+                outbox: Outbox::default(),
+                sender: None,
+            },
             finished: false,
             failed: None,
             observed: None,
         }
     }
 
-    /// Has `observed` follow the call's messages and its end.
+    /// Lets the server's observer follow the messages and the end.
     pub(crate) fn observe(&mut self, observed: Option<ObservedCall>) {
         self.observed = observed;
     }
 
-    /// Reads the request frames that have arrived. Ready when the client has
-    /// gone (reset or broken connection).
-    fn poll_body(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        let mut arrived = false;
-        while !self.body_ended {
-            match self.stream.poll_data(cx) {
-                Poll::Ready(Some(Ok(data))) => {
-                    self.held += data.len();
-                    self.deframer.push(data);
-                }
-                Poll::Ready(Some(Err(_))) => return Poll::Ready(()),
-                Poll::Ready(None) => self.body_ended = true,
-                Poll::Pending => break,
-            }
-            arrived = true;
-        }
-        if arrived {
-            wake(&mut self.reader, cx);
-        }
-        Poll::Pending
-    }
+    // The handler's side.
 
-    /// Hands the handler's messages to the transport as it has room, after
-    /// the response headers for the first one. Ready when the handler
-    /// should be polled again: it waits for room in the outbox, and there is
-    /// room now, or the call failed.
-    fn poll_outgoing(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        if self.headers_requested && !self.headers_sent && !self.send_head() {
-            return Poll::Ready(());
-        }
-        if self.outbox.is_empty() {
-            return Poll::Pending;
-        }
-        if !self.headers_sent && !self.send_head() {
-            return Poll::Ready(());
-        }
-        while let Some(len) = self.outbox.next_len() {
-            match self.stream.poll_capacity(cx, len) {
-                Poll::Pending => break,
-                Poll::Ready(Ok(())) => {
-                    let chunk = self.outbox.pop().expect("checked: next_len");
-                    if self.stream.send_data(chunk).is_err() {
-                        return self.client_gone();
-                    }
-                }
-                Poll::Ready(Err(_)) => return self.client_gone(),
-            }
-        }
-        if self.sender.is_some() && !self.outbox.is_full() {
-            wake(&mut self.sender, cx);
-            return Poll::Ready(());
-        }
-        Poll::Pending
-    }
-
-    /// Fails the call: the client is gone. Ready, to poll the handler.
-    fn client_gone(&mut self) -> Poll<()> {
-        self.outbox.clear();
-        self.fail(Status::cancelled("the client is gone"));
-        Poll::Ready(())
-    }
-
-    /// The next request message, for the handler.
+    /// The next request message.
     pub(crate) fn poll_next(
         &mut self,
         cx: &mut Context<'_>,
@@ -184,30 +141,30 @@ impl<S: ServerStream> CallState<S> {
         if self.finished {
             return Poll::Ready(Err(Status::cancelled("the call has ended")));
         }
-        let next = match self.deframer.take_message() {
-            Ok(None) if !self.body_ended => {
-                self.release(true);
-                self.reader = Some(cx.waker().clone());
-                return Poll::Pending;
-            }
-            Ok(None) if self.deframer.buffered() > 0 => Err(self.fail(Status::internal(
-                "the request ends in the middle of a message",
-            ))),
-            Ok(message) => {
-                self.release(false);
-                if let (Some(observed), Some(_)) = (&self.observed, &message) {
-                    observed.received();
-                }
-                Ok(message)
-            }
-            Err(status) => Err(self.fail(status)),
+        let message = match self.inbound.deframer.take_message() {
+            Err(status) => return Poll::Ready(Err(self.fail(status))),
+            Ok(message) => message,
         };
-        Poll::Ready(next)
+        if message.is_none() && !self.inbound.ended {
+            self.give_back(true);
+            self.inbound.reader = Some(cx.waker().clone());
+            return Poll::Pending;
+        }
+        if message.is_none() && self.inbound.deframer.buffered() > 0 {
+            let status = Status::internal("the request ends in the middle of a message");
+            return Poll::Ready(Err(self.fail(status)));
+        }
+        self.give_back(false);
+        if message.is_some()
+            && let Some(observed) = &self.observed
+        {
+            observed.received();
+        }
+        Poll::Ready(Ok(message))
     }
 
-    /// Queues the handler's message (`compressed` or not) for the task, once
-    /// the outbox has room. Fails for a message that is too long. After the
-    /// call has failed or ended, the message is dropped.
+    /// Queues `message` (bytes, compressed) once the outbox has room. A
+    /// message after the call ended or failed is dropped quietly.
     pub(crate) fn poll_send(
         &mut self,
         cx: &mut Context<'_>,
@@ -217,14 +174,15 @@ impl<S: ServerStream> CallState<S> {
             *message = None;
             return Poll::Ready(Ok(()));
         }
-        if self.outbox.is_full() {
-            self.sender = Some(cx.waker().clone());
+        let outbound = &mut self.outbound;
+        if outbound.outbox.is_full() {
+            outbound.sender = Some(cx.waker().clone());
             return Poll::Pending;
         }
         let Some((bytes, compressed)) = message.take() else {
             return Poll::Ready(Ok(()));
         };
-        if let Err(status) = self.outbox.push(bytes, compressed) {
+        if let Err(status) = outbound.outbox.push(bytes, compressed) {
             return Poll::Ready(Err(self.fail(status)));
         }
         if let Some(observed) = &self.observed {
@@ -233,78 +191,142 @@ impl<S: ServerStream> CallState<S> {
         Poll::Ready(Ok(()))
     }
 
-    /// Records `status` as the one that ends the call, unless one was
-    /// recorded before, and returns it.
+    /// Makes `status` the call's status unless one was set before; returns
+    /// it either way.
     pub(crate) fn fail(&mut self, status: Status) -> Status {
-        if self.failed.is_none() {
-            self.failed = Some(status.clone());
-        }
+        self.failed.get_or_insert_with(|| status.clone());
         status
     }
 
-    /// Sends the response headers now. False if the client is gone.
+    /// The response headers go out before the first message is ready.
+    pub(crate) fn request_headers(&mut self) {
+        if self.outbound.head == Head::Pending {
+            self.outbound.head = Head::Wanted;
+        }
+    }
+
+    pub(crate) fn set_initial_metadata(&mut self, metadata: HeaderMap) {
+        self.outbound.metadata = metadata;
+    }
+
+    /// Request bytes received and not taken yet.
+    pub(crate) fn buffered(&self) -> usize {
+        self.inbound.deframer.buffered()
+    }
+
+    /// The request ended and every message of it was taken.
+    pub(crate) fn is_end_stream(&self) -> bool {
+        self.inbound.ended && self.inbound.deframer.buffered() == 0
+    }
+
+    pub(crate) fn set_max_message_len(&mut self, len: usize) {
+        self.inbound.deframer.set_max_len(len);
+    }
+
+    pub(crate) fn set_encoding(&mut self, encoding: Option<CompressionEncoding>) {
+        self.inbound.deframer.set_encoding(encoding);
+    }
+
+    // The call task's side.
+
+    /// Reads whatever request frames have arrived. Ready when the client is
+    /// gone.
+    fn poll_inbound(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let mut news = false;
+        while !self.inbound.ended {
+            match self.stream.poll_data(cx) {
+                Poll::Pending => break,
+                Poll::Ready(Some(Err(_))) => return Poll::Ready(()),
+                Poll::Ready(Some(Ok(data))) => {
+                    self.inbound.held += data.len();
+                    self.inbound.deframer.push(data);
+                }
+                Poll::Ready(None) => self.inbound.ended = true,
+            }
+            news = true;
+        }
+        if news {
+            wake_other(&mut self.inbound.reader, cx);
+        }
+        Poll::Pending
+    }
+
+    /// Moves queued messages to the transport as its window allows, the
+    /// headers first. Ready when the handler should run again: a send it
+    /// waits on has room now, or the call failed.
+    fn poll_outbound(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let must_head = match self.outbound.head {
+            Head::Sent => false,
+            Head::Wanted => true,
+            Head::Pending => !self.outbound.outbox.is_empty(),
+        };
+        if must_head && !self.send_head() {
+            return Poll::Ready(());
+        }
+        while let Some(len) = self.outbound.outbox.next_len() {
+            match self.stream.poll_capacity(cx, len) {
+                Poll::Pending => break,
+                Poll::Ready(Err(_)) => return self.lost_client(),
+                Poll::Ready(Ok(())) => {
+                    let piece = self.outbound.outbox.pop().expect("next_len saw a piece");
+                    if self.stream.send_data(piece).is_err() {
+                        return self.lost_client();
+                    }
+                }
+            }
+        }
+        let outbound = &mut self.outbound;
+        if outbound.sender.is_some() && !outbound.outbox.is_full() {
+            wake_other(&mut outbound.sender, cx);
+            return Poll::Ready(());
+        }
+        Poll::Pending
+    }
+
+    /// The client went away mid-send: the call fails as cancelled.
+    fn lost_client(&mut self) -> Poll<()> {
+        self.outbound.outbox.clear();
+        self.fail(Status::cancelled("the client is gone"));
+        Poll::Ready(())
+    }
+
+    /// Sends the response headers; false (and the call failed) when the
+    /// client is gone.
     fn send_head(&mut self) -> bool {
-        let head = response_head(&self.content_type, &mut self.initial_metadata);
+        let mut head = Response::new(());
+        *head.headers_mut() = std::mem::take(&mut self.outbound.metadata);
+        head.headers_mut()
+            .insert(CONTENT_TYPE, self.outbound.content_type.clone());
         if self.stream.send_headers(head, false).is_err() {
             self.fail(Status::cancelled("the client is gone"));
             return false;
         }
-        self.headers_sent = true;
+        self.outbound.head = Head::Sent;
         true
     }
 
-    /// Asks for the response headers to go out before the first message.
-    pub(crate) fn request_headers(&mut self) {
-        self.headers_requested = true;
-    }
-
-    pub(crate) fn set_initial_metadata(&mut self, metadata: HeaderMap) {
-        self.initial_metadata = metadata;
-    }
-
-    /// Request bytes received and not yet taken by the handler.
-    pub(crate) fn buffered(&self) -> usize {
-        self.deframer.buffered()
-    }
-
-    /// The client has sent its last message and every message has been taken.
-    pub(crate) fn is_end_stream(&self) -> bool {
-        self.body_ended && self.deframer.buffered() == 0
-    }
-
-    pub(crate) fn set_max_message_len(&mut self, len: usize) {
-        self.deframer.set_max_len(len);
-    }
-
-    pub(crate) fn set_encoding(&mut self, encoding: Option<crate::codec::CompressionEncoding>) {
-        self.deframer.set_encoding(encoding);
-    }
-
-    /// Gives back the window of the bytes the handler has taken, and, while
-    /// it `waits`, of the message it waits for.
-    fn release(&mut self, waits: bool) {
-        let buffered = self.deframer.buffered();
-        let keep = match (waits, self.deframer.next_len()) {
-            (false, _) => buffered,
-            (true, Some(len)) => buffered.saturating_sub(len),
-            (true, None) => 0,
-        };
-        if self.held > keep {
-            self.stream.release_capacity(self.held - keep);
-            self.held = keep;
+    /// Gives the transport back the window of bytes the handler is done
+    /// with (see [`Inbound::returnable`]).
+    fn give_back(&mut self, waits: bool) {
+        let n = self.inbound.returnable(waits);
+        if n > 0 {
+            self.stream.release_capacity(n);
+            self.inbound.held -= n;
         }
     }
 
-    /// Ends the call with `outcome`.
+    /// Ends the call: what is queued goes out, then the status, in trailers
+    /// or as Trailers-Only. Only the first call does anything.
     pub(crate) fn finish(&mut self, outcome: Outcome) {
-        if std::mem::replace(&mut self.finished, true) {
+        if self.finished {
             return;
         }
+        self.finished = true;
         let status = match outcome {
             Outcome::Done(status) => status,
             Outcome::Expired => {
-                // What the handler queued is dropped: the call is over.
-                self.outbox.clear();
+                // Too late for the queued messages.
+                self.outbound.outbox.clear();
                 Status::deadline_exceeded("deadline exceeded")
             }
             Outcome::Gone => {
@@ -314,45 +336,45 @@ impl<S: ServerStream> CallState<S> {
                 return;
             }
         };
-        // A streaming response asked for its headers first, or messages wait
-        // to go: send the headers now, so the status goes in trailers.
-        if (self.headers_requested || !self.outbox.is_empty())
-            && !self.headers_sent
-            && !self.send_head()
-        {
+        let needs_head = match self.outbound.head {
+            Head::Sent => false,
+            Head::Wanted => true,
+            Head::Pending => !self.outbound.outbox.is_empty(),
+        };
+        if needs_head && !self.send_head() {
             return;
         }
-        // The messages still queued go before the trailers: h2 holds them
-        // until the window has room (at most the outbox's limit and one
-        // message).
-        while let Some(chunk) = self.outbox.pop() {
-            if self.stream.send_data(chunk).is_err() {
+        // h2 holds data beyond the window until it opens: at most the
+        // outbox's limit plus one message.
+        while let Some(piece) = self.outbound.outbox.pop() {
+            if self.stream.send_data(piece).is_err() {
                 return;
             }
         }
-        if self.headers_sent {
+        let end = if self.outbound.head == Head::Sent {
             let mut trailers = HeaderMap::new();
-            if status.add_header(&mut trailers).is_err() {
-                let _ = Status::internal("bad status").add_header(&mut trailers);
-            }
-            let _ = self.stream.send_trailers(trailers);
+            put_status(&status, &mut trailers);
+            self.stream.send_trailers(trailers)
         } else {
             let answer = trailers_only(
                 StatusCode::OK,
-                self.content_type.clone(),
-                &mut self.initial_metadata,
+                self.outbound.content_type.clone(),
+                &mut self.outbound.metadata,
                 &status,
             );
-            let _ = self.stream.send_headers(answer, true);
-        }
+            self.stream.send_headers(answer, true)
+        };
+        // A client gone by now has nothing more to hear.
+        let _ = end;
         if let Some(observed) = self.observed.take() {
             observed.end(&status);
         }
     }
 }
 
-/// Runs `handler` for the call in `state` until it ends: polls the request
-/// frames, the client's reset, the deadline and the handler.
+/// Runs `handler` for the call in `state` until the call ends, polling in
+/// turn the request frames, a reset, the deadline, the handler and the
+/// outgoing messages.
 pub(crate) async fn drive<S, H>(
     state: &RefCell<CallState<S>>,
     deadline: Option<Instant>,
@@ -363,54 +385,55 @@ where
     H: Future<Output = Status>,
 {
     let mut handler = pin!(handler);
-    let mut expiry = pin!(deadline.map(crate::rt::sleep_until));
-    poll_fn(|cx| poll_call(cx, state, expiry.as_mut().as_pin_mut(), handler.as_mut())).await
+    let mut deadline = pin!(deadline.map(crate::rt::sleep_until));
+    poll_fn(|cx| step(cx, state, deadline.as_mut().as_pin_mut(), handler.as_mut())).await
 }
 
-fn poll_call<S: ServerStream>(
+fn step<S: ServerStream>(
     cx: &mut Context<'_>,
     state: &RefCell<CallState<S>>,
-    mut expiry: Option<Pin<&mut impl Future<Output = ()>>>,
+    mut deadline: Option<Pin<&mut impl Future<Output = ()>>>,
     mut handler: Pin<&mut impl Future<Output = Status>>,
 ) -> Poll<Outcome> {
     loop {
         {
             let mut call = state.borrow_mut();
-            if call.poll_body(cx).is_ready() || call.stream.poll_reset(cx).is_ready() {
+            let gone = call.poll_inbound(cx).is_ready() || call.stream.poll_reset(cx).is_ready();
+            if gone {
                 return Poll::Ready(Outcome::Gone);
             }
         }
-        if let Some(expiry) = &mut expiry
-            && expiry.as_mut().poll(cx).is_ready()
+        if deadline
+            .as_mut()
+            .is_some_and(|deadline| deadline.as_mut().poll(cx).is_ready())
         {
             return Poll::Ready(Outcome::Expired);
         }
+        // The handler borrows the state itself: no borrow is held here.
         let handled = handler.as_mut().poll(cx);
         let mut call = state.borrow_mut();
-        if let Poll::Ready(status) = handled {
-            return Poll::Ready(Outcome::Done(call.failed.take().unwrap_or(status)));
+        // A failed read or send outranks the handler's own status.
+        match (call.failed.take(), handled) {
+            (Some(status), _) | (None, Poll::Ready(status)) => {
+                return Poll::Ready(Outcome::Done(status));
+            }
+            (None, Poll::Pending) => {}
         }
-        if let Some(status) = call.failed.take() {
-            return Poll::Ready(Outcome::Done(status));
-        }
-        if call.poll_outgoing(cx).is_pending() {
+        if call.poll_outbound(cx).is_pending() {
             return Poll::Pending;
         }
     }
 }
 
-/// The head of a response that has messages: `:status` 200, the content
-/// type, and the handler's metadata.
-fn response_head(content_type: &HeaderValue, metadata: &mut HeaderMap) -> Response<()> {
-    let mut head = Response::new(());
-    *head.headers_mut() = std::mem::take(metadata);
-    head.headers_mut()
-        .insert(CONTENT_TYPE, content_type.clone());
-    head
+/// Puts `status` into `headers`, or `Internal` if it can't be written.
+fn put_status(status: &Status, headers: &mut HeaderMap) {
+    if status.add_header(headers).is_err() {
+        let _ = Status::new(Code::Internal, "the status could not be encoded").add_header(headers);
+    }
 }
 
-/// A response that ends a call before any message, in one header block
-/// (Trailers-Only).
+/// A response that ends a call before any message: one header block with
+/// the HTTP status, content type, metadata and gRPC status (Trailers-Only).
 pub(crate) fn trailers_only(
     http_status: StatusCode,
     content_type: HeaderValue,
@@ -419,17 +442,16 @@ pub(crate) fn trailers_only(
 ) -> Response<()> {
     let mut answer = Response::new(());
     *answer.status_mut() = http_status;
-    *answer.headers_mut() = std::mem::take(metadata);
-    answer.headers_mut().insert(CONTENT_TYPE, content_type);
-    if status.add_header(answer.headers_mut()).is_err() {
-        let _ = Status::new(Code::Internal, "bad status").add_header(answer.headers_mut());
-    }
+    let headers = answer.headers_mut();
+    *headers = std::mem::take(metadata);
+    headers.insert(CONTENT_TYPE, content_type);
+    put_status(status, headers);
     answer
 }
 
-/// Wakes the waker in `slot`, unless it is the call task's own, which polls
-/// the handler next anyway.
-fn wake(slot: &mut Option<Waker>, cx: &Context<'_>) {
+/// Wakes the waker in `slot`, unless it is this task's: the task runs the
+/// handler next anyway.
+fn wake_other(slot: &mut Option<Waker>, cx: &Context<'_>) {
     if let Some(waker) = slot.take()
         && !waker.will_wake(cx.waker())
     {
