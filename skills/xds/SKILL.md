@@ -1,0 +1,141 @@
+---
+name: xds
+description: Point a grpc-compio client at an xDS control plane (Istio, Traffic Director, your own) with the xds:/// resolver from grpc-compio-xds - bootstrap, routing, cluster policies, load reporting (LRS) and CSDS. Use when servers and routes come from an xDS management server instead of DNS.
+---
+
+# xDS clients
+
+`grpc-compio-xds` lets a channel get its servers, routes and load-balancing policy from an xDS management server, as gRPC's other implementations do (gRFCs A27, A28 and the ones they build on). Point a channel at `xds:///my-service` and the management server decides where each call goes.
+
+Everything here is per core and `!Send`, like the rest of grpc-compio: build one `XdsClient` per core and share it between that core's channels.
+
+## The flow
+
+```mermaid
+flowchart LR
+    MS[(management server)] -- ADS --> XC[XdsClient]
+    XC --> CW["ConfigWatcher<br/>LDS → RDS → CDS → EDS"]
+    CW -- complete config --> R[XdsResolver]
+    R -- routes --> CS[config selector]
+    R -- endpoints + service config --> CM
+    subgraph channel
+        CS -- "cluster for each call" --> CM[xds_cluster_manager]
+        CM --> CDS[cds] --> P[priority] --> CI[xds_cluster_impl] --> OH[xds_override_host] --> WL[wrr_locality] --> EP["round_robin, ring_hash, ..."]
+    end
+    CI -. load .-> LRS[LrsClient] -- LRS --> MS
+    XC -. cache .-> CSDS[CsdsServer]
+```
+
+1. **`XdsClient`** keeps one ADS stream per management server: subscriptions, ACK and NACK, the cache, does-not-exist timers, reconnects.
+2. **`ConfigWatcher`** follows the listener to its route configuration, the virtual host for the channel's authority, the clusters (through aggregate clusters) and their endpoints. It hands over a configuration only once every part has an answer, so the channel never mixes versions.
+3. **`XdsResolver`** turns it into a channel update: every cluster's endpoints with their priority and locality, a service config of `xds_cluster_manager` over a `cds` per cluster, and the routes.
+4. For each call the **config selector** picks the route (path, headers, runtime fraction), the cluster (weighted if the route splits traffic), the timeout, the retry policy and the ring hash; the **policies** pick the endpoint.
+
+## A channel to an xDS service
+
+```rust
+use std::rc::Rc;
+
+use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio_xds::bootstrap::Bootstrap;
+use grpc_compio_xds::client::XdsClient;
+use grpc_compio_xds::lb::{self, LoadStore};
+use grpc_compio_xds::lrs::LrsClient;
+use grpc_compio_xds::resolver::XdsResolver;
+
+# fn run() -> Result<(), Box<dyn std::error::Error>> {
+// GRPC_XDS_BOOTSTRAP (a file) or GRPC_XDS_BOOTSTRAP_CONFIG (the JSON).
+let client = XdsClient::new(Bootstrap::from_env()?);
+
+// Calls count load here; the LRS client reports it for clusters that ask.
+let loads = Rc::new(LoadStore::default());
+let _lrs = LrsClient::start(&client, loads.clone());
+
+let channel = Channel::balanced(
+    Endpoint::from_static("http://my-service"),
+    XdsResolver::new(&client, "xds:///my-service")?,
+)
+.registry(lb::registry(loads))
+.build();
+# let _ = channel;
+# Ok(())
+# }
+```
+
+A minimal bootstrap:
+
+```json
+{
+  "xds_servers": [{
+    "server_uri": "xds.example.com:15010",
+    "channel_creds": [{"type": "insecure"}],
+    "server_features": ["xds_v3"]
+  }],
+  "node": {"id": "my-client", "locality": {"zone": "us-east1-b"}}
+}
+```
+
+Federation (gRFC A47) adds `authorities`: `xds://authority/service` targets and `xdstp://` resource names go to that authority's servers.
+
+## What the control plane can configure
+
+| xDS | What happens |
+|---|---|
+| Routes (RDS or inline) | Path prefix, exact path or regex, header and runtime-fraction matchers; the first match wins |
+| Weighted clusters, cluster specifier plugins | Calls split by weight; a plugin (RLS) picks the cluster |
+| `max_stream_duration`, `grpc_timeout_header_max` | The call's deadline is capped |
+| Retry policy | Retries on the listed codes with backoff (gRFC A44) |
+| Hash policies | Header or channel-id hashes for `ring_hash` (gRFC A42) |
+| EDS, LOGICAL_DNS and aggregate clusters | Endpoints by priority and locality; aggregates fail over through their clusters in order |
+| LB policy (`lb_policy` or `load_balancing_policy`) | round_robin, ring_hash, least_request, pick_first, weighted_round_robin, under wrr_locality |
+| Circuit breaking, drop overloads | Calls over `max_requests` or in a drop category fail with UNAVAILABLE |
+| Outlier detection | Failing endpoints are ejected for a while (gRFC A50) |
+| `lrs_server: self` | The cluster's load is reported to the management server |
+| Fault injection (HTTPFault) | Delays and aborts per route (gRFC A33) |
+| Stateful session (cookie) | Calls with the session cookie stay on their endpoint (gRFCs A55, A60) |
+
+A resource the client can't use is rejected as a whole: the management server gets a NACK naming the field, and the last good version stays in use.
+
+## Watching resources yourself
+
+`XdsClient` is usable without a channel, for tools or custom resolvers:
+
+```rust
+use grpc_compio_xds::client::{WatchUpdate, XdsClient};
+use grpc_compio_xds::resource::Cluster;
+
+# async fn watch(client: XdsClient) {
+let mut watch = client.watch::<Cluster>("my-cluster");
+while let Some(update) = watch.next().await {
+    match update {
+        WatchUpdate::Resource(cluster) => println!("{:?}", cluster.lb_policy),
+        WatchUpdate::DoesNotExist => println!("gone"),
+        WatchUpdate::Error(e) => println!("still using the last version: {e}"),
+        _ => {}
+    }
+}
+# }
+```
+
+Dropping the last watch of a resource unsubscribes it.
+
+## Seeing what the client has (CSDS)
+
+`CsdsServer` serves the client status discovery service (gRFC A40): every subscribed resource, its version, whether it was accepted, and why it was rejected. Add it to an admin server:
+
+```rust
+use grpc_compio::transport::Server;
+use grpc_compio_xds::csds::CsdsServer;
+
+# async fn admin(client: grpc_compio_xds::client::XdsClient) -> Result<(), Box<dyn std::error::Error>> {
+Server::builder()
+    .add_service(CsdsServer::new([client]))
+    .serve("[::1]:50052".parse()?)
+    .await?;
+# Ok(())
+# }
+```
+
+## Testing
+
+The crate's tests run a fake management server as a grpc-compio server, on compio and under the deterministic simulator. The same approach works for your code: serve `AggregatedDiscoveryService` from a test, point the bootstrap at it, and change resources as the test goes. Under the simulator, the 15 s does-not-exist timer and reconnect backoff take no real time; `XdsClient::builder` shortens them on compio.
