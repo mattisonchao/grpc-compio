@@ -143,6 +143,11 @@ fn socket_path() -> PathBuf {
         static NEXT: Cell<u32> = const { Cell::new(0) };
     }
     let n = NEXT.with(|n| n.replace(n.get() + 1));
+    // Every seed has a simulated disk of its own, and the same path in
+    // every run of it.
+    if cfg!(compio_sim) {
+        return PathBuf::from(format!("/tmp/grpc-compio-{n}.sock"));
+    }
     let thread = format!("{:?}", std::thread::current().id());
     let thread: String = thread.chars().filter(char::is_ascii_digit).collect();
     std::env::temp_dir().join(format!(
@@ -236,11 +241,20 @@ fn unix_socket_in_use_is_not_replaced() {
 fn unix_regular_file_is_not_replaced() {
     rt::test(|| async {
         let path = socket_path();
+        // Under compio-sim the file is on the simulated disk.
+        #[cfg(not(compio_sim))]
         std::fs::write(&path, b"data").unwrap();
+        #[cfg(compio_sim)]
+        compio::fs::write(&path, b"data".to_vec()).await.0.unwrap();
         let err = Listener::bind_unix(&path).await.unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
-        assert_eq!(std::fs::read(&path).unwrap(), b"data");
-        std::fs::remove_file(&path).unwrap();
+        #[cfg(not(compio_sim))]
+        {
+            assert_eq!(std::fs::read(&path).unwrap(), b"data");
+            std::fs::remove_file(&path).unwrap();
+        }
+        #[cfg(compio_sim)]
+        assert_eq!(compio::fs::read(&path).await.unwrap(), b"data");
     });
 }
 
@@ -314,7 +328,7 @@ fn in_process_without_a_server_is_unavailable() {
 }
 
 /// An in-process endpoint dials only on the thread of its listener.
-#[cfg(not(grpc_compio_sim))]
+#[cfg(not(any(grpc_compio_sim, compio_sim)))]
 #[test]
 fn in_process_on_another_thread_is_unavailable() {
     rt::test(|| async {

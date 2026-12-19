@@ -118,6 +118,8 @@ impl ListenerOptions {
 
     /// Runs `f` on the socket before it is bound, to set any other option
     /// (for example `SO_INCOMING_CPU`, or a reuseport BPF program).
+    /// Under compio-sim, which simulates compio's sockets only, `f` is not
+    /// called.
     pub fn configure(
         mut self,
         f: impl FnOnce(&socket2::Socket) -> io::Result<()> + 'static,
@@ -166,7 +168,7 @@ impl Listener {
     }
 
     async fn bind_one(addr: SocketAddr, options: ListenerOptions) -> io::Result<rt::TcpListener> {
-        #[cfg(not(grpc_compio_sim))]
+        #[cfg(not(any(grpc_compio_sim, compio_sim)))]
         {
             let socket = socket2::Socket::new(
                 socket2::Domain::for_address(addr),
@@ -188,6 +190,13 @@ impl Listener {
             socket.listen(BACKLOG)?;
             socket.set_nonblocking(true)?;
             rt::TcpListener::from_std(socket.into())
+        }
+        // compio-sim simulates compio's sockets only: the socket is made
+        // through compio, and `configure`, which needs a real socket, is not
+        // called.
+        #[cfg(all(compio_sim, not(grpc_compio_sim)))]
+        {
+            rt::TcpListener::bind_reusable(addr, options.reuse_port, BACKLOG).await
         }
         #[cfg(grpc_compio_sim)]
         {
@@ -399,5 +408,25 @@ impl Listener {
             info,
             custom: false,
         }))
+    }
+
+    /// Closes the listener: no connection is accepted from now on. The
+    /// future finishes the cleanup that has to wait: under compio-sim, the
+    /// removal of a Unix socket's file from the simulated disk. Otherwise
+    /// the file is removed at once and the future does nothing.
+    pub(crate) fn close(self) -> impl Future<Output = ()> + use<> {
+        #[cfg(all(unix, compio_sim))]
+        let removal = match self.inner {
+            Inner::Unix(listener) => Some(listener.close()),
+            _ => None,
+        };
+        #[cfg(not(all(unix, compio_sim)))]
+        drop(self);
+        async move {
+            #[cfg(all(unix, compio_sim))]
+            if let Some(removal) = removal {
+                removal.await;
+            }
+        }
     }
 }

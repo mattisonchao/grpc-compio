@@ -11,6 +11,7 @@ use futures_io::AsyncBufRead;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// The backlog of a listening socket, as for TCP.
+#[cfg(not(compio_sim))]
 const BACKLOG: i32 = 4096;
 
 /// A Unix domain socket listener on the current core.
@@ -22,14 +23,26 @@ pub struct UnixListener {
 impl UnixListener {
     /// Binds to the socket file at `path`, which must not exist.
     pub async fn bind(path: &Path) -> io::Result<Self> {
-        let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
-        socket.bind(&socket2::SockAddr::unix(path)?)?;
-        socket.listen(BACKLOG)?;
-        socket.set_nonblocking(true)?;
-        let listener = std::os::unix::net::UnixListener::from(std::os::fd::OwnedFd::from(socket));
-        Ok(UnixListener {
-            inner: compio::net::UnixListener::from_std(listener)?,
-        })
+        #[cfg(not(compio_sim))]
+        {
+            let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
+            socket.bind(&socket2::SockAddr::unix(path)?)?;
+            socket.listen(BACKLOG)?;
+            socket.set_nonblocking(true)?;
+            let listener =
+                std::os::unix::net::UnixListener::from(std::os::fd::OwnedFd::from(socket));
+            Ok(UnixListener {
+                inner: compio::net::UnixListener::from_std(listener)?,
+            })
+        }
+        // Under compio-sim the socket is the simulated machine's, so it is
+        // bound through compio.
+        #[cfg(compio_sim)]
+        {
+            Ok(UnixListener {
+                inner: compio::net::UnixListener::bind(path).await?,
+            })
+        }
     }
 
     /// Accepts a connection.
@@ -93,12 +106,51 @@ impl AsyncWrite for UnixStream {
 
 /// Removes the socket file at `path`. Fails, removing nothing, if `path` is
 /// not a socket.
-pub fn remove_unix_socket(path: &Path) -> io::Result<()> {
+pub async fn remove_unix_socket(path: &Path) -> io::Result<()> {
+    #[cfg(not(compio_sim))]
+    {
+        remove_socket_file(path)
+    }
+    // Under compio-sim the file lives on the simulated machine's disk.
+    #[cfg(compio_sim)]
+    {
+        let file_type = compio::fs::symlink_metadata(path).await?.file_type();
+        if !file_type.is_socket() {
+            return Err(not_a_socket(path));
+        }
+        compio::fs::remove_file(path).await
+    }
+}
+
+/// Removes the socket file at `path` if it is a socket, from code that
+/// cannot wait (a `Drop`); errors are ignored. Under compio-sim, a task on
+/// this core removes it.
+pub fn remove_unix_socket_later(path: &Path) {
+    #[cfg(not(compio_sim))]
+    {
+        let _ = remove_socket_file(path);
+    }
+    #[cfg(compio_sim)]
+    {
+        let path = path.to_owned();
+        compio::runtime::spawn(async move {
+            let _ = remove_unix_socket(&path).await;
+        })
+        .detach();
+    }
+}
+
+#[cfg(not(compio_sim))]
+fn remove_socket_file(path: &Path) -> io::Result<()> {
     if !std::fs::symlink_metadata(path)?.file_type().is_socket() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!("{} exists and is not a socket", path.display()),
-        ));
+        return Err(not_a_socket(path));
     }
     std::fs::remove_file(path)
+}
+
+fn not_a_socket(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!("{} exists and is not a socket", path.display()),
+    )
 }

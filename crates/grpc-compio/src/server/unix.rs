@@ -23,7 +23,7 @@ impl UnixListener {
             Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
                 match rt::UnixStream::connect(path).await {
                     Err(refused) if refused.kind() == io::ErrorKind::ConnectionRefused => {
-                        rt::remove_unix_socket(path).map_err(|_| e)?;
+                        rt::remove_unix_socket(path).await.map_err(|_| e)?;
                         tracing::debug!(path = %path.display(), "replaced a stale socket file");
                         rt::UnixListener::bind(path).await?
                     }
@@ -45,11 +45,25 @@ impl UnixListener {
     pub(crate) async fn accept(&self) -> io::Result<rt::UnixStream> {
         self.inner.accept().await
     }
+
+    /// Closes the socket now and removes its file from the simulated disk
+    /// in the returned future, so a server's shutdown can wait for it.
+    #[cfg(compio_sim)]
+    pub(crate) fn close(mut self) -> impl Future<Output = ()> + use<> {
+        // An empty path tells `drop` the file is taken care of.
+        let path = std::mem::take(&mut self.path);
+        drop(self);
+        async move {
+            let _ = rt::remove_unix_socket(&path).await;
+        }
+    }
 }
 
 impl Drop for UnixListener {
     fn drop(&mut self) {
-        // An error means the file is gone already.
-        let _ = rt::remove_unix_socket(&self.path);
+        if !self.path.as_os_str().is_empty() {
+            // An error means the file is gone already.
+            rt::remove_unix_socket_later(&self.path);
+        }
     }
 }

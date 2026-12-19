@@ -170,6 +170,27 @@ impl TcpListener {
         socket.listen(128).await.map(TcpListener)
     }
 
+    /// Listens on `addr` through compio, with `SO_REUSEADDR`, and
+    /// `SO_REUSEPORT` if `reuse_port`. Under compio-sim, sockets are the
+    /// simulated machine's and must be made through compio.
+    #[cfg(compio_sim)]
+    pub async fn bind_reusable(
+        addr: SocketAddr,
+        reuse_port: bool,
+        backlog: i32,
+    ) -> io::Result<Self> {
+        let socket = match addr {
+            SocketAddr::V4(_) => compio::net::TcpSocket::new_v4().await?,
+            SocketAddr::V6(_) => compio::net::TcpSocket::new_v6().await?,
+        };
+        socket.set_reuseaddr(true)?;
+        if reuse_port {
+            socket.set_reuseport(true)?;
+        }
+        socket.bind(addr).await?;
+        socket.listen(backlog).await.map(TcpListener)
+    }
+
     /// Takes over a listener bound by other means (socket2, with options
     /// such as `SO_REUSEPORT`).
     pub fn from_std(listener: std::net::TcpListener) -> io::Result<Self> {
@@ -349,7 +370,7 @@ mod tests {
 
     #[test]
     fn yield_now_returns() {
-        block_on(async {
+        super::super::test(|| async {
             yield_now().await;
             let started = now();
             sleep(Duration::from_millis(5)).await;

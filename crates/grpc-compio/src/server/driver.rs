@@ -84,6 +84,8 @@ pub(super) async fn run_core(
     let mut actions = Vec::new();
     let mut received = Vec::new();
     let mut failure: Option<io::Error> = None;
+    // The listener's cleanup that has to wait, once it is closed.
+    let mut closed = None;
 
     poll_fn(|cx| {
         // A handler's panic, with HandlerPanics::Propagate, ends serving here.
@@ -177,7 +179,13 @@ pub(super) async fn run_core(
                     core::Action::GoAwayAll => {
                         accept.set(None);
                         // New clients are refused from now on.
-                        listener = None;
+                        if let Some(open) = listener.take() {
+                            // The accept above held the only other handle.
+                            match Rc::try_unwrap(open) {
+                                Ok(open) => closed = Some(open.close()),
+                                Err(open) => drop(open),
+                            }
+                        }
                         goaway.fire();
                     }
                     core::Action::Finish => return Poll::Ready(()),
@@ -206,6 +214,9 @@ pub(super) async fn run_core(
         }
     })
     .await;
+    if let Some(cleanup) = closed {
+        cleanup.await;
+    }
     match failure {
         Some(error) if state.failed() => Err(Error::Accept(error)),
         _ => Ok(()),

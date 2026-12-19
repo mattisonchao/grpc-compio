@@ -147,7 +147,7 @@ pub mod api {
     pub use super::executor::{JoinHandle, block_on, spawn, yield_now};
     pub use super::net::{TcpListener, TcpStream, lookup_host};
     #[cfg(unix)]
-    pub use super::unix::{UnixListener, UnixStream, remove_unix_socket};
+    pub use super::unix::{UnixListener, UnixStream, remove_unix_socket, remove_unix_socket_later};
 
     /// A random number from the run's generator.
     pub fn random_u64() -> u64 {

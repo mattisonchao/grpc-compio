@@ -173,7 +173,16 @@ impl AsyncWrite for UnixStream {
 }
 
 /// Removes the socket file at `path`.
-pub fn remove_unix_socket(path: &Path) -> io::Result<()> {
+pub async fn remove_unix_socket(path: &Path) -> io::Result<()> {
+    remove_now(path)
+}
+
+/// Removes the socket file at `path`, ignoring errors.
+pub fn remove_unix_socket_later(path: &Path) {
+    let _ = remove_now(path);
+}
+
+fn remove_now(path: &Path) -> io::Result<()> {
     executor::with(|sim| match sim.net.borrow_mut().unix.remove(path) {
         Some(_) => Ok(()),
         None => Err(io::Error::new(
