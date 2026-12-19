@@ -109,3 +109,26 @@ Written by `benches/run.sh` on 2026-12-19 06:34 UTC, commit `cb6db6b`.
 | ping-pong | 65536 | 16 | tonic | 59061 | 236.0 | 1043.5 | 2435.1 | 0 | 11 |  |
 | ping-pong | 65536 | 256 | grpc-compio | 56260 | 3909.6 | 8593.4 | 10313.7 | 0 | 36 |  |
 | ping-pong | 65536 | 256 | tonic | 64012 | 3686.4 | 10584.1 | 15474.7 | 0 | 64 |  |
+
+<!-- qps:start -->
+## gRPC benchmark scenarios (C++'s qps driver)
+
+Written by `benches/qps/run.sh` on 2026-12-19 09:25 UTC, commit `a0a2965`.
+gRPC C++ v1.86.1's `qps_json_driver` runs each scenario of `benches/qps/scenarios.json` with
+grpc-compio's worker (`qps-worker`) and with C++'s own `qps_worker` as the baseline, server and
+client on one machine (18 CPUs, aarch64) over loopback. 7 rounds, each running every
+scenario once per side with the order alternating, so load on the shared machine hits both alike;
+the table gives medians over the rounds and the median of the per-round QPS ratio. C++'s worker
+runs in Docker (host network) and both share the machine with other work, which may weigh more on
+C++'s thread pools than on grpc-compio's cores; confirm on a quiet, dedicated machine before
+quoting the ratios. Load average when the run ended: 16.42 20.58 23.98.
+
+| Scenario | grpc-compio: QPS | p50 / p99 µs | cpp: QPS | p50 / p99 µs | grpc-compio / cpp QPS (paired median) | rounds grpc-compio faster |
+| --- | --- | --- | --- | --- | --- | --- |
+| unary_ping_pong | 19818 | 43 / 157 | 5360 | 152 / 547 | 3.70 | 7 of 7 |
+| unary_qps | 409781 | 530 / 2145 | 130123 | 1736 / 5854 | 3.23 | 7 of 7 |
+| streaming_ping_pong | 26506 | 32 / 102 | 5999 | 140 / 408 | 4.53 | 7 of 7 |
+| streaming_qps | 1227330 | 196 / 580 | 184817 | 1164 / 4420 | 7.02 | 7 of 7 |
+| unary_qps_1KiB | 178715 | 1276 / 4473 | 126445 | 1815 / 5825 | 1.68 | 7 of 7 |
+| streaming_qps_64KiB | 34947 | 365 / 1373 | 38097 | 353 / 1281 | 1.02 | 4 of 7 |
+<!-- qps:end -->

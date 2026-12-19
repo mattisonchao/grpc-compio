@@ -165,8 +165,10 @@ section=$(
   echo "grpc-compio's worker (\`qps-worker\`) and with C++'s own \`qps_worker\` as the baseline, server and"
   echo "client on one machine ($(nproc) CPUs, $(uname -m)) over loopback. ${rounds} rounds, each running every"
   echo "scenario once per side with the order alternating, so load on the shared machine hits both alike;"
-  echo "the table gives medians over the rounds and the median of the per-round QPS ratio. Load average"
-  echo "when the run ended: $(cut -d ' ' -f 1-3 /proc/loadavg)."
+  echo "the table gives medians over the rounds and the median of the per-round QPS ratio. C++'s worker"
+  echo "runs in Docker (host network) and both share the machine with other work, which may weigh more on"
+  echo "C++'s thread pools than on grpc-compio's cores; confirm on a quiet, dedicated machine before"
+  echo "quoting the ratios. Load average when the run ended: $(cut -d ' ' -f 1-3 /proc/loadavg)."
   echo
   echo "${header}"
   echo "${sep}"
