@@ -199,6 +199,15 @@ impl TcpListener {
         ))
     }
 
+    /// Accepts a connection. The simulated network has no socket options, so
+    /// `options` change nothing.
+    pub(crate) async fn accept_with(
+        &self,
+        _options: &crate::transport::tcp::TcpOptions,
+    ) -> io::Result<(TcpStream, SocketAddr)> {
+        self.accept().await
+    }
+
     /// Accepts a connection.
     pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
         std::future::poll_fn(|cx| {
@@ -262,6 +271,15 @@ impl std::fmt::Debug for TcpStream {
 }
 
 impl TcpStream {
+    /// Connects to `addr`. The simulated network has no socket options, so
+    /// `options` change nothing.
+    pub(crate) async fn connect_with(
+        addr: SocketAddr,
+        _options: &crate::transport::tcp::TcpOptions,
+    ) -> io::Result<Self> {
+        Self::connect(addr).await
+    }
+
     /// Connects to `addr` on the simulated network, from the current host.
     pub async fn connect(addr: SocketAddr) -> io::Result<Self> {
         let (local_ip, latency, partitioned) = executor::with(|sim| {

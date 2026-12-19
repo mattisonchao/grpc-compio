@@ -99,8 +99,10 @@ where
             .name(format!("grpc-compio-core-{index}"))
             .spawn(move || {
                 crate::rt::block_on(async move {
-                    let listener = Listener::from_std(socket)?;
                     let router = factory(CoreIndex(index));
+                    // The sockets are bound before the routers exist; the
+                    // router's TCP options apply to what they accept.
+                    let listener = Listener::from_std(socket)?.with_tcp(router.config.tcp);
                     router.serve_with_listener(listener, shutdown.wait()).await
                 })
             })

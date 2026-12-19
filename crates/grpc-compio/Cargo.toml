@@ -45,7 +45,8 @@ percent-encoding.workspace = true
 prost = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
-socket2.workspace = true
+# "all" for TCP_KEEPCNT (TcpKeepalive::retries).
+socket2 = { workspace = true, features = ["all"] }
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls = { workspace = true, optional = true }

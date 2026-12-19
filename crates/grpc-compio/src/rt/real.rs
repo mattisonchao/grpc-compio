@@ -13,6 +13,7 @@ use futures_io::{AsyncBufRead, AsyncWrite as _};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::{Elapsed, JoinError};
+use crate::transport::tcp::TcpOptions;
 
 /// Runs `future` on a fresh compio runtime on this thread, until it ends.
 ///
@@ -136,10 +137,18 @@ impl TcpListener {
         compio::net::TcpListener::from_std(listener).map(TcpListener)
     }
 
-    /// Waits for the next connection.
+    /// Waits for the next connection, with the default TCP options.
     pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
+        self.accept_with(&TcpOptions::default()).await
+    }
+
+    /// Waits for the next connection, and sets `options` on it.
+    pub(crate) async fn accept_with(
+        &self,
+        options: &TcpOptions,
+    ) -> io::Result<(TcpStream, SocketAddr)> {
         let (socket, peer) = self.0.accept().await?;
-        Ok((TcpStream::wrap(socket)?, peer))
+        Ok((TcpStream::wrap(socket, options)?, peer))
     }
 
     /// Where the listener listens.
@@ -160,13 +169,13 @@ pub struct TcpStream {
 }
 
 impl TcpStream {
-    fn wrap(socket: compio::net::TcpStream) -> io::Result<Self> {
+    fn wrap(socket: compio::net::TcpStream, options: &TcpOptions) -> io::Result<Self> {
         let local = socket.local_addr()?;
         let peer = socket.peer_addr()?;
-        // gRPC sends small frames it wants delivered now: without
-        // TCP_NODELAY they wait on delayed ACKs. Best effort.
-        if let Err(error) = socket2::SockRef::from(&socket).set_tcp_nodelay(true) {
-            tracing::debug!(%error, "cannot set TCP_NODELAY");
+        // TCP_NODELAY (on by default) and keep-alive. Best effort: a
+        // connection is still usable without them.
+        if let Err(error) = options.apply(socket2::SockRef::from(&socket)) {
+            tracing::debug!(%error, "cannot set TCP options");
         }
         Ok(TcpStream {
             stream: Box::pin(AsyncStream::new(socket)),
@@ -175,10 +184,15 @@ impl TcpStream {
         })
     }
 
-    /// Opens a connection to `addr`.
+    /// Opens a connection to `addr`, with the default TCP options.
     pub async fn connect(addr: SocketAddr) -> io::Result<Self> {
+        Self::connect_with(addr, &TcpOptions::default()).await
+    }
+
+    /// Opens a connection to `addr` with `options`.
+    pub(crate) async fn connect_with(addr: SocketAddr, options: &TcpOptions) -> io::Result<Self> {
         let socket = compio::net::TcpStream::connect(addr).await?;
-        TcpStream::wrap(socket)
+        TcpStream::wrap(socket, options)
     }
 
     /// The address of this end.

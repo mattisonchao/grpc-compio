@@ -27,6 +27,8 @@ use crate::server::{
 use crate::service::{CallObserver, CallType, Observer};
 use crate::trace::CallTrace;
 use crate::transport::Error;
+use crate::transport::TcpKeepalive;
+use crate::transport::tcp::TcpOptions;
 use crate::{Status, rt};
 
 /// How long a client has to start HTTP/2 on a new connection: grpc-go's
@@ -45,6 +47,8 @@ pub(super) struct Config {
     pub(super) handshake_timeout: Duration,
     pub(super) keepalive_interval: Option<Duration>,
     pub(super) keepalive_timeout: Duration,
+    /// Set on each TCP connection of a listener the server binds itself.
+    pub(super) tcp: TcpOptions,
     pub(super) max_connection_idle: Option<Duration>,
     pub(super) max_connection_age: Option<Duration>,
     pub(super) max_connection_age_grace: Option<Duration>,
@@ -70,6 +74,7 @@ impl Default for Config {
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             keepalive_interval: None,
             keepalive_timeout: Duration::from_secs(20),
+            tcp: TcpOptions::default(),
             max_connection_idle: None,
             max_connection_age: None,
             max_connection_age_grace: None,
@@ -183,6 +188,26 @@ impl Server {
     /// How long to wait for a keep-alive PING's answer. Default 20 s.
     pub fn http2_keepalive_timeout(mut self, timeout: Duration) -> Self {
         self.config.keepalive_timeout = timeout;
+        self
+    }
+
+    /// Sets `TCP_NODELAY` on each connection (on by default), when the server
+    /// binds its listener itself ([`serve`](Router::serve),
+    /// [`serve_per_core`](crate::transport::serve_per_core)). A listener
+    /// passed to [`serve_with_listener`](Router::serve_with_listener) keeps
+    /// its own [`ListenerOptions`].
+    pub fn tcp_nodelay(mut self, enabled: bool) -> Self {
+        self.config.tcp.nodelay = enabled;
+        self
+    }
+
+    /// Sets TCP keep-alive on each connection (off by default), when the
+    /// server binds its listener itself, as for
+    /// [`tcp_nodelay`](Self::tcp_nodelay). It finds clients that vanished
+    /// without a word, a killed node or a network partition, even on idle
+    /// connections and without HTTP/2 PINGs. See [`TcpKeepalive`].
+    pub fn tcp_keepalive(mut self, keepalive: Option<TcpKeepalive>) -> Self {
+        self.config.tcp.keepalive = keepalive;
         self
     }
 
@@ -590,7 +615,7 @@ impl Router {
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        let listener = Listener::bind(addr, ListenerOptions::new())
+        let listener = Listener::bind(addr, ListenerOptions::new().tcp(self.config.tcp))
             .await
             .map_err(|source| Error::Bind { addr, source })?;
         self.serve_with_listener(listener, signal).await

@@ -12,7 +12,8 @@ use http::{HeaderValue, Uri};
 use super::Channel;
 use super::owner::backoff::BackoffConfig;
 use crate::rt;
-use crate::transport::Error;
+use crate::transport::tcp::TcpOptions;
+use crate::transport::{Error, TcpKeepalive};
 
 /// How long a dial may take: gRPC's minimum connect timeout.
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -65,6 +66,7 @@ pub struct Endpoint {
     connection_window: u32,
     adaptive_window: bool,
     max_connections: usize,
+    tcp: TcpOptions,
     /// The service whose health each connection checks (gRFC A17).
     health_check_service: Option<std::sync::Arc<str>>,
     proxy: super::proxy::ProxySetting,
@@ -138,6 +140,7 @@ impl Endpoint {
             adaptive_window: false,
             user_agent: default_user_agent(),
             max_connections: 1,
+            tcp: TcpOptions::default(),
             health_check_service: None,
             proxy: super::proxy::ProxySetting::Env,
             backoff: BackoffConfig::default(),
@@ -412,6 +415,36 @@ impl Endpoint {
 
     /// The most connections [`max_connections`](Self::max_connections) allows.
     pub const MAX_CONNECTIONS: usize = 10;
+
+    /// Sets `TCP_NODELAY` on each connection (on by default): gRPC sends
+    /// small frames it wants delivered now, and without it they wait on
+    /// delayed ACKs.
+    pub fn tcp_nodelay(mut self, enabled: bool) -> Self {
+        self.tcp.nodelay = enabled;
+        self
+    }
+
+    /// Sets TCP keep-alive on each connection (off by default), so the
+    /// channel finds a server that vanished without a word, a killed node
+    /// or a network partition, even when no call is open and HTTP/2
+    /// keep-alive PINGs are off. See [`TcpKeepalive`].
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use grpc_compio::client::Endpoint;
+    /// # use grpc_compio::transport::TcpKeepalive;
+    /// let endpoint = Endpoint::from_static("http://127.0.0.1:50051")
+    ///     .tcp_keepalive(Some(TcpKeepalive::new(Duration::from_secs(30))));
+    /// ```
+    pub fn tcp_keepalive(mut self, keepalive: Option<TcpKeepalive>) -> Self {
+        self.tcp.keepalive = keepalive;
+        self
+    }
+
+    /// The TCP options set on each connection.
+    pub(crate) fn tcp_options(&self) -> &TcpOptions {
+        &self.tcp
+    }
 
     /// Reports channels made from this endpoint to `channelz`: the channel,
     /// with its calls, state and trace; a subchannel for each address, with

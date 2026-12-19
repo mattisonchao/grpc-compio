@@ -10,6 +10,7 @@ pub(crate) mod http3;
 #[cfg(all(feature = "client", feature = "server"))]
 pub(crate) mod in_process;
 pub(crate) mod io;
+pub(crate) mod tcp;
 #[cfg(feature = "tls")]
 pub(crate) mod tls;
 
@@ -23,6 +24,7 @@ pub use rustls;
 /// returns them.
 #[cfg(feature = "tls")]
 pub use rustls::pki_types::CertificateDer;
+pub use tcp::TcpKeepalive;
 #[cfg(all(feature = "tls", feature = "server"))]
 pub use tls::ServerTlsConfig;
 #[cfg(feature = "tls")]
