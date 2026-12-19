@@ -1,0 +1,18 @@
+[package]
+name = "skill-interceptors-and-observers"
+description = "The layer examples of the interceptors-and-observers skill (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+grpc-compio = { workspace = true, features = ["default"] }
+
+[dev-dependencies]
+prost.workspace = true
+
+[lints]
+workspace = true

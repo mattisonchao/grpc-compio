@@ -2211,6 +2211,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "skill-interceptors-and-observers"
+version = "0.6.0"
+dependencies = [
+ "grpc-compio",
+ "prost",
+]
+
+[[package]]
 name = "skill-load-balancing"
 version = "0.6.0"
 dependencies = [

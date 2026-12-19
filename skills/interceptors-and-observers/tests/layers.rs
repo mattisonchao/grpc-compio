@@ -1,0 +1,198 @@
+//! The layer examples end to end: the metrics layer counts and times calls
+//! that end every way, and the auth layer sends its token and retries an
+//! opening that fails. Runs on compio and under the deterministic runtime.
+
+use std::cell::Cell;
+use std::future::poll_fn;
+use std::rc::Rc;
+use std::task::{Poll, Waker};
+use std::time::Duration;
+
+use grpc_compio::client::{Endpoint, Grpc as Client};
+use grpc_compio::codec::ProstCodec;
+use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::service::{ClientLayer, ClientNext};
+use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::{Code, Request, Response, Status, rt};
+use skill_interceptors_and_observers::{BearerAuth, CallMetrics};
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct Msg {
+    #[prost(string, tag = "1")]
+    text: String,
+}
+
+type Codec = ProstCodec<Msg, Msg>;
+
+/// Echo answers with the `authorization` it got; Fail fails; Sleep sleeps.
+struct Svc;
+
+impl NamedService for Svc {
+    const NAME: &'static str = "test.Svc";
+}
+
+impl Service for Svc {
+    async fn call(&self, call: Call) -> Status {
+        let mut grpc = Grpc::new(Codec::default());
+        match call.method() {
+            "/test.Svc/Echo" => {
+                grpc.unary(call, |req: Request<Msg>| async move {
+                    let auth = req
+                        .metadata()
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_owned();
+                    Ok(Response::new(Msg { text: auth }))
+                })
+                .await
+            }
+            "/test.Svc/Fail" => {
+                grpc.unary(call, |_req: Request<Msg>| async {
+                    Err::<Response<Msg>, _>(Status::not_found("nothing"))
+                })
+                .await
+            }
+            "/test.Svc/Sleep" => {
+                grpc.unary(call, |_req: Request<Msg>| async {
+                    rt::sleep(Duration::from_secs(3600)).await;
+                    Ok(Response::new(Msg::default()))
+                })
+                .await
+            }
+            _ => Status::unimplemented("no such method"),
+        }
+    }
+}
+
+/// A one-shot stop signal.
+#[derive(Clone, Default)]
+struct Stop(Rc<(Cell<bool>, Cell<Option<Waker>>)>);
+
+impl Stop {
+    fn fire(&self) {
+        self.0.0.set(true);
+        if let Some(w) = self.0.1.take() {
+            w.wake();
+        }
+    }
+
+    async fn wait(self) {
+        poll_fn(|cx| {
+            if self.0.0.get() {
+                Poll::Ready(())
+            } else {
+                self.0.1.set(Some(cx.waker().clone()));
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+}
+
+async fn serve(server: Server) -> (std::net::SocketAddr, Stop, rt::JoinHandle<()>) {
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Stop::default();
+    let mut server = server;
+    let router = server.add_service(Svc);
+    let wait = stop.clone().wait();
+    let serving =
+        rt::spawn(async move { router.serve_with_listener(listener, wait).await.unwrap() });
+    (addr, stop, serving)
+}
+
+fn call(path: &str) -> (Request<Msg>, &str) {
+    (Request::new(Msg::default()), path)
+}
+
+#[test]
+fn metrics_count_and_time_every_call() {
+    rt::test(|| async {
+        let metrics = CallMetrics::default();
+        let (addr, stop, serving) = serve(
+            Server::builder()
+                .timeout(Duration::from_millis(50))
+                .layer(metrics.clone()),
+        )
+        .await;
+        let client = Client::new(
+            Endpoint::from_shared(format!("http://{addr}"))
+                .unwrap()
+                .connect_lazy(),
+        );
+        for path in [
+            "/test.Svc/Echo",
+            "/test.Svc/Echo",
+            "/test.Svc/Fail",
+            "/test.Svc/Sleep",
+        ] {
+            let (req, path) = call(path);
+            let _ = client.unary(req, path, Codec::default()).await;
+        }
+        rt::sleep(Duration::from_millis(20)).await;
+        let stats = metrics.snapshot();
+        assert_eq!(stats["/test.Svc/Echo"].by_code[&Code::Ok], 2);
+        assert_eq!(stats["/test.Svc/Fail"].by_code[&Code::NotFound], 1);
+        // Cut short by the deadline, and still counted once.
+        let sleep = &stats["/test.Svc/Sleep"];
+        assert_eq!(sleep.by_code[&Code::DeadlineExceeded], 1);
+        assert!(sleep.slowest >= Duration::from_millis(50), "{sleep:?}");
+        stop.fire();
+        serving.await.unwrap();
+    });
+}
+
+#[test]
+fn bearer_auth_sends_its_token() {
+    rt::test(|| async {
+        let (addr, stop, serving) = serve(Server::builder()).await;
+        let channel = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connect_lazy()
+            .layer(BearerAuth::new("secret"));
+        let client = Client::new(channel);
+        let (req, path) = call("/test.Svc/Echo");
+        let reply = client.unary(req, path, Codec::default()).await.unwrap();
+        assert_eq!(reply.into_inner().text, "Bearer secret");
+        stop.fire();
+        serving.await.unwrap();
+    });
+}
+
+/// Counts the openings that pass it, under the auth layer.
+struct CountOpenings(Rc<Cell<u32>>);
+
+impl ClientLayer for CountOpenings {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        next: ClientNext<'_>,
+    ) -> Result<grpc_compio::client::ClientStream, Status> {
+        self.0.set(self.0.get() + 1);
+        assert_eq!(request.metadata().get("authorization").unwrap(), "Bearer t");
+        next.run(path, request).await
+    }
+}
+
+#[test]
+fn bearer_auth_retries_an_opening_that_fails_unavailable() {
+    rt::test(|| async {
+        // Nothing listens on port 1: every opening fails UNAVAILABLE.
+        let addr = "127.0.0.1:1";
+        let openings = Rc::new(Cell::new(0));
+        let channel = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connect_lazy()
+            .layer(BearerAuth::new("t").retries(2))
+            .layer(CountOpenings(openings.clone()));
+        let client = Client::new(channel);
+        let (req, path) = call("/test.Svc/Echo");
+        let err = client.unary(req, path, Codec::default()).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable, "{err:?}");
+        assert_eq!(openings.get(), 3, "one opening and two retries");
+    });
+}

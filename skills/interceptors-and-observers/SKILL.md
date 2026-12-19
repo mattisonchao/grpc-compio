@@ -1,34 +1,148 @@
 ---
 name: interceptors-and-observers
-description: Check or change every call's metadata with an Interceptor (server or client side), and record metrics and traces with a CallObserver and CallSpan. Use for authentication, request ids, metrics and tracing, in place of tower layers.
+description: Wrap every call on a server or channel with a Layer (see and change metadata and messages, end calls early, time them, retry an opening), check metadata with an Interceptor, and record metrics and traces with a CallObserver and CallSpan. Use for authentication, request ids, metrics, tracing and message rewriting, in place of tower layers.
 ---
 
-# Interceptors and observers
+# Layers, interceptors and observers
 
-grpc-compio has no tower layers. Two hooks cover what they are usually used for, both in `grpc_compio::service`:
+grpc-compio has no tower. Its hooks, all in `grpc_compio::service`, are `!Send` and run on the call's core:
 
-| | `Interceptor` | `CallObserver` |
-|---|---|---|
-| Sees | the call's metadata, extensions and deadline, no message | start, each message, end with the final status and duration |
-| Can change the call | yes: edit metadata, add extensions, reject with a `Status` | no, it only records |
-| Sync or async | async (a plain closure works too) | sync, inline with the call |
-| Where | per service (server), per channel (client) | per server, every call |
+| | `Layer` / `ClientLayer` | `Interceptor` | `CallObserver` |
+|---|---|---|---|
+| Sees | the whole call: metadata, each message (through a `CallHook`), response headers, the final status | metadata, extensions and deadline, no message | start, each message, end with the final status and duration |
+| Can change the call | yes: metadata, messages, status; end it early; retry an opening (client) | yes: metadata, extensions, reject with a `Status` | no, it only records |
+| Sync or async | async around the call; its hooks are sync | async (a plain closure works too) | sync, inline with the call |
+| Where | every call of a server (`Server::layer`, `Router::layer`) or of a channel (`Channel::layer`); one service with `Layered` | one service or channel; every call with `.layer(Intercept(i))` | every call of a server, also refused ones |
+
+Use a layer for anything that wraps the call. The other hooks are narrower and cheaper: an interceptor for a metadata check, an observer for metrics that must also see refused calls, `Server::tap` for refusing a call before anything is spent on it.
 
 ## Where they sit
 
 ```mermaid
 flowchart LR
-    c["client call"] --> ci["client Interceptor"]
-    ci --> ch["Channel"]
-    ch --> chk["header checks"]
-    chk --> rt["core routing"]
+    c["client call"] --> ci["client Interceptor<br/>(InterceptedService)"]
+    ci --> cl["ClientLayers"]
+    cl --> cc["call credentials,<br/>config selector, pick"]
+    cc --> chk["server: header checks"]
+    chk --> tap["tap"]
+    tap --> rt["core routing"]
     rt --> ob["observer on_start"]
-    ob --> si["server Interceptor"]
+    ob --> az["authorization policy"]
+    az --> sl["server Layers"]
+    sl --> si["server Interceptor<br/>(InterceptedService)"]
     si --> h["handler"]
-    h --> e["CallSpan on_end"]
+    h --> e["CallHook on_end,<br/>CallSpan on_end"]
 ```
 
-On the server, the observer starts on the core that runs the call, after core routing has moved it there (see [core-routing](../core-routing/SKILL.md)), and before the service is looked up: calls to an unknown service are observed too, ending `Unimplemented`. A request rejected by the header checks (wrong method or content-type, bad `grpc-timeout`) is answered before the observer sees it. A rejection by the interceptor ends the call without running the handler; the observer sees that status.
+On the server:
+
+- The `tap` runs on the core that accepted the connection, before the call is handed to another core. The observer, the authorization policies, the layers and the handler run on the core that runs the call (see [core-routing](../core-routing/SKILL.md)).
+- The observer starts before the service is looked up, so it also sees calls to an unknown service (ending `Unimplemented`), calls the authorization policy denies, and calls a layer ends early. A request the header checks reject (wrong method or content-type, bad `grpc-timeout`) is answered before the observer sees it, and so is one the tap refuses.
+- Layers run in the order added: `Server::layer` layers first, then `Router::layer` layers, then a `Layered` service's own layer. Calls the tap, the header checks or the authorization policy refuse, and unknown methods, never reach a layer.
+- A rejection by a layer or an interceptor ends the call without running the handler, as a Trailers-Only response. The observer sees that status.
+
+On the client:
+
+- `InterceptedService` wraps the channel, so it runs first. The channel's layers run next, in the order added, then the call credentials, the config selector and the pick. Layers sit above the transport, so they cover HTTP/2 and HTTP/3 alike.
+
+Messages and compression:
+
+- A `CallHook` sees each message's plain serialized bytes: after decompression for messages that come in, before compression for messages that go out. Compression happens after the hooks, with the same bytes on the wire as without them.
+- On the server, the observer sees request messages as they arrived, before the hooks, and response messages as sent, after the hooks. On the client, taps and `on_event` see request messages after the hooks (as they go to the wire), and response messages before the hooks.
+- Messages a caller compressed itself (`Responses::send_compressed`, `ClientStream::send_compressed_message`) skip the hooks, as they skip the observer and taps.
+- Hooks run in the order the layers attached them for requests (outer first), and in the opposite order for responses, response headers and the end.
+
+## Layers
+
+### Server: a metrics layer
+
+[`src/lib.rs`](src/lib.rs) has `CallMetrics`, which counts calls by method and code and times them:
+
+```rust
+use grpc_compio::server::Call;
+use grpc_compio::service::{CallHook, Layer, Next};
+use grpc_compio::{Status, rt};
+
+impl Layer for CallMetrics {
+    async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
+        call.hook(Timer {
+            method: call.method().to_owned(),
+            start: rt::now(),
+            stats: self.stats.clone(),
+        });
+        next.run(call).await
+    }
+}
+
+impl CallHook for Timer {
+    fn on_end(&self, status: &mut Status) {
+        // record status.code() and rt::now() - self.start
+    }
+}
+
+let metrics = CallMetrics::default();
+Server::builder().layer(metrics.clone()).add_service(svc).serve(addr).await?;
+```
+
+The clock stops in `CallHook::on_end`, not after `next.run(call).await`. The deadline, a client reset and a broken connection cut the layer's future short, as they cut the handler, but `on_end` runs exactly once on every path, also when the handler panics.
+
+What else a server layer can do with the `Call`:
+
+- `call.headers()` and `call.headers_mut()` read and change the request metadata the handler sees. `call.extensions_mut()` passes values to the handler.
+- `call.method()`, `call.call_type()` (generated services report it), `call.deadline()`, `call.remote_addr()` and `call.auth_info()` describe the call.
+- Return a `Status` without calling `next.run(call)` to end the call early. The handler never runs.
+- `call.hook(h)` attaches a `CallHook`:
+  - `on_request(bytes)` and `on_response(bytes)` return the message the call goes on with, or an `Err(status)` that ends the call.
+  - `on_response_headers(&mut metadata)` changes the response headers just before they go out.
+  - `on_end(&mut status)` changes the status the client gets.
+
+### Client: an auth layer that retries an opening
+
+`BearerAuth` in [`src/lib.rs`](src/lib.rs) adds a token, and opens the call again when the opening fails `UNAVAILABLE`:
+
+```rust
+use grpc_compio::client::ClientStream;
+use grpc_compio::service::{ClientLayer, ClientNext};
+use grpc_compio::{Code, Request, Status, rt};
+
+impl ClientLayer for BearerAuth {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        next: ClientNext<'_>,
+    ) -> Result<ClientStream, Status> {
+        let (mut metadata, extensions, ()) = request.into_parts();
+        metadata.insert("authorization", self.header.clone());
+        let mut attempt = 0;
+        loop {
+            let request = Request::from_parts(metadata.clone(), extensions.clone(), ());
+            match next.run(path, request).await {
+                Err(status) if status.code() == Code::Unavailable && attempt < self.retries => {
+                    attempt += 1;
+                    rt::sleep(self.backoff * attempt).await;
+                }
+                opened => return opened,
+            }
+        }
+    }
+}
+
+let channel = Endpoint::from_static("http://[::1]:50051")
+    .connect_lazy()
+    .layer(BearerAuth::new("secret").retries(2));
+let client = GreeterClient::new(channel); // still a GreeterClient<Channel>
+```
+
+- `Channel::layer` returns a `Channel` that shares the connections. Calls on the original channel skip the layer. `CoreAwareChannel::layer` works the same way, before the call picks a core.
+- `ClientNext` is `Copy`: run it again to open the call again.
+- A client layer's future ends when the call is open, before any response, so it can only retry the opening. Calls whose messages went out are retried by the channel's retry policy (see [retries-and-service-config](../retries-and-service-config/SKILL.md)), which replays them.
+- To follow the rest of the call, attach a hook to the stream `next` returns, with `stream.hook(h)`. It sees request and response messages, the response headers and the final status. `on_end` runs once, also when the caller drops the call (with `Cancelled`).
+
+### Panics and cost
+
+- A layer or hook that panics ends its call `Unknown` ("Unexpected error in RPC handling"), as a panicking handler does. The panic is logged, and the connection and the core go on. With `HandlerPanics::Propagate`, a server panic resumes on the serving core after the call is answered.
+- With no layer, a call pays one branch, and each message one check of an empty list. Each layer costs one boxed future per call, and each hook one allocation per call. Nothing is allocated per message.
 
 ## Interceptor
 
@@ -72,7 +186,7 @@ Server::builder()
 let user = request.extensions().get::<User>().map(|u| u.0);
 ```
 
-`GreeterServer::with_interceptor(inner, i)` is `InterceptedService::new(GreeterServer::new(inner), i)`; use the latter to wrap any `Service`. The interceptor runs inside the call, so the deadline and a client reset cut it short like the handler. `request.deadline()` gives the call's deadline.
+`GreeterServer::with_interceptor(inner, i)` is `InterceptedService::new(GreeterServer::new(inner), i)`; use the latter to wrap any `Service`. To check every service of a server instead, add it as a layer: `Server::builder().layer(Intercept(auth))`; on a channel, `channel.layer(Intercept(add_token))`. The interceptor runs inside the call, so the deadline and a client reset cut it short like the handler. `request.deadline()` gives the call's deadline.
 
 Client side: every outgoing call goes through it before it is sent; a rejection fails the call locally.
 
@@ -129,7 +243,7 @@ let server = Server::builder().observer(CountErrors::default());
 - `CallObserver::on_overload(OverloadEvent)` (optional) hears what [overload protection](../server/SKILL.md#overload-protection) did: `ConnectionRefused`, `CallQueued` or `CallShed`, each with the client's address. A shed or expired waiting call also starts and ends as usual.
 - Observers are built per core (in the `serve_per_core` factory), so they can use `Rc` and `Cell`. Hooks run inline: record only.
 
-`CallObserver` is server only. On the client, wrap the channel in your own `GrpcService` and use `ClientStream::on_end(f)` to see each call's final status, `ClientStream::on_event(f)` for message sizes and attempts, and `ClientStream::tap(t)` (a `CallTap`) for headers, messages and trailers, as `grpc-compio-otel` and `grpc-compio-logging` do.
+`CallObserver` is server only. On the client, a `ClientLayer` with a `CallHook` covers most of it; for read-only views, a layer (or your own `GrpcService`) can use `ClientStream::on_end(f)` to see each call's final status, `ClientStream::on_event(f)` for message sizes and attempts, and `ClientStream::tap(t)` (a `CallTap`) for headers, messages and trailers, as `grpc-compio-otel` and `grpc-compio-logging` do.
 
 ## OpenTelemetry
 
