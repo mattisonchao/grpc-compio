@@ -29,6 +29,7 @@ pub mod codegen;
 #[doc(hidden)]
 pub mod rt;
 pub mod server;
+pub mod service;
 pub mod transport;
 
 mod extensions;
