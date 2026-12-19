@@ -73,7 +73,7 @@ The full helloworld and routeguide examples are in [`examples/`](examples).
 
 ## License
 
-Apache-2.0. Parts adapted from tonic keep tonic's MIT notice (see `THIRD-PARTY.md` once added).
+Apache-2.0. Files adapted from other projects (tonic and grpc-rust under MIT; Oxia, gRPC and grpc-go under Apache-2.0) keep their original copyright and license notice in their headers.
 
 [tonic]: https://github.com/hyperium/tonic
 [compio]: https://github.com/compio-rs/compio

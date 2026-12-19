@@ -242,8 +242,30 @@ impl LbPolicy for PickFirst {
     }
 }
 
+// The ported tests are covered by grpc-rust's MIT license:
+//
+// Copyright 2025 gRPC authors.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//
 // Ported from grpc-rust, grpc/src/client/load_balancing/pick_first.rs (at
-// b3b7fa6e), MIT: see THIRD-PARTY.md. Tests of features this policy doesn't
+// b3b7fa6e). Tests of features this policy doesn't
 // have (address shuffling and interleaving, the connection-attempt timer,
 // resolution notes, address attributes, shared subchannels) are left out.
 // The fake channel records what the policy does instead of checking pickers.
