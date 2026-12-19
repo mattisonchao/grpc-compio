@@ -2,8 +2,9 @@
 //! `TCP_NODELAY` (on by default) and keep-alive (off by default, with the
 //! idle time, interval and probe count set when on). The test reads them
 //! back from the live sockets. On compio only: the built-in simulator has no
-//! sockets, and compio-sim keeps its sockets behind placeholder fds that
-//! neither take options set through socket2 nor answer the fd scan below.
+//! sockets, and compio-sim, which answers socket2's option calls on its
+//! simulated sockets, does not answer `getsockname`/`getpeername` on them,
+//! which the fd scan below finds a connection by.
 #![cfg(not(any(grpc_compio_sim, compio_sim)))]
 // Reading the options means borrowing the process's own socket descriptors.
 #![allow(unsafe_code)]
