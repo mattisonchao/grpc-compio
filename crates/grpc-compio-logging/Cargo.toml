@@ -1,8 +1,6 @@
 [package]
 name = "grpc-compio-logging"
 description = "Call logging for grpc-compio: binary logs (gRFC A16) and structured per-call logs"
-# Ships with 0.4 (observability); not published before then.
-publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

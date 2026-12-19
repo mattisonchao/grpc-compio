@@ -1,8 +1,6 @@
 [package]
 name = "grpc-compio-otel"
 description = "OpenTelemetry metrics for grpc-compio servers and clients, with the names of gRFC A66"
-# Ships with 0.4 (observability); not published before then.
-publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

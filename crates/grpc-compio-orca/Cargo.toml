@@ -1,7 +1,5 @@
 [package]
 name = "grpc-compio-orca"
-# Ships with 0.4 (observability); not published before then.
-publish = false
 description = "ORCA backend metrics (xds.data.orca.v3) for grpc-compio: per-call load reports in trailers and the out-of-band OpenRcaService"
 readme = "README.md"
 version.workspace = true

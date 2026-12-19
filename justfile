@@ -8,7 +8,7 @@ sim_flags := "--cfg grpc_compio_sim"
 # there but its suites run on compio only (the simulator has no QUIC).
 sim_features := "grpc-compio/tls,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3"
 # The crates published to crates.io, in dependency order.
-published := "grpc-compio-build grpc-compio grpc-compio-health grpc-compio-reflection"
+published := "grpc-compio-build grpc-compio grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel"
 
 # List the recipes.
 default:
@@ -128,7 +128,7 @@ bench *args:
 
 # Check that every published crate packages and builds.
 publish-check:
-    cargo publish --dry-run --workspace --exclude grpc-compio-otel
+    cargo publish --dry-run --workspace
 
 # Publish the crates to crates.io, in dependency order (needs CARGO_REGISTRY_TOKEN).
 publish:
