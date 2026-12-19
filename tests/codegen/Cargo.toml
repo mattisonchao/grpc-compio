@@ -8,9 +8,15 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["client", "server"]
+# Generate and build only the client, or only the server.
+client = ["grpc-compio/client"]
+server = ["grpc-compio/server", "dep:futures-util"]
+
 [dependencies]
-grpc-compio = { path = "../../grpc-compio", features = ["gzip", "zstd"] }
-futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+grpc-compio = { path = "../../grpc-compio", default-features = false, features = ["prost", "io-uring", "polling", "gzip", "zstd"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"], optional = true }
 prost.workspace = true
 
 [build-dependencies]
@@ -23,3 +29,23 @@ http.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "client"
+required-features = ["client", "server"]
+
+[[test]]
+name = "compression"
+required-features = ["client", "server"]
+
+[[test]]
+name = "interceptor"
+required-features = ["client", "server"]
+
+[[test]]
+name = "observer"
+required-features = ["client", "server"]
+
+[[test]]
+name = "server"
+required-features = ["client", "server"]
