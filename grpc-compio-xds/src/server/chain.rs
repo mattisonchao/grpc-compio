@@ -218,6 +218,8 @@ struct Combination {
 pub fn select(chains: &[FilterChainMatch], local: SocketAddr, remote: SocketAddr) -> Option<usize> {
     let scores: Vec<[Score; 9]> = chains.iter().map(|c| c.scores(local, remote)).collect();
     let mut candidates: Vec<usize> = (0..chains.len()).collect();
+    // `level` indexes every chain's scores, not one array.
+    #[allow(clippy::needless_range_loop)]
     for level in 0..9 {
         candidates.retain(|&i| scores[i][level].is_some());
         let best = candidates.iter().map(|&i| scores[i][level]).max()??;
@@ -310,7 +312,11 @@ mod tests {
             },
         ];
         for chain in never {
-            assert_eq!(pick(&[chain.clone()], "1.2.3.4:5"), None, "{chain:?}");
+            assert_eq!(
+                pick(std::slice::from_ref(&chain), "1.2.3.4:5"),
+                None,
+                "{chain:?}"
+            );
         }
         let raw = FilterChainMatch {
             transport_protocol: "raw_buffer".into(),

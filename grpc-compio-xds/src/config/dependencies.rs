@@ -487,6 +487,8 @@ pub(crate) mod tests {
                 fraction_per_million: None,
             },
             action,
+            non_forwarding_action: false,
+            filter_overrides: Default::default(),
         }
     }
 

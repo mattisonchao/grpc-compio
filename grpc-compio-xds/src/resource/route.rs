@@ -117,6 +117,12 @@ pub struct Route {
     pub matcher: RouteMatch,
     /// What happens to them.
     pub action: RouteAction,
+    /// Whether the action is a `non_forwarding_action`, the only one a
+    /// server serves (gRFC A36).
+    pub non_forwarding_action: bool,
+    /// Per-filter overrides of the route (servers use them; forwarding
+    /// actions have them too).
+    pub filter_overrides: FilterOverrides,
 }
 
 /// Which calls a route takes.
@@ -459,14 +465,15 @@ fn validate_route(
         headers,
         fraction_per_million,
     };
-    let route_overrides = super::filter::overrides(&r.typed_per_filter_config)?;
+    let filter_overrides = super::filter::overrides(&r.typed_per_filter_config)?;
+    let non_forwarding_action = matches!(r.action, Some(Action::NonForwardingAction(_)));
 
     let action = match &r.action {
         Some(Action::Route(a)) => match validate_action(a, vhost_retry, plugins, ignored_plugins)
             .map_err(|e| e.at("route"))?
         {
             Some(mut a) => {
-                a.filter_overrides = route_overrides;
+                a.filter_overrides = filter_overrides.clone();
                 RouteAction::Forward(a)
             }
             None => return Ok(None),
@@ -474,7 +481,12 @@ fn validate_route(
         Some(_) => RouteAction::NonForwarding,
         None => bail!("no action"),
     };
-    Ok(Some(Route { matcher, action }))
+    Ok(Some(Route {
+        matcher,
+        action,
+        non_forwarding_action,
+        filter_overrides,
+    }))
 }
 
 fn validate_action(

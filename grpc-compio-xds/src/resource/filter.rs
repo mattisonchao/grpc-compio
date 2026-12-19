@@ -36,6 +36,9 @@ pub enum HttpFilterConfig {
     /// Stateful session affinity by cookie (gRFC A55); `None` does
     /// nothing.
     StatefulSession(Option<SessionCookie>),
+    /// RBAC (gRFC A41): servers only; a server's filter list and route
+    /// overrides carry it.
+    Rbac(crate::server::rbac::RbacConfig),
 }
 
 impl HttpFilterConfig {
@@ -277,6 +280,16 @@ pub(crate) fn overrides(
                 fault(bytes).map_err(at)?,
             ))),
             SESSION_ROUTE_TYPE => Some(session_override(bytes).map_err(at)?),
+            crate::server::rbac::RBAC_PER_ROUTE_TYPE => {
+                let Some(bytes) = bytes else {
+                    return Err(at(ValidationError::new(
+                        "RBACPerRoute in a TypedStruct is not supported",
+                    )));
+                };
+                Some(FilterOverride::Config(HttpFilterConfig::Rbac(
+                    crate::server::rbac::validate_per_route(bytes, name).map_err(at)?,
+                )))
+            }
             _ => None,
         };
         match config {

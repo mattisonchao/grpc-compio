@@ -286,6 +286,8 @@ pub enum Permission {
     DestinationIp(Cidr),
     /// A connection to this server port.
     DestinationPort(u16),
+    /// A connection to a server port in `[start, end)`.
+    DestinationPortRange(u16, u32),
     /// All of these.
     And(Vec<Permission>),
     /// Any of these.
@@ -333,6 +335,9 @@ impl Permission {
             Permission::Path(path) => path.matches(facts.path),
             Permission::DestinationIp(range) => facts.local.is_some_and(|a| range.contains(a.ip())),
             Permission::DestinationPort(port) => facts.local.is_some_and(|a| a.port() == *port),
+            Permission::DestinationPortRange(start, end) => facts
+                .local
+                .is_some_and(|a| *start <= a.port() && u32::from(a.port()) < *end),
             Permission::And(all) => all.iter().all(|p| p.matches(facts)),
             Permission::Or(any) => any.iter().any(|p| p.matches(facts)),
             Permission::Not(not) => !not.matches(facts),

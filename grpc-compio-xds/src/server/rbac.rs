@@ -1,0 +1,469 @@
+//! The RBAC HTTP filter on servers ([gRFC A41]): its config and per-route
+//! overrides, validated into grpc-compio's authorization policies.
+//!
+//! An `ALLOW` config allows the calls one of its policies matches; a `DENY`
+//! config denies them and allows the rest; a `LOG` config, or no `rules`,
+//! allows everything. Shadow rules are ignored. Conditions, and matchers a
+//! gRPC server has no data for (metadata, filter state, custom matchers),
+//! make the config invalid, except that `metadata` is taken as never
+//! matching and `requested_server_name` as the empty name, as A41 says.
+//!
+//! [gRFC A41]: https://github.com/grpc/proposal/blob/master/A41-xds-rbac.md
+
+use std::net::IpAddr;
+use std::sync::Arc;
+
+use grpc_compio::authz::{
+    AuthorizationPolicy, Cidr, HeaderMatch, Permission, Principal, Rule, StringMatch,
+};
+use prost::Message;
+
+use crate::pb::envoy::config::core::v3 as core_pb;
+use crate::pb::envoy::config::rbac::v3 as rbac_pb;
+use crate::pb::envoy::extensions::filters::http::rbac::v3 as filter_pb;
+use crate::resource::matcher::{self, HeaderMatcher, StringMatcher};
+use crate::resource::{VResult, ValidationError, bail};
+
+/// The type of the filter's config.
+pub(crate) const RBAC_TYPE: &str = "envoy.extensions.filters.http.rbac.v3.RBAC";
+/// The type of its per-route override.
+pub(crate) const RBAC_PER_ROUTE_TYPE: &str = "envoy.extensions.filters.http.rbac.v3.RBACPerRoute";
+
+/// A validated RBAC filter config: the policy calls must pass, or none
+/// when everything is allowed.
+#[derive(Debug, Clone, Default)]
+pub struct RbacConfig {
+    /// The policy; `None` allows every call.
+    pub policy: Option<Arc<AuthorizationPolicy>>,
+    /// The config it came from, to compare by.
+    source: Vec<u8>,
+}
+
+impl PartialEq for RbacConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.source == other.source
+    }
+}
+
+impl Eq for RbacConfig {}
+
+/// Validates the filter's config.
+pub(crate) fn validate_filter(bytes: &[u8], filter_name: &str) -> VResult<RbacConfig> {
+    let config = filter_pb::Rbac::decode(bytes)
+        .map_err(|e| ValidationError::new(format!("cannot decode RBAC: {e}")))?;
+    Ok(RbacConfig {
+        source: bytes.to_vec(),
+        ..validate_config(&config, filter_name)?
+    })
+}
+
+/// Validates a per-route override of the filter `filter_name`.
+pub(crate) fn validate_per_route(bytes: &[u8], filter_name: &str) -> VResult<RbacConfig> {
+    let per_route = filter_pb::RbacPerRoute::decode(bytes)
+        .map_err(|e| ValidationError::new(format!("cannot decode RBACPerRoute: {e}")))?;
+    match &per_route.rbac {
+        Some(config) => Ok(RbacConfig {
+            source: bytes.to_vec(),
+            ..validate_config(config, filter_name)?
+        }),
+        // No config: the filter does nothing on this route.
+        None => Ok(RbacConfig::default()),
+    }
+}
+
+fn validate_config(config: &filter_pb::Rbac, filter_name: &str) -> VResult<RbacConfig> {
+    if config.matcher.is_some() {
+        bail!("RBAC matcher is not supported");
+    }
+    let Some(rules) = &config.rules else {
+        return Ok(RbacConfig::default());
+    };
+    let action = rbac_pb::rbac::Action::try_from(rules.action)
+        .map_err(|_| ValidationError::new(format!("unknown RBAC action {}", rules.action)))?;
+    let mut names: Vec<&String> = rules.policies.keys().collect();
+    names.sort();
+    let mut translated = Vec::with_capacity(names.len());
+    for name in names {
+        let policy = &rules.policies[name];
+        translated.push(policy_rule(name, policy).map_err(|e| e.at(format!("policy {name:?}")))?);
+    }
+    let policy = AuthorizationPolicy::new(filter_name);
+    let policy = match action {
+        rbac_pb::rbac::Action::Log => return Ok(RbacConfig::default()),
+        rbac_pb::rbac::Action::Allow => translated
+            .into_iter()
+            .fold(policy, AuthorizationPolicy::allow_rule),
+        rbac_pb::rbac::Action::Deny => translated
+            .into_iter()
+            .fold(policy, AuthorizationPolicy::deny_rule)
+            .allow_rule(
+                Rule::new("everything else")
+                    .principal(Principal::Any)
+                    .permission(Permission::Any),
+            ),
+    };
+    Ok(RbacConfig {
+        policy: Some(Arc::new(policy)),
+        source: Vec::new(),
+    })
+}
+
+fn policy_rule(name: &str, policy: &rbac_pb::Policy) -> VResult<Rule> {
+    if policy.condition.is_some() || policy.checked_condition.is_some() {
+        bail!("conditions are not supported");
+    }
+    if policy.cel_config.is_some() {
+        bail!("cel_config is not supported");
+    }
+    if policy.permissions.is_empty() || policy.principals.is_empty() {
+        bail!("a policy needs permissions and principals");
+    }
+    let mut rule = Rule::new(name);
+    for (i, p) in policy.permissions.iter().enumerate() {
+        rule = rule.permission(permission(p).map_err(|e| e.at(format!("permissions[{i}]")))?);
+    }
+    for (i, p) in policy.principals.iter().enumerate() {
+        rule = rule.principal(principal(p).map_err(|e| e.at(format!("principals[{i}]")))?);
+    }
+    Ok(rule)
+}
+
+/// A permission that matches nothing.
+fn never() -> Permission {
+    Permission::Not(Box::new(Permission::Any))
+}
+
+// `metadata` and `source_ip` are deprecated in the protos, and still
+// handled.
+#[allow(deprecated)]
+fn permission(p: &rbac_pb::Permission) -> VResult<Permission> {
+    use rbac_pb::permission::Rule as R;
+    Ok(match &p.rule {
+        Some(R::AndRules(set)) => Permission::And(permissions(&set.rules)?),
+        Some(R::OrRules(set)) => Permission::Or(permissions(&set.rules)?),
+        Some(R::Any(_)) => Permission::Any,
+        Some(R::Header(h)) => Permission::Header(header(h)?),
+        Some(R::UrlPath(path)) => Permission::Path(path_matcher(path)?),
+        Some(R::DestinationIp(c)) => Permission::DestinationIp(cidr(c)?),
+        Some(R::DestinationPort(port)) => {
+            let port = u16::try_from(*port)
+                .map_err(|_| ValidationError::new(format!("destination port {port} too large")))?;
+            Permission::DestinationPort(port)
+        }
+        Some(R::DestinationPortRange(range)) => {
+            if range.start < 0 || range.end < range.start || range.end > 65536 {
+                bail!(
+                    "invalid destination port range {}..{}",
+                    range.start,
+                    range.end
+                );
+            }
+            Permission::DestinationPortRange(range.start as u16, range.end as u32)
+        }
+        // A gRPC server has no metadata: it never matches.
+        Some(R::Metadata(_)) => never(),
+        Some(R::NotRule(not)) => Permission::Not(Box::new(permission(not)?)),
+        // A gRPC server sees no server name: it is "".
+        Some(R::RequestedServerName(m)) => {
+            if StringMatcher::from_pb(m)?.matches("") {
+                Permission::Any
+            } else {
+                never()
+            }
+        }
+        Some(R::Matcher(_)) | Some(R::UriTemplate(_)) | Some(R::SourcedMetadata(_)) => {
+            bail!("unsupported permission")
+        }
+        None => bail!("permission has no rule"),
+    })
+}
+
+fn permissions(list: &[rbac_pb::Permission]) -> VResult<Vec<Permission>> {
+    list.iter().map(permission).collect()
+}
+
+#[allow(deprecated)]
+fn principal(p: &rbac_pb::Principal) -> VResult<Principal> {
+    use rbac_pb::principal::Identifier as I;
+    Ok(match &p.identifier {
+        Some(I::AndIds(set)) => Principal::And(principals(&set.ids)?),
+        Some(I::OrIds(set)) => Principal::Or(principals(&set.ids)?),
+        Some(I::Any(_)) => Principal::Any,
+        Some(I::Authenticated(a)) => Principal::Authenticated(
+            a.principal_name
+                .as_ref()
+                .map(|m| StringMatcher::from_pb(m).map(string))
+                .transpose()?,
+        ),
+        Some(I::SourceIp(c)) => Principal::SourceIp(cidr(c)?),
+        Some(I::DirectRemoteIp(c)) => Principal::DirectRemoteIp(cidr(c)?),
+        Some(I::RemoteIp(c)) => Principal::RemoteIp(cidr(c)?),
+        Some(I::Header(h)) => Principal::Header(header(h)?),
+        Some(I::UrlPath(path)) => Principal::Path(path_matcher(path)?),
+        // A gRPC server has no metadata: it never matches.
+        Some(I::Metadata(_)) => Principal::Not(Box::new(Principal::Any)),
+        Some(I::NotId(not)) => Principal::Not(Box::new(principal(not)?)),
+        Some(I::FilterState(_)) | Some(I::SourcedMetadata(_)) | Some(I::Custom(_)) => {
+            bail!("unsupported principal")
+        }
+        None => bail!("principal has no identifier"),
+    })
+}
+
+fn principals(list: &[rbac_pb::Principal]) -> VResult<Vec<Principal>> {
+    list.iter().map(principal).collect()
+}
+
+/// An xDS string matcher, with its exact semantics.
+fn string(m: StringMatcher) -> StringMatch {
+    StringMatch::custom(move |s| m.matches(s))
+}
+
+fn path_matcher(path: &crate::pb::envoy::r#type::matcher::v3::PathMatcher) -> VResult<StringMatch> {
+    use crate::pb::envoy::r#type::matcher::v3::path_matcher::Rule;
+    match &path.rule {
+        Some(Rule::Path(m)) => Ok(string(StringMatcher::from_pb(m)?)),
+        None => bail!("path matcher has no rule"),
+    }
+}
+
+fn header(h: &crate::pb::envoy::config::route::v3::HeaderMatcher) -> VResult<HeaderMatch> {
+    let m = HeaderMatcher::from_pb(h)?;
+    if m.name.starts_with("grpc-") || m.name == ":scheme" {
+        bail!("header matcher for {:?} is not allowed", m.name);
+    }
+    use matcher::HeaderMatch as H;
+    let name = m.name.as_str();
+    let header = match m.matcher {
+        H::Exact(s) => HeaderMatch::value(name, StringMatch::exact(s)),
+        H::Regex(r) => HeaderMatch::value(name, StringMatch::custom(move |s| r.is_match(s))),
+        H::Range { start, end } => HeaderMatch::range(name, start, end),
+        H::Present(present) => HeaderMatch::present(name, present),
+        H::Prefix(s) => HeaderMatch::value(name, StringMatch::prefix(s)),
+        H::Suffix(s) => HeaderMatch::value(name, StringMatch::suffix(s)),
+        H::Contains(s) => HeaderMatch::value(name, StringMatch::contains(s)),
+        H::String(s) => HeaderMatch::value(name, string(s)),
+    };
+    Ok(header.invert(m.invert))
+}
+
+fn cidr(c: &core_pb::CidrRange) -> VResult<Cidr> {
+    let ip: IpAddr = c
+        .address_prefix
+        .parse()
+        .map_err(|_| ValidationError::new(format!("invalid address {:?}", c.address_prefix)))?;
+    let bits = if ip.is_ipv4() { 32 } else { 128 };
+    let len = c.prefix_len.unwrap_or(0).min(bits) as u8;
+    Cidr::new(ip, len).map_err(|e| ValidationError::new(e.to_string()))
+}
+
+#[cfg(test)]
+#[allow(deprecated)]
+mod tests {
+    use super::*;
+    use crate::pb::envoy::config::route::v3 as route_pb;
+    use crate::pb::envoy::r#type::matcher::v3 as matcher_pb;
+    use grpc_compio::transport::IncomingCall;
+
+    fn exact(s: &str) -> matcher_pb::StringMatcher {
+        matcher_pb::StringMatcher {
+            match_pattern: Some(matcher_pb::string_matcher::MatchPattern::Exact(s.into())),
+            ignore_case: false,
+        }
+    }
+
+    fn path_perm(path: &str) -> rbac_pb::Permission {
+        rbac_pb::Permission {
+            rule: Some(rbac_pb::permission::Rule::UrlPath(
+                matcher_pb::PathMatcher {
+                    rule: Some(matcher_pb::path_matcher::Rule::Path(exact(path))),
+                },
+            )),
+        }
+    }
+
+    fn any_principal() -> rbac_pb::Principal {
+        rbac_pb::Principal {
+            identifier: Some(rbac_pb::principal::Identifier::Any(true)),
+        }
+    }
+
+    fn header_principal(name: &str, value: &str) -> rbac_pb::Principal {
+        rbac_pb::Principal {
+            identifier: Some(rbac_pb::principal::Identifier::Header(
+                route_pb::HeaderMatcher {
+                    name: name.into(),
+                    header_match_specifier: Some(
+                        route_pb::header_matcher::HeaderMatchSpecifier::ExactMatch(value.into()),
+                    ),
+                    ..Default::default()
+                },
+            )),
+        }
+    }
+
+    fn policy(perms: Vec<rbac_pb::Permission>, ids: Vec<rbac_pb::Principal>) -> rbac_pb::Policy {
+        rbac_pb::Policy {
+            permissions: perms,
+            principals: ids,
+            ..Default::default()
+        }
+    }
+
+    fn config(action: rbac_pb::rbac::Action, policies: Vec<(&str, rbac_pb::Policy)>) -> Vec<u8> {
+        filter_pb::Rbac {
+            rules: Some(rbac_pb::Rbac {
+                action: action as i32,
+                policies: policies
+                    .into_iter()
+                    .map(|(n, p)| (n.to_owned(), p))
+                    .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .encode_to_vec()
+    }
+
+    fn allowed(config: &RbacConfig, path: &str, headers: &[(&str, &str)]) -> bool {
+        let mut request = http::Request::builder().uri(format!("http://svc{path}"));
+        for (k, v) in headers {
+            request = request.header(*k, *v);
+        }
+        let (head, ()) = request.body(()).unwrap().into_parts();
+        match &config.policy {
+            None => true,
+            Some(policy) => policy.check(&IncomingCall::new(&head)).is_ok(),
+        }
+    }
+
+    #[test]
+    fn allow_takes_only_what_a_policy_matches() {
+        let bytes = config(
+            rbac_pb::rbac::Action::Allow,
+            vec![
+                (
+                    "get",
+                    policy(vec![path_perm("/a.S/Get")], vec![any_principal()]),
+                ),
+                (
+                    "admin",
+                    policy(
+                        vec![rbac_pb::Permission {
+                            rule: Some(rbac_pb::permission::Rule::Any(true)),
+                        }],
+                        vec![header_principal("x-user", "admin")],
+                    ),
+                ),
+            ],
+        );
+        let c = validate_filter(&bytes, "rbac").unwrap();
+        assert!(allowed(&c, "/a.S/Get", &[]));
+        assert!(!allowed(&c, "/a.S/Put", &[]));
+        assert!(allowed(&c, "/a.S/Put", &[("x-user", "admin")]));
+    }
+
+    #[test]
+    fn deny_refuses_what_a_policy_matches_and_takes_the_rest() {
+        let bytes = config(
+            rbac_pb::rbac::Action::Deny,
+            vec![(
+                "no-put",
+                policy(vec![path_perm("/a.S/Put")], vec![any_principal()]),
+            )],
+        );
+        let c = validate_filter(&bytes, "rbac").unwrap();
+        assert!(allowed(&c, "/a.S/Get", &[]));
+        assert!(!allowed(&c, "/a.S/Put", &[]));
+    }
+
+    #[test]
+    fn log_and_missing_rules_allow_everything() {
+        let bytes = config(
+            rbac_pb::rbac::Action::Log,
+            vec![(
+                "p",
+                policy(vec![path_perm("/a.S/Put")], vec![any_principal()]),
+            )],
+        );
+        assert!(validate_filter(&bytes, "rbac").unwrap().policy.is_none());
+        let empty = filter_pb::Rbac::default().encode_to_vec();
+        assert!(validate_filter(&empty, "rbac").unwrap().policy.is_none());
+        let per_route = filter_pb::RbacPerRoute::default().encode_to_vec();
+        assert!(
+            validate_per_route(&per_route, "rbac")
+                .unwrap()
+                .policy
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_allow_config_with_no_policies_denies_everything() {
+        let bytes = config(rbac_pb::rbac::Action::Allow, vec![]);
+        let c = validate_filter(&bytes, "rbac").unwrap();
+        assert!(!allowed(&c, "/a.S/Get", &[]));
+    }
+
+    #[test]
+    fn invalid_configs() {
+        let mut p = policy(vec![path_perm("/x")], vec![any_principal()]);
+        p.condition = Some(Default::default());
+        assert!(
+            validate_filter(&config(rbac_pb::rbac::Action::Allow, vec![("p", p)]), "r").is_err()
+        );
+        let scheme = policy(
+            vec![path_perm("/x")],
+            vec![header_principal(":scheme", "http")],
+        );
+        let err = validate_filter(
+            &config(rbac_pb::rbac::Action::Allow, vec![("p", scheme)]),
+            "r",
+        )
+        .unwrap_err();
+        assert!(err.message().contains(":scheme"), "{err}");
+        let grpc = policy(
+            vec![path_perm("/x")],
+            vec![header_principal("grpc-foo", "1")],
+        );
+        assert!(
+            validate_filter(
+                &config(rbac_pb::rbac::Action::Allow, vec![("p", grpc)]),
+                "r"
+            )
+            .is_err()
+        );
+        let no_principals = policy(vec![path_perm("/x")], vec![]);
+        assert!(
+            validate_filter(
+                &config(rbac_pb::rbac::Action::Allow, vec![("p", no_principals)]),
+                "r"
+            )
+            .is_err()
+        );
+        assert!(validate_filter(b"\xff\xff", "r").is_err());
+    }
+
+    #[test]
+    fn metadata_never_matches_and_server_names_are_empty() {
+        let metadata = rbac_pb::Permission {
+            rule: Some(rbac_pb::permission::Rule::Metadata(Default::default())),
+        };
+        let sni = |name: &str| rbac_pb::Permission {
+            rule: Some(rbac_pb::permission::Rule::RequestedServerName(exact(name))),
+        };
+        let c = |perm| {
+            validate_filter(
+                &config(
+                    rbac_pb::rbac::Action::Allow,
+                    vec![("p", policy(vec![perm], vec![any_principal()]))],
+                ),
+                "r",
+            )
+            .unwrap()
+        };
+        assert!(!allowed(&c(metadata), "/a.S/M", &[]));
+        assert!(allowed(&c(sni("")), "/a.S/M", &[]));
+        assert!(!allowed(&c(sni("a.example")), "/a.S/M", &[]));
+    }
+}

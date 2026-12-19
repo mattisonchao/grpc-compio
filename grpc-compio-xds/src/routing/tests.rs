@@ -60,6 +60,8 @@ fn first_matching_route_wins() {
                     fraction_per_million: None,
                 },
                 action: to("exact"),
+                non_forwarding_action: false,
+                filter_overrides: Default::default(),
             },
             Route {
                 matcher: RouteMatch {
@@ -69,6 +71,8 @@ fn first_matching_route_wins() {
                     fraction_per_million: None,
                 },
                 action: to("regex"),
+                non_forwarding_action: false,
+                filter_overrides: Default::default(),
             },
             prefix_route("/pkg.Svc/", to("prefix")),
             prefix_route("", to("default")),

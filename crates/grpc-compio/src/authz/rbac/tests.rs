@@ -231,6 +231,18 @@ fn permissions() {
     ));
     assert!(permission(Permission::DestinationPort(443), &call));
     assert!(!permission(Permission::DestinationPort(80), &call));
+    assert!(permission(
+        Permission::DestinationPortRange(400, 444),
+        &call
+    ));
+    assert!(permission(
+        Permission::DestinationPortRange(443, 65536),
+        &call
+    ));
+    assert!(!permission(
+        Permission::DestinationPortRange(400, 443),
+        &call
+    ));
     let mut no_address = Call::new();
     no_address.local = None;
     assert!(!permission(Permission::DestinationPort(443), &no_address));

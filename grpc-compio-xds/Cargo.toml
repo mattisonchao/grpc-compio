@@ -20,7 +20,7 @@ control-plane = []
 base64.workspace = true
 bytes.workspace = true
 futures-core.workspace = true
-grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
+grpc-compio = { version = "0.1.0", path = "../grpc-compio", features = ["tls"] }
 grpc-compio-fault = { version = "0.1.0", path = "../grpc-compio-fault" }
 grpc-compio-rls = { version = "0.1.0", path = "../grpc-compio-rls" }
 http.workspace = true
@@ -30,6 +30,8 @@ regex.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
 
 [build-dependencies]
 grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
