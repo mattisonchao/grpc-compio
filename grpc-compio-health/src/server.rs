@@ -1,46 +1,25 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-
-// Adapted from tonic-health 0.14.11 `src/server.rs` for grpc-compio: the
-// `HealthReporter` API and the tests follow tonic-health; the shared state is
-// rebuilt for one runtime per core.
-
-//! The health service and the reporter that updates it.
+//! The reporter that owns the statuses and the per-core service that serves
+//! them.
 //!
-//! The statuses live in one [`HealthReporter`], which any thread can update.
-//! Each core serves them through its own [`HealthService`]: `Check` reads a
-//! per-core copy of the service table and one atomic, without a lock. A
-//! change wakes one relay task per core that has watchers, which wakes the
-//! core's `Watch` calls locally.
+//! All statuses sit in one table behind the [`HealthReporter`]. Every
+//! effective change swaps in a new copy of the table and advances an epoch
+//! counter. A core's [`HealthService`] keeps the copy it last saw and only
+//! takes the lock again once the epoch moves, so `Check` and `List` are
+//! normally lock-free.
+//!
+//! `Watch` calls park on their own core. The first one on a core starts a
+//! small pump task that sleeps until the epoch moves and then wakes that
+//! core's parked watchers, so an update from another thread costs one
+//! cross-thread wakeup per core rather than one per watcher.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
+use std::future::poll_fn;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::task::{Context, Poll, Waker};
 
 use futures_core::Stream;
@@ -52,214 +31,188 @@ use crate::pb::health_check_response::ServingStatus as Wire;
 use crate::pb::health_server::{Health, HealthServer};
 use crate::pb::{HealthCheckRequest, HealthCheckResponse, HealthListRequest, HealthListResponse};
 
-/// The most services `List` answers with, as in grpc-go.
-const MAX_LIST_SERVICES: usize = 100;
+/// `List` refuses to answer once more services than this are registered.
+const LIST_LIMIT: usize = 100;
 
-/// Creates a [`HealthReporter`] and a [`HealthServer`] for the current core
-/// that serves its statuses.
+/// Builds a fresh [`HealthReporter`] together with a [`HealthServer`] that
+/// serves it on the calling core.
 ///
-/// To serve on more cores, call [`HealthReporter::service`] on each one.
+/// Other cores get their own server from [`HealthReporter::service`].
 pub fn health_reporter() -> (HealthReporter, HealthServer<HealthService>) {
-    let reporter = HealthReporter::new();
+    let reporter = HealthReporter::default();
     let server = HealthServer::new(reporter.service());
     (reporter, server)
 }
 
-/// The statuses of the services, shared by every core.
-struct Shared {
-    services: RwLock<HashMap<String, Arc<AtomicU8>>>,
-    /// Bumped, under the write lock, when a service is added or removed.
-    layout: AtomicU64,
-    /// Bumped after every change.
-    version: AtomicU64,
-    /// While set, updates are ignored.
-    shut_down: AtomicBool,
-    /// The relay tasks waiting for a change, one per core.
-    relays: Mutex<Vec<Waker>>,
+type Table = HashMap<String, ServingStatus>;
+
+struct State {
+    table: Arc<Table>,
+    /// Set by [`HealthReporter::shutdown`]; individual updates are dropped
+    /// while it is set.
+    paused: bool,
 }
 
-impl Shared {
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<String, Arc<AtomicU8>>> {
-        self.services.read().unwrap_or_else(|e| e.into_inner())
+/// What every core shares.
+struct Registry {
+    state: RwLock<State>,
+    /// Advanced, with `state` write-locked, on every effective change.
+    epoch: AtomicU64,
+    /// Pump tasks (at most one per core) waiting for the epoch to move.
+    pumps: Mutex<Vec<Waker>>,
+}
+
+impl Registry {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, State> {
+        self.state.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<String, Arc<AtomicU8>>> {
-        self.services.write().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn set(&self, name: &str, status: ServingStatus) {
-        let status = Wire::from(status) as u8;
-        {
-            let services = self.read();
-            if let Some(cell) = services.get(name) {
-                if cell.swap(status, Ordering::AcqRel) != status {
-                    drop(services);
-                    self.changed();
-                }
-                return;
-            }
+    /// Runs `edit` with the state write-locked. When it reports a change,
+    /// the epoch advances and every waiting pump is woken.
+    fn edit(&self, edit: impl FnOnce(&mut State) -> bool) {
+        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        if !edit(&mut state) {
+            return;
         }
-        let mut services = self.write();
-        match services.get(name) {
-            Some(cell) => {
-                if cell.swap(status, Ordering::AcqRel) == status {
-                    return;
-                }
-            }
-            None => {
-                services.insert(name.to_owned(), Arc::new(AtomicU8::new(status)));
-                self.layout.fetch_add(1, Ordering::Release);
-            }
-        }
-        drop(services);
-        self.changed();
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        drop(state);
+
+        let pumps = std::mem::take(&mut *self.pumps.lock().unwrap_or_else(PoisonError::into_inner));
+        pumps.into_iter().for_each(Waker::wake);
     }
 
-    /// Tells the cores with watchers that something changed.
-    fn changed(&self) {
-        self.version.fetch_add(1, Ordering::Release);
-        let relays = std::mem::take(&mut *self.relays.lock().unwrap_or_else(|e| e.into_inner()));
-        for relay in relays {
-            relay.wake();
-        }
+    /// The current table and the epoch it belongs to.
+    fn snapshot(&self) -> (u64, Arc<Table>) {
+        let state = self.read();
+        (self.epoch.load(Ordering::Acquire), Arc::clone(&state.table))
     }
 
-    /// Ready once the version differs from `seen`, which it then updates.
-    fn poll_changed(&self, seen: &mut u64, cx: &mut Context<'_>) -> Poll<()> {
-        let version = self.version.load(Ordering::Acquire);
-        if version != *seen {
-            *seen = version;
+    /// Resolves once the epoch is no longer `*last`, storing the new value.
+    fn poll_moved(&self, last: &mut u64, cx: &mut Context<'_>) -> Poll<()> {
+        // `edit` advances the epoch before it takes this lock, so checking
+        // under the lock can't miss a change.
+        let mut pumps = self.pumps.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = self.epoch.load(Ordering::Acquire);
+        if now != *last {
+            *last = now;
             return Poll::Ready(());
         }
-        let mut relays = self.relays.lock().unwrap_or_else(|e| e.into_inner());
-        // A change between the load and the lock bumped the version before
-        // taking the wakers, so check again under the lock.
-        let version = self.version.load(Ordering::Acquire);
-        if version != *seen {
-            *seen = version;
-            return Poll::Ready(());
-        }
-        if !relays.iter().any(|w| w.will_wake(cx.waker())) {
-            relays.push(cx.waker().clone());
+        if !pumps.iter().any(|w| w.will_wake(cx.waker())) {
+            pumps.push(cx.waker().clone());
         }
         Poll::Pending
     }
 }
 
-/// Updates the statuses that the health service serves.
+/// Sets the statuses served by the health service.
 ///
-/// `Send + Sync` and cheap to clone: any thread can update the statuses,
-/// and every core's [`HealthService`] sees the change. A new reporter has
-/// the server's overall status (the service named `""`) set to serving.
+/// The reporter can be cloned cheaply and used from any thread; every
+/// [`HealthService`] made from it, on any core, sees each update. A new
+/// reporter already marks the server as a whole (the empty service name)
+/// as serving.
 #[derive(Clone)]
 pub struct HealthReporter {
-    shared: Arc<Shared>,
-}
-
-impl fmt::Debug for HealthReporter {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let services = self.shared.read();
-        let mut map = f.debug_map();
-        for (name, cell) in services.iter() {
-            map.entry(
-                name,
-                &Wire::try_from(i32::from(cell.load(Ordering::Acquire))),
-            );
-        }
-        map.finish()
-    }
+    registry: Arc<Registry>,
 }
 
 impl HealthReporter {
-    /// A reporter whose overall status (the service `""`) is serving.
+    /// A reporter in which only the overall status (`""`) is set, to
+    /// serving.
     pub fn new() -> Self {
-        let mut services = HashMap::new();
-        services.insert(String::new(), Arc::new(AtomicU8::new(Wire::Serving as u8)));
+        let table = Table::from([(String::new(), ServingStatus::Serving)]);
         HealthReporter {
-            shared: Arc::new(Shared {
-                services: RwLock::new(services),
-                layout: AtomicU64::new(0),
-                version: AtomicU64::new(0),
-                shut_down: AtomicBool::new(false),
-                relays: Mutex::new(Vec::new()),
+            registry: Arc::new(Registry {
+                state: RwLock::new(State {
+                    table: Arc::new(table),
+                    paused: false,
+                }),
+                epoch: AtomicU64::new(0),
+                pumps: Mutex::new(Vec::new()),
             }),
         }
     }
 
-    /// A health service for the current core, serving this reporter's
-    /// statuses. Wrap it in a [`HealthServer`] to add it to a server.
+    /// Makes a health service bound to the calling core. Serve it by
+    /// wrapping it in a [`HealthServer`].
     pub fn service(&self) -> HealthService {
         HealthService {
-            shared: self.shared.clone(),
-            core: Rc::new(Core::default()),
+            local: Rc::new(Local::new(Arc::clone(&self.registry))),
         }
     }
 
-    /// Sets the status of the service `S` to serving. Watchers see the
-    /// change.
+    /// Marks the service `S` as serving.
     pub fn set_serving<S: NamedService>(&self) {
         self.set_service_status(S::NAME, ServingStatus::Serving);
     }
 
-    /// Sets the status of the service `S` to not serving. Watchers see the
-    /// change.
+    /// Marks the service `S` as not serving.
     pub fn set_not_serving<S: NamedService>(&self) {
         self.set_service_status(S::NAME, ServingStatus::NotServing);
     }
 
-    /// Sets the status of the service named `service_name` (`""` for the
-    /// whole server), adding the service if it is new. Watchers see the
-    /// change. Ignored after [`shutdown`](Self::shutdown).
+    /// Records `status` for `service_name`, registering the name if needed.
+    /// The empty name stands for the whole server.
+    ///
+    /// Does nothing between [`shutdown`](Self::shutdown) and
+    /// [`resume`](Self::resume).
     pub fn set_service_status(&self, service_name: impl AsRef<str>, status: ServingStatus) {
-        if self.shared.shut_down.load(Ordering::Acquire) {
-            return;
-        }
-        self.shared.set(service_name.as_ref(), status);
+        let name = service_name.as_ref();
+        self.registry.edit(|state| {
+            if state.paused || state.table.get(name) == Some(&status) {
+                return false;
+            }
+            Arc::make_mut(&mut state.table).insert(name.to_owned(), status);
+            true
+        });
     }
 
-    /// Removes the service named `service_name`: `Check` then fails with
-    /// `NOT_FOUND`, and watchers get `SERVICE_UNKNOWN`.
+    /// Forgets `service_name`. Afterwards `Check` answers `NOT_FOUND` for it
+    /// and its watchers are sent `SERVICE_UNKNOWN`.
     pub fn clear_service_status(&self, service_name: &str) {
-        let mut services = self.shared.write();
-        if services.remove(service_name).is_none() {
-            return;
-        }
-        self.shared.layout.fetch_add(1, Ordering::Release);
-        drop(services);
-        self.shared.changed();
+        self.registry.edit(|state| {
+            if !state.table.contains_key(service_name) {
+                return false;
+            }
+            Arc::make_mut(&mut state.table).remove(service_name);
+            true
+        });
     }
 
-    /// The status of the service named `service_name`, if it is known.
+    /// The recorded status of `service_name`, or `None` if it isn't
+    /// registered.
     pub fn service_status(&self, service_name: &str) -> Option<ServingStatus> {
-        let services = self.shared.read();
-        let status = services.get(service_name)?.load(Ordering::Acquire);
-        ServingStatus::from_wire(status)
+        self.registry.read().table.get(service_name).copied()
     }
 
-    /// Sets every service to not serving and ignores later updates until
-    /// [`resume`](Self::resume), as grpc-go and gRPC C++ do when a server
-    /// shuts down.
+    /// Marks every registered service as not serving and drops further
+    /// updates until [`resume`](Self::resume) is called. Meant for a server
+    /// that is going away.
     pub fn shutdown(&self) {
-        self.shared.shut_down.store(true, Ordering::Release);
-        self.set_all(ServingStatus::NotServing);
+        self.registry.edit(|state| {
+            state.paused = true;
+            mark_all(state, ServingStatus::NotServing)
+        });
     }
 
-    /// Sets every service to serving and accepts updates again.
+    /// Marks every registered service as serving and accepts updates again.
     pub fn resume(&self) {
-        self.shared.shut_down.store(false, Ordering::Release);
-        self.set_all(ServingStatus::Serving);
+        self.registry.edit(|state| {
+            state.paused = false;
+            mark_all(state, ServingStatus::Serving)
+        });
     }
+}
 
-    fn set_all(&self, status: ServingStatus) {
-        let status = Wire::from(status) as u8;
-        let mut changed = false;
-        for cell in self.shared.read().values() {
-            changed |= cell.swap(status, Ordering::AcqRel) != status;
-        }
-        if changed {
-            self.shared.changed();
-        }
+/// Gives every service in `state` the same status, reporting whether any
+/// of them changed.
+fn mark_all(state: &mut State, status: ServingStatus) -> bool {
+    if state.table.values().all(|s| *s == status) {
+        return false;
     }
+    Arc::make_mut(&mut state.table)
+        .values_mut()
+        .for_each(|s| *s = status);
+    true
 }
 
 impl Default for HealthReporter {
@@ -268,73 +221,104 @@ impl Default for HealthReporter {
     }
 }
 
-/// One core's view of the statuses.
-#[derive(Default)]
-struct Core {
-    /// The `layout` the cache was copied at.
-    layout: Cell<Option<u64>>,
-    /// The service table, copied when a service is added or removed.
-    cache: RefCell<HashMap<String, Arc<AtomicU8>>>,
-    /// The `Watch` calls waiting on this core, by id.
-    watchers: RefCell<HashMap<u64, Waker>>,
-    next_watcher: Cell<u64>,
-    /// The task that wakes the watchers when the statuses change.
-    relay: RefCell<Option<rt::JoinHandle<()>>>,
-}
-
-impl Core {
-    /// The status of `name`, without a lock unless the services changed.
-    fn status(&self, shared: &Shared, name: &str) -> Option<u8> {
-        if self.layout.get() != Some(shared.layout.load(Ordering::Acquire)) {
-            let services = shared.read();
-            // Writers bump `layout` under the write lock, so it is stable
-            // here.
-            self.layout.set(Some(shared.layout.load(Ordering::Acquire)));
-            *self.cache.borrow_mut() = services.clone();
-        }
-        let cache = self.cache.borrow();
-        Some(cache.get(name)?.load(Ordering::Acquire))
-    }
-
-    /// Starts the relay task if it isn't running.
-    fn start_relay(self: &Rc<Self>, shared: &Arc<Shared>) {
-        let mut relay = self.relay.borrow_mut();
-        if relay.is_some() {
-            return;
-        }
-        let seen = shared.version.load(Ordering::Acquire);
-        *relay = Some(rt::spawn(run_relay(
-            shared.clone(),
-            Rc::downgrade(self),
-            seen,
-        )));
+impl fmt::Debug for HealthReporter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map()
+            .entries(self.registry.read().table.iter())
+            .finish()
     }
 }
 
-/// Wakes `core`'s watchers each time the statuses change, so a change made
-/// on another thread costs one cross-thread wakeup per core.
-async fn run_relay(shared: Arc<Shared>, core: Weak<Core>, mut seen: u64) {
+/// The part of the health service that belongs to one core.
+struct Local {
+    registry: Arc<Registry>,
+    /// The epoch of `table`.
+    epoch: Cell<u64>,
+    table: RefCell<Arc<Table>>,
+    /// Wakers of this core's `Watch` streams, by stream key.
+    parked: RefCell<HashMap<u64, Waker>>,
+    next_key: Cell<u64>,
+    /// Wakes `parked` when the epoch moves; cancelled when dropped.
+    pump: RefCell<Option<rt::JoinHandle<()>>>,
+}
+
+impl Local {
+    fn new(registry: Arc<Registry>) -> Self {
+        let (epoch, table) = registry.snapshot();
+        Local {
+            registry,
+            epoch: Cell::new(epoch),
+            table: RefCell::new(table),
+            parked: RefCell::default(),
+            next_key: Cell::new(0),
+            pump: RefCell::default(),
+        }
+    }
+
+    /// This core's copy of the table, refreshed if it is out of date.
+    fn table(&self) -> Arc<Table> {
+        if self.registry.epoch.load(Ordering::Acquire) != self.epoch.get() {
+            let (epoch, table) = self.registry.snapshot();
+            self.epoch.set(epoch);
+            *self.table.borrow_mut() = table;
+        }
+        Arc::clone(&self.table.borrow())
+    }
+
+    fn lookup(&self, name: &str) -> Option<ServingStatus> {
+        self.table().get(name).copied()
+    }
+
+    fn new_key(&self) -> u64 {
+        let key = self.next_key.get();
+        self.next_key.set(key + 1);
+        key
+    }
+
+    /// Parks a watcher's waker, starting the pump if this is the first.
+    fn park(self: &Rc<Self>, key: u64, waker: &Waker) {
+        let mut pump = self.pump.borrow_mut();
+        if pump.is_none() {
+            // Read the epoch now rather than when the task first runs, so a
+            // change made in between still wakes the watchers.
+            let since = self.registry.epoch.load(Ordering::Acquire);
+            *pump = Some(rt::spawn(run_pump(
+                Arc::clone(&self.registry),
+                Rc::downgrade(self),
+                since,
+            )));
+        }
+        drop(pump);
+        self.parked.borrow_mut().insert(key, waker.clone());
+    }
+}
+
+async fn run_pump(registry: Arc<Registry>, local: Weak<Local>, mut since: u64) {
     loop {
-        std::future::poll_fn(|cx| shared.poll_changed(&mut seen, cx)).await;
-        let Some(core) = core.upgrade() else {
-            return;
+        poll_fn(|cx| registry.poll_moved(&mut since, cx)).await;
+        let Some(local) = local.upgrade() else {
+            break;
         };
-        let watchers = std::mem::take(&mut *core.watchers.borrow_mut());
-        drop(core);
-        for (_, waker) in watchers {
-            waker.wake();
-        }
+        let wakers: Vec<Waker> = local.parked.borrow_mut().drain().map(|(_, w)| w).collect();
+        drop(local);
+        wakers.into_iter().for_each(Waker::wake);
     }
 }
 
-/// The `grpc.health.v1.Health` service on one core.
+/// One core's `grpc.health.v1.Health` implementation.
 ///
-/// Made by [`HealthReporter::service`]; it isn't `Send`. Clones share the
-/// core's view.
+/// Get one from [`HealthReporter::service`]. It is tied to the core that
+/// made it and is not `Send`; clones share that core's state.
 #[derive(Clone)]
 pub struct HealthService {
-    shared: Arc<Shared>,
-    core: Rc<Core>,
+    local: Rc<Local>,
+}
+
+impl HealthService {
+    /// Shorthand for `health_reporter.service()`.
+    pub fn from_health_reporter(health_reporter: HealthReporter) -> Self {
+        health_reporter.service()
+    }
 }
 
 impl fmt::Debug for HealthService {
@@ -343,20 +327,9 @@ impl fmt::Debug for HealthService {
     }
 }
 
-impl HealthService {
-    /// A service serving the statuses of `health_reporter`.
-    pub fn from_health_reporter(health_reporter: HealthReporter) -> Self {
-        health_reporter.service()
-    }
-
-    fn status(&self, name: &str) -> Option<u8> {
-        self.core.status(&self.shared, name)
-    }
-}
-
-fn response(status: u8) -> HealthCheckResponse {
+fn reply(status: Wire) -> HealthCheckResponse {
     HealthCheckResponse {
-        status: i32::from(status),
+        status: status as i32,
     }
 }
 
@@ -365,26 +338,28 @@ impl Health for HealthService {
         &self,
         request: Request<HealthCheckRequest>,
     ) -> Result<Response<HealthCheckResponse>, Status> {
-        let name = request.get_ref().service.as_str();
-        match self.status(name) {
-            Some(status) => Ok(Response::new(response(status))),
-            None => Err(Status::not_found("unknown service")),
-        }
+        let name = &request.get_ref().service;
+        let status = self
+            .local
+            .lookup(name)
+            .ok_or_else(|| Status::not_found(format!("no health status for service {name:?}")))?;
+        Ok(Response::new(reply(status.into())))
     }
 
     async fn list(
         &self,
         _request: Request<HealthListRequest>,
     ) -> Result<Response<HealthListResponse>, Status> {
-        let services = self.shared.read();
-        if services.len() > MAX_LIST_SERVICES {
+        let table = self.local.table();
+        if table.len() > LIST_LIMIT {
             return Err(Status::resource_exhausted(format!(
-                "server health list exceeds maximum capacity: {MAX_LIST_SERVICES}"
+                "{} services are registered, more than the {LIST_LIMIT} that List returns",
+                table.len()
             )));
         }
-        let statuses = services
+        let statuses = table
             .iter()
-            .map(|(name, cell)| (name.clone(), response(cell.load(Ordering::Acquire))))
+            .map(|(name, status)| (name.clone(), reply((*status).into())))
             .collect();
         Ok(Response::new(HealthListResponse { statuses }))
     }
@@ -395,33 +370,26 @@ impl Health for HealthService {
         &self,
         request: Request<HealthCheckRequest>,
     ) -> Result<Response<WatchStream>, Status> {
-        let id = self.core.next_watcher.get();
-        self.core.next_watcher.set(id + 1);
         Ok(Response::new(WatchStream {
-            service: self.clone(),
+            key: self.local.new_key(),
+            local: Rc::clone(&self.local),
             name: request.into_inner().service,
-            id,
-            last: None,
+            sent: None,
         }))
     }
 }
 
-/// The responses of a `Watch` call: the service's status now, then each
-/// change. An unknown service reports `SERVICE_UNKNOWN`, and the stream
-/// goes on, as the spec asks.
+/// The response stream of `Watch`.
+///
+/// It yields the watched service's status as soon as it is polled and
+/// after that only when the status differs from the last one sent. While
+/// the service isn't registered the status is `SERVICE_UNKNOWN`; the stream
+/// keeps going and reports the service once it shows up.
 pub struct WatchStream {
-    service: HealthService,
+    local: Rc<Local>,
+    key: u64,
     name: String,
-    id: u64,
-    last: Option<u8>,
-}
-
-impl fmt::Debug for WatchStream {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WatchStream")
-            .field("service", &self.name)
-            .finish()
-    }
+    sent: Option<Wire>,
 }
 
 impl Stream for WatchStream {
@@ -429,153 +397,182 @@ impl Stream for WatchStream {
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
-        let HealthService { shared, core } = &this.service;
-        // Start the relay and register before reading the status, so a
-        // change after the read wakes this stream.
-        core.start_relay(shared);
-        core.watchers
-            .borrow_mut()
-            .insert(this.id, cx.waker().clone());
-        let status = core
-            .status(shared, &this.name)
-            .unwrap_or(Wire::ServiceUnknown as u8);
-        if this.last == Some(status) {
+        // Park first: an update that lands after the lookup below then
+        // wakes this stream again.
+        this.local.park(this.key, cx.waker());
+        let now = this
+            .local
+            .lookup(&this.name)
+            .map_or(Wire::ServiceUnknown, Wire::from);
+        if this.sent == Some(now) {
             return Poll::Pending;
         }
-        this.last = Some(status);
-        Poll::Ready(Some(Ok(response(status))))
+        this.sent = Some(now);
+        Poll::Ready(Some(Ok(reply(now))))
     }
 }
 
 impl Drop for WatchStream {
     fn drop(&mut self) {
-        self.service.core.watchers.borrow_mut().remove(&self.id);
+        self.local.parked.borrow_mut().remove(&self.key);
+    }
+}
+
+impl fmt::Debug for WatchStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WatchStream")
+            .field("service", &self.name)
+            .field("last_sent", &self.sent)
+            .finish_non_exhaustive()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use futures_util::StreamExt;
-    use grpc_compio::{Code, Request, Status, rt};
+    use futures_util::{FutureExt, StreamExt};
+    use grpc_compio::{Code, Request, rt};
 
-    use crate::ServingStatus;
-    use crate::pb::HealthCheckRequest;
-    use crate::pb::health_check_response::ServingStatus as Wire;
-    use crate::pb::health_server::Health;
-    use crate::server::{HealthReporter, HealthService};
+    use super::*;
 
-    fn assert_serving_status(wire: i32, expected: Wire) {
-        assert_eq!(wire, expected as i32);
-    }
+    const ECHO: &str = "echo.Echo";
 
-    fn assert_grpc_status(wire: Option<Status>, expected: Code) {
-        let wire = wire.expect("status is not None").code();
-        assert_eq!(wire, expected);
-    }
-
-    fn make_test_service() -> (HealthReporter, HealthService) {
-        let health_reporter = HealthReporter::new();
-        health_reporter.set_service_status("TestService", ServingStatus::Unknown);
-        let health_service = HealthService::from_health_reporter(health_reporter.clone());
-        (health_reporter, health_service)
-    }
-
-    fn request(service: &str) -> Request<HealthCheckRequest> {
+    fn ask(service: &str) -> Request<HealthCheckRequest> {
         Request::new(HealthCheckRequest {
-            service: service.to_string(),
+            service: service.to_owned(),
         })
     }
 
+    async fn status_of(svc: &HealthService, service: &str) -> Result<Wire, Code> {
+        match svc.check(ask(service)).await {
+            Ok(resp) => Ok(Wire::try_from(resp.into_inner().status).unwrap()),
+            Err(status) => Err(status.code()),
+        }
+    }
+
+    async fn next_status(stream: &mut WatchStream) -> Wire {
+        let item = stream.next().await.expect("watch stream ended");
+        Wire::try_from(item.expect("watch failed").status).unwrap()
+    }
+
     #[test]
-    fn test_service_check() {
+    fn check_follows_the_reporter() {
         rt::test(|| async {
-            let (reporter, service) = make_test_service();
+            let reporter = HealthReporter::new();
+            let svc = reporter.service();
 
-            // Overall server health
-            let resp = service.check(request("")).await;
-            assert!(resp.is_ok());
-            let resp = resp.unwrap().into_inner();
-            assert_serving_status(resp.status, Wire::Serving);
+            assert_eq!(status_of(&svc, "").await, Ok(Wire::Serving));
+            assert_eq!(status_of(&svc, ECHO).await, Err(Code::NotFound));
 
-            // Unregistered service
-            let resp = service.check(request("Unregistered")).await;
-            assert!(resp.is_err());
-            assert_grpc_status(resp.err(), Code::NotFound);
+            reporter.set_service_status(ECHO, ServingStatus::NotServing);
+            assert_eq!(status_of(&svc, ECHO).await, Ok(Wire::NotServing));
+            assert_eq!(
+                reporter.service_status(ECHO),
+                Some(ServingStatus::NotServing)
+            );
 
-            // Registered service - initial state
-            let resp = service.check(request("TestService")).await;
-            assert!(resp.is_ok());
-            let resp = resp.unwrap().into_inner();
-            assert_serving_status(resp.status, Wire::Unknown);
+            reporter.set_service_status(ECHO, ServingStatus::Unknown);
+            assert_eq!(status_of(&svc, ECHO).await, Ok(Wire::Unknown));
 
-            // Registered service - updated state
-            reporter.set_service_status("TestService", ServingStatus::Serving);
-            let resp = service.check(request("TestService")).await;
-            assert!(resp.is_ok());
-            let resp = resp.unwrap().into_inner();
-            assert_serving_status(resp.status, Wire::Serving);
+            reporter.clear_service_status(ECHO);
+            assert_eq!(status_of(&svc, ECHO).await, Err(Code::NotFound));
+            assert_eq!(reporter.service_status(ECHO), None);
         });
     }
 
     #[test]
-    fn test_service_watch() {
+    fn shutdown_freezes_everything_as_not_serving() {
         rt::test(|| async {
-            let (reporter, service) = make_test_service();
+            let reporter = HealthReporter::new();
+            let svc = reporter.service();
+            reporter.set_service_status(ECHO, ServingStatus::Serving);
 
-            // Overall server health
-            let resp = service.watch(request("")).await;
-            assert!(resp.is_ok());
-            let mut resp = resp.unwrap().into_inner();
-            let item = resp
-                .next()
-                .await
-                .expect("streamed response is Some")
-                .expect("response is ok");
-            assert_serving_status(item.status, Wire::Serving);
+            reporter.shutdown();
+            assert_eq!(status_of(&svc, "").await, Ok(Wire::NotServing));
+            assert_eq!(status_of(&svc, ECHO).await, Ok(Wire::NotServing));
 
-            // Unregistered service: SERVICE_UNKNOWN, and the stream goes on
-            // (tonic-health fails with NOT_FOUND here; the spec says this).
-            let resp = service.watch(request("Unregistered")).await;
-            let mut unregistered = resp.unwrap().into_inner();
-            let item = unregistered.next().await.unwrap().unwrap();
-            assert_serving_status(item.status, Wire::ServiceUnknown);
+            // Ignored while shut down.
+            reporter.set_service_status(ECHO, ServingStatus::Serving);
+            reporter.set_service_status("late.Service", ServingStatus::Serving);
+            assert_eq!(status_of(&svc, ECHO).await, Ok(Wire::NotServing));
+            assert_eq!(status_of(&svc, "late.Service").await, Err(Code::NotFound));
 
-            // Registered service
-            let resp = service.watch(request("TestService")).await;
-            assert!(resp.is_ok());
-            let mut resp = resp.unwrap().into_inner();
-
-            // Registered service - initial state
-            let item = resp
-                .next()
-                .await
-                .expect("streamed response is Some")
-                .expect("response is ok");
-            assert_serving_status(item.status, Wire::Unknown);
-
-            // Registered service - updated state
-            reporter.set_service_status("TestService", ServingStatus::NotServing);
-            let item = resp
-                .next()
-                .await
-                .expect("streamed response is Some")
-                .expect("response is ok");
-            assert_serving_status(item.status, Wire::NotServing);
-
-            // Registered service - updated state
-            reporter.set_service_status("TestService", ServingStatus::Serving);
-            let item = resp
-                .next()
-                .await
-                .expect("streamed response is Some")
-                .expect("response is ok");
-            assert_serving_status(item.status, Wire::Serving);
-
-            // De-registered service: SERVICE_UNKNOWN (tonic-health ends the
-            // stream).
-            reporter.clear_service_status("TestService");
-            let item = resp.next().await.unwrap().unwrap();
-            assert_serving_status(item.status, Wire::ServiceUnknown);
+            reporter.resume();
+            assert_eq!(status_of(&svc, ECHO).await, Ok(Wire::Serving));
+            reporter.set_service_status(ECHO, ServingStatus::NotServing);
+            assert_eq!(status_of(&svc, ECHO).await, Ok(Wire::NotServing));
         });
+    }
+
+    #[test]
+    fn list_has_a_limit() {
+        rt::test(|| async {
+            let reporter = HealthReporter::new();
+            let svc = reporter.service();
+            // With the overall entry this makes exactly LIST_LIMIT.
+            for i in 1..LIST_LIMIT {
+                reporter.set_service_status(format!("svc{i}"), ServingStatus::Serving);
+            }
+            let listed = svc.list(Request::new(HealthListRequest {})).await.unwrap();
+            assert_eq!(listed.into_inner().statuses.len(), LIST_LIMIT);
+
+            reporter.set_service_status("one.TooMany", ServingStatus::Unknown);
+            let err = svc
+                .list(Request::new(HealthListRequest {}))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::ResourceExhausted);
+        });
+    }
+
+    #[test]
+    fn watch_reports_only_real_changes() {
+        rt::test(|| async {
+            let reporter = HealthReporter::new();
+            let svc = reporter.service();
+            let mut stream = svc.watch(ask(ECHO)).await.unwrap().into_inner();
+
+            assert_eq!(next_status(&mut stream).await, Wire::ServiceUnknown);
+
+            reporter.set_service_status(ECHO, ServingStatus::Serving);
+            assert_eq!(next_status(&mut stream).await, Wire::Serving);
+
+            // Setting the same status again sends nothing.
+            reporter.set_service_status(ECHO, ServingStatus::Serving);
+            assert!(stream.next().now_or_never().is_none());
+
+            // A change to another service sends nothing either.
+            reporter.set_service_status("other.Service", ServingStatus::NotServing);
+            assert!(stream.next().now_or_never().is_none());
+
+            reporter.shutdown();
+            assert_eq!(next_status(&mut stream).await, Wire::NotServing);
+
+            reporter.resume();
+            reporter.clear_service_status(ECHO);
+            assert_eq!(next_status(&mut stream).await, Wire::ServiceUnknown);
+        });
+    }
+
+    #[test]
+    fn dropped_watch_unparks() {
+        rt::test(|| async {
+            let reporter = HealthReporter::new();
+            let svc = reporter.service();
+            let mut stream = svc.watch(ask("")).await.unwrap().into_inner();
+            assert_eq!(next_status(&mut stream).await, Wire::Serving);
+            assert!(stream.next().now_or_never().is_none());
+            assert_eq!(svc.local.parked.borrow().len(), 1);
+            drop(stream);
+            assert!(svc.local.parked.borrow().is_empty());
+        });
+    }
+
+    #[test]
+    fn debug_lists_statuses() {
+        let reporter = HealthReporter::new();
+        reporter.set_service_status(ECHO, ServingStatus::NotServing);
+        let text = format!("{reporter:?}");
+        assert!(text.contains(r#""echo.Echo": NotServing"#), "{text}");
+        assert_eq!(ServingStatus::NotServing.to_string(), "NotServing");
     }
 }
