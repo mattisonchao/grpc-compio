@@ -1,0 +1,209 @@
+//! Call observers: sync hooks at the start and end of each call on a
+//! server, for metrics and tracing.
+
+use std::fmt;
+use std::net::SocketAddr;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use crate::metadata::MetadataMap;
+use crate::request::ConnectInfo;
+use crate::{Status, rt};
+
+/// Sees every call a server serves start, and makes a [`CallSpan`] that
+/// sees its messages and its end. Set with
+/// [`Server::observer`](crate::transport::Server::observer).
+///
+/// The hooks are sync and run on the call's core, inline with the call: they
+/// should only record. This is the place for metrics (calls, codes,
+/// latency, message counts) and tracing, in place of tower layers.
+///
+/// ```
+/// use std::cell::Cell;
+/// use std::rc::Rc;
+/// use std::time::Duration;
+///
+/// use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
+/// use grpc_compio::{Code, Status};
+///
+/// #[derive(Default)]
+/// struct CountErrors(Rc<Cell<u64>>);
+///
+/// struct Span(Rc<Cell<u64>>);
+///
+/// impl CallObserver for CountErrors {
+///     type Span = Span;
+///     fn on_start(&self, _call: &CallInfo<'_>) -> Span {
+///         Span(self.0.clone())
+///     }
+/// }
+///
+/// impl CallSpan for Span {
+///     fn on_end(self, status: &Status, _elapsed: Duration) {
+///         if status.code() != Code::Ok {
+///             self.0.set(self.0.get() + 1);
+///         }
+///     }
+/// }
+///
+/// let server = grpc_compio::transport::Server::builder().observer(CountErrors::default());
+/// ```
+pub trait CallObserver: 'static {
+    /// What follows one call from its start to its end.
+    type Span: CallSpan;
+
+    /// A call has started: its head arrived and names a service.
+    fn on_start(&self, call: &CallInfo<'_>) -> Self::Span;
+}
+
+/// One call, from its start to its end, as a [`CallObserver`] follows it.
+pub trait CallSpan: 'static {
+    /// The handler took a request message.
+    fn on_message_received(&self) {}
+
+    /// A response message went out to the transport.
+    fn on_message_sent(&self) {}
+
+    /// The call ended, `elapsed` after it started. Called exactly once per
+    /// call, with the status the client was sent: the handler's or an
+    /// interceptor's, `DeadlineExceeded` when the deadline passed, or
+    /// `Cancelled` when the client reset the call or the connection broke
+    /// (nothing is sent then).
+    fn on_end(self, status: &Status, elapsed: Duration);
+}
+
+/// What an observer learns about a call when it starts.
+#[derive(Debug)]
+pub struct CallInfo<'a> {
+    method: &'a str,
+    metadata: &'a MetadataMap,
+    peer: Option<SocketAddr>,
+}
+
+impl<'a> CallInfo<'a> {
+    /// The path the call names: `/package.Service/Method`.
+    pub fn method(&self) -> &'a str {
+        self.method
+    }
+
+    /// The call's request metadata, as the client sent it.
+    pub fn metadata(&self) -> &'a MetadataMap {
+        self.metadata
+    }
+
+    /// The client's address, when the transport has one.
+    pub fn peer(&self) -> Option<SocketAddr> {
+        self.peer
+    }
+}
+
+/// A `CallObserver` behind a pointer, so the server isn't generic over it.
+trait DynObserver {
+    fn start(&self, call: &CallInfo<'_>) -> Box<dyn DynSpan>;
+}
+
+impl<O: CallObserver> DynObserver for O {
+    fn start(&self, call: &CallInfo<'_>) -> Box<dyn DynSpan> {
+        Box::new(self.on_start(call))
+    }
+}
+
+trait DynSpan {
+    fn received(&self);
+    fn sent(&self);
+    fn end(self: Box<Self>, status: &Status, elapsed: Duration);
+}
+
+impl<S: CallSpan> DynSpan for S {
+    fn received(&self) {
+        self.on_message_received();
+    }
+
+    fn sent(&self) {
+        self.on_message_sent();
+    }
+
+    fn end(self: Box<Self>, status: &Status, elapsed: Duration) {
+        (*self).on_end(status, elapsed);
+    }
+}
+
+/// A server's observer, if it has one.
+#[derive(Clone, Default)]
+pub(crate) struct Observer(Option<Rc<dyn DynObserver>>);
+
+impl fmt::Debug for Observer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Some(CallObserver)"
+        } else {
+            "None"
+        })
+    }
+}
+
+impl Observer {
+    pub(crate) fn new(observer: impl CallObserver) -> Self {
+        Observer(Some(Rc::new(observer)))
+    }
+
+    /// Starts following the call of `head`, if there is an observer.
+    pub(crate) fn start(&self, head: &mut http::request::Parts) -> Option<ObservedCall> {
+        let observer = self.0.as_ref()?;
+        let start = rt::now();
+        let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
+        let info = CallInfo {
+            method: head.uri.path(),
+            metadata: &metadata,
+            peer: head
+                .extensions
+                .get::<ConnectInfo>()
+                .and_then(|info| info.remote),
+        };
+        let span = observer.start(&info);
+        head.headers = metadata.into_headers();
+        Some(ObservedCall {
+            span: Some(span),
+            start,
+        })
+    }
+}
+
+/// A call an observer follows. Ends it exactly once: with `end`, or as
+/// `Cancelled` when dropped before that.
+pub(crate) struct ObservedCall {
+    span: Option<Box<dyn DynSpan>>,
+    start: Instant,
+}
+
+impl ObservedCall {
+    pub(crate) fn received(&self) {
+        if let Some(span) = &self.span {
+            span.received();
+        }
+    }
+
+    pub(crate) fn sent(&self) {
+        if let Some(span) = &self.span {
+            span.sent();
+        }
+    }
+
+    pub(crate) fn end(mut self, status: &Status) {
+        self.end_with(status);
+    }
+
+    fn end_with(&mut self, status: &Status) {
+        if let Some(span) = self.span.take() {
+            span.end(status, rt::now().saturating_duration_since(self.start));
+        }
+    }
+}
+
+impl Drop for ObservedCall {
+    fn drop(&mut self) {
+        if self.span.is_some() {
+            self.end_with(&Status::cancelled("the call was dropped"));
+        }
+    }
+}

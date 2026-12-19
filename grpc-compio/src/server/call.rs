@@ -37,6 +37,7 @@ use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
 use crate::codec::{Chunk, MessageDeframer};
+use crate::service::ObservedCall;
 use crate::transport::stream::ServerStream;
 use crate::{Code, Status};
 
@@ -82,6 +83,8 @@ pub(crate) struct CallState<S: ServerStream> {
     finished: bool,
     /// The status of the first read or send that failed; it ends the call.
     failed: Option<Status>,
+    /// The server's observer following the call, if it has one.
+    observed: Option<ObservedCall>,
 }
 
 impl<S: ServerStream> CallState<S> {
@@ -99,7 +102,13 @@ impl<S: ServerStream> CallState<S> {
             sender: None,
             finished: false,
             failed: None,
+            observed: None,
         }
+    }
+
+    /// Has `observed` follow the call's messages and its end.
+    pub(crate) fn observe(&mut self, observed: Option<ObservedCall>) {
+        self.observed = observed;
     }
 
     /// Reads the request frames that have arrived. Ready when the client has
@@ -151,6 +160,8 @@ impl<S: ServerStream> CallState<S> {
             Poll::Ready(Ok(())) => {
                 if self.stream.send_data(chunk).is_err() {
                     self.fail(Status::cancelled("the client is gone"));
+                } else if let Some(observed) = &self.observed {
+                    observed.sent();
                 }
                 wake(&mut self.sender, cx);
                 Poll::Ready(())
@@ -177,6 +188,9 @@ impl<S: ServerStream> CallState<S> {
             ))),
             Ok(message) => {
                 self.release(false);
+                if let (Some(observed), Some(_)) = (&self.observed, &message) {
+                    observed.received();
+                }
                 Ok(message)
             }
             Err(status) => Err(self.fail(status)),
@@ -251,7 +265,12 @@ impl<S: ServerStream> CallState<S> {
         let status = match outcome {
             Outcome::Done(status) => status,
             Outcome::Expired => Status::deadline_exceeded("deadline exceeded"),
-            Outcome::Gone => return,
+            Outcome::Gone => {
+                if let Some(observed) = self.observed.take() {
+                    observed.end(&Status::cancelled("the client reset the call"));
+                }
+                return;
+            }
         };
         if self.headers_sent {
             let mut trailers = HeaderMap::new();
@@ -267,6 +286,9 @@ impl<S: ServerStream> CallState<S> {
                 &status,
             );
             let _ = self.stream.send_headers(answer, true);
+        }
+        if let Some(observed) = self.observed.take() {
+            observed.end(&status);
         }
     }
 }

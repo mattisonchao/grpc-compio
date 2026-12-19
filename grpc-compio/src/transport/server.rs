@@ -47,6 +47,7 @@ use crate::request::ConnectInfo;
 use crate::server::{
     Call, CallHandle, CallState, NamedService, Service, drive, head, trailers_only,
 };
+use crate::service::{CallObserver, ObservedCall, Observer};
 use crate::{Status, rt};
 
 /// How long a client has to start HTTP/2 on a new connection: grpc-go's
@@ -110,6 +111,7 @@ impl Default for Config {
 #[derive(Debug, Clone, Default)]
 pub struct Server {
     config: Config,
+    observer: Observer,
 }
 
 impl Server {
@@ -196,11 +198,21 @@ impl Server {
         self
     }
 
+    /// Has `observer` see every call start and end, for metrics and
+    /// tracing. See [`CallObserver`].
+    pub fn observer(mut self, observer: impl CallObserver) -> Self {
+        self.observer = Observer::new(observer);
+        self
+    }
+
     /// Adds a service and returns a router to add more and serve.
     pub fn add_service<S: NamedService + Service>(&mut self, service: S) -> Router {
         Router {
             config: self.config.clone(),
-            routes: Routes::default(),
+            routes: Routes {
+                observer: self.observer.clone(),
+                ..Routes::default()
+            },
         }
         .add_service(service)
     }
@@ -221,6 +233,7 @@ impl<S: Service> DynService for S {
 #[derive(Default, Clone)]
 struct Routes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
+    observer: Observer,
 }
 
 impl Routes {
@@ -649,6 +662,8 @@ fn serve_request(
             return;
         }
     };
+    head.extensions.insert(info);
+    let observed = routes.observer.start(&mut head);
     let Some(service) = routes.route(head.uri.path()).cloned() else {
         let status =
             Status::unimplemented(format!("unknown service {}", service_name(head.uri.path())));
@@ -659,6 +674,9 @@ fn serve_request(
             &status,
         );
         let _ = stream.send_headers(answer, true);
+        if let Some(observed) = observed {
+            observed.end(&status);
+        }
         return;
     };
     let timeout = match (start.timeout, config.timeout) {
@@ -666,11 +684,11 @@ fn serve_request(
         (a, b) => a.or(b),
     };
     let deadline = timeout.map(|timeout| rt::now() + timeout);
-    head.extensions.insert(info);
     let guard = CallGuard::new(calls);
     rt::spawn(run_call(
         service,
         head,
+        observed,
         deadline,
         start.content_type,
         stream,
@@ -690,6 +708,7 @@ fn service_name(path: &str) -> &str {
 async fn run_call<S: ServerStream>(
     service: Rc<dyn DynService>,
     head: http::request::Parts,
+    observed: Option<ObservedCall>,
     deadline: Option<std::time::Instant>,
     content_type: HeaderValue,
     stream: S,
@@ -700,6 +719,7 @@ async fn run_call<S: ServerStream>(
         content_type,
         DEFAULT_MAX_RECV_MESSAGE_SIZE,
     )));
+    state.borrow_mut().observe(observed);
     let handle: Rc<dyn CallHandle> = state.clone();
     let call = Call::new(head, deadline, handle);
     let outcome = drive(&state, deadline, service.call(call)).await;
