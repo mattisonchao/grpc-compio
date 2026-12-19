@@ -18,6 +18,7 @@ mod credentials;
 mod idle;
 mod keepalive;
 mod keepalive_pings;
+mod method_path;
 mod proxy;
 mod resolver;
 mod retry;

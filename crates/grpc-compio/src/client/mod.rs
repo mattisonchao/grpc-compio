@@ -278,6 +278,22 @@ impl Channel {
     }
 }
 
+/// Fails a method path that names no method: one without its leading `/`
+/// (`"a.B/C"`), or one a request can't carry. A server would answer it
+/// `UNIMPLEMENTED` (as grpc-go's and gRPC C++'s do), so the call fails so
+/// at once, without connecting: never `UNAVAILABLE`, which would have the
+/// caller retry a call that can't work.
+fn check_method_path(path: &str) -> Result<(), Status> {
+    let valid = path.starts_with('/') && http::uri::PathAndQuery::try_from(path).is_ok();
+    if valid {
+        Ok(())
+    } else {
+        Err(Status::unimplemented(format!(
+            "malformed method name: {path:?}"
+        )))
+    }
+}
+
 impl GrpcService for Channel {
     async fn call(
         &self,
@@ -285,6 +301,7 @@ impl GrpcService for Channel {
         mut request: Request<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
+        check_method_path(path)?;
         if let Some(credentials) = &self.credentials {
             credentials.apply(path, request.metadata_mut()).await?;
         }
