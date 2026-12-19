@@ -263,11 +263,10 @@ impl<C: Codec> Grpc<C> {
     {
         let (metadata, stream, _extensions) = response.into_parts();
         call.responses
-            .set_metadata(metadata.into_sanitized_headers());
+            .set_metadata(self.response_headers(metadata, encoding));
         // Headers go out now, as tonic does: a client may wait for them
         // before it sends its first message.
         call.responses.send_headers();
-            .set_metadata(self.response_headers(metadata, encoding));
         let mut stream = pin!(stream);
         let mut encoder = self.codec.encoder();
         loop {

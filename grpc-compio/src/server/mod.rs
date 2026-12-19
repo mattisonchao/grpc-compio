@@ -22,9 +22,8 @@ use http::{Extensions, HeaderMap, request};
 pub(crate) use self::call::{CallState, drive, trailers_only};
 pub use self::grpc::Grpc;
 use crate::Status;
-use crate::codec::Chunk;
-use crate::service::CallType;
 use crate::codec::{Chunk, CompressionEncoding};
+use crate::service::CallType;
 use crate::transport::stream::ServerStream;
 
 /// A service with a gRPC name, as generated code gives it: `package.Service`.

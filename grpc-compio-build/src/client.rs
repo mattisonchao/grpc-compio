@@ -103,6 +103,8 @@ pub(crate) fn generate_internal<T: Service>(
                     F: grpc_compio::service::Interceptor,
                 {
                     #service_ident::new(grpc_compio::service::InterceptedService::new(inner, interceptor))
+                }
+
                 /// Compress requests with the given encoding.
                 ///
                 /// This requires the server to support it otherwise it might respond with an
