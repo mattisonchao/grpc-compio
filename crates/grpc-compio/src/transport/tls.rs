@@ -28,12 +28,14 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use super::Error;
 
 mod reload;
+#[cfg(feature = "client")]
 mod verify;
 
 use reload::Reloading;
 pub use reload::{
     CertificateProvider, CertificateStore, KeyMaterial, PemFileWatcher, PemFileWatcherBuilder,
 };
+#[cfg(feature = "client")]
 pub use verify::{SanMatchers, ServerNameCheck, SubjectAltNames};
 
 /// A certificate provider, in a config that is `Debug` and `Clone`.
@@ -425,9 +427,11 @@ pub struct ClientTlsConfig {
 }
 
 /// A server name check, in a config that is `Debug` and `Clone`.
+#[cfg(feature = "client")]
 #[derive(Clone)]
 struct NameCheck(Arc<dyn ServerNameCheck>);
 
+#[cfg(feature = "client")]
 impl fmt::Debug for NameCheck {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ServerNameCheck")
@@ -443,12 +447,14 @@ impl fmt::Debug for NameCheck {
 /// [`Endpoint::transport_security`](crate::client::Endpoint::transport_security).
 /// With a [`certificate_provider`](ClientTlsConfig::certificate_provider),
 /// every endpoint it is applied to follows the provider's changes.
+#[cfg(feature = "client")]
 #[derive(Clone)]
 pub struct TransportSecurity {
     source: Source<ClientConfig>,
     domain_name: Option<String>,
 }
 
+#[cfg(feature = "client")]
 impl fmt::Debug for TransportSecurity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TransportSecurity")
@@ -457,6 +463,7 @@ impl fmt::Debug for TransportSecurity {
     }
 }
 
+#[cfg(feature = "client")]
 impl TransportSecurity {
     /// Builds `config` now.
     ///

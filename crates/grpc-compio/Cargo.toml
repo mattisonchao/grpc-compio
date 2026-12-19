@@ -16,7 +16,7 @@ default = ["client", "server", "prost", "io-uring", "polling"]
 # server (listeners, the server builder, generated servers). Shared types
 # (Status, metadata, codecs, Request and Response) build with either.
 client = ["dep:serde_json"]
-server = []
+server = ["dep:serde_json"]
 # compio drivers. With both on Linux, compio uses io_uring and falls back to
 # polling where io_uring is unavailable. macOS uses polling (kqueue).
 io-uring = ["compio/io-uring"]

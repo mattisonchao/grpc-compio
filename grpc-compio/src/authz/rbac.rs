@@ -102,7 +102,7 @@ impl StringMatch {
     }
 
     /// The value of an exact matcher, and whether it ignores case.
-    #[cfg(feature = "tls")]
+    #[cfg(all(feature = "tls", feature = "client"))]
     pub(crate) fn exact_value(&self) -> Option<(&str, bool)> {
         match &self.kind {
             StringKind::Exact(value) => Some((value, self.ignore_case)),

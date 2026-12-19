@@ -11,12 +11,18 @@
 //!   [`BearerToken`]; [`ChannelCredentials`] combine how connections are
 //!   secured with call credentials.
 
+#[cfg(feature = "client")]
 mod call;
+#[cfg(feature = "client")]
 mod channel;
 
+#[cfg(feature = "client")]
 pub use call::{BearerToken, CallCredentials, CallInfo, InvalidToken};
+#[cfg(feature = "client")]
 pub(crate) use call::{Binding, CallCredentialsList};
+#[cfg(feature = "client")]
 pub use channel::ChannelCredentials;
+#[cfg(feature = "client")]
 pub(crate) use channel::Kind as ChannelKind;
 
 /// How well a connection protects what goes over it, weakest first, as
