@@ -57,6 +57,11 @@ declare -A SERVER_UNSUPPORTED=(
 # gets an OAuth token from Google, and per_rpc_creds needs TLS too. They
 # run only where GCP credentials are. grpc-compio's own per_call_creds
 # (phase 0.3) checks per-call credentials against any server instead.
+# Likewise, gRPC C++'s observability_client checks gRPC observability log
+# names only by exporting the logs to Google Cloud Logging, so that check
+# belongs to the 0.7 GCP-credentials job and is not applicable here. obs.sh
+# compares the metric names; grpc-compio-logging's tests pin the call log's
+# names to the vendored binarylog.proto.
 NEEDS_CREDS="per_rpc_creds,compute_engine_creds,jwt_token_creds,oauth2_auth_token,google_default_credentials,compute_engine_channel_credentials"
 
 # Known upstream failures, per "client>server" pair: they run, report XFAIL
