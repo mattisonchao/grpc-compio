@@ -1,17 +1,25 @@
-//! Serving on several cores with real threads (compio only):
-//! `serve_per_core`, and `PerCoreServer::start` from async code.
+//! Serving on several cores. `serve_per_core` starts real threads (compio
+//! only); `PerCoreServer::start` runs on compio, and on compio-sim on the
+//! cores of one simulated process. Not under the built-in simulator.
 #![cfg(not(grpc_compio_sim))]
 
+#[cfg(compio_sim)]
+use crate::common;
+
 use std::collections::HashSet;
+use std::future::Future;
 
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::routing::{Core, CoreId};
 use grpc_compio::rt;
+#[cfg(not(compio_sim))]
+use grpc_compio::server::serve_per_core;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::server::{PerCoreServer, Router, Server, serve_per_core};
+use grpc_compio::server::{PerCoreServer, Router, Server};
 use grpc_compio::transport::Error;
 use grpc_compio::{Request, Response, Status};
+
 #[derive(Clone, PartialEq, prost::Message)]
 struct Msg {
     #[prost(string, tag = "1")]
@@ -28,9 +36,16 @@ impl NamedService for WhoAmI {
     const NAME: &'static str = "test.WhoAmI";
 }
 
-/// The name of the thread this code runs on.
+/// Where this code runs: its thread's name on compio, and its simulated
+/// core on compio-sim, named as `PerCoreServer` names its threads.
 fn running_on() -> String {
-    std::thread::current().name().unwrap_or("?").to_owned()
+    #[cfg(not(compio_sim))]
+    return std::thread::current().name().unwrap_or("?").to_owned();
+    #[cfg(compio_sim)]
+    return match compio_sim::process::core_index() {
+        Some(index) => format!("grpc-compio-core-{index}"),
+        None => "?".to_owned(),
+    };
 }
 
 impl Service for WhoAmI {
@@ -73,10 +88,20 @@ async fn ask(addr: std::net::SocketAddr, connections: usize) -> HashSet<String> 
     seen
 }
 
-/// Runs `body` where `PerCoreServer::start` can start `cores` cores.
+/// Runs `body` where `PerCoreServer::start` can start `cores` cores: on the
+/// test's thread on compio, and in a process with that many cores on
+/// compio-sim.
 async fn with_cores<T: 'static>(cores: usize, body: impl Future<Output = T> + 'static) -> T {
-    let _ = cores;
-    body.await
+    #[cfg(not(compio_sim))]
+    {
+        let _ = cores;
+        body.await
+    }
+    #[cfg(compio_sim)]
+    {
+        let process = compio_sim::process::Builder::new("server").cores(cores);
+        common::on_process(process, body).join().await
+    }
 }
 
 fn who_am_i(core: Core) -> Router {
@@ -91,7 +116,7 @@ fn started_cores_each_take_connections() {
                 .await
                 .unwrap();
             let seen = ask(server.local_addr().expect("a shared address"), 64).await;
-            if cfg!(target_os = "linux") {
+            if cfg!(any(target_os = "linux", compio_sim)) {
                 assert!(
                     seen.len() > 1,
                     "connections reached several cores: {seen:?}"
@@ -136,6 +161,9 @@ fn start_on_a_port_in_use_fails() {
     });
 }
 
+// serve_per_core starts threads, which compio-sim does not simulate; on
+// compio-sim the tests above start the cores with PerCoreServer::start.
+#[cfg(not(compio_sim))]
 #[test]
 fn calls_spread_across_cores_and_stay_on_their_core() {
     let server = serve_per_core(4, "127.0.0.1:0".parse().unwrap(), who_am_i).unwrap();
@@ -150,6 +178,7 @@ fn calls_spread_across_cores_and_stay_on_their_core() {
     server.join().unwrap();
 }
 
+#[cfg(not(compio_sim))]
 #[test]
 fn port_in_use_fails_at_once() {
     let a = serve_per_core(2, "127.0.0.1:0".parse().unwrap(), who_am_i).unwrap();
@@ -159,6 +188,7 @@ fn port_in_use_fails_at_once() {
     a.join().unwrap();
 }
 
+#[cfg(not(compio_sim))]
 #[test]
 fn wait_sees_threaded_cores_stop() {
     let a = serve_per_core(2, "127.0.0.1:0".parse().unwrap(), who_am_i).unwrap();
