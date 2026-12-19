@@ -90,6 +90,12 @@ impl PeerSettings {
         self
     }
 
+    /// Whether a SETTINGS frame (not an ACK) went by whole: what it says
+    /// is known.
+    pub(crate) fn settings_known(&self) -> bool {
+        self.settings_seen > 0
+    }
+
     /// Whether the first SETTINGS frame went by whole, and no other frame
     /// is under way.
     pub(crate) fn past_first_settings(&self) -> bool {

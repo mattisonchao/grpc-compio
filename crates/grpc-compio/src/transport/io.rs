@@ -17,11 +17,14 @@ use crate::rt;
 pub(crate) struct TrackedIo<I> {
     io: I,
     last_read: Rc<Cell<Instant>>,
-    /// Set once the peer's first frame shows to be SETTINGS: an HTTP/2
-    /// peer has spoken (and not, say, a TLS alert or an HTTP/1 reply).
+    /// Set once the peer's first frame, SETTINGS, has come whole: an HTTP/2
+    /// peer has spoken (and not, say, a TLS alert or an HTTP/1 reply), and
+    /// what it says (its limits) is known.
     has_read: Rc<Cell<bool>>,
     /// The first bytes read, up to a frame header's type byte.
     head: u8,
+    /// The peer's first frame shows to be SETTINGS.
+    settings_first: bool,
     /// Bytes read so far.
     read: Rc<Cell<u64>>,
     settings: PeerSettings,
@@ -53,6 +56,7 @@ impl<I> TrackedIo<I> {
                 last_read: last_read.clone(),
                 has_read: Rc::default(),
                 head: 0,
+                settings_first: false,
                 read: Rc::default(),
                 settings,
                 max_header_list_size: Rc::default(),
@@ -137,9 +141,12 @@ impl<I: AsyncRead + Unpin> AsyncRead for TrackedIo<I> {
             let seen = usize::from(self.head);
             if seen < 4 {
                 if let Some(&0x4) = fresh.get(3 - seen) {
-                    self.has_read.set(true);
+                    self.settings_first = true;
                 }
                 self.head = (seen + n).min(4) as u8;
+            }
+            if self.settings_first && !self.has_read.get() && self.settings.settings_known() {
+                self.has_read.set(true);
             }
         }
         Poll::Ready(Ok(()))
