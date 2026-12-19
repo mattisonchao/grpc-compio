@@ -459,7 +459,12 @@ impl Call {
     fn send_error(&self) -> Status {
         match &self.status {
             Some(status) if status.code() != Code::Ok => status.clone(),
-            _ => Status::unavailable("the call can't send any more"),
+            // A connection closed on purpose says why: CANCELLED for
+            // `Channel::close`.
+            _ => self
+                .stream
+                .closed()
+                .unwrap_or_else(|| Status::unavailable("the call can't send any more")),
         }
     }
 

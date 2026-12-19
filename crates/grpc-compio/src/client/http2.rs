@@ -536,6 +536,10 @@ impl CallStream for H2Call {
         self.refused
     }
 
+    fn closed(&self) -> Option<Status> {
+        self.http2.closed.borrow().clone()
+    }
+
     fn peer(&self) -> Peer {
         self.http2.peer.clone()
     }

@@ -388,6 +388,13 @@ fn code(reset: Reset) -> H3Code {
 }
 
 impl CallStream for H3Call {
+    fn closed(&self) -> Option<Status> {
+        self.http3
+            .closing
+            .get()
+            .then(|| Status::cancelled("grpc: the client connection is closing"))
+    }
+
     fn peer(&self) -> Peer {
         let connection = &self.http3.connection;
         Peer {

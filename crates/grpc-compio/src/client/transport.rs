@@ -80,6 +80,13 @@ pub(crate) trait CallStream {
         false
     }
 
+    /// Why the stream can no longer send, when its connection was closed
+    /// on purpose (`Channel::close`, a missed keep-alive): the status every
+    /// call on it ends with.
+    fn closed(&self) -> Option<Status> {
+        None
+    }
+
     /// The server the stream goes to, as far as its connection knows.
     fn peer(&self) -> Peer {
         Peer::default()

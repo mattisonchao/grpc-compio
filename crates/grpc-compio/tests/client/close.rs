@@ -1,0 +1,189 @@
+//! Closing a channel with calls in flight ends each of them promptly with
+//! CANCELLED, whichever way it waits: for its response, or to send.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use grpc_compio::client::{Channel, ClientStream, Endpoint, GrpcService};
+use grpc_compio::server::Call;
+use grpc_compio::transport::Server;
+use grpc_compio::{Code, Request, Status, rt};
+
+use crate::common::script::{Seen, forever, path, random, script};
+use crate::common::{Running, start};
+
+/// How long a call may take to end once its channel is closed.
+const PROMPTLY: Duration = Duration::from_secs(3);
+
+/// A server whose handlers hold their calls: `Hold` reads and sends
+/// nothing; `Head` sends its headers and one message, then holds.
+async fn holding(seen: &Seen) -> Running {
+    let seen = seen.clone();
+    let service = script(move |mut call: Call| {
+        let guard = seen.start(&call);
+        async move {
+            if call.method() == path("Head") {
+                call.responses.send_headers();
+                let _ = call.responses.send(Bytes::from_static(b"first")).await;
+            }
+            forever().await;
+            guard.finish(Status::internal("unreachable"))
+        }
+    });
+    start(service, Server::builder()).await
+}
+
+fn channel(running: &Running) -> Channel {
+    Endpoint::from_shared(format!("http://{}", running.addr))
+        .unwrap()
+        .connect_lazy()
+}
+
+async fn open(channel: &Channel, method: &str) -> ClientStream {
+    channel
+        .call(&path(method), Request::new(()), 4 * 1024 * 1024)
+        .await
+        .unwrap()
+}
+
+/// Waits until the server has `n` calls running.
+async fn running(seen: &Seen, n: usize) {
+    for _ in 0..500 {
+        if seen.running.get() >= n {
+            return;
+        }
+        rt::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the server has {} of {n} calls", seen.running.get());
+}
+
+/// Runs `work` on a task of its own, so the test can close the channel
+/// while it waits, and gives back what it ended with.
+fn spawn<T: 'static>(work: impl Future<Output = T> + 'static) -> Rc<RefCell<Option<T>>> {
+    let out = Rc::new(RefCell::new(None));
+    let slot = out.clone();
+    rt::spawn(async move {
+        let result = work.await;
+        *slot.borrow_mut() = Some(result);
+    })
+    .detach();
+    out
+}
+
+/// Waits up to `PROMPTLY` for `slot` to fill.
+async fn ended<T>(slot: &Rc<RefCell<Option<T>>>, what: &str) -> T {
+    let deadline = rt::now() + PROMPTLY;
+    while rt::now() < deadline {
+        if let Some(value) = slot.borrow_mut().take() {
+            return value;
+        }
+        rt::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("{what}: still waiting {PROMPTLY:?} after the channel was closed");
+}
+
+fn assert_cancelled<T: std::fmt::Debug>(result: Result<T, Status>, what: &str) {
+    match result {
+        Err(status) => assert_eq!(status.code(), Code::Cancelled, "{what}: {status:?}"),
+        Ok(value) => panic!("{what}: succeeded with {value:?}, want CANCELLED"),
+    }
+}
+
+#[test]
+fn unary_waiting_for_its_response() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = holding(&seen).await;
+        let channel = channel(&server);
+        let stream = open(&channel, "Hold").await;
+        stream.send_message(Bytes::from_static(b"x")).await.unwrap();
+        stream.close_send();
+        running(&seen, 1).await;
+        let result = spawn(async move { stream.headers().await.map(|_| ()) });
+        channel.close();
+        assert_cancelled(ended(&result, "the response head").await, "unary");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn server_stream_waiting_for_a_message() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = holding(&seen).await;
+        let channel = channel(&server);
+        let stream = open(&channel, "Head").await;
+        stream.send_message(Bytes::from_static(b"x")).await.unwrap();
+        stream.close_send();
+        stream.headers().await.unwrap();
+        assert_eq!(
+            stream.message().await.unwrap().as_deref(),
+            Some(&b"first"[..])
+        );
+        let result = spawn(async move { stream.message().await });
+        channel.close();
+        assert_cancelled(ended(&result, "the next message").await, "server streaming");
+        server.shutdown().await;
+    });
+}
+
+/// Sends until the server's window is full (the handler reads nothing), so
+/// the last send waits.
+async fn send_until_blocked(stream: &ClientStream) -> Result<(), Status> {
+    for i in 0..1024 {
+        stream.send_message(random(256 * 1024, i)).await?;
+    }
+    panic!("256 MiB went out to a server that reads nothing");
+}
+
+#[test]
+fn client_stream_waiting_to_send() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = holding(&seen).await;
+        let channel = channel(&server);
+        let stream = Rc::new(open(&channel, "Hold").await);
+        running(&seen, 1).await;
+        let sending = spawn({
+            let stream = stream.clone();
+            async move { send_until_blocked(&stream).await }
+        });
+        rt::sleep(Duration::from_millis(100)).await;
+        assert!(sending.borrow().is_none(), "the send should be waiting");
+        channel.close();
+        assert_cancelled(ended(&sending, "the send").await, "client streaming send");
+        assert_cancelled(
+            stream.headers().await.map(|_| ()),
+            "client streaming response",
+        );
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn bidi_stream_waiting_both_ways() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = holding(&seen).await;
+        let channel = channel(&server);
+        let stream = Rc::new(open(&channel, "Head").await);
+        stream.headers().await.unwrap();
+        stream.message().await.unwrap();
+        let reading = spawn({
+            let stream = stream.clone();
+            async move { stream.message().await }
+        });
+        let sending = spawn({
+            let stream = stream.clone();
+            async move { send_until_blocked(&stream).await }
+        });
+        rt::sleep(Duration::from_millis(100)).await;
+        assert!(reading.borrow().is_none() && sending.borrow().is_none());
+        channel.close();
+        assert_cancelled(ended(&reading, "the read").await, "bidi read");
+        assert_cancelled(ended(&sending, "the send").await, "bidi send");
+        server.shutdown().await;
+    });
+}
