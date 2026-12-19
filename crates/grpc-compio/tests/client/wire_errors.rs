@@ -1,0 +1,236 @@
+//! What a call fails with when the server's response is not a well-formed
+//! gRPC response: an HTTP error status, no or a bad `grpc-status`, a
+//! content type that isn't gRPC's, or a stream reset. A raw h2 server
+//! answers each call as its method name says.
+//!
+//! The expected codes are gRPC's HTTP-to-gRPC status mapping
+//! (`doc/http-grpc-status-mapping.md`) and the RST_STREAM table of
+//! PROTOCOL-HTTP2.md. gRPC C++, grpc-go and tonic were seen to give the same
+//! codes, except where a test says otherwise.
+
+use std::time::Duration;
+
+use bytes::Bytes;
+use grpc_compio::client::{Endpoint, Grpc as Client};
+use grpc_compio::codec::ProstCodec;
+use grpc_compio::{Code, Request, Status, rt};
+
+use crate::common;
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct Msg {
+    #[prost(bytes = "vec", tag = "1")]
+    body: Vec<u8>,
+}
+
+type Codec = ProstCodec<Msg, Msg>;
+
+/// How the server answers a call to `/test.Wire/<method>`:
+///
+/// - `http-<code>`: that HTTP status alone, ending the stream;
+/// - `http-<code>-grpc-<n>`: that HTTP status with `grpc-status: n`
+///   (Trailers-Only);
+/// - `trailers-only-no-status`: 200 and gRPC's content type, ending the
+///   stream with no `grpc-status`;
+/// - `no-status`: a message, then trailers without `grpc-status`;
+/// - `content-type-none`, `content-type-html`: a message and an OK status,
+///   under no content type or `text/html`;
+/// - `status-<v>`: Trailers-Only with `grpc-status: <v>`;
+/// - `reset-<n>`: RST_STREAM with error code n.
+fn answer(method: &str, respond: &mut h2::server::SendResponse<Bytes>) {
+    let head = |status: u16, headers: &[(&str, &str)]| {
+        let mut response = http::Response::builder().status(status);
+        for (name, value) in headers {
+            response = response.header(*name, *value);
+        }
+        response.body(()).unwrap()
+    };
+    const GRPC: (&str, &str) = ("content-type", "application/grpc");
+    let ok_trailers = || {
+        let mut trailers = http::HeaderMap::new();
+        trailers.insert("grpc-status", "0".parse().unwrap());
+        trailers
+    };
+    if let Some(code) = method.strip_prefix("reset-") {
+        respond.send_reset(h2::Reason::from(code.parse::<u32>().unwrap()));
+        return;
+    }
+    if let Some(rest) = method.strip_prefix("http-") {
+        let (status, grpc_status) = match rest.split_once("-grpc-") {
+            Some((status, code)) => (status, Some(code)),
+            None => (rest, None),
+        };
+        let status: u16 = status.parse().unwrap();
+        let response = match grpc_status {
+            Some(code) => head(status, &[GRPC, ("grpc-status", code)]),
+            None => head(status, &[]),
+        };
+        let _ = respond.send_response(response, true);
+        return;
+    }
+    if let Some(value) = method.strip_prefix("status-") {
+        let _ = respond.send_response(head(200, &[GRPC, ("grpc-status", value)]), true);
+        return;
+    }
+    match method {
+        "trailers-only-no-status" => {
+            let _ = respond.send_response(head(200, &[GRPC]), true);
+        }
+        "no-status" => {
+            let mut send = respond.send_response(head(200, &[GRPC]), false).unwrap();
+            let _ = send.send_data(common::framed(&[]), false);
+            let mut trailers = http::HeaderMap::new();
+            trailers.insert("x-other", "1".parse().unwrap());
+            let _ = send.send_trailers(trailers);
+        }
+        "content-type-none" | "content-type-html" => {
+            let headers: &[(&str, &str)] = if method == "content-type-html" {
+                &[("content-type", "text/html")]
+            } else {
+                &[]
+            };
+            let mut send = respond.send_response(head(200, headers), false).unwrap();
+            let _ = send.send_data(common::framed(&[]), false);
+            let _ = send.send_trailers(ok_trailers());
+        }
+        other => panic!("no answer for {other}"),
+    }
+}
+
+/// A server that answers each call as [`answer`] says.
+async fn serve() -> std::net::SocketAddr {
+    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt::spawn(async move {
+        while let Ok((io, _)) = listener.accept().await {
+            rt::spawn(async move {
+                let Ok(mut conn) = h2::server::handshake(io).await else {
+                    return;
+                };
+                while let Some(Ok((request, mut respond))) = conn.accept().await {
+                    let path = request.uri().path();
+                    let method = path.strip_prefix("/test.Wire/").unwrap_or(path).to_owned();
+                    answer(&method, &mut respond);
+                }
+            })
+            .detach();
+        }
+    })
+    .detach();
+    addr
+}
+
+fn client(addr: std::net::SocketAddr) -> Client<grpc_compio::client::Channel> {
+    let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+    Client::new(endpoint.connect_lazy())
+}
+
+/// Calls `/test.Wire/<method>` and returns how it failed.
+async fn fails(c: &Client<grpc_compio::client::Channel>, method: &str) -> Status {
+    let mut request = Request::new(Msg::default());
+    request.set_timeout(Duration::from_secs(5));
+    let result = c
+        .unary(request, &format!("/test.Wire/{method}"), Codec::default())
+        .await;
+    match result {
+        Ok(_) => panic!("{method}: the call succeeded"),
+        Err(status) => status,
+    }
+}
+
+/// An HTTP status with no `grpc-status` maps as gRPC's table says: 400
+/// INTERNAL, 401 UNAUTHENTICATED, 403 PERMISSION_DENIED, 404 UNIMPLEMENTED,
+/// 429, 502, 503 and 504 UNAVAILABLE, anything else UNKNOWN.
+#[test]
+fn an_http_status_without_grpc_status_maps_to_a_code() {
+    rt::test(|| async {
+        let c = client(serve().await);
+        let table = [
+            (400, Code::Internal),
+            (401, Code::Unauthenticated),
+            (403, Code::PermissionDenied),
+            (404, Code::Unimplemented),
+            (429, Code::Unavailable),
+            (500, Code::Unknown),
+            (502, Code::Unavailable),
+            (503, Code::Unavailable),
+            (504, Code::Unavailable),
+            (418, Code::Unknown),
+        ];
+        for (http, code) in table {
+            let status = fails(&c, &format!("http-{http}")).await;
+            assert_eq!(status.code(), code, "HTTP {http}: {status:?}");
+            assert!(
+                status.message().contains(&http.to_string()),
+                "HTTP {http}: the message names the HTTP status: {status:?}"
+            );
+        }
+        c.inner().close();
+    });
+}
+
+/// A `grpc-status` wins over the HTTP status it comes with.
+#[test]
+fn grpc_status_wins_over_the_http_status() {
+    rt::test(|| async {
+        let c = client(serve().await);
+        let status = fails(&c, "http-503-grpc-5").await;
+        assert_eq!(status.code(), Code::NotFound, "{status:?}");
+        let status = fails(&c, "http-404-grpc-8").await;
+        assert_eq!(status.code(), Code::ResourceExhausted, "{status:?}");
+        c.inner().close();
+    });
+}
+
+/// A response that ends without a `grpc-status`, in its trailers or as
+/// Trailers-Only, fails the call with INTERNAL.
+///
+/// gRPC C++, grpc-go and tonic were seen to fail it with UNKNOWN instead.
+#[test]
+fn a_response_without_grpc_status_is_internal() {
+    rt::test(|| async {
+        let c = client(serve().await);
+        for method in ["trailers-only-no-status", "no-status"] {
+            let status = fails(&c, method).await;
+            assert_eq!(status.code(), Code::Internal, "{method}: {status:?}");
+        }
+        c.inner().close();
+    });
+}
+
+/// A 200 response whose content type isn't gRPC's fails the call with
+/// UNKNOWN, as grpc-go does. (gRPC C++ and tonic were seen to read it
+/// anyway.)
+#[test]
+fn a_response_content_type_not_grpcs_is_unknown() {
+    rt::test(|| async {
+        let c = client(serve().await);
+        for method in ["content-type-none", "content-type-html"] {
+            let status = fails(&c, method).await;
+            assert_eq!(status.code(), Code::Unknown, "{method}: {status:?}");
+        }
+        c.inner().close();
+    });
+}
+
+/// A `grpc-status` that isn't a code gRPC defines is UNKNOWN. Seen
+/// elsewhere: tonic gives UNKNOWN for `abc` and `17`; grpc-go UNKNOWN for
+/// `abc` and code 17 as is; gRPC C++ INTERNAL for `abc` and UNKNOWN for
+/// `17`.
+#[test]
+fn an_unknown_or_unparseable_grpc_status_is_unknown() {
+    rt::test(|| async {
+        let c = client(serve().await);
+        for value in ["abc", "17", "-1", "01"] {
+            let status = fails(&c, &format!("status-{value}")).await;
+            assert_eq!(
+                status.code(),
+                Code::Unknown,
+                "grpc-status {value}: {status:?}"
+            );
+        }
+        c.inner().close();
+    });
+}

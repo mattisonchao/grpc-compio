@@ -28,3 +28,4 @@ mod resolver;
 mod retry;
 mod targets;
 mod timeout;
+mod wire_errors;
