@@ -1,0 +1,531 @@
+//! weighted_round_robin (gRFC A58): round_robin where each endpoint's share
+//! of calls follows a weight computed from its ORCA load reports, scheduled
+//! by earliest deadline first.
+//!
+//! An endpoint's weight is `qps / (utilization + eps / qps * penalty)`, from
+//! its latest report. A weight counts only after the endpoint has reported
+//! for `blackoutPeriod` and until no report came for
+//! `weightExpirationPeriod`. Endpoints without a usable weight get the mean
+//! of the others; with fewer than two usable weights every endpoint weighs
+//! the same. The picker is rebuilt with fresh weights every
+//! `weightUpdatePeriod`.
+//!
+//! Reports reach the policy through [`LoadBalancer::load_report`]; the
+//! channel feeds it the report in each call's trailers. The config's
+//! out-of-band settings (`enableOobLoadReport`, `oobReportingPeriod`) are
+//! parsed and kept for when the client has ORCA's out-of-band stream.
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value};
+
+use super::registry::optional;
+use super::round_robin::Eager;
+use super::{
+    Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
+    PickResult, Picked, PolicyBuilder, Registry, Rng, Update, config_of, publish_fixed,
+};
+use crate::Status;
+use crate::client::service_config::json::{self, Errors};
+
+pub(super) const NAME: &str = "weighted_round_robin";
+
+const MIN_WEIGHT_UPDATE_PERIOD: Duration = Duration::from_millis(100);
+
+pub(super) struct Builder;
+
+impl PolicyBuilder for Builder {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn parse_config(
+        &self,
+        config: &Map<String, Value>,
+        path: &str,
+        _registry: &Registry,
+        errors: &mut Errors,
+    ) -> Option<Rc<dyn LbConfig>> {
+        let duration = |key: &str, default: u64, errors: &mut Errors| {
+            optional(config, key, path, errors, json::duration)
+                .unwrap_or(Duration::from_secs(default))
+        };
+        let enable_oob = optional(config, "enableOobLoadReport", path, errors, json::boolean);
+        let oob_period = duration("oobReportingPeriod", 10, errors);
+        let blackout = duration("blackoutPeriod", 10, errors);
+        let expiration = duration("weightExpirationPeriod", 180, errors);
+        let update = duration("weightUpdatePeriod", 1, errors);
+        let mut penalty = 1.0;
+        if let Some(p) = optional(
+            config,
+            "errorUtilizationPenalty",
+            path,
+            errors,
+            json::number,
+        ) {
+            if p < 0.0 {
+                errors.add(
+                    &json::field(path, "errorUtilizationPenalty"),
+                    "must not be negative",
+                );
+                return None;
+            }
+            penalty = p;
+        }
+        Some(Rc::new(Config {
+            oob_reporting_period: enable_oob.unwrap_or(false).then_some(oob_period),
+            blackout_period: blackout,
+            weight_expiration_period: expiration,
+            weight_update_period: update.max(MIN_WEIGHT_UPDATE_PERIOD),
+            error_utilization_penalty: penalty,
+        }))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Config {
+    /// When set, reports should also come from an out-of-band stream to
+    /// each endpoint, with this period. Not used yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) oob_reporting_period: Option<Duration>,
+    pub(super) blackout_period: Duration,
+    pub(super) weight_expiration_period: Duration,
+    /// At least 100ms.
+    pub(super) weight_update_period: Duration,
+    pub(super) error_utilization_penalty: f64,
+}
+
+impl LbConfig for Config {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+        Box::new(WeightedRoundRobin {
+            config: self.clone(),
+            eager: Eager::default(),
+            weights: HashMap::new(),
+            next_update: None,
+            rng: Rng::new(seed),
+        })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// What the reports of one endpoint say.
+#[derive(Debug, Default, Clone)]
+struct Weight {
+    weight: f64,
+    /// When the current run of reports began; reset when the endpoint
+    /// reconnects or its weight expires.
+    non_empty_since: Option<Instant>,
+    last_updated: Option<Instant>,
+}
+
+impl Weight {
+    /// The weight to schedule with now; 0 while unknown, in blackout or
+    /// expired.
+    fn current(&mut self, now: Instant, config: &Config) -> f64 {
+        let Some(last) = self.last_updated else {
+            return 0.0;
+        };
+        if now.saturating_duration_since(last) >= config.weight_expiration_period {
+            self.non_empty_since = None;
+            return 0.0;
+        }
+        match self.non_empty_since {
+            Some(since)
+                if config.blackout_period.is_zero()
+                    || now.saturating_duration_since(since) >= config.blackout_period =>
+            {
+                self.weight
+            }
+            _ => 0.0,
+        }
+    }
+}
+
+struct WeightedRoundRobin {
+    config: Config,
+    eager: Eager,
+    weights: HashMap<EndpointId, Weight>,
+    /// When the picker is next rebuilt with fresh weights, while ready.
+    next_update: Option<Instant>,
+    rng: Rng,
+}
+
+impl WeightedRoundRobin {
+    fn publish(&mut self, now: Instant, out: &mut Output) {
+        let state = self.eager.endpoints.aggregate();
+        if !state.is_ready() {
+            self.next_update = None;
+            return publish_fixed(state, out);
+        }
+        let mut ready = Vec::new();
+        let mut weights = Vec::new();
+        for t in self.eager.endpoints.ready() {
+            let id = t.endpoint.id;
+            ready.push(id);
+            weights.push(
+                self.weights
+                    .entry(id)
+                    .or_default()
+                    .current(now, &self.config),
+            );
+        }
+        let usable: Vec<f64> = weights.iter().copied().filter(|w| *w > 0.0).collect();
+        if usable.len() < 2 {
+            weights.fill(1.0);
+        } else {
+            let mean = usable.iter().sum::<f64>() / usable.len() as f64;
+            for w in &mut weights {
+                if *w <= 0.0 {
+                    *w = mean;
+                }
+            }
+        }
+        let picker = Edf::new(ready, &weights, &mut self.rng);
+        out.publish(Connectivity::Ready, Rc::new(picker));
+        self.next_update = Some(now + self.config.weight_update_period);
+    }
+}
+
+impl LoadBalancer for WeightedRoundRobin {
+    fn update(&mut self, update: Update, now: Instant, out: &mut Output) -> Result<(), Status> {
+        self.config = config_of(&*update.config, NAME)?;
+        self.eager.update(update.endpoints, out)?;
+        let endpoints = &self.eager.endpoints;
+        self.weights.retain(|id, _| endpoints.get(*id).is_some());
+        self.publish(now, out);
+        Ok(())
+    }
+
+    fn endpoint_state(
+        &mut self,
+        id: EndpointId,
+        state: &Connectivity,
+        now: Instant,
+        out: &mut Output,
+    ) {
+        let Some(change) = self.eager.endpoint_state(id, state, out) else {
+            return;
+        };
+        if state.is_ready() && !change.was_ready {
+            // Reconnected: its weight goes through the blackout again.
+            if let Some(w) = self.weights.get_mut(&id) {
+                w.non_empty_since = None;
+            }
+        }
+        self.publish(now, out);
+    }
+
+    fn load_report(
+        &mut self,
+        id: EndpointId,
+        report: &LoadReport,
+        now: Instant,
+        _out: &mut Output,
+    ) {
+        if self.eager.endpoints.get(id).is_none() {
+            return;
+        }
+        let utilization = if report.application_utilization > 0.0 {
+            report.application_utilization
+        } else {
+            report.cpu_utilization
+        };
+        if report.qps <= 0.0 || utilization <= 0.0 {
+            return;
+        }
+        let penalty = report.eps / report.qps * self.config.error_utilization_penalty;
+        let w = self.weights.entry(id).or_default();
+        w.weight = report.qps / (utilization + penalty);
+        w.non_empty_since.get_or_insert(now);
+        w.last_updated = Some(now);
+        // The new weight is used from the next scheduled update.
+    }
+
+    fn exit_idle(&mut self, _now: Instant, out: &mut Output) {
+        self.eager.exit_idle(out);
+    }
+
+    fn timer(&mut self, now: Instant, out: &mut Output) {
+        if self.next_update.is_some_and(|at| at <= now) {
+            self.publish(now, out);
+        }
+    }
+
+    fn poll_timeout(&self) -> Option<Instant> {
+        self.next_update
+    }
+}
+
+/// An entry of the EDF queue: the endpoint at `index` is due at `deadline`.
+#[derive(Debug, Clone, Copy)]
+struct Due {
+    deadline: f64,
+    index: usize,
+}
+
+impl PartialEq for Due {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Due {}
+
+impl PartialOrd for Due {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Due {
+    /// Reversed, so the max-heap pops the earliest deadline, then the
+    /// lowest index.
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .deadline
+            .total_cmp(&self.deadline)
+            .then(other.index.cmp(&self.index))
+    }
+}
+
+/// Earliest deadline first: each endpoint is due every `1 / weight`, from a
+/// random start within its first period; a pick takes the endpoint due
+/// first and moves its deadline on.
+struct Edf {
+    ready: Vec<EndpointId>,
+    /// `1 / weight` per endpoint.
+    periods: Vec<f64>,
+    queue: RefCell<BinaryHeap<Due>>,
+}
+
+impl Edf {
+    fn new(ready: Vec<EndpointId>, weights: &[f64], rng: &mut Rng) -> Self {
+        let periods: Vec<f64> = weights.iter().map(|w| 1.0 / w).collect();
+        let queue = periods
+            .iter()
+            .enumerate()
+            .map(|(index, period)| Due {
+                deadline: rng.unit() * period,
+                index,
+            })
+            .collect();
+        Edf {
+            ready,
+            periods,
+            queue: RefCell::new(queue),
+        }
+    }
+}
+
+impl EndpointPicker for Edf {
+    fn pick(&self, _call: &PickArgs<'_>) -> PickResult {
+        let mut queue = self.queue.borrow_mut();
+        let mut due = queue.pop().expect("a ready endpoint");
+        let endpoint = self.ready[due.index];
+        due.deadline += self.periods[due.index];
+        queue.push(due);
+        PickResult::Ready(Picked::new(endpoint))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{Harness, S, config, config_errors, endpoints, failure};
+    use super::*;
+
+    const WRR: &str = r#"[{"weighted_round_robin": {}}]"#;
+
+    fn parsed(json: &str) -> Config {
+        config(json)
+            .as_any()
+            .downcast_ref::<Config>()
+            .unwrap()
+            .clone()
+    }
+
+    fn report(qps: f64, cpu: f64) -> LoadReport {
+        LoadReport {
+            qps,
+            cpu_utilization: cpu,
+            ..LoadReport::default()
+        }
+    }
+
+    #[test]
+    fn config_defaults_and_bounds() {
+        let c = parsed(WRR);
+        assert_eq!(c.oob_reporting_period, None);
+        assert_eq!(c.blackout_period, Duration::from_secs(10));
+        assert_eq!(c.weight_expiration_period, Duration::from_secs(180));
+        assert_eq!(c.weight_update_period, Duration::from_secs(1));
+        assert_eq!(c.error_utilization_penalty, 1.0);
+        let c = parsed(
+            r#"[{"weighted_round_robin": {"enableOobLoadReport": true, "oobReportingPeriod": "5s",
+                "weightUpdatePeriod": "0.01s", "errorUtilizationPenalty": 0.5}}]"#,
+        );
+        assert_eq!(c.oob_reporting_period, Some(Duration::from_secs(5)));
+        assert_eq!(c.weight_update_period, MIN_WEIGHT_UPDATE_PERIOD);
+        assert_eq!(c.error_utilization_penalty, 0.5);
+        assert_eq!(
+            config_errors(r#"[{"weighted_round_robin": {"errorUtilizationPenalty": -1}}]"#)[0].0,
+            "loadBalancingConfig[0].weighted_round_robin.errorUtilizationPenalty"
+        );
+        assert_eq!(
+            config_errors(r#"[{"weighted_round_robin": {"blackoutPeriod": "x"}}]"#)[0].0,
+            "loadBalancingConfig[0].weighted_round_robin.blackoutPeriod"
+        );
+    }
+
+    fn ready_harness(json: &str, n: u64) -> Harness {
+        let mut h = Harness::new(json);
+        h.update(endpoints(1..=n)).unwrap();
+        h.ready(1..=n);
+        h
+    }
+
+    #[test]
+    fn without_weights_it_is_round_robin() {
+        let h = ready_harness(WRR, 3);
+        let spread = h.spread(300);
+        assert_eq!(
+            spread.values().copied().collect::<Vec<_>>(),
+            [100, 100, 100]
+        );
+    }
+
+    #[test]
+    fn weights_apply_after_blackout_and_update_period() {
+        let mut h = ready_harness(WRR, 2);
+        // qps / utilization: 100 and 300.
+        h.report(1, report(100.0, 1.0));
+        h.report(2, report(300.0, 1.0));
+        h.advance(Duration::from_secs(5));
+        // In blackout: still even.
+        let s = h.spread(400);
+        assert_eq!(s[&1], 200);
+        // Keep reporting; after 10s of reports the weights count.
+        h.advance(Duration::from_secs(5));
+        h.report(1, report(100.0, 1.0));
+        h.report(2, report(300.0, 1.0));
+        h.advance(Duration::from_secs(1));
+        let s = h.spread(400);
+        assert_eq!((s[&1], s[&2]), (100, 300));
+    }
+
+    #[test]
+    fn weights_expire_without_reports() {
+        let config = r#"[{"weighted_round_robin": {"blackoutPeriod": "0s", "weightExpirationPeriod": "60s"}}]"#;
+        let mut h = ready_harness(config, 2);
+        h.report(1, report(100.0, 1.0));
+        h.report(2, report(300.0, 1.0));
+        h.advance(Duration::from_secs(1));
+        assert_eq!(h.spread(400)[&1], 100);
+        h.advance(Duration::from_secs(60));
+        assert_eq!(h.spread(400)[&1], 200);
+    }
+
+    #[test]
+    fn unknown_weights_get_the_mean() {
+        let config = r#"[{"weighted_round_robin": {"blackoutPeriod": "0s"}}]"#;
+        let mut h = ready_harness(config, 3);
+        h.report(1, report(100.0, 1.0));
+        h.report(2, report(300.0, 1.0));
+        h.advance(Duration::from_secs(1));
+        // Endpoint 3 weighs the mean, 200.
+        let s = h.spread(600);
+        assert_eq!((s[&1], s[&2], s[&3]), (100, 300, 200));
+    }
+
+    #[test]
+    fn error_rate_penalty_and_application_utilization() {
+        let config = r#"[{"weighted_round_robin": {"blackoutPeriod": "0s", "errorUtilizationPenalty": 2.0}}]"#;
+        let mut h = ready_harness(config, 2);
+        // 100 / (0.5 + 50/100 * 2) = 100 / 1.5.
+        h.report(
+            1,
+            LoadReport {
+                qps: 100.0,
+                eps: 50.0,
+                cpu_utilization: 0.9,
+                application_utilization: 0.5,
+            },
+        );
+        // 200 / 3 = 100 / 1.5: the same weight.
+        h.report(2, report(200.0, 3.0));
+        h.advance(Duration::from_secs(1));
+        let s = h.spread(400);
+        assert_eq!((s[&1], s[&2]), (200, 200));
+        // Reports without qps or utilization are ignored.
+        h.report(2, report(0.0, 1.0));
+        h.report(2, report(10.0, 0.0));
+        h.advance(Duration::from_secs(1));
+        assert_eq!(h.spread(400)[&2], 200);
+    }
+
+    #[test]
+    fn reconnecting_restarts_the_blackout() {
+        let config = r#"[{"weighted_round_robin": {"blackoutPeriod": "10s"}}]"#;
+        let mut h = ready_harness(config, 2);
+        for _ in 0..11 {
+            h.report(1, report(100.0, 1.0));
+            h.report(2, report(300.0, 1.0));
+            h.advance(Duration::from_secs(1));
+        }
+        assert_eq!(h.spread(400)[&1], 100);
+        h.set(2, failure("lost"));
+        h.set(2, Connectivity::Ready);
+        h.report(1, report(100.0, 1.0));
+        h.report(2, report(300.0, 1.0));
+        h.advance(Duration::from_secs(1));
+        // Endpoint 2 is in blackout again: only one usable weight.
+        assert_eq!(h.spread(400)[&1], 200);
+    }
+
+    #[test]
+    fn edf_interleaves_by_weight() {
+        let mut rng = Rng::new(1);
+        let edf = Edf::new(vec![10, 20], &[1.0, 2.0], &mut rng);
+        let md = crate::metadata::MetadataMap::new();
+        let args = PickArgs {
+            metadata: &md,
+            hash: None,
+        };
+        let picks: Vec<EndpointId> = (0..30)
+            .map(|_| match edf.pick(&args) {
+                PickResult::Ready(p) => p.endpoint,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // Every window of three picks has endpoint 20 twice, give or take
+        // one at the start.
+        for w in picks[3..].chunks(3) {
+            let n = w.iter().filter(|&&e| e == 20).count();
+            assert!((1..=3).contains(&n), "{picks:?}");
+        }
+        assert_eq!(picks.iter().filter(|&&e| e == 20).count(), 20);
+    }
+
+    #[test]
+    fn timer_runs_only_while_ready() {
+        let mut h = Harness::new(WRR);
+        h.update(endpoints([1])).unwrap();
+        assert_eq!(h.lb.poll_timeout(), None);
+        h.ready([1]);
+        assert_eq!(h.lb.poll_timeout(), Some(h.now + Duration::from_secs(1)));
+        h.set(1, failure("x"));
+        assert_eq!(h.lb.poll_timeout(), None);
+        assert_eq!(h.state(), S::Failure("x".into()));
+    }
+}

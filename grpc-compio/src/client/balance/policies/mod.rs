@@ -80,6 +80,7 @@ mod pick_first;
 mod registry;
 mod ring_hash;
 mod round_robin;
+mod weighted_round_robin;
 mod xxhash;
 
 #[cfg(test)]
