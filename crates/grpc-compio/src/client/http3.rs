@@ -302,6 +302,10 @@ impl Drop for Http3 {
 }
 
 impl ClientTransport for Http3 {
+    fn peer(&self) -> Peer {
+        peer_of(&self.connection)
+    }
+
     fn is_ended(&self) -> bool {
         // A connection the server is closing (GOAWAY) takes no new calls.
         self.ended.is_set() || self.calls.closing.get() || self.send_request.is_closing()
@@ -586,6 +590,16 @@ fn sent(send: &mut SendHalf, result: Result<Result<(), StreamError>, H3Code>) ->
     }
 }
 
+/// Who is at the other end of `connection`.
+fn peer_of(connection: &compio::quic::Connection) -> Peer {
+    Peer {
+        addr: Some(connection.remote_address()),
+        certs: connection
+            .peer_identity()
+            .map(|chain| std::sync::Arc::new(*chain)),
+    }
+}
+
 fn code(reset: Reset) -> H3Code {
     match reset {
         Reset::Cancel => H3Code::H3_REQUEST_CANCELLED,
@@ -600,13 +614,7 @@ impl CallStream for H3Call {
     }
 
     fn peer(&self) -> Peer {
-        let connection = &self.http3.connection;
-        Peer {
-            addr: Some(connection.remote_address()),
-            certs: connection
-                .peer_identity()
-                .map(|chain| std::sync::Arc::new(*chain)),
-        }
+        peer_of(&self.http3.connection)
     }
 
     /// The send in flight is the back-pressure: QUIC takes it once the

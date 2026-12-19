@@ -132,6 +132,12 @@ pub(crate) trait ClientTransport {
     /// Calls open or being opened on it.
     fn load(&self) -> usize;
 
+    /// The server, as far as the connection knows: for checking a call's
+    /// authority against its certificate before the call opens.
+    fn peer(&self) -> Peer {
+        Peer::default()
+    }
+
     /// The server's limit of concurrent streams, once it has sent one.
     fn stream_limit(&self) -> Option<u32> {
         None

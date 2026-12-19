@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bytes::Bytes;
+use http::uri::Authority;
 use http::{HeaderValue, Uri};
 
 use super::Channel;
@@ -59,6 +60,8 @@ pub(crate) enum Target {
 #[derive(Debug, Clone)]
 pub struct Endpoint {
     uri: Uri,
+    /// The `:authority` calls carry instead of the URI's.
+    authority: Option<Authority>,
     target: Target,
     connect_timeout: Duration,
     timeout: Option<Duration>,
@@ -124,9 +127,13 @@ impl Endpoint {
         // `host` keeps the brackets of an IPv6 address.
         let host = self.uri.host()?;
         let mut parts = self.uri.clone().into_parts();
+        // Calls keep naming the server as before: the port is where they
+        // go, not who they are for.
+        let authority = self.authority.clone().or_else(|| parts.authority.clone());
         parts.authority = Some(format!("{host}:{port}").parse().ok()?);
         Some(Endpoint {
             uri: Uri::from_parts(parts).ok()?,
+            authority,
             ..self.clone()
         })
     }
@@ -134,6 +141,7 @@ impl Endpoint {
     fn with_target(uri: Uri, target: Target) -> Self {
         Endpoint {
             uri,
+            authority: None,
             target,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             timeout: None,
@@ -226,6 +234,37 @@ impl Endpoint {
     /// (`http://localhost`).
     pub fn uri(&self) -> &Uri {
         &self.uri
+    }
+
+    /// Sets the `:authority` every call carries, in place of the one the
+    /// URI gives (its `host:port`): for a server behind a proxy or ingress
+    /// that routes by virtual host. As gRPC's default authority channel
+    /// argument and tonic's `Endpoint::origin`.
+    /// [`Request::set_authority`](crate::Request::set_authority) overrides
+    /// it for one call.
+    ///
+    /// Only the header changes. Connections still go to the URI's host, and
+    /// over TLS the server name sent and checked is still
+    /// `ClientTlsConfig::domain_name`, else the URI's host: set
+    /// `domain_name` too when the server's certificate names the
+    /// authority. Call credentials name the service by this authority.
+    ///
+    /// ```
+    /// # use grpc_compio::client::Endpoint;
+    /// let endpoint = Endpoint::from_static("http://10.0.0.7:8080")
+    ///     .authority("api.example.com".parse().expect("a valid authority"));
+    /// ```
+    #[doc(alias = "origin")]
+    #[doc(alias = "default_authority")]
+    pub fn authority(mut self, authority: Authority) -> Self {
+        self.authority = Some(authority);
+        self
+    }
+
+    /// The `:authority` calls carry: the one set by
+    /// [`authority`](Self::authority), else the URI's.
+    pub(crate) fn authority_value(&self) -> Option<&Authority> {
+        self.authority.as_ref().or_else(|| self.uri.authority())
     }
 
     /// The service config the channel's calls follow: each call's timeout,
@@ -701,7 +740,7 @@ impl Endpoint {
     pub(crate) fn call_credentials_binding(
         &self,
     ) -> Option<std::rc::Rc<crate::credentials::Binding>> {
-        let authority = self.uri.authority().map_or("", |a| a.as_str());
+        let authority = self.authority_value().map_or("", Authority::as_str);
         crate::credentials::Binding::new(
             &self.call_credentials,
             authority,

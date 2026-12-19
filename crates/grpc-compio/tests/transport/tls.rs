@@ -105,7 +105,8 @@ struct Num {
 }
 
 /// Echoes, and answers with the number of the client's certificates (-1 for
-/// none) and its leaf certificate in `x-peer-cert-bin`.
+/// none), its leaf certificate in `x-peer-cert-bin` and the call's authority
+/// in `x-authority`.
 struct Svc;
 
 impl NamedService for Svc {
@@ -115,12 +116,15 @@ impl NamedService for Svc {
 impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
         let on_call = call.peer_certs().map(|c| c.len());
+        let authority = call.authority().unwrap_or("-").to_owned();
         let mut grpc = Grpc::new(ProstCodec::<Num, Num>::default());
-        grpc.unary(call, |req| async move {
+        grpc.unary(call, move |req| async move {
             let certs = req.peer_certs();
             assert_eq!(certs.as_ref().map(|c| c.len()), on_call);
             let count = certs.as_ref().map_or(-1, |c| c.len() as i64);
             let mut resp = Response::new(Num { value: count });
+            resp.metadata_mut()
+                .insert("x-authority", authority.parse().unwrap());
             if let Some(leaf) = certs.as_ref().and_then(|c| c.first()) {
                 resp.metadata_mut()
                     .insert_bin("x-peer-cert-bin", MetadataValue::from_bytes(leaf.as_ref()));
@@ -582,6 +586,88 @@ fn client_domain_name_overrides_the_host() {
                 client_tls(&pki).domain_name("elsewhere.example"),
             );
             assert_eq!(echo(&c).await.unwrap().into_inner().value, -1);
+            server.shutdown().await;
+        }
+    });
+}
+
+/// The authority the server saw for one call on `c`, naming `authority`.
+async fn authority_seen(c: &Client, authority: Option<&str>) -> Result<String, Status> {
+    let mut req = Request::new(Num { value: 1 });
+    if let Some(authority) = authority {
+        req.set_authority(authority.parse().unwrap());
+    }
+    let resp = c
+        .unary(req, "/test.Svc/Echo", ProstCodec::<Num, Num>::default())
+        .await?;
+    Ok(resp
+        .metadata()
+        .get("x-authority")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned())
+}
+
+#[test]
+fn client_authority_overrides_keep_the_tls_name() {
+    let pki = Pki::with_server_names(&["127.0.0.1", "tenant.example"]);
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = start_tls(tls_server(&pki)).await;
+            // The channel's default authority changes only the header: the
+            // handshake still checks the address the endpoint names.
+            let endpoint = Endpoint::from_shared(format!("https://{}", server.addr))
+                .unwrap()
+                .authority("virtual.example".parse().unwrap())
+                .tls_config(client_tls(&pki))
+                .unwrap();
+            let c = Client::new(endpoint.connect_lazy());
+            assert_eq!(authority_seen(&c, None).await.unwrap(), "virtual.example");
+            // A call may name a host the server's certificate is valid for.
+            assert_eq!(
+                authority_seen(&c, Some("tenant.example:443"))
+                    .await
+                    .unwrap(),
+                "tenant.example:443"
+            );
+            assert_eq!(
+                authority_seen(&c, Some("127.0.0.1:1")).await.unwrap(),
+                "127.0.0.1:1"
+            );
+            // Any other fails before it is sent, as in gRPC C++.
+            let err = authority_seen(&c, Some("evil.example")).await.unwrap_err();
+            assert_eq!(err.code(), Code::Unauthenticated, "{err:?}");
+            assert!(err.message().contains("evil.example"), "{err:?}");
+            // The connection is fine for the calls that follow.
+            assert_eq!(authority_seen(&c, None).await.unwrap(), "virtual.example");
+            server.shutdown().await;
+        }
+    });
+}
+
+#[test]
+fn client_authority_matches_the_domain_name() {
+    let pki = Pki::with_server_names(&["elsewhere.example"]);
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = start_tls(tls_server(&pki)).await;
+            let c = client(
+                server.addr,
+                client_tls(&pki).domain_name("elsewhere.example"),
+            );
+            // Without an override, the address is the authority, as before.
+            assert_eq!(
+                authority_seen(&c, None).await.unwrap(),
+                server.addr.to_string()
+            );
+            // The name the handshake checked is always allowed.
+            assert_eq!(
+                authority_seen(&c, Some("elsewhere.example")).await.unwrap(),
+                "elsewhere.example"
+            );
             server.shutdown().await;
         }
     });

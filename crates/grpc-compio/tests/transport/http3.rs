@@ -272,6 +272,40 @@ fn handler_reads_authority_and_path() {
 }
 
 #[test]
+fn authority_overrides_reach_the_handler() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let head = |c: Client<Channel>, authority: Option<&'static str>| async move {
+            let mut req = Request::new(num(1));
+            if let Some(authority) = authority {
+                req.set_authority(authority.parse().unwrap());
+            }
+            let resp = c.unary(req, "/test.Svc/Head", Codec::default()).await?;
+            let seen = resp.metadata().get("x-authority").unwrap();
+            Ok::<_, Status>(seen.to_str().unwrap().to_owned())
+        };
+        // The channel's default replaces the target's; QUIC still dials the
+        // address and checks its certificate.
+        let channel = server
+            .endpoint()
+            .authority("virtual.example".parse().unwrap())
+            .connect_lazy();
+        let c = Client::new(channel);
+        assert_eq!(head(c.clone(), None).await.unwrap(), "virtual.example");
+        // A call's own replaces both; the certificate is valid for it.
+        assert_eq!(
+            head(c.clone(), Some("localhost:8443")).await.unwrap(),
+            "localhost:8443"
+        );
+        // One the certificate is not valid for fails before it is sent.
+        let err = head(c.clone(), Some("other.example")).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unauthenticated, "{err:?}");
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
 fn error_status_with_metadata() {
     rt::test(|| async {
         let server = start(Svc::default(), Server::builder()).await;

@@ -237,6 +237,35 @@ impl<T> Request<T> {
         matches!(self.extensions.get(), Some(WaitForReady(true)))
     }
 
+    /// Client side: sets this call's `:authority`, in place of the
+    /// channel's (`Endpoint::authority`, else its target's `host:port`).
+    /// As gRPC C++'s `ClientContext::set_authority` and tonic's
+    /// `with_origin`.
+    ///
+    /// The call still goes over the connection the channel picks. Over
+    /// TLS, an authority whose host differs from the server name the
+    /// connection checked must be one the server's certificate is valid
+    /// for, or the call fails with `Unauthenticated` before it is sent, as
+    /// in gRPC C++.
+    ///
+    /// ```rust
+    /// use grpc_compio::Request;
+    ///
+    /// let mut request = Request::new(());
+    /// request.set_authority("tenant-a.example.com".parse().expect("a valid authority"));
+    /// assert_eq!(request.authority().map(|a| a.as_str()), Some("tenant-a.example.com"));
+    /// ```
+    #[doc(alias = "with_origin")]
+    pub fn set_authority(&mut self, authority: http::uri::Authority) {
+        self.extensions.insert(CallAuthority(authority));
+    }
+
+    /// The authority set by [`set_authority`](Request::set_authority), if
+    /// any.
+    pub fn authority(&self) -> Option<&http::uri::Authority> {
+        self.extensions.get::<CallAuthority>().map(|a| &a.0)
+    }
+
     /// Asks the server to give up on the call after `timeout`, by sending
     /// a `grpc-timeout` header.
     ///
@@ -477,6 +506,10 @@ struct Deadline(Instant);
 
 #[derive(Debug, Clone, Copy)]
 struct WaitForReady(bool);
+
+/// The `:authority` of one client call.
+#[derive(Debug, Clone)]
+pub(crate) struct CallAuthority(pub(crate) http::uri::Authority);
 
 #[cfg(test)]
 mod tests {

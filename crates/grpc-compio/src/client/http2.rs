@@ -343,6 +343,10 @@ fn connection_error(message: String) -> Status {
 }
 
 impl ClientTransport for Http2 {
+    fn peer(&self) -> Peer {
+        self.peer.clone()
+    }
+
     fn is_ended(&self) -> bool {
         self.ended.is_set()
             || self.going_away.get()

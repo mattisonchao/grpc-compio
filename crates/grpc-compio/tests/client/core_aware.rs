@@ -91,6 +91,17 @@ impl Service for Shard {
                 })
                 .await
             }
+            "/test.Shard/Authority" => {
+                // The authority the call named, from the core it reached.
+                let authority = call.authority().unwrap_or("-").to_owned();
+                grpc.unary(call, move |_req| async move {
+                    Ok(Response::new(Msg {
+                        text: format!("{core}/{authority}"),
+                        value: 0,
+                    }))
+                })
+                .await
+            }
             _ => Status::unimplemented("no such method"),
         }
     }
@@ -330,6 +341,67 @@ async fn where_is<S: GrpcService>(c: &Client<S>, key: u64) -> String {
         .await
         .unwrap();
     reply.into_inner().text
+}
+
+/// The authority the server saw for a call with key `key`, and the core it
+/// reached.
+async fn authority_seen(
+    c: &Client<CoreAwareChannel>,
+    key: u64,
+    authority: Option<&str>,
+) -> (CoreId, String) {
+    let mut req = keyed(Msg::default(), key);
+    if let Some(authority) = authority {
+        req.set_authority(authority.parse().unwrap());
+    }
+    let reply = c
+        .unary(req, "/test.Shard/Authority", Codec::default())
+        .await
+        .unwrap();
+    let text = reply.into_inner().text;
+    let (core, authority) = text.split_once('/').unwrap();
+    (CoreId::new(core.parse().unwrap()), authority.to_owned())
+}
+
+#[test]
+fn core_ports_keep_the_channel_authority() {
+    rt::test(|| async {
+        let n = 3;
+        let cluster = Cluster::hashed(n).await;
+        let placement = HashPlacement::new(n);
+        let shared = cluster.addrs[0].to_string();
+
+        // Calls straight to a core's port still name the shared address.
+        let channel = cluster.channel();
+        channel.ready().await.unwrap();
+        let client = Client::new(channel.clone());
+        for key in 0..12 {
+            let (core, authority) = authority_seen(&client, key, None).await;
+            assert_eq!(core, placement.core(key));
+            assert_eq!(authority, shared);
+        }
+        drop(client);
+        drop(channel);
+
+        // The channel's default authority and a call's own reach every core.
+        let endpoint = Endpoint::from_shared(format!("http://{}", cluster.addrs[0]))
+            .unwrap()
+            .authority("shards.example".parse().unwrap());
+        let channel = CoreAwareChannel::new(endpoint, shard_id);
+        channel.ready().await.unwrap();
+        let client = Client::new(channel.clone());
+        for key in 0..12 {
+            let (core, authority) = authority_seen(&client, key, None).await;
+            assert_eq!(core, placement.core(key));
+            assert_eq!(authority, "shards.example");
+            let (core, authority) = authority_seen(&client, key, Some("one.example:1")).await;
+            assert_eq!(core, placement.core(key));
+            assert_eq!(authority, "one.example:1");
+        }
+        drop(client);
+        drop(channel);
+        cluster.stop().await;
+    });
 }
 
 #[test]

@@ -17,7 +17,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use http::uri::{PathAndQuery, Scheme};
+use http::uri::{Authority, PathAndQuery, Scheme};
 use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 
 use super::attempts::Policy as AttemptPolicy;
@@ -44,7 +44,7 @@ use super::transport::{CallStream, ClientTransport, OpenFuture};
 use crate::channelz::{CallCounters, ChannelNode, Severity, SocketCounters};
 use crate::connectivity::ConnectivityState;
 use crate::metadata::MetadataMap;
-use crate::request::CancellationHandle;
+use crate::request::{CallAuthority, CancellationHandle};
 use crate::{Code, Request as GrpcRequest, Status, rt};
 
 /// What others ask the channel's driver to do.
@@ -449,9 +449,16 @@ impl ChannelShared {
             Some(added) => with_pick_metadata(metadata, added),
             None => metadata,
         };
-        let (uri, headers) = head_of(&chosen.subchannel.endpoint, target.path, metadata)?;
+        let authority = target.authority();
+        let (uri, headers) = head_of(
+            &chosen.subchannel.endpoint,
+            target.path,
+            authority,
+            metadata,
+        )?;
         let mut tried = false;
         loop {
+            check_call_authority(&chosen.subchannel.endpoint, &*chosen.transport, authority)?;
             let mut head = request_head(uri.clone(), headers.clone());
             send_time_left(head.headers_mut(), deadline)?;
             let opened = chosen.transport.clone().open(head);
@@ -715,6 +722,8 @@ impl Reopen for Retry {
                 let metadata = MetadataMap::from_headers(std::mem::take(head.headers_mut()));
                 *head.headers_mut() = with_pick_metadata(metadata, added).into_headers();
             }
+            let authority = extensions.get::<CallAuthority>().map(|a| &a.0);
+            check_call_authority(&chosen.subchannel.endpoint, &*chosen.transport, authority)?;
             send_time_left(head.headers_mut(), deadline)?;
             chosen.transport.open(head).await
         })
@@ -729,6 +738,11 @@ struct PickTarget<'a> {
 }
 
 impl PickTarget<'_> {
+    /// The authority the call set for itself, if any.
+    fn authority(&self) -> Option<&Authority> {
+        self.extensions.get::<CallAuthority>().map(|a| &a.0)
+    }
+
     fn info<'a>(&'a self, metadata: &'a MetadataMap) -> PickInfo<'a> {
         PickInfo::new(self.path, metadata, self.extensions)
     }
@@ -830,7 +844,6 @@ fn send_time_left(headers: &mut HeaderMap, deadline: Option<Instant>) -> Result<
     Ok(())
 }
 
-/// The request's URI and headers, for a call to `path` on `endpoint`.
 /// The call's metadata with what its pick added: the pick's entries
 /// replace the call's of the same keys.
 fn with_pick_metadata(metadata: MetadataMap, added: MetadataMap) -> MetadataMap {
@@ -845,12 +858,41 @@ fn with_pick_metadata(metadata: MetadataMap, added: MetadataMap) -> MetadataMap 
     MetadataMap::from_headers(headers)
 }
 
+/// Over TLS, a call that names its own `authority` may go on `transport`
+/// only if the server's certificate is valid for its host too (or the host
+/// is the name the connection checked), as gRPC C++ checks a call's host:
+/// otherwise the call fails before it is sent.
+fn check_call_authority(
+    endpoint: &Endpoint,
+    transport: &dyn ClientTransport,
+    authority: Option<&Authority>,
+) -> Result<(), Status> {
+    #[cfg(feature = "tls")]
+    if let (Some(authority), Some(tls)) = (authority, endpoint.tls()) {
+        let peer = transport.peer();
+        if !tls.allows_host(authority.host(), peer.certs.as_ref()) {
+            return Err(Status::unauthenticated(format!(
+                "the call's authority {authority} is not one the server's certificate is valid for"
+            )));
+        }
+    }
+    #[cfg(not(feature = "tls"))]
+    let _ = (endpoint, transport, authority);
+    Ok(())
+}
+
+/// The request's URI and headers, for a call to `path` on `endpoint`,
+/// naming `authority` if the call set one, else the endpoint's.
 pub(super) fn head_of(
     endpoint: &Endpoint,
     path: &str,
+    authority: Option<&Authority>,
     metadata: MetadataMap,
 ) -> Result<(Uri, HeaderMap), Status> {
     let mut uri = endpoint.uri().clone().into_parts();
+    if let Some(authority) = authority.or_else(|| endpoint.authority_value()) {
+        uri.authority = Some(authority.clone());
+    }
     uri.scheme = Some(if endpoint.is_tls() {
         Scheme::HTTPS
     } else {

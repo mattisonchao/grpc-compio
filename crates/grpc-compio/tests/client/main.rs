@@ -4,6 +4,7 @@
 //! module was a test file of its own; they run on compio and under the
 //! deterministic runtime unless they say otherwise.
 
+mod authority;
 mod balance;
 mod client;
 mod client_call_type;

@@ -1006,15 +1006,36 @@ impl ClientTls {
         config.alpn_protocols = alpn_with(protocol, &config.alpn_protocols);
         config
     }
-
-    /// The name the server's certificate must have.
-    pub(crate) fn server_name(&self) -> &ServerName<'static> {
-        &self.server_name
-    }
 }
 
 #[cfg(feature = "client")]
 impl ClientTls {
+    /// The name the server's certificate must have.
+    pub(crate) fn server_name(&self) -> &ServerName<'static> {
+        &self.server_name
+    }
+
+    /// Whether a call may name `host` (its `:authority`'s host) on a
+    /// connection this TLS secured, whose server sent `certs`: `host` is
+    /// the name the handshake checked, or the server's certificate is valid
+    /// for it too. As gRPC C++ checks a call's host.
+    pub(crate) fn allows_host(&self, host: &str, certs: Option<&PeerCerts>) -> bool {
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        if host.eq_ignore_ascii_case(&self.server_name.to_str()) {
+            return true;
+        }
+        let Ok(name) = ServerName::try_from(host.to_owned()) else {
+            return false;
+        };
+        let Some(leaf) = certs.and_then(|chain| chain.first()) else {
+            return false;
+        };
+        let Ok(leaf) = rustls::server::ParsedCertificate::try_from(leaf) else {
+            return false;
+        };
+        rustls::client::verify_server_name(&leaf, &name).is_ok()
+    }
+
     /// The client's half of the handshake on `io`, then the ALPN check: a
     /// server that did not pick HTTP/2 fails the dial, as in grpc-go. Also
     /// returns the server's certificates.

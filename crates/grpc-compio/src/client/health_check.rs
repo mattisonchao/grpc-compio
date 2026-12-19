@@ -219,7 +219,7 @@ async fn run_watch(
     service: &str,
     events: &Queue<Event>,
 ) -> Status {
-    let (uri, headers) = match head_of(endpoint, WATCH, MetadataMap::new()) {
+    let (uri, headers) = match head_of(endpoint, WATCH, None, MetadataMap::new()) {
         Ok(head) => head,
         Err(status) => return status,
     };
