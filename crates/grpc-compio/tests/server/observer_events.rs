@@ -227,6 +227,10 @@ fn client_reset_is_a_cancel() {
         let server = start(Svc::plain(), Server::builder().observer(rec.clone())).await;
         let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
         let c = Client::new(endpoint.connect_lazy());
+        // Connect first: the deadline is about the call, and a dial that
+        // outlasts it under load would end the call before the server saw
+        // it, leaving no events.
+        c.inner().ready().await.unwrap();
         let mut req = Request::new(num(0));
         req.set_timeout(Duration::from_millis(50));
         let err = c
