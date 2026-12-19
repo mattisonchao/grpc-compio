@@ -1006,6 +1006,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-rls"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "grpc-compio",
+ "grpc-compio-build",
+ "http",
+ "prost",
+ "prost-types",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "grpc-compio-sim"
 version = "0.5.0"
 
