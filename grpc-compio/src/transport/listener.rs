@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 use super::conn::Conn;
+use crate::client::Endpoint;
 use crate::request::ConnectInfo;
 use crate::rt;
 
@@ -69,6 +70,7 @@ enum Inner {
     Tcp(rt::TcpListener),
     #[cfg(unix)]
     Unix(super::unix::UnixListener),
+    InProcess(super::in_process::InProcessListener),
 }
 
 impl Listener {
@@ -120,6 +122,37 @@ impl Listener {
         })
     }
 
+    /// An in-process listener, and the endpoint that dials it: a server and
+    /// its clients on the same core, connected without sockets.
+    ///
+    /// Calls still run over HTTP/2, on in-memory pipes, so they behave as
+    /// over TCP (flow control, deadlines, cancellation, graceful shutdown)
+    /// but have no [`remote_addr`](crate::Request::remote_addr). Serve the
+    /// listener as any other; the endpoint can be configured as any other.
+    /// Channels dial only from the thread (core) that made the listener;
+    /// elsewhere, and once the listener is gone, calls fail with
+    /// `Unavailable`.
+    ///
+    /// ```no_run
+    /// # use grpc_compio::transport::{Listener, Server};
+    /// # async fn run<S>(svc: S)
+    /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
+    /// let (listener, endpoint) = Listener::in_process();
+    /// let router = Server::builder().add_service(svc);
+    /// grpc_compio::rt::spawn(router.serve_with_listener(listener, std::future::pending()))
+    ///     .detach();
+    /// let channel = endpoint.connect_lazy();
+    /// # }
+    /// ```
+    pub fn in_process() -> (Listener, Endpoint) {
+        let listener = super::in_process::InProcessListener::new();
+        let endpoint = Endpoint::in_process(listener.id());
+        let listener = Listener {
+            inner: Inner::InProcess(listener),
+        };
+        (listener, endpoint)
+    }
+
     /// Wraps a listening socket the application built itself.
     pub fn from_std(listener: std::net::TcpListener) -> io::Result<Listener> {
         listener.set_nonblocking(true)?;
@@ -137,6 +170,10 @@ impl Listener {
             Inner::Unix(_) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "a Unix socket listener has no socket address",
+            )),
+            Inner::InProcess(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "an in-process listener has no socket address",
             )),
         }
     }
@@ -165,6 +202,10 @@ impl Listener {
             Inner::Unix(listener) => {
                 Ok((Conn::Unix(listener.accept().await?), ConnectInfo::default()))
             }
+            Inner::InProcess(listener) => Ok((
+                Conn::InProcess(listener.accept().await?),
+                ConnectInfo::default(),
+            )),
         }
     }
 }

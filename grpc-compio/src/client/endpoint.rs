@@ -25,6 +25,8 @@ pub(crate) enum Target {
     /// The Unix domain socket at a path.
     #[cfg(unix)]
     Unix(PathBuf),
+    /// The in-process listener with this id, on the current thread.
+    InProcess(u64),
 }
 
 /// A server to connect to, and the connection's settings.
@@ -111,6 +113,11 @@ impl Endpoint {
             Uri::from_static("http://localhost"),
             Target::Unix(PathBuf::from(path)),
         ))
+    }
+
+    /// The endpoint of the in-process listener `id`.
+    pub(crate) fn in_process(id: u64) -> Self {
+        Self::with_target(Uri::from_static("http://in-process"), Target::InProcess(id))
     }
 
     #[cfg(not(unix))]

@@ -1,5 +1,6 @@
-//! Serving and calling over transports other than TCP: Unix domain sockets.
-//! Runs on compio and under the deterministic runtime.
+//! Serving and calling over transports other than TCP: Unix domain sockets
+//! and the in-process transport. Runs on compio and under the deterministic
+//! runtime.
 
 mod common;
 
@@ -87,8 +88,12 @@ impl Running {
 }
 
 fn serve(listener: Listener) -> Running {
+    serve_with(listener, Server::builder())
+}
+
+fn serve_with(listener: Listener, mut server: Server) -> Running {
     let stop = Trigger::default();
-    let router = Server::builder().add_service(Svc);
+    let router = server.add_service(Svc);
     let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
     Running { stop, serving }
 }
@@ -245,4 +250,118 @@ fn unix_endpoint_names() {
     assert!(Endpoint::from_shared("unix:///tmp/a.sock").is_ok());
     assert!(Endpoint::from_shared("unix:").is_err());
     assert!(Endpoint::from_shared("unix://relative.sock").is_err());
+}
+
+#[test]
+fn in_process_calls() {
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        assert!(listener.local_addr().is_err());
+        let server = serve(listener);
+        exercise(endpoint.connect_lazy()).await;
+        // Endpoint settings apply, and a second channel gets its own
+        // connection.
+        let other = endpoint
+            .timeout(std::time::Duration::from_secs(5))
+            .connect()
+            .await
+            .unwrap();
+        exercise(other).await;
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn in_process_graceful_shutdown() {
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        let server = serve(listener);
+        let channel = endpoint.connect_lazy();
+        let c = Client::new(channel.clone());
+        // A call in flight when the shutdown starts still finishes.
+        let input = futures_util::stream::iter((1..=3).map(num));
+        let resp = c
+            .streaming(Request::new(input), "/test.Svc/Double", Codec::default())
+            .await
+            .unwrap();
+        let mut stream = resp.into_inner();
+        assert_eq!(stream.message().await.unwrap().unwrap().value, 2);
+        server.stop.fire();
+        let mut rest = Vec::new();
+        while let Some(n) = stream.message().await.unwrap() {
+            rest.push(n.value);
+        }
+        assert_eq!(rest, [4, 6]);
+        server.serving.await.unwrap().unwrap();
+        // The listener is gone: new calls fail.
+        let err = echo(endpoint.connect_lazy()).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+    });
+}
+
+#[test]
+fn in_process_without_a_server_is_unavailable() {
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        drop(listener);
+        let err = echo(endpoint.connect_lazy()).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert!(err.message().contains("in-process"), "{}", err.message());
+    });
+}
+
+/// An in-process endpoint dials only on the thread of its listener.
+#[cfg(not(grpc_compio_sim))]
+#[test]
+fn in_process_on_another_thread_is_unavailable() {
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        let server = serve(listener);
+        let code = std::thread::spawn(move || {
+            rt::block_on(async move { echo(endpoint.connect_lazy()).await.unwrap_err().code() })
+        })
+        .join()
+        .unwrap();
+        assert_eq!(code, Code::Unavailable);
+        server.shutdown().await;
+    });
+}
+
+/// The server's connection limits apply to these transports too: an idle
+/// connection is closed, and the channel dials again for the next call.
+async fn idle_connection_is_closed(listener: Listener, channel: Channel) {
+    let server = serve_with(
+        listener,
+        Server::builder().max_connection_idle(std::time::Duration::from_millis(100)),
+    );
+    assert_eq!(echo(channel.clone()).await.unwrap(), 1);
+    assert!(channel.is_connected());
+    let start = rt::now();
+    while channel.is_connected() {
+        assert!(
+            rt::now() - start < std::time::Duration::from_secs(5),
+            "GOAWAY after idling"
+        );
+        rt::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(echo(channel).await.unwrap(), 1);
+    server.shutdown().await;
+}
+
+#[test]
+fn in_process_idle_connection_is_closed() {
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        idle_connection_is_closed(listener, endpoint.connect_lazy()).await;
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_idle_connection_is_closed() {
+    rt::test(|| async {
+        let path = socket_path();
+        let listener = Listener::bind_unix(&path).await.unwrap();
+        idle_connection_is_closed(listener, unix_channel(&path)).await;
+    });
 }

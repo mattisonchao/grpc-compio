@@ -392,6 +392,11 @@ async fn connect(endpoint: &Endpoint, address: Option<SocketAddr>) -> Result<Htt
                 .map_err(|e| unavailable(format!("dial unix:{}: {e}", path.display())))?;
             return secure(stream, endpoint).await;
         }
+        (None, Target::InProcess(id)) => {
+            let stream = crate::transport::in_process::connect(*id)
+                .map_err(|e| unavailable(format!("dial in-process: {e}")))?;
+            return handshake(stream, endpoint).await;
+        }
         (None, Target::Tcp) => endpoint
             .resolve()
             .await

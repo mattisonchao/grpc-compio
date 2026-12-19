@@ -14,6 +14,7 @@ pub(crate) enum Conn {
     Tcp(rt::TcpStream),
     #[cfg(unix)]
     Unix(rt::UnixStream),
+    InProcess(super::in_process::DuplexStream),
 }
 
 macro_rules! each {
@@ -22,6 +23,7 @@ macro_rules! each {
             Conn::Tcp($io) => $body,
             #[cfg(unix)]
             Conn::Unix($io) => $body,
+            Conn::InProcess($io) => $body,
         }
     };
 }
