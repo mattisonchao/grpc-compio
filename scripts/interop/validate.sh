@@ -178,7 +178,15 @@ done
 # interop clients have no such cases.
 if [[ ",${phase}," == *",0.2,"* ]]; then
   echo
-  "$(dirname "$0")/introspect.sh" --base-port $((port + 10)) | tee "${logs}/introspect.txt"
+  "$(dirname "$0")/introspect.sh" --base-port $((port + 10))   # HTTP/3 with grpc-dotnet, when its image is built (build-dotnet.sh).
+  if [[ -x "${INTEROP_BIN}/dotnet-interop-client" ]]; then
+    echo
+    "$(dirname "$0")/http3.sh" --base-port $((port + 20)) -t "${timeout_s}" | tee "${logs}/http3.txt"
+    ((PIPESTATUS[0])) && failed_pairs+=("http3-dotnet")
+  else
+    log "skipping the HTTP/3 interop: run build-dotnet.sh"
+  fi
+| tee "${logs}/introspect.txt"
   ((PIPESTATUS[0])) && failed_pairs+=("health-and-reflection")
   echo
 fi
