@@ -2,8 +2,7 @@
 //! plugin), on the client data path without a channel: a route to the
 //! plugin reaches `rls_experimental` under the cluster manager, a lookup
 //! names a cluster, the policy subscribes it, and the resolver's next
-//! update brings its endpoints. Runs on compio and under the deterministic
-//! runtime.
+//! update brings its endpoints. Runs on compio and on compio-sim.
 
 use std::rc::Rc;
 use std::time::Duration;

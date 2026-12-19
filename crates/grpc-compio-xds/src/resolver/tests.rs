@@ -1,6 +1,6 @@
 //! The resolver against a fake management server, with its update driven
-//! through the xDS policies as a channel would. Runs on compio and under the
-//! deterministic runtime.
+//! through the xDS policies as a channel would. Runs on compio and on
+//! compio-sim.
 
 use std::rc::Rc;
 use std::sync::Arc;

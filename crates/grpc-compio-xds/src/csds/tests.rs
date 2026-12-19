@@ -1,5 +1,5 @@
 //! CSDS over a client watching a fake management server. Runs on compio
-//! and under the deterministic runtime.
+//! and on compio-sim.
 
 use std::task::Context;
 use std::task::Poll;

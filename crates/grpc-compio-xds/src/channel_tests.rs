@@ -1,7 +1,6 @@
 //! Real channels over the xDS resolver: calls routed by the config
 //! selector through every xDS policy to backends, with the routes from a
-//! fake management server. Runs on compio and under the deterministic
-//! runtime.
+//! fake management server. Runs on compio and on compio-sim.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

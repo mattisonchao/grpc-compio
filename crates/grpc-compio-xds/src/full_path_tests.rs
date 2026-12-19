@@ -1,7 +1,7 @@
 //! The client data path without a channel: a fake management server, the
 //! resolver, every xDS policy, picks routed with a hand-made cluster
 //! selection, and the load those calls make reported over LRS. Runs on
-//! compio and under the deterministic runtime.
+//! compio and on compio-sim.
 
 use std::rc::Rc;
 

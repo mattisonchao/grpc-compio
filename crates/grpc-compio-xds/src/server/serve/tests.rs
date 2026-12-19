@@ -1,6 +1,6 @@
 //! The xDS server end to end, against the fake management server: serving
 //! modes, filter chains, routes, RBAC, RDS, draining and TLS. Runs on
-//! compio and under the deterministic runtime.
+//! compio and on compio-sim.
 
 use std::cell::RefCell;
 use std::net::SocketAddr;

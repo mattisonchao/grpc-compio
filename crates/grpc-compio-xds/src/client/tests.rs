@@ -1,5 +1,5 @@
 //! The client against a fake management server that runs as a grpc-compio
-//! server. Runs on compio and under the deterministic runtime.
+//! server. Runs on compio and on compio-sim.
 
 use std::rc::Rc;
 use std::time::Duration;

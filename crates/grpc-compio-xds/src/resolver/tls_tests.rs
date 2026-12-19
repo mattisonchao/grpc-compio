@@ -1,8 +1,8 @@
 //! Client-side xDS credentials (gRFC A29), end to end: a cluster's
 //! UpstreamTlsContext from the fake management server becomes the TLS its
 //! endpoints are dialed with, roots from a bootstrap certificate provider
-//! and the backend checked by SAN matchers. Runs on compio and under the
-//! deterministic runtime.
+//! and the backend checked by SAN matchers. Runs on compio and on
+//! compio-sim.
 
 use std::net::SocketAddr;
 use std::rc::Rc;

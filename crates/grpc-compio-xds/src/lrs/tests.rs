@@ -1,5 +1,5 @@
 //! Load reporting to a fake LRS server, with load counted by the
-//! cluster_impl policy. Runs on compio and under the deterministic runtime.
+//! cluster_impl policy. Runs on compio and on compio-sim.
 
 use std::time::Duration;
 

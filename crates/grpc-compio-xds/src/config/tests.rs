@@ -1,5 +1,5 @@
 //! The configuration watcher against a fake management server that serves
-//! a store of resources. Runs on compio and under the deterministic runtime.
+//! a store of resources. Runs on compio and on compio-sim.
 
 use std::rc::Rc;
 
