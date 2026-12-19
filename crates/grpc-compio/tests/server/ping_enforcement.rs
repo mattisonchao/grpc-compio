@@ -10,8 +10,8 @@ use std::time::Duration;
 use common::Trigger;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, NamedService, Service};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Status};
 
 /// Holds every call open until the test ends.

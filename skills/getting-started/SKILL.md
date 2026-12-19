@@ -54,7 +54,7 @@ Handlers are plain `async fn` and can keep per-core state without `Send` or lock
 ```rust
 use std::cell::Cell;
 
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Request, Response, Status};
 
 pub mod hello_world {

@@ -18,8 +18,8 @@ use common::*;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::Server;
 use grpc_compio::{Request, Response, Status};
 
 /// Counts the bytes allocated and not freed on each thread. The tests run

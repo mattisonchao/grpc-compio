@@ -12,7 +12,7 @@ use common::*;
 use grpc_compio::client::Endpoint;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::server::NamedService;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, Status, rt};
 
 /// Lets calls with the token in, and tags them for `Calc` to echo.

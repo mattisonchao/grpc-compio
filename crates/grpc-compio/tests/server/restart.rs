@@ -9,7 +9,7 @@ use std::net::{TcpListener, TcpStream};
 
 use bytes::Bytes;
 use grpc_compio::server::{Call, NamedService, Service};
-use grpc_compio::transport::{Listener, ListenerOptions, Server, serve_per_core};
+use grpc_compio::server::{Listener, ListenerOptions, Server, serve_per_core};
 use grpc_compio::{Code, Status, rt};
 
 use crate::common::{Trigger, call, connect, request};

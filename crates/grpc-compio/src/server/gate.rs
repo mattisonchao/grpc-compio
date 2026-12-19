@@ -15,7 +15,7 @@ use crate::request::ConnectInfo;
 /// Decides, for each accepted connection, whether to serve it and how.
 ///
 /// Set one with
-/// [`Server::connection_gate`](crate::transport::Server::connection_gate). It runs on
+/// [`Server::connection_gate`](crate::server::Server::connection_gate). It runs on
 /// the core that accepted the connection, before any TLS handshake, so it
 /// sees only the addresses.
 pub trait ConnectionGate: 'static {

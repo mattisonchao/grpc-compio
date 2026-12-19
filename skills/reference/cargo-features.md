@@ -5,7 +5,7 @@
 | Feature | Default | Enables |
 |---|---|---|
 | `client` | yes | The client: `grpc_compio::client` (`Channel`, `Endpoint`, `Grpc`, resolvers, load balancing) and generated clients |
-| `server` | yes | The server: `grpc_compio::transport::Server`, `Listener`, `grpc_compio::server`, core routing and generated servers |
+| `server` | yes | The server: `grpc_compio::server` (`Server`, `Listener`, ...), core routing and generated servers |
 | `prost` | yes | The protobuf codec on prost (`grpc_compio::codec::ProstCodec`), which generated code uses |
 | `io-uring` | yes | compio's io_uring driver (Linux) |
 | `polling` | yes | compio's polling driver: the fallback where io_uring is unavailable, and the driver on macOS (kqueue) |

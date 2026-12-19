@@ -11,7 +11,7 @@ use std::time::Duration;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
-use grpc_compio::transport::{Listener as TcpListener, ListenerOptions, Server};
+use grpc_compio::server::{Listener as TcpListener, ListenerOptions, Server};
 use grpc_compio::{Code, Request};
 use grpc_compio_health::pb::HealthCheckRequest;
 use grpc_compio_health::pb::health_check_response::ServingStatus as Wire;

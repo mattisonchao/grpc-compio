@@ -13,7 +13,7 @@ use bytes::Bytes;
 use common::script::*;
 use common::*;
 use grpc_compio::rt;
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Status};
 
 /// Waits for `go`, then ends the call with UNIMPLEMENTED "xyz".

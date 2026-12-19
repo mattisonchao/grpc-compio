@@ -159,7 +159,7 @@ mod tests {
     use crate::pb::envoy::config::endpoint::v3::{ClusterStats, UpstreamLocalityStats};
     use crate::pb::envoy::service::load_stats::v3::load_reporting_service_client::LoadReportingServiceClient;
     use grpc_compio::client::Endpoint;
-    use grpc_compio::transport::{Listener, ListenerOptions, Server};
+    use grpc_compio::server::{Listener, ListenerOptions, Server};
 
     #[test]
     fn asks_for_the_clusters_and_sums_each_report() {

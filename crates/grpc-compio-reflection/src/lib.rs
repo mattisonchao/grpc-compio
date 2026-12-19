@@ -9,7 +9,7 @@
 //! servers it makes:
 //!
 //! ```no_run
-//! use grpc_compio::transport::Server;
+//! use grpc_compio::server::Server;
 //! use grpc_compio_reflection::server::Builder;
 //!
 //! # async fn serve_one_core() -> Result<(), Box<dyn std::error::Error>> {

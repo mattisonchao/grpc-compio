@@ -13,8 +13,8 @@ use bytes::{BufMut, Bytes, BytesMut};
 use common::*;
 use grpc_compio::codec::{CompressionEncoding, ProstCodec};
 use grpc_compio::rt;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::Server;
 use grpc_compio::{Code, Response, Status};
 use prost::Message;
 

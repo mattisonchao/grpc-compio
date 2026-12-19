@@ -11,7 +11,7 @@ use std::task::{Poll, Waker};
 use grpc_compio::channelz::{Channelz, ConnectivityState, TrackedChannel};
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::rt;
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request};
 use grpc_compio_channelz::admin::add_admin_services;
 use grpc_compio_channelz::pb::{
@@ -80,7 +80,7 @@ async fn start_admin(channelz: &Channelz) -> Running {
     start(add_admin_services(Server::builder(), channelz)).await
 }
 
-async fn start(router: grpc_compio::transport::Router) -> Running {
+async fn start(router: grpc_compio::server::Router) -> Running {
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
         .await
         .unwrap();
@@ -502,7 +502,7 @@ fn a_server_without_channelz_reports_nothing() {
 #[cfg(not(grpc_compio_sim))]
 #[test]
 fn per_core_servers_answer_across_cores() {
-    use grpc_compio::transport::serve_per_core;
+    use grpc_compio::server::serve_per_core;
 
     let channelz = Channelz::new();
     let cores = 2;

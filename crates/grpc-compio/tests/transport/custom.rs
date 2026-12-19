@@ -15,8 +15,9 @@ use futures_util::StreamExt;
 use grpc_compio::client::{Channel, DialTarget, Endpoint, Grpc as Client, TcpConnector};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
+use grpc_compio::server::{Accepted, ExternalAcceptor, Listener, Server};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{Accepted, Error, ExternalAcceptor, Listener, Server};
+use grpc_compio::transport::Error;
 use grpc_compio::{Code, Request, Response, Status};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, DuplexStream};
 
@@ -80,7 +81,7 @@ impl Service for Svc {
 
 /// A refused hand-over as an I/O error: the connection it holds is not
 /// `Send`, so only the message goes along.
-fn gone(error: grpc_compio::transport::HandOverError) -> io::Error {
+fn gone(error: grpc_compio::server::HandOverError) -> io::Error {
     io::Error::other(error.to_string())
 }
 
@@ -322,7 +323,7 @@ async fn run_relay(relay: rt::TcpListener, tunnels: Rc<Cell<u32>>) {
 async fn bind() -> (Listener, SocketAddr) {
     let listener = Listener::bind(
         "127.0.0.1:0".parse().unwrap(),
-        grpc_compio::transport::ListenerOptions::new(),
+        grpc_compio::server::ListenerOptions::new(),
     )
     .await
     .unwrap();
@@ -574,13 +575,13 @@ fn std_sockets_and_compio_streams_carry_calls() {
 #[cfg(all(unix, not(grpc_compio_sim)))]
 #[test]
 fn serve_per_core_with_serves_each_cores_listener() {
-    use grpc_compio::transport::serve_per_core_with;
+    use grpc_compio::server::serve_per_core_with;
     let dir = std::env::temp_dir().join(format!("grpc-compio-per-core-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let base = dir.clone();
     let server = serve_per_core_with(2, move |core| {
         let router = Server::builder().add_service(Svc::default());
-        let path = base.join(format!("core-{}.sock", core.0));
+        let path = base.join(format!("core-{}.sock", core.get()));
         async move { Ok((router, Listener::bind_unix(path).await?)) }
     })
     .unwrap();

@@ -132,7 +132,7 @@ impl<S: GrpcService, I: Interceptor> GrpcService for InterceptedService<S, I> {
 }
 
 /// An [`Interceptor`] as a layer: on a server
-/// ([`Server::layer`](crate::transport::Server::layer)) it checks every
+/// ([`Server::layer`](crate::server::Server::layer)) it checks every
 /// call the router serves, where [`InterceptedService`] wraps one service;
 /// on a channel ([`Channel::layer`](crate::client::Channel::layer)) it
 /// checks every call the channel makes.
@@ -148,7 +148,7 @@ impl<S: GrpcService, I: Interceptor> GrpcService for InterceptedService<S, I> {
 ///     }
 /// }
 ///
-/// let server = grpc_compio::transport::Server::builder().layer(Intercept(check));
+/// let server = grpc_compio::server::Server::builder().layer(Intercept(check));
 /// ```
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Intercept<I>(pub I);

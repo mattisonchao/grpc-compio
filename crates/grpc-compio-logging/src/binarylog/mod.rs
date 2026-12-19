@@ -8,7 +8,7 @@
 //!
 //! ```no_run
 //! use grpc_compio::client::{Endpoint, Grpc};
-//! use grpc_compio::transport::Server;
+//! use grpc_compio::server::Server;
 //! use grpc_compio_logging::binarylog::{BinaryLog, FileSink, Filter};
 //!
 //! let sink = FileSink::create("/tmp/grpc.binlog").unwrap();

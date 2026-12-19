@@ -17,7 +17,7 @@
 //! ```no_run
 //! use std::time::Duration;
 //!
-//! use grpc_compio::transport::Server;
+//! use grpc_compio::server::Server;
 //! use grpc_compio_orca::{BackendMetrics, OrcaService, ServerMetricRecorder};
 //! # use grpc_compio::server::{Call, NamedService, Service};
 //! # use grpc_compio::Status;

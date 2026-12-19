@@ -9,7 +9,7 @@ A server is a `Server::builder()`, one or more services, and a serve call. Every
 
 ```rust
 use std::time::Duration;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 
 Server::builder()
     .timeout(Duration::from_secs(30))
@@ -86,7 +86,7 @@ let svc = GreeterServer::new(MyGreeter::default())
 `serve` and `serve_with_shutdown` serve on the current core only. `serve_per_core` starts one thread and one compio runtime per core, each with its own `SO_REUSEPORT` socket on the same port. The factory runs on each core, so services never cross threads and can hold `Rc`/`RefCell` state.
 
 ```rust
-use grpc_compio::transport::{serve_per_core, Server};
+use grpc_compio::server::{serve_per_core, Server};
 
 let server = serve_per_core(4, "[::]:50051".parse()?, |_core| {
     Server::builder().add_service(GreeterServer::new(MyGreeter::default()))
@@ -170,7 +170,7 @@ Three limits keep a busy server serving what it has instead of taking on more. A
 
 ```rust
 use std::time::Duration;
-use grpc_compio::transport::{LoadShed, Server};
+use grpc_compio::server::{LoadShed, Server};
 
 Server::builder()
     .max_connections(10_000)               // per core; more are closed at accept
@@ -211,7 +211,7 @@ flowchart LR
 A panic in a handler never reaches the client as success. The call ends `UNKNOWN` with "Unexpected error in RPC handling" (what gRPC C++ answers when a handler throws). The panic is logged with `tracing::error!` (the method and the panic message), and the panic hook still prints it. What happens next is the server's choice:
 
 ```rust
-use grpc_compio::transport::{HandlerPanics, Server};
+use grpc_compio::server::{HandlerPanics, Server};
 
 // The default: the core goes on serving every other call.
 Server::builder().handler_panics(HandlerPanics::Answer);

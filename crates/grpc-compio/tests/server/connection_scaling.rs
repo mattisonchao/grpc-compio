@@ -17,8 +17,8 @@ use futures_core::Stream;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::rt;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::Server;
 use grpc_compio::{Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]

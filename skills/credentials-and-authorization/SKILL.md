@@ -73,7 +73,8 @@ Credentials run in the order added, and their metadata is merged.
 use std::sync::Arc;
 use std::time::Duration;
 
-use grpc_compio::transport::{PemFileWatcher, Server, ServerTlsConfig};
+use grpc_compio::server::Server;
+use grpc_compio::transport::{PemFileWatcher, ServerTlsConfig};
 
 let watcher = PemFileWatcher::builder()
     .identity("/etc/tls/tls.crt", "/etc/tls/tls.key")

@@ -6,7 +6,7 @@ use std::future::Future;
 use std::rc::Rc;
 
 use grpc_compio::client::{Channel, Endpoint};
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, rt};
 use grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient;
 use grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest as Ask;

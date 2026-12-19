@@ -12,9 +12,9 @@ use common::*;
 use futures_util::StreamExt;
 use grpc_compio::client::{Channel, ClientStream, Endpoint, Grpc as Client, GrpcService};
 use grpc_compio::codec::{ProstCodec, Streaming};
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::service::CallType;
-use grpc_compio::transport::Server;
 use grpc_compio::{Request, Response, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]

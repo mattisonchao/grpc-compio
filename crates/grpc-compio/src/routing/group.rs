@@ -173,7 +173,7 @@ impl CoreGroup {
     }
 
     /// The port only core `id` listens on, if its server has one (see
-    /// [`ListenerOptions::core_port`](crate::transport::ListenerOptions::core_port)).
+    /// [`ListenerOptions::core_port`](crate::server::ListenerOptions::core_port)).
     /// A client connecting there reaches that core directly.
     ///
     /// # Panics

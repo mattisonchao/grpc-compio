@@ -22,7 +22,7 @@ use crate::rt;
 /// The file is read and parsed when the watcher is built; a file that
 /// can't be read or doesn't parse fails [`new`](Self::new). After that,
 /// while a server serves with the watcher (see
-/// [`Server::authorization_policy_watcher`](crate::transport::Server::authorization_policy_watcher)),
+/// [`Server::authorization_policy_watcher`](crate::server::Server::authorization_policy_watcher)),
 /// the file is read again every `refresh_interval`. When its contents
 /// changed and parse, the new policy decides every call that starts from
 /// then on, on every core; calls already running aren't checked again.
@@ -39,7 +39,7 @@ use crate::rt;
 /// ```no_run
 /// use std::time::Duration;
 /// use grpc_compio::authz::PolicyFileWatcher;
-/// use grpc_compio::transport::Server;
+/// use grpc_compio::server::Server;
 ///
 /// # fn f() -> Result<(), grpc_compio::authz::PolicyError> {
 /// let watcher = PolicyFileWatcher::new("/etc/grpc/authz.json", Duration::from_secs(60))?;

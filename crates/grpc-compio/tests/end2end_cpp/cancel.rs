@@ -11,7 +11,7 @@ use common::script::*;
 use common::*;
 use grpc_compio::rt;
 use grpc_compio::server::Call;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Status};
 
 /// How the client ends the call.

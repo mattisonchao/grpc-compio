@@ -9,7 +9,7 @@ use common::{Trigger, pki};
 use grpc_compio::channelz::Channelz;
 use grpc_compio::client::Endpoint;
 use grpc_compio::rt;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio_channelz::ChannelzClient;
 use grpc_compio_channelz::admin::add_admin_services;
 use grpc_compio_channelz::pb::{GetServerSocketsRequest, GetServersRequest, GetSocketRequest};

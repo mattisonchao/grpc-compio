@@ -28,8 +28,9 @@ use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::{CompressionEncoding, Streaming};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::server::{Call, NamedService, Service};
+use grpc_compio::server::{Router, Server};
 use grpc_compio::service::CallType;
-use grpc_compio::transport::{Identity, Router, Server, ServerTlsConfig};
+use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status, rt};
 use grpc_compio_orca::{BackendMetrics, CallMetricRecorder, OrcaService, ServerMetricRecorder};
 

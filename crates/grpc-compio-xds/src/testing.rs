@@ -14,7 +14,7 @@ use std::time::Duration;
 use futures_core::Stream;
 use grpc_compio::codec::Streaming;
 use grpc_compio::rt;
-use grpc_compio::transport::{Listener as TcpListener, ListenerOptions, Server};
+use grpc_compio::server::{Listener as TcpListener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, Response, Status};
 
 use crate::bootstrap::Bootstrap;

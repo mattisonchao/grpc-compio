@@ -1,5 +1,5 @@
 //! TCP socket options, for the connections a server accepts
-//! ([`ListenerOptions`](crate::transport::ListenerOptions)) and those a
+//! ([`ListenerOptions`](crate::server::ListenerOptions)) and those a
 //! client dials ([`Endpoint`](crate::client::Endpoint)).
 
 use std::time::Duration;

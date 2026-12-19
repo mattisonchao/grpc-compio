@@ -8,7 +8,7 @@ description: Serve gRPC with configuration from an xDS management server (gRFC A
 An `XdsServer` serves your services the way the management server's listener for its address says. With no such listener, it serves nothing.
 
 ```rust
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio_xds::server::XdsServer;
 
 let xds = XdsServer::new(client)            // an XdsClient on this core

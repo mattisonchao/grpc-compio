@@ -7,7 +7,7 @@
 //! its own [`HealthService`] and wraps it in a [`HealthServer`]:
 //!
 //! ```no_run
-//! use grpc_compio::transport::Server;
+//! use grpc_compio::server::Server;
 //! use grpc_compio_health::{HealthReporter, HealthServer, ServingStatus};
 //!
 //! # async fn serve_one_core(reporter: HealthReporter) -> Result<(), grpc_compio::transport::Error> {

@@ -13,7 +13,7 @@ use common::script::*;
 use common::*;
 use grpc_compio::client::{Channel, ConnectivityState, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, Status, rt};
 
 use ConnectivityState::*;

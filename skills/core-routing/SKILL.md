@@ -33,7 +33,7 @@ use std::collections::HashMap;
 
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
-use grpc_compio::transport::{serve_per_core, CoreIndex, Server};
+use grpc_compio::server::{serve_per_core, Server};
 use grpc_compio::{Request, Response, Status};
 
 pub mod kv {
@@ -62,9 +62,9 @@ fn shard_id(_method: &str, metadata: &MetadataMap) -> Option<u64> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cores = 4;
     let group = CoreGroup::new(cores);
-    let server = serve_per_core(cores as usize, "[::]:50051".parse()?, move |CoreIndex(core)| {
+    let server = serve_per_core(cores as usize, "[::]:50051".parse()?, move |core: CoreId| {
         Server::builder()
-            .core_group(&group, CoreId::new(core as u32))
+            .core_group(&group, core)
             .route_by(HashPlacement::new(cores), shard_id)
             .add_service(StoreServer::new(Shards::default()))
     })?;

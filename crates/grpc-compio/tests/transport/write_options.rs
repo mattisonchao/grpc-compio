@@ -15,8 +15,8 @@ use futures_util::{StreamExt, stream};
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::{CompressionEncoding, Outgoing, ProstCodec, Streaming, WriteOptions};
 use grpc_compio::rt;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::Server;
 use grpc_compio::{Request, Response, Status};
 use wire::{compressed_flags, relay, request_frames, response_frames};
 

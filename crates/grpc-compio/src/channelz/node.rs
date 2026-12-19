@@ -289,7 +289,7 @@ impl fmt::Debug for Node {
 /// A server, as channelz sees it. Made by [`Channelz::server`]; removed
 /// from channelz when dropped.
 ///
-/// [`Server::channelz`](crate::transport::Server::channelz) makes one for
+/// [`Server::channelz`](crate::server::Server::channelz) makes one for
 /// each core a server serves on: applications only need this for servers
 /// of their own.
 pub struct ServerNode {

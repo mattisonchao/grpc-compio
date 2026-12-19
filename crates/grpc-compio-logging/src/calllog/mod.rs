@@ -6,7 +6,7 @@
 //! use std::cell::RefCell;
 //! use std::rc::Rc;
 //!
-//! use grpc_compio::transport::Server;
+//! use grpc_compio::server::Server;
 //! use grpc_compio_logging::calllog::{CallLog, Config, LogEntry, Rule};
 //!
 //! let config = Config::new()

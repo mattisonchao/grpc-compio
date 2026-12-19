@@ -20,8 +20,8 @@ use grpc_compio::codec::{Outgoing, ProstCodec, Streaming, WriteOptions};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::server::{HandlerPanics, Listener, ListenerOptions, Server};
 use grpc_compio::service::{CallHook, CallType, Layer, Layered, Next};
-use grpc_compio::transport::{HandlerPanics, Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, Response, Status};
 use prost::Message;
 
@@ -228,7 +228,7 @@ impl CallHook for Tag {
     }
 }
 
-async fn serve(router: grpc_compio::transport::Router) -> Running {
+async fn serve(router: grpc_compio::server::Router) -> Running {
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
         .await
         .unwrap();
@@ -777,7 +777,7 @@ fn a_shed_call_never_reaches_the_layers() {
     rt::test(|| async {
         let log = Log::default();
         let router = Server::builder()
-            .load_shed(grpc_compio::transport::LoadShed::new().max_calls(1))
+            .load_shed(grpc_compio::server::LoadShed::new().max_calls(1))
             .layer(Mark("layer", log.clone()))
             .add_service(Svc(Log::default()));
         let server = serve(router).await;

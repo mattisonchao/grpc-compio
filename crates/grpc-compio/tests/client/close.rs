@@ -12,7 +12,7 @@ use grpc_compio::client::{
     Channel, ClientStream, ConnectivityState, Endpoint, GrpcService, ManualResolver, Policy,
 };
 use grpc_compio::server::Call;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, Status, rt};
 
 use crate::common::script::{End, Seen, forever, path, random, script};

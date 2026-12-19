@@ -18,13 +18,13 @@ use crate::rt;
 use crate::transport::custom::{AsyncRead, AsyncWrite};
 
 /// A connection for the server to serve, accepted or dialed by the
-/// application: what a [`Listener::from_incoming`](crate::transport::Listener::from_incoming)
+/// application: what a [`Listener::from_incoming`](crate::server::Listener::from_incoming)
 /// stream yields and an [`ExternalAcceptor`] hands over.
 ///
 /// The server runs TLS (when it has a TLS config, or the
-/// [`ConnectionGate`](crate::transport::ConnectionGate) picks it) and HTTP/2
+/// [`ConnectionGate`](crate::server::ConnectionGate) picks it) and HTTP/2
 /// on it, as on a connection its own listener accepted. HTTP/3 needs UDP
-/// and is served only by [`serve_http3`](crate::transport::Router).
+/// and is served only by [`serve_http3`](crate::server::Router).
 ///
 /// A grpc-compio TCP stream keeps its addresses, for
 /// [`Request::remote_addr`](crate::Request::remote_addr) and connection
@@ -125,7 +125,7 @@ impl From<rt::UnixStream> for Accepted {
     }
 }
 
-/// The stream of connections a [`Listener::from_incoming`](crate::transport::Listener::from_incoming)
+/// The stream of connections a [`Listener::from_incoming`](crate::server::Listener::from_incoming)
 /// serves, behind one type.
 pub(super) type BoxIncoming = Pin<Box<dyn Stream<Item = io::Result<Accepted>>>>;
 
@@ -180,7 +180,7 @@ impl Handoff {
 
 /// Hands connections the application accepted itself to a server, as gRPC
 /// C++'s external connection acceptor does: made with
-/// [`Listener::external`](crate::transport::Listener::external), on the core that
+/// [`Listener::external`](crate::server::Listener::external), on the core that
 /// serves the listener.
 ///
 /// Each connection is served on this core. To hand over sockets accepted

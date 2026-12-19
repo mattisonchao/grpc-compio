@@ -5,7 +5,7 @@
 //! cargo run -p skill-load-balancing --bin lb-backends
 //! ```
 
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Request, Response, Status};
 
 use lb::who_server::{Who, WhoServer};

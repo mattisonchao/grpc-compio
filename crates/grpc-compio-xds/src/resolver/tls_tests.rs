@@ -175,14 +175,14 @@ async fn echo(channel: Channel) -> Result<i64, Status> {
 }
 
 async fn backend(pki: &Pki) -> (SocketAddr, rt::JoinHandle<()>) {
-    let listener = grpc_compio::transport::Listener::bind(
+    let listener = grpc_compio::server::Listener::bind(
         "127.0.0.1:0".parse().unwrap(),
-        grpc_compio::transport::ListenerOptions::new(),
+        grpc_compio::server::ListenerOptions::new(),
     )
     .await
     .unwrap();
     let addr = listener.local_addr().unwrap();
-    let mut server = grpc_compio::transport::Server::builder()
+    let mut server = grpc_compio::server::Server::builder()
         .tls_config(ServerTlsConfig::new().identity(Identity::from_pem(&pki.cert, &pki.key)))
         .unwrap();
     let router = server.add_service(Echo);

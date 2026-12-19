@@ -19,7 +19,7 @@ use grpc_compio::client::{
 };
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]

@@ -23,7 +23,7 @@ flowchart LR
 The `HealthReporter` holds every status. It is `Send + Sync`: keep one for the process, and update it from whichever thread knows. Each core makes its own service from it:
 
 ```rust
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio_health::{HealthReporter, HealthServer, ServingStatus};
 
 let reporter = HealthReporter::new();           // "" (the whole server) starts SERVING

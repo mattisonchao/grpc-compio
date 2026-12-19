@@ -23,8 +23,8 @@ use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement, Placement};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -828,14 +828,14 @@ fn owner_not_serving_fails_with_unavailable() {
 #[cfg(not(grpc_compio_sim))]
 #[test]
 fn serve_per_core_routes_to_the_owner() {
-    use grpc_compio::transport::{CoreIndex, serve_per_core};
+    use grpc_compio::server::serve_per_core;
 
     let n = 4u32;
     let group = CoreGroup::new(n);
     let server = serve_per_core(n as usize, "127.0.0.1:0".parse().unwrap(), {
         let group = group.clone();
-        move |CoreIndex(core)| {
-            let core = core as u32;
+        move |core: CoreId| {
+            let core = core.get();
             Server::builder()
                 .core_group(&group, CoreId::new(core))
                 .route_by(HashPlacement::new(n), shard_id)

@@ -42,7 +42,7 @@ pub struct MethodStats {
 /// use skill_interceptors_and_observers::CallMetrics;
 ///
 /// let metrics = CallMetrics::default();
-/// let server = grpc_compio::transport::Server::builder().layer(metrics.clone());
+/// let server = grpc_compio::server::Server::builder().layer(metrics.clone());
 /// // ... later: metrics.snapshot()
 /// ```
 #[derive(Debug, Default, Clone)]

@@ -96,7 +96,8 @@ impl ListenerOptions {
     ///
     /// ```
     /// # use std::time::Duration;
-    /// # use grpc_compio::transport::{ListenerOptions, TcpKeepalive};
+    /// # use grpc_compio::server::ListenerOptions;
+    /// # use grpc_compio::transport::TcpKeepalive;
     /// let options = ListenerOptions::new().tcp_keepalive(Some(
     ///     TcpKeepalive::new(Duration::from_secs(15))
     ///         .interval(Duration::from_secs(15))
@@ -233,7 +234,7 @@ impl Listener {
     /// `Unavailable`.
     ///
     /// ```no_run
-    /// # use grpc_compio::transport::{Listener, Server};
+    /// # use grpc_compio::server::{Listener, Server};
     /// # async fn run<S>(svc: S)
     /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
     /// let (listener, endpoint) = Listener::in_process();
@@ -275,7 +276,7 @@ impl Listener {
     /// shutdown signal, once they have drained.
     ///
     /// ```no_run
-    /// # use grpc_compio::transport::{Accepted, Listener, Server};
+    /// # use grpc_compio::server::{Accepted, Listener, Server};
     /// # async fn run<S>(svc: S, pipe: grpc_compio::rt::TcpStream) -> Result<(), grpc_compio::transport::Error>
     /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
     /// // One connection the application already has; serve it until it closes.
@@ -305,10 +306,10 @@ impl Listener {
     /// listener as any other, on the core the acceptor is used on.
     ///
     /// ```no_run
-    /// # use grpc_compio::transport::{Listener, Server};
+    /// # use grpc_compio::server::{Listener, Server};
     /// # async fn run<S>(svc: S, socket: grpc_compio::rt::TcpStream) -> std::io::Result<()>
     /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
-    /// use grpc_compio::transport::Accepted;
+    /// use grpc_compio::server::Accepted;
     ///
     /// let (listener, acceptor) = Listener::external();
     /// let router = Server::builder().add_service(svc);

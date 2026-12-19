@@ -17,7 +17,8 @@ use grpc_compio::client::{
     StaticResolver, TargetUri,
 };
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::transport::{Error, Server};
+use grpc_compio::server::Server;
+use grpc_compio::transport::Error;
 use grpc_compio::{Code, Request, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -69,9 +70,9 @@ fn standard_targets_reach_the_server() {
 #[test]
 fn ipv6_targets() {
     rt::test(|| async {
-        let listener = grpc_compio::transport::Listener::bind(
+        let listener = grpc_compio::server::Listener::bind(
             "[::1]:0".parse().unwrap(),
-            grpc_compio::transport::ListenerOptions::new(),
+            grpc_compio::server::ListenerOptions::new(),
         )
         .await;
         // Some hosts have no IPv6 loopback.
@@ -108,7 +109,7 @@ fn socket_path() -> PathBuf {
 fn unix_targets() {
     rt::test(|| async {
         let path = socket_path();
-        let listener = grpc_compio::transport::Listener::bind_unix(&path)
+        let listener = grpc_compio::server::Listener::bind_unix(&path)
             .await
             .unwrap();
         let stop = Trigger::default();

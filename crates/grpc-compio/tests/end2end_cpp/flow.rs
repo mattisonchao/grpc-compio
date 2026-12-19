@@ -12,7 +12,7 @@ use bytes::{BufMut, Bytes, BytesMut};
 use common::script::*;
 use common::*;
 use grpc_compio::rt;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Status};
 
 /// Reads every request message and ends the call with OK.

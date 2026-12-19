@@ -19,10 +19,9 @@ use grpc_compio::client::{Channel, ClientStream, Endpoint, Grpc as Client, GrpcS
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{
-    Certificate, ClientTlsConfig, Error, Identity, Server, ServerTlsConfig,
-};
+use grpc_compio::transport::{Certificate, ClientTlsConfig, Error, Identity, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]

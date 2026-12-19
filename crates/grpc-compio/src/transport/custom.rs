@@ -1,6 +1,6 @@
 //! Byte streams the application brings: what a client
 //! [`Connector`](crate::client::Connector) dials and what a server's
-//! [`Accepted`](crate::transport::Accepted) connections carry.
+//! [`Accepted`](crate::server::Accepted) connections carry.
 //!
 //! grpc-compio runs HTTP/2 (and TLS) over the [`AsyncRead`] and
 //! [`AsyncWrite`] traits re-exported here (tokio's, which h2 and rustls work

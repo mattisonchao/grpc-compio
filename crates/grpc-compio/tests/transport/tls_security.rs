@@ -18,9 +18,10 @@ use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::credentials::{AuthType, BearerToken, ChannelCredentials, SecurityLevel};
 use grpc_compio::rt;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::transport::{
-    Certificate, CertificateStore, ClientTlsConfig, Identity, KeyMaterial, PemFileWatcher, Server,
+    Certificate, CertificateStore, ClientTlsConfig, Identity, KeyMaterial, PemFileWatcher,
     ServerTlsConfig,
 };
 use grpc_compio::{Code, Request, Response, Status};
@@ -893,7 +894,8 @@ fn rustls_configs_replace_the_other_tls_settings() {
 /// server, or plaintext over a TLS server.
 #[test]
 fn the_connection_gate_picks_tls_per_connection() {
-    use grpc_compio::transport::{Admission, IncomingConnection, ServerTransportSecurity};
+    use grpc_compio::server::{Admission, IncomingConnection};
+    use grpc_compio::transport::ServerTransportSecurity;
     let pki = Pki::new();
     rt::test(|| {
         let pki = pki.clone();

@@ -12,7 +12,7 @@ use codegen_tests::pb::math_server::MathServer;
 use common::*;
 use futures_util::stream;
 use grpc_compio::codec::CompressionEncoding;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, rt};
 
 fn num(value: i64) -> Num {

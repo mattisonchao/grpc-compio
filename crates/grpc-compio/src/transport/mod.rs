@@ -1,7 +1,9 @@
 //! What carries calls, shared by clients and servers: the error type, TLS
-//! settings, and the I/O both sides use; and, at tonic's paths, the server
-//! and its listener (`grpc_compio::transport::Server`), so porting a tonic
-//! service mostly means changing imports.
+//! settings, and the I/O both sides use.
+//!
+//! It also names a few types at tonic's paths, so porting a tonic service
+//! mostly means changing imports: `Server` and the `server` module (the same
+//! as [`crate::server`]), and `Channel` and `Endpoint` (from `crate::client`).
 
 pub(crate) mod bdp;
 pub(crate) mod custom;
@@ -17,10 +19,6 @@ pub(crate) mod tcp;
 #[cfg(feature = "tls")]
 pub(crate) mod tls;
 
-#[cfg(feature = "server")]
-pub use crate::server::gate::{
-    Admission, CallFilter, ConnectionGate, Drain, IncomingCall, IncomingConnection,
-};
 #[cfg(not(grpc_compio_sim))]
 pub use custom::CompioIo;
 pub use custom::{AsyncRead, AsyncWrite, ReadBuf};
@@ -45,21 +43,19 @@ pub use tls::{ClientTlsConfig, SanMatchers, ServerNameCheck, SubjectAltNames, Tr
 #[cfg(all(feature = "tls", feature = "server"))]
 pub use tls::{ServerTlsConfig, ServerTransportSecurity};
 
-// The server lives in `crate::server`; these are its public paths.
+/// The server, at tonic's path `transport::server`: the same module as
+/// [`crate::server`].
 #[cfg(feature = "server")]
-pub use crate::server::builder::{HandlerPanics, Router, Server};
+pub use crate::server;
+/// The server builder, at tonic's path: the same type as
+/// [`crate::server::Server`].
 #[cfg(feature = "server")]
-pub use crate::server::incoming::{Accepted, ExternalAcceptor, HandOverError};
-#[cfg(feature = "server")]
-pub use crate::server::listener::{Listener, ListenerOptions};
-#[cfg(feature = "server")]
-pub use crate::server::load::LoadShed;
-#[cfg(all(feature = "server", not(grpc_compio_sim)))]
-pub use crate::server::per_core::{CoreIndex, PerCoreServer, serve_per_core, serve_per_core_with};
+pub use crate::server::Server;
 
-// The client lives in `crate::client`; tonic also names these here.
+/// The client channel and its builder, at tonic's paths: the same types as
+/// `crate::client::Channel` and `crate::client::Endpoint`.
 #[cfg(feature = "client")]
-pub use crate::client::{Channel, Connector, DialTarget, Endpoint, TcpConnector};
+pub use crate::client::{Channel, Endpoint};
 
 /// `size` moved into the range HTTP/2 allows for `SETTINGS_MAX_FRAME_SIZE`
 /// (RFC 9113 6.5.2), which h2 insists on.

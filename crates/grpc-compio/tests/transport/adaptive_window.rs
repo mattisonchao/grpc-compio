@@ -15,7 +15,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use common::script::*;
 use common::*;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Status, rt};
 
 /// Reads every request message and ends the call with OK.

@@ -22,7 +22,7 @@ flowchart LR
   core0 <-->|"inbox (core routing only)"| core1
 ```
 
-compio runs one runtime per thread, and `transport::serve_per_core` starts one thread per core, each binding its own socket on the same port with `SO_REUSEPORT` (Linux spreads connections across them; `ListenerOptions::reuse_port` does the same by hand). A connection stays on the core that accepted it for its whole life: its HTTP/2 state, its calls and their handlers all run there. Handlers are plain `async fn` with no `Send` bound, so they can keep per-core state in `Rc` and `RefCell` without locks. Nothing on the request path is shared between cores; they talk only through `routing::CoreGroup` inboxes. `Status` is still `Send + Sync`, so results can cross cores when your application wants. Details: [core routing](../core-routing/SKILL.md).
+compio runs one runtime per thread, and `server::serve_per_core` starts one thread per core, each binding its own socket on the same port with `SO_REUSEPORT` (Linux spreads connections across them; `ListenerOptions::reuse_port` does the same by hand). A connection stays on the core that accepted it for its whole life: its HTTP/2 state, its calls and their handlers all run there. Handlers are plain `async fn` with no `Send` bound, so they can keep per-core state in `Rc` and `RefCell` without locks. Nothing on the request path is shared between cores; they talk only through `routing::CoreGroup` inboxes. `Status` is still `Send + Sync`, so results can cross cores when your application wants. Details: [core routing](../core-routing/SKILL.md).
 
 ## Life of a call on the server
 
@@ -78,7 +78,7 @@ flowchart LR
   buf -.->|"message larger than the window"| rel
 ```
 
-Request data is read off the connection as it arrives, but the HTTP/2 window goes back to the peer only when the handler takes a message (the client does the same with responses). So a handler that stops reading holds back only its own stream, after one stream window; other calls on the connection keep flowing. While a handler waits for a message still arriving, that message's bytes are given back too, so a message larger than the window still arrives. Defaults on both `transport::Server::builder()` and `client::Endpoint`: 1 MiB per stream and 16 MiB per connection (`initial_stream_window_size`, `initial_connection_window_size`), so about 15 stalled streams fill a connection.
+Request data is read off the connection as it arrives, but the HTTP/2 window goes back to the peer only when the handler takes a message (the client does the same with responses). So a handler that stops reading holds back only its own stream, after one stream window; other calls on the connection keep flowing. While a handler waits for a message still arriving, that message's bytes are given back too, so a message larger than the window still arrives. Defaults on both `server::Server::builder()` and `client::Endpoint`: 1 MiB per stream and 16 MiB per connection (`initial_stream_window_size`, `initial_connection_window_size`), so about 15 stalled streams fill a connection.
 
 ## Deadlines, cancellation and shutdown
 
@@ -145,7 +145,7 @@ flowchart TB
   end
 ```
 
-`server` holds the `Service` trait, the server builder, listeners, the connection drivers and the call engine; `transport` holds what both sides share (errors, TLS settings, I/O) and names the server at tonic's paths (`transport::Server`, `Router`, `Listener`); `client` holds `Channel`, `Endpoint` and balancing (it uses `transport` for TLS config and errors); `service` holds interceptors and call observers; `routing` is core routing; `codec` frames, compresses and encodes messages; `metadata` is `MetadataMap`. `rt` is the runtime seam (compio, or the deterministic simulator) and is not stable API. Health and reflection are built with `grpc-compio-build`. The API follows tonic's names, and differs where the per-core model needs it: no `Send` bounds, native `async fn` in service traits, serving per core, and interceptors and observers instead of tower layers.
+`server` holds the `Service` trait, the server builder, listeners, the connection drivers and the call engine; `transport` holds what both sides share (errors, TLS settings, I/O) and names the server and channel at tonic's paths (`transport::Server`, `transport::server::Router`, `transport::Channel`, `transport::Endpoint`); `client` holds `Channel`, `Endpoint` and balancing (it uses `transport` for TLS config and errors); `service` holds interceptors and call observers; `routing` is core routing; `codec` frames, compresses and encodes messages; `metadata` is `MetadataMap`. `rt` is the runtime seam (compio, or the deterministic simulator) and is not stable API. Health and reflection are built with `grpc-compio-build`. The API follows tonic's names, and differs where the per-core model needs it: no `Send` bounds, native `async fn` in service traits, serving per core, and interceptors and observers instead of tower layers.
 
 HTTP/2 comes from `h2`, over TCP, TLS (rustls), Unix domain sockets or an in-process pipe. HTTP/3 over QUIC (gRFC G2) is the opt-in `http3` feature: `Router::serve_http3` and `Endpoint::http3(true)`. Calls work on internal stream traits, so the layers above don't know which transport carries them.
 

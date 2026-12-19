@@ -13,7 +13,7 @@ use common::*;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -158,7 +158,7 @@ mod sim_only {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     use grpc_compio::rt::sim;
-    use grpc_compio::transport::{Listener, ListenerOptions};
+    use grpc_compio::server::{Listener, ListenerOptions};
 
     use super::*;
 

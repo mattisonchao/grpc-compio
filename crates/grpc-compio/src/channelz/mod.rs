@@ -10,7 +10,7 @@
 //! ```no_run
 //! use grpc_compio::channelz::Channelz;
 //! use grpc_compio::client::Endpoint;
-//! use grpc_compio::transport::Server;
+//! use grpc_compio::server::Server;
 //!
 //! let channelz = Channelz::new();
 //! let server = Server::builder().channelz(&channelz);
@@ -36,7 +36,7 @@
 //! on its core that answers. Only registering and removing an entity (a
 //! server, a channel, a connection) takes the registry's lock.
 //!
-//! [`Server::channelz`]: crate::transport::Server::channelz
+//! [`Server::channelz`]: crate::server::Server::channelz
 //! [`Endpoint::channelz`]: crate::client::Endpoint::channelz
 
 mod counters;

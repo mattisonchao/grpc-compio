@@ -27,7 +27,7 @@ mod real {
 
     use benches::qps::pb::worker_service_server::WorkerServiceServer;
     use benches::qps::worker::Worker;
-    use grpc_compio::transport::Server;
+    use grpc_compio::server::Server;
 
     pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
         compio::runtime::Runtime::new()?.block_on(serve())

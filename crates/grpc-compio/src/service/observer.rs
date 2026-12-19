@@ -19,7 +19,7 @@ use crate::{Code, rt};
 
 /// Sees every call a server serves start, and makes a [`CallSpan`] that
 /// sees its messages and its end. Set with
-/// [`Server::observer`](crate::transport::Server::observer).
+/// [`Server::observer`](crate::server::Server::observer).
 ///
 /// The hooks are sync and run on the call's core, inline with the call: they
 /// should only record. This is the place for metrics (calls, codes,
@@ -53,7 +53,7 @@ use crate::{Code, rt};
 ///     }
 /// }
 ///
-/// let server = grpc_compio::transport::Server::builder().observer(CountErrors::default());
+/// let server = grpc_compio::server::Server::builder().observer(CountErrors::default());
 /// ```
 pub trait CallObserver: 'static {
     /// What follows one call from its start to its end.
@@ -77,14 +77,14 @@ pub trait CallObserver: 'static {
 #[non_exhaustive]
 pub enum OverloadEvent {
     /// A connection was closed as soon as it was accepted: its core served
-    /// [`Server::max_connections`](crate::transport::Server::max_connections)
+    /// [`Server::max_connections`](crate::server::Server::max_connections)
     /// already.
     ConnectionRefused {
         /// The client's address.
         peer: Option<SocketAddr>,
     },
     /// A call waits for room on its connection, behind
-    /// [`Server::concurrency_limit_per_connection`](crate::transport::Server::concurrency_limit_per_connection).
+    /// [`Server::concurrency_limit_per_connection`](crate::server::Server::concurrency_limit_per_connection).
     /// It starts (or its deadline ends it) later, as any call: through
     /// [`on_start`](CallObserver::on_start).
     CallQueued {
@@ -93,7 +93,7 @@ pub enum OverloadEvent {
     },
     /// A call was shed with `RESOURCE_EXHAUSTED`: its connection's queue
     /// was full, or its core past a
-    /// [`LoadShed`](crate::transport::LoadShed) limit. The observer sees it
+    /// [`LoadShed`](crate::server::LoadShed) limit. The observer sees it
     /// start and end too, as every call the server answers.
     CallShed {
         /// The client's address.

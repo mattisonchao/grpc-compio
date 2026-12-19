@@ -18,8 +18,8 @@ use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
 use grpc_compio::server::Call;
+use grpc_compio::server::{LoadShed, Server};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
-use grpc_compio::transport::{LoadShed, Server};
 use grpc_compio::{Code, Request, Status, rt};
 
 /// Echoes the request.

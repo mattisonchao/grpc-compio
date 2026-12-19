@@ -5,7 +5,7 @@
 //!   [`Request::auth_info`](crate::Request::auth_info).
 //! - Local credentials accept only connections that never leave the
 //!   machine: Unix domain sockets, in-process transports and loopback TCP.
-//!   See [`Server::local_credentials`](crate::transport::Server::local_credentials)
+//!   See [`Server::local_credentials`](crate::server::Server::local_credentials)
 //!   and [`ChannelCredentials::local`].
 //! - [`CallCredentials`] add metadata to each call, such as a
 //!   [`BearerToken`]; [`ChannelCredentials`] combine how connections are

@@ -13,8 +13,8 @@ use std::time::Duration;
 use common::start;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client, Proxy};
 use grpc_compio::codec::ProstCodec;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::Server;
 use grpc_compio::{Code, Request, Response, Status, rt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

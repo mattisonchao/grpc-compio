@@ -3,7 +3,7 @@
 //! why the last version was rejected.
 //!
 //! ```no_run
-//! use grpc_compio::transport::Server;
+//! use grpc_compio::server::Server;
 //! use grpc_compio_xds::bootstrap::Bootstrap;
 //! use grpc_compio_xds::client::XdsClient;
 //! use grpc_compio_xds::csds::CsdsServer;

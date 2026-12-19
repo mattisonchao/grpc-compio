@@ -13,7 +13,7 @@ use bytes::Bytes;
 use common::script::*;
 use common::*;
 use grpc_compio::rt;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, Status};
 
 /// A handler that answers UNIMPLEMENTED "xyz" without a message, as most C++

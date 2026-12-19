@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use grpc_compio::client::Endpoint;
 use grpc_compio::rt;
-use grpc_compio::transport::{Listener as TcpListener, ListenerOptions, Server};
+use grpc_compio::server::{Listener as TcpListener, ListenerOptions, Server};
 
 use super::*;
 use crate::client::WatchUpdate;

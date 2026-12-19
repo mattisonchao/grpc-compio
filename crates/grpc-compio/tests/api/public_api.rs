@@ -138,17 +138,45 @@ use grpc_compio::routing::SendError as _;
 use grpc_compio::routing::jump_hash as _;
 use grpc_compio::routing::mix64 as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::Admission as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::Call as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::CallFilter as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::ConnectionGate as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::Drain as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Grpc as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::HandlerPanics as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::IncomingCall as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::IncomingConnection as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::Listener as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::ListenerOptions as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::LoadShed as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::NamedService as _;
+#[cfg(all(feature = "server", not(grpc_compio_sim)))]
+use grpc_compio::server::PerCoreServer as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Requests as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Responses as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::Router as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::Server as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::Service as _;
+#[cfg(all(feature = "server", not(grpc_compio_sim)))]
+use grpc_compio::server::serve_per_core as _;
 use grpc_compio::service::CallHook as _;
 use grpc_compio::service::CallInfo as _;
 use grpc_compio::service::CallObserver as _;
@@ -168,10 +196,6 @@ use grpc_compio::service::Layered as _;
 #[cfg(feature = "server")]
 use grpc_compio::service::Next as _;
 use grpc_compio::service::OverloadEvent as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::Admission as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::CallFilter as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Certificate as _;
 #[cfg(feature = "tls")]
@@ -180,42 +204,20 @@ use grpc_compio::transport::CertificateDer as _;
 use grpc_compio::transport::Channel as _;
 #[cfg(all(feature = "client", feature = "tls"))]
 use grpc_compio::transport::ClientTlsConfig as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::ConnectionGate as _;
-#[cfg(all(feature = "server", not(grpc_compio_sim)))]
-use grpc_compio::transport::CoreIndex as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::Drain as _;
 #[cfg(feature = "client")]
 use grpc_compio::transport::Endpoint as _;
 use grpc_compio::transport::Error as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::HandlerPanics as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Identity as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::IncomingCall as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::IncomingConnection as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::Listener as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::ListenerOptions as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::LoadShed as _;
-#[cfg(all(feature = "server", not(grpc_compio_sim)))]
-use grpc_compio::transport::PerCoreServer as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::Router as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::Server as _;
 #[cfg(all(feature = "server", feature = "tls"))]
 use grpc_compio::transport::ServerTlsConfig as _;
 #[cfg(all(feature = "server", feature = "tls"))]
 use grpc_compio::transport::ServerTransportSecurity as _;
 use grpc_compio::transport::TcpKeepalive as _;
-#[cfg(all(feature = "server", not(grpc_compio_sim)))]
-use grpc_compio::transport::serve_per_core as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::Server as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::server::Router as _;
 
 // Custom transports.
 #[cfg(feature = "client")]
@@ -225,24 +227,18 @@ use grpc_compio::client::DialTarget as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::TcpConnector as _;
 #[cfg(feature = "server")]
-use grpc_compio::transport::Accepted as _;
+use grpc_compio::server::Accepted as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::ExternalAcceptor as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::HandOverError as _;
+#[cfg(all(feature = "server", not(grpc_compio_sim)))]
+use grpc_compio::server::serve_per_core_with as _;
 use grpc_compio::transport::AsyncRead as _;
 use grpc_compio::transport::AsyncWrite as _;
 #[cfg(not(grpc_compio_sim))]
 use grpc_compio::transport::CompioIo as _;
-#[cfg(feature = "client")]
-use grpc_compio::transport::Connector as _;
-#[cfg(feature = "client")]
-use grpc_compio::transport::DialTarget as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::ExternalAcceptor as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::HandOverError as _;
 use grpc_compio::transport::ReadBuf as _;
-#[cfg(feature = "client")]
-use grpc_compio::transport::TcpConnector as _;
-#[cfg(all(feature = "server", not(grpc_compio_sim)))]
-use grpc_compio::transport::serve_per_core_with as _;
 
 use grpc_compio::channelz::CallCounters as _;
 use grpc_compio::channelz::CallStats as _;
@@ -447,7 +443,7 @@ mod server_tls_methods {
 #[cfg(all(feature = "client", feature = "server"))]
 #[test]
 fn http2_limit_options_exist_on_both_builders() {
-    let _ = grpc_compio::transport::Server::builder()
+    let _ = grpc_compio::server::Server::builder()
         .max_frame_size(32 * 1024)
         .http2_max_header_list_size(16 * 1024)
         .http2_soft_max_header_list_size(8 * 1024)

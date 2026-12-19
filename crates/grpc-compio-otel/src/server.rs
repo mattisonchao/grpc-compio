@@ -53,7 +53,7 @@ use crate::attributes::{self, Methods};
 /// cores:
 ///
 /// ```
-/// use grpc_compio::transport::Server;
+/// use grpc_compio::server::Server;
 /// use grpc_compio_otel::OtelObserver;
 ///
 /// let meter = opentelemetry::global::meter("grpc-compio");

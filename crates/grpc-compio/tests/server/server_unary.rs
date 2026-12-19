@@ -14,7 +14,7 @@ use grpc_compio::codec::{ProstCodec, message_prefix};
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Response, Status};
 use http::{HeaderMap, Request};
 

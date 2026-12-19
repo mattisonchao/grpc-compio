@@ -11,10 +11,10 @@ use std::task::Poll;
 use std::time::Duration;
 
 use grpc_compio::rt;
-use grpc_compio::transport::{
+use grpc_compio::server::{
     Admission, CallFilter, Drain, IncomingConnection, Listener, Router, Server,
-    ServerTransportSecurity,
 };
+use grpc_compio::transport::ServerTransportSecurity;
 
 use super::chain::{FilterChainMatch, select};
 use super::filter::{ChainFilter, Rds, RdsCell};
@@ -84,7 +84,7 @@ struct Inner {
 /// without one.
 ///
 /// ```no_run
-/// # use grpc_compio::transport::{Listener, ListenerOptions, Server};
+/// # use grpc_compio::server::{Listener, ListenerOptions, Server};
 /// # use grpc_compio_xds::client::XdsClient;
 /// # use grpc_compio_xds::server::XdsServer;
 /// # async fn run<S>(client: XdsClient, svc: S) -> Result<(), Box<dyn std::error::Error>>

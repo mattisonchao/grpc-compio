@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Request, Response, Status};
 
 use routeguide::route_guide_server::{RouteGuide, RouteGuideServer};

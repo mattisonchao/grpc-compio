@@ -16,7 +16,7 @@ use grpc_compio::channelz::Channelz;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Request, Response, Status};
 use grpc_compio_channelz::admin::AdminServices;
 use grpc_compio_xds::bootstrap::Bootstrap;

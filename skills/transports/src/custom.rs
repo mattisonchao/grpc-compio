@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::task::{Poll, Waker};
 
 use grpc_compio::client::{DialTarget, Endpoint};
-use grpc_compio::transport::{Accepted, Listener, Server};
+use grpc_compio::server::{Accepted, Listener, Server};
 use grpc_compio::{Request, Response, Status};
 
 use hello_world::greeter_client::GreeterClient;

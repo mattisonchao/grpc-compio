@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use grpc_compio::client::NameResolver;
-use grpc_compio::transport::{Listener as TcpListener, ListenerOptions, Server};
+use grpc_compio::server::{Listener as TcpListener, ListenerOptions, Server};
 use grpc_compio::{Request, Response, Status, rt};
 use grpc_compio_rls::pb::route_lookup_service_server::{
     RouteLookupService, RouteLookupServiceServer,

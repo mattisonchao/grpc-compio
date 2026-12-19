@@ -9,7 +9,7 @@ use std::fmt;
 
 use grpc_compio::channelz::Channelz;
 use grpc_compio::server::{NamedService, Service};
-use grpc_compio::transport::{Router, Server};
+use grpc_compio::server::{Router, Server};
 
 use crate::{ChannelzServer, ChannelzService};
 
@@ -20,7 +20,7 @@ type AddService = Box<dyn FnOnce(Router) -> Router>;
 /// belong to the core that serves them.
 ///
 /// ```no_run
-/// use grpc_compio::transport::Server;
+/// use grpc_compio::server::Server;
 /// use grpc_compio_channelz::Channelz;
 /// use grpc_compio_channelz::admin::AdminServices;
 /// # use grpc_compio::server::{Call, NamedService, Service};
@@ -93,7 +93,7 @@ impl AdminServices {
 /// application's services to the router it returns.
 ///
 /// ```no_run
-/// use grpc_compio::transport::Server;
+/// use grpc_compio::server::Server;
 /// use grpc_compio_channelz::Channelz;
 /// use grpc_compio_channelz::admin::add_admin_services;
 ///

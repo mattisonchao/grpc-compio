@@ -13,9 +13,9 @@ use grpc_compio::authz::AuthorizationPolicy;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
-use grpc_compio::transport::Server;
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -292,9 +292,9 @@ fn chained_policies_built_in_code() {
                     .permission(Permission::Any),
             );
         // The server's port is only known once it listens: bind first.
-        let listener = grpc_compio::transport::Listener::bind(
+        let listener = grpc_compio::server::Listener::bind(
             "127.0.0.1:0".parse().unwrap(),
-            grpc_compio::transport::ListenerOptions::new(),
+            grpc_compio::server::ListenerOptions::new(),
         )
         .await
         .unwrap();

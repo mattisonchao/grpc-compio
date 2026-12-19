@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use grpc_compio::client::Endpoint;
 use grpc_compio::metadata::MetadataValue;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Request, Response, Status};
 use grpc_compio_xds::control_plane::{AdsServer, LrsServer, Scenario, Store};
 
@@ -192,7 +192,7 @@ async fn rls_server(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::err
 }
 
 async fn xds_server(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
-    use grpc_compio::transport::{Listener, ListenerOptions};
+    use grpc_compio::server::{Listener, ListenerOptions};
     use grpc_compio_xds::bootstrap::Bootstrap;
     use grpc_compio_xds::client::XdsClient;
     use grpc_compio_xds::server::XdsServer;

@@ -8,7 +8,7 @@
 //!
 //! ```no_run
 //! use grpc_compio::channelz::Channelz;
-//! use grpc_compio::transport::Server;
+//! use grpc_compio::server::Server;
 //! use grpc_compio_channelz::{ChannelzServer, ChannelzService};
 //!
 //! # async fn serve_one_core(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {

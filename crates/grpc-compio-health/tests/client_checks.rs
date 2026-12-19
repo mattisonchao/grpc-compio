@@ -18,7 +18,7 @@ use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{Channel, ConnectivityState, Endpoint};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, NamedService, Service};
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Status};
 use grpc_compio_health::{HealthClient, HealthReporter, HealthServer, ServingStatus, client};
 

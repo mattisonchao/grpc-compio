@@ -151,7 +151,7 @@ impl Default for Config {
 /// A gRPC server builder, as tonic's `transport::Server`.
 ///
 /// ```no_run
-/// # use grpc_compio::transport::Server;
+/// # use grpc_compio::server::Server;
 /// # async fn run<S>(svc: S) -> Result<(), grpc_compio::transport::Error>
 /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
 /// Server::builder()
@@ -308,7 +308,7 @@ impl Server {
 
     /// Sets `TCP_NODELAY` on each connection (on by default), when the server
     /// binds its listener itself ([`serve`](Router::serve),
-    /// [`serve_per_core`](crate::transport::serve_per_core)). A listener
+    /// [`serve_per_core`](crate::server::serve_per_core)). A listener
     /// passed to [`serve_with_listener`](Router::serve_with_listener) keeps
     /// its own [`ListenerOptions`].
     pub fn tcp_nodelay(mut self, enabled: bool) -> Self {
@@ -387,7 +387,7 @@ impl Server {
     /// connection counts until it has closed: handshaking, serving and
     /// draining. Default: no limit.
     ///
-    /// The limit is per core: [`serve_per_core`](crate::transport::serve_per_core)
+    /// The limit is per core: [`serve_per_core`](crate::server::serve_per_core)
     /// with `n` cores serves up to `n` times as many. A connection is
     /// served whole by the core that accepted it, so that core is the one
     /// its cost lands on; calls [routed](Self::route_by) to other cores
@@ -498,8 +498,8 @@ impl Server {
     }
 
     /// Has `gate` decide, for each accepted connection, whether to serve it,
-    /// with which TLS, which [`CallFilter`](crate::transport::CallFilter) checks its
-    /// calls, and which [`Drain`](crate::transport::Drain) ends it: per-connection
+    /// with which TLS, which [`CallFilter`](crate::server::CallFilter) checks its
+    /// calls, and which [`Drain`](crate::server::Drain) ends it: per-connection
     /// configuration, as an xDS-enabled server (gRFC A36) picks a filter
     /// chain for each connection. HTTP/2 only.
     pub fn connection_gate(mut self, gate: impl super::gate::ConnectionGate) -> Self {
@@ -573,7 +573,7 @@ impl Server {
     ///     }
     /// }
     ///
-    /// let server = grpc_compio::transport::Server::builder().layer(RequireToken);
+    /// let server = grpc_compio::server::Server::builder().layer(RequireToken);
     /// ```
     pub fn layer(mut self, layer: impl Layer) -> Self {
         self.layers.push(layer);
@@ -652,7 +652,7 @@ impl Server {
     ///
     /// ```
     /// use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
-    /// use grpc_compio::transport::Server;
+    /// use grpc_compio::server::Server;
     ///
     /// let group = CoreGroup::new(4);
     /// let me = CoreId::new(0); // the core this server runs on
@@ -692,7 +692,7 @@ impl Server {
     ///
     /// ```
     /// use grpc_compio::Status;
-    /// use grpc_compio::transport::Server;
+    /// use grpc_compio::server::Server;
     ///
     /// let server = Server::builder().tap(|_method, metadata| {
     ///     if metadata.contains_key("x-tenant") {
@@ -797,7 +797,7 @@ impl Router {
     /// ```
     /// use grpc_compio::Status;
     /// use grpc_compio::server::{Call, Service};
-    /// use grpc_compio::transport::Server;
+    /// use grpc_compio::server::Server;
     ///
     /// /// Answers every method of whichever service it is added as.
     /// struct Forwarder;
@@ -827,7 +827,7 @@ impl Router {
     /// ```
     /// use grpc_compio::Status;
     /// use grpc_compio::server::{Call, Service};
-    /// use grpc_compio::transport::Server;
+    /// use grpc_compio::server::Server;
     ///
     /// struct Proxy;
     ///

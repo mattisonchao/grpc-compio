@@ -6,7 +6,7 @@
 
 use std::cell::Cell;
 
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Request, Response, Status};
 
 use hello_world::greeter_server::{Greeter, GreeterServer};

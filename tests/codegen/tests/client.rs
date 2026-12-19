@@ -13,7 +13,7 @@ use common::*;
 use futures_util::StreamExt;
 use futures_util::stream;
 use grpc_compio::client::{Channel, Endpoint};
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, rt};
 
 fn num(value: i64) -> Num {

@@ -13,7 +13,8 @@ use grpc_compio::codec::ProstCodec;
 use grpc_compio::credentials::{AuthType, SecurityLevel};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{Error, Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
+use grpc_compio::transport::Error;
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]

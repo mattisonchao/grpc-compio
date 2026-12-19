@@ -15,9 +15,9 @@ use codegen_tests::pb::math_server::MathServer;
 use common::*;
 use futures_util::stream;
 use grpc_compio::client::Endpoint;
+use grpc_compio::server::Server;
 use grpc_compio::server::Service;
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, CallType};
-use grpc_compio::transport::Server;
 use grpc_compio::{Code, Status, rt};
 
 type Log = Rc<RefCell<Vec<(String, Option<CallType>, Option<Code>)>>>;

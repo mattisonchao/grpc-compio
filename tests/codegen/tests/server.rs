@@ -14,7 +14,7 @@ use codegen_tests::pb::math_server::MathServer;
 use common::*;
 
 use grpc_compio::server::NamedService;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, rt};
 
 fn num(value: i64) -> Num {

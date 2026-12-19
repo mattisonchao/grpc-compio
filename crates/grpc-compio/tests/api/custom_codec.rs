@@ -12,8 +12,8 @@ use futures_util::StreamExt;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::{Codec, DecodeBuf, Decoder, EncodeBuf, Encoder};
 use grpc_compio::rt;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::Server;
 use grpc_compio::{Code, Request, Response, Status};
 
 /// Messages are UTF-8 text, or raw bytes; text that isn't UTF-8 fails to

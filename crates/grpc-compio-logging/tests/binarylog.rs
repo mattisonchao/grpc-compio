@@ -12,7 +12,7 @@ use common::*;
 use futures_util::StreamExt;
 use grpc_compio::client::{Channel, Grpc as Client};
 use grpc_compio::metadata::MetadataValue;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, rt};
 use grpc_compio_logging::LoggedChannel;
 use grpc_compio_logging::binarylog::pb::grpc_log_entry::{EventType, Logger, Payload};

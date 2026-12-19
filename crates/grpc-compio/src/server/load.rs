@@ -26,7 +26,7 @@ const PUSHBACK: &str = "grpc-retry-pushback-ms";
 
 /// When a core sheds load: turns new calls away at once with
 /// `RESOURCE_EXHAUSTED` instead of taking on more than it can serve. Set
-/// with [`Server::load_shed`](crate::transport::Server::load_shed).
+/// with [`Server::load_shed`](crate::server::Server::load_shed).
 ///
 /// Every limit is per core, like everything a core serves, and off unless
 /// set:
@@ -35,13 +35,13 @@ const PUSHBACK: &str = "grpc-retry-pushback-ms";
 ///   core, whichever connection or core they came from.
 /// - [`max_queued_calls`](Self::max_queued_calls): the most calls waiting,
 ///   over all of the core's connections, behind
-///   [`concurrency_limit_per_connection`](crate::transport::Server::concurrency_limit_per_connection).
+///   [`concurrency_limit_per_connection`](crate::server::Server::concurrency_limit_per_connection).
 /// - [`retry_pushback`](Self::retry_pushback): tells clients when to try
 ///   again, in gRFC A6's `grpc-retry-pushback-ms` trailer.
 ///
 /// ```
 /// use std::time::Duration;
-/// use grpc_compio::transport::{LoadShed, Server};
+/// use grpc_compio::server::{LoadShed, Server};
 ///
 /// let server = Server::builder()
 ///     .concurrency_limit_per_connection(64)
@@ -75,7 +75,7 @@ impl LoadShed {
 
     /// Sheds a new call that would wait while `max` calls already wait on
     /// the core's connections. Calls wait only behind
-    /// [`concurrency_limit_per_connection`](crate::transport::Server::concurrency_limit_per_connection).
+    /// [`concurrency_limit_per_connection`](crate::server::Server::concurrency_limit_per_connection).
     pub fn max_queued_calls(mut self, max: impl Into<Option<usize>>) -> Self {
         self.max_queued_calls = max.into();
         self

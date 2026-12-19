@@ -31,7 +31,8 @@ use crate::rt;
 use crate::server::builder::{CallSource, Config, PeerCerts, Router, Routes, prepare, start_call};
 use crate::server::relay;
 use crate::server::shutdown::{Shutdown, Watch};
-use crate::transport::{Error, Listener, ListenerOptions};
+use crate::server::{Listener, ListenerOptions};
+use crate::transport::Error;
 
 /// HTTP/3's code for closing a connection without an error.
 const H3_NO_ERROR: u32 = 0x100;
@@ -41,7 +42,7 @@ impl Router {
     /// process ends.
     ///
     /// HTTP/3 runs over TLS only: it takes the server's
-    /// [`tls_config`](crate::transport::Server::tls_config), with ALPN `h3`
+    /// [`tls_config`](crate::server::Server::tls_config), with ALPN `h3`
     /// instead of `h2`, and fails with [`Error::Tls`] without one.
     pub async fn serve_http3(self, addr: SocketAddr) -> Result<(), Error> {
         self.serve_http3_with_shutdown(addr, std::future::pending())
@@ -92,7 +93,7 @@ impl Router {
     /// responses advertise HTTP/3 with `alt-svc`, so clients can move to it.
     ///
     /// HTTP/3 needs the server's
-    /// [`tls_config`](crate::transport::Server::tls_config); h2 then runs
+    /// [`tls_config`](crate::server::Server::tls_config); h2 then runs
     /// over TLS too.
     pub async fn serve_with_http3(self, addr: SocketAddr) -> Result<(), Error> {
         self.serve_with_http3_and_shutdown(addr, std::future::pending())

@@ -1,10 +1,14 @@
-//! The server side of gRPC: the traits generated services implement, and the
-//! helpers generated code calls.
+//! The server side of gRPC: the [`Server`] builder and its [`Router`], the
+//! [`Listener`]s it serves on, connection and load limits ([`LoadShed`],
+//! [`ConnectionGate`]), serving on every core (`serve_per_core`), and the
+//! traits generated services implement.
 //!
-//! Most users don't touch this module directly: `grpc-compio-build` generates
-//! a `FooServer<T>` that implements [`Service`] and [`NamedService`] by
-//! calling [`Grpc`]. Handlers run on the core that accepted the connection
-//! and need no `Send`.
+//! `grpc-compio-build` generates a `FooServer<T>` that implements
+//! [`Service`] and [`NamedService`] by calling [`Grpc`]. Handlers run on the
+//! core that accepted the connection and need no `Send`.
+//!
+//! tonic's paths name the same types: `transport::Server` and
+//! `transport::server::Router`.
 
 pub(crate) mod builder;
 mod call;
@@ -44,8 +48,17 @@ use std::time::Instant;
 use bytes::Bytes;
 use http::{Extensions, HeaderMap, request};
 
+pub use self::builder::{HandlerPanics, Router, Server};
 pub(crate) use self::call::{CallState, Outcome, drive, trailers_only};
+pub use self::gate::{
+    Admission, CallFilter, ConnectionGate, Drain, IncomingCall, IncomingConnection,
+};
 pub use self::grpc::Grpc;
+pub use self::incoming::{Accepted, ExternalAcceptor, HandOverError};
+pub use self::listener::{Listener, ListenerOptions};
+pub use self::load::LoadShed;
+#[cfg(not(grpc_compio_sim))]
+pub use self::per_core::{PerCoreServer, serve_per_core, serve_per_core_with};
 use self::stream::ServerStream;
 use crate::Status;
 use crate::codec::{CompressionEncoding, ToSend};

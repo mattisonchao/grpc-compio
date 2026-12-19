@@ -38,7 +38,7 @@ pub const DEFAULT_MIN_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 /// ```no_run
 /// use std::time::Duration;
 ///
-/// use grpc_compio::transport::Server;
+/// use grpc_compio::server::Server;
 /// use grpc_compio_orca::{OrcaService, ServerMetricRecorder};
 ///
 /// # async fn serve_one_core(recorder: ServerMetricRecorder) -> Result<(), grpc_compio::transport::Error> {

@@ -13,8 +13,9 @@ use std::task::{Poll, Waker};
 use bytes::{BufMut, Bytes, BytesMut};
 use grpc_compio::codec::message_prefix;
 use grpc_compio::rt;
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::server::{NamedService, Service};
-use grpc_compio::transport::{Error, Listener, ListenerOptions, Server};
+use grpc_compio::transport::Error;
 use grpc_compio::{Code, Status};
 use http::{HeaderMap, Request};
 

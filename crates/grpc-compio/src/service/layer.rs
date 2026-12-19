@@ -14,14 +14,14 @@ use crate::service::CallType;
 /// change the messages, response headers and final status, end the call
 /// early with a status, and time it.
 ///
-/// Add one to a server with [`Server::layer`](crate::transport::Server::layer)
-/// or [`Router::layer`](crate::transport::Router::layer), or to one service
+/// Add one to a server with [`Server::layer`](crate::server::Server::layer)
+/// or [`Router::layer`](crate::server::Router::layer), or to one service
 /// with [`Layered`]. The first layer added is the outermost: it sees the
 /// call first and its status last.
 ///
 /// A layer runs on the core that runs the call's handler (the one a call is
 /// handed to, with core routing), after the server's
-/// [`tap`](crate::transport::Server::tap), its observer's start and its
+/// [`tap`](crate::server::Server::tap), its observer's start and its
 /// authorization policies, and before the service. Calls refused before
 /// that (by the tap, the policies, or for an unknown method) don't reach
 /// it, nor do calls the server sheds for overload; an observer sees those.
@@ -61,7 +61,7 @@ use crate::service::CallType;
 ///     }
 /// }
 ///
-/// let server = grpc_compio::transport::Server::builder().layer(Gatekeeper::default());
+/// let server = grpc_compio::server::Server::builder().layer(Gatekeeper::default());
 /// ```
 ///
 /// [`CallHook`]: super::CallHook
@@ -167,7 +167,7 @@ impl fmt::Debug for ServerLayers {
 ///     }
 /// }
 ///
-/// let router = grpc_compio::transport::Server::builder().add_service(Layered::new(Greeter, Audit));
+/// let router = grpc_compio::server::Server::builder().add_service(Layered::new(Greeter, Audit));
 /// ```
 pub struct Layered<S, L> {
     inner: S,

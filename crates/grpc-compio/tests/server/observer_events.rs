@@ -13,9 +13,9 @@ use common::*;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
-use grpc_compio::transport::Server;
 use grpc_compio::{Code, Request, Response, Status, rt};
 use prost::Message;
 

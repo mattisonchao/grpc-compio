@@ -15,7 +15,7 @@ use grpc_compio::client::Grpc as Client;
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, Response, Status, rt};
 use grpc_compio_rls::pb::route_lookup_request::Reason;
 use grpc_compio_rls::pb::route_lookup_service_server::{

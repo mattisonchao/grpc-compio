@@ -9,7 +9,7 @@ use bytes::{Bytes, BytesMut};
 use common::script::*;
 use common::*;
 use grpc_compio::rt;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Status};
 
 const HELLO: &[u8] = b"hello world";

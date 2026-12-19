@@ -11,7 +11,7 @@ use std::time::Duration;
 use common::*;
 use grpc_compio::client::{Channel, Grpc as Client};
 use grpc_compio::metadata::MetadataValue;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, rt};
 use grpc_compio_logging::LoggedChannel;
 use grpc_compio_logging::calllog::{CallLog, Config, EventKind, Events, LogEntry, Logger, Rule};

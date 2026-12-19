@@ -4,7 +4,7 @@
 //!
 //! - On a server, [`OtelObserver`] is a
 //!   [`CallObserver`](grpc_compio::service::CallObserver): set it with
-//!   [`Server::observer`](grpc_compio::transport::Server::observer).
+//!   [`Server::observer`](grpc_compio::server::Server::observer).
 //! - On a client, [`OtelChannel`] wraps a channel as a
 //!   [`GrpcService`](grpc_compio::client::GrpcService): make calls on it as
 //!   on the channel. It also records [gRFC A96]'s per-call retry metrics

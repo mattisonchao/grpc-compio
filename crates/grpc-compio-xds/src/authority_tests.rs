@@ -10,8 +10,9 @@ use std::rc::Rc;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
-use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{Listener as TcpListener, ListenerOptions, Server};
+use grpc_compio::server::{
+    Call, Grpc, Listener as TcpListener, ListenerOptions, NamedService, Server, Service,
+};
 use grpc_compio::{Request, Response, Status};
 use grpc_compio_health::pb::HealthCheckRequest as Text;
 

@@ -42,7 +42,8 @@ Both sides offer ALPN `h2` (only `h2`, unless a [rustls config of your own](#a-r
 ## Server
 
 ```rust
-use grpc_compio::transport::{Certificate, Identity, Server, ServerTlsConfig};
+use grpc_compio::server::Server;
+use grpc_compio::transport::{Certificate, Identity, ServerTlsConfig};
 
 let tls = ServerTlsConfig::new()
     .identity(Identity::from_pem(std::fs::read("server.pem")?, std::fs::read("server.key")?));

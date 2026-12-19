@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use grpc_compio::client::Endpoint;
 use grpc_compio::server::{Call, NamedService, Service};
-use grpc_compio::transport::{Listener, ListenerOptions, Server, TcpKeepalive};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
+use grpc_compio::transport::TcpKeepalive;
 use grpc_compio::{Status, rt};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -229,7 +230,7 @@ fn dialed_connections_take_the_endpoint_options() {
 
 #[test]
 fn a_server_binding_its_own_listeners_takes_the_builder_options() {
-    let server = grpc_compio::transport::serve_per_core(1, "127.0.0.1:0".parse().unwrap(), |_| {
+    let server = grpc_compio::server::serve_per_core(1, "127.0.0.1:0".parse().unwrap(), |_| {
         Server::builder()
             .tcp_keepalive(Some(keepalive()))
             .tcp_nodelay(false)

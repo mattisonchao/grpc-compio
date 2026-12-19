@@ -133,7 +133,7 @@ Dropping the last watch of a resource unsubscribes it.
 
 ```rust
 use grpc_compio::channelz::Channelz;
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio_channelz::admin::AdminServices;
 use grpc_compio_xds::csds::CsdsServer;
 

@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex};
 
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
+use grpc_compio::routing::CoreId;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{CoreIndex, Server, serve_per_core};
+use grpc_compio::server::{Server, serve_per_core};
 use grpc_compio::{Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -20,7 +21,7 @@ struct Msg {
 /// Answers with the name of the thread that ran the handler, and the core
 /// the service was built for.
 struct WhoAmI {
-    core: CoreIndex,
+    core: CoreId,
 }
 
 impl NamedService for WhoAmI {
@@ -29,7 +30,7 @@ impl NamedService for WhoAmI {
 
 impl Service for WhoAmI {
     async fn call(&self, call: Call) -> Status {
-        let core = self.core.0;
+        let core = self.core.get();
         Grpc::new(ProstCodec::<Msg, Msg>::default())
             .unary(call, |_req| async move {
                 let thread = std::thread::current().name().unwrap_or("?").to_owned();

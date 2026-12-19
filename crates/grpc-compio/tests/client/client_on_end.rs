@@ -13,8 +13,8 @@ use std::time::Duration;
 use common::*;
 use grpc_compio::client::{Channel, ClientStream, Endpoint, Grpc as Client, GrpcService};
 use grpc_compio::codec::ProstCodec;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::Server;
 use grpc_compio::{Code, Request, Response, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]

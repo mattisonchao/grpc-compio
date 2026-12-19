@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use grpc_compio::Status;
-use grpc_compio::transport::{CallFilter, IncomingCall};
+use grpc_compio::server::{CallFilter, IncomingCall};
 
 use super::listener::{ServerFilterConfig, ServerHttpConnectionManager};
 use super::rbac::RbacConfig;

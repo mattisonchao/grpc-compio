@@ -263,7 +263,7 @@ mod tests {
     use super::*;
     use crate::pb::envoy::config::route::v3 as route_pb;
     use crate::pb::envoy::r#type::matcher::v3 as matcher_pb;
-    use grpc_compio::transport::IncomingCall;
+    use grpc_compio::server::IncomingCall;
 
     fn exact(s: &str) -> matcher_pb::StringMatcher {
         matcher_pb::StringMatcher {

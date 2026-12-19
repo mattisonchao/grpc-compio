@@ -7,7 +7,7 @@ use common::{Trigger, der, pki};
 use grpc_compio::channelz::Channelz;
 use grpc_compio::client::Endpoint;
 use grpc_compio::rt;
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio_channelz::ChannelzClient;
 use grpc_compio_channelz::admin::add_admin_services;
 use grpc_compio_channelz::pb::{self, GetServersRequest};

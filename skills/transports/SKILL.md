@@ -35,7 +35,7 @@ Every byte-stream transport (TCP, Unix, in-process, custom) carries HTTP/2, with
 `Router::serve(addr)` and `serve_with_shutdown(addr, signal)` bind for you. For control over the socket, bind a `Listener` yourself and call `serve_with_listener(listener, signal)`:
 
 ```rust
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 
 let listener = Listener::bind(addr, ListenerOptions::new().reuse_port(true)).await?;
 Server::builder()

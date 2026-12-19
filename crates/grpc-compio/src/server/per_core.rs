@@ -11,11 +11,8 @@ use std::thread;
 
 use super::builder::Router;
 use super::listener::Listener;
+use crate::routing::CoreId;
 use crate::transport::Error;
-
-/// Which core a factory is building for: `0..cores`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CoreIndex(pub usize);
 
 /// Servers running on several cores, started by [`serve_per_core`].
 #[derive(Debug)]
@@ -69,7 +66,7 @@ impl PerCoreServer {
 /// never cross threads: only `factory` does.
 ///
 /// ```no_run
-/// # use grpc_compio::transport::{serve_per_core, Server};
+/// # use grpc_compio::server::{serve_per_core, Server};
 /// # fn run<S>(make: impl Fn() -> S + Send + Sync + 'static) -> Result<(), grpc_compio::transport::Error>
 /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
 /// let server = serve_per_core(4, "[::]:50051".parse().unwrap(), move |_core| {
@@ -82,7 +79,7 @@ impl PerCoreServer {
 /// ```
 pub fn serve_per_core<F>(cores: usize, addr: SocketAddr, factory: F) -> Result<PerCoreServer, Error>
 where
-    F: Fn(CoreIndex) -> Router + Send + Sync + 'static,
+    F: Fn(CoreId) -> Router + Send + Sync + 'static,
 {
     assert!(cores > 0, "at least one core");
     // Bind the first socket here, so a port in use fails now and port 0
@@ -106,7 +103,7 @@ where
             .name(format!("grpc-compio-core-{index}"))
             .spawn(move || {
                 crate::rt::block_on(async move {
-                    let router = factory(CoreIndex(index));
+                    let router = factory(core_id(index));
                     // The sockets are bound before the routers exist; the
                     // router's TCP options apply to what they accept.
                     let listener = Listener::from_std(socket)?.with_tcp(router.config.tcp);
@@ -127,26 +124,26 @@ where
 /// serving the router and listener that `factory` makes for it, on its
 /// core: for listeners of your own on every core, such as
 /// [`Listener::from_incoming`] or [`Listener::external`] (keep the
-/// [`ExternalAcceptor`](crate::transport::ExternalAcceptor) on its core,
+/// [`ExternalAcceptor`](crate::server::ExternalAcceptor) on its core,
 /// for example in a task the factory spawns), or Unix sockets.
 ///
 /// A connection is served on the core whose listener yielded it, for its
 /// whole life: the server never moves a connection, so how connections
 /// spread across cores is up to how you feed the listeners. Calls can
 /// still move to the core that owns their route key with
-/// [`route_by`](crate::transport::Server::route_by). A factory that fails
+/// [`route_by`](crate::server::Server::route_by). A factory that fails
 /// stops its core with [`Error::Io`]; the other cores serve on until
 /// [`shutdown`](PerCoreServer::shutdown). The server has no
 /// [`local_addr`](PerCoreServer::local_addr).
 ///
 /// ```no_run
-/// # use grpc_compio::transport::{serve_per_core_with, Listener, Server};
+/// # use grpc_compio::server::{serve_per_core_with, Listener, Server};
 /// # fn run<S>(make: impl Fn() -> S + Send + Sync + 'static) -> Result<(), grpc_compio::transport::Error>
 /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
 /// let server = serve_per_core_with(4, move |core| {
 ///     let router = Server::builder().add_service(make());
 ///     async move {
-///         let path = format!("/run/my-service/core-{}.sock", core.0);
+///         let path = format!("/run/my-service/core-{}.sock", core.get());
 ///         Ok((router, Listener::bind_unix(path).await?))
 ///     }
 /// })?;
@@ -156,7 +153,7 @@ where
 /// ```
 pub fn serve_per_core_with<F, Fut>(cores: usize, factory: F) -> Result<PerCoreServer, Error>
 where
-    F: Fn(CoreIndex) -> Fut + Send + Sync + 'static,
+    F: Fn(CoreId) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = io::Result<(Router, Listener)>>,
 {
     assert!(cores > 0, "at least one core");
@@ -170,7 +167,7 @@ where
             .name(format!("grpc-compio-core-{index}"))
             .spawn(move || {
                 crate::rt::block_on(async move {
-                    let (router, listener) = factory(CoreIndex(index)).await.map_err(Error::Io)?;
+                    let (router, listener) = factory(core_id(index)).await.map_err(Error::Io)?;
                     router.serve_with_listener(listener, shutdown.wait()).await
                 })
             })
@@ -235,4 +232,9 @@ impl Shutdown {
         })
         .await;
     }
+}
+
+/// The [`CoreId`] of the core at `index` in `0..cores`.
+fn core_id(index: usize) -> CoreId {
+    CoreId::new(u32::try_from(index).expect("fewer than 2^32 cores"))
 }

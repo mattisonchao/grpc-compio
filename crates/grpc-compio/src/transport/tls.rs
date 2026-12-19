@@ -239,7 +239,7 @@ impl ServerTlsConfig {
     /// [`client_auth_optional`](Self::client_auth_optional) and
     /// [`certificate_provider`](Self::certificate_provider): setting any of
     /// them too makes
-    /// [`Server::tls_config`](crate::transport::Server::tls_config) fail.
+    /// [`Server::tls_config`](crate::server::Server::tls_config) fail.
     ///
     /// ```
     /// use std::sync::Arc;
@@ -427,7 +427,7 @@ impl ServerTlsConfig {
 }
 
 /// A server's TLS, built once and shared: what a
-/// [`ConnectionGate`](super::ConnectionGate) gives the connections it
+/// [`ConnectionGate`](crate::server::ConnectionGate) gives the connections it
 /// admits when TLS differs by connection, as xDS's filter chains have it
 /// (gRFC A29, A36). Cheap to clone. With a
 /// [`certificate_provider`](ServerTlsConfig::certificate_provider), it
@@ -443,7 +443,7 @@ impl ServerTransportSecurity {
     /// # Errors
     ///
     /// [`Error::Tls`] as
-    /// [`Server::tls_config`](crate::transport::Server::tls_config).
+    /// [`Server::tls_config`](crate::server::Server::tls_config).
     pub fn new(config: ServerTlsConfig) -> Result<Self, Error> {
         Ok(ServerTransportSecurity(config.build()?))
     }

@@ -38,12 +38,12 @@ type KeyFn = dyn Fn(&str, &MetadataMap) -> Option<u64>;
 ///
 /// It learns the server's placement and each core's own port from the
 /// server's placement service (`grpc_compio.v1.Placement`, served by every
-/// server with [`route_by`](crate::transport::Server::route_by)), through a
+/// server with [`route_by`](crate::server::Server::route_by)), through a
 /// connection to `endpoint`. For each call, `key` gets the method path and
 /// request metadata and returns its route key, the same one the server's
 /// `route_by` computes; the channel works out the owner core and sends the
 /// call to that core's port (see
-/// [`ListenerOptions::core_port`](crate::transport::ListenerOptions::core_port)).
+/// [`ListenerOptions::core_port`](crate::server::ListenerOptions::core_port)).
 ///
 /// Calls with no key, calls made before the placement is known, calls to a
 /// core without its own port and calls under a custom placement (which only

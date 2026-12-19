@@ -46,7 +46,7 @@ The recipes set `RUSTFLAGS="--cfg grpc_compio_sim"` and build into `target/sim`,
 
 ```rust
 use grpc_compio::rt;
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 
 #[test]
 fn says_hello() {

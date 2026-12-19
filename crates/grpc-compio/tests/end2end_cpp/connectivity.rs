@@ -16,7 +16,7 @@ use common::*;
 use grpc_compio::client::{Channel, ConnectivityState, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, Status};
 
 use ConnectivityState::*;

@@ -11,8 +11,8 @@ use grpc_compio::authz::AuthorizationPolicy;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
+use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::Server;
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -64,10 +64,10 @@ async fn say(addr: SocketAddr, path: &str) -> Result<String, Code> {
 }
 
 /// Starts `router`'s services on a free port.
-async fn serve(router: grpc_compio::transport::Router) -> (SocketAddr, Trigger) {
-    let listener = grpc_compio::transport::Listener::bind(
+async fn serve(router: grpc_compio::server::Router) -> (SocketAddr, Trigger) {
+    let listener = grpc_compio::server::Listener::bind(
         "127.0.0.1:0".parse().unwrap(),
-        grpc_compio::transport::ListenerOptions::new(),
+        grpc_compio::server::ListenerOptions::new(),
     )
     .await
     .unwrap();

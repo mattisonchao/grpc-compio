@@ -13,8 +13,8 @@ use common::script::{path, script};
 use common::{call, connect, framed, read_answer, request, start};
 use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
 use grpc_compio::server::Call;
+use grpc_compio::server::Server;
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
-use grpc_compio::transport::Server;
 use grpc_compio::{Code, Status, rt};
 
 /// How often each stage ran.

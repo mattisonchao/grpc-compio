@@ -10,7 +10,7 @@ use std::time::Duration;
 use common::*;
 use futures_util::StreamExt;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
-use grpc_compio::transport::Server;
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, rt};
 use grpc_compio_otel::OtelObserver;
 

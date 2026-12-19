@@ -22,7 +22,7 @@ use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::{BucketPlacement, CoreGroup, CoreId, HashPlacement, Placement};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{ListenerOptions, Server};
+use grpc_compio::server::{ListenerOptions, Server};
 use grpc_compio::{Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]

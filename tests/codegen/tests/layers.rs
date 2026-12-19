@@ -16,8 +16,8 @@ use codegen_tests::pb::math_server::MathServer;
 use common::*;
 use grpc_compio::client::{ClientStream, Endpoint};
 use grpc_compio::server::Call;
+use grpc_compio::server::Server;
 use grpc_compio::service::{CallHook, CallType, ClientLayer, ClientNext, Layer, Next};
-use grpc_compio::transport::Server;
 use grpc_compio::{Request, Status, rt};
 use prost::Message;
 
