@@ -29,6 +29,10 @@ http.workspace = true
 socket2.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 
+# Under `--cfg compio_sim`, the shared test helpers start simulated machines.
+[target.'cfg(compio_sim)'.dev-dependencies]
+compio-sim.workspace = true
+
 [lints]
 workspace = true
 

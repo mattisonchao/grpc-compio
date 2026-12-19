@@ -270,6 +270,7 @@ name = "codegen-tests"
 version = "0.7.0"
 dependencies = [
  "bytes",
+ "compio-sim",
  "futures-util",
  "grpc-compio",
  "grpc-compio-build",

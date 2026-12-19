@@ -253,3 +253,87 @@ impl Refusing {
     /// Frees the address, so a server can bind it.
     pub fn release(self) {}
 }
+
+/// A future that runs once, in a process of its own on a machine of the
+/// simulated cluster (`--cfg compio_sim` only).
+#[cfg(compio_sim)]
+pub struct Host<T> {
+    pub process: compio_sim::process::Process,
+    output: Rc<RefCell<(Option<T>, Option<Waker>)>>,
+}
+
+/// Starts `future` on a new machine named `name`. A restart of its process
+/// does not run it again.
+#[cfg(compio_sim)]
+pub fn on_host<T: 'static>(name: &str, future: impl Future<Output = T> + 'static) -> Host<T> {
+    on_process(compio_sim::process::Builder::new(name), future)
+}
+
+/// Starts `future` in a new process named `name` on `machine`.
+#[cfg(compio_sim)]
+pub fn on_machine<T: 'static>(
+    machine: compio_sim::machine::Machine,
+    name: &str,
+    future: impl Future<Output = T> + 'static,
+) -> Host<T> {
+    on_process(
+        compio_sim::process::Builder::new(name).machine(machine),
+        future,
+    )
+}
+
+/// Starts `future` on core 0 of the process `process` describes.
+#[cfg(compio_sim)]
+pub fn on_process<T: 'static>(
+    process: compio_sim::process::Builder,
+    future: impl Future<Output = T> + 'static,
+) -> Host<T> {
+    let output = Rc::new(RefCell::new((None, None::<Waker>)));
+    let future = RefCell::new(Some(future));
+    let process = process.spawn({
+        let output = output.clone();
+        move || {
+            let future = future.borrow_mut().take();
+            let output = output.clone();
+            async move {
+                if let Some(future) = future {
+                    let value = future.await;
+                    let mut output = output.borrow_mut();
+                    output.0 = Some(value);
+                    if let Some(waker) = output.1.take() {
+                        waker.wake();
+                    }
+                }
+            }
+        }
+    });
+    Host { process, output }
+}
+
+#[cfg(compio_sim)]
+impl<T> Host<T> {
+    /// The machine the future runs on.
+    pub fn machine(&self) -> compio_sim::machine::Machine {
+        self.process.machine()
+    }
+
+    /// The address of that machine.
+    pub fn ip(&self) -> std::net::IpAddr {
+        self.machine().ip()
+    }
+
+    /// Waits for the future's output.
+    pub async fn join(self) -> T {
+        poll_fn(|cx| {
+            let mut output = self.output.borrow_mut();
+            match output.0.take() {
+                Some(value) => Poll::Ready(value),
+                None => {
+                    output.1 = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+}
