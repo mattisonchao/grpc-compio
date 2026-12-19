@@ -16,7 +16,7 @@ Why not tonic:
 - tonic's hyper server can't hold a stream back without problems. If a router stops reading a stream (for example, while a shard is not ready yet), hyper either keeps buffering or the connection's flow-control window fills and every stream on the connection stalls. Oxia hit this and moved to h2 directly. We need control over when HTTP/2 window capacity is released.
 - There is no gRPC library for compio. gmf targets monoio/glommio and is server-only.
 
-Non-goals for now: running on tokio or any other runtime, adapters that host tonic services or serve tonic clients, a tower compatibility layer and gRPC-Web. HTTP/3 is not in a release yet, but the transport boundary (section 5) leaves room for it. grpc-compio is built for compio's model (one runtime per core, one thread per core) and its API follows that model. It keeps tonic's names so it is familiar, not so it can mix with tonic. (The long-term feature scope is in FEATURES.md.)
+Non-goals for now: running on tokio or any other runtime, adapters that host tonic services or serve tonic clients, a tower compatibility layer and gRPC-Web. HTTP/2 (h2) comes first. HTTP/3 over QUIC follows in 0.2 as an experimental feature, behind the transport boundary (section 5). grpc-compio is built for compio's model (one runtime per core, one thread per core) and its API follows that model. It keeps tonic's names so it is familiar, not so it can mix with tonic. (The long-term feature scope is in FEATURES.md.)
 
 ## 2. Principles
 
@@ -153,7 +153,7 @@ Above this line, the code doesn't know which transport it runs on: `Streaming`, 
 - cancellation and deadlines: they map to stream resets on both,
 - core routing (section 9): only the way a connection reaches a core differs. With QUIC, a core can be chosen through the connection ID.
 
-The interface stays crate-private until a second network transport exists, so its shape can still change. gRPC over HTTP/3 is not yet part of gRPC's official protocol spec, so HTTP/3 is listed under research in FEATURES.md and isn't promised for a release.
+The interface stays crate-private until a second network transport exists, so its shape can still change. gRPC over HTTP/3 is not yet part of gRPC's official protocol spec, so it ships in 0.2 behind an experimental `http3` feature (on `compio-quic` with its `h3` support). It keeps the gRPC format: the same headers, 5-byte-prefixed messages and trailers, carried by HTTP/3 instead of HTTP/2. Servers keep serving h2 for every other client.
 
 ## 6. Server
 
@@ -529,7 +529,7 @@ Then **0.1.0** goes to crates.io.
 
 The goal is a full-featured gRPC implementation. [FEATURES.md](FEATURES.md) lists every component of gRPC C++ core (the reference), cross-checked with grpc-go, grpc-rust and tonic, and gives each one a phase:
 
-- 0.2: core routing and platform basics (core routing, tap, health, reflection, compression, Unix sockets, in-process transport)
+- 0.2: core routing and platform basics (core routing, tap, health, reflection, compression, Unix sockets, in-process transport), plus HTTP/3 over QUIC behind an experimental `http3` feature (section 5)
 - 0.3: reliability (service config, retry, hedging, channel idle, adaptive windows, proxy, call credentials, certificate reloading, static RBAC)
 - 0.4: observability (OpenTelemetry metrics, logging, binary logging, channelz, admin, ORCA)
 - 0.5: load-balancing policies (full LB API, weighted round robin, least request, ring hash, priority, weighted target, outlier detection, …)

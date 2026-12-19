@@ -29,7 +29,7 @@ Phases: **0.1** fundamentals · **0.2** core routing and platform basics · **0.
 | HTTP CONNECT proxy | `handshaker` | `internal/proxyattributes` | `name_resolution/proxy_resolver.rs` / – | 0.3 |
 | Compression (gzip, deflate, zstd) | `lib/compression` | `encoding/gzip` | `codec/compression` / yes | 0.2 |
 | Chaotic-good transport (experimental, C++ only) | `ext/transport/chaotic_good` | – | – / – | R |
-| HTTP/3 over QUIC (`compio-quic`) | – | – | – / – | R (behind the transport boundary; not yet in gRPC's official spec) |
+| HTTP/3 over QUIC (`compio-quic`) | – | – | – / – | 0.2 (experimental `http3` feature; not yet in gRPC's official spec) |
 | Mitigation engine | `mitigation_engine` | – | – / – | R (purpose to be checked) |
 
 ## API and extension points
@@ -142,7 +142,7 @@ These come along with the phases that need them: interop client and server, run 
 ## Phase summary
 
 - **0.1 fundamentals:** h2 transport, the four call types, status, metadata, deadlines, cancellation, size limits, flow control, keep-alive, graceful shutdown, connectivity state, wait-for-ready, codegen, codec, async interceptors, `CallObserver`, tracing, peer info, TLS and mTLS, static and DNS resolvers, pick_first, round_robin, backoff, interop and benchmarks.
-- **0.2 core routing and platform basics:** core routing (server, then client), tap, health, reflection, compression, Unix sockets, in-process transport.
+- **0.2 core routing and platform basics:** core routing (server, then client), tap, health, reflection, compression, Unix sockets, in-process transport, and HTTP/3 over QUIC as an experimental feature.
 - **0.3 reliability:** service config, retry, hedging, retry throttling, channel idle, adaptive BDP windows, HTTP CONNECT proxy, resolver registry, call and composite credentials, local credentials, certificate reloading, static RBAC.
 - **0.4 observability:** OpenTelemetry metrics, logging, binary logging, channelz, admin, ORCA.
 - **0.5 load balancing:** full LB API and registry, child manager and graceful switch, weighted_round_robin, least_request, ring_hash, priority, weighted_target, outlier_detection, endpoint sharding, lazy, random subsetting, autosharding.
