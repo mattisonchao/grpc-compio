@@ -163,15 +163,23 @@ impl ConnState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn phase(&self) -> Phase {
         self.phase
     }
 
+    #[cfg(test)]
     pub(crate) fn open_calls(&self) -> usize {
         self.open_calls
     }
 
+    /// Whether a keep-alive ping is waiting for its answer.
+    pub(crate) fn ping_outstanding(&self) -> bool {
+        self.pinger.is_some_and(|p| p.ping_sent.is_some())
+    }
+
     /// Why the connection is draining, if it is (or was, before it closed).
+    #[cfg(test)]
     pub(crate) fn drain_reason(&self) -> Option<DrainReason> {
         self.drain_reason
     }

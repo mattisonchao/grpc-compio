@@ -1,0 +1,527 @@
+//! The drivers of the server's owners over HTTP/2: they wait on I/O,
+//! timers and commands, feed what happened to the state machines of
+//! [`owner`](super::owner), and carry out the actions those answer with.
+
+use std::future::{Future, poll_fn};
+use std::io;
+use std::pin::pin;
+use std::rc::Rc;
+use std::task::Poll;
+use std::time::Instant;
+
+use h2::RecvStream;
+use h2::server::SendResponse;
+use http::Request;
+use tokio::io::{AsyncRead, AsyncWrite};
+
+use super::commands::{CommandSender, Commands};
+use super::conn::Conn;
+use super::error::Error;
+use super::http2::H2ServerStream;
+use super::io::TrackedIo;
+use super::listener::Listener;
+use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits};
+use super::owner::core::{self as core, ConnId, CoreState};
+use super::server::{Config, PeerCerts, Routes, prepare, start_call};
+use super::shutdown::{Shutdown, Watch};
+use crate::codec::Chunk;
+use crate::request::ConnectInfo;
+use crate::routing::redirect::{Dispatched, Parcel};
+use crate::rt;
+
+/// What other tasks tell a core's driver.
+// Parcels are moved once through the queue; boxing them would cost an
+// allocation per handed call.
+#[allow(clippy::large_enum_variant)]
+enum CoreCommand {
+    /// A connection's task ended.
+    Ended(ConnId),
+    /// Another core handed over a call.
+    Handed(Parcel),
+}
+
+/// Serves the connections `listener` accepts until `signal` completes and
+/// they have all ended. The listener closes as the shutdown starts.
+pub(super) async fn run_core(
+    listener: Listener,
+    signal: impl Future<Output = ()>,
+    routes: Rc<Routes>,
+    config: Rc<Config>,
+) -> Result<(), Error> {
+    let commands = Commands::new();
+    // Takes calls other cores hand to this one, until serving ends.
+    let _handed = {
+        let sender = commands.sender();
+        routes
+            .core
+            .serve(move |parcel| sender.send(CoreCommand::Handed(parcel)))
+    };
+    let mut state = CoreState::new();
+    // Tells every connection to GOAWAY.
+    let goaway = Shutdown::default();
+    let mut signal = pin!(signal);
+    let mut signalled = false;
+    let mut listener = Some(Rc::new(listener));
+    let mut accept = pin!(accept_on(listener.as_ref()));
+    let mut timer = pin!(timer_at(None));
+    let mut armed = None;
+    let mut actions = Vec::new();
+    let mut received = Vec::new();
+    let mut failure: Option<io::Error> = None;
+
+    poll_fn(|cx| {
+        loop {
+            let mut progressed = false;
+            let now = rt::now();
+            if !signalled && signal.as_mut().poll(cx).is_ready() {
+                signalled = true;
+                progressed = true;
+                state.handle(core::Event::ShutdownRequested, now, &mut actions);
+            }
+            if commands.poll_drain(cx, &mut received).is_ready() {
+                progressed = true;
+                for command in received.drain(..) {
+                    match command {
+                        CoreCommand::Ended(id) => {
+                            state.handle(core::Event::ConnectionEnded(id), now, &mut actions);
+                        }
+                        CoreCommand::Handed(parcel) => {
+                            state.handle(core::Event::Handed, now, &mut actions);
+                            // The action is this parcel's.
+                            if let Some(core::Action::StartHanded) = actions.pop() {
+                                start_handed(parcel, &routes);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(accepting) = accept.as_mut().as_pin_mut()
+                && let Poll::Ready(accepted) = accepting.poll(cx)
+            {
+                accept.set(None);
+                progressed = true;
+                match accepted {
+                    Ok((stream, info)) => {
+                        state.handle(core::Event::Accepted, now, &mut actions);
+                        if let Some(core::Action::Spawn(id)) = actions.last().copied() {
+                            actions.pop();
+                            let task = connection_task(
+                                stream,
+                                info,
+                                routes.clone(),
+                                config.clone(),
+                                goaway.watch(),
+                                EndedGuard(id, commands.sender()),
+                            );
+                            rt::spawn(task).detach();
+                        }
+                    }
+                    Err(error) => {
+                        let temporary = is_temporary(&error);
+                        if temporary {
+                            tracing::debug!(%error, "accept failed, retrying");
+                        } else {
+                            failure = Some(error);
+                        }
+                        state.handle(core::Event::AcceptFailed { temporary }, now, &mut actions);
+                    }
+                }
+            }
+            if let Some(sleeping) = timer.as_mut().as_pin_mut()
+                && sleeping.poll(cx).is_ready()
+            {
+                timer.set(None);
+                armed = None;
+                progressed = true;
+                state.handle(core::Event::Timer, now, &mut actions);
+            }
+            for action in actions.drain(..) {
+                match action {
+                    core::Action::GoAwayAll => {
+                        accept.set(None);
+                        // New clients are refused from now on.
+                        listener = None;
+                        goaway.fire();
+                    }
+                    core::Action::Finish => return Poll::Ready(()),
+                    // Spawn and StartHanded are handled with their events;
+                    // dropping a refused parcel or connection answers it.
+                    core::Action::Spawn(_)
+                    | core::Action::Reject
+                    | core::Action::StartHanded
+                    | core::Action::RefuseHanded => {}
+                }
+            }
+            if state.wants_accept() && accept.is_none() {
+                accept.set(accept_on(listener.as_ref()));
+                progressed = true;
+            }
+            let deadline = state.poll_timeout();
+            if deadline != armed {
+                timer.set(timer_at(deadline));
+                armed = deadline;
+                progressed = true;
+            }
+            if !progressed {
+                return Poll::Pending;
+            }
+        }
+    })
+    .await;
+    match failure {
+        Some(error) if state.failed() => Err(Error::Accept(error)),
+        _ => Ok(()),
+    }
+}
+
+/// Tells the core a connection's task ended, however it ended.
+struct EndedGuard(ConnId, CommandSender<CoreCommand>);
+
+impl Drop for EndedGuard {
+    fn drop(&mut self) {
+        self.1.send(CoreCommand::Ended(self.0));
+    }
+}
+
+/// One accept on `listener`, owning its handle so the driver can close the
+/// listener while the future is pinned.
+fn accept_on(
+    listener: Option<&Rc<Listener>>,
+) -> Option<impl Future<Output = io::Result<(Conn, ConnectInfo)>> + use<>> {
+    let listener = listener?.clone();
+    Some(async move { listener.accept().await })
+}
+
+fn timer_at(deadline: Option<Instant>) -> Option<impl Future<Output = ()>> {
+    deadline.map(rt::sleep_until)
+}
+
+/// Whether an accept failure clears up by itself: the connection went away
+/// before it was taken, or the process ran out of descriptors for a moment.
+fn is_temporary(error: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    let gone_before_taken = matches!(
+        error.kind(),
+        Interrupted | WouldBlock | ConnectionAborted | ConnectionReset | TimedOut
+    );
+    #[cfg(all(unix, not(grpc_compio_sim)))]
+    let out_of_descriptors = matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE));
+    #[cfg(not(all(unix, not(grpc_compio_sim))))]
+    let out_of_descriptors = false;
+    gone_before_taken || out_of_descriptors
+}
+
+/// Starts a call another core handed over.
+fn start_handed(parcel: Parcel, routes: &Rc<Routes>) {
+    if let Some(call) = routes.core.receive(parcel) {
+        let ended = call.ended;
+        start_call(
+            call.head,
+            call.stream,
+            call.content_type,
+            call.deadline,
+            routes,
+            || ended,
+        );
+    }
+}
+
+/// The task of one accepted connection: TLS when configured, then HTTP/2.
+/// `ended` tells the core when the task is over.
+async fn connection_task(
+    stream: Conn,
+    info: ConnectInfo,
+    routes: Rc<Routes>,
+    config: Rc<Config>,
+    goaway: Watch,
+    ended: EndedGuard,
+) {
+    let _ended = ended;
+    #[cfg(feature = "tls")]
+    if let Some(tls) = config.tls.clone() {
+        let handshake = rt::timeout(tls.timeout(), tls.accept(stream));
+        let (io, certs) = match goaway.until(handshake).await {
+            None => return,
+            Some(Ok(Ok(accepted))) => accepted,
+            Some(Ok(Err(error))) => {
+                // A scanner or a broken client: not the server's problem,
+                // so not a warning.
+                tracing::debug!(remote = ?info.remote, %error, "TLS handshake failed");
+                return;
+            }
+            Some(Err(_)) => {
+                tracing::debug!(remote = ?info.remote, "no TLS handshake in time");
+                return;
+            }
+        };
+        return run_connection(io, info, certs, routes, config, goaway).await;
+    }
+    run_connection(stream, info, None, routes, config, goaway).await;
+}
+
+/// Tells a connection one of its calls ended.
+struct CallEnded;
+
+/// Marks a call open on its connection while it lives, when the
+/// connection counts its calls.
+struct OpenCall(Option<CommandSender<CallEnded>>);
+
+impl Drop for OpenCall {
+    fn drop(&mut self) {
+        if let Some(sender) = &self.0 {
+            sender.send(CallEnded);
+        }
+    }
+}
+
+/// The limits of a connection, from the server's settings.
+fn limits(config: &Config) -> Limits {
+    Limits {
+        handshake_timeout: config.handshake_timeout,
+        keepalive: config.keepalive_interval.map(|interval| KeepAlive {
+            interval,
+            timeout: config.keepalive_timeout,
+        }),
+        max_idle: config.max_connection_idle,
+        // ±10%, so connections made together don't all go together.
+        max_age: config.max_connection_age.map(|age| {
+            let unit = (rt::random_u64() >> 11) as f64 / (1u64 << 53) as f64;
+            age.mul_f64(0.9 + 0.2 * unit)
+        }),
+        age_grace: config.max_connection_age_grace,
+    }
+}
+
+/// Runs one connection's owner: the HTTP/2 handshake, then its calls,
+/// until the client closes it, it fails, or its state machine closes it.
+async fn run_connection<I>(
+    io: I,
+    info: ConnectInfo,
+    peer_certs: Option<PeerCerts>,
+    routes: Rc<Routes>,
+    config: Rc<Config>,
+    goaway: Watch,
+) where
+    I: AsyncRead + AsyncWrite + Unpin + 'static,
+{
+    let limits = limits(&config);
+    let mut state = ConnState::new(limits, rt::now());
+    let mut actions = Vec::new();
+
+    let mut builder = h2::server::Builder::new();
+    builder
+        .initial_window_size(config.initial_stream_window_size)
+        .initial_connection_window_size(config.initial_connection_window_size);
+    if let Some(max) = config.max_concurrent_streams {
+        builder.max_concurrent_streams(max);
+    }
+    if let Some(size) = config.max_frame_size {
+        builder.max_frame_size(size);
+    }
+    let (io, last_read) = TrackedIo::new(io);
+    let handshake = {
+        let mut handshake = pin!(builder.handshake::<_, Chunk>(io));
+        let mut timer = pin!(timer_at(state.poll_timeout()));
+        poll_fn(|cx| {
+            if let Poll::Ready(done) = handshake.as_mut().poll(cx) {
+                return Poll::Ready(Some(done));
+            }
+            let now = rt::now();
+            if goaway.poll_fired(cx).is_ready() {
+                state.handle(conn::Event::ShutdownRequested, now, &mut actions);
+            } else if let Some(sleeping) = timer.as_mut().as_pin_mut()
+                && sleeping.poll(cx).is_ready()
+            {
+                state.handle(conn::Event::Timer, now, &mut actions);
+            }
+            match actions.drain(..).next() {
+                Some(conn::Action::Close(reason)) => {
+                    tracing::debug!(remote = ?info.remote, %reason, "closing connection");
+                    Poll::Ready(None)
+                }
+                _ => Poll::Pending,
+            }
+        })
+        .await
+    };
+    let mut connection = match handshake {
+        None => return,
+        Some(Ok(connection)) => connection,
+        Some(Err(error)) => {
+            tracing::debug!(remote = ?info.remote, %error, "HTTP/2 handshake failed");
+            return;
+        }
+    };
+    state.handle(conn::Event::Handshaken, rt::now(), &mut actions);
+
+    let keepalive = limits.keepalive.is_some();
+    let mut ping_pong = if keepalive {
+        connection.ping_pong()
+    } else {
+        None
+    };
+    if keepalive && ping_pong.is_none() {
+        state.handle(conn::Event::PingRefused, rt::now(), &mut actions);
+    }
+    // Calls are counted only when idleness matters.
+    let call_ends = limits.max_idle.map(|_| Commands::new());
+    let mut ended = Vec::new();
+    let mut goaway_seen = false;
+    let mut timer = pin!(timer_at(None));
+    let mut armed = None;
+
+    poll_fn(|cx| {
+        loop {
+            let mut progressed = false;
+            let now = rt::now();
+            if keepalive {
+                state.handle(conn::Event::Read(last_read.get()), now, &mut actions);
+            }
+            if !goaway_seen && goaway.poll_fired(cx).is_ready() {
+                goaway_seen = true;
+                progressed = true;
+                state.handle(conn::Event::ShutdownRequested, now, &mut actions);
+            }
+            if let Some(call_ends) = &call_ends
+                && call_ends.poll_drain(cx, &mut ended).is_ready()
+            {
+                progressed = true;
+                for CallEnded in ended.drain(..) {
+                    state.handle(conn::Event::CallEnded, now, &mut actions);
+                }
+            }
+            if state.ping_outstanding()
+                && let Some(ping_pong) = &mut ping_pong
+                && ping_pong.poll_pong(cx).is_ready()
+            {
+                progressed = true;
+                state.handle(conn::Event::PongReceived, now, &mut actions);
+            }
+            if let Some(sleeping) = timer.as_mut().as_pin_mut()
+                && sleeping.poll(cx).is_ready()
+            {
+                timer.set(None);
+                armed = None;
+                progressed = true;
+                state.handle(conn::Event::Timer, now, &mut actions);
+            }
+            match connection.poll_accept(cx) {
+                Poll::Ready(Some(Ok((request, respond)))) => {
+                    progressed = true;
+                    let mut opened = false;
+                    serve_request(
+                        request,
+                        respond,
+                        info,
+                        peer_certs.as_ref(),
+                        &routes,
+                        &config,
+                        || {
+                            opened = true;
+                            OpenCall(call_ends.as_ref().map(Commands::sender))
+                        },
+                    );
+                    if opened && call_ends.is_some() {
+                        state.handle(conn::Event::CallOpened, now, &mut actions);
+                    }
+                }
+                Poll::Ready(Some(Err(error))) => {
+                    tracing::debug!(remote = ?info.remote, %error, "connection failed");
+                    state.handle(conn::Event::Ended, now, &mut actions);
+                    return Poll::Ready(());
+                }
+                Poll::Ready(None) => {
+                    state.handle(conn::Event::Ended, now, &mut actions);
+                    return Poll::Ready(());
+                }
+                Poll::Pending => {}
+            }
+            for action in actions.drain(..) {
+                match action {
+                    conn::Action::SendPing => {
+                        let sent = ping_pong
+                            .as_mut()
+                            .is_some_and(|p| p.send_ping(h2::Ping::opaque()).is_ok());
+                        if !sent {
+                            state.handle(conn::Event::PingRefused, now, &mut Vec::new());
+                        }
+                    }
+                    conn::Action::GoAway(reason) => {
+                        tracing::debug!(remote = ?info.remote, ?reason, "draining connection");
+                        connection.graceful_shutdown();
+                        // h2 sends the GOAWAY when polled.
+                        progressed = true;
+                    }
+                    conn::Action::Close(reason) => {
+                        tracing::debug!(remote = ?info.remote, %reason, "closing connection");
+                        return Poll::Ready(());
+                    }
+                }
+            }
+            let deadline = state.poll_timeout();
+            if deadline != armed {
+                timer.set(timer_at(deadline));
+                armed = deadline;
+                progressed = true;
+            }
+            if !progressed {
+                return Poll::Pending;
+            }
+        }
+    })
+    .await;
+}
+
+/// Starts the call of a request that arrived on an HTTP/2 connection: here,
+/// or on the core that owns its route key. `open` marks it open on the
+/// connection until it ends.
+fn serve_request<G: 'static>(
+    request: Request<RecvStream>,
+    respond: SendResponse<Chunk>,
+    info: ConnectInfo,
+    peer_certs: Option<&PeerCerts>,
+    routes: &Rc<Routes>,
+    config: &Config,
+    open: impl FnOnce() -> G,
+) {
+    let (head, body) = request.into_parts();
+    let mut stream = H2ServerStream::new(body, respond);
+    let Some((head, content_type, deadline)) = prepare(head, &mut stream, info, peer_certs, config)
+    else {
+        return;
+    };
+    match routes.core.dispatch(head, stream, &content_type, deadline) {
+        Dispatched::Here(head, stream) => {
+            start_call(head, stream, content_type, deadline, routes, open);
+        }
+        Dispatched::Moved(ended) => {
+            // The call runs on its owner core, but its stream is open on
+            // this connection until it ends there.
+            let open = open();
+            rt::spawn(async move {
+                ended.await;
+                drop(open);
+            })
+            .detach();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temporary_accept_errors() {
+        for kind in [
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::ConnectionReset,
+            io::ErrorKind::Interrupted,
+        ] {
+            assert!(is_temporary(&kind.into()), "{kind:?}");
+        }
+        assert!(!is_temporary(&io::ErrorKind::PermissionDenied.into()));
+        #[cfg(all(unix, not(grpc_compio_sim)))]
+        assert!(is_temporary(&io::Error::from_raw_os_error(libc::EMFILE)));
+    }
+}

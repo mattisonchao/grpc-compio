@@ -19,33 +19,24 @@
 //! The server: builder, router, accepting connections and serving their
 //! calls.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
-use std::future::{Future, poll_fn};
-use std::io;
+use std::future::Future;
 use std::net::SocketAddr;
-use std::pin::{Pin, pin};
+use std::pin::Pin;
 use std::rc::Rc;
-
-use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
-use h2::RecvStream;
-use h2::server::SendResponse;
-
-use http::{HeaderMap, HeaderValue, Request, StatusCode};
-use tokio::io::{AsyncRead, AsyncWrite};
+use http::{HeaderMap, HeaderValue, StatusCode};
 
 use super::error::Error;
-use super::http2::H2ServerStream;
 use super::listener::{Listener, ListenerOptions};
-use super::shutdown::{Closing, Waiter};
 use super::stream::ServerStream;
-use crate::codec::{Chunk, DEFAULT_MAX_RECV_MESSAGE_SIZE};
+use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
 use crate::metadata::MetadataMap;
 use crate::request::ConnectInfo;
-use crate::routing::redirect::{CoreRouting, Dispatched, Parcel};
+use crate::routing::redirect::CoreRouting;
 use crate::routing::{CoreGroup, CoreId, Placement};
 use crate::server::{
     Call, CallHandle, CallState, NamedService, Service, drive, head, trailers_only,
@@ -57,26 +48,20 @@ use crate::{Status, rt};
 /// `connectionTimeout`.
 const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The delay after the first of the accepts that fail in a row: grpc-go's.
-const FIRST_ACCEPT_DELAY: Duration = Duration::from_millis(5);
-
-/// The longest delay after an accept that failed: grpc-go's.
-const MAX_ACCEPT_DELAY: Duration = Duration::from_secs(1);
-
 /// Server settings, copied into every connection.
 #[derive(Debug, Clone)]
 pub(super) struct Config {
     pub(super) initial_stream_window_size: u32,
     pub(super) initial_connection_window_size: u32,
     pub(super) max_concurrent_streams: Option<u32>,
-    max_frame_size: Option<u32>,
-    timeout: Option<Duration>,
+    pub(super) max_frame_size: Option<u32>,
+    pub(super) timeout: Option<Duration>,
     pub(super) handshake_timeout: Duration,
     pub(super) keepalive_interval: Option<Duration>,
-    keepalive_timeout: Duration,
-    max_connection_idle: Option<Duration>,
-    max_connection_age: Option<Duration>,
-    max_connection_age_grace: Option<Duration>,
+    pub(super) keepalive_timeout: Duration,
+    pub(super) max_connection_idle: Option<Duration>,
+    pub(super) max_connection_age: Option<Duration>,
+    pub(super) max_connection_age_grace: Option<Duration>,
     #[cfg(feature = "tls")]
     pub(super) tls: Option<super::tls::ServerTls>,
 }
@@ -119,7 +104,7 @@ impl Default for Config {
 pub struct Server {
     config: Config,
     observer: Observer,
-    core: CoreRouting,
+    pub(super) core: CoreRouting,
 }
 
 impl Server {
@@ -327,7 +312,7 @@ impl<S: Service> DynService for S {
 pub(super) struct Routes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
     observer: Observer,
-    core: CoreRouting,
+    pub(super) core: CoreRouting,
 }
 
 impl Routes {
@@ -391,103 +376,11 @@ impl Router {
         listener: Listener,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        let closing = Rc::<Closing>::default();
+        self.routes.core.check();
         let routes = Rc::new(self.routes);
         let config = Rc::new(self.config);
-        routes.core.check();
-        // Takes calls other cores hand to this one, until serving ends.
-        let _handed = routes.core.serve(receive_handed(&routes));
-        let accepted = {
-            let accept_waiter = Closing::waiter(&closing);
-            let mut signal = pin!(signal);
-            let mut accepting = pin!(accept_loop(
-                &listener,
-                &closing,
-                &accept_waiter,
-                &routes,
-                &config
-            ));
-            poll_fn(|cx| {
-                if signal.as_mut().poll(cx).is_ready() {
-                    closing.close();
-                }
-                accepting.as_mut().poll(cx)
-            })
-            .await
-        };
-        drop(listener);
-        closing.close();
-        closing.ended().await;
-        accepted
+        super::driver::run_core(listener, signal, routes, config).await
     }
-}
-
-/// Accepts connections until the shutdown starts, backing off on failures
-/// that clear up, as grpc-go does.
-async fn accept_loop(
-    listener: &Listener,
-    closing: &Rc<Closing>,
-    waiter: &Waiter,
-    routes: &Rc<Routes>,
-    config: &Rc<Config>,
-) -> Result<(), Error> {
-    let mut delay = Duration::ZERO;
-    loop {
-        let error = match waiter.unless_closed(listener.accept()).await {
-            None => return Ok(()),
-            Some(Ok((stream, info))) => {
-                delay = Duration::ZERO;
-                let waiter = Closing::waiter(closing);
-                #[cfg(feature = "tls")]
-                if let Some(tls) = &config.tls {
-                    let connection = serve_tls(
-                        stream,
-                        tls.clone(),
-                        info,
-                        routes.clone(),
-                        config.clone(),
-                        waiter,
-                    );
-                    rt::spawn(connection).detach();
-                    continue;
-                }
-                let connection =
-                    serve_connection(stream, info, None, routes.clone(), config.clone(), waiter);
-                rt::spawn(connection).detach();
-                continue;
-            }
-            Some(Err(error)) => error,
-        };
-        if !is_temporary(&error) {
-            return Err(Error::Accept(error));
-        }
-        delay = if delay.is_zero() {
-            FIRST_ACCEPT_DELAY
-        } else {
-            (delay * 2).min(MAX_ACCEPT_DELAY)
-        };
-        tracing::debug!(%error, ?delay, "accept failed, retrying");
-        if waiter.unless_closed(rt::sleep(delay)).await.is_none() {
-            return Ok(());
-        }
-    }
-}
-
-/// Whether an accept failure clears up by itself, as grpc-go judges it.
-fn is_temporary(error: &io::Error) -> bool {
-    let by_kind = matches!(
-        error.kind(),
-        io::ErrorKind::Interrupted
-            | io::ErrorKind::WouldBlock
-            | io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::ConnectionReset
-            | io::ErrorKind::TimedOut
-    );
-    #[cfg(all(unix, not(grpc_compio_sim)))]
-    let out_of_files = matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE));
-    #[cfg(not(all(unix, not(grpc_compio_sim))))]
-    let out_of_files = false;
-    by_kind || out_of_files
 }
 
 /// The client's certificates of a TLS connection: never any without TLS.
@@ -495,327 +388,6 @@ fn is_temporary(error: &io::Error) -> bool {
 pub(super) type PeerCerts = super::tls::PeerCerts;
 #[cfg(not(feature = "tls"))]
 pub(super) type PeerCerts = std::convert::Infallible;
-
-/// Runs the TLS handshake on a new connection, within the TLS timeout, then
-/// serves its calls.
-#[cfg(feature = "tls")]
-async fn serve_tls(
-    stream: super::conn::Conn,
-    tls: super::tls::ServerTls,
-    info: ConnectInfo,
-    routes: Rc<Routes>,
-    config: Rc<Config>,
-    waiter: Waiter,
-) {
-    let handshake = rt::timeout(tls.timeout(), tls.accept(stream));
-    let (io, certs) = match waiter.unless_closed(handshake).await {
-        None => return,
-        Some(Ok(Ok(accepted))) => accepted,
-        Some(Ok(Err(error))) => {
-            // grpc-go logs these as warnings; a scanner or a bad client is
-            // not the server's problem.
-            tracing::debug!(remote = ?info.remote, %error, "TLS handshake failed");
-            return;
-        }
-        Some(Err(_)) => {
-            tracing::debug!(remote = ?info.remote, "no TLS handshake in time");
-            return;
-        }
-    };
-    serve_connection(io, info, certs, routes, config, waiter).await;
-}
-
-/// Serves the calls of one connection until the client closes it, or the
-/// shutdown starts and its calls end.
-async fn serve_connection<I>(
-    io: I,
-    info: ConnectInfo,
-    peer_certs: Option<PeerCerts>,
-    routes: Rc<Routes>,
-    config: Rc<Config>,
-    waiter: Waiter,
-) where
-    I: AsyncRead + AsyncWrite + Unpin + 'static,
-{
-    let mut builder = h2::server::Builder::new();
-    builder
-        .initial_window_size(config.initial_stream_window_size)
-        .initial_connection_window_size(config.initial_connection_window_size);
-    if let Some(max) = config.max_concurrent_streams {
-        builder.max_concurrent_streams(max);
-    }
-    if let Some(size) = config.max_frame_size {
-        builder.max_frame_size(size);
-    }
-    let (io, last_read) = super::io::TrackedIo::new(io);
-    let handshake = rt::timeout(config.handshake_timeout, builder.handshake::<_, Chunk>(io));
-    let mut connection = match waiter.unless_closed(handshake).await {
-        None => return,
-        Some(Ok(Ok(connection))) => connection,
-        Some(Ok(Err(error))) => {
-            tracing::debug!(remote = ?info.remote, %error, "HTTP/2 handshake failed");
-            return;
-        }
-        Some(Err(_)) => {
-            tracing::debug!(remote = ?info.remote, "no HTTP/2 handshake in time");
-            return;
-        }
-    };
-    let calls = Rc::new(OpenCalls::default());
-    let mut timers = ConnectionTimers::new(&config, &mut connection, last_read);
-    let mut draining = false;
-    loop {
-        let accepted = poll_fn(|cx| {
-            if !draining && waiter.poll_closed(cx).is_ready() {
-                connection.graceful_shutdown();
-                draining = true;
-            }
-            match timers.poll(cx, &calls) {
-                Poll::Ready(TimerEvent::Drain) if !draining => {
-                    connection.graceful_shutdown();
-                    draining = true;
-                }
-                Poll::Ready(TimerEvent::Close(reason)) => {
-                    return Poll::Ready(Err(reason));
-                }
-                _ => {}
-            }
-            connection.poll_accept(cx).map(Ok)
-        })
-        .await;
-        match accepted {
-            Ok(Some(Ok((request, respond)))) => serve_request(
-                request,
-                respond,
-                info,
-                peer_certs.as_ref(),
-                &routes,
-                &config,
-                &calls,
-            ),
-            Ok(Some(Err(error))) => {
-                tracing::debug!(remote = ?info.remote, %error, "connection failed");
-                return;
-            }
-            Ok(None) => return,
-            Err(reason) => {
-                tracing::debug!(remote = ?info.remote, reason, "closing connection");
-                return;
-            }
-        }
-    }
-}
-
-/// The calls open on one connection, for the idle timer.
-struct OpenCalls {
-    count: Cell<usize>,
-    /// When the count last dropped to zero.
-    idle_since: Cell<Instant>,
-    waker: RefCell<Option<Waker>>,
-}
-
-impl Default for OpenCalls {
-    fn default() -> Self {
-        OpenCalls {
-            count: Cell::new(0),
-            idle_since: Cell::new(rt::now()),
-            waker: RefCell::new(None),
-        }
-    }
-}
-
-/// Counts one call as open until dropped.
-struct CallGuard(Rc<OpenCalls>);
-
-impl CallGuard {
-    fn new(calls: &Rc<OpenCalls>) -> Self {
-        calls.count.set(calls.count.get() + 1);
-        CallGuard(calls.clone())
-    }
-}
-
-impl Drop for CallGuard {
-    fn drop(&mut self) {
-        let calls = &self.0;
-        calls.count.set(calls.count.get() - 1);
-        if calls.count.get() == 0 {
-            calls.idle_since.set(rt::now());
-            if let Some(waker) = calls.waker.borrow_mut().take() {
-                waker.wake();
-            }
-        }
-    }
-}
-
-enum TimerEvent {
-    /// Start a graceful shutdown (GOAWAY).
-    Drain,
-    /// Close the connection now.
-    Close(&'static str),
-}
-
-type Timer = Pin<Box<dyn Future<Output = ()>>>;
-
-/// The connection's keep-alive, idle and age timers.
-struct ConnectionTimers {
-    keepalive: Option<Timer>,
-    idle: Option<(Duration, Timer)>,
-    age: Option<Timer>,
-    grace: Option<Duration>,
-    grace_timer: Option<Timer>,
-}
-
-impl ConnectionTimers {
-    fn new<I, B>(
-        config: &Config,
-        connection: &mut h2::server::Connection<I, B>,
-        last_read: Rc<Cell<Instant>>,
-    ) -> Self
-    where
-        I: AsyncRead + AsyncWrite + Unpin,
-        B: bytes::Buf,
-    {
-        let keepalive = match (config.keepalive_interval, connection.ping_pong()) {
-            (Some(interval), Some(ping_pong)) => Some(Box::pin(keepalive(
-                ping_pong,
-                last_read,
-                interval,
-                config.keepalive_timeout,
-            )) as Timer),
-            _ => None,
-        };
-        let idle = config
-            .max_connection_idle
-            .map(|idle| (idle, Box::pin(rt::sleep(idle)) as Timer));
-        let age = config.max_connection_age.map(|age| {
-            // ±10% jitter, as grpc-go, so connections made together don't all
-            // close together.
-            let unit = (rt::random_u64() >> 11) as f64 / (1u64 << 53) as f64;
-            let age = age.mul_f64(0.9 + 0.2 * unit);
-            Box::pin(rt::sleep(age)) as Timer
-        });
-        ConnectionTimers {
-            keepalive,
-            idle,
-            age,
-            grace: config.max_connection_age_grace,
-            grace_timer: None,
-        }
-    }
-
-    fn poll(&mut self, cx: &mut Context<'_>, calls: &OpenCalls) -> Poll<TimerEvent> {
-        if let Some(keepalive) = &mut self.keepalive
-            && keepalive.as_mut().poll(cx).is_ready()
-        {
-            return Poll::Ready(TimerEvent::Close("keepalive ping not acknowledged"));
-        }
-        if let Some(grace) = &mut self.grace_timer
-            && grace.as_mut().poll(cx).is_ready()
-        {
-            return Poll::Ready(TimerEvent::Close("max connection age grace passed"));
-        }
-        if let Some(age) = &mut self.age
-            && age.as_mut().poll(cx).is_ready()
-        {
-            self.age = None;
-            if let Some(grace) = self.grace {
-                let mut timer = Box::pin(rt::sleep(grace)) as Timer;
-                let _ = timer.as_mut().poll(cx);
-                self.grace_timer = Some(timer);
-            }
-            return Poll::Ready(TimerEvent::Drain);
-        }
-        if let Some((idle, timer)) = &mut self.idle {
-            *calls.waker.borrow_mut() = Some(cx.waker().clone());
-            if timer.as_mut().poll(cx).is_ready() {
-                let idle_until = calls.idle_since.get() + *idle;
-                if calls.count.get() == 0 && rt::now() >= idle_until {
-                    self.idle = None;
-                    return Poll::Ready(TimerEvent::Drain);
-                }
-                // Busy, or idle only since recently: check again later.
-                let next = if calls.count.get() == 0 {
-                    idle_until
-                } else {
-                    rt::now() + *idle
-                };
-                *timer = Box::pin(rt::sleep_until(next));
-                let _ = timer.as_mut().poll(cx);
-            }
-        }
-        Poll::Pending
-    }
-}
-
-/// Pings the client once nothing has been read for `interval`; completes
-/// (the connection fails) when nothing is read for `timeout` after a ping.
-async fn keepalive(
-    mut ping_pong: h2::PingPong,
-    last_read: Rc<Cell<Instant>>,
-    interval: Duration,
-    timeout: Duration,
-) {
-    loop {
-        let idle_until = last_read.get() + interval;
-        if rt::now() < idle_until {
-            rt::sleep_until(idle_until).await;
-            continue;
-        }
-        if ping_pong.send_ping(h2::Ping::opaque()).is_err() {
-            return;
-        }
-        let sent = rt::now();
-        loop {
-            let quiet_until = last_read.get().max(sent) + timeout;
-            if rt::now() >= quiet_until {
-                return;
-            }
-            let mut expiry = pin!(rt::sleep_until(quiet_until));
-            let ponged = poll_fn(|cx| match ping_pong.poll_pong(cx) {
-                Poll::Ready(_) => Poll::Ready(true),
-                Poll::Pending => expiry.as_mut().poll(cx).map(|()| false),
-            });
-            if ponged.await {
-                break;
-            }
-        }
-    }
-}
-
-/// Starts the call of `request` on a task of its own, or answers it at once.
-fn serve_request(
-    request: Request<RecvStream>,
-    respond: SendResponse<Chunk>,
-    info: ConnectInfo,
-    peer_certs: Option<&PeerCerts>,
-    routes: &Rc<Routes>,
-    config: &Rc<Config>,
-    calls: &Rc<OpenCalls>,
-) {
-    let (head, body) = request.into_parts();
-    let mut stream = H2ServerStream::new(body, respond);
-    let Some((head, content_type, deadline)) = prepare(head, &mut stream, info, peer_certs, config)
-    else {
-        return;
-    };
-    let (head, stream) = match routes.core.dispatch(head, stream, &content_type, deadline) {
-        Dispatched::Here(head, stream) => (head, stream),
-        Dispatched::Moved(ended) => {
-            // The call runs on its owner core, but its stream is open on
-            // this connection until it ends there.
-            let open = CallGuard::new(calls);
-            rt::spawn(async move {
-                ended.await;
-                drop(open);
-            })
-            .detach();
-            return;
-        }
-    };
-    start_call(head, stream, content_type, deadline, routes, || {
-        CallGuard::new(calls)
-    });
-}
 
 /// Checks the head of a request that arrived on `stream`, whatever the
 /// transport, and gives it the connection's details. Returns the head, the
@@ -856,28 +428,6 @@ pub(super) fn prepare<S: ServerStream>(
     };
     let deadline = timeout.map(|timeout| rt::now() + timeout);
     Some((head, start.content_type, deadline))
-}
-
-/// Takes the calls other cores hand to this server's core.
-fn receive_handed(routes: &Rc<Routes>) -> impl Fn(Parcel) + 'static {
-    let routes = Rc::downgrade(routes);
-    move |parcel| {
-        // Once the server is gone, dropping the parcel answers the call.
-        let Some(routes) = routes.upgrade() else {
-            return;
-        };
-        if let Some(call) = routes.core.receive(parcel) {
-            let ended = call.ended;
-            start_call(
-                call.head,
-                call.stream,
-                call.content_type,
-                call.deadline,
-                &routes,
-                || ended,
-            );
-        }
-    }
 }
 
 /// Starts a call whose head was checked: on a task of its own, or answered
@@ -968,11 +518,5 @@ mod tests {
         assert!(routes.route("/x").is_none());
         assert_eq!(service_name("/pkg.Echo/Say"), "pkg.Echo");
         assert_eq!(service_name("/x"), "/x");
-    }
-
-    #[test]
-    fn temporary_accept_errors() {
-        assert!(is_temporary(&io::ErrorKind::ConnectionAborted.into()));
-        assert!(!is_temporary(&io::ErrorKind::PermissionDenied.into()));
     }
 }

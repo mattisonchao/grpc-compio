@@ -20,7 +20,7 @@ use http::{HeaderMap, Response};
 
 use crate::codec::Chunk;
 use crate::rt;
-use crate::transport::shutdown::Waiter;
+use crate::transport::shutdown::Watch;
 use crate::transport::stream::{ServerStream, StreamGone};
 
 /// The sending half of a request stream.
@@ -56,11 +56,11 @@ pub(crate) struct H3ServerStream {
     /// The response went out whole (trailers or Trailers-Only).
     ended: bool,
     /// Completes when the QUIC connection ends.
-    connection: Waiter,
+    connection: Watch,
 }
 
 impl H3ServerStream {
-    pub(super) fn new(send: SendHalf, recv: RecvHalf, window: usize, connection: Waiter) -> Self {
+    pub(super) fn new(send: SendHalf, recv: RecvHalf, window: usize, connection: Watch) -> Self {
         H3ServerStream {
             recv,
             recv_ended: false,
@@ -189,7 +189,7 @@ impl ServerStream for H3ServerStream {
     }
 
     fn poll_reset(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        if self.connection.poll_closed(cx).is_ready() {
+        if self.connection.poll_fired(cx).is_ready() {
             return Poll::Ready(());
         }
         // Flush the send in flight; a failed one means the client stopped

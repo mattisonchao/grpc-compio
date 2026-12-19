@@ -100,6 +100,7 @@ impl CoreState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn phase(&self) -> Phase {
         self.phase
     }
@@ -110,6 +111,7 @@ impl CoreState {
     }
 
     /// The number of registered connections.
+    #[cfg(test)]
     pub(crate) fn connections(&self) -> usize {
         self.connections.len()
     }

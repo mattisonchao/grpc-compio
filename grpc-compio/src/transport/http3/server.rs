@@ -19,7 +19,7 @@ use crate::request::ConnectInfo;
 use crate::rt;
 use crate::transport::Error;
 use crate::transport::server::{Config, PeerCerts, Router, Routes, prepare, start_call};
-use crate::transport::shutdown::{Closing, Waiter};
+use crate::transport::shutdown::{Shutdown, Watch};
 
 /// HTTP/3's code for closing a connection without an error.
 const H3_NO_ERROR: u32 = 0x100;
@@ -65,36 +65,34 @@ impl Router {
         let endpoint = Endpoint::new(socket, EndpointConfig::default(), Some(quic), None)?;
         let local = endpoint.local_addr()?;
 
-        let closing = Rc::<Closing>::default();
+        let closing = Shutdown::default();
         let routes = Rc::new(self.routes);
         let config = Rc::new(self.config);
         {
-            let waiter = Closing::waiter(&closing);
+            let waiter = closing.watch();
             let mut signal = pin!(signal);
             let mut accepting = pin!(async {
-                while let Some(Some(incoming)) =
-                    waiter.unless_closed(endpoint.wait_incoming()).await
-                {
+                while let Some(Some(incoming)) = waiter.until(endpoint.wait_incoming()).await {
                     let connection = serve_connection(
                         incoming,
                         local,
                         routes.clone(),
                         config.clone(),
-                        Closing::waiter(&closing),
+                        closing.watch(),
                     );
                     rt::spawn(connection).detach();
                 }
             });
             poll_fn(|cx| {
                 if signal.as_mut().poll(cx).is_ready() {
-                    closing.close();
+                    closing.fire();
                 }
                 accepting.as_mut().poll(cx)
             })
             .await;
         }
-        closing.close();
-        closing.ended().await;
+        closing.fire();
+        closing.drained().await;
         endpoint.close(VarInt::from_u32(H3_NO_ERROR), b"");
         let _ = rt::timeout(config.handshake_timeout, endpoint.shutdown()).await;
         Ok(())
@@ -131,7 +129,7 @@ async fn serve_connection(
     local: SocketAddr,
     routes: Rc<Routes>,
     config: Rc<Config>,
-    waiter: Waiter,
+    waiter: Watch,
 ) {
     let remote = incoming.remote_address();
     let handshake = async {
@@ -143,7 +141,7 @@ async fn serve_connection(
         Ok::<_, String>((connection, h3))
     };
     let (connection, mut h3) = match waiter
-        .unless_closed(rt::timeout(config.handshake_timeout, handshake))
+        .until(rt::timeout(config.handshake_timeout, handshake))
         .await
     {
         None => return,
@@ -171,13 +169,13 @@ async fn serve_connection(
         config,
     });
     // Ends the calls of the connection once it has gone.
-    let gone = Rc::<Closing>::default();
+    let gone = Shutdown::default();
     let mut draining = false;
     loop {
         let accepted = {
             let mut accept = pin!(h3.accept());
             poll_fn(|cx| {
-                if !draining && waiter.poll_closed(cx).is_ready() {
+                if !draining && waiter.poll_fired(cx).is_ready() {
                     return Poll::Ready(None);
                 }
                 accept.as_mut().poll(cx).map(Some)
@@ -193,7 +191,7 @@ async fn serve_connection(
                 }
             }
             Some(Ok(Some(resolver))) => {
-                let request = start_request(resolver, shared.clone(), Closing::waiter(&gone));
+                let request = start_request(resolver, shared.clone(), gone.watch());
                 rt::spawn(request).detach();
             }
             Some(Ok(None)) => break,
@@ -203,7 +201,7 @@ async fn serve_connection(
             }
         }
     }
-    gone.close();
+    gone.fire();
     connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
 }
 
@@ -219,7 +217,7 @@ struct Shared {
 async fn start_request(
     resolver: RequestResolver<compio::quic::Connection, Chunk>,
     shared: Rc<Shared>,
-    gone: Waiter,
+    gone: Watch,
 ) {
     let (request, stream) = match resolver.resolve_request().await {
         Ok(resolved) => resolved,
