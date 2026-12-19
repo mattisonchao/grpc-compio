@@ -327,7 +327,7 @@ fn deadline_ends_with_deadline_exceeded() {
 /// The observed duration counts from when the request head arrived, as the
 /// deadline does: a slow route key (run between the two) can't make a call
 /// that ran to its deadline look shorter than its timeout. On compio the
-/// key blocks the core for 20 ms; under the deterministic runtime it costs
+/// key blocks the core for 20 ms; under the simulators it costs
 /// no virtual time, so the check holds there trivially.
 #[test]
 fn deadline_duration_counts_from_the_request_head() {
@@ -342,7 +342,8 @@ fn deadline_duration_counts_from_the_request_head() {
             .route_by(
                 HashPlacement::new(1),
                 |_path: &str, _metadata: &MetadataMap| {
-                    #[cfg(not(grpc_compio_sim))]
+                    // A wall-clock delay; simulated time does not see it.
+                    #[cfg(not(any(grpc_compio_sim, compio_sim)))]
                     std::thread::sleep(Duration::from_millis(20));
                     Route::Key(RouteKey::from(0))
                 },
