@@ -41,6 +41,8 @@ pub struct PriorityChild {
     pub lb_policy: LbPolicy,
     /// Outlier detection.
     pub outlier_detection: Option<OutlierDetection>,
+    /// The health statuses stateful sessions may still use.
+    pub override_host_status: Vec<HealthStatus>,
     /// DNS clusters re-resolve on failure; EDS clusters don't.
     pub ignore_reresolution_requests: bool,
     /// The localities and their weights.
@@ -218,7 +220,7 @@ impl PriorityNamer {
                 for (loc, weight, eps) in &localities {
                     let loc_name: Rc<str> = Rc::from(locality_name(loc).as_str());
                     for e in eps {
-                        if !e.health.is_usable() {
+                        if !e.health.is_usable() && !c.override_host_status.contains(&e.health) {
                             continue;
                         }
                         tree.endpoints.push(TreeEndpoint {
@@ -241,6 +243,7 @@ impl PriorityNamer {
                     upstream_tls: c.upstream_tls.clone(),
                     lb_policy: c.lb_policy.clone(),
                     outlier_detection: c.outlier_detection.clone(),
+                    override_host_status: c.override_host_status.clone(),
                     ignore_reresolution_requests: ignore_rr,
                     localities: localities.iter().map(|(l, w, _)| (l.clone(), *w)).collect(),
                 });
@@ -276,7 +279,10 @@ impl ClusterTree {
                 "cluster": p.cluster,
                 "maxConcurrentRequests": p.max_concurrent_requests,
                 "dropCategories": drops,
-                "childPolicy": [lb_policy_json(&p.lb_policy)],
+                "childPolicy": [{"xds_override_host_experimental": {
+                    "overrideHostStatus": p.override_host_status.iter().map(|s| crate::lb::status_json(*s)).collect::<Vec<_>>(),
+                    "childPolicy": [lb_policy_json(&p.lb_policy)],
+                }}],
             });
             if let Some(s) = &p.eds_service_name {
                 imp["edsServiceName"] = json!(s);

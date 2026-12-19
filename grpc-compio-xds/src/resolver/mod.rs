@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use crate::client::XdsClient;
 use crate::cluster_tree::PriorityNamer;
 use crate::config::{ClusterChildren, ConfigWatcher, XdsConfig};
+use crate::lb::EndpointHealth;
 use crate::routing::{CLUSTER_PREFIX, RouteTable};
 
 /// A target that is not an `xds:` URI, or whose authority the bootstrap
@@ -118,7 +119,8 @@ impl XdsResolver {
                             ResolvedEndpoint::new(e.addresses.iter().copied())
                                 .with_weight(e.weight)
                                 .with_path(path)
-                                .with_attribute(Locality::new(e.locality.0.clone(), e.locality.1)),
+                                .with_attribute(Locality::new(e.locality.0.clone(), e.locality.1))
+                                .with_attribute(EndpointHealth(e.health)),
                         );
                     }
                     json!({"cluster": cluster, "childPolicy": [tree.to_json()]})

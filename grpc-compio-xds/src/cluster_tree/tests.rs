@@ -113,7 +113,13 @@ fn eds_cluster_tree() {
         imp["dropCategories"],
         json!([{"category": "lb", "requestsPerMillion": 10}])
     );
-    assert_eq!(imp["childPolicy"], json!([{"round_robin": {}}]));
+    assert_eq!(
+        imp["childPolicy"],
+        json!([{"xds_override_host_experimental": {
+            "overrideHostStatus": ["UNKNOWN", "HEALTHY"],
+            "childPolicy": [{"round_robin": {}}],
+        }}])
+    );
     assert_eq!(
         p["children"]["c[child0]"]["ignoreReresolutionRequests"],
         true
@@ -248,4 +254,34 @@ fn policy_json() {
         error_utilization_penalty: 1.0,
     }));
     assert_eq!(w["weighted_round_robin"]["blackoutPeriod"], "1.500000000s");
+}
+
+#[test]
+fn draining_endpoints_stay_for_sessions() {
+    let (name, cc) = eds_config(
+        "c",
+        vec![vec![locality(
+            "a",
+            1,
+            vec![
+                ep("10.0.0.1:1", 1, HealthStatus::Healthy),
+                ep("10.0.0.2:1", 1, HealthStatus::Draining),
+                ep("10.0.0.3:1", 1, HealthStatus::Unhealthy),
+            ],
+        )]],
+    );
+    let mut cc = cc.unwrap();
+    let mut cluster = (*cc.cluster).clone();
+    cluster.override_host_status = vec![HealthStatus::Healthy, HealthStatus::Draining];
+    cc.cluster = Rc::new(cluster);
+    let cfg = config(vec![(name, Ok(cc))]);
+    let t = PriorityNamer::default()
+        .build(&cfg, "c", &BTreeMap::new())
+        .unwrap();
+    let healths: Vec<_> = t.endpoints.iter().map(|e| e.health).collect();
+    assert_eq!(healths, [HealthStatus::Healthy, HealthStatus::Draining]);
+    let j = t.to_json();
+    let oh = &j["priority_experimental"]["children"]["c[child0]"]["config"][0]["xds_cluster_impl_experimental"]
+        ["childPolicy"][0]["xds_override_host_experimental"];
+    assert_eq!(oh["overrideHostStatus"], json!(["HEALTHY", "DRAINING"]));
 }
