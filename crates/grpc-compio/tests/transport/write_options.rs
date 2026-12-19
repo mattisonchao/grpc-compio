@@ -57,7 +57,7 @@ impl Service for Svc {
         let mut grpc = Grpc::new(Codec::default())
             .accept_compressed(GZIP)
             .send_compressed(GZIP);
-        match call.method() {
+        match call.path() {
             "/test.Opts/Count" => {
                 grpc.client_streaming(call, |req| async move {
                     let mut s: Streaming<Msg> = req.into_inner();

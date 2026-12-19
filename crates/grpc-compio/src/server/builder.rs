@@ -634,7 +634,7 @@ impl Server {
 
     /// Runs each call on the core that owns its route key.
     ///
-    /// For each new call, `key` gets the method path
+    /// For each new call, `key` gets the call's path
     /// (`/package.Service/Method`) and the request metadata, and returns the
     /// call's route key, or `None` to run the call where it arrived. The key
     /// must come from the headers: the body isn't read yet.
@@ -658,7 +658,7 @@ impl Server {
     /// let me = CoreId::new(0); // the core this server runs on
     /// let server = Server::builder()
     ///     .core_group(&group, me)
-    ///     .route_by(HashPlacement::new(group.len()), |_method, metadata| {
+    ///     .route_by(HashPlacement::new(group.len()), |_path, metadata| {
     ///         metadata.get("shard-id")?.to_str().ok()?.parse().ok()
     ///     });
     /// ```
@@ -678,7 +678,7 @@ impl Server {
 
     /// Accepts or refuses each new call before anything is spent on it.
     ///
-    /// `tap` gets the method path and the request metadata as soon as the
+    /// `tap` gets the call's path and the request metadata as soon as the
     /// request head has passed the protocol checks, on the core that
     /// accepted the stream, and before the call is handed to its owner core
     /// (see [`route_by`](Self::route_by)), a call task is started, the
@@ -694,7 +694,7 @@ impl Server {
     /// use grpc_compio::Status;
     /// use grpc_compio::server::Server;
     ///
-    /// let server = Server::builder().tap(|_method, metadata| {
+    /// let server = Server::builder().tap(|_path, metadata| {
     ///     if metadata.contains_key("x-tenant") {
     ///         Ok(())
     ///     } else {
@@ -804,7 +804,7 @@ impl Router {
     ///
     /// impl Service for Forwarder {
     ///     async fn call(&self, call: Call) -> Status {
-    ///         Status::unimplemented(format!("{} is not forwarded yet", call.method()))
+    ///         Status::unimplemented(format!("{} is not forwarded yet", call.path()))
     ///     }
     /// }
     ///
@@ -819,7 +819,7 @@ impl Router {
 
     /// Serves with `service` every call no added service takes: any service
     /// name, and paths that are not `/package.Service/Method`. A catch-all,
-    /// as a proxy needs. Its [`Call::method`] says what was called; it answers
+    /// as a proxy needs. Its [`Call::path`] says what was called; it answers
     /// as it likes (`Unimplemented` for what it doesn't know, as the server
     /// itself would). Authorization policies still apply first. Setting it
     /// again replaces it.
@@ -833,7 +833,7 @@ impl Router {
     ///
     /// impl Service for Proxy {
     ///     async fn call(&self, call: Call) -> Status {
-    ///         Status::unimplemented(format!("no backend for {}", call.method()))
+    ///         Status::unimplemented(format!("no backend for {}", call.path()))
     ///     }
     /// }
     ///

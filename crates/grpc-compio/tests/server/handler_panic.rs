@@ -35,7 +35,7 @@ impl NamedService for Svc {
 
 impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
-        let panics = call.method().ends_with("/Panic");
+        let panics = call.path().ends_with("/Panic");
         Grpc::new(Codec::default())
             .unary(call, move |_req: Request<Msg>| async move {
                 if panics {

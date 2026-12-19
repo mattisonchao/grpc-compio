@@ -53,7 +53,7 @@ impl NamedService for Decode {
 impl Service for Decode {
     async fn call(&self, call: Call) -> Status {
         let mut grpc = Grpc::new(ProstCodec::<Msg, Msg>::default());
-        match call.method() {
+        match call.path() {
             "/test.Decode/Unary" => {
                 grpc.unary(
                     call,

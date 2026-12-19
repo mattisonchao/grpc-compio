@@ -54,7 +54,7 @@ impl Service for Shard {
     async fn call(&self, call: Call) -> Status {
         let core = self.core;
         let mut grpc = Grpc::new(Codec::default());
-        match call.method() {
+        match call.path() {
             "/test.Shard/Where" => {
                 grpc.unary(call, move |req| async move {
                     Ok(Response::new(Msg {
@@ -136,7 +136,7 @@ impl Stop {
 }
 
 /// The route key: the `shard-id` header.
-fn shard_id(_method: &str, metadata: &MetadataMap) -> Option<u64> {
+fn shard_id(_path: &str, metadata: &MetadataMap) -> Option<u64> {
     metadata.get("shard-id")?.to_str().ok()?.parse().ok()
 }
 

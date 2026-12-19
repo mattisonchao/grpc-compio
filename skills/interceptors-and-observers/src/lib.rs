@@ -60,7 +60,7 @@ impl CallMetrics {
 impl Layer for CallMetrics {
     async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
         call.hook(Timer {
-            method: call.method().to_owned(),
+            method: call.path().to_owned(),
             start: rt::now(),
             stats: self.stats.clone(),
         });

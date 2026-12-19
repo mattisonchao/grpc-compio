@@ -164,7 +164,7 @@ impl CallObserver for Calls {
         *self
             .0
             .borrow_mut()
-            .entry(call.method().to_owned())
+            .entry(call.path().to_owned())
             .or_default() += 1;
         NoSpan
     }

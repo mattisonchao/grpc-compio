@@ -109,7 +109,7 @@ impl NamedService for Words {
 impl Service for Words {
     async fn call(&self, call: Call) -> Status {
         let mut grpc = Grpc::new(Text::default());
-        match call.method() {
+        match call.path() {
             "/test.Words/Shout" => {
                 grpc.unary(call, |req| async move {
                     Ok(Response::new(req.into_inner().to_uppercase()))

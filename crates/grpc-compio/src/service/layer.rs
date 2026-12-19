@@ -160,7 +160,7 @@ impl fmt::Debug for ServerLayers {
 ///
 /// impl Layer for Audit {
 ///     async fn call(&self, call: Call, next: Next<'_>) -> Status {
-///         let method = call.method().to_owned();
+///         let method = call.path().to_owned();
 ///         let status = next.run(call).await;
 ///         println!("{method}: {:?}", status.code());
 ///         status

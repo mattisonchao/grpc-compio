@@ -62,7 +62,7 @@ impl NamedService for Svc {
 impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
         let mut grpc = self.grpc();
-        match call.method() {
+        match call.path() {
             "/test.Svc/Echo" => {
                 grpc.unary(call, |req| async move {
                     let mut response = Response::new(req.into_inner());

@@ -54,7 +54,7 @@ impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
         let mut grpc = Grpc::new(Codec::default())
             .accept_compressed(grpc_compio::codec::CompressionEncoding::Gzip);
-        match call.method() {
+        match call.path() {
             "/test.Svc/Echo" => {
                 grpc.unary(
                     call,

@@ -17,7 +17,7 @@ mod call;
 mod channel;
 
 #[cfg(feature = "client")]
-pub use call::{BearerToken, CallCredentials, CallInfo, InvalidToken};
+pub use call::{BearerToken, CallCredentials, InvalidToken, RequestInfo};
 #[cfg(feature = "client")]
 pub(crate) use call::{Binding, CallCredentialsList};
 #[cfg(feature = "client")]

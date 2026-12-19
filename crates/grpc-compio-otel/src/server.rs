@@ -153,7 +153,7 @@ impl CallObserver for OtelObserver {
 
     fn on_start(&self, call: &CallInfo<'_>) -> OtelSpan {
         let method = if self.all_methods || call.call_type().is_some() {
-            self.inner.methods.get(call.method())
+            self.inner.methods.get(call.path())
         } else {
             attributes::other_method()
         };

@@ -35,12 +35,12 @@ use crate::metadata::MetadataMap;
 /// struct ByUser;
 ///
 /// impl ConfigSelector for ByUser {
-///     fn select(&self, method_path: &str, md: &MetadataMap) -> Result<CallConfig, Status> {
+///     fn select(&self, path: &str, md: &MetadataMap) -> Result<CallConfig, Status> {
 ///         let mut config = CallConfig::default();
 ///         if let Some(user) = md.get("x-user") {
 ///             config.request_hash = Some(fnv1a(user.as_bytes()));
 ///         }
-///         if method_path.starts_with("/slow.Svc/") {
+///         if path.starts_with("/slow.Svc/") {
 ///             config.timeout = Some(Duration::from_secs(60));
 ///         }
 ///         Ok(config)
@@ -55,9 +55,9 @@ use crate::metadata::MetadataMap;
 /// # let _ = ByUser.select("/slow.Svc/Get", &MetadataMap::new()).unwrap();
 /// ```
 pub trait ConfigSelector: 'static {
-    /// The configuration of a call to `method_path` (`/package.Service/Method`)
+    /// The configuration of a call to `path` (`/package.Service/Method`)
     /// with request metadata `md`.
-    fn select(&self, method_path: &str, md: &MetadataMap) -> Result<CallConfig, Status>;
+    fn select(&self, path: &str, md: &MetadataMap) -> Result<CallConfig, Status>;
 }
 
 /// How one call is made: what [`ConfigSelector::select`] returns.
@@ -132,8 +132,8 @@ impl fmt::Debug for CallConfig {
 /// The service config is the selector a channel uses when its resolver
 /// gives none: each call gets its method's config, and no filters.
 impl ConfigSelector for ServiceConfig {
-    fn select(&self, method_path: &str, _md: &MetadataMap) -> Result<CallConfig, Status> {
-        let Some(method) = self.method_config(method_path) else {
+    fn select(&self, path: &str, _md: &MetadataMap) -> Result<CallConfig, Status> {
+        let Some(method) = self.method_config(path) else {
             return Ok(CallConfig::default());
         };
         Ok(CallConfig {
@@ -190,8 +190,8 @@ impl ConfigSelector for ServiceConfig {
 /// # let _ = Session::default().new_call("/a.B/C");
 /// ```
 pub trait ClientCallFilter: 'static {
-    /// The filter's part in one call to `method_path`.
-    fn new_call(&self, method_path: &str) -> Box<dyn CallFilter>;
+    /// The filter's part in one call to `path`.
+    fn new_call(&self, path: &str) -> Box<dyn CallFilter>;
 }
 
 /// One call, as a [`ClientCallFilter`] follows it.
@@ -232,7 +232,7 @@ pub trait CallFilter {
 #[non_exhaustive]
 pub struct FilterRequest<'a> {
     /// The method called: `/package.Service/Method`.
-    pub method_path: &'a str,
+    pub path: &'a str,
     /// The call's request metadata.
     pub metadata: &'a mut MetadataMap,
     /// The call's request extensions, which the picker sees.
@@ -240,14 +240,14 @@ pub struct FilterRequest<'a> {
 }
 
 impl<'a> FilterRequest<'a> {
-    /// The request of a call to `method_path`.
+    /// The request of a call to `path`.
     pub fn new(
-        method_path: &'a str,
+        path: &'a str,
         metadata: &'a mut MetadataMap,
         extensions: &'a mut http::Extensions,
     ) -> Self {
         FilterRequest {
-            method_path,
+            path,
             metadata,
             extensions,
         }
@@ -314,7 +314,7 @@ pub(crate) fn start_filters(
     let mut calls = Vec::with_capacity(filters.len());
     let mut delay = Duration::ZERO;
     for filter in filters {
-        let mut call = filter.new_call(request.method_path);
+        let mut call = filter.new_call(request.path);
         let start = call.start(request);
         calls.push(call);
         delay = delay.saturating_add(start.delay);

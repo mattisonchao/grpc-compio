@@ -14,13 +14,13 @@ use crate::{Code, Status, rt};
 
 /// What call credentials know about the call they are asked for.
 #[derive(Debug, Clone, Copy)]
-pub struct CallInfo<'a> {
+pub struct RequestInfo<'a> {
     service_url: &'a str,
-    method: &'a str,
+    method_name: &'a str,
     security_level: SecurityLevel,
 }
 
-impl<'a> CallInfo<'a> {
+impl<'a> RequestInfo<'a> {
     /// The URL of the service the call goes to, as gRPC builds it for token
     /// audiences: `https://<authority>/<package.Service>`, without the port
     /// when it is 443.
@@ -30,8 +30,8 @@ impl<'a> CallInfo<'a> {
 
     /// The method's name, without its service: `Method` of
     /// `/package.Service/Method`.
-    pub fn method(&self) -> &'a str {
-        self.method
+    pub fn method_name(&self) -> &'a str {
+        self.method_name
     }
 
     /// How well the channel's connections are protected.
@@ -50,7 +50,7 @@ impl<'a> CallInfo<'a> {
 /// (the future needs no `Send`), and bounded by the call's deadline.
 ///
 /// ```
-/// use grpc_compio::credentials::{CallCredentials, CallInfo};
+/// use grpc_compio::credentials::{CallCredentials, RequestInfo};
 /// use grpc_compio::metadata::MetadataMap;
 /// use grpc_compio::Status;
 ///
@@ -58,9 +58,9 @@ impl<'a> CallInfo<'a> {
 /// struct Signed;
 ///
 /// impl CallCredentials for Signed {
-///     async fn metadata(&self, info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+///     async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
 ///         let mut metadata = MetadataMap::new();
-///         let signature = format!("sig-of-{}", info.method());
+///         let signature = format!("sig-of-{}", info.method_name());
 ///         metadata.insert("x-signature", signature.parse().unwrap());
 ///         Ok(metadata)
 ///     }
@@ -73,7 +73,8 @@ pub trait CallCredentials: 'static {
     /// reserves for the server (`InvalidArgument`, `NotFound`,
     /// `AlreadyExists`, `FailedPrecondition`, `Aborted`, `OutOfRange`,
     /// `DataLoss`), which become `Internal`.
-    fn metadata(&self, info: &CallInfo<'_>) -> impl Future<Output = Result<MetadataMap, Status>>;
+    fn metadata(&self, info: &RequestInfo<'_>)
+    -> impl Future<Output = Result<MetadataMap, Status>>;
 
     /// Whether the credentials may only be sent over a connection with
     /// privacy and integrity (TLS, or local credentials over a Unix
@@ -143,7 +144,7 @@ impl BearerToken {
 }
 
 impl CallCredentials for BearerToken {
-    async fn metadata(&self, _info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
         let mut metadata = MetadataMap::new();
         metadata.insert("authorization", self.header.clone());
         Ok(metadata)
@@ -163,7 +164,7 @@ pub struct InvalidToken;
 trait DynCallCredentials {
     fn metadata<'a>(
         &'a self,
-        info: &'a CallInfo<'a>,
+        info: &'a RequestInfo<'a>,
     ) -> Pin<Box<dyn Future<Output = Result<MetadataMap, Status>> + 'a>>;
     fn requires_transport_security(&self) -> bool;
 }
@@ -171,7 +172,7 @@ trait DynCallCredentials {
 impl<C: CallCredentials> DynCallCredentials for C {
     fn metadata<'a>(
         &'a self,
-        info: &'a CallInfo<'a>,
+        info: &'a RequestInfo<'a>,
     ) -> Pin<Box<dyn Future<Output = Result<MetadataMap, Status>> + 'a>> {
         Box::pin(CallCredentials::metadata(self, info))
     }
@@ -276,9 +277,9 @@ impl Binding {
             .and_then(|p| p.rsplit_once('/'))
             .unwrap_or(("", path));
         let service_url = format!("{}/{service}", self.origin);
-        let info = CallInfo {
+        let info = RequestInfo {
             service_url: &service_url,
-            method,
+            method_name: method,
             security_level: self.level,
         };
         let requested = metadata
@@ -347,11 +348,11 @@ mod tests {
     }
 
     impl CallCredentials for Probe {
-        async fn metadata(&self, info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+        async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
             self.seen.lock().unwrap().push(format!(
                 "{} {} {:?}",
                 info.service_url(),
-                info.method(),
+                info.method_name(),
                 info.security_level()
             ));
             let (key, value) = self.answer.map_err(|code| Status::new(code, "no"))?;

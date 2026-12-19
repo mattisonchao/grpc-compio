@@ -78,11 +78,9 @@ fn retry(p: &XdsRetryPolicy) -> Option<RetryPolicy> {
 }
 
 impl ConfigSelector for XdsConfigSelector {
-    fn select(&self, method_path: &str, md: &MetadataMap) -> Result<CallConfig, Status> {
+    fn select(&self, path: &str, md: &MetadataMap) -> Result<CallConfig, Status> {
         let mut random = rt::random_u64;
-        let route = self
-            .routes
-            .route(method_path, md, self.channel_id, &mut random)?;
+        let route = self.routes.route(path, md, self.channel_id, &mut random)?;
         let mut config = CallConfig::default();
         config
             .extensions

@@ -38,7 +38,7 @@ impl NamedService for Svc {
 impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
         self.0.set(self.0.get() + 1);
-        let slow = call.method() == "/test.Svc/Slow";
+        let slow = call.path() == "/test.Svc/Slow";
         Grpc::new(Codec::default())
             .unary(call, move |req: Request<Num>| async move {
                 if slow {

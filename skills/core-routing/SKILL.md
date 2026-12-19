@@ -55,7 +55,7 @@ impl Store for Shards {
     }
 }
 
-fn shard_id(_method: &str, metadata: &MetadataMap) -> Option<u64> {
+fn shard_id(_path: &str, metadata: &MetadataMap) -> Option<u64> {
     metadata.get("shard-id")?.to_str().ok()?.parse().ok()
 }
 

@@ -47,7 +47,7 @@ impl NamedService for Svc {
 
 impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
-        let sleep = call.method() == "/test.Svc/Sleep";
+        let sleep = call.path() == "/test.Svc/Sleep";
         Grpc::new(Codec::default())
             .unary(call, move |req: Request<Num>| async move {
                 let n = req.into_inner();

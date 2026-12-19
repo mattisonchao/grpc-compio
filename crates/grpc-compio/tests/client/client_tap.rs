@@ -49,7 +49,7 @@ impl Service for Svc {
             use grpc_compio::codec::CompressionEncoding::Gzip;
             grpc = grpc.accept_compressed(Gzip).send_compressed(Gzip);
         }
-        match call.method() {
+        match call.path() {
             "/test.Svc/Echo" => {
                 grpc.unary(call, |req| async move {
                     let mut response = Response::new(req.into_inner());

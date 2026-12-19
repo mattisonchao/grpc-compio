@@ -32,7 +32,7 @@ impl CallObserver for Recorder {
 
     fn on_start(&self, call: &CallInfo<'_>) -> Span {
         let mut log = self.0.borrow_mut();
-        log.push((call.method().to_owned(), call.call_type(), None));
+        log.push((call.path().to_owned(), call.call_type(), None));
         Span(self.0.clone(), log.len() - 1)
     }
 }

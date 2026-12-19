@@ -295,8 +295,8 @@ impl NamedService for PlacementService {
 #[cfg(feature = "server")]
 impl Service for PlacementService {
     async fn call(&self, mut call: Call) -> Status {
-        if call.method() != GET {
-            return Status::unimplemented(format!("unknown method {}", call.method()));
+        if call.path() != GET {
+            return Status::unimplemented(format!("unknown method {}", call.path()));
         }
         if let Err(status) = call.requests.single().await {
             return status;

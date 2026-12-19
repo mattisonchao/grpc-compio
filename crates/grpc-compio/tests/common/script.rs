@@ -96,7 +96,7 @@ impl Seen {
         self.running.set(self.running.get() + 1);
         self.most_running
             .set(self.most_running.get().max(self.running.get()));
-        *self.method.borrow_mut() = call.method().to_owned();
+        *self.method.borrow_mut() = call.path().to_owned();
         *self.headers.borrow_mut() = call.headers().clone();
         self.end.set(End::Running);
         Guard {

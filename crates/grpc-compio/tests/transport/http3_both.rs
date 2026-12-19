@@ -43,7 +43,7 @@ impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
         let calls = self.calls.clone();
         let mut grpc = Grpc::new(Codec::default());
-        match call.method() {
+        match call.path() {
             "/test.Svc/Count" => {
                 grpc.unary(call, move |_req| async move {
                     calls.set(calls.get() + 1);

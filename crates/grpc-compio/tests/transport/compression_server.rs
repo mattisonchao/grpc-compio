@@ -117,7 +117,7 @@ fn all_encodings() -> Grpc<ProstCodec<Msg, Msg>> {
 impl Service for Zip {
     async fn call(&self, call: Call) -> Status {
         let mut grpc = all_encodings();
-        match call.method() {
+        match call.path() {
             "/test.Zip/Echo" => {
                 grpc.unary(call, |req| async move {
                     let plain = req.metadata().get("x-plain").is_some();

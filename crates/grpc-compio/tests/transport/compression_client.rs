@@ -112,7 +112,7 @@ impl Service for Zip {
         for e in ENCODINGS {
             grpc = grpc.accept_compressed(e).send_compressed(e);
         }
-        match call.method() {
+        match call.path() {
             "/test.Zip/Echo" => {
                 grpc.unary(call, |req| async move {
                     let metadata = req.metadata().clone();
@@ -701,7 +701,7 @@ impl NamedService for Interop {
 
 impl Service for Interop {
     async fn call(&self, mut call: Call) -> Status {
-        match call.method() {
+        match call.path() {
             "/grpc.testing.TestService/UnaryCall" => {
                 Grpc::new(ProstCodec::<SimpleResponse, SimpleRequest>::default())
                     .send_compressed(CompressionEncoding::Gzip)

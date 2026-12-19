@@ -65,7 +65,7 @@ type KeyFn = dyn Fn(&str, &MetadataMap) -> Option<u64>;
 ///
 /// let channel = CoreAwareChannel::new(
 ///     Endpoint::from_static("http://10.0.0.1:50051"),
-///     |_method, metadata| metadata.get("shard-id")?.to_str().ok()?.parse().ok(),
+///     |_path, metadata| metadata.get("shard-id")?.to_str().ok()?.parse().ok(),
 /// );
 /// // Use it as any channel: `MyClient::new(channel.clone())`.
 /// ```

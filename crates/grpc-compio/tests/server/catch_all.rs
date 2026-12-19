@@ -27,7 +27,7 @@ struct Says(&'static str);
 
 impl Service for Says {
     async fn call(&self, call: Call) -> Status {
-        let by = format!("{} {}", self.0, call.method());
+        let by = format!("{} {}", self.0, call.path());
         Grpc::new(ProstCodec::<Said, Said>::default())
             .unary(call, move |_req: Request<Said>| async move {
                 Ok(Response::new(Said { by }))

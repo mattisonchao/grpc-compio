@@ -79,10 +79,10 @@ struct RecordingCall {
 }
 
 impl ClientCallFilter for Recording {
-    fn new_call(&self, method_path: &str) -> Box<dyn CallFilter> {
+    fn new_call(&self, path: &str) -> Box<dyn CallFilter> {
         self.log
             .borrow_mut()
-            .push(format!("{} new {method_path}", self.name));
+            .push(format!("{} new {path}", self.name));
         Box::new(RecordingCall {
             name: self.name,
             start: self.start.clone(),

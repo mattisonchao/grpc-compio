@@ -70,7 +70,7 @@ use grpc_compio::{Status, rt};
 impl Layer for CallMetrics {
     async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
         call.hook(Timer {
-            method: call.method().to_owned(),
+            method: call.path().to_owned(),
             start: rt::now(),
             stats: self.stats.clone(),
         });
@@ -93,7 +93,7 @@ The clock stops in `CallHook::on_end`, not after `next.run(call).await`. The dea
 What else a server layer can do with the `Call`:
 
 - `call.headers()` and `call.headers_mut()` read and change the request metadata the handler sees. `call.extensions_mut()` passes values to the handler.
-- `call.method()`, `call.call_type()` (generated services report it), `call.deadline()`, `call.remote_addr()` and `call.auth_info()` describe the call.
+- `call.path()`, `call.call_type()` (generated services report it), `call.deadline()`, `call.remote_addr()` and `call.auth_info()` describe the call.
 - Return a `Status` without calling `next.run(call)` to end the call early. The handler never runs.
 - `call.hook(h)` attaches a `CallHook`:
   - `on_request(bytes)` and `on_response(bytes)` return the message the call goes on with, or an `Err(status)` that ends the call.
@@ -223,7 +223,7 @@ struct Span(Rc<Cell<u64>>);
 impl CallObserver for CountErrors {
     type Span = Span;
     fn on_start(&self, call: &CallInfo<'_>) -> Span {
-        let _ = (call.method(), call.metadata(), call.peer(), call.call_type());
+        let _ = (call.path(), call.metadata(), call.remote_addr(), call.call_type());
         Span(self.0.clone())
     }
 }
@@ -239,7 +239,7 @@ impl CallSpan for Span {
 let server = Server::builder().observer(CountErrors::default());
 ```
 
-- `CallInfo`: `method()` (`/package.Service/Method`), `metadata()` as the client sent it, `peer()`, and `call_type()`.
+- `CallInfo`: `path()` (`/package.Service/Method`), `metadata()` as the client sent it, `remote_addr()`, and `call_type()`.
 - `CallType` is `Unary`, `ClientStreaming`, `ServerStreaming` or `BidiStreaming`; `None` when the service doesn't say (generated services do).
 - `CallSpan::on_message_received` (the handler took a request message) and `on_message_sent` (a response message went to the transport) are optional.
 - More optional hooks: `on_message_received_bytes(size)` and `on_message_sent_bytes(size)` with the size on the wire; `on_request_message(bytes)` and `on_response_message(bytes)` with each message's plain serialized bytes; `on_request_end` (the client half-closed), `on_response_headers(metadata)` and `on_cancel` (the client reset the call). `CallInfo` also has `authority()` and `deadline()`. Loggers and metrics in [observability](../observability/SKILL.md) are built on them.

@@ -31,7 +31,7 @@ impl Service for Head {
             call.authority().unwrap_or("-"),
             call.path_and_query()
         );
-        assert_eq!(call.uri().path(), call.method());
+        assert_eq!(call.uri().path(), call.path());
         Grpc::new(Codec::default())
             .unary(
                 call,

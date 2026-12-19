@@ -143,7 +143,7 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
                 }
 
                 async fn call(&self, call: grpc_compio::server::Call) -> grpc_compio::Status {
-                    match call.method() {
+                    match call.path() {
                         #(#dispatch)*
                         _ => grpc_compio::Status::unimplemented(""),
                     }

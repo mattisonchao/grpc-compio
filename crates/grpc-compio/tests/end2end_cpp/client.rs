@@ -194,7 +194,7 @@ async fn timeout_on_second(warm_up: bool) {
         let go = go.clone();
         script(move |call| {
             let guard = seen.start(&call);
-            let wait = (call.method() != path("foo")).then(|| go.clone());
+            let wait = (call.path() != path("foo")).then(|| go.clone());
             async move {
                 if let Some(go) = wait {
                     go.wait().await;

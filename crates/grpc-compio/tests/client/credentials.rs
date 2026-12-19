@@ -214,7 +214,7 @@ fn local_credentials_refuse_a_remote_peer() {
 
 // --- Call credentials ---------------------------------------------------------
 
-use grpc_compio::credentials::{BearerToken, CallCredentials, CallInfo, ChannelCredentials};
+use grpc_compio::credentials::{BearerToken, CallCredentials, ChannelCredentials, RequestInfo};
 use grpc_compio::metadata::MetadataMap;
 
 /// Adds `authorization: Describe <service url> <method>`.
@@ -222,10 +222,10 @@ use grpc_compio::metadata::MetadataMap;
 struct Describe;
 
 impl CallCredentials for Describe {
-    async fn metadata(&self, info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
         rt::yield_now().await;
         let mut metadata = MetadataMap::new();
-        let value = format!("Describe {} {}", info.service_url(), info.method());
+        let value = format!("Describe {} {}", info.service_url(), info.method_name());
         metadata.insert("authorization", value.parse().unwrap());
         Ok(metadata)
     }
@@ -240,7 +240,7 @@ impl CallCredentials for Describe {
 struct Failing(Code);
 
 impl CallCredentials for Failing {
-    async fn metadata(&self, _info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
         Err(Status::new(self.0, "token service down"))
     }
 }
@@ -250,7 +250,7 @@ impl CallCredentials for Failing {
 struct Stuck;
 
 impl CallCredentials for Stuck {
-    async fn metadata(&self, _info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
         std::future::pending().await
     }
 }
@@ -422,7 +422,7 @@ fn stuck_credentials_end_at_the_deadline() {
 struct Counter(std::rc::Rc<Cell<u32>>);
 
 impl CallCredentials for Counter {
-    async fn metadata(&self, _info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
         self.0.set(self.0.get() + 1);
         let mut metadata = MetadataMap::new();
         let value = format!("Call {}", self.0.get());

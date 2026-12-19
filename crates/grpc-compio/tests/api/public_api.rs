@@ -209,13 +209,13 @@ use grpc_compio::transport::Endpoint as _;
 use grpc_compio::transport::Error as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Identity as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::Server as _;
 #[cfg(all(feature = "server", feature = "tls"))]
 use grpc_compio::transport::ServerTlsConfig as _;
 #[cfg(all(feature = "server", feature = "tls"))]
 use grpc_compio::transport::ServerTransportSecurity as _;
 use grpc_compio::transport::TcpKeepalive as _;
-#[cfg(feature = "server")]
-use grpc_compio::transport::Server as _;
 #[cfg(feature = "server")]
 use grpc_compio::transport::server::Router as _;
 
@@ -392,11 +392,11 @@ use grpc_compio::credentials::BearerToken as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::CallCredentials as _;
 #[cfg(feature = "client")]
-use grpc_compio::credentials::CallInfo as _;
-#[cfg(feature = "client")]
 use grpc_compio::credentials::ChannelCredentials as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::InvalidToken as _;
+#[cfg(feature = "client")]
+use grpc_compio::credentials::RequestInfo as _;
 use grpc_compio::credentials::SecurityLevel as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::CertificateProvider as _;

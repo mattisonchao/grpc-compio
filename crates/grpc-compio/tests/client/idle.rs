@@ -36,7 +36,7 @@ async fn serve(peers: &Peers) -> Running {
             let peers = peers.clone();
             async move {
                 peers.borrow_mut().extend(call.remote_addr());
-                if call.method().ends_with("/Sleep") {
+                if call.path().ends_with("/Sleep") {
                     rt::sleep(Duration::from_secs(1)).await;
                 }
                 Status::unimplemented("scripted")

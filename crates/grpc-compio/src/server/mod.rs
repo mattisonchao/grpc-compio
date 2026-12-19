@@ -108,7 +108,7 @@ pub struct Call {
 impl std::fmt::Debug for Call {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Call")
-            .field("method", &self.method())
+            .field("path", &self.path())
             .field("deadline", &self.deadline)
             .finish()
     }
@@ -133,7 +133,7 @@ impl Call {
     }
 
     /// The path the call names: `/package.Service/Method`.
-    pub fn method(&self) -> &str {
+    pub fn path(&self) -> &str {
         self.head.uri.path()
     }
 
@@ -156,7 +156,7 @@ impl Call {
     }
 
     /// The path with its query, if it has one: `:path` as the client sent
-    /// it. [`method`](Self::method) drops the query.
+    /// it. [`path`](Self::path) drops the query.
     pub fn path_and_query(&self) -> &str {
         self.head
             .uri

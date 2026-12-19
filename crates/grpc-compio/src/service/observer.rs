@@ -176,18 +176,18 @@ pub trait CallSpan: 'static {
 /// What an observer learns about a call when it starts.
 #[derive(Debug)]
 pub struct CallInfo<'a> {
-    method: &'a str,
+    path: &'a str,
     authority: Option<&'a str>,
     metadata: &'a MetadataMap,
-    peer: Option<SocketAddr>,
+    remote_addr: Option<SocketAddr>,
     call_type: Option<CallType>,
     deadline: Option<Instant>,
 }
 
 impl<'a> CallInfo<'a> {
     /// The path the call names: `/package.Service/Method`.
-    pub fn method(&self) -> &'a str {
-        self.method
+    pub fn path(&self) -> &'a str {
+        self.path
     }
 
     /// The authority the call names (`:authority`, as `host:port`), when
@@ -208,8 +208,8 @@ impl<'a> CallInfo<'a> {
     }
 
     /// The client's address, when the transport has one.
-    pub fn peer(&self) -> Option<SocketAddr> {
-        self.peer
+    pub fn remote_addr(&self) -> Option<SocketAddr> {
+        self.remote_addr
     }
 
     /// The kind of method called, when the service knows it (generated
@@ -422,10 +422,10 @@ impl Observer {
         let span = self.user.as_ref().map(|observer| {
             let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
             let info = CallInfo {
-                method: head.uri.path(),
+                path: head.uri.path(),
                 authority: head.uri.authority().map(|a| a.as_str()),
                 metadata: &metadata,
-                peer: head
+                remote_addr: head
                     .extensions
                     .get::<ConnectInfo>()
                     .and_then(|info| info.remote),

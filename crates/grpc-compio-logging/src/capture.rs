@@ -221,14 +221,14 @@ impl fmt::Debug for LogSpan {
 impl LogSpan {
     /// Starts following the server call `call` for `recorder`.
     pub(crate) fn start(recorder: &dyn Recorder, call: &CallInfo<'_>) -> LogSpan {
-        let record = recorder.start(Side::Server, call.method());
+        let record = recorder.start(Side::Server, call.path());
         if let Some(record) = &record {
             let now = rt::now();
             record.record(Event::ClientHeader {
                 metadata: call.metadata(),
                 authority: call.authority(),
                 timeout: call.deadline().map(|d| d.saturating_duration_since(now)),
-                peer: call.peer(),
+                peer: call.remote_addr(),
             });
         }
         LogSpan {

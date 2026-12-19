@@ -83,7 +83,7 @@ impl NamedService for Flood {
 
 impl Service for Flood {
     async fn call(&self, call: Call) -> Status {
-        if call.method() == "/test.Flood/Ignore" {
+        if call.path() == "/test.Flood/Ignore" {
             // Takes no request message, ever.
             return Grpc::new(Codec::default())
                 .client_streaming(call, |_req| async move {
@@ -94,7 +94,7 @@ impl Service for Flood {
         }
         let produced = self.produced.clone();
         // `Flood` never ends; `Thousand` ends after 1000 messages.
-        let limit = match call.method() {
+        let limit = match call.path() {
             "/test.Flood/Thousand" => 1000,
             _ => usize::MAX,
         };

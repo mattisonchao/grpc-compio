@@ -28,7 +28,7 @@ async fn holding(seen: &Seen) -> Running {
     let service = script(move |mut call: Call| {
         let guard = seen.start(&call);
         async move {
-            if call.method() == path("Head") {
+            if call.path() == path("Head") {
                 call.responses.send_headers();
                 let _ = call.responses.send(Bytes::from_static(b"first")).await;
             }

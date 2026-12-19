@@ -66,7 +66,7 @@ impl Service for Shard {
     async fn call(&self, call: Call) -> Status {
         let core = self.core;
         let mut grpc = Grpc::new(Codec::default());
-        match call.method() {
+        match call.path() {
             "/test.Shard/Where" => {
                 grpc.unary(call, move |req| async move {
                     Ok(Response::new(Msg {
@@ -172,7 +172,7 @@ impl CallObserver for Recorder {
     fn on_start(&self, call: &CallInfo<'_>) -> Span {
         Span {
             core: self.core,
-            method: call.method().to_owned(),
+            method: call.path().to_owned(),
             log: self.log.clone(),
         }
     }
@@ -218,7 +218,7 @@ impl Stop {
 type Placements = Arc<dyn Fn(CoreId) -> Arc<dyn Placement> + Send + Sync>;
 
 /// The route key: the `shard-id` header.
-fn shard_id(_method: &str, metadata: &grpc_compio::metadata::MetadataMap) -> Option<u64> {
+fn shard_id(_path: &str, metadata: &grpc_compio::metadata::MetadataMap) -> Option<u64> {
     metadata.get("shard-id")?.to_str().ok()?.parse().ok()
 }
 
@@ -872,7 +872,7 @@ struct HopLayer;
 
 impl grpc_compio::service::Layer for HopLayer {
     async fn call(&self, mut call: Call, next: grpc_compio::service::Next<'_>) -> Status {
-        let method = call.method().to_owned();
+        let method = call.path().to_owned();
         call.hook(HopHook(method));
         next.run(call).await
     }

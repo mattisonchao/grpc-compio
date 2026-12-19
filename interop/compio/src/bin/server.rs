@@ -584,7 +584,7 @@ impl NamedService for WithCompression {
 
 impl Service for WithCompression {
     async fn call(&self, call: Call) -> Status {
-        match call.method() {
+        match call.path() {
             "/grpc.testing.TestService/UnaryCall" => raw_unary(call, &self.1).await,
             "/grpc.testing.TestService/StreamingInputCall" => raw_streaming_input(call).await,
             "/grpc.testing.TestService/StreamingOutputCall" => raw_streaming_output(call).await,

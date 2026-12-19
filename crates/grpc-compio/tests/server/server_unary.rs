@@ -48,7 +48,7 @@ impl NamedService for Echo {
 impl Service for Echo {
     async fn call(&self, call: Call) -> Status {
         let mut grpc = Grpc::new(ProstCodec::<Msg, Msg>::default());
-        match call.method() {
+        match call.path() {
             "/test.Echo/Say" => {
                 grpc.unary(call, |req| async move {
                     let echo = req.metadata().get("x-echo").cloned();
@@ -92,7 +92,7 @@ impl Service for Echo {
                 })
                 .await
             }
-            _ => Status::unimplemented(format!("unknown method {}", call.method())),
+            _ => Status::unimplemented(format!("unknown method {}", call.path())),
         }
     }
 }

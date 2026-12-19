@@ -81,7 +81,7 @@ impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
         self.0.borrow_mut().push("handler".into());
         let mut grpc = svc_grpc();
-        match call.method() {
+        match call.path() {
             "/test.Svc/Echo" => {
                 grpc.unary(call, |req: Request<Msg>| async move {
                     let user = req.metadata().get("x-user").cloned();
@@ -653,7 +653,7 @@ fn router_layers_wrap_the_fallback_and_layered_wraps_one_service() {
     struct Fallback;
     impl Service for Fallback {
         fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a {
-            std::future::ready(Status::not_found(call.method().to_owned()))
+            std::future::ready(Status::not_found(call.path().to_owned()))
         }
     }
     rt::test(|| async {

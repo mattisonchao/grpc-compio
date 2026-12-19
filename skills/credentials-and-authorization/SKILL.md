@@ -40,7 +40,7 @@ let channel = Endpoint::from_static("https://api.example.com")
 - `ChannelCredentials::tls(config)`, `::local()` or `::insecure()`, then `.with_call_credentials(c)` as many times as needed (composite credentials). `Endpoint::credentials` **replaces** any earlier TLS setting and **adds** the call credentials.
 - `Endpoint::call_credentials(c)` adds call credentials alone. `call_credentials_with(|| make())` builds them on the channel's core, so they need not be `Send`.
 - **`BearerToken::new(token)`** sends `authorization: Bearer <token>`, marked sensitive. It fails with `InvalidToken` if the token is empty or not visible ASCII.
-- **Your own credentials.** Implement `CallCredentials`. Its `metadata(&CallInfo)` is async and returns the metadata to add. `CallInfo` gives `service_url()` (`https://host/pkg.Service`), `method()` and `security_level()`.
+- **Your own credentials.** Implement `CallCredentials`. Its `metadata(&RequestInfo)` is async and returns the metadata to add. `RequestInfo` gives `service_url()` (`https://host/pkg.Service`), `method_name()` (the bare `Method`) and `security_level()`.
 - **Local credentials** only dial Unix sockets, in-process transports or loopback addresses. Any other address fails with `Unavailable`.
 - **Balanced channels** use the first endpoint's call credentials for every call.
 

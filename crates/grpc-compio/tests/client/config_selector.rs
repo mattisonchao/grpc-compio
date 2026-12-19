@@ -47,11 +47,11 @@ async fn serve(seen: &Seen) -> Running {
                     .get("x-filter")
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_owned);
-                seen.borrow_mut().push((call.method().to_owned(), tag));
-                if call.method().ends_with("/Sleep") {
+                seen.borrow_mut().push((call.path().to_owned(), tag));
+                if call.path().ends_with("/Sleep") {
                     rt::sleep(Duration::from_secs(1)).await;
                 }
-                let len = if call.method().ends_with("/Big") {
+                let len = if call.path().ends_with("/Big") {
                     1000
                 } else {
                     0
@@ -179,11 +179,11 @@ struct TaggingCall {
 }
 
 impl ClientCallFilter for Tagging {
-    fn new_call(&self, method_path: &str) -> Box<dyn CallFilter> {
+    fn new_call(&self, path: &str) -> Box<dyn CallFilter> {
         Box::new(TaggingCall {
             log: self.log.clone(),
             delay: self.delay,
-            method: method_path.to_owned(),
+            method: path.to_owned(),
         })
     }
 }
@@ -191,7 +191,7 @@ impl ClientCallFilter for Tagging {
 impl CallFilter for TaggingCall {
     fn start(&mut self, request: &mut FilterRequest<'_>) -> FilterStart {
         self.log.borrow_mut().push("start".into());
-        if request.method_path.ends_with("/Abort") {
+        if request.path.ends_with("/Abort") {
             return FilterStart::fail(Status::unavailable("injected")).after(self.delay);
         }
         FilterStart::proceed().after(self.delay)

@@ -42,7 +42,7 @@ where
     Fut: std::future::Future<Output = Status> + 'static,
 {
     script(move |call| {
-        let check = call.method() == path("check");
+        let check = call.path() == path("check");
         let handling = (!check).then(|| handler(call));
         async move {
             match handling {

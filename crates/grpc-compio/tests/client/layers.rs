@@ -69,7 +69,7 @@ impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
         self.0.set(self.0.get() + 1);
         let mut grpc = svc_grpc();
-        match call.method() {
+        match call.path() {
             "/test.Svc/Echo" => {
                 grpc.unary(call, |req: Request<Msg>| async move {
                     let user = req.metadata().get("x-user").cloned();

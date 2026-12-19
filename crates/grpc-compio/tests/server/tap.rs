@@ -53,7 +53,7 @@ fn tenant_tap(
     counts: &Counts,
 ) -> impl Fn(&str, &grpc_compio::metadata::MetadataMap) -> Result<(), Status> + 'static {
     let tap = counts.tap.clone();
-    move |_method, metadata| {
+    move |_path, metadata| {
         tap.fetch_add(1, Ordering::SeqCst);
         if metadata.contains_key("x-tenant") {
             Ok(())
@@ -157,7 +157,7 @@ fn refused_before_the_hand_off() {
         let server = Server::builder()
             .observer(Observer(counts.clone()))
             .core_group(&group, CoreId::new(0))
-            .route_by(placement, move |_method, metadata| {
+            .route_by(placement, move |_path, metadata| {
                 key.fetch_add(1, Ordering::SeqCst);
                 metadata.get("shard-id")?.to_str().ok()?.parse().ok()
             })

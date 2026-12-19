@@ -12,7 +12,7 @@
 //!    when `fill_username` is set) must report this one.
 
 use grpc_compio::client::Endpoint;
-use grpc_compio::credentials::{BearerToken, CallCredentials, CallInfo};
+use grpc_compio::credentials::{BearerToken, CallCredentials, RequestInfo};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::{Code, Status};
 
@@ -29,7 +29,7 @@ const ECHO_INITIAL: &str = "x-grpc-test-echo-initial";
 struct EchoServiceUrl;
 
 impl CallCredentials for EchoServiceUrl {
-    async fn metadata(&self, info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+    async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
         let mut metadata = MetadataMap::new();
         let value = info
             .service_url()

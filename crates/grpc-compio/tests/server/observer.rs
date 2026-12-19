@@ -51,7 +51,7 @@ impl Service for Svc {
 
     async fn call(&self, call: Call) -> Status {
         let mut grpc = Grpc::new(Codec::default());
-        match call.method() {
+        match call.path() {
             "/test.Svc/Echo" => {
                 grpc.unary(
                     call,
@@ -143,12 +143,12 @@ impl CallObserver for Recorder {
     fn on_start(&self, call: &CallInfo<'_>) -> Span {
         let mut log = self.0.borrow_mut();
         log.push(Seen {
-            method: call.method().to_owned(),
+            method: call.path().to_owned(),
             tag: call
                 .metadata()
                 .get("x-tag")
                 .map(|v| v.to_str().unwrap().to_owned()),
-            peer: call.peer(),
+            peer: call.remote_addr(),
             kind: call.call_type(),
             received: 0,
             sent: 0,
