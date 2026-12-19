@@ -37,6 +37,7 @@ Source: https://github.com/grpc/grpc-rust (tonic 0.14.11)
 - `grpc-compio-reflection/src/lib.rs` (from `src/lib.rs`)
 - `grpc-compio-reflection/src/server/mod.rs` (from `src/server/mod.rs`)
 - `grpc-compio-reflection/src/server/version.rs` (from `src/server/v1.rs` and `src/server/v1alpha.rs`)
+- `grpc-compio-reflection/tests/server.rs` (from `tests/server.rs` and `tests/versions.rs`)
 
 ### License
 
