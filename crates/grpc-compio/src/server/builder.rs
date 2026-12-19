@@ -332,6 +332,11 @@ impl Server {
     /// between, gets GOAWAY ENHANCE_YOUR_CALM ("too_many_pings") and the
     /// connection closes; gRPC clients then ping half as often. Default
     /// 5 minutes, as grpc-go and gRPC C++; `None` lets clients ping at will.
+    ///
+    /// New in 0.7: 0.6 and earlier didn't enforce. A client that pings more
+    /// often than every 5 minutes, or while idle without
+    /// [`http2_keepalive_permit_without_stream`](Self::http2_keepalive_permit_without_stream),
+    /// is now disconnected; set `None` to keep the old behavior.
     pub fn http2_keepalive_min_time(mut self, min_time: impl Into<Option<Duration>>) -> Self {
         self.config.keepalive_min_time = min_time.into();
         self
