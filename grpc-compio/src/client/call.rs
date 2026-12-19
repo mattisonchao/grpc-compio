@@ -1,0 +1,682 @@
+//! `ClientStream`: the client side of one call, on its own stream.
+//!
+//! The call owns its stream and is driven only by whoever awaits it: the
+//! caller reading the response, and (for request streams) the task sending
+//! requests. No owner sits in between. Its state is in a `RefCell` that is
+//! borrowed only inside a poll, never across an await.
+
+use std::cell::RefCell;
+use std::fmt;
+use std::future::{Future, poll_fn};
+use std::pin::{Pin, pin};
+use std::rc::Rc;
+use std::task::{Context, Poll, ready};
+use std::time::Instant;
+
+use bytes::Bytes;
+use http::{HeaderMap, Method, Request, StatusCode, Uri};
+
+use super::transport::{CallStream, OpenFuture, Reset};
+use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox};
+use crate::metadata::MetadataMap;
+use crate::request::CancellationHandle;
+use crate::{Code, Status, rt};
+
+/// The most request bytes a call keeps to retry a refused stream; a call
+/// that sends more is not retried.
+const REPLAY_LIMIT: usize = 64 * 1024;
+
+/// Opens a call's stream again, for a transparent retry.
+pub(crate) trait Reopen {
+    fn reopen(&self, head: Request<()>) -> OpenFuture;
+}
+
+/// What a call needs besides its stream.
+pub(crate) struct CallOptions {
+    pub(crate) deadline: Option<Instant>,
+    /// The longest response message.
+    pub(crate) max_message_len: usize,
+    pub(crate) cancel: Option<CancellationHandle>,
+    /// How to open the stream again if the server refuses it, and the head
+    /// it was opened with.
+    pub(crate) retry: Option<(Rc<dyn Reopen>, Uri, HeaderMap)>,
+}
+
+/// The client side of a call: send request messages, then read the
+/// response's headers, messages and trailers.
+///
+/// Generated clients and [`Grpc`](super::Grpc) use it; a wrapper around a
+/// channel (an implementation of [`GrpcService`](super::GrpcService)) sees
+/// it too, and can hook the end of the call with
+/// [`on_end`](ClientStream::on_end). Dropping it before the response ends
+/// cancels the call (`RST_STREAM` with `CANCEL`).
+pub struct ClientStream {
+    call: RefCell<Call>,
+    deadline: Option<Instant>,
+}
+
+impl fmt::Debug for ClientStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let call = self.call.borrow();
+        f.debug_struct("ClientStream")
+            .field("deadline", &self.deadline)
+            .field("status", &call.status)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sending {
+    Open,
+    /// The request has ended.
+    Closed,
+    /// The stream can't send any more.
+    Gone,
+}
+
+enum Receiving {
+    Head,
+    /// Opening the stream again after the server refused it.
+    Reopening(OpenFuture),
+    Body,
+    Trailers,
+    Done,
+}
+
+/// A hook run at the end of the call.
+type Hook = Box<dyn FnOnce(&Status)>;
+
+/// The request, kept for a transparent retry until the response head comes.
+struct Replay {
+    reopen: Rc<dyn Reopen>,
+    uri: Uri,
+    headers: HeaderMap,
+    sent: Vec<(Bytes, bool)>,
+    bytes: usize,
+}
+
+struct Call {
+    stream: Box<dyn CallStream>,
+    outbox: Outbox,
+    sending: Sending,
+    receiving: Receiving,
+    headers: Option<MetadataMap>,
+    deframer: MessageDeframer,
+    trailers: Option<MetadataMap>,
+    /// The call's final status, once known.
+    status: Option<Status>,
+    hooks: Vec<Hook>,
+    cancel: Option<CancellationHandle>,
+    replay: Option<Replay>,
+    deadline: Option<Instant>,
+    /// Bytes at the front of the deframer whose window went back already:
+    /// the start of a message longer than what has arrived.
+    released_early: usize,
+}
+
+impl ClientStream {
+    pub(crate) fn new(stream: Box<dyn CallStream>, options: CallOptions) -> Self {
+        let replay = options.retry.map(|(reopen, uri, headers)| Replay {
+            reopen,
+            uri,
+            headers,
+            sent: Vec::new(),
+            bytes: 0,
+        });
+        ClientStream {
+            deadline: options.deadline,
+            call: RefCell::new(Call {
+                stream,
+                outbox: Outbox::default(),
+                sending: Sending::Open,
+                receiving: Receiving::Head,
+                headers: None,
+                deframer: MessageDeframer::new(options.max_message_len),
+                trailers: None,
+                status: None,
+                hooks: Vec::new(),
+                cancel: options.cancel,
+                replay,
+                deadline: options.deadline,
+                released_early: 0,
+            }),
+        }
+    }
+
+    /// Sends one request message (without its prefix).
+    pub async fn send_message(&self, message: Bytes) -> Result<(), Status> {
+        self.queue_message(message, false).await?;
+        self.flush().await
+    }
+
+    /// Sends one request message that is already compressed with the call's
+    /// `grpc-encoding`.
+    pub async fn send_compressed_message(&self, message: Bytes) -> Result<(), Status> {
+        self.queue_message(message, true).await?;
+        self.flush().await
+    }
+
+    /// Queues a message; it goes out with the next flush or `close_send`,
+    /// or once the queue fills.
+    pub(crate) async fn queue_message(
+        &self,
+        message: Bytes,
+        compressed: bool,
+    ) -> Result<(), Status> {
+        let full = {
+            let mut call = self.call.borrow_mut();
+            if call.sending != Sending::Open {
+                return Err(call.send_error());
+            }
+            call.record(&message, compressed);
+            call.outbox.push(message, compressed)?;
+            call.outbox.is_full()
+        };
+        if full {
+            self.flush().await?;
+        }
+        Ok(())
+    }
+
+    /// Sends what is queued, as the stream's flow control allows.
+    pub(crate) async fn flush(&self) -> Result<(), Status> {
+        self.until(Call::poll_flush).await
+    }
+
+    /// Sets the encoding of compressed response messages, from the
+    /// response's `grpc-encoding`.
+    pub(crate) fn set_encoding(&self, encoding: Option<CompressionEncoding>) {
+        self.call.borrow_mut().deframer.set_encoding(encoding);
+    }
+
+    /// Ends the request: what is queued goes out first.
+    pub fn close_send(&self) {
+        self.call.borrow_mut().close_send();
+    }
+
+    /// The response headers, once they arrive. A response that is only a
+    /// status (Trailers-Only) gives that status as the error, unless it is
+    /// OK.
+    pub async fn headers(&self) -> Result<MetadataMap, Status> {
+        self.until(Call::poll_head).await?;
+        Ok(self.call.borrow_mut().headers.take().unwrap_or_default())
+    }
+
+    /// The next response message (without its prefix), or `None` after the
+    /// last one when the call ended with OK. Any other final status is the
+    /// error.
+    pub async fn message(&self) -> Result<Option<Bytes>, Status> {
+        self.until(Call::poll_message).await
+    }
+
+    /// The trailers, once the response has ended.
+    pub fn trailers(&self) -> Option<MetadataMap> {
+        self.call.borrow().trailers.clone()
+    }
+
+    /// Response bytes received and not read yet.
+    pub fn buffered_bytes(&self) -> usize {
+        self.call.borrow().deframer.buffered()
+    }
+
+    /// The response has ended and every message has been read.
+    pub fn is_end_stream(&self) -> bool {
+        let call = self.call.borrow();
+        matches!(call.receiving, Receiving::Done) && call.deframer.buffered() == 0
+    }
+
+    pub(crate) fn poll_message(&self, cx: &mut Context<'_>) -> Poll<Result<Option<Bytes>, Status>> {
+        let mut call = self.call.borrow_mut();
+        if let Some(status) = call.poll_cancel(cx) {
+            return Poll::Ready(Err(status));
+        }
+        call.poll_message(cx)
+    }
+
+    /// The one message of a response that isn't a stream: a response with
+    /// none, or more than one, fails `Internal`.
+    pub(crate) async fn single_message(&self) -> Result<Bytes, Status> {
+        let Some(message) = self.message().await? else {
+            return Err(Status::internal(
+                "received no response message for a call that expects one",
+            ));
+        };
+        if self.message().await?.is_some() {
+            let status = Status::internal(
+                "received more than one response message for a call that expects one",
+            );
+            return Err(self.call.borrow_mut().abort(status, Reset::Cancel));
+        }
+        Ok(message)
+    }
+
+    /// Calls `on_end` with the call's final status once it is known: the
+    /// status the caller gets, or `Cancelled` if the call is dropped first.
+    /// Hooks run in the order they were set; one set after the end runs at
+    /// once.
+    pub fn on_end(&self, on_end: impl FnOnce(&Status) + 'static) {
+        let mut call = self.call.borrow_mut();
+        match &call.status {
+            Some(status) => on_end(status),
+            None => call.hooks.push(Box::new(on_end)),
+        }
+    }
+
+    /// The call's deadline, if it has one.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    /// The deadline passed: ends the call with `DeadlineExceeded`.
+    pub(crate) fn expire(&self) -> Status {
+        self.call
+            .borrow_mut()
+            .abort(deadline_exceeded(), Reset::Cancel)
+    }
+
+    /// Polls `f` until it is ready, failing on cancellation and at the
+    /// deadline. The deadline's timer is made only if `f` has to wait.
+    async fn until<T>(
+        &self,
+        mut f: impl FnMut(&mut Call, &mut Context<'_>) -> Poll<Result<T, Status>>,
+    ) -> Result<T, Status> {
+        let mut timer: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
+        poll_fn(|cx| {
+            {
+                let mut call = self.call.borrow_mut();
+                if let Some(status) = call.poll_cancel(cx) {
+                    return Poll::Ready(Err(status));
+                }
+                if let Poll::Ready(result) = f(&mut call, cx) {
+                    return Poll::Ready(result);
+                }
+            }
+            if let Some(deadline) = self.deadline {
+                let timer = timer.get_or_insert_with(|| Box::pin(rt::sleep_until(deadline)));
+                if timer.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(Err(self.expire()));
+                }
+            }
+            Poll::Pending
+        })
+        .await
+    }
+}
+
+impl Drop for ClientStream {
+    fn drop(&mut self) {
+        let call = self.call.get_mut();
+        if call.status.is_none() {
+            call.abort(Status::cancelled("the call was dropped"), Reset::Cancel);
+        }
+    }
+}
+
+impl Call {
+    /// The error of a send on a call that can't send.
+    fn send_error(&self) -> Status {
+        match &self.status {
+            Some(status) if status.code() != Code::Ok => status.clone(),
+            _ => Status::unavailable("the call can't send any more"),
+        }
+    }
+
+    /// Keeps a sent message for a transparent retry, while it is small.
+    fn record(&mut self, message: &Bytes, compressed: bool) {
+        if let Some(replay) = &mut self.replay {
+            // Each message counts with its prefix, so many empty ones fill it too.
+            replay.bytes += crate::codec::HEADER_SIZE + message.len();
+            if replay.bytes > REPLAY_LIMIT {
+                self.replay = None;
+            } else {
+                replay.sent.push((message.clone(), compressed));
+            }
+        }
+    }
+
+    fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Status>> {
+        while let Some(len) = self.outbox.next_len() {
+            if self.sending == Sending::Gone {
+                return Poll::Ready(Err(self.send_error()));
+            }
+            if ready!(self.stream.poll_capacity(cx, len)).is_err() {
+                self.sending = Sending::Gone;
+                continue;
+            }
+            if let Some(chunk) = self.outbox.pop()
+                && self.stream.send_data(chunk).is_err()
+            {
+                self.sending = Sending::Gone;
+            }
+        }
+        Poll::Ready(Ok(()))
+    }
+
+    fn close_send(&mut self) {
+        if self.sending != Sending::Open {
+            return;
+        }
+        // Back to back: the transport holds what it can't send yet.
+        while let Some(chunk) = self.outbox.pop() {
+            if self.stream.send_data(chunk).is_err() {
+                self.sending = Sending::Gone;
+                self.outbox.clear();
+                return;
+            }
+        }
+        self.stream.close_send();
+        self.sending = Sending::Closed;
+    }
+
+    /// The response has ended: a request still being sent has no use any
+    /// more, so it stops (RST_STREAM with NO_ERROR).
+    fn stop_sending(&mut self) {
+        if self.sending == Sending::Open {
+            self.stream.reset(Reset::NoError);
+            self.sending = Sending::Gone;
+            self.outbox.clear();
+        }
+    }
+
+    /// Ends the call with `status` if it hasn't ended, running its hooks.
+    /// Returns the call's final status.
+    fn end(&mut self, status: Status) -> Status {
+        if let Some(ended) = &self.status {
+            return ended.clone();
+        }
+        self.status = Some(status.clone());
+        self.replay = None;
+        for hook in std::mem::take(&mut self.hooks) {
+            hook(&status);
+        }
+        status
+    }
+
+    /// Ends the call early with `status`, resetting the stream.
+    fn abort(&mut self, status: Status, reset: Reset) -> Status {
+        if self.status.is_none() {
+            self.stream.reset(reset);
+            self.sending = Sending::Gone;
+            self.receiving = Receiving::Done;
+            self.outbox.clear();
+        }
+        self.end(status)
+    }
+
+    /// The transport failed the call with `status`.
+    fn fail(&mut self, status: Status) -> Status {
+        // The server cancelled it as its deadline passed.
+        let status = if status.code() == Code::Cancelled
+            && self.deadline.is_some_and(|deadline| rt::now() >= deadline)
+        {
+            deadline_exceeded()
+        } else {
+            status
+        };
+        self.receiving = Receiving::Done;
+        self.sending = Sending::Gone;
+        self.end(status)
+    }
+
+    /// Ready with the status once the call's handle is cancelled.
+    fn poll_cancel(&mut self, cx: &mut Context<'_>) -> Option<Status> {
+        let handle = self.cancel.as_ref()?;
+        let cancelled = pin!(handle.cancelled()).poll(cx).is_ready();
+        if !cancelled {
+            return None;
+        }
+        self.cancel = None;
+        Some(self.abort(Status::cancelled("the call was cancelled"), Reset::Cancel))
+    }
+
+    /// Whether a refused stream can be opened again: once, with the whole
+    /// request kept.
+    fn take_replay(&mut self) -> Option<Replay> {
+        if self.sending == Sending::Closed && self.status.is_none() {
+            self.replay.take()
+        } else {
+            None
+        }
+    }
+
+    /// Ready once the response head has been handled.
+    fn poll_head(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Status>> {
+        loop {
+            match &mut self.receiving {
+                Receiving::Head => match ready!(self.stream.poll_head(cx, false)) {
+                    Ok(head) => {
+                        self.replay = None;
+                        return Poll::Ready(self.on_head(
+                            head.status,
+                            head.headers,
+                            head.end_stream,
+                        ));
+                    }
+                    Err(status) => {
+                        if self.stream.refused()
+                            && let Some(replay) = self.take_replay()
+                        {
+                            tracing::debug!(%status, "the server refused the stream; opening it again");
+                            let mut head = Request::new(());
+                            *head.method_mut() = Method::POST;
+                            *head.uri_mut() = replay.uri.clone();
+                            *head.headers_mut() = replay.headers.clone();
+                            let reopening = replay.reopen.reopen(head);
+                            // Kept until the new stream is up.
+                            self.replay = Some(replay);
+                            self.receiving = Receiving::Reopening(reopening);
+                            continue;
+                        }
+                        return Poll::Ready(Err(self.fail(status)));
+                    }
+                },
+                Receiving::Reopening(reopening) => match ready!(reopening.as_mut().poll(cx)) {
+                    Ok(stream) => {
+                        self.stream = stream;
+                        self.receiving = Receiving::Head;
+                        if let Some(replay) = self.replay.take() {
+                            self.outbox.clear();
+                            for (message, compressed) in replay.sent {
+                                self.outbox.push(message, compressed)?;
+                            }
+                        }
+                        self.sending = Sending::Open;
+                        self.close_send();
+                    }
+                    Err(status) => return Poll::Ready(Err(self.fail(status))),
+                },
+                Receiving::Body | Receiving::Trailers => return Poll::Ready(Ok(())),
+                Receiving::Done => {
+                    return Poll::Ready(match &self.status {
+                        Some(status) if status.code() != Code::Ok => Err(status.clone()),
+                        _ => Ok(()),
+                    });
+                }
+            }
+        }
+    }
+
+    fn on_head(
+        &mut self,
+        http_status: StatusCode,
+        headers: HeaderMap,
+        end_stream: bool,
+    ) -> Result<(), Status> {
+        let grpc_status = if end_stream {
+            Status::from_header_map(&headers)
+        } else {
+            None
+        };
+        if grpc_status.is_none() {
+            if http_status != StatusCode::OK {
+                let status = status_of_http(http_status);
+                return Err(self.abort(status, Reset::Cancel));
+            }
+            let grpc = headers
+                .get(http::header::CONTENT_TYPE)
+                .is_some_and(|v| v.as_bytes().starts_with(b"application/grpc"));
+            if !grpc {
+                let status = Status::unknown(format!(
+                    "the response's content-type is not gRPC: {:?}",
+                    headers.get(http::header::CONTENT_TYPE)
+                ));
+                return Err(self.abort(status, Reset::Cancel));
+            }
+        }
+        if !end_stream {
+            self.headers = Some(MetadataMap::from_headers(headers));
+            self.receiving = Receiving::Body;
+            return Ok(());
+        }
+        // Trailers-Only: the head is the whole response.
+        let status = grpc_status
+            .unwrap_or_else(|| Status::internal("the response ended without a grpc-status"));
+        self.headers = Some(MetadataMap::from_headers(headers.clone()));
+        self.trailers = Some(MetadataMap::from_headers(headers));
+        self.receiving = Receiving::Done;
+        self.stop_sending();
+        let status = self.end(status);
+        if status.code() == Code::Ok {
+            Ok(())
+        } else {
+            Err(status)
+        }
+    }
+
+    /// Gives back the window of what has arrived of a message that is
+    /// longer than that: it can't be read before the rest comes, and the
+    /// rest can't come through a full window.
+    fn release_partial(&mut self) {
+        let buffered = self.deframer.buffered();
+        if self.deframer.next_len().is_some_and(|len| len > buffered) {
+            self.stream.release_capacity(buffered - self.released_early);
+            self.released_early = buffered;
+        }
+    }
+
+    fn poll_message(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<Bytes>, Status>> {
+        ready!(self.poll_head(cx))?;
+        loop {
+            let before = self.deframer.buffered();
+            match self.deframer.take_message() {
+                Ok(Some(message)) => {
+                    // Window goes back to the server as messages are read.
+                    let used = before - self.deframer.buffered();
+                    let early = self.released_early.min(used);
+                    self.released_early -= early;
+                    self.stream.release_capacity(used - early);
+                    return Poll::Ready(Ok(Some(message)));
+                }
+                Ok(None) => {}
+                Err(status) => return Poll::Ready(Err(self.abort(status, Reset::Cancel))),
+            }
+            match self.receiving {
+                Receiving::Body => match ready!(self.stream.poll_data(cx, false)) {
+                    Some(Ok(data)) => {
+                        self.deframer.push(data);
+                        self.release_partial();
+                    }
+                    Some(Err(status)) => return Poll::Ready(Err(self.fail(status))),
+                    None => {
+                        if self.deframer.buffered() > 0 {
+                            let status =
+                                Status::internal("the response ended in the middle of a message");
+                            return Poll::Ready(Err(self.abort(status, Reset::ProtocolError)));
+                        }
+                        self.receiving = Receiving::Trailers;
+                    }
+                },
+                Receiving::Trailers => {
+                    let trailers = ready!(self.stream.poll_trailers(cx));
+                    let status = trailers
+                        .as_ref()
+                        .and_then(Status::from_header_map)
+                        .unwrap_or_else(|| {
+                            Status::internal("the response ended without a grpc-status")
+                        });
+                    self.trailers = trailers.map(MetadataMap::from_headers);
+                    self.receiving = Receiving::Done;
+                    self.stop_sending();
+                    self.end(status);
+                }
+                Receiving::Done => {
+                    return Poll::Ready(match &self.status {
+                        Some(status) if status.code() != Code::Ok => Err(status.clone()),
+                        _ => Ok(None),
+                    });
+                }
+                Receiving::Head | Receiving::Reopening(_) => unreachable!("the head was handled"),
+            }
+        }
+    }
+}
+
+/// The status of a response with HTTP status `status` and no gRPC status,
+/// as gRPC's HTTP-to-gRPC status mapping.
+fn status_of_http(status: StatusCode) -> Status {
+    let code = match status.as_u16() {
+        400 => Code::Internal,
+        401 => Code::Unauthenticated,
+        403 => Code::PermissionDenied,
+        404 => Code::Unimplemented,
+        429 | 502 | 503 | 504 => Code::Unavailable,
+        _ => Code::Unknown,
+    };
+    Status::new(
+        code,
+        format!("unexpected HTTP status code received from server: {status}"),
+    )
+}
+
+/// The status of a call whose deadline passed.
+pub(crate) fn deadline_exceeded() -> Status {
+    Status::deadline_exceeded("the call's deadline passed")
+}
+
+/// The response messages of a streaming call, for `Streaming`.
+pub(crate) struct ResponseSource {
+    pub(crate) stream: Rc<ClientStream>,
+    /// The task sending the request messages; it stops with the response.
+    pub(crate) _sender: Option<rt::JoinHandle<()>>,
+    pub(crate) deadline_timer: Option<Pin<Box<dyn Future<Output = ()>>>>,
+}
+
+impl MessageSource for ResponseSource {
+    fn poll_message(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<Bytes>, Status>> {
+        if let Poll::Ready(result) = self.stream.poll_message(cx) {
+            return Poll::Ready(result);
+        }
+        if let Some(timer) = &mut self.deadline_timer
+            && timer.as_mut().poll(cx).is_ready()
+        {
+            self.deadline_timer = None;
+            return Poll::Ready(Err(self.stream.expire()));
+        }
+        Poll::Pending
+    }
+
+    fn poll_trailers(
+        &mut self,
+        _cx: &mut Context<'_>,
+    ) -> Poll<Result<Option<MetadataMap>, Status>> {
+        let call = self.stream.call.borrow();
+        if let Some(status) = &call.status
+            && status.code() != Code::Ok
+        {
+            return Poll::Ready(Err(status.clone()));
+        }
+        let trailers = call
+            .trailers
+            .clone()
+            .map(|t| MetadataMap::from_headers(t.into_sanitized_headers()));
+        Poll::Ready(Ok(trailers))
+    }
+
+    fn buffered(&self) -> usize {
+        self.stream.buffered_bytes()
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.stream.is_end_stream()
+    }
+}

@@ -407,3 +407,48 @@ fn cpp_cancel_after_round_trip_deadline_from_channel() {
         server.shutdown().await;
     });
 }
+
+// Not a gRPC C++ case: a response message several times the client's
+// HTTP/2 stream window still arrives. The window of a message's first
+// bytes goes back before the whole message has, or neither side could move.
+#[test]
+fn response_messages_larger_than_the_window() {
+    rt::test(|| async {
+        const LEN: usize = 300 * 1024;
+        let service = script(|mut call| async move {
+            let _ = call.requests.next().await;
+            for i in 0..3u8 {
+                let blob = Blob {
+                    data: Bytes::from(vec![i; LEN]),
+                };
+                let encoded = Bytes::from(prost::Message::encode_to_vec(&blob));
+                if let Err(status) = call.responses.send(encoded).await {
+                    return status;
+                }
+            }
+            Status::ok("")
+        });
+        let server = start(service, Server::builder()).await;
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .initial_stream_window_size(64 * 1024)
+            .initial_connection_window_size(128 * 1024);
+        let client = Client::new(endpoint.connect_lazy()).max_decoding_message_size(LEN + 16);
+        let mut responses = client
+            .server_streaming(
+                timed(Duration::from_secs(10)),
+                &path("big"),
+                Codec::default(),
+            )
+            .await
+            .unwrap()
+            .into_inner();
+        for i in 0..3u8 {
+            let message = responses.message().await.unwrap().unwrap();
+            assert_eq!(message.data.len(), LEN, "message {i}");
+        }
+        assert!(responses.message().await.unwrap().is_none());
+        client.inner().close();
+        server.shutdown().await;
+    });
+}

@@ -10,12 +10,24 @@ use bytes::Bytes;
 use http::{HeaderValue, Uri};
 
 use super::Channel;
-use super::connection::{KeepAlive, default_user_agent};
 use crate::rt;
 use crate::transport::Error;
 
 /// How long a dial may take: gRPC's minimum connect timeout.
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// HTTP/2 keep-alive settings (gRFC A8).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KeepAlive {
+    pub(crate) interval: Duration,
+    pub(crate) timeout: Duration,
+    pub(crate) while_idle: bool,
+}
+
+/// The user agent calls carry: gRPC's `grpc-<implementation>/<version>`.
+fn default_user_agent() -> HeaderValue {
+    HeaderValue::from_static(concat!("grpc-compio/", env!("CARGO_PKG_VERSION")))
+}
 
 /// How an endpoint is dialed.
 #[derive(Debug, Clone)]

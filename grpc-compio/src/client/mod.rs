@@ -7,7 +7,9 @@
 //! (it is `!Send`); make one per core to call from several cores.
 
 mod balance;
-mod connection;
+mod call;
+mod channel;
+mod dial;
 mod endpoint;
 mod grpc;
 mod http2;
@@ -16,23 +18,21 @@ mod http3;
 mod owner;
 mod resolver;
 pub mod service_config;
-mod stream;
+mod subchannel;
 mod transport;
 
 use std::fmt;
 use std::future::Future;
 use std::rc::Rc;
-use std::time::Instant;
 
-use self::balance::Balancer;
 pub use self::balance::{Backend, PickInfo, Picker, Policy};
-use self::connection::Connection;
+pub use self::call::ClientStream;
+pub(crate) use self::call::ResponseSource;
+use self::channel::ChannelShared;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
 pub use self::resolver::{DnsResolver, Resolver, StaticResolver};
-pub use self::stream::ClientStream;
-pub(crate) use self::stream::ResponseSource;
-use crate::{Request, Status, rt};
+use crate::{Request, Status};
 
 /// Something calls can be made on: a [`Channel`], or a channel wrapped by
 /// an interceptor.
@@ -57,32 +57,20 @@ pub trait GrpcService: Clone + 'static {
 /// its own, with no locks on the call path.
 #[derive(Clone)]
 pub struct Channel {
-    inner: Inner,
-}
-
-#[derive(Clone)]
-enum Inner {
-    Single(Rc<Connection>),
-    Balanced(Rc<Balancer>),
+    shared: Rc<ChannelShared>,
 }
 
 impl fmt::Debug for Channel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.inner {
-            Inner::Single(connection) => f
-                .debug_struct("Channel")
-                .field("uri", connection.endpoint().uri())
-                .field("ready", &connection.is_ready())
-                .finish(),
-            Inner::Balanced(balancer) => f.debug_tuple("Channel").field(balancer).finish(),
-        }
+        fmt::Debug::fmt(&self.shared, f)
     }
 }
 
 impl Channel {
+    /// A channel to one endpoint: pick-first over that one address.
     pub(crate) fn new(endpoint: Endpoint) -> Self {
         Channel {
-            inner: Inner::Single(Connection::new(endpoint)),
+            shared: ChannelShared::from_list(vec![endpoint], Policy::PickFirst),
         }
     }
 
@@ -100,10 +88,7 @@ impl Channel {
     /// ```
     pub fn balance_list(endpoints: impl IntoIterator<Item = Endpoint>) -> Self {
         Channel {
-            inner: Inner::Balanced(Balancer::from_list(
-                endpoints.into_iter().collect(),
-                Policy::RoundRobin,
-            )),
+            shared: ChannelShared::from_list(endpoints.into_iter().collect(), Policy::RoundRobin),
         }
     }
 
@@ -125,7 +110,7 @@ impl Channel {
     /// ```
     pub fn balance_with(template: Endpoint, resolver: impl Resolver, policy: Policy) -> Self {
         Channel {
-            inner: Inner::Balanced(Balancer::from_resolver(template, resolver, policy)),
+            shared: ChannelShared::from_resolver(template, resolver, policy),
         }
     }
 
@@ -137,28 +122,19 @@ impl Channel {
     /// Connects now if not connected yet. A balanced channel waits until a
     /// connection is ready, and fails while every address fails.
     pub async fn ready(&self) -> Result<(), Status> {
-        match &self.inner {
-            Inner::Single(connection) => connection.open_transport().await.map(drop),
-            Inner::Balanced(balancer) => balancer.ready().await,
-        }
+        self.shared.ready().await
     }
 
     /// Whether the connection (or one of a balanced channel's) is up right
     /// now.
     pub fn is_connected(&self) -> bool {
-        match &self.inner {
-            Inner::Single(connection) => connection.is_ready(),
-            Inner::Balanced(balancer) => balancer.is_connected(),
-        }
+        self.shared.is_connected()
     }
 
     /// Closes the connection, or every connection of a balanced channel.
     /// Calls on them fail with `Cancelled`; the next call dials again.
     pub fn close(&self) {
-        match &self.inner {
-            Inner::Single(connection) => connection.close(),
-            Inner::Balanced(balancer) => balancer.close(),
-        }
+        self.shared.close();
     }
 }
 
@@ -169,34 +145,6 @@ impl GrpcService for Channel {
         request: Request<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
-        let connection = match &self.inner {
-            Inner::Single(connection) => connection,
-            Inner::Balanced(balancer) => {
-                return balancer.call(path, request, max_response_size).await;
-            }
-        };
-        let wait_for_ready = request.wait_for_ready();
-        let (metadata, _extensions, ()) = request.into_parts();
-        let deadline = deadline_of(&metadata, connection.endpoint().timeout_value());
-        let headers = metadata.into_sanitized_headers();
-        connection
-            .open(path, headers, deadline, wait_for_ready, max_response_size)
-            .await
+        self.shared.call(path, request, max_response_size).await
     }
-}
-
-/// The call's deadline: from `grpc-timeout` in its metadata (written by
-/// `Request::set_timeout`), or the endpoint's default, whichever is sooner.
-pub(crate) fn deadline_of(
-    metadata: &crate::metadata::MetadataMap,
-    default: Option<std::time::Duration>,
-) -> Option<Instant> {
-    let requested = metadata
-        .get("grpc-timeout")
-        .and_then(|v| crate::timeout::decode_timeout(v.as_encoded_bytes()));
-    let timeout = match (requested, default) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    };
-    timeout.map(|t| rt::now() + t)
 }

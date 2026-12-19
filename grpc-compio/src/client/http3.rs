@@ -13,7 +13,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker, ready};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bytes::{Buf, Bytes};
 use compio::quic::crypto::rustls::QuicClientConfig;
@@ -24,10 +24,10 @@ use compio::quic::{ClientConfig, TransportConfig, VarInt};
 use http::uri::Scheme;
 use http::{HeaderMap, Request, Response, Uri};
 
-use super::connection::{EndSignal, Ended};
 use super::endpoint::{Endpoint, Target};
-use super::stream::ClientStream;
-use super::transport::{CallStream, ClientTransport, Head, OpenFuture, Reset, StreamClosed};
+use super::transport::{
+    CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Reset, StreamClosed,
+};
 use crate::codec::Chunk;
 use crate::{Code, Status, rt};
 
@@ -239,18 +239,9 @@ impl ClientTransport for Http3 {
         self.calls.count.get()
     }
 
-    /// QUIC makes a call wait for a stream when the server's limit is
-    /// reached, so one connection takes every call.
-    fn has_room(&self) -> bool {
-        !self.is_ended()
-    }
-
-    fn open(
-        self: Rc<Self>,
-        head: Request<()>,
-        deadline: Option<Instant>,
-        max_message_len: usize,
-    ) -> OpenFuture {
+    // QUIC makes a call wait for a stream when the server's limit is
+    // reached, so it reports no limit and one connection takes every call.
+    fn open(self: Rc<Self>, head: Request<()>) -> OpenFuture {
         Box::pin(async move {
             let head = with_https(head);
             let mut send_request = self.send_request.clone();
@@ -260,7 +251,7 @@ impl ClientTransport for Http3 {
                 .map_err(|e| self.status_of(&e, false))?;
             let (send, recv) = stream.split();
             let call = H3Call::new(self, send, recv);
-            Ok(ClientStream::new(Box::new(call), deadline, max_message_len))
+            Ok(Box::new(call) as Box<dyn CallStream>)
         })
     }
 

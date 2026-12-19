@@ -1,25 +1,234 @@
 //! The client's call-transport boundary implemented on h2.
+//!
+//! An [`Http2`] is one connection. h2 needs its connection future polled
+//! for anything to move, so the handshake spawns a task that does only
+//! that, and notes what the subchannel's driver reads: the server's stream
+//! limit, and how the connection ended. Calls hold the connection by `Rc`,
+//! so they keep it (and its task) alive after the channel lets go of it.
 
-use std::future::Future;
+use std::cell::{Cell, RefCell};
+use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, ready};
+use std::time::Instant;
 
 use bytes::Bytes;
-use h2::client::ResponseFuture;
-use h2::{Reason, RecvStream, SendStream};
-use http::HeaderMap;
+use h2::client::{ResponseFuture, SendRequest};
+use h2::{Ping, PingPong, Reason, RecvStream, SendStream};
+use http::{HeaderMap, Request};
+use tokio::io::{AsyncRead, AsyncWrite};
 
-use super::connection::Http2;
-use super::transport::{CallStream, Head, Reset, StreamClosed};
-use crate::Status;
+use super::endpoint::Endpoint;
+use super::transport::{
+    CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Reset, StreamClosed,
+};
 use crate::codec::Chunk;
+use crate::transport::io::TrackedIo;
+use crate::{Code, Status, rt};
+
+/// What the connection's task notes for the rest of the connection.
+#[derive(Default)]
+struct Noted {
+    /// The server's `SETTINGS_MAX_CONCURRENT_STREAMS`, once known.
+    limit: Cell<Option<u32>>,
+    /// The connection ended on a GOAWAY with ENHANCE_YOUR_CALM.
+    too_many_pings: Cell<bool>,
+}
+
+/// An HTTP/2 connection to a server.
+pub(crate) struct Http2 {
+    send: SendRequest<Chunk>,
+    ended: Rc<EndSignal>,
+    noted: Rc<Noted>,
+    last_read: Rc<Cell<Instant>>,
+    calls: Cell<usize>,
+    /// A stream failed because the server is closing the connection.
+    going_away: Cell<bool>,
+    /// Set by `close_with`: the status of every call still on it.
+    closed: RefCell<Option<Status>>,
+    ping: RefCell<Option<PingPong>>,
+    ping_out: Cell<bool>,
+    task: RefCell<Option<rt::JoinHandle<()>>>,
+}
+
+impl Http2 {
+    /// Starts HTTP/2 on `io` with `endpoint`'s settings.
+    pub(crate) async fn handshake<I>(io: I, endpoint: &Endpoint) -> Result<Rc<Self>, Status>
+    where
+        I: AsyncRead + AsyncWrite + Unpin + 'static,
+    {
+        let (io, last_read) = TrackedIo::new(io);
+        let (send, mut connection) = h2::client::Builder::new()
+            .initial_window_size(endpoint.stream_window())
+            .initial_connection_window_size(endpoint.connection_window())
+            .handshake::<_, Chunk>(io)
+            .await
+            .map_err(|e| connection_error(format!("http2 handshake: {e}")))?;
+        let ping = connection.ping_pong();
+        let ended = Rc::new(EndSignal::default());
+        let noted = Rc::new(Noted::default());
+        let task = {
+            let guard = Ended(ended.clone());
+            let noted = noted.clone();
+            rt::spawn(async move {
+                let _ended = guard;
+                let result = poll_fn(|cx| {
+                    let polled = Pin::new(&mut connection).poll(cx);
+                    let limit = connection.max_concurrent_send_streams();
+                    noted
+                        .limit
+                        .set((limit < u32::MAX as usize).then_some(limit as u32));
+                    polled
+                })
+                .await;
+                if let Err(error) = result {
+                    if error.is_go_away() && error.reason() == Some(Reason::ENHANCE_YOUR_CALM) {
+                        noted.too_many_pings.set(true);
+                    }
+                    tracing::debug!(%error, "HTTP/2 client connection ended");
+                }
+            })
+        };
+        Ok(Rc::new(Http2 {
+            send,
+            ended,
+            noted,
+            last_read,
+            calls: Cell::new(0),
+            going_away: Cell::new(false),
+            closed: RefCell::new(None),
+            ping: RefCell::new(ping),
+            ping_out: Cell::new(false),
+            task: RefCell::new(Some(task)),
+        }))
+    }
+
+    /// The status of a call h2 failed with `error`.
+    fn status_of(&self, error: &h2::Error, expired: bool) -> Status {
+        if let Some(status) = &*self.closed.borrow() {
+            return status.clone();
+        }
+        if error.is_go_away() && error.is_remote() {
+            self.going_away.set(true);
+        }
+        if error.is_io() || self.ended.is_set() {
+            return connection_error(error.to_string());
+        }
+        let Some(reason) = error.reason() else {
+            return Status::internal(error.to_string());
+        };
+        let code = match reason {
+            Reason::CANCEL if expired => Code::DeadlineExceeded,
+            Reason::CANCEL => Code::Cancelled,
+            Reason::REFUSED_STREAM => Code::Unavailable,
+            Reason::ENHANCE_YOUR_CALM => Code::ResourceExhausted,
+            Reason::INADEQUATE_SECURITY => Code::PermissionDenied,
+            Reason::NO_ERROR if error.is_go_away() => Code::Unavailable,
+            _ => Code::Internal,
+        };
+        let what = if error.is_go_away() {
+            "connection closed by GOAWAY"
+        } else {
+            "stream terminated by RST_STREAM"
+        };
+        Status::new(code, format!("{what} with error code: {reason:?}"))
+    }
+}
+
+/// A connection-level failure, worded as gRPC's.
+fn connection_error(message: String) -> Status {
+    Status::unavailable(format!("connection error: desc = \"transport: {message}\""))
+}
+
+impl ClientTransport for Http2 {
+    fn is_ended(&self) -> bool {
+        self.ended.is_set() || self.going_away.get() || self.closed.borrow().is_some()
+    }
+
+    fn poll_ended(&self, cx: &mut Context<'_>) -> Poll<()> {
+        self.ended.poll_set(cx)
+    }
+
+    fn open(self: Rc<Self>, head: Request<()>) -> OpenFuture {
+        Box::pin(async move {
+            let mut send = self.send.clone();
+            poll_fn(|cx| send.poll_ready(cx))
+                .await
+                .map_err(|e| self.status_of(&e, false))?;
+            let (response, stream) = send
+                .send_request(head, false)
+                .map_err(|e| self.status_of(&e, false))?;
+            Ok(Box::new(H2Call::new(self, response, stream)) as Box<dyn CallStream>)
+        })
+    }
+
+    fn load(&self) -> usize {
+        self.calls.get()
+    }
+
+    fn stream_limit(&self) -> Option<u32> {
+        self.noted.limit.get()
+    }
+
+    fn last_read(&self) -> Option<Instant> {
+        Some(self.last_read.get())
+    }
+
+    fn send_ping(&self) -> bool {
+        if self.ping_out.get() {
+            return false;
+        }
+        let mut ping = self.ping.borrow_mut();
+        let Some(ping) = ping.as_mut() else {
+            return false;
+        };
+        let sent = ping.send_ping(Ping::opaque()).is_ok();
+        self.ping_out.set(sent);
+        sent
+    }
+
+    fn poll_pong(&self, cx: &mut Context<'_>) -> Poll<()> {
+        if !self.ping_out.get() {
+            return Poll::Pending;
+        }
+        let mut ping = self.ping.borrow_mut();
+        let Some(ping) = ping.as_mut() else {
+            return Poll::Pending;
+        };
+        match ping.poll_pong(cx) {
+            Poll::Ready(Ok(_)) => {
+                self.ping_out.set(false);
+                Poll::Ready(())
+            }
+            // The connection failed; its end comes through `poll_ended`.
+            Poll::Ready(Err(_)) | Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn too_many_pings(&self) -> bool {
+        self.noted.too_many_pings.get()
+    }
+
+    fn close(&self) {
+        self.close_with(Status::cancelled("the channel was closed"));
+    }
+
+    fn close_with(&self, status: Status) {
+        self.closed.borrow_mut().get_or_insert(status);
+        // Dropping the connection's task drops the connection: every stream
+        // on it fails, with the status above.
+        drop(self.task.take());
+        self.ended.set();
+    }
+}
 
 /// One call's h2 stream, on the client.
 pub(crate) struct H2Call {
     http2: Rc<Http2>,
     send: SendStream<Chunk>,
     response: Response,
+    refused: bool,
 }
 
 enum Response {
@@ -28,19 +237,21 @@ enum Response {
 }
 
 impl H2Call {
-    pub(crate) fn new(http2: Rc<Http2>, response: ResponseFuture, send: SendStream<Chunk>) -> Self {
-        http2.call_started();
+    fn new(http2: Rc<Http2>, response: ResponseFuture, send: SendStream<Chunk>) -> Self {
+        http2.calls.set(http2.calls.get() + 1);
         H2Call {
             http2,
             send,
             response: Response::Head(response),
+            refused: false,
         }
     }
 }
 
 impl Drop for H2Call {
     fn drop(&mut self) {
-        self.http2.call_ended();
+        let calls = &self.http2.calls;
+        calls.set(calls.get().saturating_sub(1));
     }
 }
 
@@ -95,7 +306,16 @@ impl CallStream for H2Call {
                     end_stream,
                 }))
             }
-            Err(error) => Poll::Ready(Err(self.http2.status_of(&error, expired))),
+            Err(error) => {
+                // Refused, or past the GOAWAY's last stream: the server
+                // never processed it.
+                self.refused = self.http2.closed.borrow().is_none()
+                    && (error.reason() == Some(Reason::REFUSED_STREAM)
+                        || (error.is_go_away()
+                            && error.is_remote()
+                            && error.reason() == Some(Reason::NO_ERROR)));
+                Poll::Ready(Err(self.http2.status_of(&error, expired)))
+            }
         }
     }
 
@@ -122,5 +342,9 @@ impl CallStream for H2Call {
         if let Response::Body(body) = &mut self.response {
             let _ = body.flow_control().release_capacity(n);
         }
+    }
+
+    fn refused(&self) -> bool {
+        self.refused
     }
 }

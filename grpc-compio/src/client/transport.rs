@@ -1,19 +1,19 @@
 //! The client's call-transport boundary.
 //!
-//! A call (`ClientStream`) and the connection that dials and redials
-//! (`Connection`) work on these traits; HTTP/2 implements them on h2, and
-//! HTTP/3 on h3.
+//! A call ([`ClientStream`](super::ClientStream)) works on a [`CallStream`],
+//! and a subchannel's driver keeps [`ClientTransport`]s; HTTP/2 implements
+//! them on h2, and HTTP/3 on h3.
 
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
 use bytes::Bytes;
 use http::{HeaderMap, Request, StatusCode};
 
-use super::stream::ClientStream;
 use crate::Status;
 use crate::codec::Chunk;
 
@@ -71,45 +71,110 @@ pub(crate) trait CallStream {
 
     /// Gives `n` bytes of received data back to the server's send window.
     fn release_capacity(&mut self, n: usize);
+
+    /// After `poll_head` failed: whether the server refused the stream
+    /// without processing it (HTTP/2 REFUSED_STREAM, or a stream past the
+    /// server's GOAWAY), so the call may be retried transparently (gRFC A6).
+    fn refused(&self) -> bool {
+        false
+    }
 }
 
 /// The request stream can't send any more.
 #[derive(Debug)]
 pub(crate) struct StreamClosed;
 
-/// Opening a call.
-pub(crate) type OpenFuture = Pin<Box<dyn Future<Output = Result<ClientStream, Status>>>>;
+/// Opening a call's stream.
+pub(crate) type OpenFuture = Pin<Box<dyn Future<Output = Result<Box<dyn CallStream>, Status>>>>;
 
-/// A connection to a server, on which calls are opened.
+/// A connection to a server, on which calls are opened. Its subchannel's
+/// driver watches it; calls open streams on it.
 pub(crate) trait ClientTransport {
-    /// The connection has ended: the next call dials another.
+    /// The connection takes no new calls: it has ended, or the server is
+    /// closing it (GOAWAY).
     fn is_ended(&self) -> bool;
 
     /// Ready once the connection has ended.
     fn poll_ended(&self, cx: &mut Context<'_>) -> Poll<()>;
 
-    /// Opens a call with request head `head`.
-    fn open(
-        self: Rc<Self>,
-        head: Request<()>,
-        deadline: Option<Instant>,
-        max_message_len: usize,
-    ) -> OpenFuture;
+    /// Opens a call's stream with request head `head`.
+    fn open(self: Rc<Self>, head: Request<()>) -> OpenFuture;
 
     /// Calls open or being opened on it.
     fn load(&self) -> usize;
 
-    /// Whether a new call would stay under the server's limit of
-    /// concurrent streams.
-    fn has_room(&self) -> bool;
+    /// The server's limit of concurrent streams, once it has sent one.
+    fn stream_limit(&self) -> Option<u32> {
+        None
+    }
+
+    /// When something was last read from the server, for keep-alive.
+    fn last_read(&self) -> Option<Instant> {
+        None
+    }
+
+    /// Sends a keep-alive PING. `false` when the transport keeps itself
+    /// alive (QUIC) or a PING is already out.
+    fn send_ping(&self) -> bool {
+        false
+    }
+
+    /// Ready once the last PING is answered.
+    fn poll_pong(&self, _cx: &mut Context<'_>) -> Poll<()> {
+        Poll::Pending
+    }
+
+    /// The server closed the connection for sending too many PINGs
+    /// (GOAWAY with ENHANCE_YOUR_CALM).
+    fn too_many_pings(&self) -> bool {
+        false
+    }
 
     /// Closes the connection: calls on it fail with `Cancelled`.
     fn close(&self);
+
+    /// Closes the connection, failing the calls on it with `status`.
+    fn close_with(&self, _status: Status) {
+        self.close();
+    }
 }
 
-impl dyn ClientTransport {
-    /// Waits until the connection has ended.
-    pub(crate) async fn ended(&self) {
-        std::future::poll_fn(|cx| self.poll_ended(cx)).await
+/// Set once a connection has ended; wakes whoever waits for that.
+#[derive(Default)]
+pub(crate) struct EndSignal {
+    set: Cell<bool>,
+    waiters: RefCell<Vec<Waker>>,
+}
+
+impl EndSignal {
+    pub(crate) fn is_set(&self) -> bool {
+        self.set.get()
+    }
+
+    pub(crate) fn set(&self) {
+        self.set.set(true);
+        for waker in self.waiters.take() {
+            waker.wake();
+        }
+    }
+
+    pub(crate) fn poll_set(&self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.set.get() {
+            return Poll::Ready(());
+        }
+        let mut waiters = self.waiters.borrow_mut();
+        if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
+            waiters.push(cx.waker().clone());
+        }
+        Poll::Pending
+    }
+}
+
+/// Sets its signal when dropped: held by a connection's task.
+pub(crate) struct Ended(pub(crate) Rc<EndSignal>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.set();
     }
 }

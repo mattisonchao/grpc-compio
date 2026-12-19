@@ -1,0 +1,555 @@
+//! The channel's driver and its call path.
+//!
+//! The driver is a task that runs the channel's state machine
+//! (`owner::channel`): it starts the resolver, runs a subchannel driver per
+//! address, and publishes the picker snapshot. Calls read that snapshot
+//! and pick a connection without awaiting anyone; only a snapshot that says
+//! to queue makes them wait for the next one.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::future::{Future, poll_fn};
+use std::net::SocketAddr;
+use std::pin::{Pin, pin};
+use std::rc::Rc;
+use std::task::Poll;
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use http::uri::{PathAndQuery, Scheme};
+use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
+
+use super::balance::{Backend, PickInfo, Picker, Policy, SubchannelId, Target};
+use super::call::{CallOptions, ClientStream, Reopen, deadline_exceeded};
+use super::endpoint::Endpoint;
+use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch};
+use super::owner::queue::Queue;
+use super::resolver::Resolver;
+use super::subchannel::{self, Command as SubCommand, PickConn, Report, SubchannelHandle};
+use super::transport::{ClientTransport, OpenFuture};
+use crate::metadata::MetadataMap;
+use crate::request::CancellationHandle;
+use crate::{Request as GrpcRequest, Status, rt};
+
+/// What others ask the channel's driver to do.
+enum Command {
+    /// A call is waiting, and the snapshot says the channel is idle.
+    ExitIdle,
+    Resolved(Result<Vec<Target>, Status>),
+    Close,
+}
+
+/// Where the addresses come from.
+enum Source {
+    /// `Channel::balance_list` (or a channel to one endpoint): these
+    /// endpoints.
+    List(Vec<Endpoint>),
+    /// A resolver, whose addresses are dialed with the settings and
+    /// authority of this template.
+    Resolver(Box<Endpoint>),
+}
+
+impl Source {
+    fn endpoint_of(&self, target: &Target) -> (Endpoint, Option<SocketAddr>) {
+        match (self, target) {
+            (Source::List(endpoints), Target::Endpoint(i)) => (endpoints[*i].clone(), None),
+            (Source::Resolver(template), Target::Address(address)) => {
+                (Endpoint::clone(template), Some(*address))
+            }
+            _ => unreachable!("targets match their source"),
+        }
+    }
+
+    /// The endpoint whose settings apply to every call.
+    fn defaults(&self) -> Option<&Endpoint> {
+        match self {
+            Source::List(endpoints) => endpoints.first(),
+            Source::Resolver(template) => Some(template),
+        }
+    }
+}
+
+type ResolverTask =
+    Box<dyn FnOnce(Rc<Queue<Command>>, Rc<Queue<()>>) -> Pin<Box<dyn Future<Output = ()>>>>;
+
+/// What every clone of a channel shares: the snapshot calls read, the
+/// driver's command queue, and the driver itself once started.
+pub(crate) struct ChannelShared {
+    source: Rc<Source>,
+    policy: Policy,
+    picker: Rc<dyn Picker>,
+    board: Rc<Board<Backend>>,
+    commands: Rc<Queue<Command>>,
+    /// The driver: started by the first call, and dropped (stopping it, and
+    /// every subchannel) with the last clone of the channel.
+    driver: RefCell<Option<rt::JoinHandle<()>>>,
+    /// The resolver, until the driver takes it.
+    resolver: RefCell<Option<ResolverTask>>,
+    default_timeout: Option<Duration>,
+}
+
+impl ChannelShared {
+    fn new(source: Source, policy: Policy, resolver: Option<ResolverTask>) -> Rc<Self> {
+        let default_timeout = source.defaults().and_then(Endpoint::timeout_value);
+        Rc::new(ChannelShared {
+            source: Rc::new(source),
+            picker: policy.build().1,
+            policy,
+            board: Rc::new(Watch::new(Snapshot::Idle)),
+            commands: Rc::new(Queue::default()),
+            driver: RefCell::new(None),
+            resolver: RefCell::new(resolver),
+            default_timeout,
+        })
+    }
+
+    pub(crate) fn from_list(endpoints: Vec<Endpoint>, policy: Policy) -> Rc<Self> {
+        Self::new(Source::List(endpoints), policy, None)
+    }
+
+    pub(crate) fn from_resolver<R: Resolver>(
+        template: Endpoint,
+        resolver: R,
+        policy: Policy,
+    ) -> Rc<Self> {
+        let task: ResolverTask = Box::new(move |commands, resolve_now| {
+            Box::pin(resolve(resolver, commands, resolve_now))
+        });
+        Self::new(Source::Resolver(Box::new(template)), policy, Some(task))
+    }
+
+    /// Starts the driver, if not yet.
+    fn start(&self) {
+        let mut driver = self.driver.borrow_mut();
+        if driver.is_some() {
+            return;
+        }
+        let owner = match &*self.source {
+            Source::List(endpoints) => ChannelOwner::with_targets(
+                self.policy.clone(),
+                (0..endpoints.len()).map(Target::Endpoint).collect(),
+            ),
+            Source::Resolver(_) => ChannelOwner::new(self.policy.clone()),
+        };
+        *driver = Some(rt::spawn(run(
+            owner,
+            self.source.clone(),
+            self.board.clone(),
+            self.commands.clone(),
+            self.resolver.take(),
+        )));
+    }
+
+    /// Opens a call on a connection the picker chooses.
+    pub(crate) async fn call(
+        self: &Rc<Self>,
+        path: &str,
+        mut request: GrpcRequest<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        let cancel = request.remove_cancellation_handle();
+        let wait_for_ready = request.wait_for_ready();
+        let (metadata, _extensions, ()) = request.into_parts();
+        let (deadline, timeout_header) = deadline_of(&metadata, self.default_timeout);
+        let work = async {
+            let info = PickInfo::new(path, &metadata);
+            let (subchannel, transport) = self.pick(Some(&info), wait_for_ready).await?;
+            Ok::<_, Status>((subchannel, transport))
+        };
+        let (subchannel, mut transport) = bounded(deadline, cancel.as_ref(), work).await?;
+        let (uri, headers) = head_of(&subchannel.endpoint, path, metadata, timeout_header)?;
+        let mut tried = false;
+        let stream = loop {
+            let opened = transport
+                .clone()
+                .open(request_head(uri.clone(), headers.clone()));
+            match bounded(deadline, cancel.as_ref(), opened).await {
+                Ok(stream) => break stream,
+                // The server is closing the connection (GOAWAY): the stream
+                // never went out, so try once more on another.
+                Err(status) if !tried && transport.is_ended() => {
+                    tracing::debug!(%status, "the connection went away; picking again");
+                    tried = true;
+                    let info = MetadataMap::from_headers(headers.clone());
+                    let info = PickInfo::new(path, &info);
+                    let repick = self.pick(Some(&info), wait_for_ready);
+                    transport = bounded(deadline, cancel.as_ref(), repick).await?.1;
+                }
+                Err(status) => return Err(status),
+            }
+        };
+        let reopen = Rc::new(Retry {
+            channel: self.clone(),
+            path: path.into(),
+            wait_for_ready,
+        });
+        Ok(ClientStream::new(
+            stream,
+            CallOptions {
+                deadline,
+                max_message_len: max_response_size,
+                cancel,
+                retry: Some((reopen, uri, headers)),
+            },
+        ))
+    }
+
+    /// Waits until a subchannel is ready, and picks a connection of it for
+    /// `call`. Fails while every address fails, unless `wait_for_ready`.
+    async fn pick(
+        &self,
+        call: Option<&PickInfo<'_>>,
+        wait_for_ready: bool,
+    ) -> Result<(Rc<SubchannelHandle>, Rc<dyn ClientTransport>), Status> {
+        self.start();
+        loop {
+            let (snapshot, version) = self.board.current();
+            let picked = snapshot.pick(wait_for_ready, |ready| match call {
+                Some(call) => self.picker.pick(call, ready),
+                None => 0,
+            });
+            match picked {
+                Pick::Go(backend) => {
+                    let subchannel = backend.subchannel.clone();
+                    let conns = loop {
+                        match subchannel.pick() {
+                            PickConn::Go(transport) => return Ok((subchannel, transport)),
+                            // The call stays with the subchannel the picker
+                            // chose while it opens another connection, so
+                            // the picker isn't asked twice for one call.
+                            PickConn::Wait(conns) => subchannel.conns.changed(conns).await,
+                            PickConn::None(conns) => {
+                                // Its connections went away since the
+                                // snapshot.
+                                subchannel.commands.push(SubCommand::Connect);
+                                break conns;
+                            }
+                        }
+                    };
+                    poll_fn(|cx| {
+                        let board = self.board.poll_changed(cx, version);
+                        let mine = subchannel.conns.poll_changed(cx, conns);
+                        if board.is_ready() || mine.is_ready() {
+                            Poll::Ready(())
+                        } else {
+                            Poll::Pending
+                        }
+                    })
+                    .await;
+                }
+                Pick::Queue { exit_idle } => {
+                    if exit_idle {
+                        self.commands.push(Command::ExitIdle);
+                    }
+                    self.board.changed(version).await;
+                }
+                Pick::Fail(status) => return Err(status),
+            }
+        }
+    }
+
+    /// Connects now if no connection is ready.
+    pub(crate) async fn ready(&self) -> Result<(), Status> {
+        self.pick(None, false).await.map(drop)
+    }
+
+    /// Whether a connection is ready.
+    pub(crate) fn is_connected(&self) -> bool {
+        self.board.current().0.is_ready()
+    }
+
+    /// Closes every connection and starts over on the next call. The
+    /// resolver keeps running.
+    pub(crate) fn close(&self) {
+        if self.driver.borrow().is_none() {
+            return;
+        }
+        self.commands.push(Command::Close);
+        // So that a call made right after this doesn't pick a connection
+        // that is about to close: the driver publishes the same once it has
+        // closed them.
+        self.board.publish(Snapshot::Idle);
+    }
+}
+
+impl fmt::Debug for ChannelShared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut d = f.debug_struct("Channel");
+        match &*self.source {
+            Source::List(endpoints) if endpoints.len() == 1 => d.field("uri", endpoints[0].uri()),
+            Source::List(endpoints) => d.field(
+                "endpoints",
+                &endpoints.iter().map(Endpoint::uri).collect::<Vec<_>>(),
+            ),
+            Source::Resolver(template) => d.field("template", template.uri()),
+        };
+        d.field("policy", &self.policy)
+            .field("connected", &self.is_connected())
+            .finish()
+    }
+}
+
+/// Opens a refused call's stream again, on a connection picked anew.
+struct Retry {
+    channel: Rc<ChannelShared>,
+    path: Box<str>,
+    wait_for_ready: bool,
+}
+
+impl Reopen for Retry {
+    fn reopen(&self, head: Request<()>) -> OpenFuture {
+        let channel = self.channel.clone();
+        let path = self.path.clone();
+        let wait_for_ready = self.wait_for_ready;
+        Box::pin(async move {
+            let metadata = MetadataMap::from_headers(head.headers().clone());
+            let info = PickInfo::new(&path, &metadata);
+            let (_, transport) = channel.pick(Some(&info), wait_for_ready).await?;
+            transport.open(head).await
+        })
+    }
+}
+
+/// Runs `work`, failing when `cancel` fires or at `deadline`. The timer is
+/// made only if `work` has to wait.
+async fn bounded<T>(
+    deadline: Option<Instant>,
+    cancel: Option<&CancellationHandle>,
+    work: impl Future<Output = Result<T, Status>>,
+) -> Result<T, Status> {
+    let mut work = pin!(work);
+    let mut timer: Option<Pin<Box<dyn Future<Output = ()>>>> = None;
+    poll_fn(|cx| {
+        if let Some(cancel) = cancel
+            && pin!(cancel.cancelled()).poll(cx).is_ready()
+        {
+            return Poll::Ready(Err(Status::cancelled("the call was cancelled")));
+        }
+        if let Poll::Ready(result) = work.as_mut().poll(cx) {
+            return Poll::Ready(result);
+        }
+        if let Some(deadline) = deadline {
+            let timer = timer.get_or_insert_with(|| Box::pin(rt::sleep_until(deadline)));
+            if timer.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Err(deadline_exceeded()));
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+/// The call's deadline: from `grpc-timeout` in its metadata (written by
+/// `Request::set_timeout`), or the endpoint's default, whichever is sooner;
+/// and the `grpc-timeout` to send when the default is the sooner one.
+fn deadline_of(
+    metadata: &MetadataMap,
+    default: Option<Duration>,
+) -> (Option<Instant>, Option<Duration>) {
+    let requested = metadata
+        .get("grpc-timeout")
+        .and_then(|v| crate::timeout::decode_timeout(v.as_encoded_bytes()));
+    let (timeout, header) = match (requested, default) {
+        (Some(asked), Some(default)) if default < asked => (Some(default), Some(default)),
+        (Some(asked), _) => (Some(asked), None),
+        (None, Some(default)) => (Some(default), Some(default)),
+        (None, None) => (None, None),
+    };
+    (timeout.map(|t| rt::now() + t), header)
+}
+
+/// The request's URI and headers, for a call to `path` on `endpoint`.
+fn head_of(
+    endpoint: &Endpoint,
+    path: &str,
+    metadata: MetadataMap,
+    timeout: Option<Duration>,
+) -> Result<(Uri, HeaderMap), Status> {
+    let mut uri = endpoint.uri().clone().into_parts();
+    uri.scheme = Some(if endpoint.is_tls() {
+        Scheme::HTTPS
+    } else {
+        Scheme::HTTP
+    });
+    uri.path_and_query = Some(
+        PathAndQuery::from_maybe_shared(Bytes::copy_from_slice(path.as_bytes()))
+            .map_err(|e| Status::internal(format!("invalid method path {path:?}: {e}")))?,
+    );
+    let uri = Uri::from_parts(uri).map_err(|e| Status::internal(format!("invalid URI: {e}")))?;
+    let mut headers = metadata.into_sanitized_headers();
+    headers.insert(header::TE, HeaderValue::from_static("trailers"));
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/grpc"),
+    );
+    let ours = endpoint.user_agent_value();
+    let agent = match headers.get(header::USER_AGENT) {
+        Some(theirs) => {
+            let both = [theirs.as_bytes(), b" ", ours.as_bytes()].concat();
+            HeaderValue::from_bytes(&both).unwrap_or(ours)
+        }
+        None => ours,
+    };
+    headers.insert(header::USER_AGENT, agent);
+    if let Some(timeout) = timeout
+        && let Ok(value) = HeaderValue::try_from(crate::timeout::encode_timeout(timeout))
+    {
+        headers.insert("grpc-timeout", value);
+    }
+    Ok((uri, headers))
+}
+
+fn request_head(uri: Uri, headers: HeaderMap) -> Request<()> {
+    let mut head = Request::new(());
+    *head.method_mut() = Method::POST;
+    *head.uri_mut() = uri;
+    *head.headers_mut() = headers;
+    head
+}
+
+/// The channel's driver. Runs until the channel is dropped.
+async fn run(
+    mut owner: ChannelOwner,
+    source: Rc<Source>,
+    board: Rc<Board<Backend>>,
+    commands: Rc<Queue<Command>>,
+    mut resolver: Option<ResolverTask>,
+) {
+    let reports: Rc<Queue<Report>> = Rc::default();
+    let resolve_now: Rc<Queue<()>> = Rc::default();
+    let mut resolving: Option<rt::JoinHandle<()>> = None;
+    let mut subchannels: BTreeMap<SubchannelId, (Rc<SubchannelHandle>, rt::JoinHandle<()>)> =
+        BTreeMap::new();
+    let mut taken = Vec::new();
+    let mut reported = Vec::new();
+    let mut actions = Vec::new();
+    poll_fn(|cx| {
+        loop {
+            let _ = commands.poll_drain(cx, &mut taken);
+            let _ = reports.poll_drain(cx, &mut reported);
+            if taken.is_empty() && reported.is_empty() {
+                return Poll::<()>::Pending;
+            }
+            for report in reported.drain(..) {
+                let event = match report {
+                    Report::State(id, state) => Event::Subchannel { id, state },
+                    Report::Conns(id) => Event::SubchannelConns { id },
+                };
+                owner.handle(event, &mut actions);
+            }
+            for command in taken.drain(..) {
+                let event = match command {
+                    Command::ExitIdle => Event::ExitIdle,
+                    Command::Resolved(update) => Event::Resolved(update),
+                    Command::Close => Event::Close,
+                };
+                owner.handle(event, &mut actions);
+            }
+            for action in actions.drain(..) {
+                match action {
+                    Action::StartResolver => {
+                        if let Some(task) = resolver.take() {
+                            resolving =
+                                Some(rt::spawn(task(commands.clone(), resolve_now.clone())));
+                        }
+                    }
+                    Action::RequestResolution => resolve_now.push(()),
+                    Action::CreateSubchannel { id, target } => {
+                        let (endpoint, address) = source.endpoint_of(&target);
+                        let handle = SubchannelHandle::new(endpoint, address);
+                        let task = rt::spawn(subchannel::run(id, handle.clone(), reports.clone()));
+                        subchannels.insert(id, (handle, task));
+                    }
+                    Action::ConnectSubchannel { id } => {
+                        if let Some((handle, _)) = subchannels.get(&id) {
+                            handle.commands.push(SubCommand::Connect);
+                        }
+                    }
+                    Action::RemoveSubchannel { id } => {
+                        if let Some((handle, task)) = subchannels.remove(&id) {
+                            // It finishes its calls on its own.
+                            handle.commands.push(SubCommand::Drain);
+                            task.detach();
+                        }
+                    }
+                    Action::CloseSubchannel { id } => {
+                        if let Some((handle, task)) = subchannels.remove(&id) {
+                            let closed = Status::cancelled("the channel was closed");
+                            handle.commands.push(SubCommand::CloseAll(closed));
+                            handle.commands.push(SubCommand::Drain);
+                            task.detach();
+                        }
+                    }
+                    Action::Publish => board.publish(snapshot(&owner, &subchannels)),
+                }
+            }
+        }
+    })
+    .await;
+    drop(resolving);
+}
+
+/// The snapshot of what the owner publishes, with the subchannels' handles.
+fn snapshot(
+    owner: &ChannelOwner,
+    subchannels: &BTreeMap<SubchannelId, (Rc<SubchannelHandle>, rt::JoinHandle<()>)>,
+) -> Snapshot<Backend> {
+    match owner.view() {
+        View::Idle => Snapshot::Idle,
+        View::Connecting => Snapshot::Connecting,
+        View::Failed(status) => Snapshot::Failed(status.clone()),
+        View::Ready(ids) => {
+            let ready: Box<[Backend]> = ids
+                .iter()
+                .filter_map(|id| subchannels.get(id))
+                .map(|(handle, _)| {
+                    Backend::new(
+                        handle.endpoint.uri().clone(),
+                        handle.address,
+                        handle.clone(),
+                    )
+                })
+                .collect();
+            if ready.is_empty() {
+                Snapshot::Connecting
+            } else {
+                Snapshot::Ready(ready)
+            }
+        }
+    }
+}
+
+/// Runs the resolver, handing each result to the channel, and asks it to
+/// look again when the channel wants.
+async fn resolve<R: Resolver>(
+    mut resolver: R,
+    commands: Rc<Queue<Command>>,
+    resolve_now: Rc<Queue<()>>,
+) {
+    let mut asked = Vec::new();
+    loop {
+        let result = {
+            let mut next = pin!(resolver.next());
+            poll_fn(|cx| {
+                if let Poll::Ready(result) = next.as_mut().poll(cx) {
+                    return Poll::Ready(Some(result));
+                }
+                resolve_now.poll_drain(cx, &mut asked).map(|()| None)
+            })
+            .await
+        };
+        match result {
+            Some(result) => {
+                let update = result
+                    .map(|addresses| addresses.into_iter().map(Target::Address).collect())
+                    .map_err(|e| Status::unavailable(format!("name resolver error: {e}")));
+                commands.push(Command::Resolved(update));
+            }
+            None => {
+                asked.clear();
+                resolver.resolve_now();
+            }
+        }
+    }
+}

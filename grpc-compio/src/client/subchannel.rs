@@ -1,0 +1,338 @@
+//! The driver of a subchannel: a task that runs its state machine
+//! (`owner::subchannel`), dials, watches its connections, and publishes the
+//! ones calls may use.
+
+use std::future::{Future, poll_fn};
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll};
+use std::time::Instant;
+
+use super::balance::{SubchannelId, SubchannelState};
+use super::dial::dial;
+use super::endpoint::Endpoint;
+use super::owner::backoff::BackoffConfig;
+use super::owner::channel::Watch;
+use super::owner::queue::Queue;
+use super::owner::subchannel::{
+    Action, ConnId, Event, KeepAliveConfig, Subchannel, SubchannelConfig, choose,
+};
+use super::transport::ClientTransport;
+use crate::{Status, rt};
+
+/// What others ask a subchannel to do.
+pub(crate) enum Command {
+    Connect,
+    /// A call found every connection at its stream limit.
+    StreamWanted,
+    /// Close every connection now, failing their calls with this status.
+    CloseAll(Status),
+    /// The channel dropped this subchannel: finish the calls on it, then
+    /// stop.
+    Drain,
+}
+
+/// What a subchannel tells its channel.
+pub(crate) enum Report {
+    State(SubchannelId, SubchannelState),
+    /// The connections calls may use changed.
+    Conns(SubchannelId),
+}
+
+/// The connections of a subchannel, as calls see them.
+pub(crate) struct Conns {
+    pub(crate) open: Box<[Rc<dyn ClientTransport>]>,
+    /// Another connection is being dialed, or may be: a call that finds
+    /// every one full waits for it rather than for a stream.
+    pub(crate) growing: bool,
+}
+
+/// Where a new call goes on a subchannel.
+pub(crate) enum PickConn {
+    Go(Rc<dyn ClientTransport>),
+    /// Every connection is full and another is coming: wait for the
+    /// subchannel's next connections.
+    Wait(u64),
+    /// No connection is up.
+    None(u64),
+}
+
+/// A subchannel as the channel and calls see it: where it connects, its
+/// published connections, and its command queue.
+pub(crate) struct SubchannelHandle {
+    pub(crate) endpoint: Endpoint,
+    pub(crate) address: Option<SocketAddr>,
+    pub(crate) conns: Watch<Conns>,
+    pub(crate) commands: Queue<Command>,
+}
+
+impl SubchannelHandle {
+    pub(crate) fn new(endpoint: Endpoint, address: Option<SocketAddr>) -> Rc<Self> {
+        Rc::new(SubchannelHandle {
+            endpoint,
+            address,
+            conns: Watch::new(Conns {
+                open: Box::new([]),
+                growing: false,
+            }),
+            commands: Queue::default(),
+        })
+    }
+
+    /// A connection for a new call: the first with a stream to spare. When
+    /// every one is full, the call waits for another connection if one may
+    /// come, and otherwise goes on the least busy.
+    pub(crate) fn pick(&self) -> PickConn {
+        let (conns, version) = self.conns.current();
+        let loads = conns.open.iter().map(|conn| {
+            let open = u32::try_from(conn.load()).unwrap_or(u32::MAX);
+            let limit = if conn.is_ended() {
+                0
+            } else {
+                conn.stream_limit().unwrap_or(u32::MAX)
+            };
+            (open, limit)
+        });
+        let Some(choice) = choose(loads) else {
+            return PickConn::None(version);
+        };
+        if !choice.spare && conns.growing {
+            self.commands.push(Command::StreamWanted);
+            return PickConn::Wait(version);
+        }
+        PickConn::Go(conns.open[choice.index].clone())
+    }
+}
+
+/// The subchannel's settings, from its endpoint.
+fn config(endpoint: &Endpoint) -> SubchannelConfig {
+    SubchannelConfig {
+        connect_timeout: endpoint.connect_timeout_value(),
+        keep_alive: endpoint.keep_alive().map(|k| KeepAliveConfig {
+            interval: k.interval,
+            timeout: k.timeout,
+            while_idle: k.while_idle,
+        }),
+        max_connections: endpoint.max_connections_value(),
+        backoff: BackoffConfig::default(),
+    }
+}
+
+type Timer = Pin<Box<dyn Future<Output = ()>>>;
+
+type Dialing = Pin<Box<dyn Future<Output = Result<Rc<dyn ClientTransport>, Status>>>>;
+
+/// An open connection, as the driver tracks it.
+struct Open {
+    id: ConnId,
+    transport: Rc<dyn ClientTransport>,
+    /// Told the state machine about the server's GOAWAY.
+    going_away: bool,
+    pinging: bool,
+    load: u32,
+    limit: Option<u32>,
+}
+
+/// Runs the subchannel `id` until it is drained and its connections are
+/// gone, reporting to its channel.
+pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: Rc<Queue<Report>>) {
+    let mut sm = Subchannel::new(config(&handle.endpoint), rt::random_u64());
+    let mut open: Vec<Open> = Vec::new();
+    let mut dials: Vec<(ConnId, Dialing)> = Vec::new();
+    let mut commands = Vec::new();
+    let mut events = Vec::new();
+    let mut actions = Vec::new();
+    let mut timer: Option<(Instant, Timer)> = None;
+    let mut drained = false;
+    let mut growing = false;
+    let mut publish = false;
+
+    poll_fn(|cx| {
+        loop {
+            // What changed on the connections first, so commands see their
+            // current load.
+            open.retain_mut(|conn| watch(conn, cx, &mut events));
+            dials.retain_mut(|(conn, dialing)| {
+                let Poll::Ready(result) = dialing.as_mut().poll(cx) else {
+                    return true;
+                };
+                let conn = *conn;
+                match result {
+                    Ok(transport) => {
+                        events.push(Event::DialDone {
+                            conn,
+                            result: Ok(()),
+                        });
+                        open.push(Open {
+                            id: conn,
+                            transport,
+                            going_away: false,
+                            pinging: false,
+                            load: 0,
+                            limit: None,
+                        });
+                    }
+                    Err(status) => events.push(Event::DialDone {
+                        conn,
+                        result: Err(status),
+                    }),
+                }
+                false
+            });
+            let _ = handle.commands.poll_drain(cx, &mut commands);
+            for command in commands.drain(..) {
+                events.push(match command {
+                    Command::Connect => Event::Connect,
+                    Command::StreamWanted => Event::StreamWanted,
+                    Command::CloseAll(status) => Event::CloseAll { status },
+                    Command::Drain => {
+                        drained = true;
+                        Event::Drain
+                    }
+                });
+            }
+            let now = rt::now();
+            if timer.as_ref().is_some_and(|(at, _)| *at <= now) {
+                timer = None;
+                for conn in &open {
+                    if let Some(at) = conn.transport.last_read() {
+                        events.push(Event::Activity { conn: conn.id, at });
+                    }
+                }
+                events.push(Event::Tick);
+            }
+            if events.is_empty() {
+                break;
+            }
+            for event in events.drain(..) {
+                sm.handle(event, now, &mut actions);
+            }
+            for action in actions.drain(..) {
+                act(
+                    action,
+                    id,
+                    &handle,
+                    &report,
+                    &mut open,
+                    &mut dials,
+                    &mut publish,
+                );
+            }
+            // Calls see the usable connections, and whether more may come.
+            let may_grow = sm.may_grow(now);
+            if publish || may_grow != growing {
+                growing = may_grow;
+                let usable = sm
+                    .usable()
+                    .filter_map(|c| open.iter().find(|o| o.id == c))
+                    .map(|o| o.transport.clone())
+                    .collect();
+                handle.conns.publish(Conns {
+                    open: usable,
+                    growing,
+                });
+                if std::mem::take(&mut publish) {
+                    report.push(Report::Conns(id));
+                }
+            }
+        }
+        // One timer, at the state machine's next deadline.
+        match sm.poll_timeout() {
+            Some(at) => {
+                if timer.as_ref().is_none_or(|(when, _)| *when != at) {
+                    timer = Some((at, Box::pin(rt::sleep_until(at))));
+                }
+                if let Some((_, sleep)) = &mut timer
+                    && sleep.as_mut().poll(cx).is_ready()
+                {
+                    cx.waker().wake_by_ref();
+                }
+            }
+            None => timer = None,
+        }
+        if drained && open.is_empty() && dials.is_empty() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
+}
+
+/// Turns what changed on `conn` into events. `false` once it has ended.
+fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool {
+    let id = conn.id;
+    if conn.transport.poll_ended(cx).is_ready() {
+        if conn.transport.too_many_pings() && !conn.going_away {
+            conn.going_away = true;
+            events.push(Event::GoAway {
+                conn: id,
+                too_many_pings: true,
+            });
+        }
+        events.push(Event::Closed {
+            conn: id,
+            status: Status::unavailable("the connection ended"),
+        });
+        return false;
+    }
+    if conn.transport.is_ended() && !conn.going_away {
+        conn.going_away = true;
+        events.push(Event::GoAway {
+            conn: id,
+            too_many_pings: false,
+        });
+    }
+    if conn.pinging && conn.transport.poll_pong(cx).is_ready() {
+        conn.pinging = false;
+        events.push(Event::PingAcked { conn: id });
+    }
+    let limit = conn.transport.stream_limit();
+    if limit != conn.limit {
+        conn.limit = limit;
+        events.push(Event::StreamLimit { conn: id, limit });
+    }
+    let load = u32::try_from(conn.transport.load()).unwrap_or(u32::MAX);
+    if load != conn.load {
+        conn.load = load;
+        events.push(Event::Load {
+            conn: id,
+            streams: load,
+        });
+    }
+    true
+}
+
+fn act(
+    action: Action,
+    id: SubchannelId,
+    handle: &Rc<SubchannelHandle>,
+    report: &Queue<Report>,
+    open: &mut Vec<Open>,
+    dials: &mut Vec<(ConnId, Dialing)>,
+    publish: &mut bool,
+) {
+    match action {
+        Action::Dial { conn } => {
+            let handle = handle.clone();
+            dials.push((
+                conn,
+                Box::pin(async move { dial(&handle.endpoint, handle.address).await }),
+            ));
+        }
+        Action::CancelDial { conn } => dials.retain(|(c, _)| *c != conn),
+        Action::SendPing { conn } => {
+            if let Some(o) = open.iter_mut().find(|o| o.id == conn) {
+                o.pinging |= o.transport.send_ping();
+            }
+        }
+        Action::Close { conn, status } => {
+            if let Some(i) = open.iter().position(|o| o.id == conn) {
+                open.remove(i).transport.close_with(status);
+            }
+        }
+        Action::Publish => *publish = true,
+        Action::State(state) => report.push(Report::State(id, state)),
+    }
+}

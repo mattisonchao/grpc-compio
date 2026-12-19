@@ -7,7 +7,6 @@
 //! [`Controller`]: create, connect and remove subchannels, publish the state
 //! calls see, and ask the resolver to look again.
 
-mod channel;
 mod pick_first;
 mod round_robin;
 #[cfg(test)]
@@ -20,10 +19,9 @@ use std::rc::Rc;
 
 use http::Uri;
 
-pub(crate) use self::channel::Balancer;
 use self::pick_first::PickFirst;
 use self::round_robin::RoundRobin;
-use super::connection::Connection;
+use super::subchannel::SubchannelHandle;
 use crate::metadata::MetadataMap;
 use crate::{Status, rt};
 
@@ -221,15 +219,19 @@ impl<'a> PickInfo<'a> {
 pub struct Backend {
     uri: Uri,
     address: Option<SocketAddr>,
-    pub(crate) connection: Rc<Connection>,
+    pub(crate) subchannel: Rc<SubchannelHandle>,
 }
 
 impl Backend {
-    pub(crate) fn new(uri: Uri, address: Option<SocketAddr>, connection: Rc<Connection>) -> Self {
+    pub(crate) fn new(
+        uri: Uri,
+        address: Option<SocketAddr>,
+        subchannel: Rc<SubchannelHandle>,
+    ) -> Self {
         Backend {
             uri,
             address,
-            connection,
+            subchannel,
         }
     }
 
