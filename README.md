@@ -1,8 +1,22 @@
 # grpc-compio
 
-A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux): handlers run on the core that accepted the call with no `Send` bound, over HTTP/2 ([`h2`]) and, from 0.2, HTTP/3. Its API is similar to [tonic]'s and changes where the per-core model needs it.
+A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux): handlers run on the core that accepted the call with no `Send` bound, over HTTP/2 ([`h2`]), with experimental HTTP/3. Its API is similar to [tonic]'s and changes where the per-core model needs it.
 
-> Status: in development, not yet released. Working today: all call kinds on server and client, code generation, deadlines, cancellation, keep-alive, per-stream flow control, serving on every core, interceptors, load balancing, Unix and in-process transports, and the health and reflection services. Interop is tested against gRPC C++, grpc-go and Rust. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works.
+> Status: 0.1, the first release. All call kinds on server and client, code generation, deadlines, cancellation, keep-alive, per-stream flow control, serving on every core with core routing, interceptors and call observers, load balancing (pick_first, round_robin), TLS and mutual TLS, compression, Unix and in-process transports, the health and reflection services, and experimental HTTP/3. Interop is tested against gRPC C++, grpc-go and Rust. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works.
+
+## Install
+
+```toml
+[dependencies]
+grpc-compio = "0.1"
+compio = { version = "0.19", features = ["macros"] }
+prost = "0.14"
+
+[build-dependencies]
+grpc-compio-build = "0.1"
+```
+
+Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (experimental, implies `tls`). The health and reflection services are in `grpc-compio-health` and `grpc-compio-reflection`.
 
 ## Why
 
