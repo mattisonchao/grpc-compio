@@ -10,7 +10,7 @@
 A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Handlers run on the core that accepted the call, with no `Send` bound, over HTTP/2 and HTTP/3.
 
 <p align="center">
-  <a href="#getting-started">Getting Started</a> | <a href="https://docs.rs/grpc-compio">Documentation</a> | <a href="ARCHITECTURE.md">Architecture</a> | <a href="CHANGELOG.md">Changelog</a>
+  <a href="#getting-started">Getting Started</a> | <a href="https://docs.rs/grpc-compio">Documentation</a> | <a href="ARCHITECTURE.md">Architecture</a> | <a href="https://github.com/mattisonchao/grpc-compio/releases">Releases</a>
 </p>
 
 <p align="center">
