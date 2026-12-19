@@ -8,6 +8,7 @@
 mod connection;
 mod endpoint;
 mod grpc;
+mod resolver;
 mod stream;
 
 use std::fmt;
@@ -18,6 +19,7 @@ use std::time::Instant;
 use self::connection::Connection;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
+pub use self::resolver::{DnsResolver, Resolver, StaticResolver};
 pub use self::stream::ClientStream;
 pub(crate) use self::stream::ResponseSource;
 use crate::{Request, Status, rt};
