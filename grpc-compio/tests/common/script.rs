@@ -124,6 +124,17 @@ impl Seen {
         self.end.get()
     }
 
+    /// Waits up to a few seconds for no handler to be running.
+    pub async fn idle(&self) {
+        for _ in 0..500 {
+            if self.running.get() == 0 {
+                return;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{} handlers still running", self.running.get());
+    }
+
     /// Waits up to a few seconds for the handler to have read `n` messages.
     pub async fn read(&self, n: usize) {
         for _ in 0..500 {
