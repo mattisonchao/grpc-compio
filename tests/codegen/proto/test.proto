@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package test;
+
+message Num {
+  int64 value = 1;
+}
+
+// Arithmetic over streams of numbers.
+service Math {
+  // Returns the value doubled.
+  rpc Double(Num) returns (Num);
+  // Sums the values.
+  rpc Sum(stream Num) returns (Num);
+  // Counts from 0 up to the value.
+  rpc Count(Num) returns (stream Num);
+  // Echoes each value, doubled.
+  rpc Echo(stream Num) returns (stream Num);
+}

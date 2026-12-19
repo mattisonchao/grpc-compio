@@ -11,3 +11,4 @@ All notable changes are recorded here. The crates share one version.
 - `include_proto!` and the `codegen` module of re-exports used by generated code.
 - `grpc-compio-build`, forked from tonic-build and tonic-prost-build 0.14.11: `configure().build_server(..).codec_path(..).compile_protos(..)` generates, per service, a trait of native `async fn` methods with no `Send` bounds (associated stream types for streaming responses) and a `FooServer<T>` implementing `NamedService` and `Service`.
 - `grpc-compio-build` uses a vendored `protoc` (`protoc-bin-vendored`), so no system `protoc` is needed; `PROTOC` overrides it.
+- Tests of a generated server (unary, client streaming, server streaming, bidirectional) on compio and the deterministic runtime.
