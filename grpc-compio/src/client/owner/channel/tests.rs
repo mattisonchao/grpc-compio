@@ -330,3 +330,92 @@ fn publishing_wakes_queued_calls_once() {
     board.publish(Snapshot::Connecting);
     assert!(now.is_ready());
 }
+
+impl H {
+    /// The connectivity state a snapshot of the current view shows.
+    fn state(&self) -> ConnectivityState {
+        let snapshot: Snapshot<SubchannelId> = match self.owner.view() {
+            View::Idle => Snapshot::Idle,
+            View::Connecting => Snapshot::Connecting,
+            View::Ready(ids) => Snapshot::Ready(ids.into()),
+            View::Failed(status) => Snapshot::Failed(status.clone()),
+        };
+        snapshot.connectivity()
+    }
+}
+
+#[test]
+fn round_robin_state_adds_up_its_subchannels() {
+    use ConnectivityState::*;
+    let mut h = H::new(Policy::RoundRobin);
+    assert_eq!(h.state(), Idle);
+    h.ev(Event::ExitIdle);
+    assert_eq!(h.state(), Idle, "no addresses yet");
+    h.resolved(&[1, 2]);
+    assert_eq!(h.state(), Connecting);
+    h.sub(1, SubchannelState::Connecting);
+    h.sub(2, failure("refused"));
+    assert_eq!(h.state(), Connecting, "one is still connecting");
+    h.sub(1, SubchannelState::Ready);
+    assert_eq!(h.state(), Ready, "any ready one makes it ready");
+    h.sub(1, failure("reset"));
+    assert_eq!(h.state(), TransientFailure, "every one failed");
+    // Backoffs end and they retry: still failing until one is ready.
+    h.sub(1, SubchannelState::Idle);
+    h.sub(1, SubchannelState::Connecting);
+    h.sub(2, SubchannelState::Connecting);
+    assert_eq!(h.state(), TransientFailure, "sticky while retrying");
+    h.sub(2, SubchannelState::Ready);
+    assert_eq!(h.state(), Ready);
+}
+
+#[test]
+fn pick_first_state_follows_its_connection() {
+    use ConnectivityState::*;
+    let mut h = H::new(Policy::PickFirst);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    assert_eq!(h.state(), Connecting);
+    h.sub(1, failure("refused"));
+    assert_eq!(h.state(), Connecting, "the pass goes on to the next");
+    h.sub(2, failure("refused"));
+    assert_eq!(h.state(), TransientFailure, "the whole pass failed");
+    h.sub(1, SubchannelState::Idle);
+    h.sub(1, SubchannelState::Connecting);
+    assert_eq!(h.state(), TransientFailure, "sticky while retrying");
+    h.sub(1, SubchannelState::Ready);
+    assert_eq!(h.state(), Ready);
+    // A lost connection idles until something asks to connect.
+    h.sub(1, SubchannelState::Idle);
+    assert_eq!(h.state(), Idle);
+    h.ev(Event::ExitIdle);
+    assert_eq!(h.state(), Connecting);
+}
+
+#[test]
+fn resolver_errors_and_empty_lists_are_transient_failures() {
+    use ConnectivityState::*;
+    for policy in [Policy::PickFirst, Policy::RoundRobin] {
+        let mut h = H::new(policy.clone());
+        h.ev(Event::ExitIdle);
+        h.ev(Event::Resolved(Err(Status::unavailable("no such host"))));
+        assert_eq!(h.state(), TransientFailure, "{policy:?}");
+        h.resolved(&[1]);
+        // round_robin stays failing until a connection is ready.
+        let connecting = match policy {
+            Policy::RoundRobin => TransientFailure,
+            _ => Connecting,
+        };
+        assert_eq!(h.state(), connecting, "{policy:?}");
+        h.sub(1, SubchannelState::Ready);
+        assert_eq!(h.state(), Ready, "{policy:?}");
+        h.ev(Event::Resolved(Err(Status::unavailable("no such host"))));
+        assert_eq!(h.state(), Ready, "{policy:?}: keeps its list");
+        h.resolved(&[]);
+        assert_eq!(h.state(), TransientFailure, "{policy:?}");
+        // Close starts over from idle.
+        h.resolved(&[1]);
+        h.ev(Event::Close);
+        assert_eq!(h.state(), Idle, "{policy:?}");
+    }
+}

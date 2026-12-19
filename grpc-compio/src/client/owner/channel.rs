@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use crate::Status;
+use crate::client::ConnectivityState;
 use crate::client::balance::{
     Controller, LbPolicy, LbState, Policy, SubchannelId, SubchannelState, Target,
 };
@@ -307,6 +308,16 @@ impl<H> Snapshot<H> {
 
     pub(crate) fn is_ready(&self) -> bool {
         matches!(self, Snapshot::Ready(_))
+    }
+
+    /// The channel's connectivity state, as this snapshot shows it.
+    pub(crate) fn connectivity(&self) -> ConnectivityState {
+        match self {
+            Snapshot::Idle => ConnectivityState::Idle,
+            Snapshot::Connecting => ConnectivityState::Connecting,
+            Snapshot::Ready(_) => ConnectivityState::Ready,
+            Snapshot::Failed(_) => ConnectivityState::TransientFailure,
+        }
     }
 }
 

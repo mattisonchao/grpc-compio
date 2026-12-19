@@ -22,6 +22,7 @@ use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 
 use super::balance::{Backend, PickInfo, Picker, Policy, SubchannelId, Target};
 use super::call::{CallOptions, ClientStream, Reopen, deadline_exceeded};
+use super::connectivity::ConnectivityState;
 use super::endpoint::Endpoint;
 use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch};
 use super::owner::queue::Queue;
@@ -257,6 +258,31 @@ impl ChannelShared {
     /// Whether a connection is ready.
     pub(crate) fn is_connected(&self) -> bool {
         self.board.current().0.is_ready()
+    }
+
+    /// The connectivity state of the latest snapshot. With `try_to_connect`,
+    /// an idle channel is asked to connect, as a call would.
+    pub(crate) fn state(&self, try_to_connect: bool) -> ConnectivityState {
+        let state = self.board.current().0.connectivity();
+        if try_to_connect && state == ConnectivityState::Idle {
+            self.start();
+            self.commands.push(Command::ExitIdle);
+        }
+        state
+    }
+
+    /// Waits for a snapshot whose state isn't `from`.
+    pub(crate) async fn wait_for_state_change(&self, from: ConnectivityState) -> ConnectivityState {
+        loop {
+            let (snapshot, version) = self.board.current();
+            let state = snapshot.connectivity();
+            if state != from {
+                return state;
+            }
+            // A snapshot with the same state (other ready connections, or
+            // another failure) is no change.
+            self.board.changed(version).await;
+        }
     }
 
     /// Closes every connection and starts over on the next call. The

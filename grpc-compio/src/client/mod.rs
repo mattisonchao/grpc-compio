@@ -9,6 +9,7 @@
 mod balance;
 mod call;
 mod channel;
+mod connectivity;
 mod dial;
 mod endpoint;
 mod grpc;
@@ -29,6 +30,7 @@ pub use self::balance::{Backend, PickInfo, Picker, Policy};
 pub use self::call::ClientStream;
 pub(crate) use self::call::ResponseSource;
 use self::channel::ChannelShared;
+pub use self::connectivity::ConnectivityState;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
 pub use self::resolver::{DnsResolver, ManualResolver, Resolver, StaticResolver};
@@ -129,6 +131,30 @@ impl Channel {
     /// now.
     pub fn is_connected(&self) -> bool {
         self.shared.is_connected()
+    }
+
+    /// The channel's connectivity state now, as gRPC's `GetState`. With
+    /// `try_to_connect`, an idle channel starts connecting (and resolving,
+    /// if it has a resolver), as a call would make it.
+    ///
+    /// It reads the state the channel last published and never waits.
+    ///
+    /// ```
+    /// # use grpc_compio::client::{Channel, ConnectivityState, Endpoint};
+    /// let channel = Channel::from_endpoint(Endpoint::from_static("http://[::1]:50051"));
+    /// assert_eq!(channel.state(false), ConnectivityState::Idle);
+    /// ```
+    pub fn state(&self, try_to_connect: bool) -> ConnectivityState {
+        self.shared.state(try_to_connect)
+    }
+
+    /// Waits until the channel's state is no longer `from`, and returns the
+    /// new one, as gRPC's `WaitForStateChange`. Returns at once when the
+    /// state already differs. It doesn't make the channel connect: ask
+    /// with [`state(true)`](Self::state) first. To give up after a while,
+    /// race it against a timer.
+    pub async fn wait_for_state_change(&self, from: ConnectivityState) -> ConnectivityState {
+        self.shared.wait_for_state_change(from).await
     }
 
     /// Closes the connection, or every connection of a balanced channel.
