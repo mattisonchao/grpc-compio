@@ -34,6 +34,7 @@ use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
 use crate::server::redirect::{Dispatched, Parcel};
+use crate::service::OverloadEvent;
 use crate::transport::Error;
 use crate::transport::bdp::Bdp;
 use crate::transport::io::TrackedIo;
@@ -128,6 +129,9 @@ pub(super) async fn run_core(
                                 peer = info.remote.map(display),
                                 "connection refused: the core serves its most connections",
                             );
+                            let peer = info.remote;
+                            let event = OverloadEvent::ConnectionRefused { peer };
+                            routes.observer.overload(event);
                         } else if let Some(core::Action::Spawn(id)) = actions.last().copied() {
                             actions.pop();
                             let span = tracing::debug_span!(
@@ -608,6 +612,9 @@ async fn run_connection<I>(
                                     }
                                     Offer::Queued => {
                                         tracing::trace!("call queued");
+                                        let peer = peer.info.remote;
+                                        let event = OverloadEvent::CallQueued { peer };
+                                        routes.observer.overload(event);
                                     }
                                     Offer::Full(call) => {
                                         let why = if room {
@@ -615,6 +622,9 @@ async fn run_connection<I>(
                                         } else {
                                             "too many calls waiting on this server core"
                                         };
+                                        tracing::debug!(why, "call shed");
+                                        let peer = peer.info.remote;
+                                        routes.observer.overload(OverloadEvent::CallShed { peer });
                                         call.refuse(routes.load.shed(why), &routes);
                                     }
                                 }

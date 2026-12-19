@@ -12,11 +12,13 @@ use std::time::Duration;
 use bytes::Bytes;
 use common::script::{open, path, script};
 use common::{call, connect, framed, read_answer, request};
+use grpc_compio::channelz::Channelz;
 use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
 use grpc_compio::server::Call;
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
 use grpc_compio::transport::{LoadShed, Server};
 use grpc_compio::{Code, Request, Status, rt};
 
@@ -507,6 +509,77 @@ fn hedging_sends_the_next_attempt_after_the_pushback() {
         let took = rt::now() - sent;
         assert!(took >= 90 * MS && took < Duration::from_secs(2), "{took:?}");
         assert_eq!(started.get(), 2);
+        server.shutdown().await;
+    });
+}
+
+/// Keeps what overload protection told the observer.
+#[derive(Clone, Default)]
+struct Events(Rc<std::cell::RefCell<Vec<OverloadEvent>>>);
+
+struct Quiet;
+
+impl CallSpan for Quiet {
+    fn on_end(self, _status: &Status, _elapsed: Duration) {}
+}
+
+impl CallObserver for Events {
+    type Span = Quiet;
+    fn on_start(&self, _call: &CallInfo<'_>) -> Quiet {
+        Quiet
+    }
+    fn on_overload(&self, event: OverloadEvent) {
+        self.0.borrow_mut().push(event);
+    }
+}
+
+#[test]
+fn observers_and_channelz_see_what_overload_protection_did() {
+    rt::test(|| async {
+        let (service, _started) = counted_echo();
+        let events = Events::default();
+        let channelz = Channelz::new();
+        let server = Server::builder()
+            .observer(events.clone())
+            .channelz(&channelz)
+            .max_connections(1)
+            .concurrency_limit_per_connection(1)
+            .max_queued_calls_per_connection(1);
+        let server = common::start(service, server).await;
+        let h2 = connect(server.addr).await;
+        let a = held(&h2).await;
+        let b = held(&h2).await;
+        let c = held(&h2).await.answer().await;
+        assert_eq!(c.code(), Code::ResourceExhausted);
+        assert_eq!(call_on_new_connection(server.addr).await, None);
+
+        let seen = events.0.borrow().clone();
+        let kinds: Vec<&str> = seen
+            .iter()
+            .map(|event| match event {
+                OverloadEvent::CallQueued { peer } => {
+                    assert!(peer.is_some());
+                    "queued"
+                }
+                OverloadEvent::CallShed { peer } => {
+                    assert!(peer.is_some());
+                    "shed"
+                }
+                OverloadEvent::ConnectionRefused { peer } => {
+                    assert!(peer.is_some());
+                    "refused"
+                }
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["queued", "shed", "refused"]);
+
+        assert_eq!(a.release(b"a").await.code(), Code::Ok);
+        assert_eq!(b.release(b"b").await.code(), Code::Ok);
+        // Channelz counts the shed call as a failed one.
+        let servers = channelz.servers(0, 10).await;
+        let calls = &servers.items[0].calls;
+        assert_eq!((calls.started, calls.succeeded, calls.failed), (3, 2, 1));
         server.shutdown().await;
     });
 }

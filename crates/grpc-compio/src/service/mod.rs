@@ -12,6 +12,6 @@ mod observer;
 
 pub use self::intercepted::InterceptedService;
 pub use self::interceptor::Interceptor;
-pub use self::observer::{CallInfo, CallObserver, CallSpan, CallType};
+pub use self::observer::{CallInfo, CallObserver, CallSpan, CallType, OverloadEvent};
 #[cfg(feature = "server")]
 pub(crate) use self::observer::{ObservedCall, Observer};

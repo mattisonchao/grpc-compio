@@ -6,12 +6,24 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use grpc_compio::Status;
-use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter};
 
 use crate::attributes::{self, Methods};
-
+/// | `grpc.server.call.rcvd_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.status` |
+///
+/// and, beyond A66, what the server's overload protection did (see
+/// [`OverloadEvent`]), without attributes:
+///
+/// | Instrument | Kind | Unit |
+/// |---|---|---|
+/// | `grpc_compio.server.connection.refused` | counter | `{connection}` |
+/// | `grpc_compio.server.call.queued` | counter | `{call}` |
+/// | `grpc_compio.server.call.shed` | counter | `{call}` |
+///
+/// A shed call is a call like any other in the A66 instruments, with
+/// `grpc.status` `RESOURCE_EXHAUSTED`.
 /// Records [gRFC A66]'s server metrics for every call a server serves:
 ///
 /// | Instrument | Kind | Unit | Attributes |
@@ -62,6 +74,9 @@ struct Instruments {
     duration: Histogram<f64>,
     sent: Histogram<u64>,
     rcvd: Histogram<u64>,
+    refused: Counter<u64>,
+    queued: Counter<u64>,
+    shed: Counter<u64>,
     methods: Methods,
 }
 
@@ -101,6 +116,23 @@ impl OtelObserver {
                     "grpc.server.call.rcvd_total_compressed_message_size",
                     "Compressed message bytes received per RPC, without gRPC or transport framing.",
                 ),
+                refused: meter
+                    .u64_counter("grpc_compio.server.connection.refused")
+                    .with_description(
+                        "Connections closed at accept: their core served its most connections.",
+                    )
+                    .with_unit("{connection}")
+                    .build(),
+                queued: meter
+                    .u64_counter("grpc_compio.server.call.queued")
+                    .with_description("Calls that waited behind their connection's concurrency limit.")
+                    .with_unit("{call}")
+                    .build(),
+                shed: meter
+                    .u64_counter("grpc_compio.server.call.shed")
+                    .with_description("Calls shed with RESOURCE_EXHAUSTED by overload protection.")
+                    .with_unit("{call}")
+                    .build(),
                 methods: Methods::default(),
             }),
             all_methods: false,
@@ -132,6 +164,16 @@ impl CallObserver for OtelObserver {
             sent: Cell::new(0),
             received: Cell::new(0),
         }
+    }
+
+    fn on_overload(&self, event: OverloadEvent) {
+        let counter = match event {
+            OverloadEvent::ConnectionRefused { .. } => &self.inner.refused,
+            OverloadEvent::CallQueued { .. } => &self.inner.queued,
+            OverloadEvent::CallShed { .. } => &self.inner.shed,
+            _ => return,
+        };
+        counter.add(1, &[]);
     }
 }
 

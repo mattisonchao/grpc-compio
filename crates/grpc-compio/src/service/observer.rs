@@ -61,6 +61,44 @@ pub trait CallObserver: 'static {
 
     /// A call has started: its head arrived and names a service.
     fn on_start(&self, call: &CallInfo<'_>) -> Self::Span;
+
+    /// The server's overload protection acted: it refused a connection,
+    /// made a call wait, or shed one. See [`OverloadEvent`]. Empty by
+    /// default.
+    fn on_overload(&self, event: OverloadEvent) {
+        let _ = event;
+    }
+}
+
+/// What a server's overload protection did, as
+/// [`CallObserver::on_overload`] learns it. Each carries the client's
+/// address, when the connection has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OverloadEvent {
+    /// A connection was closed as soon as it was accepted: its core served
+    /// [`Server::max_connections`](crate::transport::Server::max_connections)
+    /// already.
+    ConnectionRefused {
+        /// The client's address.
+        peer: Option<SocketAddr>,
+    },
+    /// A call waits for room on its connection, behind
+    /// [`Server::concurrency_limit_per_connection`](crate::transport::Server::concurrency_limit_per_connection).
+    /// It starts (or its deadline ends it) later, as any call: through
+    /// [`on_start`](CallObserver::on_start).
+    CallQueued {
+        /// The client's address.
+        peer: Option<SocketAddr>,
+    },
+    /// A call was shed with `RESOURCE_EXHAUSTED`: its connection's queue
+    /// was full, or its core past a
+    /// [`LoadShed`](crate::transport::LoadShed) limit. The observer sees it
+    /// start and end too, as every call the server answers.
+    CallShed {
+        /// The client's address.
+        peer: Option<SocketAddr>,
+    },
 }
 
 /// One call, from its start to its end, as a [`CallObserver`] follows it.
@@ -214,12 +252,17 @@ impl CallType {
 #[cfg(feature = "server")]
 trait DynObserver {
     fn start(&self, call: &CallInfo<'_>) -> Box<dyn DynSpan>;
+    fn overload(&self, event: OverloadEvent);
 }
 
 #[cfg(feature = "server")]
 impl<O: CallObserver> DynObserver for O {
     fn start(&self, call: &CallInfo<'_>) -> Box<dyn DynSpan> {
         Box::new(self.on_start(call))
+    }
+
+    fn overload(&self, event: OverloadEvent) {
+        self.on_overload(event);
     }
 }
 
@@ -323,6 +366,13 @@ impl Observer {
                 server,
                 _listener: listener,
             }));
+        }
+    }
+
+    /// Tells the observer, if any, what overload protection did.
+    pub(crate) fn overload(&self, event: OverloadEvent) {
+        if let Some(observer) = &self.user {
+            observer.overload(event);
         }
     }
 

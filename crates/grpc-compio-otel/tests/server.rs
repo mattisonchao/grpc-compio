@@ -264,3 +264,67 @@ fn sizes_are_compressed_bytes() {
         server.shutdown().await;
     });
 }
+
+#[test]
+fn overload_protection_is_counted() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let server = Server::builder()
+            .timeout(Duration::from_millis(200))
+            .max_connections(1)
+            .concurrency_limit_per_connection(1)
+            .max_queued_calls_per_connection(1);
+        let server = serve(&metrics, server).await;
+        let c = client(server.addr);
+        // Runs until the server's 200 ms timeout ends it.
+        let sleeping = {
+            let c = c.clone();
+            rt::spawn(async move {
+                c.unary(Request::new(num(0)), "/test.Svc/Sleep", Codec::default())
+                    .await
+            })
+        };
+        rt::sleep(Duration::from_millis(20)).await;
+        // Waits behind it, then runs.
+        let queued = {
+            let c = c.clone();
+            rt::spawn(async move {
+                c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+                    .await
+            })
+        };
+        rt::sleep(Duration::from_millis(20)).await;
+        // Finds the queue full.
+        let shed = c
+            .unary(Request::new(num(2)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(shed.code(), Code::ResourceExhausted);
+        // A second connection is refused.
+        let other = client(server.addr);
+        let refused = rt::timeout(
+            Duration::from_secs(5),
+            other.unary(Request::new(num(3)), "/test.Svc/Echo", Codec::default()),
+        )
+        .await
+        .expect("the refused call fails")
+        .unwrap_err();
+        assert_eq!(refused.code(), Code::Unavailable);
+
+        assert_eq!(
+            sleeping.await.unwrap().unwrap_err().code(),
+            Code::DeadlineExceeded
+        );
+        assert_eq!(queued.await.unwrap().unwrap().into_inner(), num(1));
+        assert!(metrics.counter("grpc_compio.server.connection.refused", &[]) >= 1);
+        assert_eq!(metrics.counter("grpc_compio.server.call.queued", &[]), 1);
+        assert_eq!(metrics.counter("grpc_compio.server.call.shed", &[]), 1);
+        assert_eq!(metrics.unit("grpc_compio.server.call.shed"), "{call}");
+        // The shed call is an A66 call like any other.
+        let attrs = [method("test.Svc/Echo"), status("RESOURCE_EXHAUSTED")];
+        assert_eq!(metrics.settle(DURATION, &attrs, 1).await.0, 1);
+        c.inner().close();
+        other.inner().close();
+        server.shutdown().await;
+    });
+}

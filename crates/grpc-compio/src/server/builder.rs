@@ -26,7 +26,7 @@ use crate::server::redirect::CoreRouting;
 use crate::server::{
     Call, CallHandle, CallState, NamedService, Outcome, Service, drive, head, trailers_only,
 };
-use crate::service::{CallObserver, CallType, Observer};
+use crate::service::{CallObserver, CallType, Observer, OverloadEvent};
 use crate::trace::CallTrace;
 use crate::transport::Error;
 use crate::transport::TcpKeepalive;
@@ -985,7 +985,12 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
     // An overloaded core sheds the call before spending anything on it.
     let running = match routes.load.run() {
         Ok(running) => running,
-        Err(status) => return refuse_call(head, stream, content_type, status, routes),
+        Err(status) => {
+            let peer = head.extensions.get::<ConnectInfo>().and_then(|i| i.remote);
+            tracing::debug!(peer = peer.map(tracing::field::display), "call shed");
+            routes.observer.overload(OverloadEvent::CallShed { peer });
+            return refuse_call(head, stream, content_type, status, routes);
+        }
     };
     let path = head.uri.path();
     let service = routes.route(path).cloned();
