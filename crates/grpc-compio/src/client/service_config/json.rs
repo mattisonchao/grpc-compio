@@ -70,12 +70,21 @@ impl fmt::Display for ServiceConfigError {
 
 impl std::error::Error for ServiceConfigError {}
 
-/// The errors found so far.
-#[derive(Default)]
-pub(crate) struct Errors(BTreeMap<String, Vec<String>>);
+/// The invalid fields found while reading a config, each with the path of
+/// the field it is about (such as `loadBalancingConfig[0].my_policy.size`).
+/// A [`PolicyBuilder`](crate::client::lb::PolicyBuilder) adds one per
+/// invalid field of its config.
+#[derive(Debug, Default)]
+pub struct Errors(BTreeMap<String, Vec<String>>);
 
 impl Errors {
-    pub(crate) fn add(&mut self, field: &str, error: impl Into<String>) {
+    /// The path of field `key` of the object at `path`.
+    pub fn field(path: &str, key: &str) -> String {
+        field(path, key)
+    }
+
+    /// Records that the field at `field` is invalid.
+    pub fn add(&mut self, field: &str, error: impl Into<String>) {
         self.0
             .entry(field.to_owned())
             .or_default()

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use common::script::*;
 use common::*;
 use grpc_compio::client::service_config::ServiceConfig;
+use grpc_compio::client::lb::RequestHash;
 use grpc_compio::client::{
     Backend, CallConfig, CallFilter, Channel, ClientCallFilter, ConfigSelector, Endpoint,
     FilterRequest, FilterStart, Grpc as Client, PickInfo, Picker, Policy, StaticResolver,
@@ -299,7 +300,7 @@ impl ConfigSelector for Hashing {
         config.request_hash = md
             .get("x-user")
             .map(|v| v.as_bytes().iter().map(|b| u64::from(*b)).sum());
-        config.pick_attributes.insert(Tag("from the selector"));
+        config.extensions.insert(Tag("from the selector"));
         Ok(config)
     }
 }
@@ -313,8 +314,9 @@ type Told = (Option<u64>, Option<Tag>);
 
 impl Picker for Recording {
     fn pick(&self, call: &PickInfo<'_>, _ready: &[Backend]) -> usize {
-        let tag = call.attributes().and_then(|a| a.get::<Tag>()).cloned();
-        self.0.borrow_mut().push((call.request_hash(), tag));
+        let tag = call.extensions().get::<Tag>().cloned();
+        let hash = call.extensions().get::<RequestHash>().map(|h| h.0);
+        self.0.borrow_mut().push((hash, tag));
         0
     }
 }

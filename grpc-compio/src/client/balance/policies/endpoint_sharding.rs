@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Instant;
 
-use super::children::Children;
+use super::children::ChildManager;
 use super::{
     Connectivity, Endpoint, EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output,
     PickArgs, PickResult, Rng, Update, config_of, lazy, no_endpoints, publish_fixed,
@@ -39,7 +39,7 @@ impl LbConfig for Config {
         let mut rng = Rng::new(seed);
         Box::new(EndpointSharding {
             child: self.child_config(),
-            children: Children::new(rng.next_u64()),
+            children: ChildManager::new(rng.next_u64()),
             names: BTreeSet::new(),
             order: Vec::new(),
             rng,
@@ -65,7 +65,7 @@ impl Config {
 
 struct EndpointSharding {
     child: Rc<dyn LbConfig>,
-    children: Children,
+    children: ChildManager,
     names: BTreeSet<Rc<str>>,
     /// Child names in the resolver's order.
     order: Vec<Rc<str>>,

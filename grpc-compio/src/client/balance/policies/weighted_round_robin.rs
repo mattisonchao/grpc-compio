@@ -498,10 +498,8 @@ mod tests {
         let mut rng = Rng::new(1);
         let edf = Edf::new(vec![10, 20], &[1.0, 2.0], &mut rng);
         let md = crate::metadata::MetadataMap::new();
-        let args = PickArgs {
-            metadata: &md,
-            hash: None,
-        };
+        let extensions = http::Extensions::new();
+        let args = PickArgs::new("/a/b", &md, &extensions);
         let picks: Vec<EndpointId> = (0..30)
             .map(|_| match edf.pick(&args) {
                 PickResult::Ready(p) => p.endpoint,

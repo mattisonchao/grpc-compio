@@ -21,20 +21,21 @@ use http::uri::{PathAndQuery, Scheme};
 use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 
 use super::attempts::Policy as AttemptPolicy;
-use super::balance::policies::{CallTracker, LoadReport, PickArgs, orca};
+use super::balance::policies::Registry;
+use super::balance::policies::{CallTracker, LoadReport, PickArgs, RequestHash, orca};
 use super::balance::{Backend, PickInfo, Picker, Policy, SubchannelId, Target};
 use super::call::{
     CallOptions, ClientStream, HeadersHook, Reopen, RetryOptions, deadline_exceeded,
 };
 use super::config_selector::{
-    CallFilter, ConfigSelector, FilterRequest, PickAttributes, start_filters,
+    CallFilter, ConfigSelector, FilterRequest, start_filters,
 };
 use super::endpoint::Endpoint;
 use super::idle::{ActiveCall, Activity, IdleAction, IdleTimer};
 use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, Watch};
 use super::owner::queue::Queue;
 use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT, ReplayBuffer};
-use super::resolver::Resolver;
+use super::resolver::{NameResolver, ResolverUpdate};
 use super::service_config::RetryThrottler;
 use super::subchannel::{self, Command as SubCommand, PickConn, Report, SubchannelHandle};
 use super::transport::{CallStream, ClientTransport, OpenFuture};
@@ -48,7 +49,7 @@ use crate::{Code, Request as GrpcRequest, Status, rt};
 enum Command {
     /// A call is waiting, and the snapshot says the channel is idle.
     ExitIdle,
-    Resolved(Result<Vec<Target>, Status>),
+    Resolved(Result<ResolverUpdate, Status>),
     /// A pick asked to connect this subchannel.
     Connect(SubchannelId),
     /// A call on this subchannel ended with an ORCA load report.
@@ -67,11 +68,11 @@ enum Source {
 }
 
 impl Source {
-    fn endpoint_of(&self, target: &Target) -> (Endpoint, Option<SocketAddr>) {
+    fn endpoint_of(&self, target: &Target) -> (Endpoint, Rc<[SocketAddr]>) {
         match (self, target) {
-            (Source::List(endpoints), Target::Endpoint(i)) => (endpoints[*i].clone(), None),
-            (Source::Resolver(template), Target::Address(address)) => {
-                (Endpoint::clone(template), Some(*address))
+            (Source::List(endpoints), Target::Endpoint(i)) => (endpoints[*i].clone(), Rc::new([])),
+            (Source::Resolver(template), Target::Addresses(addresses)) => {
+                (Endpoint::clone(template), addresses.clone())
             }
             _ => unreachable!("targets match their source"),
         }
@@ -129,6 +130,8 @@ pub(crate) struct ChannelShared {
     driver: RefCell<Option<rt::JoinHandle<()>>>,
     /// The resolver, until the driver takes it.
     resolver: RefCell<Option<ResolverTask>>,
+    /// The policies service configs from the resolver can name.
+    registry: Rc<Registry>,
     default_timeout: Option<Duration>,
     /// The calls in progress, for idleness.
     activity: Rc<Activity>,
@@ -147,7 +150,12 @@ pub(crate) struct ChannelShared {
 }
 
 impl ChannelShared {
-    fn new(source: Source, policy: Policy, resolver: Option<ResolverTask>) -> Rc<Self> {
+    fn new(
+        source: Source,
+        policy: Policy,
+        resolver: Option<ResolverTask>,
+        registry: Rc<Registry>,
+    ) -> Rc<Self> {
         let default_timeout = source.defaults().and_then(Endpoint::timeout_value);
         let config = source
             .defaults()
@@ -167,6 +175,7 @@ impl ChannelShared {
             commands: Rc::new(Queue::default()),
             driver: RefCell::new(None),
             resolver: RefCell::new(resolver),
+            registry,
             default_timeout,
             activity: Activity::new(),
             selector: RefCell::new(Rc::new(config)),
@@ -178,18 +187,29 @@ impl ChannelShared {
     }
 
     pub(crate) fn from_list(endpoints: Vec<Endpoint>, policy: Policy) -> Rc<Self> {
-        Self::new(Source::List(endpoints), policy, None)
+        Self::new(
+            Source::List(endpoints),
+            policy,
+            None,
+            Rc::new(Registry::default()),
+        )
     }
 
-    pub(crate) fn from_resolver<R: Resolver>(
+    pub(crate) fn from_resolver<R: NameResolver>(
         template: Endpoint,
         resolver: R,
         policy: Policy,
+        registry: Rc<Registry>,
     ) -> Rc<Self> {
         let task: ResolverTask = Box::new(move |commands, resolve_now| {
             Box::pin(resolve(resolver, commands, resolve_now))
         });
-        Self::new(Source::Resolver(Box::new(template)), policy, Some(task))
+        Self::new(
+            Source::Resolver(Box::new(template)),
+            policy,
+            Some(task),
+            registry,
+        )
     }
 
     /// Starts the driver, if not yet.
@@ -205,12 +225,12 @@ impl ChannelShared {
             .map(|channelz| Rc::new(channelz.channel(self.source.target())));
         self.channelz.replace(node.clone());
         let owner = match &*self.source {
-            Source::List(endpoints) => ChannelOwner::with_targets(
-                self.policy.clone(),
-                (0..endpoints.len()).map(Target::Endpoint).collect(),
-                rt::random_u64(),
-            ),
-            Source::Resolver(_) => ChannelOwner::new(self.policy.clone(), rt::random_u64()),
+            Source::List(endpoints) => {
+                ChannelOwner::with_endpoints(self.policy.clone(), endpoints.len(), rt::random_u64())
+            }
+            Source::Resolver(_) => {
+                ChannelOwner::new(self.policy.clone(), self.registry.clone(), rt::random_u64())
+            }
         };
         *driver = Some(rt::spawn(run(
             owner,
@@ -240,8 +260,8 @@ impl ChannelShared {
         let active = self.activity.call_started();
         let cancel = request.remove_cancellation_handle();
         let asked_to_wait = request.wait_for_ready();
-        let (mut metadata, _extensions, ()) = request.into_parts();
-        let selector = Rc::clone(&self.selector.borrow());
+        let (mut metadata, mut extensions, ()) = request.into_parts();
+        let selector = self.config_selector();
         let config = selector.select(path, &metadata)?;
         // Started first, so the channel is in channelz to count this call.
         self.start();
@@ -257,7 +277,12 @@ impl ChannelShared {
         let max_response = config
             .max_response_message_bytes
             .map_or(max_response_size, |max| max.min(max_response_size));
-        let mut attributes = config.pick_attributes.clone();
+        // What the config gives the picker joins the request's own
+        // extensions, where pickers read it.
+        extensions.extend(config.extensions.clone());
+        if let Some(hash) = config.request_hash {
+            extensions.insert(RequestHash(hash));
+        }
         let policy = match (&config.retry_policy, &config.hedging_policy) {
             (Some(retry), _) => AttemptPolicy::Retry(retry.clone()),
             (None, Some(hedging)) => AttemptPolicy::Hedging(hedging.clone()),
@@ -269,7 +294,7 @@ impl ChannelShared {
         } else {
             let (calls, start) = start_filters(
                 &config.filters,
-                &mut FilterRequest::new(path, &mut metadata, &mut attributes),
+                &mut FilterRequest::new(path, &mut metadata, &mut extensions),
             );
             let filters = Filters(Rc::new(RefCell::new(calls)));
             let delay = start.delay();
@@ -294,8 +319,7 @@ impl ChannelShared {
 
         let target = PickTarget {
             path,
-            attributes: &attributes,
-            request_hash: config.request_hash,
+            extensions: &extensions,
             wait_for_ready,
         };
         let opened = self
@@ -322,8 +346,7 @@ impl ChannelShared {
             channel: self.clone(),
             path: path.into(),
             wait_for_ready,
-            attributes: attributes.clone(),
-            request_hash: config.request_hash,
+            extensions: extensions.clone(),
             filters: filters.clone(),
         });
         let on_headers = filters.clone().map(|filters| -> HeadersHook {
@@ -421,10 +444,10 @@ impl ChannelShared {
         wait_for_ready: bool,
     ) -> Result<Chosen, Status> {
         self.start();
-        let no_metadata = MetadataMap::new();
-        let args = PickArgs {
-            metadata: call.map_or(&no_metadata, |c| c.metadata()),
-            hash: call.and_then(PickInfo::request_hash),
+        let (no_metadata, no_extensions) = (MetadataMap::new(), http::Extensions::new());
+        let args = match call {
+            Some(call) => PickArgs::new(call.path(), call.metadata(), call.extensions()),
+            None => PickArgs::new("", &no_metadata, &no_extensions),
         };
         let custom = match (call, &self.custom) {
             (Some(call), Some(picker)) => Some(move |ready: &[Backend]| picker.pick(call, ready)),
@@ -485,6 +508,16 @@ impl ChannelShared {
                 }
                 Pick::Fail(status) => return Err(status),
             }
+        }
+    }
+
+    /// The selector of a new call: the one the resolver gave, else the
+    /// channel's own (its service config, or one set by the application).
+    fn config_selector(&self) -> Rc<dyn ConfigSelector> {
+        let (snapshot, _) = self.board.current();
+        match snapshot.config_selector() {
+            Some(selector) => Rc::clone(selector),
+            None => Rc::clone(&self.selector.borrow()),
         }
     }
 
@@ -565,8 +598,8 @@ struct Retry {
     channel: Rc<ChannelShared>,
     path: Box<str>,
     wait_for_ready: bool,
-    attributes: PickAttributes,
-    request_hash: Option<u64>,
+    /// The call's extensions, which each attempt's pick sees too.
+    extensions: http::Extensions,
     filters: Option<Filters>,
 }
 
@@ -583,11 +616,10 @@ impl Reopen for Retry {
         let channel = self.channel.clone();
         let path = self.path.clone();
         let wait_for_ready = self.wait_for_ready;
-        let attributes = self.attributes.clone();
-        let request_hash = self.request_hash;
+        let extensions = self.extensions.clone();
         Box::pin(async move {
             let metadata = MetadataMap::from_headers(head.headers().clone());
-            let info = PickInfo::with_config(&path, &metadata, &attributes, request_hash);
+            let info = PickInfo::new(&path, &metadata, &extensions);
             let chosen = channel.pick(Some(&info), wait_for_ready).await?;
             chosen.transport.open(head).await
         })
@@ -597,14 +629,13 @@ impl Reopen for Retry {
 /// What a call's pick needs besides its metadata.
 struct PickTarget<'a> {
     path: &'a str,
-    attributes: &'a PickAttributes,
-    request_hash: Option<u64>,
+    extensions: &'a http::Extensions,
     wait_for_ready: bool,
 }
 
 impl PickTarget<'_> {
     fn info<'a>(&'a self, metadata: &'a MetadataMap) -> PickInfo<'a> {
-        PickInfo::with_config(self.path, metadata, self.attributes, self.request_hash)
+        PickInfo::new(self.path, metadata, self.extensions)
     }
 }
 
@@ -901,7 +932,7 @@ fn snapshot(
         subchannels.get(id).map(|(handle, _)| {
             Backend::new(
                 handle.endpoint.uri().clone(),
-                handle.address,
+                handle.addresses.first().copied(),
                 handle.clone(),
             )
         })
@@ -920,7 +951,7 @@ fn snapshot(
 
 /// Runs the resolver, handing each result to the channel, and asks it to
 /// look again when the channel wants.
-async fn resolve<R: Resolver>(
+async fn resolve<R: NameResolver>(
     mut resolver: R,
     commands: Rc<Queue<Command>>,
     resolve_now: Rc<Queue<()>>,
@@ -938,12 +969,7 @@ async fn resolve<R: Resolver>(
             .await
         };
         match result {
-            Some(result) => {
-                let update = result
-                    .map(|addresses| addresses.into_iter().map(Target::Address).collect())
-                    .map_err(|e| Status::unavailable(format!("name resolver error: {e}")));
-                commands.push(Command::Resolved(update));
-            }
+            Some(update) => commands.push(Command::Resolved(update)),
             None => {
                 asked.clear();
                 resolver.resolve_now();

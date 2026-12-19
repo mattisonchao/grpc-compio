@@ -65,7 +65,9 @@ pub(crate) enum PickConn {
 /// published connections, and its command queue.
 pub(crate) struct SubchannelHandle {
     pub(crate) endpoint: Endpoint,
-    pub(crate) address: Option<SocketAddr>,
+    /// The addresses a resolver found, tried in order; empty to dial the
+    /// endpoint's own host.
+    pub(crate) addresses: Rc<[SocketAddr]>,
     pub(crate) conns: Watch<Conns>,
     pub(crate) commands: Queue<Command>,
     /// The subchannel in channelz, when the channel reports to it.
@@ -75,12 +77,12 @@ pub(crate) struct SubchannelHandle {
 impl SubchannelHandle {
     pub(crate) fn new(
         endpoint: Endpoint,
-        address: Option<SocketAddr>,
+        addresses: Rc<[SocketAddr]>,
         channelz: Option<ChannelNode>,
     ) -> Rc<Self> {
         Rc::new(SubchannelHandle {
             endpoint,
-            address,
+            addresses,
             channelz,
             conns: Watch::new(Conns {
                 open: Box::new([]),
@@ -423,7 +425,7 @@ fn act(
             let handle = handle.clone();
             dials.push((
                 conn,
-                Box::pin(async move { dial(&handle.endpoint, handle.address).await }),
+                Box::pin(async move { dial(&handle.endpoint, &handle.addresses).await }),
             ));
         }
         Action::CancelDial { conn } => dials.retain(|(c, _)| *c != conn),

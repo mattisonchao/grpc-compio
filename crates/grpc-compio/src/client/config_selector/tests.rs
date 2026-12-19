@@ -32,7 +32,7 @@ fn service_config_selects_the_method_config() {
     assert_eq!(get.max_response_message_bytes, Some(2048));
     assert_eq!(get.retry_policy.as_ref().map(|p| p.max_attempts()), Some(3));
     assert!(get.hedging_policy.is_none());
-    assert!(get.filters.is_empty() && get.pick_attributes.is_empty());
+    assert!(get.filters.is_empty() && get.extensions.is_empty());
     assert_eq!(get.request_hash, None);
 
     let hedged = config.select("/b.Svc/Any", &md).unwrap();
@@ -61,22 +61,6 @@ fn the_earlier_deadline_wins() {
         config.deadline(now, Some(now + ms(500))),
         Some(now + ms(100))
     );
-}
-
-#[test]
-fn pick_attributes_hold_one_value_per_type() {
-    let mut attrs = PickAttributes::new();
-    assert!(attrs.is_empty());
-    attrs.insert(7u32);
-    attrs.insert("host");
-    attrs.insert(8u32);
-    assert_eq!(attrs.get::<u32>(), Some(&8));
-    assert_eq!(attrs.get::<&str>(), Some(&"host"));
-    assert_eq!(attrs.get::<u64>(), None);
-    let copy = attrs.clone();
-    assert!(attrs.remove::<u32>());
-    assert!(!attrs.remove::<u32>());
-    assert_eq!(copy.get::<u32>(), Some(&8), "clones keep their values");
 }
 
 /// Records what each filter saw, in order.
@@ -113,7 +97,7 @@ impl CallFilter for RecordingCall {
         request
             .metadata
             .insert("x-filter", self.name.parse().unwrap());
-        request.pick_attributes.insert(self.name);
+        request.extensions.insert(self.name);
         self.start.clone()
     }
 }
@@ -135,7 +119,7 @@ fn filters_start_in_order_and_their_delays_add_up() {
         filter("c", FilterStart::proceed().after(ms(5)), &log),
     ];
     let mut md = MetadataMap::new();
-    let mut attrs = PickAttributes::new();
+    let mut attrs = http::Extensions::new();
     let mut request = FilterRequest::new("/a.Svc/Get", &mut md, &mut attrs);
     let (calls, start) = start_filters(&filters, &mut request);
     assert_eq!(calls.len(), 3);
@@ -170,7 +154,7 @@ fn a_failing_filter_stops_the_rest() {
         filter("never", FilterStart::proceed(), &log),
     ];
     let mut md = MetadataMap::new();
-    let mut attrs = PickAttributes::new();
+    let mut attrs = http::Extensions::new();
     let (calls, start) = start_filters(
         &filters,
         &mut FilterRequest::new("/a.Svc/Get", &mut md, &mut attrs),

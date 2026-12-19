@@ -1,5 +1,8 @@
-//! Load-balancing policies as sans-IO state machines, and the pickers they
-//! publish.
+//! The load-balancing API: policies as sans-IO state machines, the pickers
+//! they publish, and the registry that names them.
+//!
+//! **Unstable.** This API is for crates that add load-balancing policies
+//! (such as xDS's). It may change in any minor release.
 //!
 //! # The model
 //!
@@ -17,7 +20,7 @@
 //! - [`LoadBalancer::endpoint_state`]: an endpoint's subchannel changed
 //!   state.
 //! - [`LoadBalancer::load_report`]: an ORCA load report for an endpoint, as
-//!   plain numbers ([`LoadReport`]), from trailers or an out-of-band stream.
+//!   plain numbers ([`LoadReport`]), from call trailers.
 //! - [`LoadBalancer::exit_idle`]: a call came while the policy is idle.
 //! - [`LoadBalancer::timer`]: the deadline [`LoadBalancer::poll_timeout`]
 //!   reported has passed.
@@ -27,31 +30,13 @@
 //! - **connect requests** ([`Output::connect`]): start connecting the
 //!   subchannel of an endpoint, if it is idle;
 //! - a new **picker snapshot** with the policy's connectivity state
-//!   ([`Output::state`]), which the channel publishes for calls;
+//!   ([`Output::publish`]), which the channel publishes for calls;
 //! - a **re-resolution request** ([`Output::request_resolution`]).
 //!
 //! Call results flow back without going through the state machine: a pick
 //! returns a [`CallTracker`] that the call finishes with its outcome. Policies
 //! that need call counts (least_request, outlier_detection) read them from
 //! the [`CallCounter`]s they put in the tracker.
-//!
-//! # Driving a policy
-//!
-//! ```text
-//! let config = Registry::default().select(&service_config)?;
-//! let mut lb = config.build(seed);
-//! let mut out = Output::default();
-//! lb.update(Update { endpoints, config }, now, &mut out)?;
-//! loop {
-//!     for id in out.connect.drain(..) { connect subchannel `id` if idle }
-//!     if let Some(state) = out.state.take() { publish state.picker }
-//!     if take(&mut out.request_resolution) { ask the resolver }
-//!     wait for: subchannel change -> lb.endpoint_state(..)
-//!               load report       -> lb.load_report(..)
-//!               idle pick         -> lb.exit_idle(..)
-//!               lb.poll_timeout() -> lb.timer(now, ..)
-//! }
-//! ```
 //!
 //! Calls pick from the latest snapshot ([`EndpointPicker::pick`]):
 //!
@@ -63,6 +48,11 @@
 //! - [`PickResult::ExitIdle`]: wait, and have the driver call `exit_idle`;
 //! - [`PickResult::Fail`]: fail the call, unless it waits for ready.
 //!
+//! A pick sees the call's metadata and its request extensions
+//! ([`PickArgs::extensions`]): whatever chose the call's config puts
+//! per-call attributes there, such as a [`RequestHash`], an
+//! [`OverrideHost`] or a cluster name of its own type.
+//!
 //! # Endpoint states
 //!
 //! Each subchannel reports `Idle`, `Connecting`, `Ready` and
@@ -70,7 +60,117 @@
 //! failure is over. Policies keep a failed endpoint in transient failure
 //! until it is ready again ("sticky" failure, as gRPC's pick_first does), and
 //! reconnect it when its backoff ends.
+//!
+//! # Writing a policy
+//!
+//! A policy is a [`PolicyBuilder`] (its name and config parser), an
+//! [`LbConfig`] (the parsed config, which builds the policy) and the
+//! [`LoadBalancer`] itself. Register the builder in a [`Registry`] and give
+//! the registry to the channel
+//! ([`Balanced::registry`](crate::client::Balanced::registry)); configs
+//! then name it in `loadBalancingConfig`, and parents (priority,
+//! weighted_target, ...) can run it as a child. A parent of its own runs
+//! its children with [`ChildManager`] or [`GracefulSwitch`].
+//!
+//! ```
+//! use std::any::Any;
+//! use std::rc::Rc;
+//! use std::time::Instant;
+//!
+//! use grpc_compio::Status;
+//! use grpc_compio::client::lb::{
+//!     ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
+//!     Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, Update,
+//! };
+//! use serde_json::{Map, Value};
+//!
+//! /// Every call goes to the first endpoint, once it is ready.
+//! struct FirstOnly;
+//!
+//! #[derive(Debug)]
+//! struct FirstOnlyConfig;
+//!
+//! impl PolicyBuilder for FirstOnly {
+//!     fn name(&self) -> &'static str {
+//!         "first_only"
+//!     }
+//!
+//!     fn parse_config(
+//!         &self,
+//!         _config: &Map<String, Value>,
+//!         _path: &str,
+//!         _registry: &Registry,
+//!         _errors: &mut ConfigErrors,
+//!     ) -> Option<Rc<dyn LbConfig>> {
+//!         Some(Rc::new(FirstOnlyConfig))
+//!     }
+//! }
+//!
+//! impl LbConfig for FirstOnlyConfig {
+//!     fn name(&self) -> &'static str {
+//!         "first_only"
+//!     }
+//!
+//!     fn build(&self, _seed: u64) -> Box<dyn LoadBalancer> {
+//!         Box::new(FirstOnlyPolicy { first: None })
+//!     }
+//!
+//!     fn as_any(&self) -> &dyn Any {
+//!         self
+//!     }
+//! }
+//!
+//! struct FirstOnlyPolicy {
+//!     first: Option<EndpointId>,
+//! }
+//!
+//! struct To(EndpointId);
+//!
+//! impl EndpointPicker for To {
+//!     fn pick(&self, _call: &PickArgs<'_>) -> PickResult {
+//!         PickResult::Ready(Picked::new(self.0))
+//!     }
+//! }
+//!
+//! impl LoadBalancer for FirstOnlyPolicy {
+//!     fn update(&mut self, update: Update, _now: Instant, out: &mut Output) -> Result<(), Status> {
+//!         let first = update.endpoints?.first().map(|e| e.id);
+//!         let Some(id) = first else {
+//!             let status = Status::unavailable("no endpoints");
+//!             out.publish_fixed(Connectivity::TransientFailure(status.clone()));
+//!             return Err(status);
+//!         };
+//!         self.first = Some(id);
+//!         out.connect(id);
+//!         out.publish_fixed(Connectivity::Connecting);
+//!         Ok(())
+//!     }
+//!
+//!     fn endpoint_state(&mut self, id: EndpointId, state: &Connectivity, _now: Instant, out: &mut Output) {
+//!         if Some(id) != self.first {
+//!             return;
+//!         }
+//!         match state {
+//!             Connectivity::Ready => out.publish(Connectivity::Ready, Rc::new(To(id))),
+//!             Connectivity::Idle => out.connect(id),
+//!             other => out.publish_fixed(other.clone()),
+//!         }
+//!     }
+//!
+//!     fn exit_idle(&mut self, _now: Instant, out: &mut Output) {
+//!         if let Some(id) = self.first {
+//!             out.connect(id);
+//!         }
+//!     }
+//! }
+//!
+//! let mut registry = Registry::default();
+//! registry.register(FirstOnly);
+//! let config = registry.parse_json(r#"[{"first_only": {}}]"#).unwrap();
+//! assert_eq!(config.name(), "first_only");
+//! ```
 
+mod attributes;
 mod children;
 // Building blocks with no registry name, as in gRPC: tested here, and used
 // by the xDS cluster policies to come.
@@ -98,91 +198,107 @@ mod testing;
 
 use std::cell::Cell;
 use std::fmt;
+use std::net::SocketAddr;
 use std::rc::Rc;
 use std::time::Instant;
 
-pub(crate) use self::graceful_switch::GracefulSwitch;
-pub(crate) use self::registry::{LbConfig, PolicyBuilder, Registry};
+pub use self::attributes::{Attributes, Locality, OverrideHost, RequestHash};
+pub use self::children::{CHILD_RETENTION, ChildManager};
+pub use self::graceful_switch::GracefulSwitch;
+pub use self::registry::{ConfigErrors, LbConfig, PolicyBuilder, Registry};
 use crate::Status;
 use crate::metadata::MetadataMap;
 
 /// Names an endpoint of one channel. The channel assigns it and keeps it
 /// while the endpoint stays in the resolver's list.
-pub(crate) type EndpointId = u64;
+pub type EndpointId = u64;
 
 /// An endpoint from the resolver, as a policy sees it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Endpoint {
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct Endpoint {
     /// The channel's name for it.
-    pub(crate) id: EndpointId,
-    /// What ring_hash hashes to place it on the ring: its first address as
-    /// `ip:port`, or the resolver's hash key for it.
-    pub(crate) hash_key: Rc<str>,
+    pub id: EndpointId,
+    /// Its addresses, in the order its subchannel tries them. Empty for the
+    /// endpoints of `Channel::balance_list`, which connect by URI.
+    pub addresses: Rc<[SocketAddr]>,
+    /// What ring_hash and random_subsetting hash it by: the resolver's hash
+    /// key for it, or else its first address as `ip:port`.
+    pub hash_key: Rc<str>,
     /// Its weight from the resolver (xDS locality weight times endpoint
     /// weight); 1 when the resolver gives none. ring_hash uses it.
-    pub(crate) weight: u32,
+    pub weight: u32,
     /// The hierarchical path from the resolver: `priority` and
     /// `weighted_target` give each child the endpoints whose path starts
     /// with the child's name, with that name removed.
-    pub(crate) path: Vec<Rc<str>>,
+    pub path: Vec<Rc<str>>,
+    /// What else the resolver says about it, by type (for example its
+    /// [`Locality`]).
+    pub attributes: Attributes,
 }
 
 impl Endpoint {
-    /// An endpoint of weight 1 with no path.
-    pub(crate) fn new(id: EndpointId, hash_key: impl Into<Rc<str>>) -> Self {
+    /// An endpoint of weight 1 with no addresses, path or attributes.
+    pub fn new(id: EndpointId, hash_key: impl Into<Rc<str>>) -> Self {
         Endpoint {
             id,
+            addresses: Rc::new([]),
             hash_key: hash_key.into(),
             weight: 1,
             path: Vec::new(),
+            attributes: Attributes::default(),
         }
     }
 }
 
 /// The state of an endpoint's subchannel, or of a policy.
 #[derive(Debug, Clone)]
-pub(crate) enum Connectivity {
+pub enum Connectivity {
     /// Not connected; connects when asked.
     Idle,
+    /// Connecting.
     Connecting,
+    /// Connected: takes calls.
     Ready,
     /// Failing, with the status failed picks get.
     TransientFailure(Status),
 }
 
 impl Connectivity {
-    pub(crate) fn is_ready(&self) -> bool {
+    /// Whether it is [`Connectivity::Ready`].
+    pub fn is_ready(&self) -> bool {
         matches!(self, Connectivity::Ready)
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_failure(&self) -> bool {
+    /// Whether it is [`Connectivity::TransientFailure`].
+    pub fn is_failure(&self) -> bool {
         matches!(self, Connectivity::TransientFailure(_))
     }
 }
 
 /// An ORCA load report for one endpoint, as plain numbers.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct LoadReport {
+#[non_exhaustive]
+pub struct LoadReport {
     /// `cpu_utilization`.
-    pub(crate) cpu_utilization: f64,
+    pub cpu_utilization: f64,
     /// `application_utilization`, used instead of the CPU's when above 0.
-    pub(crate) application_utilization: f64,
+    pub application_utilization: f64,
     /// `rps_fractional`: queries per second.
-    pub(crate) qps: f64,
+    pub qps: f64,
     /// `eps`: errors per second.
-    pub(crate) eps: f64,
+    pub eps: f64,
 }
 
 /// A new endpoint list, or a resolver error, with the policy's config.
 #[derive(Debug, Clone)]
-pub(crate) struct Update {
+pub struct Update {
     /// The endpoints, without repeated ids, or why resolution failed. On an
     /// error a policy keeps using the endpoints it has.
-    pub(crate) endpoints: Result<Vec<Endpoint>, Status>,
+    pub endpoints: Result<Vec<Endpoint>, Status>,
     /// The policy's config. Its [`LbConfig::name`] is the policy's own: a
     /// parent builds a new child when a child's policy changes.
-    pub(crate) config: Rc<dyn LbConfig>,
+    pub config: Rc<dyn LbConfig>,
 }
 
 /// A load-balancing policy: a state machine with no I/O and no clock.
@@ -190,7 +306,7 @@ pub(crate) struct Update {
 /// See the [module docs](self) for the inputs, the outputs and how a driver
 /// runs it. Every method may push outputs; a policy publishes a picker in
 /// its first `update`.
-pub(crate) trait LoadBalancer {
+pub trait LoadBalancer {
     /// A new endpoint list or resolver error, and config. Fails when the
     /// policy can't use them (no endpoints, a config of another policy): the
     /// resolver should then back off and try again.
@@ -227,36 +343,41 @@ pub(crate) trait LoadBalancer {
 
 /// What a policy asks of its driver.
 #[derive(Default)]
-pub(crate) struct Output {
+pub struct Output {
     /// Endpoints to connect, if idle, in order.
-    pub(crate) connect: Vec<EndpointId>,
+    pub connect: Vec<EndpointId>,
     /// The state and picker to publish; a later one replaces an earlier.
-    pub(crate) state: Option<PickerUpdate>,
+    pub state: Option<PickerUpdate>,
     /// Ask the resolver to look again.
-    pub(crate) request_resolution: bool,
+    pub request_resolution: bool,
 }
 
 impl Output {
-    pub(crate) fn connect(&mut self, id: EndpointId) {
+    /// Asks to connect endpoint `id`, if it is idle.
+    pub fn connect(&mut self, id: EndpointId) {
         self.connect.push(id);
     }
 
-    pub(crate) fn publish(&mut self, state: Connectivity, picker: Rc<dyn EndpointPicker>) {
+    /// Publishes `state`, with the picker calls use in it.
+    pub fn publish(&mut self, state: Connectivity, picker: Rc<dyn EndpointPicker>) {
         self.state = Some(PickerUpdate { state, picker });
     }
 
-    pub(crate) fn request_resolution(&mut self) {
+    /// Publishes a state with no ready endpoint, with its [`fixed_picker`].
+    pub fn publish_fixed(&mut self, state: Connectivity) {
+        let picker = fixed_picker(&state);
+        self.publish(state, picker);
+    }
+
+    /// Asks the resolver to look again.
+    pub fn request_resolution(&mut self) {
         self.request_resolution = true;
     }
 
     /// Moves a child's connect requests into `self`, and its resolution
     /// request too unless `ignore_resolution`. Returns the child's new
     /// state, if it published one.
-    pub(crate) fn absorb(
-        &mut self,
-        child: &mut Output,
-        ignore_resolution: bool,
-    ) -> Option<PickerUpdate> {
+    pub fn absorb(&mut self, child: &mut Output, ignore_resolution: bool) -> Option<PickerUpdate> {
         self.connect.append(&mut child.connect);
         if std::mem::take(&mut child.request_resolution) && !ignore_resolution {
             self.request_resolution = true;
@@ -267,9 +388,11 @@ impl Output {
 
 /// A state and the picker calls use in it.
 #[derive(Clone)]
-pub(crate) struct PickerUpdate {
-    pub(crate) state: Connectivity,
-    pub(crate) picker: Rc<dyn EndpointPicker>,
+pub struct PickerUpdate {
+    /// The policy's state.
+    pub state: Connectivity,
+    /// What calls pick with.
+    pub picker: Rc<dyn EndpointPicker>,
 }
 
 impl fmt::Debug for PickerUpdate {
@@ -282,23 +405,49 @@ impl fmt::Debug for PickerUpdate {
 
 /// The call a picker picks for.
 #[derive(Clone, Copy)]
-pub(crate) struct PickArgs<'a> {
-    pub(crate) metadata: &'a MetadataMap,
-    /// The request hash for ring_hash, when the config selector (xDS)
-    /// computed one.
-    pub(crate) hash: Option<u64>,
+#[non_exhaustive]
+pub struct PickArgs<'a> {
+    /// The method: `/package.Service/Method`.
+    pub path: &'a str,
+    /// The call's metadata.
+    pub metadata: &'a MetadataMap,
+    /// The call's request extensions: per-call attributes for the pick,
+    /// such as a [`RequestHash`] or an [`OverrideHost`].
+    pub extensions: &'a http::Extensions,
+}
+
+impl<'a> PickArgs<'a> {
+    /// The arguments of a pick for a call to `path`.
+    pub fn new(path: &'a str, metadata: &'a MetadataMap, extensions: &'a http::Extensions) -> Self {
+        PickArgs {
+            path,
+            metadata,
+            extensions,
+        }
+    }
+
+    /// The request hash for ring_hash, when the call's config chose one.
+    pub fn hash(&self) -> Option<u64> {
+        self.extensions.get::<RequestHash>().map(|h| h.0)
+    }
+
+    /// The host a stateful session asks for (gRFC A55), if any.
+    pub fn override_host(&self) -> Option<&OverrideHost> {
+        self.extensions.get::<OverrideHost>()
+    }
 }
 
 /// A picker snapshot: chooses the endpoint of each call, on the call path.
 ///
 /// It takes `&self`; a picker keeps what changes per pick (a rotation, a
 /// scheduler) in cells of its own, never state of its policy.
-pub(crate) trait EndpointPicker {
+pub trait EndpointPicker {
+    /// Picks for `call`.
     fn pick(&self, call: &PickArgs<'_>) -> PickResult;
 
     /// The endpoints it picks among, when it takes any ready endpoint
-    /// (round_robin, pick_first). A custom [`Picker`](super::Picker)
-    /// chooses among these instead.
+    /// (round_robin, pick_first). A custom
+    /// [`Picker`](crate::client::Picker) chooses among these instead.
     fn ready(&self) -> Option<&[EndpointId]> {
         None
     }
@@ -306,7 +455,7 @@ pub(crate) trait EndpointPicker {
 
 /// What a pick decided.
 #[derive(Debug)]
-pub(crate) enum PickResult {
+pub enum PickResult {
     /// Use this endpoint.
     Ready(Picked),
     /// Wait for the next picker.
@@ -321,13 +470,16 @@ pub(crate) enum PickResult {
 
 /// The endpoint a call goes to, and what to tell when it ends.
 #[derive(Debug)]
-pub(crate) struct Picked {
-    pub(crate) endpoint: EndpointId,
-    pub(crate) tracker: CallTracker,
+pub struct Picked {
+    /// The endpoint.
+    pub endpoint: EndpointId,
+    /// Finished with the call's outcome when it ends.
+    pub tracker: CallTracker,
 }
 
 impl Picked {
-    pub(crate) fn new(endpoint: EndpointId) -> Self {
+    /// A pick of `endpoint` with no tracking.
+    pub fn new(endpoint: EndpointId) -> Self {
         Picked {
             endpoint,
             tracker: CallTracker::default(),
@@ -339,7 +491,7 @@ impl Picked {
 /// ones by outcome. Calls write it through their [`CallTracker`]; its policy
 /// reads and resets it.
 #[derive(Debug, Default)]
-pub(crate) struct CallCounter {
+pub struct CallCounter {
     outstanding: Cell<u64>,
     succeeded: Cell<u64>,
     failed: Cell<u64>,
@@ -347,13 +499,13 @@ pub(crate) struct CallCounter {
 
 impl CallCounter {
     /// Calls started and not yet finished.
-    pub(crate) fn outstanding(&self) -> u64 {
+    pub fn outstanding(&self) -> u64 {
         self.outstanding.get()
     }
 
     /// The finished calls since the last call, as (succeeded, failed), and
     /// resets them.
-    pub(crate) fn take_results(&self) -> (u64, u64) {
+    pub fn take_results(&self) -> (u64, u64) {
         (self.succeeded.take(), self.failed.take())
     }
 }
@@ -361,14 +513,14 @@ impl CallCounter {
 /// Reports a call's end to the [`CallCounter`]s that track it. Dropping it
 /// without [`finish`](Self::finish) ends the call with no outcome counted.
 #[derive(Debug, Default)]
-pub(crate) struct CallTracker {
+pub struct CallTracker {
     first: Option<Rc<CallCounter>>,
     more: Vec<Rc<CallCounter>>,
 }
 
 impl CallTracker {
     /// Counts the call as open on `counter` until it ends.
-    pub(crate) fn track(&mut self, counter: Rc<CallCounter>) {
+    pub fn track(&mut self, counter: Rc<CallCounter>) {
         counter.outstanding.set(counter.outstanding.get() + 1);
         if self.first.is_none() {
             self.first = Some(counter);
@@ -378,7 +530,7 @@ impl CallTracker {
     }
 
     /// The call ended; `succeeded` is whether its status was OK.
-    pub(crate) fn finish(mut self, succeeded: bool) {
+    pub fn finish(mut self, succeeded: bool) {
         for counter in self.first.take().into_iter().chain(self.more.drain(..)) {
             counter
                 .outstanding
@@ -428,7 +580,7 @@ thread_local! {
 /// The picker for a state with no ready endpoint: idle exits idle,
 /// connecting queues, failure fails. The idle and connecting ones are
 /// shared, so a driver can tell an unchanged state by the picker.
-pub(crate) fn fixed_picker(state: &Connectivity) -> Rc<dyn EndpointPicker> {
+pub fn fixed_picker(state: &Connectivity) -> Rc<dyn EndpointPicker> {
     match state {
         Connectivity::Idle => EXIT_IDLE.with(Rc::clone),
         Connectivity::Connecting | Connectivity::Ready => QUEUE.with(Rc::clone),
@@ -509,10 +661,7 @@ pub(crate) fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant
 
 /// The config of a policy as its concrete type, or an error naming the
 /// policy that got it.
-pub(crate) fn config_of<T: Clone + 'static>(
-    config: &dyn LbConfig,
-    policy: &str,
-) -> Result<T, Status> {
+pub fn config_of<T: Clone + 'static>(config: &dyn LbConfig, policy: &str) -> Result<T, Status> {
     config
         .as_any()
         .downcast_ref::<T>()

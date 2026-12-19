@@ -42,19 +42,19 @@ impl Dialed {
     }
 }
 
-/// Dials `endpoint`, at `address` when a resolver found one, and starts
-/// HTTP/2 (or HTTP/3, when the endpoint asks for it) on the connection,
+/// Dials `endpoint`, at the first of `addresses` that answers when a
+/// resolver found some, and starts HTTP/2 (or HTTP/3, when the endpoint asks for it) on the connection,
 /// in a connection span of its own.
 pub(crate) async fn dial(
     endpoint: &Endpoint,
-    address: Option<SocketAddr>,
+    addresses: &[SocketAddr],
 ) -> Result<Dialed, Status> {
     let span = tracing::debug_span!(
         "grpc.client.connection",
         target = %endpoint.uri(),
         peer = Empty,
     );
-    let dialed = dial_in(endpoint, address, &span)
+    let dialed = dial_in(endpoint, addresses, &span)
         .instrument(span.clone())
         .await;
     if let Err(status) = &dialed {
@@ -65,13 +65,14 @@ pub(crate) async fn dial(
 
 async fn dial_in(
     endpoint: &Endpoint,
-    address: Option<SocketAddr>,
+    addresses: &[SocketAddr],
     span: &Span,
 ) -> Result<Dialed, Status> {
     #[cfg(feature = "http3")]
     if endpoint.is_http3() {
         #[cfg(not(grpc_compio_sim))]
         {
+            let address = addresses.first().copied();
             let transport = super::http3::connect(endpoint, address, None).await?;
             return Ok(Dialed::new((transport, None), None, address));
         }
@@ -83,8 +84,8 @@ async fn dial_in(
         )));
     }
     #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
-    if let Some(transport) = try_http3(endpoint, address).await {
-        return Ok(Dialed::new((transport, None), None, address));
+    if let Some(transport) = try_http3(endpoint, addresses.first().copied()).await {
+        return Ok(Dialed::new((transport, None), None, addresses.first().copied()));
     }
     let uri = endpoint.uri();
     let dialed = match endpoint.target() {
@@ -92,14 +93,15 @@ async fn dial_in(
             let (host, port) = proxy::authority_of(uri, endpoint.is_tls());
             let bare = host.trim_start_matches('[').trim_end_matches(']');
             if let Some(proxy) = endpoint.proxy_setting().for_target(bare, port) {
-                return through_proxy(endpoint, &proxy, address, host, port, span).await;
+                let first = addresses.first().copied();
+                return through_proxy(endpoint, &proxy, first, host, port, span).await;
             }
-            let addresses = match address {
-                Some(address) => vec![address],
-                None => endpoint
+            let addresses = match addresses {
+                [] => endpoint
                     .resolve()
                     .await
                     .map_err(|e| unavailable(format!("resolve {uri}: {e}")))?,
+                listed => listed.to_vec(),
             };
             let mut last = format!("dial {uri}: no addresses");
             let mut stream = None;

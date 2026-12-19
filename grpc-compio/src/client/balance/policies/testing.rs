@@ -193,7 +193,11 @@ impl Harness {
     }
 
     pub(super) fn pick_with(&self, hash: Option<u64>, metadata: &MetadataMap) -> PickResult {
-        let args = PickArgs { metadata, hash };
+        let mut extensions = http::Extensions::new();
+        if let Some(hash) = hash {
+            extensions.insert(super::RequestHash(hash));
+        }
+        let args = PickArgs::new("/test.Service/Method", metadata, &extensions);
         self.state
             .as_ref()
             .expect("a published picker")

@@ -38,13 +38,13 @@ use std::fmt;
 use std::future::Future;
 use std::rc::Rc;
 
-pub use self::balance::{Backend, PickInfo, Picker, Policy};
+pub use self::balance::policies as lb;
+pub use self::balance::{Backend, ConfiguredPolicy, PickInfo, Picker, Policy};
 pub(crate) use self::call::ResponseSource;
 pub use self::call::{CallEvent, ClientStream};
 use self::channel::ChannelShared;
 pub use self::config_selector::{
     CallConfig, CallFilter, ClientCallFilter, ConfigSelector, FilterRequest, FilterStart,
-    PickAttributes,
 };
 pub use self::core_aware::CoreAwareChannel;
 pub use self::endpoint::Endpoint;
@@ -53,7 +53,10 @@ pub use self::proxy::{Proxy, ProxyError};
 pub use self::registry::{
     BoxResolver, DEFAULT_PORT, Resolution, ResolverBuilder, ResolverRegistry, TargetUri,
 };
-pub use self::resolver::{DnsResolver, ManualResolver, Resolver, StaticResolver};
+pub use self::resolver::{
+    DnsResolver, ManualResolver, NameResolver, ResolvedEndpoint, Resolver, ResolverUpdate,
+    StaticResolver,
+};
 pub use self::tap::CallTap;
 pub use crate::connectivity::ConnectivityState;
 use crate::{Request, Status};
@@ -144,10 +147,37 @@ impl Channel {
     ///     Policy::RoundRobin,
     /// );
     /// ```
-    pub fn balance_with(template: Endpoint, resolver: impl Resolver, policy: Policy) -> Self {
-        Channel {
-            credentials: template.call_credentials_binding(),
-            shared: ChannelShared::from_resolver(template, resolver, policy),
+    pub fn balance_with(template: Endpoint, resolver: impl NameResolver, policy: Policy) -> Self {
+        Self::balanced(template, resolver).policy(policy).build()
+    }
+
+    /// Starts a balanced channel to the endpoints `resolver` finds, dialed
+    /// with the settings of `template`: set its policy and the registry
+    /// its resolver's service configs find policies in, then
+    /// [`build`](Balanced::build) it.
+    ///
+    /// ```
+    /// # use grpc_compio::client::{Channel, Endpoint, Policy, StaticResolver};
+    /// # use grpc_compio::client::lb::Registry;
+    /// let registry = Registry::default(); // and register more policies
+    /// let policy = Policy::from_json_with(&registry, r#"[{"round_robin": {}}]"#).unwrap();
+    /// let channel = Channel::balanced(
+    ///     Endpoint::from_static("http://backends:50051"),
+    ///     StaticResolver::new(["10.0.0.1:50051".parse().unwrap()]),
+    /// )
+    /// .policy(policy)
+    /// .registry(registry)
+    /// .build();
+    /// ```
+    pub fn balanced(template: Endpoint, resolver: impl NameResolver) -> Balanced {
+        let credentials = template.call_credentials_binding();
+        Balanced {
+            credentials,
+            make: Box::new(move |policy, registry| {
+                ChannelShared::from_resolver(template, resolver, policy, registry)
+            }),
+            policy: Policy::default(),
+            registry: None,
         }
     }
 
@@ -289,5 +319,48 @@ impl GrpcService for Channel {
             credentials.apply(path, request.metadata_mut()).await?;
         }
         self.shared.call(path, request, max_response_size).await
+    }
+}
+
+/// A balanced channel being set up: see [`Channel::balanced`].
+#[must_use = "a channel is made by `build`"]
+pub struct Balanced {
+    credentials: Option<Rc<crate::credentials::Binding>>,
+    make: Box<dyn FnOnce(Policy, Rc<lb::Registry>) -> Rc<ChannelShared>>,
+    policy: Policy,
+    registry: Option<lb::Registry>,
+}
+
+impl Balanced {
+    /// The channel's policy: what it uses unless its resolver's service
+    /// config names another. [`Policy::PickFirst`] by default.
+    pub fn policy(mut self, policy: Policy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Where the policies of service configs from the resolver are found,
+    /// with any a crate registered. [`lb::Registry::default`] by default.
+    pub fn registry(mut self, registry: lb::Registry) -> Self {
+        self.registry = Some(registry);
+        self
+    }
+
+    /// The channel. Nothing happens until its first call.
+    pub fn build(self) -> Channel {
+        let registry = Rc::new(self.registry.unwrap_or_default());
+        Channel {
+            shared: (self.make)(self.policy, registry),
+            credentials: self.credentials,
+        }
+    }
+}
+
+impl fmt::Debug for Balanced {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Balanced")
+            .field("policy", &self.policy)
+            .field("registry", &self.registry)
+            .finish_non_exhaustive()
     }
 }

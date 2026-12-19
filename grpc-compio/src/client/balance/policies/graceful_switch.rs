@@ -55,7 +55,11 @@ impl Slot {
 }
 
 /// A policy that may be swapped for another without a gap.
-pub(crate) struct GracefulSwitch {
+///
+/// It is a [`LoadBalancer`] that takes a config of any policy: the first
+/// update builds that policy, and an update with another policy's config
+/// switches to it gracefully (see the module docs).
+pub struct GracefulSwitch {
     current: Option<Slot>,
     pending: Option<Slot>,
     /// The last non-idle state of each endpoint of the last update.
@@ -64,7 +68,9 @@ pub(crate) struct GracefulSwitch {
 }
 
 impl GracefulSwitch {
-    pub(crate) fn new(seed: u64) -> Self {
+    /// No policy yet: the first update builds one. `seed` seeds the
+    /// policies' random choices.
+    pub fn new(seed: u64) -> Self {
         GracefulSwitch {
             current: None,
             pending: None,
@@ -75,10 +81,7 @@ impl GracefulSwitch {
 
     /// Endpoint states a new policy should hear (from before this switch
     /// existed).
-    pub(crate) fn seed_states(
-        &mut self,
-        states: impl IntoIterator<Item = (EndpointId, Connectivity)>,
-    ) {
+    pub fn seed_states(&mut self, states: impl IntoIterator<Item = (EndpointId, Connectivity)>) {
         for (id, state) in states {
             if !matches!(state, Connectivity::Idle) {
                 self.states.insert(id, state);
@@ -86,15 +89,13 @@ impl GracefulSwitch {
         }
     }
 
-    #[cfg(test)]
     /// The name of the policy in use, if any.
-    pub(crate) fn current_name(&self) -> Option<&'static str> {
+    pub fn current_name(&self) -> Option<&'static str> {
         self.current.as_ref().map(|s| s.name)
     }
 
-    #[cfg(test)]
     /// The name of the policy being switched to, if any.
-    pub(crate) fn pending_name(&self) -> Option<&'static str> {
+    pub fn pending_name(&self) -> Option<&'static str> {
         self.pending.as_ref().map(|s| s.name)
     }
 

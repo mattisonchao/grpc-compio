@@ -341,7 +341,7 @@ impl RingPicker {
                     Some(xxh64(joined.join(",").as_bytes(), 0))
                 }
             }
-            None => call.hash,
+            None => call.hash(),
         };
         match hash {
             Some(hash) => (hash, false),

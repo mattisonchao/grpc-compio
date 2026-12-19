@@ -7,7 +7,7 @@
 //! gRPC service config (`loadBalancingConfig`), through a registry of every
 //! policy grpc-compio has.
 
-pub(crate) mod policies;
+pub mod policies;
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -16,7 +16,6 @@ use std::rc::Rc;
 use http::Uri;
 
 use self::policies::{LbConfig, Registry};
-use super::PickAttributes;
 use super::service_config::{ServiceConfig, ServiceConfigError};
 use super::subchannel::SubchannelHandle;
 use crate::Status;
@@ -25,19 +24,23 @@ use crate::metadata::MetadataMap;
 /// What a subchannel connects to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Target {
-    /// An address from a resolver, dialed with the channel's template
-    /// endpoint.
-    Address(SocketAddr),
+    /// The addresses of a resolved endpoint, dialed in turn with the
+    /// channel's template endpoint.
+    Addresses(Rc<[SocketAddr]>),
     /// One of the endpoints of `Channel::balance_list`, by index.
     Endpoint(usize),
 }
 
 impl Target {
-    /// What ring_hash and random_subsetting hash it by: the address as
-    /// `ip:port`, or `endpoint-<index>` for a listed endpoint.
+    /// What ring_hash and random_subsetting hash it by when the resolver
+    /// gives no key: the first address as `ip:port`, or `endpoint-<index>`
+    /// for a listed endpoint.
     pub(crate) fn hash_key(&self) -> String {
         match self {
-            Target::Address(address) => address.to_string(),
+            Target::Addresses(addresses) => addresses
+                .first()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
             Target::Endpoint(i) => format!("endpoint-{i}"),
         }
     }
@@ -137,17 +140,37 @@ impl Policy {
     /// # Ok::<(), grpc_compio::client::service_config::ServiceConfigError>(())
     /// ```
     pub fn from_json(load_balancing_config: &str) -> Result<Self, ServiceConfigError> {
-        let value: serde_json::Value =
-            serde_json::from_str(load_balancing_config).map_err(ServiceConfigError::json)?;
-        let config = Registry::default().parse(&value)?;
+        Self::from_json_with(&Registry::default(), load_balancing_config)
+    }
+
+    /// As [`from_json`](Self::from_json), with the policies of `registry`.
+    pub fn from_json_with(
+        registry: &Registry,
+        load_balancing_config: &str,
+    ) -> Result<Self, ServiceConfigError> {
+        let config = registry.parse_json(load_balancing_config)?;
         Ok(Policy::Configured(ConfiguredPolicy { config }))
+    }
+
+    /// A policy from a config built by hand (or by another crate's code).
+    pub fn from_config(config: Rc<dyn LbConfig>) -> Self {
+        Policy::Configured(ConfiguredPolicy { config })
     }
 
     /// The policy a service config selects: its `loadBalancingConfig`, or
     /// the deprecated `loadBalancingPolicy`; [`Policy::PickFirst`] when it
     /// names none.
     pub fn from_service_config(config: &ServiceConfig) -> Result<Self, ServiceConfigError> {
-        Ok(match Registry::default().select(config)? {
+        Self::from_service_config_with(&Registry::default(), config)
+    }
+
+    /// As [`from_service_config`](Self::from_service_config), with the
+    /// policies of `registry`.
+    pub fn from_service_config_with(
+        registry: &Registry,
+        config: &ServiceConfig,
+    ) -> Result<Self, ServiceConfigError> {
+        Ok(match registry.select(config)? {
             Some(config) => Policy::Configured(ConfiguredPolicy { config }),
             None => Policy::PickFirst,
         })
@@ -220,37 +243,26 @@ pub trait Picker: 'static {
 pub struct PickInfo<'a> {
     path: &'a str,
     metadata: &'a MetadataMap,
-    attributes: Option<&'a PickAttributes>,
-    request_hash: Option<u64>,
+    extensions: &'a http::Extensions,
 }
 
 impl<'a> PickInfo<'a> {
-    /// The call's pick, with what its [`CallConfig`](crate::client::CallConfig)
-    /// gives the picker.
-    pub(crate) fn with_config(
+    pub(crate) fn new(
         path: &'a str,
         metadata: &'a MetadataMap,
-        attributes: &'a PickAttributes,
-        request_hash: Option<u64>,
+        extensions: &'a http::Extensions,
     ) -> Self {
         PickInfo {
             path,
             metadata,
-            attributes: Some(attributes),
-            request_hash,
+            extensions,
         }
     }
 
-    /// The values the call's [`ConfigSelector`](crate::client::ConfigSelector)
-    /// or its filters set for the picker, if any.
-    pub fn attributes(&self) -> Option<&'a PickAttributes> {
-        self.attributes.filter(|a| !a.is_empty())
-    }
-
-    /// The hash of the request, for hash-based policies, if the call's
-    /// config has one.
-    pub fn request_hash(&self) -> Option<u64> {
-        self.request_hash
+    /// The request's extensions: per-call values set by the caller or an
+    /// interceptor.
+    pub fn extensions(&self) -> &'a http::Extensions {
+        self.extensions
     }
 
     /// The method: `/package.Service/Method`.

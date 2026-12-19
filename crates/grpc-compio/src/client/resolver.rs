@@ -8,8 +8,10 @@ use std::rc::Rc;
 use std::task::{Poll, Waker};
 use std::time::{Duration, Instant};
 
-use crate::rt;
+use super::config_selector::ConfigSelector;
+use super::lb::Attributes;
 use crate::transport::Error;
+use crate::{Status, rt};
 
 /// How often [`DnsResolver`] looks its name up again: gRPC's 30 s.
 const DEFAULT_REFRESH: Duration = Duration::from_secs(30);
@@ -242,6 +244,55 @@ impl fmt::Debug for ManualResolver {
     }
 }
 
+/// What a [`NameResolver`] found: the endpoints, and optionally a service
+/// config and a config selector for the channel.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub struct ResolverUpdate {
+    /// The endpoints. An empty list fails calls until one arrives.
+    pub endpoints: Vec<ResolvedEndpoint>,
+    /// A service config, as JSON. The channel uses its load-balancing
+    /// policy (looked up in the channel's [`Registry`](super::lb::Registry));
+    /// without one, the channel's own policy applies. An invalid config is
+    /// ignored in favour of the last valid one, or fails calls if there was
+    /// none.
+    pub service_config: Option<String>,
+    /// What chooses each call's config, if the resolver has one (xDS does).
+    pub config_selector: Option<Rc<dyn ConfigSelector>>,
+}
+
+impl ResolverUpdate {
+    /// An update with these endpoints and nothing else.
+    pub fn new(endpoints: impl IntoIterator<Item = ResolvedEndpoint>) -> Self {
+        ResolverUpdate {
+            endpoints: endpoints.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
+    /// With this service config, in JSON.
+    pub fn with_service_config(mut self, json: impl Into<String>) -> Self {
+        self.service_config = Some(json.into());
+        self
+    }
+
+    /// With this config selector.
+    pub fn with_config_selector(mut self, selector: Rc<dyn ConfigSelector>) -> Self {
+        self.config_selector = Some(selector);
+        self
+    }
+}
+
+impl fmt::Debug for ResolverUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResolverUpdate")
+            .field("endpoints", &self.endpoints)
+            .field("service_config", &self.service_config)
+            .field("config_selector", &self.config_selector.is_some())
+            .finish()
+    }
+}
+
 impl Resolver for ManualResolver {
     async fn next(&mut self) -> Result<Vec<SocketAddr>, Error> {
         // Cancel safe: a push stays in the shared state until taken here.
@@ -262,5 +313,92 @@ impl Resolver for ManualResolver {
 
     fn resolve_now(&mut self) {
         self.shared.borrow_mut().resolve_now += 1;
+    }
+}
+
+/// One server, as a [`NameResolver`] found it.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ResolvedEndpoint {
+    /// Its addresses: its subchannel dials them in turn, one per attempt.
+    pub addresses: Vec<SocketAddr>,
+    /// Its weight (xDS: locality weight times endpoint weight).
+    pub weight: u32,
+    /// What ring_hash hashes it by; its first address by default.
+    pub hash_key: Option<Rc<str>>,
+    /// Its hierarchical path, for `priority` and `weighted_target` (xDS:
+    /// the priority and locality it is in).
+    pub path: Vec<Rc<str>>,
+    /// What else policies should know of it, by type.
+    pub attributes: Attributes,
+}
+
+impl ResolvedEndpoint {
+    /// An endpoint at `addresses`, of weight 1, with no path or attributes.
+    pub fn new(addresses: impl IntoIterator<Item = SocketAddr>) -> Self {
+        ResolvedEndpoint {
+            addresses: addresses.into_iter().collect(),
+            weight: 1,
+            hash_key: None,
+            path: Vec::new(),
+            attributes: Attributes::default(),
+        }
+    }
+
+    /// With this weight.
+    pub fn with_weight(mut self, weight: u32) -> Self {
+        self.weight = weight;
+        self
+    }
+
+    /// With this hash key.
+    pub fn with_hash_key(mut self, key: impl Into<Rc<str>>) -> Self {
+        self.hash_key = Some(key.into());
+        self
+    }
+
+    /// Under this hierarchical path.
+    pub fn with_path(mut self, path: impl IntoIterator<Item = impl Into<Rc<str>>>) -> Self {
+        self.path = path.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// With `value` among its attributes.
+    pub fn with_attribute<T: 'static>(mut self, value: T) -> Self {
+        self.attributes = self.attributes.with(value);
+        self
+    }
+}
+
+/// Produces the endpoints a balanced channel spreads calls across, with
+/// what policies need to know of them, and updates to them.
+///
+/// The richer form of [`Resolver`]: every `Resolver` is a `NameResolver`
+/// whose endpoints have one address each. The channel calls
+/// [`next`](NameResolver::next) in a loop on its own task; an error fails
+/// calls with its status until endpoints arrive, but keeps the endpoints,
+/// service config and config selector the channel has. `next` must be
+/// cancel safe.
+pub trait NameResolver: 'static {
+    /// Waits for the next update. The first call returns as soon as one is
+    /// known.
+    fn next(&mut self) -> impl Future<Output = Result<ResolverUpdate, Status>>;
+
+    /// A connection failed: look again soon if the resolver can.
+    fn resolve_now(&mut self) {}
+}
+
+impl<R: Resolver> NameResolver for R {
+    async fn next(&mut self) -> Result<ResolverUpdate, Status> {
+        match Resolver::next(self).await {
+            Ok(addresses) => Ok(ResolverUpdate::new(
+                addresses.into_iter().map(|a| ResolvedEndpoint::new([a])),
+            )),
+            Err(e) => Err(Status::unavailable(format!("name resolver error: {e}"))),
+        }
+    }
+
+    fn resolve_now(&mut self) {
+        Resolver::resolve_now(self);
     }
 }

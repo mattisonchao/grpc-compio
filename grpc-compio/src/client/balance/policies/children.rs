@@ -15,7 +15,7 @@ use crate::Status;
 
 /// How long a child no longer in use is kept, so that it is still connected
 /// if it comes back soon.
-pub(super) const RETENTION: Duration = Duration::from_secs(15 * 60);
+pub const CHILD_RETENTION: Duration = Duration::from_secs(15 * 60);
 
 pub(super) struct Child {
     pub(super) config: Rc<dyn LbConfig>,
@@ -28,8 +28,14 @@ pub(super) struct Child {
     pub(super) ignore_reresolution: bool,
 }
 
-/// The children of a parent policy, by name.
-pub(super) struct Children {
+/// The children of a parent policy, by name: what priority and
+/// weighted_target run their children with, and other parents can too.
+///
+/// Each child gets the endpoints whose hierarchical path starts with its
+/// name, with the name removed, and runs behind a [`GracefulSwitch`]. A
+/// child taken out of use is kept for [`CHILD_RETENTION`] (15 minutes) and then
+/// removed, unless it is used again.
+pub struct ChildManager {
     pub(super) map: BTreeMap<Rc<str>, Child>,
     /// The children each endpoint belongs to.
     routes: HashMap<EndpointId, Vec<Rc<str>>>,
@@ -41,9 +47,10 @@ pub(super) struct Children {
     rng: Rng,
 }
 
-impl Children {
-    pub(super) fn new(seed: u64) -> Self {
-        Children {
+impl ChildManager {
+    /// No children. `seed` seeds the children's random choices.
+    pub fn new(seed: u64) -> Self {
+        ChildManager {
             map: BTreeMap::new(),
             routes: HashMap::new(),
             states: HashMap::new(),
@@ -56,7 +63,7 @@ impl Children {
     /// Takes the endpoints of an update: each child gets those whose path
     /// starts with its name, with the name removed. Endpoints without a
     /// path go to no child. A resolver error goes to every child.
-    pub(super) fn set_endpoints(&mut self, endpoints: Result<Vec<Endpoint>, Status>) {
+    pub fn set_endpoints(&mut self, endpoints: Result<Vec<Endpoint>, Status>) {
         self.routes.clear();
         let list = match endpoints {
             Ok(list) => list,
@@ -94,7 +101,7 @@ impl Children {
     /// Updates child `name` with `config` and its endpoints, making it (or
     /// a new one, when its policy changed) first. Returns whether its state
     /// changed.
-    pub(super) fn update(
+    pub fn update(
         &mut self,
         name: &Rc<str>,
         config: Rc<dyn LbConfig>,
@@ -154,7 +161,7 @@ impl Children {
 
     /// Passes an endpoint's state to its children; returns those whose
     /// state changed.
-    pub(super) fn endpoint_state(
+    pub fn endpoint_state(
         &mut self,
         id: EndpointId,
         state: &Connectivity,
@@ -182,7 +189,7 @@ impl Children {
 
     /// Passes a load report to the endpoint's children; returns those whose
     /// state changed.
-    pub(super) fn load_report(
+    pub fn load_report(
         &mut self,
         id: EndpointId,
         report: &LoadReport,
@@ -203,7 +210,7 @@ impl Children {
     }
 
     /// Asks child `name` to exit idle; returns whether its state changed.
-    pub(super) fn exit_idle(&mut self, name: &str, now: Instant, out: &mut Output) -> bool {
+    pub fn exit_idle(&mut self, name: &str, now: Instant, out: &mut Output) -> bool {
         let Some(child) = self.map.get_mut(name) else {
             return false;
         };
@@ -211,21 +218,37 @@ impl Children {
         self.absorb(name, out)
     }
 
-    /// Keeps child `name` out of use, and removes it after [`RETENTION`]
+    /// Keeps child `name` out of use, and removes it after [`CHILD_RETENTION`]
     /// unless it is used again.
-    pub(super) fn deactivate(&mut self, name: &str, now: Instant) {
+    pub fn deactivate(&mut self, name: &str, now: Instant) {
         if let Some(child) = self.map.get_mut(name) {
-            child.remove_at.get_or_insert(now + RETENTION);
+            child.remove_at.get_or_insert(now + CHILD_RETENTION);
         }
     }
 
+    /// The state child `name` last published; connecting until it
+    /// publishes. `None` for no such child.
+    pub fn state(&self, name: &str) -> Option<&PickerUpdate> {
+        self.map.get(name).map(|c| &c.state)
+    }
+
+    /// The children's names, in order.
+    pub fn names(&self) -> impl Iterator<Item = &Rc<str>> {
+        self.map.keys()
+    }
+
+    /// Whether child `name` exists and is in use.
+    pub fn is_active(&self, name: &str) -> bool {
+        self.map.get(name).is_some_and(|c| c.remove_at.is_none())
+    }
+
     /// Drops child `name` now.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(super) fn remove(&mut self, name: &str) {
+    pub fn remove(&mut self, name: &str) {
         self.map.remove(name);
     }
 
-    pub(super) fn reactivate(&mut self, name: &str) {
+    /// Puts child `name` back in use.
+    pub fn reactivate(&mut self, name: &str) {
         if let Some(child) = self.map.get_mut(name) {
             child.remove_at = None;
         }
@@ -233,7 +256,7 @@ impl Children {
 
     /// Runs the children's due timers and removes children kept out of use
     /// for long enough. Returns the children whose state changed.
-    pub(super) fn timer(&mut self, now: Instant, out: &mut Output) -> Vec<Rc<str>> {
+    pub fn timer(&mut self, now: Instant, out: &mut Output) -> Vec<Rc<str>> {
         self.map
             .retain(|_, c| c.remove_at.is_none_or(|at| at > now));
         let due: Vec<Rc<str>> = self
@@ -251,7 +274,8 @@ impl Children {
             .collect()
     }
 
-    pub(super) fn poll_timeout(&self) -> Option<Instant> {
+    /// When [`timer`](Self::timer) is next needed.
+    pub fn poll_timeout(&self) -> Option<Instant> {
         self.map
             .values()
             .map(|c| earliest(c.remove_at, c.policy.poll_timeout()))

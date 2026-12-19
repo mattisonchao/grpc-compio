@@ -9,11 +9,15 @@ use std::rc::Rc;
 use serde_json::{Map, Value};
 
 use super::LoadBalancer;
+pub use crate::client::service_config::json::Errors as ConfigErrors;
 use crate::client::service_config::json::{self, Errors};
 use crate::client::service_config::{ServiceConfig, ServiceConfigError};
 
 /// A policy's parsed and validated config. It builds the policy.
-pub(crate) trait LbConfig: fmt::Debug + 'static {
+///
+/// Parents keep their children's configs as `Rc<dyn LbConfig>`; a policy
+/// reads its own back with [`config_of`](super::config_of).
+pub trait LbConfig: fmt::Debug + 'static {
     /// The name of the policy, as in `loadBalancingConfig`.
     fn name(&self) -> &'static str;
 
@@ -24,8 +28,8 @@ pub(crate) trait LbConfig: fmt::Debug + 'static {
     fn as_any(&self) -> &dyn Any;
 }
 
-/// Parses the config of one policy.
-pub(crate) trait PolicyBuilder {
+/// A policy's name and the parser of its config: what a [`Registry`] holds.
+pub trait PolicyBuilder {
     /// The name of the policy, as in `loadBalancingConfig`.
     fn name(&self) -> &'static str;
 
@@ -42,15 +46,20 @@ pub(crate) trait PolicyBuilder {
 }
 
 /// The policies a channel knows, by name.
+///
+/// [`Registry::default`] has every policy grpc-compio implements. Other
+/// crates [`register`](Registry::register) theirs, and give the registry to
+/// a channel with [`Balanced::registry`](crate::client::Balanced::registry).
 #[derive(Clone)]
-pub(crate) struct Registry {
+pub struct Registry {
     builders: HashMap<&'static str, Rc<dyn PolicyBuilder>>,
 }
 
 impl Default for Registry {
-    /// pick_first, round_robin, ring_hash, least_request,
-    /// weighted_round_robin, outlier_detection, priority and
-    /// weighted_target, under their gRPC names.
+    /// `pick_first`, `round_robin`, `ring_hash_experimental`,
+    /// `least_request_experimental`, `weighted_round_robin`,
+    /// `outlier_detection_experimental`, `priority_experimental`,
+    /// `weighted_target_experimental` and `random_subsetting_experimental`.
     fn default() -> Self {
         let mut registry = Registry {
             builders: HashMap::new(),
@@ -80,18 +89,19 @@ impl fmt::Debug for Registry {
 
 impl Registry {
     /// Adds a policy, replacing one of the same name.
-    pub(crate) fn register(&mut self, builder: impl PolicyBuilder + 'static) {
+    pub fn register(&mut self, builder: impl PolicyBuilder + 'static) {
         self.builders.insert(builder.name(), Rc::new(builder));
     }
 
-    pub(crate) fn get(&self, name: &str) -> Option<&dyn PolicyBuilder> {
+    /// The builder of policy `name`, if registered.
+    pub fn get(&self, name: &str) -> Option<&dyn PolicyBuilder> {
         self.builders.get(name).map(|b| &**b)
     }
 
     /// Parses a `loadBalancingConfig` list: the config of its first entry
     /// whose policy is registered. Entries of unknown policies are skipped,
     /// but an invalid config of the chosen one is an error, as gRPC does.
-    pub(crate) fn parse_list(
+    pub fn parse_list(
         &self,
         list: &Value,
         path: &str,
@@ -117,8 +127,14 @@ impl Registry {
         None
     }
 
+    /// Parses a `loadBalancingConfig` list, as JSON.
+    pub fn parse_json(&self, list: &str) -> Result<Rc<dyn LbConfig>, ServiceConfigError> {
+        let value: Value = serde_json::from_str(list).map_err(ServiceConfigError::json)?;
+        self.parse(&value)
+    }
+
     /// Parses a `loadBalancingConfig` list on its own.
-    pub(crate) fn parse(&self, list: &Value) -> Result<Rc<dyn LbConfig>, ServiceConfigError> {
+    pub fn parse(&self, list: &Value) -> Result<Rc<dyn LbConfig>, ServiceConfigError> {
         let mut errors = Errors::default();
         let config = self.parse_list(list, "loadBalancingConfig", &mut errors);
         let config = errors.into_result(config)?;
@@ -129,7 +145,7 @@ impl Registry {
     /// else the policy its deprecated `loadBalancingPolicy` names (in any
     /// case, with its default config). `None` when it selects none: the
     /// channel then uses its default policy.
-    pub(crate) fn select(
+    pub fn select(
         &self,
         config: &ServiceConfig,
     ) -> Result<Option<Rc<dyn LbConfig>>, ServiceConfigError> {

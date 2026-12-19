@@ -8,8 +8,6 @@
 //!
 //! [`ServiceConfig`]: super::service_config::ServiceConfig
 
-use std::any::{Any, TypeId};
-use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -71,9 +69,14 @@ pub trait ConfigSelector: 'static {
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct CallConfig {
-    /// Values handed to the load-balancing picker with this call.
-    pub pick_attributes: PickAttributes,
-    /// A hash of the request, for hash-based policies such as ring_hash.
+    /// Values for the load-balancing picker, by type: they join the call's
+    /// request extensions, which pickers read through
+    /// [`PickArgs::extensions`](crate::client::lb::PickArgs::extensions).
+    /// xDS puts the cluster a route chose here.
+    pub extensions: http::Extensions,
+    /// A hash of the request, for hash-based policies such as ring_hash: it
+    /// goes into the call's extensions as a
+    /// [`RequestHash`](crate::client::lb::RequestHash).
     pub request_hash: Option<u64>,
     /// The call's timeout. The call's own deadline still applies: whichever
     /// ends first wins (see [`CallConfig::deadline`]).
@@ -110,7 +113,7 @@ impl CallConfig {
 impl fmt::Debug for CallConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CallConfig")
-            .field("pick_attributes", &self.pick_attributes)
+            .field("extensions", &self.extensions.len())
             .field("request_hash", &self.request_hash)
             .field("timeout", &self.timeout)
             .field("retry_policy", &self.retry_policy)
@@ -142,62 +145,6 @@ impl ConfigSelector for ServiceConfig {
             max_response_message_bytes: method.max_response_message_bytes(),
             ..CallConfig::default()
         })
-    }
-}
-
-/// Typed values a [`ConfigSelector`] or a filter hands to the
-/// load-balancing picker with one call, one per type.
-///
-/// It is the client's per-core counterpart of `http::Extensions`: values
-/// need not be `Send`, and clones share them.
-///
-/// ```
-/// use grpc_compio::client::PickAttributes;
-///
-/// #[derive(Debug, PartialEq)]
-/// struct OverrideHost(String);
-///
-/// let mut attrs = PickAttributes::new();
-/// attrs.insert(OverrideHost("10.0.0.7:443".into()));
-/// assert_eq!(attrs.get::<OverrideHost>(), Some(&OverrideHost("10.0.0.7:443".into())));
-/// ```
-#[derive(Clone, Default)]
-pub struct PickAttributes {
-    values: HashMap<TypeId, Rc<dyn Any>>,
-}
-
-impl PickAttributes {
-    /// No attributes.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Sets the value of type `T`, replacing any before.
-    pub fn insert<T: 'static>(&mut self, value: T) {
-        self.values.insert(TypeId::of::<T>(), Rc::new(value));
-    }
-
-    /// The value of type `T`, if set.
-    pub fn get<T: 'static>(&self) -> Option<&T> {
-        self.values.get(&TypeId::of::<T>())?.downcast_ref()
-    }
-
-    /// Removes the value of type `T`, reporting whether there was one.
-    pub fn remove<T: 'static>(&mut self) -> bool {
-        self.values.remove(&TypeId::of::<T>()).is_some()
-    }
-
-    /// Whether no value is set.
-    pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
-    }
-}
-
-impl fmt::Debug for PickAttributes {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PickAttributes")
-            .field("len", &self.values.len())
-            .finish()
     }
 }
 
@@ -288,8 +235,8 @@ pub struct FilterRequest<'a> {
     pub method_path: &'a str,
     /// The call's request metadata.
     pub metadata: &'a mut MetadataMap,
-    /// What the picker will be told.
-    pub pick_attributes: &'a mut PickAttributes,
+    /// The call's request extensions, which the picker sees.
+    pub extensions: &'a mut http::Extensions,
 }
 
 impl<'a> FilterRequest<'a> {
@@ -297,12 +244,12 @@ impl<'a> FilterRequest<'a> {
     pub fn new(
         method_path: &'a str,
         metadata: &'a mut MetadataMap,
-        pick_attributes: &'a mut PickAttributes,
+        extensions: &'a mut http::Extensions,
     ) -> Self {
         FilterRequest {
             method_path,
             metadata,
-            pick_attributes,
+            extensions,
         }
     }
 }

@@ -22,11 +22,14 @@ use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
 use crate::Status;
+use crate::client::balance::policies::Registry;
 use crate::client::balance::policies::{
     CallTracker, Connectivity, Endpoint, EndpointPicker, GracefulSwitch, LbConfig, LoadBalancer,
     LoadReport, Output, PickArgs, PickResult, Rng, Update, fixed_picker,
 };
 use crate::client::balance::{Policy, SubchannelId, SubchannelState, Target};
+use crate::client::resolver::{ConfigSelector, ResolvedEndpoint, ResolverUpdate};
+use crate::client::service_config::ServiceConfig;
 
 /// What happened, as the channel's driver saw it.
 #[derive(Debug, Clone)]
@@ -35,7 +38,7 @@ pub(crate) enum Event {
     /// snapshot said the channel is idle.
     ExitIdle,
     /// The resolver produced an address list, or failed.
-    Resolved(Result<Vec<Target>, Status>),
+    Resolved(Result<ResolverUpdate, Status>),
     /// A subchannel's connectivity changed.
     Subchannel {
         id: SubchannelId,
@@ -87,7 +90,11 @@ pub(crate) enum Action {
 pub(crate) struct View<'a> {
     pub(crate) state: &'a Connectivity,
     pub(crate) picker: &'a Rc<dyn EndpointPicker>,
+    pub(crate) config_selector: Option<&'a Rc<dyn ConfigSelector>>,
 }
+
+/// Marks the endpoints of `Channel::balance_list` by their index.
+struct ListIndex(usize);
 
 struct Sub {
     target: Target,
@@ -97,7 +104,16 @@ struct Sub {
 /// The state machine of one channel.
 pub(crate) struct ChannelOwner {
     kind: Policy,
-    config: Rc<dyn LbConfig>,
+    /// The config of the channel's own policy.
+    default_config: Rc<dyn LbConfig>,
+    /// Where service configs from the resolver find their policies.
+    registry: Rc<Registry>,
+    /// The policy config of the last valid service config from the
+    /// resolver (`Some(None)`: one that names no policy); `None` before
+    /// any.
+    resolver_config: Option<Option<Rc<dyn LbConfig>>>,
+    /// The resolver's config selector, if it gave one.
+    config_selector: Option<Rc<dyn ConfigSelector>>,
     lb: GracefulSwitch,
     subchannels: BTreeMap<SubchannelId, Sub>,
     by_target: HashMap<Target, SubchannelId>,
@@ -111,7 +127,7 @@ pub(crate) struct ChannelOwner {
     resolver_started: bool,
     /// The latest resolver result, handed to the policy when it becomes
     /// active.
-    latest: Option<Result<Vec<Target>, Status>>,
+    latest: Option<Result<ResolverUpdate, Status>>,
     rng: Rng,
     out: Output,
 }
@@ -126,13 +142,17 @@ fn connectivity(state: &SubchannelState) -> Connectivity {
 }
 
 impl ChannelOwner {
-    /// A channel whose addresses come from a resolver. `seed` seeds the
-    /// policy's random choices.
-    pub(crate) fn new(policy: Policy, seed: u64) -> Self {
+    /// A channel whose endpoints come from a resolver, and whose
+    /// resolver's service configs name policies of `registry`. `seed` seeds
+    /// the policy's random choices.
+    pub(crate) fn new(policy: Policy, registry: Rc<Registry>, seed: u64) -> Self {
         let mut rng = Rng::new(seed);
         ChannelOwner {
-            config: policy.config().0,
+            default_config: policy.config().0,
             kind: policy,
+            registry,
+            resolver_config: None,
+            config_selector: None,
             lb: GracefulSwitch::new(rng.next_u64()),
             subchannels: BTreeMap::new(),
             by_target: HashMap::new(),
@@ -147,12 +167,14 @@ impl ChannelOwner {
         }
     }
 
-    /// A channel to a fixed list of targets, with no resolver to start.
-    pub(crate) fn with_targets(policy: Policy, targets: Vec<Target>, seed: u64) -> Self {
+    /// A channel to the `count` endpoints of `Channel::balance_list`
+    /// ([`Target::Endpoint`]), with no resolver to start.
+    pub(crate) fn with_endpoints(policy: Policy, count: usize, seed: u64) -> Self {
+        let listed = (0..count).map(|i| ResolvedEndpoint::new([]).with_attribute(ListIndex(i)));
         ChannelOwner {
-            latest: Some(Ok(targets)),
+            latest: Some(Ok(ResolverUpdate::new(listed))),
             resolver_started: true,
-            ..Self::new(policy, seed)
+            ..Self::new(policy, Rc::new(Registry::default()), seed)
         }
     }
 
@@ -166,6 +188,7 @@ impl ChannelOwner {
         View {
             state: &self.state,
             picker: &self.picker,
+            config_selector: self.config_selector.as_ref(),
         }
     }
 
@@ -285,14 +308,59 @@ impl ChannelOwner {
         }
     }
 
-    /// Gives the policy a resolver result: subchannels for new addresses
-    /// first, then the update, then the removal of addresses that went.
-    fn apply(&mut self, update: Result<Vec<Target>, Status>, now: Instant, out: &mut Vec<Action>) {
+    /// The policy config in force: the resolver's service config's, or the
+    /// channel's own.
+    fn config(&self) -> Rc<dyn LbConfig> {
+        match &self.resolver_config {
+            Some(Some(config)) => config.clone(),
+            _ => self.default_config.clone(),
+        }
+    }
+
+    /// Reads the service config of an update. An invalid one keeps the last
+    /// valid one; with none before, it is the update's error.
+    fn take_service_config(&mut self, json: Option<&str>) -> Result<(), Status> {
+        let Some(json) = json else {
+            self.resolver_config = Some(None);
+            return Ok(());
+        };
+        let selected = ServiceConfig::parse(json).and_then(|sc| self.registry.select(&sc));
+        match selected {
+            Ok(config) => {
+                self.resolver_config = Some(config);
+                Ok(())
+            }
+            Err(e) if self.resolver_config.is_some() => {
+                tracing::warn!(error = %e, "ignoring an invalid service config from the resolver");
+                Ok(())
+            }
+            Err(e) => Err(Status::unavailable(format!("invalid service config: {e}"))),
+        }
+    }
+
+    /// Gives the policy a resolver result: subchannels for new endpoints
+    /// first, then the update, then the removal of endpoints that went. An
+    /// error keeps the endpoints, the config and the config selector.
+    fn apply(
+        &mut self,
+        update: Result<ResolverUpdate, Status>,
+        now: Instant,
+        out: &mut Vec<Action>,
+    ) {
         let mut removed = Vec::new();
-        let endpoints = update.map(|targets| {
+        let update = update.and_then(|update| {
+            self.take_service_config(update.service_config.as_deref())?;
+            self.config_selector = update.config_selector;
+            Ok(update.endpoints)
+        });
+        let endpoints = update.map(|resolved| {
             let mut keep = HashSet::new();
-            let mut endpoints = Vec::with_capacity(targets.len());
-            for target in targets {
+            let mut endpoints = Vec::with_capacity(resolved.len());
+            for e in resolved {
+                let target = match e.attributes.get::<ListIndex>() {
+                    Some(ListIndex(i)) => Target::Endpoint(*i),
+                    None => Target::Addresses(e.addresses.into()),
+                };
                 let id = match self.by_target.get(&target) {
                     Some(id) => *id,
                     None => {
@@ -314,7 +382,15 @@ impl ChannelOwner {
                     }
                 };
                 if keep.insert(id) {
-                    endpoints.push(Endpoint::new(id, target.hash_key()));
+                    let mut endpoint =
+                        Endpoint::new(id, e.hash_key.unwrap_or_else(|| target.hash_key().into()));
+                    if let Target::Addresses(addresses) = &target {
+                        endpoint.addresses = addresses.clone();
+                    }
+                    endpoint.weight = e.weight;
+                    endpoint.path = e.path;
+                    endpoint.attributes = e.attributes;
+                    endpoints.push(endpoint);
                 }
             }
             removed = self
@@ -330,7 +406,7 @@ impl ChannelOwner {
         let _ = self.lb.update(
             Update {
                 endpoints,
-                config: self.config.clone(),
+                config: self.config(),
             },
             now,
             &mut self.out,
@@ -387,6 +463,7 @@ pub(crate) struct Snapshot<H> {
     /// What a custom picker chooses among, and their ids.
     ready: Box<[H]>,
     ready_ids: Box<[SubchannelId]>,
+    config_selector: Option<Rc<dyn ConfigSelector>>,
 }
 
 impl<H> std::fmt::Debug for Snapshot<H> {
@@ -430,6 +507,7 @@ impl<H> Snapshot<H> {
             handles: BTreeMap::new(),
             ready: Box::new([]),
             ready_ids: Box::new([]),
+            config_selector: None,
         }
     }
 
@@ -446,6 +524,7 @@ impl<H> Snapshot<H> {
             handles,
             ready,
             ready_ids,
+            config_selector: view.config_selector.cloned(),
         }
     }
 
@@ -491,14 +570,10 @@ impl<H> Snapshot<H> {
         self.state.is_ready()
     }
 
-    /// The channel's connectivity state, as this snapshot shows it.
-    pub(crate) fn connectivity(&self) -> ConnectivityState {
-        match self {
-            Snapshot::Idle => ConnectivityState::Idle,
-            Snapshot::Connecting => ConnectivityState::Connecting,
-            Snapshot::Ready(_) => ConnectivityState::Ready,
-            Snapshot::Failed(_) => ConnectivityState::TransientFailure,
-        }
+    /// The resolver's config selector, for the call path to consult.
+    #[allow(dead_code)]
+    pub(crate) fn config_selector(&self) -> Option<&Rc<dyn ConfigSelector>> {
+        self.config_selector.as_ref()
     }
 }
 

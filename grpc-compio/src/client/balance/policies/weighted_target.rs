@@ -4,7 +4,7 @@
 //!
 //! Its state is ready if a target is, else connecting if one is, else idle
 //! if one is, else failing. A target removed from the config is kept, out of
-//! use, for [`RETENTION`](super::children::RETENTION) in case it comes back.
+//! use, for [`CHILD_RETENTION`](super::children::CHILD_RETENTION) in case it comes back.
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use serde_json::{Map, Value};
 
-use super::children::Children;
+use super::children::ChildManager;
 use super::{
     Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
     PickResult, PickRng, PolicyBuilder, Registry, Rng, Update, config_of, no_endpoints,
@@ -93,7 +93,7 @@ impl LbConfig for Config {
         let mut rng = Rng::new(seed);
         Box::new(WeightedTarget {
             config: self.clone(),
-            children: Children::new(rng.next_u64()),
+            children: ChildManager::new(rng.next_u64()),
             rng,
         })
     }
@@ -105,7 +105,7 @@ impl LbConfig for Config {
 
 struct WeightedTarget {
     config: Config,
-    children: Children,
+    children: ChildManager,
     rng: Rng,
 }
 
@@ -252,7 +252,7 @@ impl EndpointPicker for WeightedPicker {
 mod tests {
     use std::time::Duration;
 
-    use super::super::children::RETENTION;
+    use super::super::children::CHILD_RETENTION;
     use super::super::testing::{Harness, S, config_errors, endpoint_at, failure};
     use super::*;
 
@@ -325,7 +325,7 @@ mod tests {
         h.reconfigure(only_b, ab()).unwrap();
         assert_eq!(h.spread(20).keys().copied().collect::<Vec<_>>(), [3]);
         assert!(h.lb.poll_timeout().is_some());
-        h.advance(RETENTION + Duration::from_secs(1));
+        h.advance(CHILD_RETENTION + Duration::from_secs(1));
         assert_eq!(h.lb.poll_timeout(), None);
         // Back: a new child, which learns endpoints 1 and 2 are ready.
         h.reconfigure(AB, ab()).unwrap();

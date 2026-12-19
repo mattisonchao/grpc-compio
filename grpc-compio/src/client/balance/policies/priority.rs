@@ -6,7 +6,7 @@
 //! went back to connecting, gets [`FAILOVER_TIMEOUT`] to become ready or
 //! idle before the next priority is tried too. A child that is ready or idle
 //! is used, and every child below it is deactivated: kept for
-//! [`RETENTION`](super::children::RETENTION) and removed unless it is used
+//! [`CHILD_RETENTION`](super::children::CHILD_RETENTION) and removed unless it is used
 //! again. When every child fails, the lowest priority's failure is
 //! published.
 
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
-use super::children::Children;
+use super::children::ChildManager;
 use super::registry::optional;
 use super::{
     Connectivity, EndpointId, FixedPicker, LbConfig, LoadBalancer, LoadReport, Output,
@@ -137,7 +137,7 @@ impl LbConfig for Config {
     fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
         Box::new(Priority {
             config: self.clone(),
-            children: Children::new(seed),
+            children: ChildManager::new(seed),
             failover_at: HashMap::new(),
             was_up: HashSet::new(),
             current: None,
@@ -151,7 +151,7 @@ impl LbConfig for Config {
 
 struct Priority {
     config: Config,
-    children: Children,
+    children: ChildManager,
     /// Children given time to connect, and until when.
     failover_at: HashMap<Rc<str>, Instant>,
     /// Children whose last state was ready or idle.
@@ -349,7 +349,7 @@ impl LoadBalancer for Priority {
 
 #[cfg(test)]
 mod tests {
-    use super::super::children::RETENTION;
+    use super::super::children::CHILD_RETENTION;
     use super::super::testing::{Harness, S, config_errors, endpoint_at, failure, kind};
     use super::*;
 
@@ -481,13 +481,13 @@ mod tests {
         assert_eq!(h.picked(), 2);
         // p0 is back: p1 is deactivated, kept for the retention time.
         h.set(1, Connectivity::Ready);
-        h.advance(RETENTION - Duration::from_secs(1));
+        h.advance(CHILD_RETENTION - Duration::from_secs(1));
         h.set(1, failure("p0 down again"));
         // p1 still exists, ready: used at once.
         assert_eq!(h.picked(), 2);
         h.set(1, Connectivity::Ready);
         h.connects();
-        h.advance(RETENTION);
+        h.advance(CHILD_RETENTION);
         // p1 was removed: when p0 fails, a new p1 starts from idle.
         h.set(1, failure("p0 down"));
         assert_eq!(h.state(), S::Ready, "endpoint 2 is still ready");

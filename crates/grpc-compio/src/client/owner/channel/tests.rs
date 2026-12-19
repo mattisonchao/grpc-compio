@@ -11,8 +11,17 @@ use std::collections::BTreeSet;
 use super::*;
 use crate::metadata::MetadataMap;
 
-fn addr(n: u8) -> Target {
-    Target::Address(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, n)), 1))
+fn addr(n: u8) -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, n)), 1)
+}
+
+/// An update with an endpoint per address `ns`.
+fn update(ns: &[u8]) -> ResolverUpdate {
+    ResolverUpdate::new(ns.iter().map(|n| ResolvedEndpoint::new([addr(*n)])))
+}
+
+fn owner(policy: Policy) -> ChannelOwner {
+    ChannelOwner::new(policy, Rc::new(Registry::default()), 1)
 }
 
 fn show(action: &Action) -> String {
@@ -20,7 +29,7 @@ fn show(action: &Action) -> String {
         Action::StartResolver => "start resolver".into(),
         Action::RequestResolution => "resolve now".into(),
         Action::CreateSubchannel { id, target } => match target {
-            Target::Address(a) => format!("create {id} {}", a.ip()),
+            Target::Addresses(a) => format!("create {id} {}", a[0].ip()),
             Target::Endpoint(i) => format!("create {id} endpoint {i}"),
         },
         Action::ConnectSubchannel { id } => format!("connect {id}"),
@@ -38,7 +47,7 @@ struct H {
 impl H {
     fn new(policy: Policy) -> Self {
         H {
-            owner: ChannelOwner::new(policy, 1),
+            owner: owner(policy),
             now: Instant::now(),
         }
     }
@@ -50,10 +59,7 @@ impl H {
     }
 
     fn resolved(&mut self, targets: &[u8]) -> Vec<String> {
-        self.ev(Event::Resolved(Ok(targets
-            .iter()
-            .map(|n| addr(*n))
-            .collect())))
+        self.ev(Event::Resolved(Ok(update(targets))))
     }
 
     fn sub(&mut self, id: SubchannelId, state: SubchannelState) -> Vec<String> {
@@ -118,11 +124,7 @@ fn a_list_known_before_the_first_call_is_used_then() {
 #[test]
 fn a_fixed_list_has_no_resolver() {
     let mut h = H {
-        owner: ChannelOwner::with_targets(
-            Policy::RoundRobin,
-            vec![Target::Endpoint(0), Target::Endpoint(1)],
-            1,
-        ),
+        owner: ChannelOwner::with_endpoints(Policy::RoundRobin, 2, 1),
         now: Instant::now(),
     };
     assert_eq!(
@@ -366,21 +368,20 @@ fn the_policy_timer_and_load_reports_reach_the_policy() {
 
 // Snapshots.
 
-fn args(metadata: &MetadataMap) -> PickArgs<'_> {
-    PickArgs {
-        metadata,
-        hash: None,
+fn args<'a>(metadata: &'a MetadataMap) -> PickArgs<'a> {
+    thread_local! {
+        static NONE: &'static http::Extensions = Box::leak(Box::new(http::Extensions::new()));
     }
+    PickArgs::new("/a/b", metadata, NONE.with(|e| *e))
 }
 
 /// A ready snapshot over handles `ids`, round_robin-style.
 fn ready_snapshot(ids: &[u8]) -> Snapshot<u8> {
-    let mut owner = ChannelOwner::new(Policy::RoundRobin, 1);
+    let mut owner = owner(Policy::RoundRobin);
     let now = Instant::now();
     let mut out = Vec::new();
     owner.handle(Event::ExitIdle, now, &mut out);
-    let targets = ids.iter().map(|n| addr(*n)).collect();
-    owner.handle(Event::Resolved(Ok(targets)), now, &mut out);
+    owner.handle(Event::Resolved(Ok(update(ids))), now, &mut out);
     for id in 1..=ids.len() as u64 {
         let state = SubchannelState::Ready;
         owner.handle(Event::Subchannel { id, state }, now, &mut out);
@@ -410,11 +411,11 @@ fn a_snapshot_tells_calls_what_to_do() {
             connect: None
         }
     ));
-    let mut owner = ChannelOwner::new(Policy::PickFirst, 1);
+    let mut owner = owner(Policy::PickFirst);
     let now = Instant::now();
     let mut out = Vec::new();
     owner.handle(Event::ExitIdle, now, &mut out);
-    owner.handle(Event::Resolved(Ok(vec![addr(1)])), now, &mut out);
+    owner.handle(Event::Resolved(Ok(update(&[1]))), now, &mut out);
     let connecting: Snapshot<u8> =
         Snapshot::new(owner.view(), BTreeMap::new(), Box::new([]), Box::new([]));
     assert!(matches!(
