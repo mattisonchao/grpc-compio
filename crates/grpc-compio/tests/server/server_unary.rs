@@ -242,6 +242,8 @@ fn unary_echo_with_metadata() {
         assert_eq!(a.headers["x-echo"], "hi");
         assert_eq!(a.message().text, "echo: hello");
         assert_eq!(a.code(), Code::Ok);
+        // An OK status still names its (empty) message, as grpc-go sends it.
+        assert_eq!(a.trailers.as_ref().unwrap()["grpc-message"], "");
         drop(h2);
         stop.fire();
         serving.await.unwrap().unwrap();
@@ -259,6 +261,8 @@ fn handler_error_is_trailers_only_with_metadata() {
         let status = Status::from_header_map(&a.headers).unwrap();
         assert_eq!(status.code(), Code::NotFound);
         assert_eq!(status.message(), "no such thing: café 100%");
+        // On the wire: spaces as they are; `%` and UTF-8 escaped.
+        assert_eq!(a.headers["grpc-message"], "no such thing: caf%C3%A9 100%25");
         assert_eq!(a.headers["x-trailer"], "t");
         drop(h2);
         stop.fire();

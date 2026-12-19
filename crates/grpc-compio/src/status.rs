@@ -13,10 +13,11 @@ use crate::util::base64::{STANDARD, STANDARD_NO_PAD};
 
 type DynError = dyn Error + Send + Sync + 'static;
 
-/// Bytes escaped in `grpc-message`. The spec requires escaping everything
-/// outside printable ASCII and `%`; spaces are escaped too, which every
-/// decoder accepts.
-const MESSAGE_ESCAPES: &AsciiSet = &CONTROLS.add(b' ').add(b'%');
+/// Bytes escaped in `grpc-message`, as the spec says: those outside
+/// 0x20-0x7E, and `%`. `percent_encode` escapes every byte above 0x7E
+/// whatever the set, so the set is the controls (0x00-0x1F, 0x7F) and `%`.
+/// Spaces go as they are.
+const MESSAGE_ESCAPES: &AsciiSet = &CONTROLS.add(b'%');
 
 /// The canonical gRPC status codes.
 ///
@@ -417,16 +418,15 @@ impl Status {
     }
 
     /// Writes this status into `header_map`: its metadata (minus names the
-    /// protocol reserves), then `grpc-status`, and `grpc-message` and
-    /// `grpc-status-details-bin` when they are not empty.
+    /// protocol reserves), then `grpc-status` and `grpc-message`, empty if
+    /// the status has no message (the spec makes it optional; grpc-go always
+    /// sends it too), and `grpc-status-details-bin` when there are details.
     pub fn add_header(&self, header_map: &mut HeaderMap) -> Result<(), Status> {
         header_map.extend(self.0.metadata.clone().into_sanitized_headers());
         header_map.insert(Self::GRPC_STATUS, self.0.code.to_header_value());
 
-        if !self.0.message.is_empty() {
-            let escaped = percent_encode(self.0.message.as_bytes(), MESSAGE_ESCAPES).to_string();
-            header_map.insert(Self::GRPC_MESSAGE, header_value(escaped)?);
-        }
+        let escaped = percent_encode(self.0.message.as_bytes(), MESSAGE_ESCAPES).to_string();
+        header_map.insert(Self::GRPC_MESSAGE, header_value(escaped)?);
         if !self.0.details.is_empty() {
             let encoded = STANDARD_NO_PAD.encode(&self.0.details);
             header_map.insert(Self::GRPC_STATUS_DETAILS, header_value(encoded)?);
@@ -783,10 +783,7 @@ mod tests {
 
         let headers = status.to_header_map().unwrap();
         assert_eq!(headers[Status::GRPC_STATUS], "8");
-        assert_eq!(
-            headers[Status::GRPC_MESSAGE],
-            "slow%20down,%20100%25%20busy"
-        );
+        assert_eq!(headers[Status::GRPC_MESSAGE], "slow down, 100%25 busy");
         assert_eq!(
             headers[Status::GRPC_STATUS_DETAILS],
             STANDARD_NO_PAD.encode(&details)
@@ -801,10 +798,26 @@ mod tests {
     }
 
     #[test]
-    fn empty_parts_are_not_written() {
+    fn empty_message_is_sent_empty_and_no_details() {
         let headers = Status::ok("").to_header_map().unwrap();
-        assert_eq!(headers.len(), 1);
+        assert_eq!(headers.len(), 2);
         assert_eq!(headers[Status::GRPC_STATUS], "0");
+        assert_eq!(headers[Status::GRPC_MESSAGE], "");
+        let back = Status::from_header_map(&headers).unwrap();
+        assert_eq!(back.message(), "");
+    }
+
+    #[test]
+    fn message_escapes_only_outside_printable_ascii_and_percent() {
+        // Every printable byte but `%` goes as it is, space and `~` (0x7E)
+        // included; controls, DEL (0x7F) and UTF-8 bytes are escaped.
+        let printable: String = (0x20u8..=0x7e).map(char::from).collect();
+        let message = format!("{printable}\t\x7f\u{e9}");
+        let headers = Status::internal(message.clone()).to_header_map().unwrap();
+        let expected = format!("{}%09%7F%C3%A9", printable.replace('%', "%25"));
+        assert_eq!(headers[Status::GRPC_MESSAGE], expected.as_str());
+        let back = Status::from_header_map(&headers).unwrap();
+        assert_eq!(back.message(), message);
     }
 
     #[test]
