@@ -67,6 +67,7 @@ rustls.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tokio-rustls.workspace = true
 zstd.workspace = true
+tracing-core.workspace = true
 
 [lints]
 workspace = true
