@@ -12,7 +12,7 @@ use std::pin::pin;
 use std::task::Poll;
 use std::time::Duration;
 
-use common::Trigger;
+use common::{Refusing, Trigger};
 use grpc_compio::client::{
     Backend, Channel, ConnectivityState, Endpoint, Grpc as Client, ManualResolver, PickInfo,
     Picker, Policy, StaticResolver,
@@ -114,12 +114,10 @@ async fn backend(id: i64) -> TestServer {
     serve(id, listen_addr(id)).await
 }
 
-/// An address nothing listens on.
-async fn dead_addr(id: i64) -> SocketAddr {
-    let l = Listener::bind(listen_addr(id), ListenerOptions::new())
-        .await
-        .unwrap();
-    l.local_addr().unwrap()
+/// An address that refuses connections while the value lives (see
+/// [`Refusing`]).
+fn dead_addr(id: i64) -> Refusing {
+    Refusing::new(&format!("10.0.1.{id}"))
 }
 
 fn endpoint(addr: SocketAddr) -> Endpoint {
@@ -262,9 +260,9 @@ fn a_server_coming_back_rejoins_the_rotation() {
 #[test]
 fn pick_first_uses_one_server_and_fails_over() {
     rt::test(|| async {
-        let dead = dead_addr(9).await;
+        let dead = dead_addr(9);
         let [b1, b2] = [backend(1).await, backend(2).await];
-        let resolver = StaticResolver::new([dead, b1.addr, b2.addr]);
+        let resolver = StaticResolver::new([dead.addr, b1.addr, b2.addr]);
         let channel = Channel::balance_with(template(), resolver, Policy::PickFirst);
         let c = Client::new(channel.clone());
         // The first address is down: every call goes to the second.
@@ -330,7 +328,8 @@ fn a_failed_connection_asks_the_resolver_again() {
 fn all_addresses_down_is_unavailable() {
     rt::test(|| async {
         for policy in [Policy::RoundRobin, Policy::PickFirst] {
-            let addrs = [dead_addr(1).await, dead_addr(2).await];
+            let dead = [dead_addr(1), dead_addr(2)];
+            let addrs = [dead[0].addr, dead[1].addr];
             let channel =
                 Channel::balance_with(template(), StaticResolver::new(addrs), policy.clone());
             let c = Client::new(channel.clone());
@@ -349,7 +348,8 @@ fn all_addresses_down_is_unavailable() {
 fn all_addresses_down_with_wait_for_ready_is_deadline_exceeded() {
     rt::test(|| async {
         for policy in [Policy::RoundRobin, Policy::PickFirst] {
-            let addrs = [dead_addr(1).await, dead_addr(2).await];
+            let dead = [dead_addr(1), dead_addr(2)];
+            let addrs = [dead[0].addr, dead[1].addr];
             let channel =
                 Channel::balance_with(template(), StaticResolver::new(addrs), policy.clone());
             let c = Client::new(channel.clone());
@@ -367,11 +367,14 @@ fn all_addresses_down_with_wait_for_ready_is_deadline_exceeded() {
 #[test]
 fn wait_for_ready_reaches_a_server_that_starts_later() {
     rt::test(|| async {
-        let addr = dead_addr(1).await;
+        let dead = dead_addr(1);
+        let addr = dead.addr;
         let channel = Channel::balance_list([endpoint(addr)]);
         let c = Client::new(channel.clone());
         let starter = rt::spawn(async move {
             rt::sleep(Duration::from_millis(200)).await;
+            // Free the port only now, right before the server binds it.
+            dead.release();
             serve(1, addr).await
         });
         let mut req = Request::new(Num { value: 0 });
@@ -717,8 +720,8 @@ fn connectivity_of_a_round_robin_channel_adds_up_its_connections() {
     use ConnectivityState::*;
     rt::test(|| async {
         let b1 = backend(1).await;
-        let dead = dead_addr(2).await;
-        let channel = Channel::balance_list([endpoint(b1.addr), endpoint(dead)]);
+        let dead = dead_addr(2);
+        let channel = Channel::balance_list([endpoint(b1.addr), endpoint(dead.addr)]);
         channel.state(true);
         // One ready connection is enough.
         until_state(&channel, Ready).await;

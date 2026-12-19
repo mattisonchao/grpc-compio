@@ -26,6 +26,7 @@ grpc-compio-build.workspace = true
 bytes.workspace = true
 h2.workspace = true
 http.workspace = true
+socket2.workspace = true
 
 [lints]
 workspace = true

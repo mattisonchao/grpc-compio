@@ -6,7 +6,6 @@
 use crate::common;
 
 use std::cell::Cell;
-use std::net::SocketAddr;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -75,11 +74,11 @@ fn cpp_graceful_server_shutdown() {
 }
 
 /// disappearing_server.cc: OneRequestAndShutdownServer, against a server on
-/// `addr`.
-async fn one_request_and_shutdown_server(addr: SocketAddr) {
+/// `listener`.
+async fn one_request_and_shutdown_server(listener: Listener) {
     let seen = Seen::default();
     let go = Trigger::default();
-    let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+    let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let mut builder = Server::builder();
     let router = builder.add_service(answers_on(&seen, &go));
@@ -111,13 +110,14 @@ async fn one_request_and_shutdown_server(addr: SocketAddr) {
 #[test]
 fn cpp_disappearing_server() {
     rt::test(|| async {
-        let addr = {
-            let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-                .await
-                .unwrap();
-            listener.local_addr().unwrap()
-        };
-        one_request_and_shutdown_server(addr).await;
-        one_request_and_shutdown_server(addr).await;
+        // The first server keeps the port it was given; the second binds
+        // the same one right after the first has gone.
+        let first = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+            .await
+            .unwrap();
+        let addr = first.local_addr().unwrap();
+        one_request_and_shutdown_server(first).await;
+        let second = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+        one_request_and_shutdown_server(second).await;
     });
 }

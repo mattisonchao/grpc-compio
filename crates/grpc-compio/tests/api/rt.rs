@@ -89,7 +89,27 @@ fn tcp_echo() {
 #[test]
 fn connect_to_nothing_is_refused() {
     rt::test(|| async {
-        // Bind then drop, so the port is very likely free.
+        // On compio, a port held by a socket that is bound but never listens:
+        // no other process can take it, so the dial is refused every time.
+        #[cfg(not(grpc_compio_sim))]
+        let held = {
+            let socket =
+                socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+            socket
+                .bind(
+                    &"127.0.0.1:0"
+                        .parse::<std::net::SocketAddr>()
+                        .unwrap()
+                        .into(),
+                )
+                .unwrap();
+            socket
+        };
+        #[cfg(not(grpc_compio_sim))]
+        let addr = held.local_addr().unwrap().as_socket().unwrap();
+        // The simulated network has no other process: a port a listener
+        // bound and dropped stays free.
+        #[cfg(grpc_compio_sim)]
         let addr = {
             let l = TcpListener::bind("127.0.0.1:0".parse().unwrap())
                 .await

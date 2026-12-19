@@ -274,6 +274,7 @@ dependencies = [
  "h2",
  "http",
  "prost",
+ "socket2",
 ]
 
 [[package]]

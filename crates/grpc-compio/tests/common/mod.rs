@@ -186,3 +186,44 @@ pub async fn call(
     stream.send_data(body, true).unwrap();
     read_answer(response).await
 }
+
+/// An address that refuses connections for as long as this value lives.
+///
+/// On compio it is a loopback port held by a socket that is bound but never
+/// listens: no other process can take the port, so a dial gets
+/// `ECONNREFUSED` every time. (Binding a listener and dropping it frees the
+/// port, which another process on a busy machine can grab.) Under the
+/// deterministic runtime, `sim_ip` is an address nothing binds.
+pub struct Refusing {
+    pub addr: SocketAddr,
+    #[cfg(not(grpc_compio_sim))]
+    _held: socket2::Socket,
+}
+
+impl Refusing {
+    pub fn new(sim_ip: &str) -> Self {
+        #[cfg(grpc_compio_sim)]
+        {
+            Refusing {
+                addr: format!("{sim_ip}:50051").parse().unwrap(),
+            }
+        }
+        #[cfg(not(grpc_compio_sim))]
+        {
+            let _ = sim_ip;
+            let socket =
+                socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+            socket
+                .bind(&"127.0.0.1:0".parse::<SocketAddr>().unwrap().into())
+                .unwrap();
+            let addr = socket.local_addr().unwrap().as_socket().unwrap();
+            Refusing {
+                addr,
+                _held: socket,
+            }
+        }
+    }
+
+    /// Frees the address, so a server can bind it.
+    pub fn release(self) {}
+}
