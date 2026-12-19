@@ -10,9 +10,14 @@
 //! - A failed fetch is retried with backoff.
 //! - A call the server redirected comes back stamped with the server's
 //!   placement (`cores.version`). A stamp newer than what the channel
-//!   routes by starts a fetch, at most one per `min_interval`.
+//!   routes by starts a fetch, at most one per `min_interval`. So does any
+//!   stamp on a call sent straight to a core port: the channel thought that
+//!   core owned the key, so its view is wrong even if the placement looks
+//!   the same (a server restarted with its core ports reassigned, or its
+//!   bucket table back at an older version).
 //! - A core port that fails to connect is skipped (its calls go to the
-//!   shared port) for a backoff delay, then tried again.
+//!   shared port) for a backoff delay, then tried again. It also starts a
+//!   fetch, as above: after a restart the core ports may have moved.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -30,8 +35,13 @@ pub(crate) enum Event {
     Fetched(Report),
     /// A fetch failed.
     FetchFailed,
-    /// A call came back stamped with the server's placement.
-    Stamped { cores: u32, version: u64 },
+    /// A call came back stamped with the server's placement. `direct`: it
+    /// went straight to a core port, which should have owned its key.
+    Stamped {
+        cores: u32,
+        version: u64,
+        direct: bool,
+    },
     /// Connecting to a core's own port failed.
     CoreFailed(CoreId),
     /// The deadline from [`CoreMap::poll_timeout`] passed.
@@ -168,9 +178,17 @@ impl CoreMap {
                 self.not_before = Some(now + self.backoff.next_delay());
                 self.wanted = true;
             }
-            Event::Stamped { cores, version } => {
+            Event::Stamped {
+                cores,
+                version,
+                direct,
+            } => {
                 if self.is_newer(cores, version) {
                     self.stamp = Some((cores, version));
+                    self.wanted = true;
+                } else if direct {
+                    // The placement looks the same, but the core this
+                    // channel chose didn't own the key.
                     self.wanted = true;
                 }
             }
@@ -182,6 +200,8 @@ impl CoreMap {
                 if *until <= now {
                     *until = now + backoff.next_delay();
                 }
+                // The port may have moved (a restart): ask the server.
+                self.wanted = true;
             }
             Event::Timer => {}
         }
@@ -402,11 +422,13 @@ mod tests {
         let same = Event::Stamped {
             cores: 2,
             version: 3,
+            direct: false,
         };
         assert_eq!(h.on(0.2, same), []);
         let older = Event::Stamped {
             cores: 2,
             version: 1,
+            direct: false,
         };
         assert_eq!(h.on(0.2, older), []);
         assert_eq!(h.map.poll_timeout(), None);
@@ -414,6 +436,7 @@ mod tests {
         let newer = Event::Stamped {
             cores: 2,
             version: 4,
+            direct: false,
         };
         assert_eq!(h.on(0.5, newer.clone()), []);
         assert_eq!(h.map.poll_timeout(), Some(h.at(1.0)));
@@ -443,6 +466,7 @@ mod tests {
         let restarted = Event::Stamped {
             cores: 4,
             version: 0,
+            direct: false,
         };
         assert_eq!(h.on(2.0, restarted), [Action::Fetch]);
     }
@@ -454,6 +478,7 @@ mod tests {
         let stamp = Event::Stamped {
             cores: 2,
             version: 5,
+            direct: false,
         };
         assert_eq!(h.on(0.0, stamp), []);
         // The answer was made before the change the stamp saw.
@@ -478,6 +503,7 @@ mod tests {
             Event::Stamped {
                 cores: 2,
                 version: 2,
+                direct: false,
             },
         );
         assert_eq!(h.on(1.0, Event::Timer), [Action::Fetch]);
@@ -501,9 +527,11 @@ mod tests {
         let core1 = Route::Core(CoreId::new(1), 7001);
         assert_eq!(h.map.routes(h.at(0.0)).route(on_1), core1);
 
+        // Skipped, and the placement is fetched again in case the port moved
+        // (that fetch stays in flight here).
         assert_eq!(
             h.on(1.0, Event::CoreFailed(CoreId::new(1))),
-            [Action::Publish]
+            [Action::Publish, Action::Fetch]
         );
         assert_eq!(h.map.routes(h.at(1.0)).route(on_1), Route::Shared);
         // Failures reported while it is skipped don't extend the skip.
@@ -521,6 +549,57 @@ mod tests {
     }
 
     #[test]
+    fn a_redirected_direct_call_refetches_even_the_same_placement() {
+        let mut h = Harness::new();
+        h.on(0.0, Event::Start);
+        h.on(0.0, Event::Fetched(bucket_report(3, &[0, 1, 0, 1])));
+        let same = |direct| Event::Stamped {
+            cores: 2,
+            version: 3,
+            direct,
+        };
+        // Through the shared port, a redirect is expected: nothing to do.
+        assert_eq!(h.on(2.0, same(false)), []);
+        // Sent straight to the core this channel chose, it says that choice
+        // was wrong (ports reassigned on a restart, or a bucket table that
+        // went back to an older version).
+        assert_eq!(h.on(2.0, same(true)), [Action::Fetch]);
+        // A restarted server at version 1: the answer is taken, though older.
+        let reset = bucket_report(1, &[1, 0, 1, 0]);
+        assert_eq!(h.on(2.1, Event::Fetched(reset)), [Action::Publish]);
+        assert_eq!(h.map.poll_timeout(), None);
+    }
+
+    #[test]
+    fn a_failed_core_port_learns_where_the_ports_went() {
+        let mut h = Harness::new();
+        h.on(0.0, Event::Start);
+        h.on(
+            0.0,
+            Event::Fetched(hash_report(2, &[Some(7000), Some(7001)])),
+        );
+        assert_eq!(
+            h.on(2.0, Event::CoreFailed(CoreId::new(1))),
+            [Action::Publish, Action::Fetch]
+        );
+        // The server came back with new core ports: both are used at once.
+        let actions = h.on(
+            2.1,
+            Event::Fetched(hash_report(2, &[Some(8000), Some(8001)])),
+        );
+        assert_eq!(actions, [Action::Publish]);
+        let routes = h.map.routes(h.at(2.1));
+        assert_eq!(routes.ports, [Some(8000), Some(8001)]);
+        // A failure while a fetch is too recent waits for the interval.
+        assert_eq!(
+            h.on(2.5, Event::CoreFailed(CoreId::new(0))),
+            [Action::Publish]
+        );
+        assert_eq!(h.map.poll_timeout(), Some(h.at(3.1)));
+        assert_eq!(h.on(3.1, Event::Timer), [Action::Fetch]);
+    }
+
+    #[test]
     fn a_new_port_clears_the_skip() {
         let mut h = Harness::new();
         h.on(0.0, Event::Start);
@@ -534,6 +613,7 @@ mod tests {
             Event::Stamped {
                 cores: 2,
                 version: 1,
+                direct: false,
             },
         );
         let mut moved = hash_report(2, &[Some(7000), Some(8001)]);

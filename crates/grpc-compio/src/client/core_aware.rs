@@ -185,14 +185,19 @@ impl Shared {
     }
 
     /// Hooks the end of `stream`: a placement stamp on it means the server
-    /// had to redirect the call.
-    fn watch(&self, stream: &ClientStream) {
+    /// had to redirect the call. `direct`: the call went straight to the
+    /// port of the core the channel thought owned its key.
+    fn watch(&self, stream: &ClientStream, direct: bool) {
         let events = self.events.clone();
         stream.on_end(move |status| {
             if let Some(stamp) = status.metadata().get(STAMP)
                 && let Some((cores, version)) = parse_stamp(stamp.as_encoded_bytes())
             {
-                events.push(Event::Stamped { cores, version });
+                events.push(Event::Stamped {
+                    cores,
+                    version,
+                    direct,
+                });
             }
         });
     }
@@ -217,6 +222,7 @@ impl GrpcService for CoreAwareChannel {
                 Route::Shared => None,
             }
         });
+        let mut direct = false;
         let stream = match target {
             Some((core, channel)) => {
                 let (metadata, extensions, ()) = request.into_parts();
@@ -232,12 +238,15 @@ impl GrpcService for CoreAwareChannel {
                         shared.events.push(Event::CoreFailed(core));
                         shared.base.call(path, again, max_response_size).await?
                     }
-                    result => result?,
+                    result => {
+                        direct = true;
+                        result?
+                    }
                 }
             }
             None => shared.base.call(path, request, max_response_size).await?,
         };
-        shared.watch(&stream);
+        shared.watch(&stream, direct);
         Ok(stream)
     }
 }
