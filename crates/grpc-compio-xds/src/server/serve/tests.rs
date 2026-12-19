@@ -540,10 +540,13 @@ fn files(test: &str) -> Files {
         "grpc-compio-xds-server-{}-{test}",
         std::process::id()
     ));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("cert.pem"), leaf.pem()).unwrap();
-    std::fs::write(dir.join("key.pem"), leaf_key.serialize_pem()).unwrap();
-    std::fs::write(dir.join("ca.pem"), ca.pem()).unwrap();
+    grpc_compio::rt::on_the_real_disk(|| std::fs::create_dir_all(&dir)).unwrap();
+    grpc_compio::rt::on_the_real_disk(|| std::fs::write(dir.join("cert.pem"), leaf.pem())).unwrap();
+    grpc_compio::rt::on_the_real_disk(|| {
+        std::fs::write(dir.join("key.pem"), leaf_key.serialize_pem())
+    })
+    .unwrap();
+    grpc_compio::rt::on_the_real_disk(|| std::fs::write(dir.join("ca.pem"), ca.pem())).unwrap();
     let client_key = key();
     let client = CertificateParams::new(vec!["client".to_owned()])
         .unwrap()
@@ -608,7 +611,7 @@ fn chains_take_tls_from_xds_credentials() {
             fake.shutdown().await;
         }
     });
-    let _ = std::fs::remove_dir_all(&files.dir);
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_dir_all(&files.dir));
 }
 
 #[test]
@@ -643,7 +646,7 @@ fn without_xds_credentials_chains_use_the_fallback() {
             fake.shutdown().await;
         }
     });
-    let _ = std::fs::remove_dir_all(&files.dir);
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_dir_all(&files.dir));
 }
 
 #[test]
@@ -753,7 +756,7 @@ fn a_chain_can_require_client_certificates() {
             fake.shutdown().await;
         }
     });
-    let _ = std::fs::remove_dir_all(&files.dir);
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_dir_all(&files.dir));
 }
 
 /// A chain whose certificates can't be loaded closes its connections
@@ -791,7 +794,7 @@ fn a_chain_whose_certificates_cannot_load_refuses_connections() {
             fake.shutdown().await;
         }
     });
-    let _ = std::fs::remove_dir_all(&files.dir);
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_dir_all(&files.dir));
 }
 
 #[test]

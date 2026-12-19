@@ -77,7 +77,7 @@ fn pki(test: &str) -> Pki {
         "grpc-compio-xds-a29-{}-{test}.pem",
         std::process::id()
     ));
-    std::fs::write(&ca_file, ca.pem()).unwrap();
+    grpc_compio::rt::on_the_real_disk(|| std::fs::write(&ca_file, ca.pem())).unwrap();
     Pki {
         ca_file,
         cert: cert.pem(),
@@ -244,7 +244,7 @@ fn a_cluster_tls_secures_its_endpoints() {
             fake.shutdown().await;
         }
     });
-    let _ = std::fs::remove_file(&pki.ca_file);
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&pki.ca_file));
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn a_backend_whose_san_does_not_match_is_refused() {
             fake.shutdown().await;
         }
     });
-    let _ = std::fs::remove_file(&pki.ca_file);
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&pki.ca_file));
 }
 
 #[test]
@@ -292,14 +292,14 @@ fn without_xds_credentials_endpoints_use_the_fallback() {
             fake.shutdown().await;
         }
     });
-    let _ = std::fs::remove_file(&pki.ca_file);
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&pki.ca_file));
 }
 
 #[test]
 fn a_cluster_whose_tls_cannot_be_built_is_an_error() {
     let pki = pki("gone");
     // The provider's file is gone before the client first needs it.
-    let _ = std::fs::remove_file(&pki.ca_file);
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&pki.ca_file));
     rt::test(|| {
         let pki = pki.clone();
         async move {
@@ -358,5 +358,5 @@ fn system_root_certificates_are_the_os_trust_store() {
             fake.shutdown().await;
         }
     });
-    let _ = std::fs::remove_file(&pki.ca_file);
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&pki.ca_file));
 }

@@ -766,10 +766,10 @@ mod tests {
     #[test]
     fn file_wins_over_inline_config() {
         let path = std::env::temp_dir().join(format!("gc-xds-bootstrap-{}", std::process::id()));
-        std::fs::write(&path, MINIMAL).unwrap();
+        grpc_compio::rt::on_the_real_disk(|| std::fs::write(&path, MINIMAL)).unwrap();
         let b = Bootstrap::from_sources(Some(path.clone().into()), Some("garbage".into())).unwrap();
         assert_eq!(b.servers[0].server_uri, "xds:443");
-        std::fs::remove_file(&path).unwrap();
+        grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&path)).unwrap();
 
         let b = Bootstrap::from_sources(None, Some(MINIMAL.into())).unwrap();
         assert_eq!(b.servers.len(), 1);
