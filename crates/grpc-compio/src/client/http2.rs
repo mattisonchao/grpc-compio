@@ -57,9 +57,36 @@ pub(crate) struct Http2 {
     span: Span,
     /// The endpoint dialed.
     target: Uri,
+    /// The server's key in the HTTP/3 cache, when this connection may make
+    /// way for HTTP/3 on its advertisement.
+    discovery: Option<String>,
+    /// The server advertised HTTP/3: this connection takes no new calls, so
+    /// the next one is dialed over HTTP/3.
+    moving: Cell<bool>,
 }
 
 impl Http2 {
+    /// Notes the `alt-svc` of a response: when the server advertises HTTP/3
+    /// and no backoff holds it back, this connection makes way for it.
+    fn note_alt_svc(&self, headers: &HeaderMap) {
+        let (Some(key), Some(value)) = (&self.discovery, headers.get(http::header::ALT_SVC)) else {
+            return;
+        };
+        let Ok(value) = value.to_str() else { return };
+        let now = rt::now();
+        if super::alt_svc::with_cache(|cache| cache.advertised(key, value, now))
+            && !self.moving.replace(true)
+        {
+            // The subchannel's driver sees it, and dials the next connection.
+            self.ended.nudge();
+            let _in = self.span.enter();
+            tracing::debug!(
+                alt_svc = value,
+                "the server speaks HTTP/3; moving new calls to it"
+            );
+        }
+    }
+
     /// Starts HTTP/2 on `io` with `endpoint`'s settings. `peer` is who
     /// `io` is connected to, as far as known. The connection's task runs in
     /// the current span.
@@ -151,6 +178,11 @@ impl Http2 {
             task: RefCell::new(Some(task)),
             target: endpoint.uri().clone(),
             span,
+            #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+            discovery: endpoint.discovery_key(),
+            #[cfg(not(all(feature = "http3", not(grpc_compio_sim))))]
+            discovery: None,
+            moving: Cell::new(false),
         });
         // As gRPC, the connection is up only once the server has spoken: one
         // that closes before (not an HTTP/2 server, or one shedding load) is
@@ -214,7 +246,10 @@ fn connection_error(message: String) -> Status {
 
 impl ClientTransport for Http2 {
     fn is_ended(&self) -> bool {
-        self.ended.is_set() || self.going_away.get() || self.closed.borrow().is_some()
+        self.ended.is_set()
+            || self.going_away.get()
+            || self.moving.get()
+            || self.closed.borrow().is_some()
     }
 
     fn poll_ended(&self, cx: &mut Context<'_>) -> Poll<()> {
@@ -373,6 +408,7 @@ impl CallStream for H2Call {
         match ready!(Pin::new(response).poll(cx)) {
             Ok(response) => {
                 let (head, body) = response.into_parts();
+                self.http2.note_alt_svc(&head.headers);
                 let end_stream = body.is_end_stream();
                 self.response = Response::Body(body);
                 Poll::Ready(Ok(Head {

@@ -180,6 +180,14 @@ impl EndSignal {
         }
     }
 
+    /// Wakes those waiting for the end without ending: for a change they
+    /// should look at (the connection stopped taking calls).
+    pub(crate) fn nudge(&self) {
+        for waker in self.waiters.take() {
+            waker.wake();
+        }
+    }
+
     pub(crate) fn poll_set(&self, cx: &mut Context<'_>) -> Poll<()> {
         if self.set.get() {
             return Poll::Ready(());
