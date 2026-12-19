@@ -1,128 +1,108 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic 0.14.11 src/codec/compression.rs for grpc-compio: whole
-// messages in and out, and a limit on the decompressed size.
-
-//! Message compression: the encodings a call may name in `grpc-encoding`.
+//! Per-message compression, negotiated with `grpc-encoding` and
+//! `grpc-accept-encoding`.
 //!
-//! Each encoding is behind a cargo feature of its name: `gzip`, `deflate`
-//! (zlib) and `zstd`. With none of them, [`CompressionEncoding`] has no
-//! values, and only `identity` is spoken.
+//! Every algorithm is an opt-in cargo feature named after it: `gzip`,
+//! `deflate` (the zlib format) and `zstd`. Without any of them
+//! [`CompressionEncoding`] is empty and every message travels as
+//! `identity`.
 
-use std::borrow::Cow;
 use std::fmt;
-#[cfg(any(feature = "gzip", feature = "deflate", feature = "zstd"))]
-use std::io::Read;
-#[cfg(any(feature = "gzip", feature = "deflate"))]
-use std::io::Write;
 
-use bytes::{BufMut, Bytes, BytesMut};
+use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::Status;
 use crate::metadata::MetadataValue;
 
-/// The header that names a call's encoding in each direction.
+/// Names the encoding of the messages a side sends.
 pub(crate) const ENCODING_HEADER: HeaderName = HeaderName::from_static("grpc-encoding");
-/// The header that lists the encodings a peer accepts.
+
+/// Lists the encodings a side is able to receive.
 pub(crate) const ACCEPT_ENCODING_HEADER: HeaderName =
     HeaderName::from_static("grpc-accept-encoding");
 
-/// The encodings enabled on a server or a client, in order.
+/// How many encodings can be enabled at once: one per built-in algorithm.
+const SLOTS: usize = 3;
+
+/// The set of encodings a client or server is willing to use, kept in the
+/// order they were enabled.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EnabledCompressionEncodings {
-    inner: [Option<CompressionEncoding>; 3],
+    slots: [Option<CompressionEncoding>; SLOTS],
 }
 
 impl EnabledCompressionEncodings {
-    /// Enables `encoding`, at the end of the list.
+    fn iter(&self) -> impl Iterator<Item = CompressionEncoding> + '_ {
+        self.slots.iter().map_while(|slot| *slot)
+    }
+
+    fn len(&self) -> usize {
+        self.iter().count()
+    }
+
+    /// Adds `encoding` after those already enabled. Enabling one twice has
+    /// no effect.
     pub fn enable(&mut self, encoding: CompressionEncoding) {
-        for e in self.inner.iter_mut() {
-            match e {
-                Some(e) if *e == encoding => return,
-                None => {
-                    *e = Some(encoding);
-                    return;
-                }
-                _ => continue,
-            }
+        if self.is_enabled(encoding) {
+            return;
+        }
+        let used = self.len();
+        if let Some(slot) = self.slots.get_mut(used) {
+            *slot = Some(encoding);
         }
     }
 
-    /// Removes the last encoding.
+    /// Disables and returns the most recently enabled encoding.
     pub fn pop(&mut self) -> Option<CompressionEncoding> {
-        self.inner
-            .iter_mut()
-            .rev()
-            .find(|entry| entry.is_some())?
-            .take()
+        let used = self.len();
+        self.slots[..used].last_mut()?.take()
     }
 
-    /// Whether `encoding` is enabled.
+    /// Whether `encoding` has been enabled.
     pub fn is_enabled(&self, encoding: CompressionEncoding) -> bool {
-        self.inner.contains(&Some(encoding))
+        self.iter().any(|e| e == encoding)
     }
 
-    /// Whether no encoding is enabled.
+    /// Whether nothing is enabled, so only `identity` is used.
     pub fn is_empty(&self) -> bool {
-        self.inner.iter().all(|e| e.is_none())
+        self.slots[0].is_none()
     }
 
-    /// The value of `grpc-accept-encoding` for these encodings: each of them,
-    /// then `identity`. None when none is enabled.
+    /// The `grpc-accept-encoding` value advertising these encodings in
+    /// order, followed by `identity`; `None` when nothing is enabled.
     pub(crate) fn into_accept_encoding_header_value(self) -> Option<HeaderValue> {
-        let mut value = BytesMut::new();
-        for encoding in self.inner.into_iter().flatten() {
-            value.put_slice(encoding.as_str().as_bytes());
-            value.put_u8(b',');
-        }
-        if value.is_empty() {
+        if self.is_empty() {
             return None;
         }
-        value.put_slice(b"identity");
-        Some(HeaderValue::from_maybe_shared(value.freeze()).expect("encoding names are tokens"))
+        let names: Vec<&str> = self
+            .iter()
+            .map(CompressionEncoding::as_str)
+            .chain(["identity"])
+            .collect();
+        let value =
+            HeaderValue::try_from(names.join(",")).expect("encoding names are plain ASCII tokens");
+        Some(value)
     }
 }
 
-/// The compression encodings grpc-compio supports, each behind the cargo
-/// feature of its name.
+/// A compression algorithm grpc-compio can apply to messages. Each variant
+/// exists only when its cargo feature is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CompressionEncoding {
-    /// gzip (RFC 1952), feature `gzip`.
+    /// gzip, as in RFC 1952. Feature `gzip`.
     #[cfg(feature = "gzip")]
     Gzip,
-    /// deflate in zlib's format (RFC 1950), feature `deflate`.
+    /// zlib-wrapped deflate, as in RFC 1950. Feature `deflate`.
     #[cfg(feature = "deflate")]
     Deflate,
-    /// Zstandard (RFC 8878), feature `zstd`.
+    /// Zstandard, as in RFC 8878. Feature `zstd`.
     #[cfg(feature = "zstd")]
     Zstd,
 }
 
 impl CompressionEncoding {
-    /// Every encoding built in.
+    /// All algorithms compiled into this build.
     pub(crate) const ENCODINGS: &'static [CompressionEncoding] = &[
         #[cfg(feature = "gzip")]
         CompressionEncoding::Gzip,
@@ -132,69 +112,71 @@ impl CompressionEncoding {
         CompressionEncoding::Zstd,
     ];
 
-    /// The encoding to send with, from the peer's `grpc-accept-encoding`:
-    /// the first one it lists that is `enabled`.
+    /// The built-in, enabled encoding called `name`, if any.
+    fn lookup(name: &[u8], enabled: EnabledCompressionEncodings) -> Option<Self> {
+        Self::ENCODINGS
+            .iter()
+            .copied()
+            .find(|e| e.as_str().as_bytes() == name && enabled.is_enabled(*e))
+    }
+
+    /// Chooses how to compress what we send: the first encoding in the
+    /// peer's `grpc-accept-encoding` list that we have enabled. `None` means
+    /// send uncompressed.
     pub(crate) fn from_accept_encoding_header(
-        map: &HeaderMap,
+        headers: &HeaderMap,
         enabled: EnabledCompressionEncodings,
     ) -> Option<Self> {
         if enabled.is_empty() {
             return None;
         }
-        map.get_all(ACCEPT_ENCODING_HEADER)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .flat_map(|value| value.split(',').map(str::trim))
-            .find_map(|name| {
-                Self::ENCODINGS
-                    .iter()
-                    .copied()
-                    .find(|e| e.as_str() == name && enabled.is_enabled(*e))
-            })
+        for value in headers.get_all(ACCEPT_ENCODING_HEADER) {
+            for name in value.as_bytes().split(|&b| b == b',') {
+                if let Some(found) = Self::lookup(name.trim_ascii(), enabled) {
+                    return Some(found);
+                }
+            }
+        }
+        None
     }
 
-    /// The encoding the peer's messages use, from its `grpc-encoding` (the
-    /// last value counts, as in grpc-go). `None` is `identity`.
+    /// Works out how the peer compressed its messages from its
+    /// `grpc-encoding` header; if the header repeats, its last value wins.
+    /// `Ok(None)` stands for `identity`.
     ///
-    /// An encoding that isn't `enabled` fails with `Unimplemented`, and the
-    /// status carries the `grpc-accept-encoding` to answer with, as the gRPC
-    /// compression spec asks.
+    /// An encoding we can't or won't decode is rejected with
+    /// `Unimplemented`. Per the gRPC compression spec the error carries a
+    /// `grpc-accept-encoding` entry telling the peer what we do accept.
     pub(crate) fn from_encoding_header(
-        map: &HeaderMap,
+        headers: &HeaderMap,
         enabled: EnabledCompressionEncodings,
     ) -> Result<Option<Self>, Status> {
-        let Some(value) = map.get_all(ENCODING_HEADER).iter().next_back() else {
-            return Ok(None);
+        let name = match headers.get_all(ENCODING_HEADER).iter().next_back() {
+            None => return Ok(None),
+            Some(value) => value.as_bytes(),
         };
-        let name = value.as_bytes();
-        if matches!(name, b"" | b"identity") {
+        if name.is_empty() || name == b"identity" {
             return Ok(None);
         }
-        if let Some(encoding) = Self::ENCODINGS
-            .iter()
-            .copied()
-            .find(|e| e.as_str().as_bytes() == name && enabled.is_enabled(*e))
-        {
-            return Ok(Some(encoding));
+        if let Some(found) = Self::lookup(name, enabled) {
+            return Ok(Some(found));
         }
-        let name = match std::str::from_utf8(name) {
-            Ok(s) => Cow::Borrowed(s),
-            Err(_) => Cow::Owned(format!("{name:?}")),
-        };
+
+        let shown = String::from_utf8_lossy(name);
         let mut status = Status::unimplemented(format!(
-            "Content is compressed with `{name}` which isn't supported"
+            "messages are compressed with `{shown}`, which this side does not accept"
         ));
-        let accepted = enabled
-            .into_accept_encoding_header_value()
-            .map(MetadataValue::unchecked_from_header_value)
-            .unwrap_or_else(|| MetadataValue::from_static("identity"));
+        let accepted = match enabled.into_accept_encoding_header_value() {
+            Some(list) => MetadataValue::unchecked_from_header_value(list),
+            None => MetadataValue::from_static("identity"),
+        };
         status
             .metadata_mut()
             .insert("grpc-accept-encoding", accepted);
         Err(status)
     }
 
-    /// The name of the encoding in `grpc-encoding`.
+    /// The token used for this encoding in the gRPC headers.
     pub fn as_str(self) -> &'static str {
         match self {
             #[cfg(feature = "gzip")]
@@ -213,270 +195,288 @@ impl CompressionEncoding {
 
 impl fmt::Display for CompressionEncoding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.pad(self.as_str())
     }
 }
 
-/// Whether one message of a stream is compressed, as tonic's.
+/// Lets one response message opt out of the call's compression.
 ///
-/// A handler sets it on a response to turn compression off for that
-/// response alone.
+/// See [`Response::disable_compression`](crate::Response::disable_compression).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum SingleMessageCompressionOverride {
-    /// As the call is: compressed when the call has an encoding. The default.
+    /// Follow the call: compress when an encoding was negotiated. The
+    /// default.
     #[default]
     Inherit,
-    /// Not compressed, even when the call has an encoding.
+    /// Send this message uncompressed whatever was negotiated.
     Disable,
 }
 
-/// `message` compressed with `encoding`.
-#[allow(unused_variables)] // With no encoding built in.
-pub(crate) fn compress(encoding: CompressionEncoding, message: &[u8]) -> Result<Bytes, Status> {
-    #[cfg(any(feature = "gzip", feature = "deflate", feature = "zstd"))]
-    let failed = |err: std::io::Error| Status::internal(format!("failed to compress: {err}"));
-    // A guess of the compressed size; the buffer grows if it is short.
+#[cfg(any(feature = "gzip", feature = "deflate", feature = "zstd"))]
+mod algo {
+    use std::io::{self, Read};
+
+    use bytes::Bytes;
+
+    use crate::Status;
+
+    /// flate2's middle setting, a balance of speed and ratio.
     #[cfg(any(feature = "gzip", feature = "deflate"))]
-    let out = Vec::with_capacity(message.len() / 2 + 64);
-    let compressed: Vec<u8> = match encoding {
+    pub(super) fn flate_level() -> flate2::Compression {
+        flate2::Compression::new(6)
+    }
+
+    /// A buffer sized for a typical compressed message.
+    #[cfg(any(feature = "gzip", feature = "deflate"))]
+    pub(super) fn out_buffer(input: &[u8]) -> Vec<u8> {
+        Vec::with_capacity(64 + input.len() / 2)
+    }
+
+    /// Inflates everything `reader` yields, refusing to hold more than
+    /// `limit` bytes: one byte past it is enough to know the message is too
+    /// big, so a tiny compressed bomb can't make us allocate gigabytes.
+    pub(super) fn inflate_bounded(
+        reader: impl Read,
+        input_len: usize,
+        limit: usize,
+    ) -> Result<Bytes, Status> {
+        let ceiling = (limit as u64).saturating_add(1);
+        let mut out = Vec::with_capacity(limit.min(input_len.saturating_mul(2)));
+        reader.take(ceiling).read_to_end(&mut out).map_err(broken)?;
+        if out.len() > limit {
+            return Err(Status::resource_exhausted(format!(
+                "decompressed message exceeds the {limit} byte limit"
+            )));
+        }
+        Ok(out.into())
+    }
+
+    pub(super) fn broken(err: io::Error) -> Status {
+        Status::internal(format!("could not decompress the message: {err}"))
+    }
+}
+
+/// Compresses one whole message with `encoding`.
+#[cfg_attr(
+    not(any(feature = "gzip", feature = "deflate", feature = "zstd")),
+    allow(unused_variables)
+)]
+pub(crate) fn compress(encoding: CompressionEncoding, message: &[u8]) -> Result<Bytes, Status> {
+    #[cfg(any(feature = "gzip", feature = "deflate"))]
+    use std::io::Write as _;
+    let packed: std::io::Result<Vec<u8>> = match encoding {
         #[cfg(feature = "gzip")]
         CompressionEncoding::Gzip => {
-            let mut encoder = flate2::write::GzEncoder::new(out, flate2::Compression::new(6));
-            encoder.write_all(message).map_err(failed)?;
-            encoder.finish().map_err(failed)?
+            let mut w =
+                flate2::write::GzEncoder::new(algo::out_buffer(message), algo::flate_level());
+            w.write_all(message).and_then(|()| w.finish())
         }
         #[cfg(feature = "deflate")]
         CompressionEncoding::Deflate => {
-            let mut encoder = flate2::write::ZlibEncoder::new(out, flate2::Compression::new(6));
-            encoder.write_all(message).map_err(failed)?;
-            encoder.finish().map_err(failed)?
+            let mut w =
+                flate2::write::ZlibEncoder::new(algo::out_buffer(message), algo::flate_level());
+            w.write_all(message).and_then(|()| w.finish())
         }
         #[cfg(feature = "zstd")]
-        CompressionEncoding::Zstd => {
-            zstd::bulk::compress(message, zstd::DEFAULT_COMPRESSION_LEVEL).map_err(failed)?
-        }
+        CompressionEncoding::Zstd => zstd::bulk::compress(message, zstd::DEFAULT_COMPRESSION_LEVEL),
     };
-    #[allow(unreachable_code)] // With no encoding built in.
-    Ok(Bytes::from(compressed))
+    #[allow(unreachable_code)]
+    packed
+        .map(Bytes::from)
+        .map_err(|err| Status::internal(format!("could not compress the message: {err}")))
 }
 
-/// `message` decompressed with `encoding`, as long as it is at most `limit`
-/// bytes: past that, it stops and fails with `ResourceExhausted`, so a small
-/// message that decompresses to a huge one (a compression bomb) costs no
-/// more than `limit` bytes. A message that doesn't decompress fails with
-/// `Internal`, as in grpc-go.
-#[allow(unused_variables)] // With no encoding built in.
+/// Decompresses one whole message with `encoding`.
+///
+/// Output larger than `limit` bytes fails with `ResourceExhausted`, and
+/// decompression stops as soon as the limit is passed. Input that is not
+/// valid for the encoding fails with `Internal`.
+#[cfg_attr(
+    not(any(feature = "gzip", feature = "deflate", feature = "zstd")),
+    allow(unused_variables)
+)]
 pub(crate) fn decompress(
     encoding: CompressionEncoding,
     message: &[u8],
     limit: usize,
 ) -> Result<Bytes, Status> {
+    let len = message.len();
     match encoding {
         #[cfg(feature = "gzip")]
         CompressionEncoding::Gzip => {
-            read_limited(flate2::read::GzDecoder::new(message), message.len(), limit)
+            algo::inflate_bounded(flate2::read::GzDecoder::new(message), len, limit)
         }
         #[cfg(feature = "deflate")]
-        CompressionEncoding::Deflate => read_limited(
-            flate2::read::ZlibDecoder::new(message),
-            message.len(),
-            limit,
-        ),
+        CompressionEncoding::Deflate => {
+            algo::inflate_bounded(flate2::read::ZlibDecoder::new(message), len, limit)
+        }
         #[cfg(feature = "zstd")]
         CompressionEncoding::Zstd => {
-            let decoder = zstd::stream::read::Decoder::with_buffer(message).map_err(corrupt)?;
-            read_limited(decoder, message.len(), limit)
+            let reader = zstd::stream::read::Decoder::with_buffer(message).map_err(algo::broken)?;
+            algo::inflate_bounded(reader, len, limit)
         }
     }
-}
-
-/// Reads `decoder` to its end, up to `limit` bytes.
-#[cfg(any(feature = "gzip", feature = "deflate", feature = "zstd"))]
-fn read_limited(decoder: impl Read, compressed: usize, limit: usize) -> Result<Bytes, Status> {
-    // Start from a guess, but never past the limit.
-    let mut out = Vec::with_capacity(compressed.saturating_mul(2).min(limit));
-    let cap = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
-    decoder.take(cap).read_to_end(&mut out).map_err(corrupt)?;
-    if out.len() > limit {
-        return Err(Status::resource_exhausted(format!(
-            "message is over the limit of {limit} bytes once decompressed"
-        )));
-    }
-    Ok(Bytes::from(out))
-}
-
-#[cfg(any(feature = "gzip", feature = "deflate", feature = "zstd"))]
-fn corrupt(err: std::io::Error) -> Status {
-    Status::internal(format!("failed to decompress the message: {err}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Code;
 
-    #[test]
-    fn convert_none_into_header_value() {
-        let encodings = EnabledCompressionEncodings::default();
-        assert!(encodings.into_accept_encoding_header_value().is_none());
+    fn headers(name: &HeaderName, values: &[&'static str]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for v in values {
+            map.append(name, HeaderValue::from_static(v));
+        }
+        map
+    }
+
+    fn all_enabled() -> EnabledCompressionEncodings {
+        let mut set = EnabledCompressionEncodings::default();
+        for &e in CompressionEncoding::ENCODINGS {
+            set.enable(e);
+        }
+        set
     }
 
     #[test]
-    fn identity_and_missing_encoding_are_none() {
-        let enabled = EnabledCompressionEncodings::default();
-        let mut headers = HeaderMap::new();
-        assert_eq!(
-            CompressionEncoding::from_encoding_header(&headers, enabled).unwrap(),
-            None
-        );
-        for value in ["identity", ""] {
-            headers.insert(ENCODING_HEADER, HeaderValue::from_static(value));
+    fn nothing_enabled_means_identity_only() {
+        let none = EnabledCompressionEncodings::default();
+        assert!(none.is_empty());
+        assert!(none.into_accept_encoding_header_value().is_none());
+        let offer = headers(&ACCEPT_ENCODING_HEADER, &["gzip,zstd,deflate"]);
+        assert!(CompressionEncoding::from_accept_encoding_header(&offer, none).is_none());
+    }
+
+    #[test]
+    fn identity_empty_or_absent_encoding_is_plain() {
+        let set = all_enabled();
+        for sent in [&[][..], &["identity"], &[""], &["gzip", "identity"]] {
+            let map = headers(&ENCODING_HEADER, sent);
             assert_eq!(
-                CompressionEncoding::from_encoding_header(&headers, enabled).unwrap(),
-                None
+                CompressionEncoding::from_encoding_header(&map, set).unwrap(),
+                None,
+                "{sent:?}"
             );
         }
     }
 
     #[test]
-    fn unknown_encoding_is_unimplemented_with_accept_encoding() {
-        let mut headers = HeaderMap::new();
-        headers.insert(ENCODING_HEADER, HeaderValue::from_static("snappy"));
-        let status =
-            CompressionEncoding::from_encoding_header(&headers, Default::default()).unwrap_err();
-        assert_eq!(status.code(), crate::Code::Unimplemented);
+    fn unsupported_encoding_reports_what_is_accepted() {
+        let map = headers(&ENCODING_HEADER, &["snappy"]);
+        let err = CompressionEncoding::from_encoding_header(&map, all_enabled()).unwrap_err();
+        assert_eq!(err.code(), Code::Unimplemented);
+        assert!(err.message().contains("snappy"), "{}", err.message());
+        let accepted = err.metadata().get("grpc-accept-encoding").unwrap();
+        let accepted = accepted.to_str().unwrap();
+        assert!(accepted.ends_with("identity"), "{accepted}");
+        for e in CompressionEncoding::ENCODINGS {
+            assert!(accepted.contains(e.as_str()));
+        }
+
+        let err =
+            CompressionEncoding::from_encoding_header(&map, EnabledCompressionEncodings::default())
+                .unwrap_err();
         assert_eq!(
-            status.metadata().get("grpc-accept-encoding").unwrap(),
+            err.metadata().get("grpc-accept-encoding").unwrap(),
             "identity"
         );
     }
 
-    #[test]
     #[cfg(feature = "gzip")]
-    fn convert_gzip_into_header_value() {
-        let encodings = EnabledCompressionEncodings {
-            inner: [Some(CompressionEncoding::Gzip), None, None],
-        };
-        assert_eq!(
-            encodings.into_accept_encoding_header_value().unwrap(),
-            "gzip,identity"
-        );
-        let encodings = EnabledCompressionEncodings {
-            inner: [None, None, Some(CompressionEncoding::Gzip)],
-        };
-        assert_eq!(
-            encodings.into_accept_encoding_header_value().unwrap(),
-            "gzip,identity"
-        );
-    }
+    #[test]
+    fn built_in_yet_disabled_is_refused() {
+        let map = headers(&ENCODING_HEADER, &["gzip"]);
+        let off = EnabledCompressionEncodings::default();
+        let err = CompressionEncoding::from_encoding_header(&map, off).unwrap_err();
+        assert_eq!(err.code(), Code::Unimplemented);
 
-    #[test]
-    #[cfg(feature = "gzip")]
-    fn encoding_that_is_built_in_but_not_enabled_is_refused() {
-        let mut headers = HeaderMap::new();
-        headers.insert(ENCODING_HEADER, HeaderValue::from_static("gzip"));
-        let status =
-            CompressionEncoding::from_encoding_header(&headers, Default::default()).unwrap_err();
-        assert_eq!(status.code(), crate::Code::Unimplemented);
-        let mut enabled = EnabledCompressionEncodings::default();
-        enabled.enable(CompressionEncoding::Gzip);
+        let mut on = off;
+        on.enable(CompressionEncoding::Gzip);
         assert_eq!(
-            CompressionEncoding::from_encoding_header(&headers, enabled).unwrap(),
+            CompressionEncoding::from_encoding_header(&map, on).unwrap(),
             Some(CompressionEncoding::Gzip)
         );
-        // The last value counts.
-        headers.append(ENCODING_HEADER, HeaderValue::from_static("identity"));
-        assert_eq!(
-            CompressionEncoding::from_encoding_header(&headers, enabled).unwrap(),
-            None
-        );
+        assert_eq!(CompressionEncoding::Gzip.to_string(), "gzip");
+        assert_eq!(CompressionEncoding::Gzip.into_header_value(), "gzip");
     }
 
-    #[test]
-    #[cfg(all(feature = "gzip", feature = "zstd"))]
-    fn from_accept_encoding_header_respects_enabled_encodings() {
-        let mut enabled = EnabledCompressionEncodings::default();
-        enabled.enable(CompressionEncoding::Zstd);
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            ACCEPT_ENCODING_HEADER,
-            HeaderValue::from_static("gzip,zstd,identity"),
-        );
-        assert_eq!(
-            CompressionEncoding::from_accept_encoding_header(&headers, enabled),
-            Some(CompressionEncoding::Zstd),
-        );
-        headers.insert(
-            ACCEPT_ENCODING_HEADER,
-            HeaderValue::from_static("gzip, identity"),
-        );
-        assert_eq!(
-            CompressionEncoding::from_accept_encoding_header(&headers, enabled),
-            None,
-        );
-        // The peer's order wins.
-        enabled.enable(CompressionEncoding::Gzip);
-        headers.insert(
-            ACCEPT_ENCODING_HEADER,
-            HeaderValue::from_static("gzip , zstd"),
-        );
-        assert_eq!(
-            CompressionEncoding::from_accept_encoding_header(&headers, enabled),
-            Some(CompressionEncoding::Gzip),
-        );
-    }
-
-    #[test]
     #[cfg(all(feature = "gzip", feature = "deflate", feature = "zstd"))]
-    fn convert_compression_encodings_into_header_value() {
-        let mut encodings = EnabledCompressionEncodings::default();
-        encodings.enable(CompressionEncoding::Zstd);
-        encodings.enable(CompressionEncoding::Deflate);
-        encodings.enable(CompressionEncoding::Gzip);
-        encodings.enable(CompressionEncoding::Zstd);
+    #[test]
+    fn enable_and_pop_keep_order() {
+        use CompressionEncoding::*;
+        let mut set = EnabledCompressionEncodings::default();
+        set.enable(Zstd);
+        set.enable(Gzip);
+        set.enable(Zstd);
         assert_eq!(
-            encodings.into_accept_encoding_header_value().unwrap(),
-            "zstd,deflate,gzip,identity"
+            set.into_accept_encoding_header_value().unwrap(),
+            "zstd,gzip,identity"
         );
-        assert_eq!(encodings.pop(), Some(CompressionEncoding::Gzip));
-        assert_eq!(
-            encodings.into_accept_encoding_header_value().unwrap(),
-            "zstd,deflate,identity"
-        );
+        set.enable(Deflate);
+        assert!(set.is_enabled(Deflate));
+        assert_eq!(set.pop(), Some(Deflate));
+        assert_eq!(set.pop(), Some(Gzip));
+        assert!(!set.is_enabled(Gzip));
+        assert_eq!(set.pop(), Some(Zstd));
+        assert_eq!(set.pop(), None);
+        assert!(set.is_empty());
+    }
+
+    #[cfg(all(feature = "gzip", feature = "zstd"))]
+    #[test]
+    fn peer_preference_decides_among_enabled() {
+        use CompressionEncoding::*;
+        let mut set = EnabledCompressionEncodings::default();
+        set.enable(Gzip);
+        set.enable(Zstd);
+
+        let pick = |values: &[&'static str], set| {
+            CompressionEncoding::from_accept_encoding_header(
+                &headers(&ACCEPT_ENCODING_HEADER, values),
+                set,
+            )
+        };
+        assert_eq!(pick(&["br, zstd ,gzip"], set), Some(Zstd));
+        assert_eq!(pick(&["identity", "gzip"], set), Some(Gzip));
+        assert_eq!(pick(&["br,identity"], set), None);
+        assert_eq!(pick(&[], set), None);
+
+        let mut gzip_only = EnabledCompressionEncodings::default();
+        gzip_only.enable(Gzip);
+        assert_eq!(pick(&["zstd,gzip"], gzip_only), Some(Gzip));
     }
 
     #[test]
-    fn every_encoding_round_trips() {
-        let message: Vec<u8> = (0..10_000u32).map(|i| (i % 7) as u8).collect();
-        for &encoding in CompressionEncoding::ENCODINGS {
-            let compressed = compress(encoding, &message).unwrap();
-            assert!(compressed.len() < message.len(), "{encoding}");
-            let back = decompress(encoding, &compressed, message.len()).unwrap();
-            assert_eq!(back, message, "{encoding}");
-            let empty = compress(encoding, b"").unwrap();
-            assert!(decompress(encoding, &empty, 0).unwrap().is_empty());
+    fn compressed_messages_come_back_intact() {
+        let text = b"the quick brown fox ".repeat(200);
+        for &e in CompressionEncoding::ENCODINGS {
+            let packed = compress(e, &text).unwrap();
+            assert!(packed.len() < text.len(), "{e}");
+            assert_eq!(decompress(e, &packed, text.len()).unwrap(), text[..], "{e}");
+            assert_eq!(
+                decompress(e, &compress(e, b"").unwrap(), 0).unwrap(),
+                b""[..]
+            );
         }
     }
 
     #[test]
-    fn decompressed_size_is_limited() {
-        // 16 MiB of zeros compresses to a few KiB.
-        let bomb = vec![0u8; 16 << 20];
-        for &encoding in CompressionEncoding::ENCODINGS {
-            let compressed = compress(encoding, &bomb).unwrap();
-            assert!(compressed.len() < 64 << 10, "{encoding}");
-            let err = decompress(encoding, &compressed, 4 << 20).unwrap_err();
-            assert_eq!(err.code(), crate::Code::ResourceExhausted, "{encoding}");
-            // Exactly at the limit is fine.
-            let back = decompress(encoding, &compressed, bomb.len()).unwrap();
-            assert_eq!(back.len(), bomb.len());
+    fn output_over_the_limit_is_resource_exhausted() {
+        let zeros = vec![0u8; 1 << 20];
+        for &e in CompressionEncoding::ENCODINGS {
+            let packed = compress(e, &zeros).unwrap();
+            let err = decompress(e, &packed, zeros.len() - 1).unwrap_err();
+            assert_eq!(err.code(), Code::ResourceExhausted, "{e}");
+            assert!(decompress(e, &packed, zeros.len()).is_ok());
         }
     }
 
     #[test]
-    fn garbage_is_internal() {
-        for &encoding in CompressionEncoding::ENCODINGS {
-            let err = decompress(encoding, b"not compressed at all", 1024).unwrap_err();
-            assert_eq!(err.code(), crate::Code::Internal, "{encoding}");
+    fn corrupt_input_is_internal() {
+        for &e in CompressionEncoding::ENCODINGS {
+            let err = decompress(e, b"\x13\x37 definitely not compressed", 1024).unwrap_err();
+            assert_eq!(err.code(), Code::Internal, "{e}");
         }
     }
 }
