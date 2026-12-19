@@ -145,5 +145,10 @@ cpu_model=$(lscpu 2>/dev/null | awk -F: '/Vendor ID|Model name/ { sub(/^ +/, "",
     echo "| RPC | Size (B) | Concurrency | Framework | QPS | p50 µs | p99 µs | p999 µs | Errors | Server peak RSS (MiB) | Note |"
     echo "|---|--:|--:|---|--:|--:|--:|--:|--:|--:|---|"
     awk -F'\t' '{ printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", $3, $4, $5, $2, $6, $7, $8, $9, $10, $11, $12 }' "$RAW"
-} > "$OUT"
+} > "$OUT.new"
+# Keep the section benches/qps/run.sh writes (gRPC's benchmark scenarios).
+if [ -f "$OUT" ] && grep -q '<!-- qps:start -->' "$OUT"; then
+    { echo; sed -n '/<!-- qps:start -->/,/<!-- qps:end -->/p' "$OUT"; } >> "$OUT.new"
+fi
+mv "$OUT.new" "$OUT"
 echo "wrote $OUT"
