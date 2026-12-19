@@ -66,7 +66,9 @@ impl Service for Decode {
                 grpc.streaming(call, |req| async move {
                     let mut requests = req.into_inner();
                     while requests.message().await?.is_some() {}
-                    Ok(Response::new(futures_util::stream::empty()))
+                    Ok(Response::new(futures_util::stream::empty::<
+                        Result<Msg, Status>,
+                    >()))
                 })
                 .await
             }
@@ -77,7 +79,9 @@ impl Service for Decode {
                     let mut requests = req.into_inner();
                     let _ = requests.message().await;
                     rt::sleep(Duration::from_secs(1)).await;
-                    Ok(Response::new(futures_util::stream::empty()))
+                    Ok(Response::new(futures_util::stream::empty::<
+                        Result<Msg, Status>,
+                    >()))
                 })
                 .await
             }

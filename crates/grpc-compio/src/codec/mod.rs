@@ -14,6 +14,7 @@ mod outbox;
 #[cfg(feature = "prost")]
 mod prost;
 mod streaming;
+mod write;
 
 use std::io;
 
@@ -33,6 +34,7 @@ pub(crate) use self::outbox::Outbox;
 pub use self::prost::{ProstCodec, ProstDecoder, ProstEncoder};
 pub(crate) use self::streaming::MessageSource;
 pub use self::streaming::Streaming;
+pub use self::write::{Outgoing, ResponseItem, WriteOptions};
 
 /// Bytes in the prefix gRPC puts before every message: a one-byte
 /// compressed flag followed by a big-endian `u32` length.

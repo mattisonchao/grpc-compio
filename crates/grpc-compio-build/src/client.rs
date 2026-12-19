@@ -137,7 +137,9 @@ fn rpc_method<M: Method>(method: &M, settings: &Settings<'_>, names: &WireNames)
 
     let (param, into) = if shape.streams_requests() {
         (
-            quote!(impl grpc_compio::IntoStreamingRequest<Message = #req>),
+            quote!(impl grpc_compio::IntoStreamingRequest<
+                Message: std::convert::Into<grpc_compio::codec::Outgoing<#req>>,
+            >),
             quote!(into_streaming_request),
         )
     } else {

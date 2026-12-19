@@ -78,6 +78,7 @@ use grpc_compio::codec::EncodeBuf as _;
 use grpc_compio::codec::Encoder as _;
 use grpc_compio::codec::MAX_SEND_MESSAGE_LEN as _;
 use grpc_compio::codec::MessageDeframer as _;
+use grpc_compio::codec::Outgoing as _;
 use grpc_compio::codec::PREFIX_LEN as _;
 #[cfg(feature = "prost")]
 use grpc_compio::codec::ProstCodec as _;
@@ -85,8 +86,10 @@ use grpc_compio::codec::ProstCodec as _;
 use grpc_compio::codec::ProstDecoder as _;
 #[cfg(feature = "prost")]
 use grpc_compio::codec::ProstEncoder as _;
+use grpc_compio::codec::ResponseItem as _;
 use grpc_compio::codec::SingleMessageCompressionOverride as _;
 use grpc_compio::codec::Streaming as _;
+use grpc_compio::codec::WriteOptions as _;
 use grpc_compio::codec::decode_message as _;
 use grpc_compio::codec::encode_message as _;
 use grpc_compio::codec::message_prefix as _;

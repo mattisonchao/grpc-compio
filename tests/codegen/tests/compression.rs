@@ -72,3 +72,152 @@ fn server_without_compression_refuses_compressed_requests() {
         server.shutdown().await;
     });
 }
+
+// --- Per-message write options through generated code -----------------------
+
+#[path = "../../../crates/grpc-compio/tests/common/wire.rs"]
+mod wire;
+
+use futures_util::StreamExt;
+use grpc_compio::codec::{Outgoing, Streaming, WriteOptions};
+use grpc_compio::codegen::BoxStream;
+use grpc_compio::{Request, Response, Status};
+
+use codegen_tests::pb::math_server::Math;
+
+const PLAIN: WriteOptions = WriteOptions::new().with_no_compression();
+const LAST: WriteOptions = WriteOptions::new().with_last_message();
+
+/// The options of message `i` of a stream whose last is `last`: the first
+/// plain, the last the last.
+fn options_at(i: i64, last: i64) -> WriteOptions {
+    match i {
+        0 => PLAIN,
+        i if i == last => LAST,
+        _ => WriteOptions::new(),
+    }
+}
+
+/// `Math` with boxed response streams whose messages carry options, as a
+/// service's own `BoxStream` types do.
+struct Optioned;
+
+impl Math for Optioned {
+    async fn double(&self, request: Request<Num>) -> Result<Response<Num>, Status> {
+        Ok(Response::new(num(request.into_inner().value * 2)))
+    }
+
+    async fn sum(&self, request: Request<Streaming<Num>>) -> Result<Response<Num>, Status> {
+        let mut stream = request.into_inner();
+        let mut value = 0;
+        while let Some(n) = stream.message().await? {
+            value += n.value;
+        }
+        Ok(Response::new(num(value)))
+    }
+
+    type CountStream = BoxStream<Outgoing<Num>>;
+
+    /// `n` messages: the first plain, the last the last, and then a stream
+    /// that never ends.
+    async fn count(&self, request: Request<Num>) -> Result<Response<Self::CountStream>, Status> {
+        let n = request.into_inner().value;
+        let messages = stream::iter(0..n)
+            .map(move |i| Ok(Outgoing::new(num(i), options_at(i, n - 1))))
+            .chain(stream::pending());
+        Ok(Response::new(Box::pin(messages)))
+    }
+
+    type EchoStream = BoxStream<Outgoing<Num>>;
+
+    /// Echoes every message plain, ending the call after the third.
+    async fn echo(
+        &self,
+        request: Request<Streaming<Num>>,
+    ) -> Result<Response<Self::EchoStream>, Status> {
+        let answers = request.into_inner().take(3).enumerate().map(|(i, n)| {
+            let options = if i == 2 {
+                PLAIN.with_last_message()
+            } else {
+                PLAIN
+            };
+            n.map(|n| Outgoing::new(n, options))
+        });
+        Ok(Response::new(Box::pin(answers.chain(stream::pending()))))
+    }
+}
+
+#[test]
+fn generated_code_sends_each_message_by_its_options() {
+    rt::test(|| async {
+        let gzip = CompressionEncoding::Gzip;
+        let service = MathServer::new(Optioned)
+            .accept_compressed(gzip)
+            .send_compressed(gzip);
+        let server = start(service, Server::builder()).await;
+        let wait = std::time::Duration::from_secs(5);
+        let client = |addr| async move {
+            MathClient::connect(format!("http://{addr}"))
+                .await
+                .unwrap()
+                .send_compressed(gzip)
+                .accept_compressed(gzip)
+        };
+
+        // A boxed response stream: plain, compressed, then the last, after
+        // which the never-ending stream is not read.
+        let (addr, seen) = wire::relay(server.addr).await;
+        let c = client(addr).await;
+        let replies = c.count(num(3)).await.unwrap().into_inner();
+        let got: Vec<i64> = rt::timeout(wait, replies.map(|n| n.unwrap().value).collect())
+            .await
+            .expect("the last message ended the call");
+        assert_eq!(got, [0, 1, 2]);
+        let flags = wire::compressed_flags(&wire::response_frames(&seen));
+        assert_eq!(flags, [false, true, true]);
+        drop(c);
+
+        // Requests from a generated client: the last ends the request on its
+        // DATA frame though the stream never ends.
+        let (addr, seen) = wire::relay(server.addr).await;
+        let c = client(addr).await;
+        let requests = stream::iter([
+            Outgoing::new(num(1), PLAIN),
+            Outgoing::from(num(2)),
+            Outgoing::new(num(3), LAST),
+        ])
+        .chain(stream::pending());
+        let sum = rt::timeout(wait, c.sum(requests))
+            .await
+            .expect("the last message ended the request")
+            .unwrap();
+        assert_eq!(sum.into_inner().value, 6);
+        let frames = wire::request_frames(&seen);
+        assert_eq!(wire::compressed_flags(&frames), [false, true, true]);
+        let last = frames.last().unwrap();
+        assert!(last.end_stream && !last.payload.is_empty(), "{frames:?}");
+        drop(c);
+
+        // Bidi, both sides boxed or never-ending, every answer plain.
+        let (addr, seen) = wire::relay(server.addr).await;
+        let c = client(addr).await;
+        let requests = stream::iter((1..=3).map(|i| {
+            let options = if i == 3 { LAST } else { WriteOptions::new() };
+            Outgoing::new(num(i), options)
+        }))
+        .chain(stream::pending());
+        let replies = c.echo(requests).await.unwrap().into_inner();
+        let got: Vec<i64> = rt::timeout(wait, replies.map(|n| n.unwrap().value).collect())
+            .await
+            .expect("both sides ended with their last messages");
+        assert_eq!(got, [1, 2, 3]);
+        let flags = wire::compressed_flags(&wire::response_frames(&seen));
+        assert_eq!(flags, [false, false, false]);
+
+        // Plain streams still work as before.
+        let r = c.sum(stream::iter((1..=4).map(num))).await.unwrap();
+        assert_eq!(r.into_inner().value, 10);
+        drop(c);
+        server.shutdown().await;
+    });
+}

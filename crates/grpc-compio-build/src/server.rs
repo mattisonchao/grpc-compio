@@ -245,7 +245,7 @@ fn handler_method<M: Method>(
     quote! {
         #stream_doc
         type #stream: grpc_compio::codegen::Stream<
-            Item = std::result::Result<#resp, grpc_compio::Status>,
+            Item: grpc_compio::codec::ResponseItem<#resp>,
         > + 'static;
 
         #docs

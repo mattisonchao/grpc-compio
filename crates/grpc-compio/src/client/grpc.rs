@@ -15,7 +15,8 @@ use super::{ClientStream, GrpcService, ResponseSource};
 use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER, compress};
 use crate::codec::{
     Codec, CompressionEncoding, DEFAULT_MAX_RECV_MESSAGE_SIZE, DEFAULT_MAX_SEND_MESSAGE_SIZE,
-    EnabledCompressionEncodings, Streaming, decode_message, encode_message_in,
+    EnabledCompressionEncodings, Outgoing, Streaming, WriteOptions, decode_message,
+    encode_message_in,
 };
 use crate::metadata::MetadataMap;
 use crate::response::RemoteAddr;
@@ -157,9 +158,12 @@ impl<T: GrpcService> Grpc<T> {
             // Encoded first: a message over the limit fails the call before
             // it reaches the server.
             let (request, message) = split(request);
-            let bytes =
-                self.sender()
-                    .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
+            let bytes = self.sender().encode(
+                &mut codec.encoder(),
+                message,
+                WriteOptions::new(),
+                &mut BytesMut::new(),
+            )?;
             let stream = self
                 .open(path, request, CallType::Unary, &mut trace)
                 .await?;
@@ -179,7 +183,9 @@ impl<T: GrpcService> Grpc<T> {
     }
 
     /// A client-streaming call: a stream of request messages, one response
-    /// message. Trailers as for [`unary`](Grpc::unary).
+    /// message. Trailers as for [`unary`](Grpc::unary). Each item is a
+    /// message, or an [`Outgoing`] message with its
+    /// [`WriteOptions`].
     pub async fn client_streaming<S, C>(
         &self,
         request: Request<S>,
@@ -187,7 +193,8 @@ impl<T: GrpcService> Grpc<T> {
         mut codec: C,
     ) -> Result<Response<C::Decode>, Status>
     where
-        S: Stream<Item = C::Encode>,
+        S: Stream,
+        S::Item: Into<Outgoing<C::Encode>>,
         C: Codec,
     {
         let (mut trace, span) = start_trace(path, CallType::ClientStreaming);
@@ -223,9 +230,12 @@ impl<T: GrpcService> Grpc<T> {
             // Encoded first: a message over the limit fails the call before
             // it reaches the server.
             let (request, message) = split(request);
-            let bytes =
-                self.sender()
-                    .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
+            let bytes = self.sender().encode(
+                &mut codec.encoder(),
+                message,
+                WriteOptions::new(),
+                &mut BytesMut::new(),
+            )?;
             let stream = self
                 .open(path, request, CallType::ServerStreaming, &mut trace)
                 .await?;
@@ -243,7 +253,8 @@ impl<T: GrpcService> Grpc<T> {
 
     /// A bidirectional streaming call. The request stream is sent by a task
     /// of its own on this core, which stops when the response stream is
-    /// dropped.
+    /// dropped. Each item is a message, or an [`Outgoing`] message with its
+    /// [`WriteOptions`].
     pub async fn streaming<S, C>(
         &self,
         request: Request<S>,
@@ -251,7 +262,8 @@ impl<T: GrpcService> Grpc<T> {
         codec: C,
     ) -> Result<Response<Streaming<C::Decode>>, Status>
     where
-        S: Stream<Item = C::Encode> + 'static,
+        S: Stream + 'static,
+        S::Item: Into<Outgoing<C::Encode>>,
         C: Codec + Clone + 'static,
     {
         let (mut trace, span) = start_trace(path, CallType::BidiStreaming);
@@ -308,11 +320,13 @@ struct Sender {
 }
 
 impl Sender {
-    /// `message` encoded, and compressed when the call has an encoding.
+    /// `message` encoded, and compressed when the call has an encoding and
+    /// `options` don't turn compression off.
     fn encode<E>(
         &self,
         encoder: &mut E,
         message: E::Item,
+        options: WriteOptions,
         buf: &mut BytesMut,
     ) -> Result<Encoded, Status>
     where
@@ -328,8 +342,8 @@ impl Sender {
             )));
         }
         let compressed = match self.encoding {
-            None => None,
-            Some(encoding) => Some(compress(encoding, &bytes)?),
+            Some(encoding) if !options.no_compression() => Some(compress(encoding, &bytes)?),
+            _ => None,
         };
         Ok(Encoded {
             plain: bytes,
@@ -388,11 +402,14 @@ fn single_response<M>(mut metadata: MetadataMap, message: M, stream: &ClientStre
     response
 }
 
-/// Sends every message of `messages`, then ends the request. Stops early
-/// when the call has ended; its status comes with the response.
+/// Sends every message of `messages` with its options, then ends the
+/// request: after the stream's end, or right after a last message, with no
+/// flush between so the end rides on its DATA frame. Stops early when the
+/// call has ended; its status comes with the response.
 async fn send_all<S, C>(stream: &ClientStream, messages: S, codec: &mut C, sender: Sender)
 where
-    S: Stream<Item = C::Encode>,
+    S: Stream,
+    S::Item: Into<Outgoing<C::Encode>>,
     C: Codec,
 {
     let mut messages = pin!(messages);
@@ -410,13 +427,14 @@ where
                 poll_fn(|cx| messages.as_mut().poll_next(cx)).await
             }
         };
-        let Some(message) = next else {
+        let Some(next) = next else {
             break;
         };
-        let Ok(bytes) = sender.encode(&mut encoder, message, &mut buf) else {
+        let (message, options) = next.into().into_parts();
+        let Ok(bytes) = sender.encode(&mut encoder, message, options, &mut buf) else {
             break;
         };
-        if sender.send(stream, bytes).await.is_err() {
+        if sender.send(stream, bytes).await.is_err() || options.last_message() {
             break;
         }
     }

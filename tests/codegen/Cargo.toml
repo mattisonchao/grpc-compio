@@ -27,6 +27,7 @@ bytes.workspace = true
 h2.workspace = true
 http.workspace = true
 socket2.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 
 [lints]
 workspace = true

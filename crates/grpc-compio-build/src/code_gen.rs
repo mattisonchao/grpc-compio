@@ -226,7 +226,11 @@ mod tests {
         assert!(code.contains("\"/games.v2.TableTennis/Rally\""));
         assert!(code.contains("GrpcMethod::new(\"games.v2.TableTennis\", \"Watch\")"));
         assert!(code.contains("my_codecs::JsonCodec::default()"));
-        assert!(code.contains("impl grpc_compio::IntoStreamingRequest<Message = crate::pb::Ping>"));
+        // Request streams of messages or of messages with write options.
+        let compact: String = code.split_whitespace().collect();
+        assert!(compact.contains(
+            "IntoStreamingRequest<Message:std::convert::Into<grpc_compio::codec::Outgoing<crate::pb::Ping>"
+        ));
         for runner in [
             ".unary(",
             ".server_streaming(",

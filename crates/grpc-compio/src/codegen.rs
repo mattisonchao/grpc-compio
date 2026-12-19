@@ -10,5 +10,7 @@ pub use futures_core::Stream;
 use crate::Status;
 
 /// A boxed stream of response messages, the type that default method stubs
-/// return for streaming responses.
+/// return for streaming responses. `BoxStream<Outgoing<T>>` boxes messages
+/// with their [`WriteOptions`](crate::codec::WriteOptions)
+/// ([`Outgoing`](crate::codec::Outgoing)), for a service's own stream type.
 pub type BoxStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + 'static>>;

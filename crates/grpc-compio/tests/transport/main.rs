@@ -28,3 +28,6 @@ mod tls;
 #[cfg(feature = "tls")]
 mod tls_security;
 mod transports;
+#[path = "../common/wire.rs"]
+mod wire;
+mod write_options;

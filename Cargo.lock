@@ -276,6 +276,7 @@ dependencies = [
  "http",
  "prost",
  "socket2",
+ "tokio",
 ]
 
 [[package]]

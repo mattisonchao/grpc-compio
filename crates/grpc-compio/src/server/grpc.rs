@@ -11,8 +11,8 @@ use http::{Extensions, HeaderMap};
 use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER, compress};
 use crate::codec::{
     Codec, CompressionEncoding, DEFAULT_MAX_RECV_MESSAGE_SIZE, DEFAULT_MAX_SEND_MESSAGE_SIZE,
-    EnabledCompressionEncodings, SingleMessageCompressionOverride, Streaming, decode_message,
-    encode_message_in,
+    EnabledCompressionEncodings, ResponseItem, SingleMessageCompressionOverride, Streaming,
+    decode_message, encode_message_in,
 };
 use crate::metadata::MetadataMap;
 use crate::response::take_trailers;
@@ -139,12 +139,15 @@ impl<C: Codec> Grpc<C> {
     }
 
     /// Runs a server-streaming call: one request message in, a stream of
-    /// response messages out.
+    /// response messages out. Each item is a message, or an
+    /// [`Outgoing`](crate::codec::Outgoing) message with its
+    /// [`WriteOptions`](crate::codec::WriteOptions).
     pub async fn server_streaming<F, Fut, S>(&mut self, mut call: Call, handler: F) -> Status
     where
         F: FnOnce(Request<C::Decode>) -> Fut,
         Fut: Future<Output = Result<Response<S>, Status>>,
-        S: Stream<Item = Result<C::Encode, Status>>,
+        S: Stream,
+        S::Item: ResponseItem<C::Encode>,
     {
         let encoding = match self.start(&mut call) {
             Ok(encoding) => encoding,
@@ -161,12 +164,14 @@ impl<C: Codec> Grpc<C> {
         self.send_stream(&mut call, response, encoding).await
     }
 
-    /// Runs a bidirectional streaming call.
+    /// Runs a bidirectional streaming call. Response items are as for
+    /// [`server_streaming`](Self::server_streaming).
     pub async fn streaming<F, Fut, S>(&mut self, mut call: Call, handler: F) -> Status
     where
         F: FnOnce(Request<Streaming<C::Decode>>) -> Fut,
         Fut: Future<Output = Result<Response<S>, Status>>,
-        S: Stream<Item = Result<C::Encode, Status>>,
+        S: Stream,
+        S::Item: ResponseItem<C::Encode>,
     {
         let encoding = match self.start(&mut call) {
             Ok(encoding) => encoding,
@@ -260,10 +265,11 @@ impl<C: Codec> Grpc<C> {
         ok_with(trailers)
     }
 
-    /// Sends every message of the handler's stream. The end of the stream
-    /// ends the call with OK and the response's trailers. An error item
-    /// ends it with that status; an `Ok` one, with its metadata added to
-    /// the response's trailers.
+    /// Sends every message of the handler's stream. The end of the stream,
+    /// or a message sent as the last, ends the call with OK and the
+    /// response's trailers. An error item ends it with that status; an `Ok`
+    /// one, with its metadata added to the response's trailers. A message
+    /// may go uncompressed by its options.
     async fn send_stream<S>(
         &mut self,
         call: &mut Call,
@@ -271,7 +277,8 @@ impl<C: Codec> Grpc<C> {
         encoding: Option<CompressionEncoding>,
     ) -> Status
     where
-        S: Stream<Item = Result<C::Encode, Status>>,
+        S: Stream,
+        S::Item: ResponseItem<C::Encode>,
     {
         let (metadata, stream, mut extensions) = response.into_parts();
         let trailers = take_trailers(&mut extensions);
@@ -285,19 +292,25 @@ impl<C: Codec> Grpc<C> {
         let mut buf = BytesMut::new();
         loop {
             let item = poll_fn(|cx| stream.as_mut().poll_next(cx)).await;
-            let message = match item {
+            let (message, options) = match item.map(ResponseItem::into_outgoing) {
                 None => return ok_with(trailers),
                 Some(Err(status)) if status.code() == Code::Ok => {
                     return with_trailers(status, trailers);
                 }
                 Some(Err(status)) => return status,
-                Some(Ok(message)) => message,
+                Some(Ok(outgoing)) => outgoing.into_parts(),
             };
+            let compress = encoding.filter(|_| !options.no_compression());
             if let Err(status) = self
-                .send(call, &mut encoder, message, encoding, &mut buf)
+                .send(call, &mut encoder, message, compress, &mut buf)
                 .await
             {
                 return status;
+            }
+            if options.last_message() {
+                // Nothing more is read: the message goes out with the
+                // trailers.
+                return ok_with(trailers);
             }
         }
     }
