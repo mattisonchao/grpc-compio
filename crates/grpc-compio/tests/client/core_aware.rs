@@ -575,3 +575,46 @@ fn state_follows_the_shared_port() {
         cluster.stop().await;
     });
 }
+
+/// Shutting down a core-aware channel ends a stream open on a core port
+/// with CANCELLED, as every later call, and lets the server stop.
+#[test]
+fn shutdown_cancels_calls_on_every_port_for_good() {
+    use grpc_compio::client::ConnectivityState;
+    rt::test(|| async {
+        let cluster = Cluster::hashed(2).await;
+        let channel = cluster.channel();
+        channel.ready().await.unwrap();
+        assert!(channel.core_of(0).is_some(), "key 0 goes to a core port");
+        let stream = channel
+            .call("/test.Shard/Echo", keyed((), 0), 1024)
+            .await
+            .unwrap();
+        stream.send_message(bytes::Bytes::new()).await.unwrap();
+        assert!(stream.message().await.unwrap().is_some());
+        let reading = rt::spawn(async move { stream.message().await });
+        rt::sleep(Duration::from_millis(20)).await;
+        channel.shutdown();
+        let read = rt::timeout(Duration::from_secs(3), reading)
+            .await
+            .expect("the read ends promptly")
+            .unwrap();
+        assert_eq!(read.unwrap_err().code(), grpc_compio::Code::Cancelled);
+        for key in [Some(0), Some(1), None] {
+            let request = match key {
+                Some(key) => keyed((), key),
+                None => Request::new(()),
+            };
+            let later = channel.call("/test.Shard/Where", request, 1024).await;
+            assert_eq!(
+                later.map(drop).unwrap_err().code(),
+                grpc_compio::Code::Cancelled
+            );
+        }
+        assert_eq!(channel.state(true), ConnectivityState::Shutdown);
+        assert!(channel.ready().await.is_err());
+        rt::timeout(Duration::from_secs(10), cluster.stop())
+            .await
+            .expect("the server stops");
+    });
+}

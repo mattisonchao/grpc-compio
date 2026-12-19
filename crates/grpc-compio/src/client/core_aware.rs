@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 
 use super::core_map::{Action, CoreMap, Event, Route, Routes, Settings};
-use super::owner::channel::Watch;
+use super::owner::channel::{Watch, shut_down};
 use super::owner::queue::Queue;
 use super::{Channel, ClientStream, ConnectivityState, Endpoint, GrpcService};
 use crate::metadata::MetadataMap;
@@ -76,6 +76,8 @@ struct Shared {
     published: Rc<Watch<Published>>,
     events: Rc<Queue<Event>>,
     started: std::cell::Cell<bool>,
+    /// `shutdown` ran.
+    shut: std::cell::Cell<bool>,
     /// The driver: started by the first call, stopped with the last clone.
     driver: RefCell<Option<rt::JoinHandle<()>>>,
     endpoint: Endpoint,
@@ -118,6 +120,7 @@ impl CoreAwareChannel {
                 published: Rc::new(Watch::new(Published::default())),
                 events: Rc::default(),
                 started: std::cell::Cell::new(false),
+                shut: std::cell::Cell::new(false),
                 driver: RefCell::new(None),
                 endpoint,
             }),
@@ -128,6 +131,9 @@ impl CoreAwareChannel {
     /// is (or the fetch failed, after which calls go to the shared port
     /// until a retry works).
     pub async fn ready(&self) -> Result<(), Status> {
+        if self.shared.shut.get() {
+            return Err(shut_down());
+        }
         self.shared.start();
         loop {
             let (published, version) = self.shared.published.current();
@@ -166,12 +172,29 @@ impl CoreAwareChannel {
             Route::Shared => None,
         }
     }
+
+    /// Shuts the channel (and its clones) down for good, as
+    /// [`Channel::shutdown`]: the connection to `endpoint` and to each core
+    /// port alike. The placement is no longer fetched, and calls in flight
+    /// and every later call end with `Cancelled`.
+    pub fn shutdown(&self) {
+        let shared = &self.shared;
+        if shared.shut.replace(true) {
+            return;
+        }
+        drop(shared.driver.take());
+        shared.base.shutdown();
+        let (published, _) = shared.published.current();
+        for (_, channel) in published.channels.iter().flatten() {
+            channel.shutdown();
+        }
+    }
 }
 
 impl Shared {
     /// Starts the driver, if not yet.
     fn start(&self) {
-        if self.started.replace(true) {
+        if self.shut.get() || self.started.replace(true) {
             return;
         }
         self.events.push(Event::Start);
@@ -206,6 +229,9 @@ impl GrpcService for CoreAwareChannel {
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
         let shared = &self.shared;
+        if shared.shut.get() {
+            return Err(shut_down());
+        }
         shared.start();
         let target = (shared.key)(path, request.metadata()).and_then(|key| {
             let (published, _) = shared.published.current();
