@@ -1,0 +1,21 @@
+[package]
+name = "grpc-compio-fault"
+description = "Fault injection (gRFC A33) for grpc-compio clients: delays and aborts"
+# Ships with 0.6; not published before then.
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "fault-injection", "testing", "compio"]
+categories.workspace = true
+
+[dependencies]
+grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
+
+[dev-dependencies]
+prost.workspace = true
+
+[lints]
+workspace = true
