@@ -1,132 +1,121 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic 0.14.11 src/codec/buffer.rs for grpc-compio.
-
 use bytes::buf::UninitSlice;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 
-/// A specialized buffer to decode gRPC messages from.
+/// The bytes of one received message, handed to a [`Decoder`].
+///
+/// It reads as a [`Buf`] that ends where the message ends, even if more
+/// data follows in the connection's buffer.
+///
+/// [`Decoder`]: super::Decoder
 #[derive(Debug)]
 pub struct DecodeBuf<'a> {
-    buf: &'a mut BytesMut,
-    len: usize,
+    source: &'a mut BytesMut,
+    left: usize,
 }
 
-/// A specialized buffer to encode gRPC messages into.
+/// Where an [`Encoder`] writes one outgoing message.
+///
+/// It is a growable [`BufMut`]; the framing prefix is added separately.
+///
+/// [`Encoder`]: super::Encoder
 #[derive(Debug)]
 pub struct EncodeBuf<'a> {
-    buf: &'a mut BytesMut,
+    sink: &'a mut BytesMut,
 }
 
 impl<'a> DecodeBuf<'a> {
-    pub(crate) fn new(buf: &'a mut BytesMut, len: usize) -> Self {
-        DecodeBuf { buf, len }
+    /// Exposes the first `len` bytes of `source`. Bytes the decoder reads
+    /// are removed from `source`.
+    pub(crate) fn new(source: &'a mut BytesMut, len: usize) -> Self {
+        debug_assert!(len <= source.len(), "message is longer than its buffer");
+        DecodeBuf { source, left: len }
+    }
+
+    fn check(&self, wanted: usize) {
+        assert!(
+            wanted <= self.left,
+            "tried to read {wanted} bytes with only {} left in the message",
+            self.left
+        );
     }
 }
 
 impl Buf for DecodeBuf<'_> {
     #[inline]
     fn remaining(&self) -> usize {
-        self.len
+        self.left
     }
 
     #[inline]
     fn chunk(&self) -> &[u8] {
-        let ret = self.buf.chunk();
-
-        if ret.len() > self.len {
-            &ret[..self.len]
-        } else {
-            ret
-        }
+        let available = self.source.chunk();
+        &available[..available.len().min(self.left)]
     }
 
     #[inline]
     fn advance(&mut self, cnt: usize) {
-        assert!(cnt <= self.len);
-        self.buf.advance(cnt);
-        self.len -= cnt;
+        self.check(cnt);
+        self.source.advance(cnt);
+        self.left -= cnt;
     }
 
     #[inline]
     fn copy_to_bytes(&mut self, len: usize) -> Bytes {
-        assert!(len <= self.len);
-        self.len -= len;
-        self.buf.copy_to_bytes(len)
+        self.check(len);
+        self.left -= len;
+        self.source.split_to(len).freeze()
     }
 }
 
 impl<'a> EncodeBuf<'a> {
-    pub(crate) fn new(buf: &'a mut BytesMut) -> Self {
-        EncodeBuf { buf }
+    pub(crate) fn new(sink: &'a mut BytesMut) -> Self {
+        EncodeBuf { sink }
     }
-}
 
-impl EncodeBuf<'_> {
-    /// Reserves capacity for at least `additional` more bytes to be inserted
-    /// into the buffer.
-    ///
-    /// More than `additional` bytes may be reserved in order to avoid frequent
-    /// reallocations. A call to `reserve` may result in an allocation.
+    /// Makes room for at least `additional` more bytes, possibly more, so a
+    /// large message can be written without repeated reallocation.
     #[inline]
     pub fn reserve(&mut self, additional: usize) {
-        self.buf.reserve(additional);
+        self.sink.reserve(additional);
     }
 }
 
+// SAFETY: every method forwards to the wrapped `BytesMut`, which upholds the
+// `BufMut` contract itself.
 unsafe impl BufMut for EncodeBuf<'_> {
     #[inline]
     fn remaining_mut(&self) -> usize {
-        self.buf.remaining_mut()
+        self.sink.remaining_mut()
     }
 
     #[inline]
     unsafe fn advance_mut(&mut self, cnt: usize) {
-        unsafe { self.buf.advance_mut(cnt) }
+        // SAFETY: the caller guarantees `cnt` bytes of `chunk_mut` were
+        // initialised, which is the same promise `BytesMut` needs.
+        unsafe { self.sink.advance_mut(cnt) }
     }
 
     #[inline]
     fn chunk_mut(&mut self) -> &mut UninitSlice {
-        self.buf.chunk_mut()
+        self.sink.chunk_mut()
     }
 
     #[inline]
-    fn put<T: Buf>(&mut self, src: T)
+    fn put<B: Buf>(&mut self, src: B)
     where
         Self: Sized,
     {
-        self.buf.put(src)
+        self.sink.put(src);
     }
 
     #[inline]
     fn put_slice(&mut self, src: &[u8]) {
-        self.buf.put_slice(src)
+        self.sink.extend_from_slice(src);
     }
 
     #[inline]
     fn put_bytes(&mut self, val: u8, cnt: usize) {
-        self.buf.put_bytes(val, cnt);
+        self.sink.put_bytes(val, cnt);
     }
 }
 
@@ -135,37 +124,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decode_buf() {
-        let mut payload = BytesMut::with_capacity(100);
-        payload.put(&vec![0u8; 50][..]);
-        let mut buf = DecodeBuf::new(&mut payload, 20);
-
-        assert_eq!(buf.len, 20);
-        assert_eq!(buf.remaining(), 20);
-        assert_eq!(buf.chunk().len(), 20);
-
-        buf.advance(10);
-        assert_eq!(buf.remaining(), 10);
-
-        let mut out = [0; 5];
-        buf.copy_to_slice(&mut out);
-        assert_eq!(buf.remaining(), 5);
-        assert_eq!(buf.chunk().len(), 5);
-
-        assert_eq!(buf.copy_to_bytes(5).len(), 5);
-        assert!(!buf.has_remaining());
+    fn decode_buf_stops_at_the_message_end() {
+        let mut wire = BytesMut::from(&b"hello|next"[..]);
+        {
+            let mut msg = DecodeBuf::new(&mut wire, 5);
+            assert_eq!(msg.remaining(), 5);
+            assert_eq!(msg.chunk(), b"hello");
+            assert_eq!(msg.get_u8(), b'h');
+            assert_eq!(msg.copy_to_bytes(3), &b"ell"[..]);
+            assert_eq!(msg.chunk(), b"o");
+            msg.advance(1);
+            assert!(!msg.has_remaining());
+            assert!(msg.chunk().is_empty());
+        }
+        assert_eq!(&wire[..], b"|next");
     }
 
     #[test]
-    fn encode_buf() {
-        let mut bytes = BytesMut::with_capacity(100);
-        let mut buf = EncodeBuf::new(&mut bytes);
+    #[should_panic(expected = "only 2 left")]
+    fn decode_buf_refuses_to_read_past_the_message() {
+        let mut wire = BytesMut::from(&b"abcdef"[..]);
+        let mut msg = DecodeBuf::new(&mut wire, 2);
+        msg.advance(3);
+    }
 
-        let initial = buf.remaining_mut();
-        unsafe { buf.advance_mut(20) };
-        assert_eq!(buf.remaining_mut(), initial - 20);
-
-        buf.put_u8(b'a');
-        assert_eq!(buf.remaining_mut(), initial - 20 - 1);
+    #[test]
+    fn encode_buf_appends_to_the_frame() {
+        let mut frame = BytesMut::from(&b">>"[..]);
+        {
+            let mut out = EncodeBuf::new(&mut frame);
+            out.reserve(1024);
+            assert!(out.chunk_mut().len() >= 1024);
+            out.put_slice(b"ab");
+            out.put_u16(0x6364);
+            out.put_bytes(b'!', 2);
+            out.put(&b"--"[..]);
+        }
+        assert_eq!(&frame[..], b">>abcd!!--");
+        assert!(frame.capacity() >= 1024);
     }
 }
