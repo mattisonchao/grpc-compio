@@ -12,8 +12,10 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
-use grpc_compio::codec::Streaming;
+use grpc_compio::codec::{CompressionEncoding, Streaming};
 use grpc_compio::metadata::MetadataMap;
+use grpc_compio::server::{Call, NamedService, Service};
+use grpc_compio::service::CallType;
 use grpc_compio::transport::{Identity, Router, Server, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status};
 
@@ -297,7 +299,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             server = server.tls_config(tls.clone())?;
         }
         Ok(server
-            .add_service(TestServiceServer::new(Interop))
+            .add_service(WithCompression(TestServiceServer::new(Interop)))
             .add_service(HealthServer::new(health.service()))
             .add_service(reflection.v1())
             .add_service(reflection.v1alpha()))
@@ -321,4 +323,187 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         h3?;
         Ok(())
     }
+}
+
+/// The test service, with `UnaryCall`, `StreamingInputCall` and
+/// `StreamingOutputCall` served from the raw call: gRPC's compression cases
+/// need to know which request messages arrived compressed, and to compress
+/// some response messages and not others. The other methods go to the
+/// generated service.
+struct WithCompression(TestServiceServer<Interop>);
+
+impl NamedService for WithCompression {
+    const NAME: &'static str = <TestServiceServer<Interop> as NamedService>::NAME;
+}
+
+impl Service for WithCompression {
+    async fn call(&self, call: Call) -> Status {
+        match call.method() {
+            "/grpc.testing.TestService/UnaryCall" => raw_unary(call).await,
+            "/grpc.testing.TestService/StreamingInputCall" => raw_streaming_input(call).await,
+            "/grpc.testing.TestService/StreamingOutputCall" => raw_streaming_output(call).await,
+            _ => self.0.call(call).await,
+        }
+    }
+
+    fn call_type(&self, method: &str) -> Option<CallType> {
+        self.0.call_type(method)
+    }
+}
+
+/// Sets up the request messages' encoding from `grpc-encoding` (gzip only),
+/// and says whether the client accepts gzip responses.
+fn start_raw(call: &mut Call) -> Result<bool, Status> {
+    let encoding = match call.headers().get("grpc-encoding").map(|v| v.as_bytes()) {
+        None | Some(b"identity") => None,
+        Some(b"gzip") => Some(CompressionEncoding::Gzip),
+        Some(other) => {
+            return Err(Status::unimplemented(format!(
+                "unsupported grpc-encoding {:?}",
+                String::from_utf8_lossy(other)
+            )));
+        }
+    };
+    call.requests.set_encoding(encoding);
+    Ok(call
+        .headers()
+        .get("grpc-accept-encoding")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|e| e.trim() == "gzip")))
+}
+
+/// A request message that says it was sent compressed must have arrived
+/// compressed.
+fn check_compressed(expect: Option<&BoolValue>, compressed: bool) -> Result<(), Status> {
+    if expect.is_some_and(|e| e.value) && !compressed {
+        return Err(Status::invalid_argument(
+            "expected a compressed message, got an uncompressed one",
+        ));
+    }
+    Ok(())
+}
+
+fn decode<M: prost::Message + Default>(bytes: bytes::Bytes) -> Result<M, Status> {
+    M::decode(bytes).map_err(|e| Status::internal(format!("bad request message: {e}")))
+}
+
+/// The response headers: echo-initial, and `grpc-encoding: gzip` when any
+/// response message goes compressed.
+fn response_headers(request: &MetadataMap, compressing: bool) -> http::HeaderMap {
+    let mut headers = http::HeaderMap::new();
+    if let Some(v) = request.get(ECHO_INITIAL) {
+        headers.insert(
+            ECHO_INITIAL,
+            http::HeaderValue::from_bytes(v.as_encoded_bytes()).unwrap(),
+        );
+    }
+    if compressing {
+        headers.insert("grpc-encoding", http::HeaderValue::from_static("gzip"));
+    }
+    headers
+}
+
+/// The OK status, with echo-trailing in its trailers.
+fn ok_with_trailers(request: &MetadataMap) -> Status {
+    let mut trailers = MetadataMap::new();
+    if let Some(v) = request.get_bin(ECHO_TRAILING) {
+        trailers.insert_bin(ECHO_TRAILING, v.clone());
+    }
+    Status::with_metadata(Code::Ok, "", trailers)
+}
+
+async fn send(
+    call: &mut Call,
+    message: impl prost::Message,
+    compressed: bool,
+) -> Result<(), Status> {
+    let bytes = message.encode_to_vec();
+    if compressed {
+        call.responses.send_compressed(gzip(&bytes)).await
+    } else {
+        call.responses.send(bytes.into()).await
+    }
+}
+
+async fn raw_unary(mut call: Call) -> Status {
+    let result = async {
+        let accepts_gzip = start_raw(&mut call)?;
+        let bytes = call.requests.single().await?;
+        let compressed = call.requests.last_message_compressed();
+        let req: SimpleRequest = decode(bytes)?;
+        let metadata = MetadataMap::from_headers(call.headers().clone());
+        check_compressed(req.expect_compressed.as_ref(), compressed)?;
+        if let Some(status) = requested_status(req.response_status.as_ref(), &metadata) {
+            return Err(status);
+        }
+        let compress = accepts_gzip && req.response_compressed.is_some_and(|c| c.value);
+        call.responses
+            .set_metadata(response_headers(&metadata, compress));
+        let response = SimpleResponse {
+            payload: Some(payload(req.response_size)),
+            ..Default::default()
+        };
+        send(&mut call, response, compress).await?;
+        Ok(ok_with_trailers(&metadata))
+    }
+    .await;
+    result.unwrap_or_else(|status| status)
+}
+
+async fn raw_streaming_input(mut call: Call) -> Status {
+    let result = async {
+        start_raw(&mut call)?;
+        let metadata = MetadataMap::from_headers(call.headers().clone());
+        let mut size = 0;
+        while let Some(bytes) = call.requests.next().await? {
+            let compressed = call.requests.last_message_compressed();
+            let req: StreamingInputCallRequest = decode(bytes)?;
+            check_compressed(req.expect_compressed.as_ref(), compressed)?;
+            size += req.payload.map_or(0, |p| p.body.len()) as i32;
+        }
+        call.responses
+            .set_metadata(response_headers(&metadata, false));
+        let response = StreamingInputCallResponse {
+            aggregated_payload_size: size,
+        };
+        send(&mut call, response, false).await?;
+        Ok(ok_with_trailers(&metadata))
+    }
+    .await;
+    result.unwrap_or_else(|status| status)
+}
+
+async fn raw_streaming_output(mut call: Call) -> Status {
+    let result = async {
+        let accepts_gzip = start_raw(&mut call)?;
+        let peer = call.remote_addr();
+        let bytes = call.requests.single().await?;
+        let req: StreamingOutputCallRequest = decode(bytes)?;
+        let metadata = MetadataMap::from_headers(call.headers().clone());
+        let compressing = accepts_gzip
+            && req
+                .response_parameters
+                .iter()
+                .any(|p| p.compressed.as_ref().is_some_and(|c| c.value));
+        call.responses
+            .set_metadata(response_headers(&metadata, compressing));
+        for params in &req.response_parameters {
+            pause(params).await;
+            let compress = compressing && params.compressed.as_ref().is_some_and(|c| c.value);
+            send(&mut call, output(params, peer), compress).await?;
+        }
+        if let Some(status) = requested_status(req.response_status.as_ref(), &metadata) {
+            return Err(status);
+        }
+        Ok(ok_with_trailers(&metadata))
+    }
+    .await;
+    result.unwrap_or_else(|status| status)
+}
+
+fn gzip(data: &[u8]) -> bytes::Bytes {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).expect("writing to a Vec");
+    encoder.finish().expect("writing to a Vec").into()
 }

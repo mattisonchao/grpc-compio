@@ -920,13 +920,16 @@ dependencies = [
 name = "grpc-compio-interop"
 version = "0.1.1"
 dependencies = [
+ "bytes",
  "compio",
+ "flate2",
  "futures-channel",
  "futures-util",
  "grpc-compio",
  "grpc-compio-build",
  "grpc-compio-health",
  "grpc-compio-reflection",
+ "http",
  "prost",
 ]
 

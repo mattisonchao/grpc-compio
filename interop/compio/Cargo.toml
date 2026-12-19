@@ -24,9 +24,12 @@ path = "src/bin/introspect.rs"
 compio = { workspace = true, features = ["macros"] }
 futures-channel.workspace = true
 futures-util.workspace = true
-grpc-compio = { workspace = true, features = ["default", "tls", "http3"] }
+bytes.workspace = true
+flate2.workspace = true
+grpc-compio = { workspace = true, features = ["default", "tls", "http3", "gzip"] }
 grpc-compio-health = { workspace = true, features = ["default"] }
 grpc-compio-reflection = { workspace = true, features = ["default"] }
+http.workspace = true
 prost.workspace = true
 
 [build-dependencies]
