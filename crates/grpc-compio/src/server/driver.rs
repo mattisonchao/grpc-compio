@@ -16,7 +16,6 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::Instrument;
 
 use super::builder::{Config, PeerCerts, Routes, prepare, start_call};
-use crate::transport::bdp::Bdp;
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
 use super::http2::H2ServerStream;
@@ -30,6 +29,7 @@ use crate::request::ConnectInfo;
 use crate::rt;
 use crate::server::redirect::{Dispatched, Parcel};
 use crate::transport::Error;
+use crate::transport::bdp::Bdp;
 use crate::transport::io::TrackedIo;
 
 /// What other tasks tell a core's driver.

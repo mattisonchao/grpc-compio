@@ -9,6 +9,12 @@ mod client;
 mod client_on_end;
 #[path = "../common/mod.rs"]
 mod common;
+mod config_selector;
 mod core_aware;
+mod credentials;
+mod idle;
 mod keepalive;
+mod proxy;
 mod resolver;
+mod retry;
+mod targets;

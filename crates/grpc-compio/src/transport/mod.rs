@@ -18,8 +18,6 @@ pub use error::Error;
 /// returns them.
 #[cfg(feature = "tls")]
 pub use rustls::pki_types::CertificateDer;
-#[cfg(all(feature = "tls", feature = "client"))]
-pub use tls::{ClientTlsConfig, SanMatchers, ServerNameCheck, SubjectAltNames, TransportSecurity};
 #[cfg(all(feature = "tls", feature = "server"))]
 pub use tls::ServerTlsConfig;
 #[cfg(feature = "tls")]
@@ -27,6 +25,8 @@ pub use tls::{
     Certificate, CertificateProvider, CertificateStore, Identity, KeyMaterial, PemFileWatcher,
     PemFileWatcherBuilder,
 };
+#[cfg(all(feature = "tls", feature = "client"))]
+pub use tls::{ClientTlsConfig, SanMatchers, ServerNameCheck, SubjectAltNames, TransportSecurity};
 
 // The server lives in `crate::server`; these are its public paths.
 #[cfg(feature = "server")]

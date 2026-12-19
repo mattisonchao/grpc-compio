@@ -4,6 +4,7 @@
 //! module was a test file of its own; they run on compio and under the
 //! deterministic runtime unless they say otherwise.
 
+mod adaptive_window;
 #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
 #[path = "../certs/mod.rs"]
 mod certs;
@@ -23,4 +24,6 @@ mod http3_routing;
 mod http3_server;
 #[cfg(feature = "tls")]
 mod tls;
+#[cfg(feature = "tls")]
+mod tls_security;
 mod transports;

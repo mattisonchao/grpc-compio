@@ -3,7 +3,7 @@
 //! need TLS: see `tls_security.rs`. Runs on compio and under the
 //! deterministic runtime.
 
-mod common;
+use crate::common;
 
 use std::cell::Cell;
 use std::rc::Rc;

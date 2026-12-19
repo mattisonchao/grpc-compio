@@ -188,3 +188,73 @@ use grpc_compio::codegen::{BoxStream as _, Pin as _, Rc as _, Stream as _};
 
 #[test]
 fn every_public_path_still_resolves() {}
+use grpc_compio::authz::Cidr as _;
+use grpc_compio::authz::HeaderMatch as _;
+use grpc_compio::authz::InvalidCidr as _;
+use grpc_compio::authz::Permission as _;
+use grpc_compio::authz::PolicyError as _;
+use grpc_compio::authz::Principal as _;
+use grpc_compio::authz::Rule as _;
+use grpc_compio::authz::StringMatch as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::BoxResolver as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::CallConfig as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::CallFilter as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::ClientCallFilter as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::ConfigSelector as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::DEFAULT_PORT as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::FilterRequest as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::FilterStart as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::PickAttributes as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::Proxy as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::ProxyError as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::Resolution as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::ResolverBuilder as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::ResolverRegistry as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::TargetUri as _;
+use grpc_compio::credentials::AuthInfo as _;
+use grpc_compio::credentials::AuthType as _;
+use grpc_compio::credentials::SecurityLevel as _;
+#[cfg(feature = "client")]
+use grpc_compio::credentials::BearerToken as _;
+#[cfg(feature = "client")]
+use grpc_compio::credentials::CallCredentials as _;
+#[cfg(feature = "client")]
+use grpc_compio::credentials::CallInfo as _;
+#[cfg(feature = "client")]
+use grpc_compio::credentials::ChannelCredentials as _;
+#[cfg(feature = "client")]
+use grpc_compio::credentials::InvalidToken as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::CertificateProvider as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::CertificateStore as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::KeyMaterial as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::PemFileWatcher as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::PemFileWatcherBuilder as _;
+#[cfg(all(feature = "tls", feature = "client"))]
+use grpc_compio::transport::SanMatchers as _;
+#[cfg(all(feature = "tls", feature = "client"))]
+use grpc_compio::transport::ServerNameCheck as _;
+#[cfg(all(feature = "tls", feature = "client"))]
+use grpc_compio::transport::SubjectAltNames as _;
+#[cfg(all(feature = "tls", feature = "client"))]
+use grpc_compio::transport::TransportSecurity as _;
+use grpc_compio::authz::AuthorizationPolicy as _;

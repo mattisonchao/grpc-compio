@@ -3,7 +3,7 @@
 //! request, commit points, the replay buffer limit, hedged attempts and
 //! retry throttling. Runs on compio and under the deterministic runtime.
 
-mod common;
+use crate::common;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

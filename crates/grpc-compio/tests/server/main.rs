@@ -4,6 +4,7 @@
 //! module was a test file of its own; they run on compio and under the
 //! deterministic runtime unless they say otherwise.
 
+mod authz;
 #[path = "../common/mod.rs"]
 mod common;
 mod connection_scaling;

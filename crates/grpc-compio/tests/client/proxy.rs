@@ -3,7 +3,7 @@
 //! taken from the environment. Runs on compio and under the deterministic
 //! runtime.
 
-mod common;
+use crate::common;
 
 use std::cell::RefCell;
 use std::net::SocketAddr;
@@ -392,7 +392,12 @@ const CHILD_EXPECT: &str = "GRPC_COMPIO_TEST_PROXY_EXPECT";
 /// environment can't be changed safely inside a running test.
 fn run_child(env: &[(&str, String)]) {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-    child.args(["--ignored", "--exact", "env_child", "--test-threads=1"]);
+    child.args([
+        "--ignored",
+        "--exact",
+        "proxy::env_child",
+        "--test-threads=1",
+    ]);
     for name in [
         "grpc_proxy",
         "GRPC_PROXY",

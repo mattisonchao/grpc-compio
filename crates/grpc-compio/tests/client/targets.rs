@@ -2,7 +2,7 @@
 //! `passthrough:`, scheme-less, and a registered custom scheme), with real
 //! calls through them. Runs on compio and under the deterministic runtime.
 
-mod common;
+use crate::common;
 
 #[cfg(unix)]
 use std::cell::Cell;

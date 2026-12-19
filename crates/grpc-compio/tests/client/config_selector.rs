@@ -2,7 +2,7 @@
 //! method settings, a channel's own ConfigSelector, call filters, and what
 //! the picker is told. Runs on compio and under the deterministic runtime.
 
-mod common;
+use crate::common;
 
 use std::cell::RefCell;
 use std::net::SocketAddr;

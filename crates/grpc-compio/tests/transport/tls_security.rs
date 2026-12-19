@@ -3,7 +3,7 @@
 //! load. Runs on compio and under the deterministic runtime, with
 //! certificates made at test time.
 
-mod common;
+use crate::common;
 
 use std::cell::Cell;
 use std::net::SocketAddr;

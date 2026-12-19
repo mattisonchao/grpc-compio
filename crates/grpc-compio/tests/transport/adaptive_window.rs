@@ -3,7 +3,7 @@
 //! server and the client. Runs on compio and under the deterministic
 //! runtime.
 
-mod common;
+use crate::common;
 
 use std::cell::RefCell;
 use std::future::poll_fn;

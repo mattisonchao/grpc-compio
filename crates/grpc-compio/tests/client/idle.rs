@@ -2,7 +2,7 @@
 //! connection go and goes idle; the next call connects again. Runs on
 //! compio and under the deterministic runtime.
 
-mod common;
+use crate::common;
 
 use std::cell::RefCell;
 use std::net::SocketAddr;

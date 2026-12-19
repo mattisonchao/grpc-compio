@@ -2,7 +2,7 @@
 //! credentials, and call credentials. Runs on compio and under the
 //! deterministic runtime.
 
-mod common;
+use crate::common;
 
 use std::cell::Cell;
 use std::path::PathBuf;
