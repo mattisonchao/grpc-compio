@@ -310,7 +310,10 @@ async fn run(
     published: Rc<Watch<Published>>,
     events: Rc<Queue<Event>>,
 ) {
-    let seed = rt::now().elapsed().as_nanos() as u64 ^ (Rc::as_ptr(&events) as u64);
+    // From the runtime's generator, which the simulator seeds: a seed made
+    // from a heap address differs run to run, so a failing seed would not
+    // replay.
+    let seed = rt::random_u64();
     let mut map = CoreMap::new(Settings::default(), seed);
     let mut fetching: Option<Fetching> = None;
     let mut timer = pin!(timer_at(None));
