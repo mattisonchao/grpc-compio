@@ -1,0 +1,248 @@
+//! Routing calls by an xDS configuration ([gRFC A28], timeouts from
+//! [gRFC A31], request hashes from [gRFC A42]): the logic of the xDS config
+//! selector.
+//!
+//! A [`RouteTable`] is built from a complete [`XdsConfig`]. For each call it
+//! finds the first route of the chosen virtual host that matches the call's
+//! path, headers and runtime fraction, picks a cluster (by weight when the
+//! route splits traffic), and works out the call's timeout, retry policy and
+//! ring hash.
+//!
+//! [gRFC A28]: https://github.com/grpc/proposal/blob/master/A28-xds-traffic-splitting-and-routing.md
+//! [gRFC A31]: https://github.com/grpc/proposal/blob/master/A31-xds-timeout-support-and-config-selector.md
+//! [gRFC A42]: https://github.com/grpc/proposal/blob/master/A42-xds-ring-hash-lb-policy.md
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use grpc_compio::metadata::MetadataMap;
+use grpc_compio::{Code, Status};
+
+use crate::config::XdsConfig;
+use crate::resource::route::{
+    ClusterTarget, HashPolicyKind, RetryPolicy, Route, RouteAction, VirtualHost,
+};
+
+mod xxhash;
+
+pub(crate) use xxhash::xxh64;
+
+/// The prefix of cluster manager children for plain clusters.
+pub const CLUSTER_PREFIX: &str = "cluster:";
+/// The prefix of cluster manager children for cluster specifier plugins.
+pub const PLUGIN_PREFIX: &str = "cluster_specifier_plugin:";
+
+/// A call's request headers, as routing sees them.
+pub trait CallHeaders {
+    /// The value of `name` (lower case), several values joined with `,`;
+    /// `None` when absent.
+    fn header(&self, name: &str) -> Option<String>;
+}
+
+impl CallHeaders for MetadataMap {
+    fn header(&self, name: &str) -> Option<String> {
+        let mut out: Option<String> = None;
+        for v in self.get_all(name).iter() {
+            let s = v.to_str().ok()?;
+            match &mut out {
+                Some(o) => {
+                    o.push(',');
+                    o.push_str(s);
+                }
+                None => out = Some(s.to_owned()),
+            }
+        }
+        out
+    }
+}
+
+impl<F: Fn(&str) -> Option<String>> CallHeaders for F {
+    fn header(&self, name: &str) -> Option<String> {
+        self(name)
+    }
+}
+
+/// The headers routing may look at: binary headers and gRPC's own
+/// (`grpc-*`) count as absent, and `content-type` is always
+/// `application/grpc` (gRFC A28).
+fn visible_header(headers: &dyn CallHeaders, name: &str) -> Option<String> {
+    if name.ends_with("-bin") || name.starts_with("grpc-") {
+        return None;
+    }
+    if name == "content-type" {
+        return Some("application/grpc".to_owned());
+    }
+    headers.header(name)
+}
+
+/// Where a call goes and how.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct RouteResult {
+    /// The cluster manager child: `cluster:<name>` or
+    /// `cluster_specifier_plugin:<name>`.
+    pub child: Rc<str>,
+    /// The call's timeout, if the route or listener sets one. The channel
+    /// uses the smaller of it and the call's own deadline.
+    pub timeout: Option<Duration>,
+    /// The retry policy.
+    pub retry_policy: Option<RetryPolicy>,
+    /// The request hash for ring hash.
+    pub hash: u64,
+}
+
+/// The routes of one configuration, ready to route calls.
+#[derive(Debug, Clone)]
+pub struct RouteTable {
+    config: Rc<XdsConfig>,
+    default_timeout: Option<Duration>,
+}
+
+impl RouteTable {
+    /// The routes of `config`'s chosen virtual host.
+    pub fn new(config: Rc<XdsConfig>) -> Self {
+        let default_timeout = config
+            .listener
+            .http_connection_manager
+            .max_stream_duration
+            .filter(|d| !d.is_zero());
+        RouteTable {
+            config,
+            default_timeout,
+        }
+    }
+
+    /// The configuration.
+    pub fn config(&self) -> &Rc<XdsConfig> {
+        &self.config
+    }
+
+    fn virtual_host(&self) -> &VirtualHost {
+        self.config.virtual_host()
+    }
+
+    /// Every cluster manager child a call may be routed to.
+    pub fn children(&self) -> Vec<Rc<str>> {
+        let mut out: Vec<Rc<str>> = Vec::new();
+        for r in &self.virtual_host().routes {
+            if let RouteAction::Forward(f) = &r.action {
+                match &f.clusters {
+                    ClusterTarget::Cluster(c) => out.push(format!("{CLUSTER_PREFIX}{c}").into()),
+                    ClusterTarget::Weighted(ws) => out.extend(
+                        ws.iter()
+                            .map(|w| Rc::from(format!("{CLUSTER_PREFIX}{}", w.name))),
+                    ),
+                    ClusterTarget::Plugin(p) => out.push(format!("{PLUGIN_PREFIX}{p}").into()),
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Routes a call to `path` (`/package.Service/Method`). `random` gives
+    /// random numbers (for runtime fractions, weighted clusters and calls
+    /// without a hash); `channel_id` identifies the channel for hash
+    /// policies that hash it.
+    pub fn route(
+        &self,
+        path: &str,
+        headers: &dyn CallHeaders,
+        channel_id: u64,
+        random: &mut dyn FnMut() -> u64,
+    ) -> Result<RouteResult, Status> {
+        let route = self
+            .virtual_host()
+            .routes
+            .iter()
+            .find(|r| matches(r, path, headers, random))
+            .ok_or_else(|| {
+                Status::new(Code::Unavailable, format!("no xDS route matches {path}"))
+            })?;
+        let action = match &route.action {
+            RouteAction::Forward(f) => f,
+            _ => {
+                return Err(Status::new(
+                    Code::Unavailable,
+                    "the matching xDS route is not a forwarding route",
+                ));
+            }
+        };
+        let child: Rc<str> = match &action.clusters {
+            ClusterTarget::Cluster(c) => format!("{CLUSTER_PREFIX}{c}").into(),
+            ClusterTarget::Plugin(p) => format!("{PLUGIN_PREFIX}{p}").into(),
+            ClusterTarget::Weighted(ws) => {
+                let total: u64 = ws.iter().map(|w| u64::from(w.weight)).sum();
+                let mut pick = random() % total;
+                let mut chosen = &ws[ws.len() - 1].name;
+                for w in ws {
+                    if pick < u64::from(w.weight) {
+                        chosen = &w.name;
+                        break;
+                    }
+                    pick -= u64::from(w.weight);
+                }
+                format!("{CLUSTER_PREFIX}{chosen}").into()
+            }
+        };
+        let timeout = action
+            .grpc_timeout_header_max
+            .or(action.max_stream_duration)
+            .or(self.default_timeout)
+            .filter(|d| !d.is_zero());
+
+        let mut hash: Option<u64> = None;
+        for policy in &action.hash_policies {
+            let h = match &policy.kind {
+                HashPolicyKind::Header { name, rewrite } => visible_header(headers, name)
+                    .map(|v| match rewrite {
+                        Some(rw) => rw.apply(&v),
+                        None => v,
+                    })
+                    .map(|v| xxh64(v.as_bytes(), 0)),
+                HashPolicyKind::ChannelId => Some(channel_id),
+            };
+            let Some(h) = h else { continue };
+            hash = Some(match hash {
+                Some(prev) => prev.rotate_left(1) ^ h,
+                None => h,
+            });
+            if policy.terminal {
+                break;
+            }
+        }
+        Ok(RouteResult {
+            child,
+            timeout,
+            retry_policy: action.retry_policy.clone(),
+            hash: hash.unwrap_or_else(&mut *random),
+        })
+    }
+}
+
+fn matches(
+    route: &Route,
+    path: &str,
+    headers: &dyn CallHeaders,
+    random: &mut dyn FnMut() -> u64,
+) -> bool {
+    let m = &route.matcher;
+    if !m.matches_path(path) {
+        return false;
+    }
+    if !m
+        .headers
+        .iter()
+        .all(|h| h.matches(visible_header(headers, &h.name).as_deref()))
+    {
+        return false;
+    }
+    match m.fraction_per_million {
+        Some(f) => random() % 1_000_000 < u64::from(f),
+        None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests;

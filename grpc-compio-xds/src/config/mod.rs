@@ -18,7 +18,7 @@ use grpc_compio::rt;
 use crate::client::{ResourceWatch, WatchUpdate, XdsClient};
 use crate::resource::{Cluster, ClusterLoadAssignment, Listener, ResourceType, RouteConfiguration};
 
-mod dependencies;
+pub(crate) mod dependencies;
 
 use dependencies::{Answer, Changes, Dependencies, WatchKey};
 pub use dependencies::{ClusterChildren, ClusterConfig, XdsConfig};
