@@ -260,8 +260,8 @@ async fn sleep_call(c: &Client<Channel>, millis: i64) -> Result<i64, Status> {
 #[test]
 fn client_pings_at_its_interval() {
     rt::test(|| async {
-        // Pings every 100 ms with no call open: far more than a server
-        // allows by default (gRFC A8), so this one lets the client.
+        // Pings every 100 ms with no call open: far more than an enforcing
+        // server allows (gRFC A8), so this one says it doesn't enforce.
         let server = start(Svc, Server::builder().http2_keepalive_min_time(None)).await;
         let (addr, log) = proxy(server.addr).await;
         let c = client(

@@ -1,5 +1,6 @@
-//! Server keep-alive enforcement (gRFC A8): a client that pings too often
-//! gets GOAWAY ENHANCE_YOUR_CALM, "too_many_pings".
+//! Server keep-alive enforcement (gRFC A8), off by default in 0.4.x: once
+//! set, a client that pings too often gets GOAWAY ENHANCE_YOUR_CALM,
+//! "too_many_pings".
 
 use crate::common;
 
@@ -110,8 +111,9 @@ fn too_many_pings(how: &Option<String>) -> bool {
 #[test]
 fn pinging_too_often_gets_goaway_too_many_pings() {
     rt::test(|| async {
-        // The defaults: 5 minutes between pings.
-        let server = start(Server::builder()).await;
+        // As grpc-go and gRPC C++ servers: 5 minutes between pings.
+        let server =
+            start(Server::builder().http2_keepalive_min_time(Duration::from_secs(300))).await;
         let (answered, how) = pings(server.addr, true, 10, Duration::from_millis(10)).await;
         // One free ping, then three too soon: the fourth gets the GOAWAY
         // (its ACK may or may not make it out before the connection closes).
@@ -149,10 +151,29 @@ fn idle_pings_need_permission() {
     });
 }
 
+/// Off by default in 0.4.x: a patch update must not disconnect a client
+/// that pings often, even with no call open.
+#[test]
+fn enforcement_is_off_by_default() {
+    rt::test(|| async {
+        let server = start(Server::builder()).await;
+        let (answered, how) = pings(server.addr, false, 20, Duration::from_millis(1)).await;
+        assert_eq!((answered, how), (20, None));
+        server.stop.fire();
+        server.serving.await.unwrap().unwrap();
+    });
+}
+
 #[test]
 fn no_min_time_lets_clients_ping_at_will() {
     rt::test(|| async {
-        let server = start(Server::builder().http2_keepalive_min_time(None)).await;
+        // Turned on, then off again.
+        let server = start(
+            Server::builder()
+                .http2_keepalive_min_time(Duration::from_secs(300))
+                .http2_keepalive_min_time(None),
+        )
+        .await;
         let (answered, how) = pings(server.addr, false, 20, Duration::from_millis(1)).await;
         assert_eq!((answered, how), (20, None));
         server.stop.fire();
