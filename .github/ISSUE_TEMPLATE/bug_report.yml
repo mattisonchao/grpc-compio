@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in grpc-compio doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. For a security issue, don't open an issue: report it privately (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: grpc-compio version
+      description: The version from Cargo.lock, and the companion crates involved (grpc-compio-xds, -health, ...).
+      placeholder: grpc-compio 0.7.0
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS, kernel version and architecture; the Rust version (`rustc -V`).
+      placeholder: Linux 6.8 x86_64, rustc 1.88.0
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Runtime and driver
+      description: Where it happens. The deterministic simulator is `grpc_compio::rt::test` built with `--cfg grpc_compio_sim`.
+      multiple: true
+      options:
+        - compio, io_uring driver
+        - compio, polling driver
+        - deterministic simulator
+        - not sure
+    validations:
+      required: true
+  - type: input
+    id: features
+    attributes:
+      label: Features
+      description: The cargo features you enable (tls, gzip, http3, ...), and the transport (TCP, Unix socket, in-process, HTTP/3).
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The smallest code or steps that show it. A failing simulator seed (`GRPC_COMPIO_SIM_SEED=<n>`) helps a lot. If the peer is another gRPC implementation, name it and its version.
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What should happen. If gRPC C++ or tonic behave that way, say so.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happens instead, with the error, status or logs.
+    validations:
+      required: true
