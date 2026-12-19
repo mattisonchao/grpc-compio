@@ -22,8 +22,12 @@ fn main() -> std::io::Result<()> {
         "udpa/type/v1/typed_struct.proto",
         "google/rpc/status.proto",
     ];
+    // The protos' comments are not valid rustdoc (some would even run as
+    // doctests), so the generated code carries none.
+    let mut config = prost_build::Config::new();
+    config.disable_comments(["."]);
     grpc_compio_build::configure()
         .disable_comments(["."])
         .include_file("_includes.rs")
-        .compile_protos(&protos, &["proto"])
+        .compile_with_config(config, &protos, &["proto"])
 }

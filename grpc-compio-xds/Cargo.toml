@@ -23,6 +23,7 @@ tracing.workspace = true
 
 [build-dependencies]
 grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
+prost-build = "0.14"
 
 [lints]
 workspace = true

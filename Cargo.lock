@@ -1018,6 +1018,7 @@ dependencies = [
  "grpc-compio",
  "grpc-compio-build",
  "prost",
+ "prost-build",
  "prost-types",
  "serde_json",
  "thiserror",
