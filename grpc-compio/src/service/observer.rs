@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::metadata::MetadataMap;
-use crate::request::ConnectInfo;
+use crate::request::{CallArrived, ConnectInfo};
 use crate::{Status, rt};
 
 /// Sees every call a server serves start, and makes a [`CallSpan`] that
@@ -190,7 +190,13 @@ impl Observer {
         call_type: Option<CallType>,
     ) -> Option<ObservedCall> {
         let observer = self.0.as_ref()?;
-        let start = rt::now();
+        // From when the request head arrived, as the deadline: a call that
+        // runs to its deadline lasts at least its timeout, however long it
+        // took to get here (routing, a hand-off to another core).
+        let start = head
+            .extensions
+            .get::<CallArrived>()
+            .map_or_else(rt::now, |arrived| arrived.0);
         let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
         let info = CallInfo {
             method: head.uri.path(),

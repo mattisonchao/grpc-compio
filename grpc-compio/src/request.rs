@@ -421,6 +421,12 @@ impl CancellationHandle {
     }
 }
 
+/// When the server took a call's request head: the start of its deadline
+/// and of its observed duration. The server puts this in each request's
+/// extensions, so it travels with a call handed to another core.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CallArrived(pub(crate) Instant);
+
 /// The socket addresses of the connection a call came in on. The server puts
 /// this in each request's extensions.
 #[derive(Debug, Clone, Copy, Default)]

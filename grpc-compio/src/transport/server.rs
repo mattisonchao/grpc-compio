@@ -396,8 +396,11 @@ pub(super) fn prepare<S: ServerStream>(
             return None;
         }
     };
-    // Added before the observer starts, so it sees them as well.
+    // Added before the observer starts, so it sees them as well. The
+    // deadline and the observed duration both count from `arrived`.
+    let arrived = rt::now();
     head.extensions.insert(info);
+    head.extensions.insert(crate::request::CallArrived(arrived));
     #[cfg(feature = "tls")]
     if let Some(certs) = peer_certs {
         head.extensions
@@ -407,7 +410,7 @@ pub(super) fn prepare<S: ServerStream>(
     let _ = peer_certs;
     // The server's cap applies whether or not the client set a timeout.
     let timeout = [start.timeout, config.timeout].into_iter().flatten().min();
-    Some((head, start.content_type, timeout.map(|t| rt::now() + t)))
+    Some((head, start.content_type, timeout.map(|t| arrived + t)))
 }
 
 /// Runs a checked call: on a task of its own when a service serves its

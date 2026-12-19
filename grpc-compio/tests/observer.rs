@@ -324,6 +324,42 @@ fn deadline_ends_with_deadline_exceeded() {
     });
 }
 
+/// The observed duration counts from when the request head arrived, as the
+/// deadline does: a slow route key (run between the two) can't make a call
+/// that ran to its deadline look shorter than its timeout. On compio the
+/// key blocks the core for 20 ms; under the deterministic runtime it costs
+/// no virtual time, so the check holds there trivially.
+#[test]
+fn deadline_duration_counts_from_the_request_head() {
+    use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
+    rt::test(|| async {
+        let group = CoreGroup::new(1);
+        let server = Server::builder()
+            .timeout(Duration::from_millis(50))
+            .core_group(&group, CoreId::new(0))
+            .route_by(HashPlacement::new(1), |_method, _metadata| {
+                #[cfg(not(grpc_compio_sim))]
+                std::thread::sleep(Duration::from_millis(20));
+                Some(0)
+            });
+        let (server, rec) = observed(Svc, server).await;
+        let c = client(server.addr);
+        let err = c
+            .unary(Request::new(num(0)), "/test.Svc/Sleep", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::DeadlineExceeded);
+        let seen = rec.one("/test.Svc/Sleep").await;
+        assert!(
+            seen.elapsed >= Duration::from_millis(50),
+            "{:?}",
+            seen.elapsed
+        );
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
 #[test]
 fn client_deadline_ends_once() {
     rt::test(|| async {
