@@ -196,6 +196,19 @@ async fn spread(c: &Client<Channel>, n: usize) -> BTreeMap<i64, usize> {
     counts
 }
 
+/// Checks that `hits` of `n` random picks fit a share `p`: within six
+/// standard deviations of the binomial mean, which a correct policy misses
+/// less than once in 10^8 seeds.
+fn assert_share(hits: usize, n: usize, p: f64, counts: &BTreeMap<i64, usize>) {
+    let mean = n as f64 * p;
+    let sd = (n as f64 * p * (1.0 - p)).sqrt();
+    let off = (hits as f64 - mean).abs() / sd;
+    assert!(
+        off <= 6.0,
+        "{hits} of {n} is {off:.1} standard deviations from a share of {p}: {counts:?}"
+    );
+}
+
 // A policy of "another crate": every call goes to the endpoint whose `Tag`
 // attribute matches the call's `Want` extension, once it is ready.
 
@@ -447,10 +460,13 @@ fn wrr_locality_spreads_over_localities_by_weight() {
         ])));
         let c = Client::new(channel.clone());
         while spread(&c, 4).await.len() < 2 {}
+        // Localities are picked at random by weight: "a" gets a quarter.
+        // (400 calls tell that from an even split by 11 standard
+        // deviations.)
         let counts = spread(&c, 400).await;
         assert!(!counts.contains_key(&3), "{counts:?}");
-        let ratio = counts[&2] as f64 / counts[&1] as f64;
-        assert!((2.0..4.5).contains(&ratio), "{counts:?}");
+        assert_eq!(counts[&1] + counts[&2], 400, "{counts:?}");
+        assert_share(counts[&1], 400, 0.25, &counts);
         stop(channel, servers).await;
     });
 }
@@ -554,10 +570,14 @@ fn weighted_target_spreads_by_target_weight() {
         ])));
         let c = Client::new(channel.clone());
         while spread(&c, 6).await.len() < 3 {}
-        let counts = spread(&c, 800).await;
-        let b = counts[&2] + counts[&3];
-        let ratio = b as f64 / counts[&1] as f64;
-        assert!((2.4..3.8).contains(&ratio), "{counts:?}");
+        // Targets are picked at random by weight: "a" gets a quarter. With
+        // 2400 calls that is 9 standard deviations from a third (calls
+        // spread over endpoints instead of targets).
+        let counts = spread(&c, 2400).await;
+        assert_eq!(counts[&1] + counts[&2] + counts[&3], 2400, "{counts:?}");
+        assert_share(counts[&1], 2400, 0.25, &counts);
+        // Round robin inside "b".
+        assert!(counts[&2].abs_diff(counts[&3]) <= 1, "{counts:?}");
         stop(channel, servers).await;
     });
 }

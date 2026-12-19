@@ -279,7 +279,10 @@ fn least_request_spreads_calls_in_flight() {
         }
         // Each call goes where the fewest are in flight.
         assert_eq!(counts.len(), 3, "{counts:?}");
-        assert!(counts.values().all(|&n| (2..=4).contains(&n)), "{counts:?}");
+        // Mostly 3 each; a pick that samples none of the least busy (choiceCount
+        // draws with replacement) can put one more on another, which twice in
+        // a row is rare, so the bound allows two.
+        assert!(counts.values().all(|&n| (1..=5).contains(&n)), "{counts:?}");
         stop(channel, servers).await;
     });
 }
