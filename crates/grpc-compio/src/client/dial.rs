@@ -46,13 +46,17 @@ async fn dial_in(
     #[cfg(feature = "http3")]
     if endpoint.is_http3() {
         #[cfg(not(grpc_compio_sim))]
-        return super::http3::connect(endpoint, address).await;
+        return super::http3::connect(endpoint, address, None).await;
         // The simulator has no QUIC.
         #[cfg(grpc_compio_sim)]
         return Err(unavailable(format!(
             "dial {}: HTTP/3 is not available under the simulator",
             endpoint.uri()
         )));
+    }
+    #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+    if let Some(transport) = try_http3(endpoint, address).await {
+        return Ok(transport);
     }
     let uri = endpoint.uri();
     let http2 = match endpoint.target() {
@@ -137,4 +141,39 @@ where
         ..Peer::default()
     };
     Ok(Http2::handshake(io, endpoint, peer).await?)
+}
+
+/// The longest an HTTP/3 attempt may take before the dial falls back to h2;
+/// it also gets at most half the connect timeout, so h2 still fits in it.
+#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+const HTTP3_ATTEMPT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// HTTP/3 to a server that advertised it, unless a backoff holds it back:
+/// `None` to dial h2 instead (nothing advertised, or QUIC failed, which
+/// backs off the next attempt).
+#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+async fn try_http3(
+    endpoint: &Endpoint,
+    address: Option<SocketAddr>,
+) -> Option<Rc<dyn ClientTransport>> {
+    use super::alt_svc::with_cache;
+    let key = endpoint.discovery_key()?;
+    let port = with_cache(|cache| cache.http3_port(&key, rt::now()))?;
+    let limit = (endpoint.connect_timeout_value() / 2).min(HTTP3_ATTEMPT);
+    match rt::timeout(limit, super::http3::connect(endpoint, address, Some(port))).await {
+        Ok(Ok(transport)) => {
+            tracing::debug!(port, "connected over HTTP/3, as the server advertised");
+            with_cache(|cache| cache.succeeded(&key));
+            Some(transport)
+        }
+        failed => {
+            let reason = match failed {
+                Ok(Err(status)) => status.message().to_owned(),
+                _ => format!("no QUIC handshake in {limit:?}"),
+            };
+            tracing::debug!(port, %reason, "HTTP/3 failed; staying on h2");
+            with_cache(|cache| cache.failed(&key, rt::now()));
+            None
+        }
+    }
 }

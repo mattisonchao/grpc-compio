@@ -47,10 +47,13 @@ fn unavailable(message: String) -> Status {
     Status::unavailable(format!("connection error: desc = \"transport: {message}\""))
 }
 
-/// Dials the endpoint over QUIC and starts HTTP/3 on the connection.
+/// Dials the endpoint over QUIC and starts HTTP/3 on the connection: on
+/// `port` when given (the one the server advertised), else on the
+/// endpoint's.
 pub(crate) async fn connect(
     endpoint: &Endpoint,
     address: Option<SocketAddr>,
+    port: Option<u16>,
 ) -> Result<Rc<dyn ClientTransport>, Status> {
     let uri = endpoint.uri();
     if !matches!(endpoint.target(), Target::Tcp) {
@@ -80,13 +83,16 @@ pub(crate) async fn connect(
     let mut config = ClientConfig::new(Arc::new(crypto));
     config.transport_config(Arc::new(transport));
 
-    let addrs = match address {
+    let mut addrs = match address {
         Some(address) => vec![address],
         None => endpoint
             .resolve()
             .await
             .map_err(|e| unavailable(format!("resolve {uri}: {e}")))?,
     };
+    if let Some(port) = port {
+        addrs.iter_mut().for_each(|addr| addr.set_port(port));
+    }
     let mut last = format!("dial {uri}: no addresses");
     for addr in addrs {
         match dial(addr, &server_name, config.clone()).await {

@@ -70,8 +70,10 @@ pub struct Endpoint {
     user_agent: HeaderValue,
     #[cfg(feature = "tls")]
     tls: Option<crate::transport::tls::ClientTls>,
+    /// `Some(true)`: HTTP/3 only; `Some(false)`: h2 only; `None`: h2, moving
+    /// to HTTP/3 when the server advertises it.
     #[cfg(feature = "http3")]
-    http3: bool,
+    http3: Option<bool>,
 }
 
 impl Endpoint {
@@ -129,7 +131,7 @@ impl Endpoint {
             #[cfg(feature = "tls")]
             tls: None,
             #[cfg(feature = "http3")]
-            http3: false,
+            http3: None,
         }
     }
 
@@ -404,18 +406,37 @@ impl Endpoint {
     /// every keep-alive interval, or every 15 s without one, since QUIC
     /// closes a connection that is quiet for 30 s.
     ///
+    /// Without this setting, an `https` endpoint starts on HTTP/2 and moves
+    /// to HTTP/3 when the server advertises it (`alt-svc: h3=":port"`, as a
+    /// grpc-compio server serving both does): new connections to that server
+    /// go over HTTP/3, for as long as the advertisement lasts. Calls already
+    /// running stay on their connection. If QUIC fails (UDP blocked, no
+    /// handshake in half the connect timeout, at most 3 s), the client stays on
+    /// HTTP/2 and tries HTTP/3 again after a backoff, from 1 s doubling up
+    /// to 5 min. `http3(false)` keeps the endpoint on HTTP/2.
+    ///
     /// The deterministic simulator has no QUIC: under it, calls on an
     /// HTTP/3 endpoint fail with `UNAVAILABLE`.
     #[cfg(feature = "http3")]
     pub fn http3(mut self, enabled: bool) -> Self {
-        self.http3 = enabled;
+        self.http3 = Some(enabled);
         self
     }
 
-    /// Whether calls go over HTTP/3.
+    /// Whether calls go over HTTP/3 only.
     #[cfg(feature = "http3")]
     pub(crate) fn is_http3(&self) -> bool {
-        self.http3
+        self.http3 == Some(true)
+    }
+
+    /// The server's authority (`host:port`), the key of what it advertised,
+    /// when this endpoint may move to HTTP/3 on its advertisement.
+    #[cfg(feature = "http3")]
+    pub(crate) fn discovery_key(&self) -> Option<String> {
+        if self.http3.is_some() || !self.is_tls() || !matches!(self.target, Target::Tcp) {
+            return None;
+        }
+        Some(self.uri.authority()?.to_string())
     }
 
     /// Connects now, returning a channel once the connection is up.
