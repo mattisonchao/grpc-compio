@@ -14,9 +14,14 @@
 //!   runtime, to move load off a busy core.
 //! - Any other rule: implement [`Placement`] over the application's own
 //!   table.
+//!
+//! [`CoreGroup`] gives each core an inbox, so one core can hand work to
+//! another, for example a call that arrived on a core that doesn't own its key.
 
 mod bucket;
+mod group;
 mod placement;
 
 pub use bucket::{BucketPlacement, BucketTable};
+pub use group::{CoreGroup, CoreHandle, Inbox, Job, SendError};
 pub use placement::{CoreId, HashPlacement, Placement, jump_hash, mix64};
