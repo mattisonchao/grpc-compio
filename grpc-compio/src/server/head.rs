@@ -1,27 +1,23 @@
-// Copyright 2026 The Oxia Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-// Adapted from Oxia crates/oxia-common/src/rpc/grpc_server/head.rs and grpc.rs
-// (at f07ffb00) for grpc-compio.
-
-//! The checks that grpc-go 1.85's server makes of the head of a request
-//! before it runs the call, in its order, so that a request with several
-//! faults gets the same answer.
+//! Checking the head of a request before its call runs.
+//!
+//! A request can be wrong in several ways at once; the server answers for
+//! the first fault in a fixed order, the order in which grpc-go's server
+//! (1.85) turns out to answer them, so that both give a client the same
+//! HTTP status and gRPC code:
+//!
+//! 1. more than one `host` header,
+//! 2. no gRPC content type,
+//! 3. a malformed `grpc-timeout`, or a `-bin` header that isn't base64,
+//! 4. neither `:authority` nor `host`,
+//! 5. a method other than POST,
+//! 6. a timeout of zero (the deadline has passed before the call starts).
+//!
+//! Headers HTTP/2 forbids never get here: h2 resets those streams. The
+//! method path and `grpc-encoding` are the service's to judge.
 
 use std::time::Duration;
 
-use bytes::BytesMut;
+use bytes::{BufMut, BytesMut};
 use http::header::{CONTENT_TYPE, HOST};
 use http::{HeaderName, HeaderValue, Method, StatusCode, request};
 
@@ -33,17 +29,20 @@ mod tests;
 
 const GRPC_TIMEOUT: HeaderName = HeaderName::from_static("grpc-timeout");
 
-/// What the head of a request says of the call that it starts.
+/// The base content type of gRPC.
+const APPLICATION_GRPC: &[u8] = b"application/grpc";
+
+/// A head that passed: what it says of the call.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Start {
-    /// The content type of the response, which echoes the subtype of the
-    /// request's, as grpc-go's does.
+    /// The response's content type: `application/grpc`, plus the request's
+    /// subtype when it named one.
     pub(crate) content_type: HeaderValue,
-    /// The time that the call is given, from its `grpc-timeout`.
+    /// The `grpc-timeout` the client sent, if any.
     pub(crate) timeout: Option<Duration>,
 }
 
-/// The answer to a request whose head ends the call before it runs.
+/// A head that failed: the trailers-only answer it gets.
 #[derive(Debug)]
 pub(crate) struct Refusal {
     pub(crate) http_status: StatusCode,
@@ -51,134 +50,157 @@ pub(crate) struct Refusal {
     pub(crate) status: Status,
 }
 
-/// Checks the head of a request as grpc-go 1.85's server does: what it
-/// refuses gets the same HTTP status and the same code.
-///
-/// h2 has reset the stream already, with `PROTOCOL_ERROR`, for a header that
-/// HTTP/2 forbids, as grpc-go does for `connection`. The method that the call
-/// names is the service's to check, and so is `grpc-encoding`: each service
-/// accepts its own encodings (see [`Grpc::accept_compressed`]). Both fail
-/// with `Unimplemented` before any message, as in grpc-go.
-///
-/// [`Grpc::accept_compressed`]: crate::server::Grpc::accept_compressed
+/// What is wrong with a head, in the order the checks run.
+#[derive(Debug, thiserror::Error)]
+enum Fault {
+    #[error("{0} host headers, where one at most is allowed")]
+    ManyHosts(usize),
+    #[error("no content-type")]
+    NoContentType,
+    #[error("content-type {0:?} is not gRPC's")]
+    NotGrpc(HeaderValue),
+    #[error("malformed grpc-timeout {0:?}")]
+    BadTimeout(HeaderValue),
+    #[error("malformed base64 in header {0}")]
+    BadBinary(HeaderName),
+    #[error("no :authority and no host header")]
+    NoAuthority,
+    #[error("method {0} where gRPC takes POST")]
+    NotPost(Method),
+    #[error("deadline exceeded before the call started")]
+    Expired,
+}
+
+impl Fault {
+    fn http_status(&self) -> StatusCode {
+        match self {
+            Fault::NoContentType | Fault::NotGrpc(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Fault::NotPost(_) => StatusCode::METHOD_NOT_ALLOWED,
+            // The deadline is a gRPC matter: HTTP-wise the request was fine.
+            Fault::Expired => StatusCode::OK,
+            Fault::ManyHosts(_)
+            | Fault::BadTimeout(_)
+            | Fault::BadBinary(_)
+            | Fault::NoAuthority => StatusCode::BAD_REQUEST,
+        }
+    }
+
+    fn code(&self) -> Code {
+        match self {
+            Fault::NoContentType | Fault::NotGrpc(_) => Code::InvalidArgument,
+            Fault::Expired => Code::DeadlineExceeded,
+            _ => Code::Internal,
+        }
+    }
+}
+
+/// Checks the head of a request; see the module docs for the order.
 pub(crate) fn check(head: &request::Parts) -> Result<Start, Refusal> {
-    let headers = &head.headers;
-    // Any content type of gRPC's makes the request one, and the last such
-    // gives its subtype.
-    let subtype = headers
+    // With several gRPC content types, the last one counts.
+    let subtype = head
+        .headers
         .get_all(CONTENT_TYPE)
         .iter()
         .filter_map(|value| content_subtype(value.as_bytes()))
         .next_back();
-    let content_type = response_content_type(subtype.unwrap_or_default());
-    let refuse = |http_status, code, message: String| Refusal {
-        http_status,
-        content_type: content_type.clone(),
-        status: Status::new(code, message),
-    };
-
-    let hosts = headers.get_all(HOST).iter().count();
-    if hosts > 1 {
-        let message = format!("{hosts} host headers, where one at most is allowed");
-        return Err(refuse(StatusCode::BAD_REQUEST, Code::Internal, message));
+    let content_type = response_content_type(subtype.unwrap_or(b""));
+    match find_fault(head, subtype.is_some()) {
+        Ok(timeout) => Ok(Start {
+            content_type,
+            timeout,
+        }),
+        Err(fault) => Err(Refusal {
+            http_status: fault.http_status(),
+            status: Status::new(fault.code(), fault.to_string()),
+            content_type,
+        }),
     }
-    if subtype.is_none() {
-        let message = match headers.get(CONTENT_TYPE) {
-            Some(value) => format!("content-type {value:?} is not gRPC's"),
-            None => "no content-type".to_owned(),
-        };
-        return Err(refuse(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Code::InvalidArgument,
-            message,
-        ));
-    }
-    // Any malformed value is an error, and the last value gives the timeout
-    let mut timeout = None;
-    let mut malformed = None;
-    for value in headers.get_all(GRPC_TIMEOUT) {
-        match decode_timeout(value.as_bytes()) {
-            Some(decoded) => timeout = Some(decoded),
-            None => malformed = Some(format!("malformed grpc-timeout {value:?}")),
-        }
-    }
-    let bad_bin = headers.iter().find(|(name, value)| {
-        name.as_str().ends_with("-bin") && !is_valid_bin_value(value.as_bytes())
-    });
-    if let Some((name, _)) = bad_bin {
-        malformed = Some(format!("malformed base64 in header {name}"));
-    }
-    if let Some(message) = malformed {
-        return Err(refuse(StatusCode::BAD_REQUEST, Code::Internal, message));
-    }
-    if head.uri.authority().is_none() && hosts == 0 {
-        let message = "no :authority and no host header".to_owned();
-        return Err(refuse(StatusCode::BAD_REQUEST, Code::Internal, message));
-    }
-    if head.method != Method::POST {
-        let message = format!("method {} where gRPC takes POST", head.method);
-        return Err(refuse(
-            StatusCode::METHOD_NOT_ALLOWED,
-            Code::Internal,
-            message,
-        ));
-    }
-    if timeout == Some(Duration::ZERO) {
-        let message = "deadline exceeded before the call started".to_owned();
-        return Err(refuse(StatusCode::OK, Code::DeadlineExceeded, message));
-    }
-    Ok(Start {
-        content_type,
-        timeout,
-    })
 }
 
-/// The content type of the response to a request whose content type has
-/// `subtype`, as grpc-go's `ContentType` writes it.
+/// The first fault of `head`, or its timeout when it has none.
+fn find_fault(head: &request::Parts, is_grpc: bool) -> Result<Option<Duration>, Fault> {
+    let headers = &head.headers;
+    let hosts = headers.get_all(HOST).iter().count();
+    if hosts > 1 {
+        return Err(Fault::ManyHosts(hosts));
+    }
+    if !is_grpc {
+        return Err(match headers.get(CONTENT_TYPE) {
+            None => Fault::NoContentType,
+            Some(value) => Fault::NotGrpc(value.clone()),
+        });
+    }
+    // Every value is read, the last good one sets the timeout, and a bad
+    // one anywhere is a fault; so is a bad binary header, which wins.
+    let mut timeout = None;
+    let mut fault = None;
+    for value in headers.get_all(GRPC_TIMEOUT) {
+        match decode_timeout(value.as_bytes()) {
+            Some(read) => timeout = Some(read),
+            None => fault = Some(Fault::BadTimeout(value.clone())),
+        }
+    }
+    let bad_binary = headers.iter().find(|(name, value)| {
+        name.as_str().ends_with("-bin") && !is_valid_bin_value(value.as_bytes())
+    });
+    if let Some((name, _)) = bad_binary {
+        fault = Some(Fault::BadBinary(name.clone()));
+    }
+    if let Some(fault) = fault {
+        return Err(fault);
+    }
+    if hosts == 0 && head.uri.authority().is_none() {
+        return Err(Fault::NoAuthority);
+    }
+    if head.method != Method::POST {
+        return Err(Fault::NotPost(head.method.clone()));
+    }
+    if timeout.is_some_and(|t| t.is_zero()) {
+        return Err(Fault::Expired);
+    }
+    Ok(timeout)
+}
+
+/// `application/grpc`, with `+subtype` when there is one.
 fn response_content_type(subtype: &[u8]) -> HeaderValue {
-    const GRPC: &[u8] = b"application/grpc";
     if subtype.is_empty() {
         return HeaderValue::from_static("application/grpc");
     }
-    let mut value = BytesMut::with_capacity(GRPC.len() + 1 + subtype.len());
-    value.extend_from_slice(GRPC);
-    value.extend_from_slice(b"+");
-    value.extend_from_slice(subtype);
-    HeaderValue::from_maybe_shared(value.freeze())
-        .expect("checked: the subtype is a part of a header value")
+    let mut value = BytesMut::with_capacity(APPLICATION_GRPC.len() + 1 + subtype.len());
+    value.put_slice(APPLICATION_GRPC);
+    value.put_u8(b'+');
+    value.put_slice(subtype);
+    // Every byte came from header values, which allow them all.
+    HeaderValue::from_maybe_shared(value.freeze()).expect("bytes taken from a header value")
 }
 
-/// The subtype of a `content-type` of gRPC's, as grpc-go's `ContentSubtype`
-/// reads it: what follows `application/grpc+` or `application/grpc;`, and
-/// nothing for `application/grpc` alone. None for a content type that isn't
-/// gRPC's.
+/// The subtype of a gRPC content type: what follows `application/grpc+`
+/// or `application/grpc;`, or nothing for plain `application/grpc`.
+/// `None` when the content type isn't gRPC's (the match is exact and
+/// case-sensitive).
 pub(crate) fn content_subtype(content_type: &[u8]) -> Option<&[u8]> {
-    match content_type.strip_prefix(b"application/grpc")? {
-        [] => Some(b""),
-        [b'+' | b';', subtype @ ..] => Some(subtype),
-        _ => None,
+    let rest = content_type.strip_prefix(APPLICATION_GRPC)?;
+    match rest.split_first() {
+        None => Some(b""),
+        Some((b'+' | b';', subtype)) => Some(subtype),
+        Some(_) => None,
     }
 }
 
-/// Whether `value` is the value of a binary header, one whose name ends with
-/// `-bin`, as grpc-go's `decodeBinHeader` decodes it: base64, with `+` and
-/// `/`, padded when its length is a multiple of four and unpadded otherwise.
-/// As Go's decoder does, it ignores the bits of the last character past the
-/// last byte.
+/// Whether `value` decodes as the value of a `-bin` header: standard
+/// base64 (`+` and `/`), padded with `=` when its length is a multiple of
+/// four and unpadded otherwise. Unused bits in the last character are not
+/// checked.
 pub(crate) fn is_valid_bin_value(value: &[u8]) -> bool {
-    fn is_digit(byte: &u8) -> bool {
-        byte.is_ascii_alphanumeric() || *byte == b'+' || *byte == b'/'
-    }
-    let digits = match value.len() % 4 {
-        // The padding, if any, is the end of the last group of four
-        0 => match value {
-            [rest @ .., a, b, b'=', b'='] if is_digit(a) && is_digit(b) => rest,
-            [rest @ .., a, b, c, b'='] if is_digit(a) && is_digit(b) && is_digit(c) => rest,
-            _ => value,
-        },
-        // A last character alone carries no byte
+    let alphabet = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/');
+    let data = match value.len() % 4 {
+        // One character left over holds fewer than eight bits.
         1 => return false,
+        0 => value
+            .strip_suffix(b"==")
+            .or_else(|| value.strip_suffix(b"="))
+            .unwrap_or(value),
         _ => value,
     };
-    digits.iter().all(is_digit)
+    data.iter().all(alphabet)
 }
