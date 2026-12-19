@@ -314,8 +314,6 @@ use grpc_compio::client::FilterRequest as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::FilterStart as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::PickAttributes as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::Proxy as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ProxyError as _;
