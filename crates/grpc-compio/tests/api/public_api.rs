@@ -174,6 +174,8 @@ use grpc_compio::transport::ListenerOptions as _;
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 use grpc_compio::transport::PerCoreServer as _;
 #[cfg(feature = "server")]
+use grpc_compio::transport::HandlerPanics as _;
+#[cfg(feature = "server")]
 use grpc_compio::transport::Router as _;
 #[cfg(feature = "server")]
 use grpc_compio::transport::Server as _;
