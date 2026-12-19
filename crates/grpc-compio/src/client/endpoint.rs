@@ -520,7 +520,13 @@ impl Endpoint {
     pub(crate) fn security_level(&self) -> crate::credentials::SecurityLevel {
         use crate::credentials::SecurityLevel;
         let on_machine = !matches!(self.target, Target::Tcp);
-        if self.is_tls() || (self.local && on_machine) {
+        // A TLS config, not the `https` scheme: without a config the dial
+        // fails, and nothing is private.
+        #[cfg(feature = "tls")]
+        let tls = self.tls.is_some();
+        #[cfg(not(feature = "tls"))]
+        let tls = false;
+        if tls || (self.local && on_machine) {
             SecurityLevel::PrivacyAndIntegrity
         } else {
             SecurityLevel::NoSecurity
