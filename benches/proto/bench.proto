@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package bench;
+
+// The benchmark service: the same on every framework that is measured.
+service Bench {
+  // Echoes the payload.
+  rpc Unary(Payload) returns (Payload) {}
+  // Streams payloads of the requested size until the client goes away.
+  rpc ServerStream(StreamRequest) returns (stream Payload) {}
+  // Echoes each payload on the same stream.
+  rpc PingPong(stream Payload) returns (stream Payload) {}
+}
+
+message Payload {
+  bytes body = 1;
+}
+
+message StreamRequest {
+  uint32 size = 1;
+}

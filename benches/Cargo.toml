@@ -1,0 +1,31 @@
+[package]
+name = "benches"
+description = "grpc-compio load generator and benchmark servers (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "compio-server"
+path = "src/bin/compio_server.rs"
+
+[[bin]]
+name = "compio-client"
+path = "src/bin/compio_client.rs"
+
+[dependencies]
+compio = { workspace = true }
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+grpc-compio = { path = "../grpc-compio" }
+hdrhistogram = { version = "7", default-features = false }
+prost.workspace = true
+
+[build-dependencies]
+grpc-compio-build = { path = "../grpc-compio-build" }
+
+[lints]
+workspace = true
