@@ -1,0 +1,332 @@
+//! Exact event sequences for the channel owner, with the real policies.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Wake};
+
+use super::*;
+
+fn addr(n: u8) -> Target {
+    Target::Address(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, n)), 1))
+}
+
+fn show(action: &Action) -> String {
+    match action {
+        Action::StartResolver => "start resolver".into(),
+        Action::RequestResolution => "resolve now".into(),
+        Action::CreateSubchannel { id, target } => match target {
+            Target::Address(a) => format!("create {id} {}", a.ip()),
+            Target::Endpoint(i) => format!("create {id} endpoint {i}"),
+        },
+        Action::ConnectSubchannel { id } => format!("connect {id}"),
+        Action::RemoveSubchannel { id } => format!("remove {id}"),
+        Action::CloseSubchannel { id } => format!("close {id}"),
+        Action::Publish => "publish".into(),
+    }
+}
+
+struct H {
+    owner: ChannelOwner,
+}
+
+impl H {
+    fn new(policy: Policy) -> Self {
+        H {
+            owner: ChannelOwner::new(policy),
+        }
+    }
+
+    fn ev(&mut self, event: Event) -> Vec<String> {
+        let mut out = Vec::new();
+        self.owner.handle(event, &mut out);
+        out.iter().map(show).collect()
+    }
+
+    fn resolved(&mut self, targets: &[u8]) -> Vec<String> {
+        self.ev(Event::Resolved(Ok(targets
+            .iter()
+            .map(|n| addr(*n))
+            .collect())))
+    }
+
+    fn sub(&mut self, id: SubchannelId, state: SubchannelState) -> Vec<String> {
+        self.ev(Event::Subchannel { id, state })
+    }
+
+    fn view(&self) -> String {
+        match self.owner.view() {
+            View::Idle => "idle".into(),
+            View::Connecting => "connecting".into(),
+            View::Ready(ids) => format!("ready {ids:?}"),
+            View::Failed(status) => format!("failed: {}", status.message()),
+        }
+    }
+}
+
+fn failure(message: &str) -> SubchannelState {
+    SubchannelState::TransientFailure(Status::unavailable(message))
+}
+
+#[test]
+fn nothing_happens_before_the_first_call() {
+    let mut h = H::new(Policy::RoundRobin);
+    assert_eq!(h.view(), "idle");
+    assert!(h.resolved(&[1, 2]).is_empty(), "kept for the first call");
+    assert_eq!(h.owner.subchannels().count(), 0);
+}
+
+#[test]
+fn the_first_call_starts_the_resolver_once() {
+    let mut h = H::new(Policy::RoundRobin);
+    assert_eq!(h.ev(Event::ExitIdle), ["start resolver"]);
+    assert!(h.ev(Event::ExitIdle).is_empty(), "no list yet");
+    assert_eq!(
+        h.resolved(&[1, 2]),
+        [
+            "create 1 10.0.0.1",
+            "create 2 10.0.0.2",
+            "connect 1",
+            "connect 2",
+            "publish"
+        ]
+    );
+    assert_eq!(h.view(), "connecting");
+}
+
+#[test]
+fn a_list_known_before_the_first_call_is_used_then() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.resolved(&[1]);
+    assert_eq!(
+        h.ev(Event::ExitIdle),
+        [
+            "start resolver",
+            "create 1 10.0.0.1",
+            "connect 1",
+            "publish"
+        ]
+    );
+}
+
+#[test]
+fn a_fixed_list_has_no_resolver() {
+    let mut h = H {
+        owner: ChannelOwner::with_targets(
+            Policy::RoundRobin,
+            vec![Target::Endpoint(0), Target::Endpoint(1)],
+        ),
+    };
+    assert_eq!(
+        h.ev(Event::ExitIdle),
+        [
+            "create 1 endpoint 0",
+            "create 2 endpoint 1",
+            "connect 1",
+            "connect 2",
+            "publish"
+        ]
+    );
+}
+
+#[test]
+fn ready_subchannels_are_published() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    assert_eq!(h.sub(1, SubchannelState::Connecting), Vec::<String>::new());
+    assert_eq!(h.sub(1, SubchannelState::Ready), ["publish"]);
+    assert_eq!(h.view(), "ready [1]");
+    assert_eq!(h.sub(2, SubchannelState::Ready), ["publish"]);
+    assert_eq!(h.view(), "ready [1, 2]");
+    assert!(matches!(
+        h.owner.subchannels().find(|(id, _)| *id == 2),
+        Some((2, SubchannelState::Ready))
+    ));
+}
+
+#[test]
+fn new_connections_of_a_ready_subchannel_republish() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    h.sub(1, SubchannelState::Ready);
+    assert_eq!(h.ev(Event::SubchannelConns { id: 1 }), ["publish"]);
+    assert!(
+        h.ev(Event::SubchannelConns { id: 2 }).is_empty(),
+        "not in the picker"
+    );
+    assert!(h.ev(Event::SubchannelConns { id: 9 }).is_empty());
+}
+
+#[test]
+fn a_failed_subchannel_leaves_the_picker_and_asks_to_resolve() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    h.sub(1, SubchannelState::Ready);
+    h.sub(2, SubchannelState::Ready);
+    let out = h.sub(1, SubchannelState::Idle);
+    assert!(out.contains(&"publish".to_owned()), "{out:?}");
+    assert!(out.contains(&"resolve now".to_owned()), "{out:?}");
+    assert_eq!(h.view(), "ready [2]");
+}
+
+#[test]
+fn every_subchannel_failing_fails_calls() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1]);
+    h.sub(1, SubchannelState::Connecting);
+    h.sub(1, failure("refused"));
+    assert!(h.view().starts_with("failed: "), "{}", h.view());
+    assert!(h.view().contains("refused"), "{}", h.view());
+}
+
+#[test]
+fn an_address_that_goes_away_is_removed() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    h.sub(1, SubchannelState::Ready);
+    h.sub(2, SubchannelState::Ready);
+    let out = h.resolved(&[2]);
+    assert!(out.contains(&"remove 1".to_owned()), "{out:?}");
+    assert_eq!(h.view(), "ready [2]");
+    // Its late updates are ignored.
+    assert!(h.sub(1, SubchannelState::Idle).is_empty());
+    assert_eq!(h.owner.subchannels().count(), 1);
+}
+
+#[test]
+fn a_resolver_error_with_no_addresses_fails_calls() {
+    let mut h = H::new(Policy::PickFirst);
+    h.ev(Event::ExitIdle);
+    h.ev(Event::Resolved(Err(Status::unavailable("no such host"))));
+    assert!(h.view().contains("no such host"), "{}", h.view());
+    // Addresses arrive: back to connecting.
+    let out = h.resolved(&[1]);
+    assert!(out.contains(&"connect 1".to_owned()), "{out:?}");
+}
+
+#[test]
+fn pick_first_connects_to_one_address_and_idles_after_it_ends() {
+    let mut h = H::new(Policy::PickFirst);
+    h.ev(Event::ExitIdle);
+    let out = h.resolved(&[1, 2]);
+    assert_eq!(
+        out.iter().filter(|a| a.starts_with("connect")).count(),
+        1,
+        "{out:?}"
+    );
+    h.sub(1, SubchannelState::Connecting);
+    h.sub(1, SubchannelState::Ready);
+    assert_eq!(h.view(), "ready [1]");
+    h.sub(1, SubchannelState::Idle);
+    assert_eq!(h.view(), "idle");
+    // The next call wakes the policy.
+    let out = h.ev(Event::ExitIdle);
+    assert!(out.iter().any(|a| a.starts_with("connect")), "{out:?}");
+}
+
+#[test]
+fn close_closes_every_subchannel_and_starts_over_on_the_next_call() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    h.sub(1, SubchannelState::Ready);
+    assert_eq!(h.ev(Event::Close), ["close 1", "close 2", "publish"]);
+    assert_eq!(h.view(), "idle");
+    assert_eq!(h.owner.subchannels().count(), 0);
+    assert!(h.sub(1, SubchannelState::Idle).is_empty());
+    // The resolver is still running; the latest list is used again.
+    assert_eq!(
+        h.ev(Event::ExitIdle),
+        [
+            "create 3 10.0.0.1",
+            "create 4 10.0.0.2",
+            "connect 3",
+            "connect 4",
+            "publish"
+        ]
+    );
+}
+
+#[test]
+fn updates_after_close_wait_for_the_next_call() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1]);
+    h.ev(Event::Close);
+    assert!(h.resolved(&[2]).is_empty());
+    let out = h.ev(Event::ExitIdle);
+    assert_eq!(out[0], "create 2 10.0.0.2");
+}
+
+// Snapshots.
+
+#[test]
+fn a_snapshot_tells_calls_what_to_do() {
+    let idle: Snapshot<u8> = Snapshot::Idle;
+    assert!(matches!(
+        idle.pick(false, |_| 0),
+        Pick::Queue { exit_idle: true }
+    ));
+    let connecting: Snapshot<u8> = Snapshot::Connecting;
+    assert!(matches!(
+        connecting.pick(false, |_| 0),
+        Pick::Queue { exit_idle: false }
+    ));
+    let failed: Snapshot<u8> = Snapshot::Failed(Status::unavailable("down"));
+    assert!(matches!(
+        failed.pick(true, |_| 0),
+        Pick::Queue { exit_idle: false }
+    ));
+    match failed.pick(false, |_| 0) {
+        Pick::Fail(status) => assert_eq!(status.message(), "down"),
+        other => panic!("{other:?}"),
+    }
+    let ready = Snapshot::Ready(vec![10u8, 20, 30].into());
+    assert!(ready.is_ready() && !failed.is_ready());
+    assert!(matches!(ready.pick(false, |_| 1), Pick::Go(20)));
+    assert!(matches!(
+        ready.pick(false, |ready| ready.len() + 2),
+        Pick::Go(30)
+    ));
+}
+
+struct Count(AtomicUsize);
+
+impl Wake for Count {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn publishing_wakes_queued_calls_once() {
+    let board: Board<u8> = Board::new();
+    let (first, version) = board.current();
+    assert!(matches!(*first, Snapshot::Idle));
+
+    let count = Arc::new(Count(AtomicUsize::new(0)));
+    let waker = Waker::from(count.clone());
+    let mut cx = Context::from_waker(&waker);
+    let mut waiting = Box::pin(board.changed(version));
+    assert!(waiting.as_mut().poll(&mut cx).is_pending());
+    assert!(
+        waiting.as_mut().poll(&mut cx).is_pending(),
+        "registered once"
+    );
+
+    board.publish(Snapshot::Ready(vec![7].into()));
+    assert_eq!(count.0.load(Ordering::SeqCst), 1);
+    assert!(waiting.as_mut().poll(&mut cx).is_ready());
+
+    let (now, newer) = board.current();
+    assert_eq!(newer, version + 1);
+    assert!(matches!(now.pick(false, |_| 0), Pick::Go(7)));
+    // The snapshot a reader holds stays as it was.
+    board.publish(Snapshot::Connecting);
+    assert!(now.is_ready());
+}
