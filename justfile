@@ -4,6 +4,8 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 sim_flags := "--cfg grpc_compio_sim"
+# compio-sim, which simulates compio itself.
+compio_sim_flags := "--cfg compio_sim"
 # The deterministic runtime builds every optional feature; HTTP/3 builds
 # there but its suites run on compio only (the simulator has no QUIC).
 sim_features := "grpc-compio/tls,grpc-compio/tls-webpki-roots,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3"
@@ -102,6 +104,29 @@ sim-shard first seeds *args:
 sim-replay seed *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         GRPC_COMPIO_SIM_SEED={{seed}} cargo test --workspace --features {{sim_features}} {{args}}
+
+# Lint on compio-sim.
+compio-sim-lint:
+    RUSTFLAGS="{{compio_sim_flags}}" RUSTDOCFLAGS="{{compio_sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        cargo clippy --workspace --all-targets --features {{sim_features}} -- -D warnings
+
+# Run the tests on compio-sim, each seed twice to check that it replays;
+# `just compio-sim-test 1000` runs 1000 seeds.
+compio-sim-test seeds="64" *args:
+    RUSTFLAGS="{{compio_sim_flags}}" RUSTDOCFLAGS="{{compio_sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=1 \
+        cargo test --workspace --features {{sim_features}} {{args}}
+
+# Run `seeds` compio-sim seeds per test starting at seed `first`, each twice.
+compio-sim-shard first seeds *args:
+    RUSTFLAGS="{{compio_sim_flags}}" RUSTDOCFLAGS="{{compio_sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        COMPIO_SIM_FIRST_SEED={{first}} COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=1 \
+        cargo test --workspace --features {{sim_features}} {{args}}
+
+# Replay one compio-sim seed, e.g. `just compio-sim-replay 10 keepalive`.
+compio-sim-replay seed *args:
+    RUSTFLAGS="{{compio_sim_flags}}" RUSTDOCFLAGS="{{compio_sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        COMPIO_SIM_SEED={{seed}} cargo test --workspace --features {{sim_features}} {{args}}
 
 # Build the API docs, warnings as errors.
 doc:
