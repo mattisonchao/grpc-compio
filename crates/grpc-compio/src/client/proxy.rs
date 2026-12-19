@@ -24,7 +24,7 @@ const MAX_HEAD: usize = 16 * 1024;
 /// use grpc_compio::client::{Endpoint, Proxy};
 ///
 /// let proxy = Proxy::new("http://user:secret@proxy.internal:3128")?;
-/// let endpoint = Endpoint::from_static("https://api.example.com").proxy(proxy);
+/// let endpoint = Endpoint::from_static("http://api.example.com").proxy(proxy);
 /// # Ok::<(), grpc_compio::client::ProxyError>(())
 /// ```
 #[derive(Clone, PartialEq, Eq)]
