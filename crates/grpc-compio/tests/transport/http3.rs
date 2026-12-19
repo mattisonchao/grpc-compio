@@ -1180,3 +1180,58 @@ fn response_metadata_over_the_channels_limit_fails_the_call() {
         server.shutdown().await;
     });
 }
+
+/// How long a server takes to finish once told to stop.
+async fn time_to_stop(server: Running) -> Duration {
+    let started = std::time::Instant::now();
+    server.shutdown().await;
+    started.elapsed()
+}
+
+#[test]
+fn draining_gives_a_silent_client_a_moment_then_closes() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let endpoint = server.endpoint();
+        let (called, wait_called) = std::sync::mpsc::channel();
+        // A client that makes a call, then goes silent: its thread blocks,
+        // so it never reads the GOAWAY nor closes the connection.
+        let client = std::thread::spawn(move || {
+            rt::block_on(async move {
+                let c = Client::new(endpoint.connect_lazy());
+                let resp = c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default());
+                assert_eq!(resp.await.unwrap().into_inner().value, 1);
+                called.send(()).unwrap();
+                std::thread::sleep(Duration::from_secs(3));
+            });
+        });
+        while wait_called.try_recv().is_err() {
+            rt::sleep(Duration::from_millis(5)).await;
+        }
+        let took = time_to_stop(server).await;
+        // The connection's last call is done, but the server leaves the
+        // client a moment to close it (it may still be taking the response)
+        // before closing it: not QUIC's 30 s idle timeout.
+        assert!(
+            took >= Duration::from_millis(900),
+            "closed at once: {took:?}"
+        );
+        assert!(took < Duration::from_secs(3), "{took:?}");
+        client.join().unwrap();
+    });
+}
+
+#[test]
+fn draining_ends_once_the_client_closes() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = server.client();
+        let resp = c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default());
+        assert_eq!(resp.await.unwrap().into_inner().value, 1);
+        // The client closes on the GOAWAY, its calls done: the server
+        // doesn't wait out the moment it would give a silent one.
+        let took = time_to_stop(server).await;
+        assert!(took < Duration::from_millis(800), "{took:?}");
+        c.inner().close();
+    });
+}
