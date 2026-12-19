@@ -1,0 +1,176 @@
+//! Reading service config JSON field by field, collecting every error with
+//! the path of the field it is about, as gRPC C++ reports them.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::time::Duration;
+
+use serde_json::{Map, Value};
+
+use super::duration;
+
+/// Why a service config was rejected.
+///
+/// Its `Display` form lists every invalid field, in the format gRPC C++
+/// uses: `errors validating service config: [field:timeout error:...]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServiceConfigError {
+    repr: Repr,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Repr {
+    Json(String),
+    Fields(BTreeMap<String, Vec<String>>),
+}
+
+impl ServiceConfigError {
+    pub(super) fn json(err: serde_json::Error) -> Self {
+        ServiceConfigError {
+            repr: Repr::Json(err.to_string()),
+        }
+    }
+
+    /// The invalid fields and what is wrong with each, sorted by field
+    /// path (such as `methodConfig[0].retryPolicy.maxAttempts`). Empty when
+    /// the text was not JSON at all.
+    pub fn field_errors(&self) -> impl Iterator<Item = (&str, &str)> {
+        let fields = match &self.repr {
+            Repr::Json(_) => None,
+            Repr::Fields(fields) => Some(fields),
+        };
+        fields.into_iter().flat_map(|fields| {
+            fields
+                .iter()
+                .flat_map(|(field, errors)| errors.iter().map(|e| (field.as_str(), e.as_str())))
+        })
+    }
+}
+
+impl fmt::Display for ServiceConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.repr {
+            Repr::Json(err) => write!(f, "JSON parsing failed: {err}"),
+            Repr::Fields(fields) => {
+                f.write_str("errors validating service config: [")?;
+                for (i, (field, errors)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str("; ")?;
+                    }
+                    match errors.as_slice() {
+                        [one] => write!(f, "field:{field} error:{one}")?,
+                        many => write!(f, "field:{field} errors:[{}]", many.join("; "))?,
+                    }
+                }
+                f.write_str("]")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ServiceConfigError {}
+
+/// The errors found so far.
+#[derive(Default)]
+pub(super) struct Errors(BTreeMap<String, Vec<String>>);
+
+impl Errors {
+    pub(super) fn add(&mut self, field: &str, error: impl Into<String>) {
+        self.0
+            .entry(field.to_owned())
+            .or_default()
+            .push(error.into());
+    }
+
+    pub(super) fn into_result<T>(self, value: T) -> Result<T, ServiceConfigError> {
+        if self.0.is_empty() {
+            Ok(value)
+        } else {
+            Err(ServiceConfigError {
+                repr: Repr::Fields(self.0),
+            })
+        }
+    }
+}
+
+/// `path.key`, or `key` at the top level.
+pub(super) fn field(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+/// The value of `key`, with `null` read as absent (as proto3 JSON does).
+pub(super) fn get<'v>(object: &'v Map<String, Value>, key: &str) -> Option<&'v Value> {
+    object.get(key).filter(|v| !v.is_null())
+}
+
+pub(super) fn object<'v>(
+    value: &'v Value,
+    path: &str,
+    errors: &mut Errors,
+) -> Option<&'v Map<String, Value>> {
+    let object = value.as_object();
+    if object.is_none() {
+        errors.add(path, "is not an object");
+    }
+    object
+}
+
+pub(super) fn array<'v>(value: &'v Value, path: &str, errors: &mut Errors) -> Option<&'v [Value]> {
+    let array = value.as_array().map(Vec::as_slice);
+    if array.is_none() {
+        errors.add(path, "is not an array");
+    }
+    array
+}
+
+pub(super) fn string<'v>(value: &'v Value, path: &str, errors: &mut Errors) -> Option<&'v str> {
+    let string = value.as_str();
+    if string.is_none() {
+        errors.add(path, "is not a string");
+    }
+    string
+}
+
+pub(super) fn boolean(value: &Value, path: &str, errors: &mut Errors) -> Option<bool> {
+    let boolean = value.as_bool();
+    if boolean.is_none() {
+        errors.add(path, "is not a boolean");
+    }
+    boolean
+}
+
+/// A non-negative integer, as a number or a string.
+pub(super) fn unsigned(value: &Value, path: &str, errors: &mut Errors) -> Option<u64> {
+    let parsed = match value {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.trim().parse::<u64>().ok(),
+        _ => {
+            errors.add(path, "is not a number");
+            return None;
+        }
+    };
+    if parsed.is_none() {
+        errors.add(path, "failed to parse non-negative number");
+    }
+    parsed
+}
+
+/// A non-negative proto3 JSON duration.
+pub(super) fn duration(value: &Value, path: &str, errors: &mut Errors) -> Option<Duration> {
+    let text = string(value, path, errors)?;
+    match duration::parse(text) {
+        Ok(d) if d.negative && !d.magnitude.is_zero() => {
+            errors.add(path, "must not be negative");
+            None
+        }
+        Ok(d) => Some(d.magnitude),
+        Err(e) => {
+            errors.add(path, e);
+            None
+        }
+    }
+}

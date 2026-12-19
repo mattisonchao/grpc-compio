@@ -618,6 +618,7 @@ dependencies = [
  "prost",
  "rcgen",
  "rustls",
+ "serde_json",
  "socket2",
  "thiserror",
  "tokio",

@@ -11,6 +11,7 @@ mod connection;
 mod endpoint;
 mod grpc;
 mod resolver;
+pub mod service_config;
 mod stream;
 
 use std::fmt;
