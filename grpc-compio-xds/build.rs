@@ -1,0 +1,29 @@
+//! Generates the envoy, xds and udpa messages and the ADS client and server
+//! from the vendored protos. The generated code stays private to the crate.
+
+fn main() -> std::io::Result<()> {
+    let protos = [
+        "envoy/service/discovery/v3/ads.proto",
+        "envoy/config/listener/v3/listener.proto",
+        "envoy/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto",
+        "envoy/config/route/v3/route.proto",
+        "envoy/config/cluster/v3/cluster.proto",
+        "envoy/config/endpoint/v3/endpoint.proto",
+        "envoy/extensions/clusters/aggregate/v3/cluster.proto",
+        "envoy/extensions/filters/http/router/v3/router.proto",
+        "envoy/extensions/transport_sockets/tls/v3/tls.proto",
+        "envoy/extensions/load_balancing_policies/round_robin/v3/round_robin.proto",
+        "envoy/extensions/load_balancing_policies/ring_hash/v3/ring_hash.proto",
+        "envoy/extensions/load_balancing_policies/least_request/v3/least_request.proto",
+        "envoy/extensions/load_balancing_policies/wrr_locality/v3/wrr_locality.proto",
+        "envoy/extensions/load_balancing_policies/pick_first/v3/pick_first.proto",
+        "envoy/extensions/load_balancing_policies/client_side_weighted_round_robin/v3/client_side_weighted_round_robin.proto",
+        "xds/type/v3/typed_struct.proto",
+        "udpa/type/v1/typed_struct.proto",
+        "google/rpc/status.proto",
+    ];
+    grpc_compio_build::configure()
+        .disable_comments(["."])
+        .include_file("_includes.rs")
+        .compile_protos(&protos, &["proto"])
+}

@@ -1,0 +1,28 @@
+[package]
+name = "grpc-compio-xds"
+description = "The xDS client for grpc-compio: bootstrap, the ADS transport protocol and validated LDS, RDS, CDS and EDS resources"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "xds", "envoy", "compio", "thread-per-core"]
+categories.workspace = true
+publish = false
+
+[dependencies]
+bytes.workspace = true
+futures-core.workspace = true
+grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
+prost.workspace = true
+prost-types = "0.14"
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
+
+[lints]
+workspace = true

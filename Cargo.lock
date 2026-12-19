@@ -1010,6 +1010,21 @@ name = "grpc-compio-sim"
 version = "0.5.0"
 
 [[package]]
+name = "grpc-compio-xds"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "grpc-compio",
+ "grpc-compio-build",
+ "prost",
+ "prost-types",
+ "serde_json",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "h2"
 version = "0.4.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
