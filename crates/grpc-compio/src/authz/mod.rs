@@ -43,6 +43,7 @@ impl AuthorizationPolicy {
     /// Checks `call` against the policy: `PermissionDenied` when denied.
     /// For [`CallFilter`](crate::transport::CallFilter)s that authorize by
     /// connection or by route, as an xDS server's RBAC filter does.
+    #[cfg(feature = "server")]
     pub fn check(&self, call: &crate::transport::IncomingCall<'_>) -> Result<(), Status> {
         check_all(&[self], call.head)
     }

@@ -42,6 +42,9 @@ pub(crate) enum Target {
     /// The in-process listener with this id, on the current thread.
     #[cfg(feature = "server")]
     InProcess(u64),
+    /// Nothing: every dial fails, with this reason.
+    #[cfg(feature = "tls")]
+    Unusable(&'static str),
 }
 
 /// A server to connect to, and the connection's settings.
@@ -666,7 +669,7 @@ impl Endpoint {
     /// applied, where falling back to weaker ones would be wrong.
     #[cfg(feature = "tls")]
     pub(crate) fn unusable(mut self) -> Self {
-        self.target = Target::InProcess(u64::MAX);
+        self.target = Target::Unusable("its transport security cannot be applied");
         self
     }
 

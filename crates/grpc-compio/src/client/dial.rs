@@ -146,6 +146,8 @@ async fn dial_in(
                 .map_err(|e| unavailable(format!("dial in-process listener {id}: {e}")))?;
             Dialed::new(secure(stream, endpoint, None).await?, None, None)
         }
+        #[cfg(feature = "tls")]
+        Target::Unusable(reason) => return Err(unavailable(format!("cannot dial: {reason}"))),
     };
     Ok(dialed)
 }

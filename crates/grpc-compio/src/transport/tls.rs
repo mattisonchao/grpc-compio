@@ -382,9 +382,11 @@ impl ServerTlsConfig {
 /// (gRFC A29, A36). Cheap to clone. With a
 /// [`certificate_provider`](ServerTlsConfig::certificate_provider), it
 /// follows the provider's changes.
+#[cfg(feature = "server")]
 #[derive(Clone, Debug)]
 pub struct ServerTransportSecurity(pub(crate) ServerTls);
 
+#[cfg(feature = "server")]
 impl ServerTransportSecurity {
     /// Builds `config` now.
     ///
@@ -894,6 +896,7 @@ fn security_of(session: &rustls::CommonState) -> crate::channelz::Security {
 
 /// The operating system's CA certificates, loaded on first use and kept
 /// for the life of the process.
+#[cfg(feature = "client")]
 fn native_roots() -> Result<&'static [CertificateDer<'static>], Error> {
     static ROOTS: std::sync::OnceLock<Result<Vec<CertificateDer<'static>>, String>> =
         std::sync::OnceLock::new();
