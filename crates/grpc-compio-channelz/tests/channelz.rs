@@ -1,0 +1,549 @@
+//! The channelz service end to end: a client calls a live server that
+//! reports to channelz and serves it. Runs on compio and under the
+//! deterministic runtime.
+
+use std::cell::RefCell;
+use std::future::poll_fn;
+use std::net::SocketAddr;
+use std::rc::Rc;
+use std::task::{Poll, Waker};
+
+use grpc_compio::channelz::{Channelz, ConnectivityState, TrackedChannel};
+use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::rt;
+use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::{Code, Request};
+use grpc_compio_channelz::admin::add_admin_services;
+use grpc_compio_channelz::pb::{
+    self, GetChannelRequest, GetServerRequest, GetServerSocketsRequest, GetServersRequest,
+    GetSocketRequest, GetSubchannelRequest, GetTopChannelsRequest,
+};
+use grpc_compio_channelz::{ChannelzClient, ChannelzServer, ChannelzService};
+
+/// A one-shot signal, for shutting a server down.
+#[derive(Clone, Default)]
+struct Trigger(Rc<RefCell<(bool, Option<Waker>)>>);
+
+impl Trigger {
+    fn fire(&self) {
+        let mut s = self.0.borrow_mut();
+        s.0 = true;
+        if let Some(w) = s.1.take() {
+            w.wake();
+        }
+    }
+
+    async fn wait(self) {
+        poll_fn(|cx| {
+            let mut s = self.0.borrow_mut();
+            if s.0 {
+                Poll::Ready(())
+            } else {
+                s.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+}
+
+struct Running {
+    addr: SocketAddr,
+    stop: Trigger,
+    serving: rt::JoinHandle<Result<(), grpc_compio::transport::Error>>,
+}
+
+impl Running {
+    async fn shutdown(self) {
+        self.stop.fire();
+        self.serving.await.unwrap().unwrap();
+    }
+
+    fn target(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    /// A channel to the server that `channelz` tracks.
+    fn tracked(&self, channelz: &Channelz) -> TrackedChannel<Channel> {
+        let endpoint = Endpoint::from_shared(self.target()).unwrap();
+        channelz.track(self.target(), endpoint.connect_lazy())
+    }
+
+    /// A channelz client on a channel that `channelz` tracks.
+    fn client(&self, channelz: &Channelz) -> ChannelzClient<TrackedChannel<Channel>> {
+        ChannelzClient::new(self.tracked(channelz))
+    }
+}
+
+/// Serves channelz with the admin helper, on this core, on a free port.
+async fn start_admin(channelz: &Channelz) -> Running {
+    start(add_admin_services(Server::builder(), channelz)).await
+}
+
+async fn start(router: grpc_compio::transport::Router) -> Running {
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Trigger::default();
+    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    Running {
+        addr,
+        stop,
+        serving,
+    }
+}
+
+fn servers_from(start: i64, max: i64) -> GetServersRequest {
+    GetServersRequest {
+        start_server_id: start,
+        max_results: max,
+    }
+}
+
+#[test]
+fn get_servers_and_top_channels_from_a_live_server() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let server = start_admin(&channelz).await;
+        let client = server.client(&channelz);
+
+        let servers = client
+            .get_servers(servers_from(0, 0))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(servers.end);
+        assert_eq!(servers.server.len(), 1);
+        let reported = &servers.server[0];
+        let server_ref = reported.r#ref.as_ref().unwrap();
+        assert!(server_ref.server_id > 0);
+        assert_eq!(server_ref.name, server.addr.to_string());
+        // This call itself has started.
+        let data = reported.data.as_ref().unwrap();
+        assert_eq!(data.calls_started, 1);
+        assert!(data.last_call_started_timestamp.is_some());
+        assert_eq!(reported.listen_socket.len(), 1);
+
+        let top = client
+            .get_top_channels(GetTopChannelsRequest::default())
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(top.end);
+        assert_eq!(top.channel.len(), 1);
+        let channel = &top.channel[0];
+        let data = channel.data.as_ref().unwrap();
+        assert_eq!(data.target, server.target());
+        assert_eq!(
+            data.state.as_ref().unwrap().state(),
+            pb::channel_connectivity_state::State::Ready
+        );
+        // GetServers ended with OK; this call is still open.
+        assert_eq!(data.calls_started, 2);
+        assert_eq!(data.calls_succeeded, 1);
+        assert_eq!(data.calls_failed, 0);
+
+        // The server saw both calls end well.
+        let server_id = server_ref.server_id;
+        let reported = client
+            .get_server(GetServerRequest { server_id })
+            .await
+            .unwrap()
+            .into_inner()
+            .server
+            .unwrap();
+        let data = reported.data.unwrap();
+        assert_eq!((data.calls_started, data.calls_succeeded), (3, 2));
+
+        // The listening socket is a socket, with the server's address.
+        let listen_id = reported.listen_socket[0].socket_id;
+        let listen = client
+            .get_socket(GetSocketRequest {
+                socket_id: listen_id,
+                summary: false,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .socket
+            .unwrap();
+        assert_eq!(address(listen.local.as_ref()), Some(server.addr));
+        assert!(listen.remote.is_none());
+
+        server.shutdown().await;
+    });
+}
+
+/// The socket address of a channelz address.
+fn address(address: Option<&pb::Address>) -> Option<SocketAddr> {
+    match address?.address.as_ref()? {
+        pb::address::Address::TcpipAddress(tcp) => {
+            let ip: std::net::IpAddr = match tcp.ip_address.len() {
+                4 => <[u8; 4]>::try_from(&tcp.ip_address[..]).ok()?.into(),
+                16 => <[u8; 16]>::try_from(&tcp.ip_address[..]).ok()?.into(),
+                _ => return None,
+            };
+            Some(SocketAddr::new(ip, u16::try_from(tcp.port).ok()?))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn server_sockets_count_streams_and_messages() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let server = start_admin(&channelz).await;
+        let tracked = server.tracked(&channelz);
+        let client = ChannelzClient::new(tracked.clone());
+
+        let servers = client
+            .get_servers(servers_from(0, 0))
+            .await
+            .unwrap()
+            .into_inner();
+        let server_id = servers.server[0].r#ref.as_ref().unwrap().server_id;
+        let sockets = client
+            .get_server_sockets(GetServerSocketsRequest {
+                server_id,
+                start_socket_id: 0,
+                max_results: 0,
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(sockets.end);
+        assert_eq!(sockets.socket_ref.len(), 1, "the client's one connection");
+        let socket_id = sockets.socket_ref[0].socket_id;
+
+        let socket = client
+            .get_socket(GetSocketRequest {
+                socket_id,
+                summary: false,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .socket
+            .unwrap();
+        let data = socket.data.unwrap();
+        // GetServers and GetServerSockets ended; this one is open, its
+        // request read.
+        assert_eq!(data.streams_started, 3);
+        assert_eq!(data.streams_succeeded, 2);
+        assert_eq!(data.streams_failed, 0);
+        assert_eq!(data.messages_received, 3);
+        assert_eq!(data.messages_sent, 2);
+        assert!(data.last_remote_stream_created_timestamp.is_some());
+        assert!(data.last_message_received_timestamp.is_some());
+        assert_eq!(address(socket.local.as_ref()), Some(server.addr));
+        let remote = address(socket.remote.as_ref()).unwrap();
+        assert_eq!(remote.ip(), server.addr.ip());
+
+        // Once the client closes the connection, the socket goes away.
+        tracked.inner().close();
+        drop(client);
+        let other = server.client(&channelz);
+        let mut gone = false;
+        for _ in 0..100 {
+            let status = other
+                .get_socket(GetSocketRequest {
+                    socket_id,
+                    summary: true,
+                })
+                .await;
+            if status.is_err_and(|status| status.code() == Code::NotFound) {
+                gone = true;
+                break;
+            }
+            rt::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(gone, "the closed connection's socket is removed");
+
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn failed_calls_count_as_failed() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let server = start_admin(&channelz).await;
+        let tracked = server.tracked(&channelz);
+        let client = ChannelzClient::new(tracked.clone());
+
+        let err = client
+            .get_server(GetServerRequest { server_id: 9999 })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+        let err = client.get_servers(servers_from(0, -1)).await.unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+
+        let channel = tracked.node();
+        let stats = channel.calls().stats();
+        assert_eq!((stats.started, stats.succeeded, stats.failed), (2, 0, 2));
+
+        let top = client
+            .get_top_channels(GetTopChannelsRequest::default())
+            .await
+            .unwrap()
+            .into_inner();
+        let data = top.channel[0].data.as_ref().unwrap();
+        assert_eq!(data.calls_failed, 2);
+        let servers = client
+            .get_servers(servers_from(0, 0))
+            .await
+            .unwrap()
+            .into_inner();
+        let data = servers.server[0].data.as_ref().unwrap();
+        assert_eq!(data.calls_failed, 2);
+        assert_eq!(data.calls_succeeded, 1);
+
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn unknown_ids_and_wrong_kinds_are_not_found() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let server = start_admin(&channelz).await;
+        let tracked = server.tracked(&channelz);
+        let client = ChannelzClient::new(tracked.clone());
+        let channel_id = i64::try_from(tracked.node().id()).unwrap();
+
+        let err = client
+            .get_channel(GetChannelRequest { channel_id: 12345 })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+        let err = client
+            .get_subchannel(GetSubchannelRequest {
+                subchannel_id: channel_id,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+        let err = client
+            .get_socket(GetSocketRequest {
+                socket_id: channel_id,
+                summary: false,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+        let err = client
+            .get_server_sockets(GetServerSocketsRequest {
+                server_id: channel_id,
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+        let err = client
+            .get_server(GetServerRequest { server_id: -1 })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+
+        let found = client
+            .get_channel(GetChannelRequest { channel_id })
+            .await
+            .unwrap()
+            .into_inner()
+            .channel
+            .unwrap();
+        assert_eq!(found.r#ref.unwrap().channel_id, channel_id);
+
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn pages_through_servers() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let admin = start_admin(&channelz).await;
+        let mut others = Vec::new();
+        for _ in 0..3 {
+            others.push(start_admin(&channelz).await);
+        }
+        let client = admin.client(&channelz);
+
+        let mut seen = Vec::new();
+        let mut start_id = 0;
+        loop {
+            let page = client
+                .get_servers(servers_from(start_id, 1))
+                .await
+                .unwrap()
+                .into_inner();
+            assert_eq!(page.server.len(), 1);
+            let id = page.server[0].r#ref.as_ref().unwrap().server_id;
+            seen.push(id);
+            if page.end {
+                break;
+            }
+            start_id = id + 1;
+        }
+        assert_eq!(seen.len(), 4);
+        assert!(seen.windows(2).all(|w| w[0] < w[1]), "ascending: {seen:?}");
+
+        let page = client
+            .get_servers(servers_from(0, 2))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(page.server.len(), 2);
+        assert!(!page.end);
+
+        // A server that stops is no longer listed.
+        others.pop().unwrap().shutdown().await;
+        let all = client
+            .get_servers(servers_from(0, 0))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(all.server.len(), 3);
+        assert!(all.end);
+
+        for other in others {
+            other.shutdown().await;
+        }
+        admin.shutdown().await;
+    });
+}
+
+#[test]
+fn reports_subchannels_registered_by_a_channel() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let server = start_admin(&channelz).await;
+        let client = server.client(&channelz);
+        let parent = channelz.channel("dns:///backends");
+        parent.set_state(ConnectivityState::Connecting);
+        let sub = parent.subchannel("10.0.0.7:443");
+        sub.set_state(ConnectivityState::TransientFailure);
+        let socket = sub.socket(None, Some("10.0.0.7:443".parse().unwrap()));
+        sub.calls().call_started();
+
+        let found = client
+            .get_subchannel(GetSubchannelRequest {
+                subchannel_id: i64::try_from(sub.id()).unwrap(),
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .subchannel
+            .unwrap();
+        let data = found.data.unwrap();
+        assert_eq!(data.target, "10.0.0.7:443");
+        assert_eq!(data.calls_started, 1);
+        assert_eq!(
+            data.state.unwrap().state(),
+            pb::channel_connectivity_state::State::TransientFailure
+        );
+        assert_eq!(found.socket_ref.len(), 1);
+        assert_eq!(
+            found.socket_ref[0].socket_id,
+            i64::try_from(socket.id()).unwrap()
+        );
+
+        let parent_found = client
+            .get_channel(GetChannelRequest {
+                channel_id: i64::try_from(parent.id()).unwrap(),
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .channel
+            .unwrap();
+        assert_eq!(parent_found.subchannel_ref.len(), 1);
+        let top = client
+            .get_top_channels(GetTopChannelsRequest {
+                start_channel_id: 0,
+                max_results: 10,
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        // The client's channel and `parent`; never the subchannel.
+        assert_eq!(top.channel.len(), 2);
+
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_server_without_channelz_reports_nothing() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let mut builder = Server::builder();
+        let plain =
+            start(builder.add_service(ChannelzServer::new(ChannelzService::new(channelz.clone()))))
+                .await;
+        let endpoint = Endpoint::from_shared(plain.target()).unwrap();
+        let client = ChannelzClient::new(endpoint.connect_lazy());
+        let servers = client
+            .get_servers(Request::new(servers_from(0, 0)))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(servers.server.is_empty());
+        assert!(servers.end);
+        plain.shutdown().await;
+    });
+}
+
+/// Every core of a per-core server reports its own server, and any core
+/// answers for all of them.
+#[cfg(not(grpc_compio_sim))]
+#[test]
+fn per_core_servers_answer_across_cores() {
+    use grpc_compio::transport::serve_per_core;
+
+    let channelz = Channelz::new();
+    let cores = 2;
+    let factory_channelz = channelz.clone();
+    let running = serve_per_core(cores, "127.0.0.1:0".parse().unwrap(), move |_core| {
+        add_admin_services(Server::builder(), &factory_channelz)
+    })
+    .unwrap();
+    let target = format!("http://{}", running.local_addr());
+    rt::block_on(async {
+        let endpoint = Endpoint::from_shared(target.clone()).unwrap();
+        let client = ChannelzClient::new(channelz.track(target.clone(), endpoint.connect_lazy()));
+        // The cores register as they start.
+        let mut servers = Vec::new();
+        for _ in 0..200 {
+            servers = client
+                .get_servers(servers_from(0, 0))
+                .await
+                .unwrap()
+                .into_inner()
+                .server;
+            if servers.len() == cores {
+                break;
+            }
+            rt::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(servers.len(), cores);
+        let started: i64 = servers
+            .iter()
+            .map(|s| s.data.as_ref().unwrap().calls_started)
+            .sum();
+        assert!(started >= 1);
+        let top = client
+            .get_top_channels(GetTopChannelsRequest::default())
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(top.channel.len(), 1);
+    });
+    running.shutdown();
+    running.join().unwrap();
+    let after = rt::block_on(channelz.servers(0, 0));
+    assert!(after.items.is_empty(), "stopped cores leave nothing behind");
+}

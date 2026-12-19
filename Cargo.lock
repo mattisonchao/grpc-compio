@@ -907,6 +907,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-channelz"
+version = "0.1.0"
+dependencies = [
+ "grpc-compio",
+ "grpc-compio-build",
+ "prost",
+ "prost-types",
+]
+
+[[package]]
 name = "grpc-compio-health"
 version = "0.3.0"
 dependencies = [

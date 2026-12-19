@@ -1,0 +1,22 @@
+[package]
+name = "grpc-compio-channelz"
+description = "The gRPC channelz service (grpc.channelz.v1) and the admin services for grpc-compio"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "channelz", "compio", "thread-per-core"]
+categories.workspace = true
+
+[dependencies]
+grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
+prost.workspace = true
+prost-types = "0.14"
+
+[build-dependencies]
+grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
+
+[lints]
+workspace = true
