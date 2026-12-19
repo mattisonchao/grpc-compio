@@ -26,7 +26,7 @@ const H3_NO_ERROR: u32 = 0x100;
 
 impl Router {
     /// Serves over HTTP/3 on UDP `addr`, on the current core, until the
-    /// process ends. Experimental.
+    /// process ends.
     ///
     /// HTTP/3 runs over TLS only: it takes the server's
     /// [`tls_config`](crate::transport::Server::tls_config), with ALPN `h3`
@@ -37,7 +37,7 @@ impl Router {
     }
 
     /// Serves over HTTP/3 on UDP `addr` until `signal` completes, then shuts
-    /// down gracefully. Experimental.
+    /// down gracefully.
     pub async fn serve_http3_with_shutdown(
         self,
         addr: SocketAddr,
@@ -50,7 +50,6 @@ impl Router {
 
     /// Serves over HTTP/3 on a UDP socket the application bound itself (for
     /// example with `SO_REUSEPORT`, one per core), until `signal` completes.
-    /// Experimental.
     ///
     /// Then it stops accepting connections, tells every client to open no
     /// more calls (GOAWAY), and returns once the calls in flight have ended.

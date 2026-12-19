@@ -1,5 +1,5 @@
 //! The client's call-transport boundary implemented on h3 and compio-quic:
-//! gRPC over HTTP/3. Experimental, behind the `http3` feature.
+//! gRPC over HTTP/3, behind the `http3` feature.
 //!
 //! h3 sends only through futures, so a send in flight is kept in the call
 //! and driven whenever either side of the call polls it. Credit goes back
