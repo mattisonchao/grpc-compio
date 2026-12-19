@@ -74,11 +74,13 @@
 // Not wired into the channel yet.
 #![allow(dead_code)]
 
+mod children;
 mod endpoints;
 mod graceful_switch;
 mod least_request;
 mod outlier_detection;
 mod pick_first;
+mod priority;
 mod registry;
 mod ring_hash;
 mod round_robin;
