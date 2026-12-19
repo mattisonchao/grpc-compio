@@ -101,7 +101,8 @@ server.join()?;    // waits for every core; the first error wins
 - The kernel spreads connections across the sockets (Linux); a connection stays on the core that accepted it.
 - To run your own threads, bind on each with `Listener::bind(addr, ListenerOptions::new().reuse_port(true))` and call `serve_with_listener`. `ListenerOptions::configure` sets any other socket option before bind.
 - `serve_per_core_with(cores, |core| async move { Ok((router, listener)) })` serves a listener you make on each core (a Unix socket, an incoming stream, an external acceptor); it has no shared `local_addr`.
-- `serve_per_core` and `serve_per_core_with` are not available under the deterministic simulator.
+- From async code, `PerCoreServer::start(cores, addr, factory).await` does what `serve_per_core` does but binds each core's socket on that core and returns once every core listens; `server.wait().await` waits for the cores without blocking the thread.
+- `serve_per_core`, `serve_per_core_with` and `join` use OS threads, which compio-sim does not simulate. In a simulated test, call `PerCoreServer::start` from a process with enough cores (`compio_sim::process::Builder::new(name).cores(n)`): its cores serve, and `wait` replaces `join`. See [testing](../testing/SKILL.md).
 
 Other listeners: `Listener::bind_unix(path)` for Unix sockets, `Listener::in_process()` for a server and clients on the same core without sockets, and `Listener::from_incoming(stream)` or `Listener::external()` for connections you accept yourself ([transports](../transports/SKILL.md#custom-transports)).
 
@@ -162,7 +163,7 @@ flowchart LR
 - **Ping enforcement** (`http2_keepalive_min_time`, 5 minutes by default, as grpc-go and gRPC C++ servers) sends GOAWAY ENHANCE_YOUR_CALM ("too_many_pings") to a client that pings too often, and the connection closes; gRPC clients, this one included, then ping half as often. New in 0.7: 0.6 and earlier didn't enforce, so a client pinging more often than every 5 minutes, or while idle without `http2_keepalive_permit_without_stream`, is now disconnected. `.http2_keepalive_min_time(None)` keeps the old behavior.
 - **Idle** counts from the last call ending (or from the handshake). It closes connections clients forgot.
 - **Age** makes clients reconnect so load balancers can spread them again; the ±10% jitter keeps connections made together from going together. Grace (if set) then bounds the drain.
-- **TCP keep-alive** (`tcp_keepalive`, off by default as in tonic and gRPC C++) is the kernel's own probe: it finds a client that vanished, a killed node or a partition, on a connection that is idle, without HTTP/2 PINGs. `.tcp_keepalive(Duration::from_secs(15)).tcp_keepalive_interval(Duration::from_secs(15)).tcp_keepalive_retries(9)` matches grpc-go's server. The simulator ignores it.
+- **TCP keep-alive** (`tcp_keepalive`, off by default as in tonic and gRPC C++) is the kernel's own probe: it finds a client that vanished, a killed node or a partition, on a connection that is idle, without HTTP/2 PINGs. `.tcp_keepalive(Duration::from_secs(15)).tcp_keepalive_interval(Duration::from_secs(15)).tcp_keepalive_retries(9)` matches grpc-go's server. compio-sim models it.
 
 ## Overload protection
 
@@ -228,7 +229,7 @@ Server::builder().handler_panics(HandlerPanics::Propagate);
 
 - `Answer` keeps serving, as gRPC C++ and tonic do. grpc-go instead crashes the process, unless a recovery interceptor catches the panic.
 - With `Propagate`, run `serve` as the core's main future, and a panic stops that core with its connections. Catching it around `serve` (`AssertUnwindSafe(serve).catch_unwind()`) gets the handler's panic payload.
-- The same applies on HTTP/2 and HTTP/3, on every core, on compio and under the deterministic simulator.
+- The same applies on HTTP/2 and HTTP/3, on every core, on compio and on compio-sim.
 - To answer with a status of your own instead, catch the panic in the handler (or in a wrapping `Service`) with `futures_util::FutureExt::catch_unwind`, and return that status.
 
 ## See also

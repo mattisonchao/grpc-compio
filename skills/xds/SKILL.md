@@ -149,4 +149,4 @@ AdminServices::new(&Channelz::new())
 
 ## Testing
 
-The crate's tests run a fake management server as a grpc-compio server, on compio and under the deterministic simulator. The same approach works for your code: serve `AggregatedDiscoveryService` from a test, point the bootstrap at it, and change resources as the test goes. Under the simulator, the 15 s does-not-exist timer and reconnect backoff take no real time; `XdsClient::builder` shortens them on compio.
+The crate's tests run a fake management server as a grpc-compio server, on compio and on compio-sim. The same approach works for your code: serve `AggregatedDiscoveryService` from a test, point the bootstrap at it, and change resources as the test goes. Under the simulator, the 15 s does-not-exist timer and reconnect backoff take no real time; `XdsClient::builder` shortens them on compio.

@@ -34,7 +34,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 | Skill | Use it to |
 |---|---|
 | [architecture](architecture/SKILL.md) | Understand cores, the life of a call, flow control, the owner model and the crates |
-| [testing](testing/SKILL.md) | Test with the deterministic simulator (seeds and replay), run interop and benchmarks |
+| [testing](testing/SKILL.md) | Test on compio-sim (seeds, replay and faults), run interop and benchmarks |
 
 ## Reference
 

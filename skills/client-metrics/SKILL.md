@@ -55,7 +55,7 @@ All carry `grpc_type` (`unary`, `client_stream`, `server_stream`, `bidi_stream`)
 
 The example keeps its counters in a plain per-core store and renders the Prometheus text format itself, to stay free of a metrics library. With one, record into its counters and histograms at the same points: the hooks run inline on the call's core, so a recorder should only record.
 
-The whole wrapper is `src/lib.rs`; `tests/metrics.rs` runs each kind of call against it, on compio and the simulator:
+The whole wrapper is `src/lib.rs`; `tests/metrics.rs` runs each kind of call against it, on compio and on compio-sim:
 
 ```sh
 cargo test -p skill-client-metrics

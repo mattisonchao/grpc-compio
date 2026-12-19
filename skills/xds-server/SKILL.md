@@ -117,4 +117,4 @@ sequenceDiagram
 
 ## Testing your server
 
-`grpc-compio-xds`'s own tests run the server against a fake management server on both runtimes (compio and the deterministic simulator). They are a good template: set the listener in the fake server's store, wait for `ServingStatus::Serving`, then make calls.
+`grpc-compio-xds`'s own tests run the server against a fake management server on both runtimes (compio and compio-sim). They are a good template: set the listener in the fake server's store, wait for `ServingStatus::Serving`, then make calls.

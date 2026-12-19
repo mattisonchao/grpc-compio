@@ -155,7 +155,7 @@ let channel = Endpoint::from_static("https://example.com:50051")
 - `serve_http3_with_shutdown(addr, signal)` shuts down gracefully (GOAWAY, then in-flight calls finish); `serve_http3_with_socket(socket, signal)` serves a `std::net::UdpSocket` you bound, for example one per core with `SO_REUSEPORT`.
 - The endpoint's window sizes apply to QUIC. QUIC pings keep the connection alive every keep-alive interval, or every 15 s without one, since QUIC closes a connection quiet for 30 s.
 - HTTP/3 runs over UDP only: `.http3(true)` on a `unix:` or in-process endpoint fails `UNAVAILABLE`.
-- Not under the deterministic simulator: there, calls on an HTTP/3 endpoint fail `UNAVAILABLE`.
+- On compio-sim, HTTP/3 runs over the simulated UDP network like the other transports. Its servers take a compio socket (`serve_http3_with_compio_socket`, `serve_with_http3_compio_listeners`), the form compio-sim can simulate.
 - Most other gRPC implementations don't speak HTTP/3 yet; use HTTP/2 to reach them.
 
 API: [`Connector`](https://docs.rs/grpc-compio/latest/grpc_compio/client/trait.Connector.html), [`Accepted`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.Accepted.html), [`Listener`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.Listener.html), [`Endpoint`](https://docs.rs/grpc-compio/latest/grpc_compio/client/struct.Endpoint.html).

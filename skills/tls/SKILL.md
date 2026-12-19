@@ -201,6 +201,6 @@ let tls = ClientTlsConfig::from_rustls(Arc::new(client)).domain_name("example.co
 
 ## Testing
 
-rustls works on bytes, so TLS also runs under the deterministic simulator (see [testing](../testing/SKILL.md)). grpc-compio's own tests generate throwaway CAs with `rcgen`; see `crates/grpc-compio/tests/transport/tls.rs`.
+rustls works on bytes, so TLS also runs on compio-sim (see [testing](../testing/SKILL.md)). grpc-compio's own tests generate throwaway CAs with `rcgen`; see `crates/grpc-compio/tests/transport/tls.rs`.
 
 API: [`ServerTlsConfig`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.ServerTlsConfig.html), [`ClientTlsConfig`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.ClientTlsConfig.html).
