@@ -83,7 +83,7 @@ Compatibility is checked against the official implementations (C++, Go, Rust) wi
 | Load balancing (static, DNS, pick_first, round_robin) | Done |
 | Unix sockets, in-process transport | Done |
 | Health and reflection services | Done |
-| Interop against C++, Go and Rust | Running (all 0.1 cases pass both ways where peers support them) |
+| Interop against C++, Go and Rust | Running |
 | TLS, compression, trailing metadata, connection scaling | Done |
 | Service config parsing and retry rules | Done (not yet applied to calls) |
 | Core routing | In progress (placement done) |
