@@ -18,14 +18,14 @@ server = ["grpc-compio/server"]
 
 [dependencies]
 futures-core.workspace = true
-grpc-compio = { version = "0.1.0", path = "../grpc-compio", default-features = false, features = ["prost", "io-uring", "polling"] }
+grpc-compio = { workspace = true, features = ["prost", "io-uring", "polling"] }
 prost.workspace = true
 
 [build-dependencies]
-grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
+grpc-compio-build.workspace = true
 
 [dev-dependencies]
-futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+futures-util.workspace = true
 
 [lints]
 workspace = true

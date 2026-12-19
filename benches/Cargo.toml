@@ -39,19 +39,19 @@ required-features = ["tonic"]
 
 [dependencies]
 compio = { workspace = true }
-futures-channel = "0.3"
-futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
-grpc-compio = { path = "../crates/grpc-compio" }
-hdrhistogram = { version = "7", default-features = false }
+futures-channel.workspace = true
+futures-util.workspace = true
+grpc-compio = { workspace = true, features = ["default"] }
+hdrhistogram.workspace = true
 prost.workspace = true
 tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "net", "time"] }
-tonic = { version = "0.14", optional = true }
-tonic-prost = { version = "0.14", optional = true }
+tonic = { workspace = true, optional = true }
+tonic-prost = { workspace = true, optional = true }
 
 [build-dependencies]
-grpc-compio-build = { path = "../crates/grpc-compio-build" }
-protoc-bin-vendored = { version = "3", optional = true }
-tonic-prost-build = { version = "0.14", optional = true }
+grpc-compio-build.workspace = true
+protoc-bin-vendored = { workspace = true, optional = true }
+tonic-prost-build = { workspace = true, optional = true }
 
 [lints]
 workspace = true

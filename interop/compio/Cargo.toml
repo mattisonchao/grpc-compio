@@ -18,13 +18,13 @@ path = "src/bin/server.rs"
 
 [dependencies]
 compio = { workspace = true, features = ["macros"] }
-futures-channel = "0.3"
-futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
-grpc-compio = { path = "../../crates/grpc-compio" }
+futures-channel.workspace = true
+futures-util.workspace = true
+grpc-compio = { workspace = true, features = ["default"] }
 prost.workspace = true
 
 [build-dependencies]
-grpc-compio-build = { path = "../../crates/grpc-compio-build" }
+grpc-compio-build.workspace = true
 
 [lints]
 workspace = true

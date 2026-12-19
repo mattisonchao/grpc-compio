@@ -18,11 +18,11 @@ path = "src/client.rs"
 
 [dependencies]
 compio = { workspace = true, features = ["macros"] }
-grpc-compio = { path = "../../crates/grpc-compio" }
+grpc-compio = { workspace = true, features = ["default"] }
 prost.workspace = true
 
 [build-dependencies]
-grpc-compio-build = { path = "../../crates/grpc-compio-build" }
+grpc-compio-build.workspace = true
 
 [lints]
 workspace = true
