@@ -243,10 +243,13 @@ impl Bootstrap {
         config: Option<String>,
     ) -> Result<Self, BootstrapError> {
         if let Some(path) = file {
-            let text = std::fs::read_to_string(&path).map_err(|source| BootstrapError::Read {
-                path: path.to_string_lossy().into_owned(),
-                source,
-            })?;
+            // Host configuration, read from the host's disk (outside
+            // compio-sim's simulation).
+            let text = grpc_compio::rt::on_the_real_disk(|| std::fs::read_to_string(&path))
+                .map_err(|source| BootstrapError::Read {
+                    path: path.to_string_lossy().into_owned(),
+                    source,
+                })?;
             return Self::from_json(&text);
         }
         match config {
