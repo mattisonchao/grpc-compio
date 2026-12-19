@@ -8,23 +8,25 @@
 //! [gRFC A42]: https://github.com/grpc/proposal/blob/master/A42-xds-ring-hash-lb-policy.md
 //! [gRFC A44]: https://github.com/grpc/proposal/blob/master/A44-xds-retry.md
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
 use bytes::Bytes;
 use grpc_compio::Code;
 
+use super::filter::FilterOverrides;
 use super::matcher::{HeaderMatcher, Regex};
 use super::{
     DecodeContext, VResult, ValidationError, bail, decode_msg, duration, extension_type,
-    per_million, type_name,
+    per_million,
 };
 use crate::pb::envoy::config::route::v3 as route_pb;
 
 /// The cluster specifier plugin type gRPC supports: the route lookup
 /// service (RLS).
 pub const RLS_PLUGIN_TYPE: &str = "grpc.lookup.v1.RouteLookupClusterSpecifier";
+#[cfg(test)]
 const FILTER_CONFIG_TYPE: &str = "envoy.config.route.v3.FilterConfig";
 const CHANNEL_ID_KEY: &str = "io.grpc.channel_id";
 
@@ -103,6 +105,8 @@ pub struct VirtualHost {
     pub routes: Vec<Route>,
     /// The retry policy of routes that have none of their own.
     pub retry_policy: Option<RetryPolicy>,
+    /// Per-filter overrides for its routes.
+    pub filter_overrides: FilterOverrides,
 }
 
 /// A route.
@@ -183,6 +187,10 @@ pub struct ForwardAction {
     pub retry_policy: Option<RetryPolicy>,
     /// The hash policies for ring hash, in order.
     pub hash_policies: Vec<HashPolicy>,
+    /// The route's per-filter overrides.
+    pub filter_overrides: FilterOverrides,
+    /// The per-filter overrides of each weighted cluster, by cluster.
+    pub cluster_filter_overrides: BTreeMap<String, FilterOverrides>,
 }
 
 /// A route's destination.
@@ -386,7 +394,7 @@ fn validate_vhost(
     for d in &vh.domains {
         validate_domain(d)?;
     }
-    check_filter_overrides(&vh.typed_per_filter_config)?;
+    let filter_overrides = super::filter::overrides(&vh.typed_per_filter_config)?;
     let retry_policy = vh
         .retry_policy
         .as_ref()
@@ -404,6 +412,7 @@ fn validate_vhost(
         domains: vh.domains,
         routes,
         retry_policy,
+        filter_overrides,
     })
 }
 
@@ -450,13 +459,16 @@ fn validate_route(
         headers,
         fraction_per_million,
     };
-    check_filter_overrides(&r.typed_per_filter_config)?;
+    let route_overrides = super::filter::overrides(&r.typed_per_filter_config)?;
 
     let action = match &r.action {
         Some(Action::Route(a)) => match validate_action(a, vhost_retry, plugins, ignored_plugins)
             .map_err(|e| e.at("route"))?
         {
-            Some(a) => RouteAction::Forward(a),
+            Some(mut a) => {
+                a.filter_overrides = route_overrides;
+                RouteAction::Forward(a)
+            }
             None => return Ok(None),
         },
         Some(_) => RouteAction::NonForwarding,
@@ -472,6 +484,7 @@ fn validate_action(
     ignored_plugins: &BTreeSet<String>,
 ) -> VResult<Option<ForwardAction>> {
     use route_pb::route_action::ClusterSpecifier;
+    let mut cluster_overrides = BTreeMap::new();
     let clusters = match &a.cluster_specifier {
         Some(ClusterSpecifier::Cluster(c)) => {
             if c.is_empty() {
@@ -486,8 +499,11 @@ fn validate_action(
                 if c.name.is_empty() {
                     bail!("weighted_clusters[{i}]: empty cluster name");
                 }
-                check_filter_overrides(&c.typed_per_filter_config)
+                let o = super::filter::overrides(&c.typed_per_filter_config)
                     .map_err(|e| e.at(format!("weighted_clusters[{i}]")))?;
+                if !o.is_empty() {
+                    cluster_overrides.insert(c.name.clone(), o);
+                }
                 let weight = c.weight.unwrap_or(0);
                 total += u64::from(weight);
                 if weight > 0 {
@@ -595,6 +611,8 @@ fn validate_action(
         grpc_timeout_header_max,
         retry_policy,
         hash_policies,
+        filter_overrides: FilterOverrides::new(),
+        cluster_filter_overrides: cluster_overrides,
     }))
 }
 
@@ -645,28 +663,6 @@ fn validate_retry(p: &route_pb::RetryPolicy) -> VResult<RetryPolicy> {
         initial_backoff,
         max_backoff,
     })
-}
-
-/// Per-route filter overrides: no filter this client knows takes one, so
-/// each must be marked optional ([gRFC A39]).
-///
-/// [gRFC A39]: https://github.com/grpc/proposal/blob/master/A39-xds-http-filters.md
-fn check_filter_overrides(map: &HashMap<String, prost_types::Any>) -> VResult<()> {
-    for (name, any) in map {
-        let optional = if type_name(&any.type_url) == FILTER_CONFIG_TYPE {
-            let fc: route_pb::FilterConfig = decode_msg(&any.value, "FilterConfig")?;
-            fc.is_optional
-        } else {
-            false
-        };
-        if !optional {
-            bail!(
-                "typed_per_filter_config {name:?}: unsupported override {:?}",
-                type_name(&any.type_url)
-            );
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1164,6 +1160,7 @@ mod tests {
             domains: domains.iter().map(|d| d.to_string()).collect(),
             routes: vec![],
             retry_policy: None,
+            filter_overrides: Default::default(),
         };
         let rc = RouteConfiguration {
             name: "rc".into(),

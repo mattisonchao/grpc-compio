@@ -444,6 +444,8 @@ pub(crate) mod tests {
             grpc_timeout_header_max: None,
             retry_policy: None,
             hash_policies: vec![],
+            filter_overrides: Default::default(),
+            cluster_filter_overrides: Default::default(),
         })
     }
 
@@ -473,6 +475,7 @@ pub(crate) mod tests {
                     domains: domains.iter().map(|d| d.to_string()).collect(),
                     routes,
                     retry_policy: None,
+                    filter_overrides: Default::default(),
                 })
                 .collect(),
             cluster_specifier_plugins: BTreeMap::new(),

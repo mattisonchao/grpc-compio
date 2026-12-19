@@ -18,7 +18,8 @@ use crate::pb::envoy::extensions::filters::network::http_connection_manager::v3 
 
 const HCM_TYPE: &str =
     "envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager";
-const ROUTER_TYPE: &str = "envoy.extensions.filters.http.router.v3.Router";
+#[cfg(test)]
+use super::filter::ROUTER_TYPE;
 
 /// A validated client-side listener.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,13 +64,7 @@ pub struct HttpFilter {
     pub config: HttpFilterConfig,
 }
 
-/// The HTTP filters this client knows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum HttpFilterConfig {
-    /// The terminal router filter.
-    Router,
-}
+pub use super::filter::HttpFilterConfig;
 
 pub(crate) fn decode(bytes: &[u8], ctx: &DecodeContext) -> VResult<(String, VResult<Listener>)> {
     let l: listener_pb::Listener = decode_msg(bytes, "Listener")?;
@@ -154,18 +149,18 @@ fn validate_filters(filters: &[hcm_pb::HttpFilter]) -> VResult<Vec<HttpFilter>> 
             }
             None => return Err(at(ValidationError::new("no typed_config"))),
         };
-        let (type_name, _) = extension_type(any).map_err(at)?;
-        let config = match type_name.as_str() {
-            ROUTER_TYPE => HttpFilterConfig::Router,
-            _ if f.is_optional => continue,
-            other => {
+        let (type_name, bytes) = extension_type(any).map_err(at)?;
+        let config = match super::filter::top_level(&type_name, bytes).map_err(at)? {
+            Some(c) => c,
+            None if f.is_optional => continue,
+            None => {
                 return Err(at(ValidationError::new(format!(
-                    "unsupported filter type {other:?}"
+                    "unsupported filter type {type_name:?}"
                 ))));
             }
         };
         let last = i + 1 == filters.len();
-        let terminal = config == HttpFilterConfig::Router;
+        let terminal = config.is_terminal();
         if terminal && !last {
             return Err(at(ValidationError::new("terminal filter is not last")));
         }
@@ -433,7 +428,7 @@ pub(crate) mod tests {
             hcm_pb::HttpFilter {
                 name: "fault".into(),
                 config_type: Some(hcm_pb::http_filter::ConfigType::TypedConfig(any(
-                    "envoy.extensions.filters.http.fault.v3.HTTPFault",
+                    "envoy.extensions.filters.http.rbac.v3.RBAC",
                     &core_pb::Locality::default(),
                 ))),
                 ..Default::default()

@@ -21,6 +21,7 @@ use crate::pb;
 
 pub mod cluster;
 pub mod endpoint;
+pub mod filter;
 pub mod listener;
 pub mod matcher;
 pub mod route;

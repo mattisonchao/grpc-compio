@@ -19,6 +19,7 @@ use grpc_compio::metadata::MetadataMap;
 use grpc_compio::{Code, Status};
 
 use crate::config::XdsConfig;
+use crate::resource::filter::{FilterOverride, HttpFilterConfig};
 use crate::resource::route::{
     ClusterTarget, HashPolicyKind, RetryPolicy, Route, RouteAction, VirtualHost,
 };
@@ -89,6 +90,9 @@ pub struct RouteResult {
     pub retry_policy: Option<RetryPolicy>,
     /// The request hash for ring hash.
     pub hash: u64,
+    /// The HTTP filters the call runs through before the router, by
+    /// instance name, with their config after the route's overrides.
+    pub filters: Vec<(Rc<str>, HttpFilterConfig)>,
 }
 
 /// The routes of one configuration, ready to route calls.
@@ -188,6 +192,7 @@ impl RouteTable {
                 ));
             }
         };
+        let mut weighted_choice = None;
         let child: Rc<str> = match &action.clusters {
             ClusterTarget::Cluster(c) => format!("{CLUSTER_PREFIX}{c}").into(),
             ClusterTarget::Plugin(p) => format!("{PLUGIN_PREFIX}{p}").into(),
@@ -202,9 +207,32 @@ impl RouteTable {
                     }
                     pick -= u64::from(w.weight);
                 }
+                weighted_choice = Some(chosen.as_str());
                 format!("{CLUSTER_PREFIX}{chosen}").into()
             }
         };
+
+        // Each filter's config: the most specific override (weighted
+        // cluster, route, virtual host), else the listener's.
+        let vh = self.virtual_host();
+        let mut filters = Vec::new();
+        for f in &self.config.listener.http_connection_manager.http_filters {
+            if f.config.is_terminal() {
+                continue;
+            }
+            let over = weighted_choice
+                .and_then(|c| action.cluster_filter_overrides.get(c))
+                .and_then(|o| o.get(&f.name))
+                .or_else(|| action.filter_overrides.get(&f.name))
+                .or_else(|| vh.filter_overrides.get(&f.name));
+            match over {
+                Some(FilterOverride::Disabled) => {}
+                Some(FilterOverride::Config(c)) => {
+                    filters.push((Rc::from(f.name.as_str()), c.clone()))
+                }
+                None => filters.push((Rc::from(f.name.as_str()), f.config.clone())),
+            }
+        }
         let timeout = action
             .grpc_timeout_header_max
             .or(action.max_stream_duration)
@@ -236,6 +264,7 @@ impl RouteTable {
             timeout,
             retry_policy: action.retry_policy.clone(),
             hash: hash.unwrap_or_else(&mut *random),
+            filters,
         })
     }
 }

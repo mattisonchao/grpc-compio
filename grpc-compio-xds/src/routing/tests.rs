@@ -340,3 +340,72 @@ fn service_config() {
         }}}]})
     );
 }
+
+#[test]
+fn filter_overrides() {
+    use crate::resource::filter::{FaultAbort, FaultAbortKind, FaultConfig, FilterOverride};
+    use crate::resource::listener::HttpFilter;
+
+    let fault = |code| {
+        HttpFilterConfig::Fault(FaultConfig {
+            delay: None,
+            abort: Some(FaultAbort {
+                status: FaultAbortKind::Status(code),
+                per_million: 1_000_000,
+            }),
+            max_active_faults: None,
+        })
+    };
+    let split = action(|a| {
+        a.clusters = ClusterTarget::Weighted(vec![
+            WeightedCluster {
+                name: "a".into(),
+                weight: 1,
+            },
+            WeightedCluster {
+                name: "b".into(),
+                weight: 1,
+            },
+        ]);
+        a.filter_overrides
+            .insert("f".into(), FilterOverride::Config(fault(Code::Internal)));
+        a.cluster_filter_overrides.insert(
+            "b".into(),
+            [("f".to_owned(), FilterOverride::Disabled)].into(),
+        );
+    });
+    let mut t = table(
+        vec![prefix_route("/split/", split), prefix_route("/", to("c"))],
+        None,
+    );
+    // The listener runs fault filter "f" (aborting with NOT_FOUND) then the
+    // router; the virtual host overrides it with UNAVAILABLE.
+    let mut cfg = (**t.config()).clone();
+    let mut l = (*cfg.listener).clone();
+    l.http_connection_manager.http_filters.insert(
+        0,
+        HttpFilter {
+            name: "f".into(),
+            config: fault(Code::NotFound),
+        },
+    );
+    cfg.listener = Rc::new(l);
+    let mut rc = (*cfg.route_config).clone();
+    rc.virtual_hosts[0]
+        .filter_overrides
+        .insert("f".into(), FilterOverride::Config(fault(Code::Unavailable)));
+    cfg.route_config = Rc::new(rc);
+    t = RouteTable::new(Rc::new(cfg));
+
+    let filters = |p: &str, r: &[u64]| t.route(p, &no_headers, 0, &mut rng(r)).unwrap().filters;
+    assert_eq!(
+        filters("/x/y", &[]),
+        vec![(Rc::from("f"), fault(Code::Unavailable))]
+    );
+    // Route override beats the virtual host's; cluster b disables it.
+    assert_eq!(
+        filters("/split/y", &[0]),
+        vec![(Rc::from("f"), fault(Code::Internal))]
+    );
+    assert!(filters("/split/y", &[1]).is_empty());
+}
