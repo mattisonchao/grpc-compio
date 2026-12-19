@@ -159,6 +159,6 @@ publish:
     done
 
 # What a release must pass locally: the full check, interop and packaging. The
-# deep simulator run (1024 seeds) runs in CI on every push to main, and the
-# release workflow publishes only a commit whose CI passed.
+# deep simulator run (1024 seeds) runs in CI on every push to main or a release
+# branch, and the release workflow publishes only a commit whose CI passed.
 release-check: check interop publish-check

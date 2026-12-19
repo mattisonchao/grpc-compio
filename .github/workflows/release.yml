@@ -40,7 +40,7 @@ jobs:
             --commit "${GITHUB_SHA}" --event push --json conclusion,status \
             --jq '[.[] | select(.status == "completed")][0].conclusion')
           if [ "${conclusion}" != "success" ]; then
-            echo "CI on ${GITHUB_SHA} is '${conclusion:-not finished}'; push the commit to main and wait for CI first" >&2
+            echo "CI on ${GITHUB_SHA} is '${conclusion:-not finished}'; push the commit to main or its release/ branch and wait for CI first" >&2
             exit 1
           fi
 
