@@ -36,6 +36,8 @@ type Codec = ProstCodec<Num, Num>;
 struct Behaviour {
     /// Fail every call with `Unavailable`.
     fail: bool,
+    /// Fail every second call with `Unavailable`.
+    fail_half: bool,
     /// Hold each call this long.
     delay: Option<Duration>,
     /// Send an ORCA report with this qps and CPU utilization.
@@ -73,7 +75,7 @@ impl Service for Who {
                 if let Some(delay) = me.how.delay {
                     rt::sleep(delay).await;
                 }
-                if me.how.fail {
+                if me.how.fail || (me.how.fail_half && me.calls.get().is_multiple_of(2)) {
                     return Err(Status::unavailable("this backend fails"));
                 }
                 let mut resp = Response::new(Num { value: me.id });
@@ -354,6 +356,53 @@ fn outlier_detection_ejects_a_failing_backend() {
             "{after:?}"
         );
         assert_eq!(servers[3].calls.get(), seen);
+        stop(channel, servers).await;
+    });
+}
+
+#[test]
+fn outlier_detection_ejects_by_success_rate() {
+    rt::test(|| async {
+        let mut servers = backends(4).await;
+        let flaky = Behaviour {
+            fail_half: true,
+            ..Behaviour::default()
+        };
+        servers.push(backend_with(5, flaky).await);
+        // Four servers never fail and one fails half its calls: success
+        // rates 1, 1, 1, 1 and 0.5 have mean 0.9 and deviation 0.2, so with
+        // a factor of 1 (1000) the bar is 0.7 and server 5 is under it.
+        let channel = channel(
+            &servers,
+            r#"[{"outlier_detection_experimental": {
+                "interval": "0.1s", "baseEjectionTime": "30s", "maxEjectionPercent": 50,
+                "successRateEjection": {"stdevFactor": 1000, "enforcementPercentage": 100,
+                    "minimumHosts": 5, "requestVolume": 10},
+                "childPolicy": [{"round_robin": {}}]}}]"#,
+        );
+        let c = Client::new(channel.clone());
+        let mut streak = 0;
+        for _ in 0..4000 {
+            match who(&c).await {
+                Ok(_) => streak += 1,
+                Err(status) => {
+                    assert_eq!(status.message(), "this backend fails");
+                    streak = 0;
+                }
+            }
+            if streak == 100 {
+                break;
+            }
+        }
+        assert_eq!(streak, 100, "backend 5 was never ejected");
+        let seen = servers[4].calls.get();
+        let after = spread(&c, 40).await;
+        assert_eq!(
+            after.keys().copied().collect::<Vec<_>>(),
+            [1, 2, 3, 4],
+            "{after:?}"
+        );
+        assert_eq!(servers[4].calls.get(), seen);
         stop(channel, servers).await;
     });
 }
