@@ -48,10 +48,11 @@ impl fmt::Display for CoreId {
 /// answer for a key at a given moment. `None` means no owner is known here,
 /// and the call runs on the core that accepted it.
 ///
-/// [`HashPlacement`] is the built-in placement. An application with its own
-/// rule (for example, the core with the fewest shards) implements this trait
-/// over its own table. Clients can't compute such a placement, so they must
-/// learn the owner from the application.
+/// [`HashPlacement`] and [`BucketPlacement`](super::BucketPlacement) are the
+/// built-in placements. An application with its own rule (for example, the
+/// core with the fewest shards) implements this trait over its own table.
+/// Clients can't compute such a placement, so they must learn the owner from
+/// the application.
 pub trait Placement: Send + Sync + 'static {
     /// The core that owns `key`, if one is known.
     fn core_of(&self, key: u64) -> Option<CoreId>;
@@ -136,7 +137,8 @@ pub fn jump_hash(mut key: u64, buckets: u32) -> u32 {
 ///
 /// A hash spreads keys evenly only when there are many keys per core. With
 /// few keys (8 shards on 8 cores, say), some cores usually get two or three
-/// and others none; use a custom [`Placement`] then.
+/// and others none; use [`BucketPlacement`](super::BucketPlacement) or a
+/// custom [`Placement`] then.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HashPlacement {
     cores: u32,

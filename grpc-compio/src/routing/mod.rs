@@ -9,9 +9,14 @@
 //! - [`HashPlacement`] (the usual choice) computes the core from the key and
 //!   the number of cores alone. It is a fixed, documented function, so a
 //!   client in any language can compute the same answer.
+//! - [`BucketPlacement`] hashes keys into a fixed number of buckets and maps
+//!   each bucket to a core through a table the application can change at
+//!   runtime, to move load off a busy core.
 //! - Any other rule: implement [`Placement`] over the application's own
 //!   table.
 
+mod bucket;
 mod placement;
 
+pub use bucket::{BucketPlacement, BucketTable};
 pub use placement::{CoreId, HashPlacement, Placement, jump_hash, mix64};
