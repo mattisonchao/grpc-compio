@@ -35,6 +35,22 @@ pub(crate) fn check(
     policies: &[std::sync::Arc<AuthorizationPolicy>],
     head: &http::request::Parts,
 ) -> Result<(), Status> {
+    let policies: Vec<&AuthorizationPolicy> = policies.iter().map(|p| &**p).collect();
+    check_all(&policies, head)
+}
+
+impl AuthorizationPolicy {
+    /// Checks `call` against the policy: `PermissionDenied` when denied.
+    /// For [`CallFilter`](crate::transport::CallFilter)s that authorize by
+    /// connection or by route, as an xDS server's RBAC filter does.
+    pub fn check(&self, call: &crate::transport::IncomingCall<'_>) -> Result<(), Status> {
+        check_all(&[self], call.head)
+    }
+}
+
+/// Checks the call whose head is `head` against every policy: each must
+/// allow it.
+fn check_all(policies: &[&AuthorizationPolicy], head: &http::request::Parts) -> Result<(), Status> {
     if policies.is_empty() {
         return Ok(());
     }

@@ -556,3 +556,66 @@ fn every_limit_at_once() {
     assert_eq!(h.state.phase(), Phase::Closed);
     assert_eq!(h.state.drain_reason(), Some(DrainReason::Idle));
 }
+
+// --- A requested drain (a replaced configuration) ---------------------------
+
+#[test]
+fn a_requested_drain_before_the_handshake_closes() {
+    let mut h = Harness::new(limits());
+    assert_eq!(
+        h.event(Event::DrainRequested(None)),
+        [Action::Close(CloseReason::DrainedBeforeHandshake)]
+    );
+    assert_eq!(h.state.phase(), Phase::Closed);
+}
+
+#[test]
+fn a_requested_drain_goes_away_and_waits_for_the_calls() {
+    let mut h = Harness::serving(limits());
+    h.event(Event::CallOpened);
+    assert_eq!(
+        h.event(Event::DrainRequested(None)),
+        [Action::GoAway(DrainReason::Requested)]
+    );
+    assert_eq!(h.state.drain_reason(), Some(DrainReason::Requested));
+    assert_eq!(h.state.poll_timeout(), None, "no grace: no deadline");
+    assert_eq!(h.event(Event::DrainRequested(None)), []);
+    assert_eq!(h.state.phase(), Phase::Draining);
+}
+
+#[test]
+fn a_requested_drain_closes_when_its_grace_ends() {
+    let mut h = Harness::serving(limits());
+    h.event(Event::CallOpened);
+    assert_eq!(
+        h.event(Event::DrainRequested(Some(secs(10)))),
+        [Action::GoAway(DrainReason::Requested)]
+    );
+    assert_eq!(h.state.poll_timeout(), Some(h.at(secs(10))));
+    // A shorter grace later wins; a longer one doesn't.
+    h.now = h.at(secs(1));
+    assert_eq!(h.event(Event::DrainRequested(Some(secs(3)))), []);
+    assert_eq!(h.state.poll_timeout(), Some(h.at(secs(4))));
+    assert_eq!(h.event(Event::DrainRequested(Some(secs(60)))), []);
+    assert_eq!(h.state.poll_timeout(), Some(h.at(secs(4))));
+    assert_eq!(h.tick(ms(3999)), []);
+    assert_eq!(
+        h.tick(secs(4)),
+        [Action::Close(CloseReason::DrainGraceExpired)]
+    );
+}
+
+#[test]
+fn a_shutdown_drain_can_be_cut_short_by_a_requested_grace() {
+    let mut h = Harness::serving(limits());
+    assert_eq!(
+        h.event(Event::ShutdownRequested),
+        [Action::GoAway(DrainReason::Shutdown)]
+    );
+    assert_eq!(h.event(Event::DrainRequested(Some(secs(2)))), []);
+    assert_eq!(h.state.drain_reason(), Some(DrainReason::Shutdown));
+    assert_eq!(
+        h.tick(secs(2)),
+        [Action::Close(CloseReason::DrainGraceExpired)]
+    );
+}

@@ -139,7 +139,8 @@ impl Service for Whoami {
                 let auth = req.auth_info().unwrap();
                 let auth = match (auth.auth_type(), auth.security_level()) {
                     (AuthType::Tls, SecurityLevel::PrivacyAndIntegrity) => "tls/privacy",
-                    other => panic!("not TLS: {other:?}"),
+                    (AuthType::Insecure, SecurityLevel::NoSecurity) => "insecure/none",
+                    other => panic!("unexpected security: {other:?}"),
                 };
                 let authorization = req
                     .metadata()
@@ -797,6 +798,11 @@ fn custom_client(
 
 #[test]
 fn rustls_configs_from_elsewhere_with_a_cert_resolver_and_mtls() {
+/// A connection gate picks TLS per connection: its own over a plaintext
+/// server, or plaintext over a TLS server.
+#[test]
+fn the_connection_gate_picks_tls_per_connection() {
+    use grpc_compio::transport::{Admission, IncomingConnection, ServerTransportSecurity};
     let pki = Pki::new();
     rt::test(|| {
         let pki = pki.clone();
@@ -851,6 +857,36 @@ fn rustls_configs_from_elsewhere_with_a_cert_resolver_and_mtls() {
             let old = ClientTlsConfig::from_rustls(custom_client(&pki, &[&rtls::version::TLS12]));
             let refused = whoami(tls_channel(server.addr, old)).await.unwrap_err();
             assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
+            let security = ServerTransportSecurity::new(
+                ServerTlsConfig::new().identity(pki.server.identity()),
+            )
+            .unwrap();
+            let server = start(
+                Whoami,
+                Server::builder().connection_gate(move |_: &IncomingConnection| {
+                    Admission::serve().tls(&security)
+                }),
+            )
+            .await;
+            let tls = ClientTlsConfig::new().ca_certificate(pki.ca());
+            assert_eq!(
+                whoami(tls_channel(server.addr, tls)).await.unwrap().auth,
+                "tls/privacy"
+            );
+            server.shutdown().await;
+
+            let server = start(
+                Whoami,
+                Server::builder()
+                    .tls_config(ServerTlsConfig::new().identity(pki.server.identity()))
+                    .unwrap()
+                    .connection_gate(|_: &IncomingConnection| Admission::serve().plaintext()),
+            )
+            .await;
+            let plain = Endpoint::from_shared(format!("http://{}", server.addr))
+                .unwrap()
+                .connect_lazy();
+            assert_eq!(whoami(plain).await.unwrap().auth, "insecure/none");
             server.shutdown().await;
         }
     });

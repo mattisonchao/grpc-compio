@@ -15,9 +15,13 @@ use http::Request;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::Instrument;
 
-use super::builder::{CallSource, Config, PeerCerts, Routes, prepare, start_call};
+use super::builder::{CallSource, Config, PeerCerts, Routes, prepare, refuse_call, start_call};
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
+use crate::transport::Error;
+#[cfg(feature = "tls")]
+use super::gate::TlsChoice;
+use super::gate::{Admission, CallFilter, DrainInner, IncomingCall, IncomingConnection};
 use super::http2::H2ServerStream;
 use super::listener::Listener;
 use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits};
@@ -241,6 +245,14 @@ pub(super) fn start_handed(parcel: Parcel, routes: &Rc<Routes>) {
     }
 }
 
+/// What a connection gets from the server's [`ConnectionGate`]: a filter
+/// for its calls and a drain signal.
+#[derive(Clone, Default)]
+struct PerConnection {
+    filter: Option<Rc<dyn CallFilter>>,
+    drain: Option<Rc<DrainInner>>,
+}
+
 /// The task of one accepted connection: TLS when configured, then HTTP/2.
 /// `ended` tells the core when the task is over.
 async fn connection_task(
@@ -261,8 +273,28 @@ async fn connection_task(
         }
         info.auth = AuthInfo::local(info.remote.is_some());
     }
+    let admission = match &config.gate {
+        Some(gate) => gate.0.admit(&IncomingConnection::of(&info)),
+        None => Admission::default(),
+    };
+    if admission.refused {
+        tracing::debug!(remote = ?info.remote, "refused by the connection gate");
+        return;
+    }
+    let conn = PerConnection {
+        filter: admission.filter,
+        drain: admission.drain,
+    };
     #[cfg(feature = "tls")]
-    if let Some(tls) = config.tls.clone() {
+    let tls = match admission.tls {
+        TlsChoice::Server => config.tls.clone(),
+        TlsChoice::Plaintext => None,
+        TlsChoice::Tls(tls) => Some(tls.0),
+    };
+    #[cfg(not(feature = "tls"))]
+    let _ = admission.tls;
+    #[cfg(feature = "tls")]
+    if let Some(tls) = tls {
         info.auth = AuthInfo::TLS;
         let handshake = rt::timeout(tls.timeout(), tls.accept(stream));
         let (io, certs) = match goaway.until(handshake).await {
@@ -286,9 +318,9 @@ async fn connection_task(
             }
         };
         let security = Some(io.security());
-        return run_connection(io, info, certs, security, routes, config, goaway).await;
+        return run_connection(io, info, certs, security, conn, routes, config, goaway).await;
     }
-    run_connection(stream, info, None, None, routes, config, goaway).await;
+    run_connection(stream, info, None, None, conn, routes, config, goaway).await;
 }
 
 /// Tells a connection one of its calls ended.
@@ -346,6 +378,7 @@ async fn run_connection<I>(
     info: ConnectInfo,
     peer_certs: Option<PeerCerts>,
     security: Option<Security>,
+    conn: PerConnection,
     routes: Rc<Routes>,
     config: Rc<Config>,
     goaway: Watch,
@@ -383,6 +416,10 @@ async fn run_connection<I>(
             let now = rt::now();
             if goaway.poll_fired(cx).is_ready() {
                 state.handle(conn::Event::ShutdownRequested, now, &mut actions);
+            } else if let Some(drain) = &conn.drain
+                && let Poll::Ready(grace) = drain.poll_fired(cx)
+            {
+                state.handle(conn::Event::DrainRequested(grace), now, &mut actions);
             } else if let Some(sleeping) = timer.as_mut().as_pin_mut()
                 && sleeping.poll(cx).is_ready()
             {
@@ -416,6 +453,7 @@ async fn run_connection<I>(
         info,
         certs: peer_certs.as_ref(),
         socket: socket.as_ref(),
+        filter: conn.filter.as_deref(),
     };
 
     let keepalive = limits.keepalive.is_some();
@@ -433,6 +471,7 @@ async fn run_connection<I>(
     let call_ends = limits.max_idle.map(|_| Commands::new());
     let mut ended = Vec::new();
     let mut goaway_seen = false;
+    let mut drain_seen = false;
     let mut timer = pin!(timer_at(None));
     let mut armed = None;
 
@@ -447,6 +486,14 @@ async fn run_connection<I>(
                 goaway_seen = true;
                 progressed = true;
                 state.handle(conn::Event::ShutdownRequested, now, &mut actions);
+            }
+            if !drain_seen
+                && let Some(drain) = &conn.drain
+                && let Poll::Ready(grace) = drain.poll_fired(cx)
+            {
+                drain_seen = true;
+                progressed = true;
+                state.handle(conn::Event::DrainRequested(grace), now, &mut actions);
             }
             if let Some(call_ends) = &call_ends
                 && call_ends.poll_drain(cx, &mut ended).is_ready()
@@ -572,6 +619,8 @@ struct Peer<'a> {
     certs: Option<&'a PeerCerts>,
     /// The connection in channelz, when the server reports to it.
     socket: Option<&'a SocketNode>,
+    /// The connection's call filter, from its gate.
+    filter: Option<&'a dyn CallFilter>,
 }
 
 /// Starts the call of a request that arrived on an HTTP/2 connection: here,
@@ -592,6 +641,13 @@ fn serve_request<G: 'static>(
     else {
         return;
     };
+    // The connection's filter decides before the call goes anywhere.
+    if let Some(filter) = peer.filter
+        && let Err(status) = filter.check(&IncomingCall::new(&head))
+    {
+        refuse_call(head, stream, content_type, status, routes);
+        return;
+    }
     if !routes.core.admit(&mut head, &mut stream, &content_type) {
         return;
     }

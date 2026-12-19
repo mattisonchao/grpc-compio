@@ -11,6 +11,7 @@ mod catch_all;
 mod common;
 mod connection_scaling;
 mod decode_errors;
+mod gate;
 mod handler_panic;
 mod interceptor;
 mod observer;

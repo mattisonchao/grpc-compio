@@ -59,6 +59,9 @@ pub(crate) enum Event {
     PingRefused,
     /// The server is shutting down.
     ShutdownRequested,
+    /// The connection must drain (its configuration was replaced), its
+    /// calls getting at most this long when limited.
+    DrainRequested(Option<Duration>),
     /// The deadline from [`ConnState::poll_timeout`] may have passed.
     Timer,
     /// The connection ended on its own (the client closed it, it failed, or
@@ -83,6 +86,7 @@ pub(crate) enum DrainReason {
     Shutdown,
     Idle,
     Age,
+    Requested,
 }
 
 /// Why a connection was closed.
@@ -96,6 +100,10 @@ pub(crate) enum CloseReason {
     KeepAliveTimeout,
     #[error("max connection age grace passed")]
     AgeGraceExpired,
+    #[error("drain grace passed")]
+    DrainGraceExpired,
+    #[error("drained before the handshake")]
+    DrainedBeforeHandshake,
 }
 
 /// Where the connection is in its life.
@@ -143,6 +151,8 @@ pub(crate) struct ConnState {
     age_deadline: Option<Instant>,
     /// When the age grace ends, once it has started.
     grace_deadline: Option<Instant>,
+    /// When a requested drain's grace ends.
+    drain_deadline: Option<Instant>,
     drain_reason: Option<DrainReason>,
 }
 
@@ -159,6 +169,7 @@ impl ConnState {
             idle_armed: false,
             age_deadline: None,
             grace_deadline: None,
+            drain_deadline: None,
             drain_reason: None,
         }
     }
@@ -219,6 +230,19 @@ impl ConnState {
                 Phase::Serving => self.drain(DrainReason::Shutdown, out),
                 Phase::Draining | Phase::Closed => {}
             },
+            Event::DrainRequested(grace) => match self.phase {
+                Phase::Handshaking => {
+                    return self.close(CloseReason::DrainedBeforeHandshake, out);
+                }
+                Phase::Serving | Phase::Draining => {
+                    if let Some(grace) = grace {
+                        let end = now + grace;
+                        self.drain_deadline = Some(self.drain_deadline.map_or(end, |d| d.min(end)));
+                    }
+                    self.drain(DrainReason::Requested, out);
+                }
+                Phase::Closed => {}
+            },
             Event::Timer => {}
             Event::Ended => {
                 self.phase = Phase::Closed;
@@ -238,6 +262,7 @@ impl ConnState {
                 self.idle_deadline(),
                 self.age_deadline,
                 self.grace_deadline,
+                self.drain_deadline,
             ]
             .into_iter()
             .flatten()
@@ -281,6 +306,11 @@ impl ConnState {
             }
             pinger.ping_sent = Some(now);
             out.push(Action::SendPing);
+        }
+        if let Some(end) = self.drain_deadline
+            && now >= end
+        {
+            return self.close(CloseReason::DrainGraceExpired, out);
         }
         if let Some(grace) = self.grace_deadline
             && now >= grace

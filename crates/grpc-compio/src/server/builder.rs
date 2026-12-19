@@ -58,6 +58,18 @@ pub(super) struct Config {
     pub(super) tls: Option<crate::transport::tls::ServerTls>,
     /// Local credentials: only peers on this machine.
     pub(super) local_only: bool,
+    /// Decides per connection how to serve it.
+    pub(super) gate: Option<Gate>,
+}
+
+/// A connection gate, in a config that is `Debug` and `Clone`.
+#[derive(Clone)]
+pub(super) struct Gate(pub(super) Rc<dyn super::gate::ConnectionGate>);
+
+impl fmt::Debug for Gate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ConnectionGate")
+    }
 }
 
 impl Default for Config {
@@ -82,6 +94,7 @@ impl Default for Config {
             #[cfg(feature = "tls")]
             tls: None,
             local_only: false,
+            gate: None,
         }
     }
 }
@@ -290,6 +303,16 @@ impl Server {
     /// and report it.
     pub fn local_credentials(mut self) -> Self {
         self.config.local_only = true;
+        self
+    }
+
+    /// Has `gate` decide, for each accepted connection, whether to serve it,
+    /// with which TLS, which [`CallFilter`](super::CallFilter) checks its
+    /// calls, and which [`Drain`](super::Drain) ends it: per-connection
+    /// configuration, as an xDS-enabled server (gRFC A36) picks a filter
+    /// chain for each connection. HTTP/2 only.
+    pub fn connection_gate(mut self, gate: impl super::gate::ConnectionGate) -> Self {
+        self.config.gate = Some(Gate(Rc::new(gate)));
         self
     }
 
@@ -716,6 +739,28 @@ pub(super) fn prepare<S: ServerStream>(
 pub(super) struct CallSource<'a> {
     pub(super) parent: Option<&'a tracing::Span>,
     pub(super) socket: Option<&'a SocketNode>,
+}
+
+/// Fails a checked call with `status` before anything runs it; the
+/// observer sees it start and end.
+pub(super) fn refuse_call<S: ServerStream>(
+    mut head: http::request::Parts,
+    mut stream: S,
+    content_type: HeaderValue,
+    status: Status,
+    routes: &Rc<Routes>,
+) {
+    let path = head.uri.path();
+    let call_type = routes
+        .route(path)
+        .and_then(|service| service.call_type(path));
+    let observed = routes.observer.start(&mut head, call_type);
+    let mut no_metadata = HeaderMap::new();
+    let answer = trailers_only(StatusCode::OK, content_type, &mut no_metadata, &status);
+    let _ = stream.send_headers(answer, true);
+    if let Some(observed) = observed {
+        observed.end(&status);
+    }
 }
 
 /// Runs a checked call: on a task of its own when a service serves its

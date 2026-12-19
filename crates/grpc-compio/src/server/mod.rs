@@ -11,6 +11,7 @@ mod call;
 mod commands;
 mod conn;
 mod driver;
+pub(crate) mod gate;
 mod grpc;
 pub(crate) mod head;
 pub(crate) mod http2;

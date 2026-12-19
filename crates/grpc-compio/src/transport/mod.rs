@@ -20,13 +20,15 @@ pub use error::Error;
 /// build them with this version.
 #[cfg(feature = "tls")]
 pub use rustls;
+#[cfg(feature = "server")]
+pub use crate::server::gate::{Admission, CallFilter, ConnectionGate, Drain, IncomingCall, IncomingConnection};
 /// A DER-encoded X.509 certificate, as [`Request::peer_certs`](crate::Request::peer_certs)
 /// returns them.
 #[cfg(feature = "tls")]
 pub use rustls::pki_types::CertificateDer;
 pub use tcp::TcpKeepalive;
 #[cfg(all(feature = "tls", feature = "server"))]
-pub use tls::ServerTlsConfig;
+pub use tls::{ServerTlsConfig, ServerTransportSecurity};
 #[cfg(feature = "tls")]
 pub use tls::{
     Certificate, CertificateProvider, CertificateStore, Identity, KeyMaterial, PemFileWatcher,

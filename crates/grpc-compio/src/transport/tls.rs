@@ -376,6 +376,27 @@ impl ServerTlsConfig {
     }
 }
 
+/// A server's TLS, built once and shared: what a
+/// [`ConnectionGate`](super::ConnectionGate) gives the connections it
+/// admits when TLS differs by connection, as xDS's filter chains have it
+/// (gRFC A29, A36). Cheap to clone. With a
+/// [`certificate_provider`](ServerTlsConfig::certificate_provider), it
+/// follows the provider's changes.
+#[derive(Clone, Debug)]
+pub struct ServerTransportSecurity(pub(crate) ServerTls);
+
+impl ServerTransportSecurity {
+    /// Builds `config` now.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Tls`] as
+    /// [`Server::tls_config`](crate::transport::Server::tls_config).
+    pub fn new(config: ServerTlsConfig) -> Result<Self, Error> {
+        Ok(ServerTransportSecurity(config.build()?))
+    }
+}
+
 /// A server's TLS, ready to accept.
 #[cfg(feature = "server")]
 #[derive(Clone)]
