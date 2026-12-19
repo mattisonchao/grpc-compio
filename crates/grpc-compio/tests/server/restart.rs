@@ -2,7 +2,6 @@
 //! connections on it (established, or in TIME_WAIT), as Go and C++ servers
 //! can: listeners set `SO_REUSEADDR`. On compio and on compio-sim; the
 //! built-in simulator has no socket options.
-#![cfg(not(grpc_compio_sim))]
 
 use bytes::Bytes;
 use grpc_compio::server::{Call, NamedService, Service};

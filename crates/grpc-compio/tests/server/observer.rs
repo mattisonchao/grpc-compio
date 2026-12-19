@@ -343,7 +343,7 @@ fn deadline_duration_counts_from_the_request_head() {
                 HashPlacement::new(1),
                 |_path: &str, _metadata: &MetadataMap| {
                     // A wall-clock delay; simulated time does not see it.
-                    #[cfg(not(any(grpc_compio_sim, compio_sim)))]
+                    #[cfg(not(compio_sim))]
                     std::thread::sleep(Duration::from_millis(20));
                     Route::Key(RouteKey::from(0))
                 },

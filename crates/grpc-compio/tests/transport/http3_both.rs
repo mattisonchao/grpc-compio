@@ -3,8 +3,6 @@
 //! drains both. On compio and compio-sim; the deterministic runtime has no
 //! UDP.
 
-#![cfg(not(grpc_compio_sim))]
-
 use crate::certs;
 use crate::common;
 

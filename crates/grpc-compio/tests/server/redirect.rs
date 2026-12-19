@@ -238,9 +238,9 @@ enum Routing {
     Views(Arc<Stale>),
 }
 
-#[cfg(not(grpc_compio_sim))]
+#[cfg(not(compio_sim))]
 type Runner = std::thread::JoinHandle<()>;
-#[cfg(grpc_compio_sim)]
+#[cfg(compio_sim)]
 type Runner = rt::JoinHandle<()>;
 
 /// `n` cores, each serving on its own address with its own placement.
@@ -265,12 +265,12 @@ impl Cluster {
             let (slot2, stop2) = (slot.clone(), stop.clone());
             let index = core.id().get();
             let make = move || serve_core(core, routing, configure, log, slot2, stop2);
-            #[cfg(not(grpc_compio_sim))]
+            #[cfg(not(compio_sim))]
             let runner = std::thread::Builder::new()
                 .name(format!("core-{index}"))
                 .spawn(move || rt::block_on(make()))
                 .unwrap();
-            #[cfg(grpc_compio_sim)]
+            #[cfg(compio_sim)]
             let runner = {
                 let _ = index;
                 rt::spawn(make())
@@ -339,7 +339,7 @@ impl Cluster {
     async fn stop_core(&mut self, core: u32) {
         self.stops[core as usize].fire();
         let runner = self.runners[core as usize].take().unwrap();
-        #[cfg(not(grpc_compio_sim))]
+        #[cfg(not(compio_sim))]
         {
             // Join off this core, so its runtime keeps going meanwhile.
             while !runner.is_finished() {
@@ -347,7 +347,7 @@ impl Cluster {
             }
             runner.join().unwrap();
         }
-        #[cfg(grpc_compio_sim)]
+        #[cfg(compio_sim)]
         runner.await.unwrap();
     }
 
@@ -408,7 +408,7 @@ fn keyed<T>(message: T, key: u64) -> Request<T> {
 fn assert_from(text: &str, core: u32) {
     let (answered, thread) = text.split_once('/').unwrap();
     assert_eq!(answered, core.to_string(), "answered by {text}");
-    if cfg!(not(grpc_compio_sim)) {
+    if cfg!(not(compio_sim)) {
         assert_eq!(thread, format!("core-{core}"), "answered by {text}");
     }
 }
@@ -1049,7 +1049,7 @@ fn a_core_aware_channel_learns_the_owner_cores() {
 
 /// With `serve_per_core` on one shared port, the kernel picks the accepting
 /// core; every call still runs on its owner's thread.
-#[cfg(not(grpc_compio_sim))]
+#[cfg(not(compio_sim))]
 #[test]
 fn serve_per_core_routes_to_the_owner() {
     use grpc_compio::server::serve_per_core;
@@ -1090,7 +1090,7 @@ fn serve_per_core_routes_to_the_owner() {
 }
 
 /// `route_by` without `core` is a mistake, caught when serving starts.
-#[cfg(not(grpc_compio_sim))]
+#[cfg(not(compio_sim))]
 #[test]
 #[should_panic(expected = "Server::route_by needs Server::core")]
 fn route_by_needs_a_core() {

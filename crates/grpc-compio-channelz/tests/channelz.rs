@@ -499,7 +499,7 @@ fn a_server_without_channelz_reports_nothing() {
 
 /// Every core of a per-core server reports its own server, and any core
 /// answers for all of them.
-#[cfg(not(any(grpc_compio_sim, compio_sim)))]
+#[cfg(not(compio_sim))]
 #[test]
 fn per_core_servers_answer_across_cores() {
     use grpc_compio::server::serve_per_core;

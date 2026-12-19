@@ -1,8 +1,6 @@
 //! Channelz over HTTP/3: an HTTP/3 server reports itself and its QUIC
 //! connections. On compio only: the deterministic runtime has no UDP.
 
-#![cfg(not(grpc_compio_sim))]
-
 mod common;
 
 use common::{Trigger, pki};

@@ -1,13 +1,10 @@
 //! Load shedding over HTTP/3: a core past its `LoadShed` limits turns new
 //! calls away with `RESOURCE_EXHAUSTED`, whichever protocol they came on.
-//! With a raw h3 client, on compio only: the deterministic runtime has no
-//! UDP.
+//! With a raw h3 client, on compio and on compio-sim.
 //!
 //! `queue_limit` has nothing to count here: calls wait only behind
 //! `concurrency_limit_per_connection`, which is HTTP/2 only, so every HTTP/3
 //! call starts (or is shed) as soon as it arrives.
-
-#![cfg(not(grpc_compio_sim))]
 
 use crate::certs;
 use crate::common;
@@ -142,10 +139,25 @@ async fn start(shed: LoadShed, serving: Serving) -> Running {
         .load_shed(shed)
         .add_service(service);
     let (addr, serving) = match serving {
+        // A std socket on compio; a compio socket on compio-sim, which
+        // simulates compio's sockets only.
         Serving::Http3Only => {
-            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-            let addr = socket.local_addr().unwrap();
-            let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
+            #[cfg(not(compio_sim))]
+            let (addr, serving) = {
+                let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+                let addr = socket.local_addr().unwrap();
+                let serving =
+                    rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
+                (addr, serving)
+            };
+            #[cfg(compio_sim)]
+            let (addr, serving) = {
+                let socket = compio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+                let addr = socket.local_addr().unwrap();
+                let serving =
+                    rt::spawn(router.serve_http3_with_compio_socket(socket, stop.clone().wait()));
+                (addr, serving)
+            };
             (addr, serving)
         }
         Serving::WithHttp2 => {
@@ -153,9 +165,20 @@ async fn start(shed: LoadShed, serving: Serving) -> Running {
                 .await
                 .unwrap();
             let addr = listener.local_addr().unwrap();
-            let socket = std::net::UdpSocket::bind(addr).unwrap();
-            let serving =
-                rt::spawn(router.serve_with_http3_listeners(listener, socket, stop.clone().wait()));
+            #[cfg(not(compio_sim))]
+            let serving = {
+                let socket = std::net::UdpSocket::bind(addr).unwrap();
+                rt::spawn(router.serve_with_http3_listeners(listener, socket, stop.clone().wait()))
+            };
+            #[cfg(compio_sim)]
+            let serving = {
+                let socket = compio::net::UdpSocket::bind(addr).await.unwrap();
+                rt::spawn(router.serve_with_http3_compio_listeners(
+                    listener,
+                    socket,
+                    stop.clone().wait(),
+                ))
+            };
             (addr, serving)
         }
     };

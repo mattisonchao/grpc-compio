@@ -1,8 +1,6 @@
 //! The server over HTTP/3, with a raw h3 client. On compio only: the
 //! deterministic runtime has no UDP.
 
-#![cfg(not(grpc_compio_sim))]
-
 use crate::certs;
 use crate::common;
 

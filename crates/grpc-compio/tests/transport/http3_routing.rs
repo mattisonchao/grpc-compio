@@ -4,8 +4,6 @@
 //! core. On compio only: the
 //! deterministic runtime has no UDP.
 
-#![cfg(not(grpc_compio_sim))]
-
 use crate::certs;
 use crate::common::placements::{HashPlacement, shard_router};
 

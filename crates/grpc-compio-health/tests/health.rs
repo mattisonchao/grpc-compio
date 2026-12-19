@@ -292,7 +292,6 @@ fn update_from_another_thread() {
 /// A thread that sets the status while the watcher is parked, so the wakeup
 /// crosses threads (on compio-sim, an updater process: the wakeup crosses
 /// runtimes).
-#[cfg(not(grpc_compio_sim))]
 #[test]
 fn concurrent_update_wakes_a_parked_watcher() {
     rt::test(|| async {
@@ -340,7 +339,7 @@ fn concurrent_update_wakes_a_parked_watcher() {
 
 /// Two cores (two runtimes on two threads) serve one reporter, and see a
 /// change made on a third thread. Real threads only.
-#[cfg(not(any(grpc_compio_sim, compio_sim)))]
+#[cfg(not(compio_sim))]
 #[test]
 fn two_cores_share_one_reporter() {
     use std::sync::mpsc;

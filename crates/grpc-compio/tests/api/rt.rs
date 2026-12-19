@@ -91,7 +91,7 @@ fn connect_to_nothing_is_refused() {
     rt::test(|| async {
         // On compio, a port held by a socket that is bound but never listens:
         // no other process can take it, so the dial is refused every time.
-        #[cfg(not(any(grpc_compio_sim, compio_sim)))]
+        #[cfg(not(compio_sim))]
         let held = {
             let socket =
                 socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
@@ -105,15 +105,15 @@ fn connect_to_nothing_is_refused() {
                 .unwrap();
             socket
         };
-        #[cfg(not(any(grpc_compio_sim, compio_sim)))]
+        #[cfg(not(compio_sim))]
         let addr = held.local_addr().unwrap().as_socket().unwrap();
         // Only Linux refuses a dial to a bound socket that doesn't listen;
         // macOS drops it and the dial times out, so there the port is freed.
-        #[cfg(all(not(any(grpc_compio_sim, compio_sim)), not(target_os = "linux")))]
+        #[cfg(all(not(compio_sim), not(target_os = "linux")))]
         drop(held);
         // The simulated networks have no other process: a port a listener
         // bound and dropped stays free.
-        #[cfg(any(grpc_compio_sim, compio_sim))]
+        #[cfg(compio_sim)]
         let addr = {
             let l = TcpListener::bind("127.0.0.1:0".parse().unwrap())
                 .await
@@ -131,7 +131,6 @@ fn join_error_is_an_error(e: JoinError) -> Box<dyn std::error::Error> {
 }
 
 // The built-in simulator has no socket options.
-#[cfg(not(grpc_compio_sim))]
 #[test]
 fn tiny_socket_buffers_still_carry_everything() {
     use grpc_compio::rt::SocketOptions;

@@ -224,19 +224,13 @@ pub async fn call(
 /// On compio-sim it is a loopback port nothing binds, which refuses a dial.
 pub struct Refusing {
     pub addr: SocketAddr,
-    #[cfg(not(any(grpc_compio_sim, compio_sim)))]
+    #[cfg(not(compio_sim))]
     _held: Option<socket2::Socket>,
 }
 
 impl Refusing {
     pub fn new(sim_ip: &str) -> Self {
-        #[cfg(grpc_compio_sim)]
-        {
-            Refusing {
-                addr: format!("{sim_ip}:50051").parse().unwrap(),
-            }
-        }
-        #[cfg(all(compio_sim, not(grpc_compio_sim)))]
+        #[cfg(compio_sim)]
         {
             let _ = sim_ip;
             // Below compio-sim's ephemeral ports (32768 on), from the run's
@@ -246,7 +240,7 @@ impl Refusing {
                 addr: SocketAddr::from(([127, 0, 0, 1], port)),
             }
         }
-        #[cfg(not(any(grpc_compio_sim, compio_sim)))]
+        #[cfg(not(compio_sim))]
         {
             let _ = sim_ip;
             let socket =

@@ -7,8 +7,6 @@
 //! The h2 server here answers "h2" and advertises an HTTP/3 port where
 //! either an HTTP/3 server answering "h3" listens, or nothing answers.
 
-#![cfg(not(grpc_compio_sim))]
-
 use crate::certs;
 use crate::common;
 

@@ -76,11 +76,8 @@ impl TestServer {
 /// port on compio.
 #[cfg(not(compio_sim))]
 fn listen_addr(id: i64) -> SocketAddr {
-    if cfg!(grpc_compio_sim) {
-        format!("10.0.1.{id}:50051").parse().unwrap()
-    } else {
-        "127.0.0.1:0".parse().unwrap()
-    }
+    let _ = id;
+    "127.0.0.1:0".parse().unwrap()
 }
 
 #[cfg(compio_sim)]
@@ -139,9 +136,6 @@ async fn serve(id: i64, addr: SocketAddr) -> TestServer {
     let serving = server
         .add_service(Who(id))
         .serve_with_listener(listener, stop.clone().wait());
-    #[cfg(grpc_compio_sim)]
-    let serving = rt::sim::spawn_on_host(addr.ip(), serving);
-    #[cfg(not(grpc_compio_sim))]
     let serving = rt::spawn(serving);
     TestServer {
         addr,
@@ -619,13 +613,11 @@ fn a_custom_picker_chooses_the_backend() {
     });
 }
 
-#[cfg(any(grpc_compio_sim, compio_sim))]
+#[cfg(compio_sim)]
 mod sim {
     use std::net::IpAddr;
 
     use grpc_compio::client::resolver::DnsResolver;
-    #[cfg(grpc_compio_sim)]
-    use grpc_compio::rt::sim::net::register_host;
 
     use super::*;
 
@@ -715,11 +707,6 @@ mod sim {
             until_all_answer(&c, &[1, 2]).await;
             // The server crashes: its connections reset, and nothing
             // listens any more.
-            #[cfg(grpc_compio_sim)]
-            {
-                grpc_compio::rt::sim::net::reset_host(b2.addr.ip());
-                drop(b2.serving);
-            }
             #[cfg(compio_sim)]
             {
                 let process = b2.process.expect("a backend with a machine of its own");

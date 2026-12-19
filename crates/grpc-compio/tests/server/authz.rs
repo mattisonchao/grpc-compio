@@ -431,7 +431,7 @@ fn watched_and_fixed_policies_chain() {
 /// The core that reads a watched policy file stops (its runtime exits)
 /// while another core still serves: that core goes on reading the file.
 /// Real runtimes on two threads, so compio only.
-#[cfg(not(grpc_compio_sim))]
+#[cfg(not(compio_sim))]
 #[test]
 fn a_watched_policy_file_is_read_while_any_core_serves() {
     use grpc_compio::authz::PolicyFileWatcher;

@@ -180,38 +180,6 @@ fn local_credentials_in_process_are_private() {
     });
 }
 
-/// A server with local credentials closes connections from other machines.
-#[cfg(grpc_compio_sim)]
-#[test]
-fn local_credentials_refuse_a_remote_peer() {
-    use grpc_compio::rt::sim;
-    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-    use std::time::Duration;
-
-    const SERVER: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
-    const CLIENT: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
-    rt::test(|| async {
-        let addr = SocketAddr::new(SERVER, 50051);
-        sim::spawn_on_host(SERVER, async move {
-            let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
-            let mut server = Server::builder().local_credentials(true);
-            let _ = server
-                .add_service(Whoami)
-                .serve_with_listener(listener, std::future::pending())
-                .await;
-        })
-        .detach();
-        rt::sleep(Duration::from_millis(1)).await;
-        let refused = sim::spawn_on_host(CLIENT, async move {
-            let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-            whoami(endpoint.connect_lazy()).await.unwrap_err()
-        })
-        .await
-        .unwrap();
-        assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
-    });
-}
-
 /// A server with local credentials closes connections from other machines
 /// (compio-sim: the server and the client each on a machine of its own).
 #[cfg(compio_sim)]

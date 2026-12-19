@@ -68,12 +68,9 @@ fn dns_reports_unknown_hosts() {
     });
 }
 
-#[cfg(any(grpc_compio_sim, compio_sim))]
+#[cfg(compio_sim)]
 mod sim {
     use std::net::{IpAddr, Ipv4Addr};
-
-    #[cfg(grpc_compio_sim)]
-    use grpc_compio::rt::sim::net::register_host;
 
     use super::*;
 

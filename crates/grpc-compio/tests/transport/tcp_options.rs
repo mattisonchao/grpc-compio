@@ -5,7 +5,7 @@
 //! sockets, and compio-sim, which answers socket2's option calls on its
 //! simulated sockets, does not answer `getsockname`/`getpeername` on them,
 //! which the fd scan below finds a connection by.
-#![cfg(not(any(grpc_compio_sim, compio_sim)))]
+#![cfg(not(compio_sim))]
 // Reading the options means borrowing the process's own socket descriptors.
 #![allow(unsafe_code)]
 

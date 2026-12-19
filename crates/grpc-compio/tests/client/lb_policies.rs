@@ -113,22 +113,10 @@ impl TestServer {
 }
 
 fn listen_addr(id: i64) -> SocketAddr {
-    if cfg!(grpc_compio_sim) {
-        format!("10.0.2.{id}:50051").parse().unwrap()
-    } else {
-        "127.0.0.1:0".parse().unwrap()
-    }
+    let _ = id;
+    "127.0.0.1:0".parse().unwrap()
 }
 
-#[cfg(grpc_compio_sim)]
-fn spawn_on(
-    addr: SocketAddr,
-    f: impl Future<Output = Result<(), Error>> + 'static,
-) -> rt::JoinHandle<Result<(), Error>> {
-    rt::sim::spawn_on_host(addr.ip(), f)
-}
-
-#[cfg(not(grpc_compio_sim))]
 fn spawn_on(
     _addr: SocketAddr,
     f: impl Future<Output = Result<(), Error>> + 'static,

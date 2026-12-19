@@ -841,10 +841,8 @@ fn handed_call_nests(placement: AllOnOne) {
                     let stop = stop.clone();
                     move || serve_core(core, placement, addr, stop)
                 };
-                #[cfg(not(any(grpc_compio_sim, compio_sim)))]
+                #[cfg(not(compio_sim))]
                 runners.push(std::thread::spawn(move || rt::block_on(make())));
-                #[cfg(grpc_compio_sim)]
-                runners.push(rt::spawn(make()));
                 #[cfg(compio_sim)]
                 runners.push(make);
             }
@@ -896,7 +894,7 @@ fn handed_call_nests(placement: AllOnOne) {
             c.inner().close();
             *stop.lock().unwrap() = true;
             for runner in runners {
-                #[cfg(not(any(grpc_compio_sim, compio_sim)))]
+                #[cfg(not(compio_sim))]
                 {
                     // Joined off this thread: its runtime must keep going.
                     while !runner.is_finished() {
@@ -904,8 +902,6 @@ fn handed_call_nests(placement: AllOnOne) {
                     }
                     runner.join().unwrap();
                 }
-                #[cfg(grpc_compio_sim)]
-                runner.await.unwrap();
                 #[cfg(compio_sim)]
                 while !*runner.lock().unwrap() {
                     rt::sleep(Duration::from_millis(1)).await;

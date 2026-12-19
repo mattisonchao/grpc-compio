@@ -236,7 +236,7 @@ fn unix_socket_in_use_is_not_replaced() {
 }
 
 /// A file that is not a socket is never removed.
-#[cfg(all(unix, not(grpc_compio_sim)))]
+#[cfg(unix)]
 #[test]
 fn unix_regular_file_is_not_replaced() {
     rt::test(|| async {
@@ -328,7 +328,7 @@ fn in_process_without_a_server_is_unavailable() {
 }
 
 /// An in-process endpoint dials only on the thread of its listener.
-#[cfg(not(any(grpc_compio_sim, compio_sim)))]
+#[cfg(not(compio_sim))]
 #[test]
 fn in_process_on_another_thread_is_unavailable() {
     rt::test(|| async {
