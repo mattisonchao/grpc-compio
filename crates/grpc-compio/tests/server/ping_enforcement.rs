@@ -201,3 +201,62 @@ fn no_min_time_lets_clients_ping_at_will() {
         server.serving.await.unwrap().unwrap();
     });
 }
+
+/// One HTTP/2 frame.
+fn frame(kind: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
+    let len = u32::try_from(payload.len()).unwrap().to_be_bytes();
+    let mut bytes = vec![len[1], len[2], len[3], kind, flags, 0, 0, 0, 0];
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+/// A client still sending when the server gives up on it gets the GOAWAY
+/// and then the end of the stream, not a reset: the server doesn't close
+/// with the client's bytes unread, which would turn its close into a RST
+/// that can cost the client the GOAWAY.
+#[test]
+fn a_client_still_sending_gets_the_goaway_and_a_clean_close() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    const SETTINGS: u8 = 0x4;
+    const PING: u8 = 0x6;
+    const GOAWAY: u8 = 0x7;
+    const ENHANCE_YOUR_CALM: u32 = 0xb;
+    rt::test(|| async {
+        let server = start(Server::builder()).await;
+        let mut io = rt::TcpStream::connect(server.addr).await.unwrap();
+        // The preface, then far more pings than the server allows, at once:
+        // it gives up long before it has read them all.
+        let mut bytes = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+        bytes.extend(frame(SETTINGS, 0, &[]));
+        for _ in 0..1000 {
+            bytes.extend(frame(PING, 0, b"12345678"));
+        }
+        io.write_all(&bytes).await.unwrap();
+        io.flush().await.unwrap();
+        let mut goaway = None;
+        loop {
+            let mut head = [0; 9];
+            match io.read_exact(&mut head).await {
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => panic!("the connection ended with {e} (GOAWAY: {goaway:?})"),
+            }
+            let len = usize::from(head[0]) << 16 | usize::from(head[1]) << 8 | usize::from(head[2]);
+            let mut payload = vec![0; len];
+            io.read_exact(&mut payload)
+                .await
+                .unwrap_or_else(|e| panic!("the connection ended with {e} (GOAWAY: {goaway:?})"));
+            if head[3] == GOAWAY {
+                let code = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]);
+                goaway = Some((code, String::from_utf8_lossy(&payload[8..]).into_owned()));
+            }
+        }
+        assert_eq!(
+            goaway,
+            Some((ENHANCE_YOUR_CALM, "too_many_pings".to_owned()))
+        );
+        drop(io);
+        server.stop.fire();
+        server.serving.await.unwrap().unwrap();
+    });
+}

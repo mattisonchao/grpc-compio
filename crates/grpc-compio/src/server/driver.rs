@@ -23,6 +23,7 @@ use super::gate::TlsChoice;
 use super::gate::{Admission, CallFilter, DrainInner, IncomingCall, IncomingConnection};
 use super::http2::H2ServerStream;
 use super::incoming::Accepted;
+use super::linger;
 use super::listener::Listener;
 use super::load::Waiting;
 use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits, PingPolicy};
@@ -406,10 +407,30 @@ where
     }
 }
 
+/// Runs one connection: [`run_h2`], then closes it without leaving what
+/// the client sent unread (see [`linger`]).
+#[allow(clippy::too_many_arguments)]
+async fn run_connection<I>(
+    io: I,
+    info: ConnectInfo,
+    peer_certs: Option<PeerCerts>,
+    security: Option<Security>,
+    conn: PerConnection,
+    routes: Rc<Routes>,
+    config: Rc<Config>,
+    goaway: Watch,
+) where
+    I: AsyncRead + AsyncWrite + Unpin + 'static,
+{
+    let (io, closing) = linger::Shared::new(io);
+    run_h2(io, info, peer_certs, security, conn, routes, config, goaway).await;
+    linger::close(closing).await;
+}
+
 /// Runs one connection's owner: the HTTP/2 handshake, then its calls,
 /// until the client closes it, it fails, or its state machine closes it.
 #[allow(clippy::too_many_arguments)]
-async fn run_connection<I>(
+async fn run_h2<I>(
     io: I,
     info: ConnectInfo,
     peer_certs: Option<PeerCerts>,
