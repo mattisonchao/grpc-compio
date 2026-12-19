@@ -75,6 +75,7 @@
 #![allow(dead_code)]
 
 mod endpoints;
+mod graceful_switch;
 mod least_request;
 mod pick_first;
 mod registry;
