@@ -1,0 +1,35 @@
+# Weekly dependency updates, grouped so each ecosystem opens one pull request.
+#
+# The root workspace covers every crate here, benches/ and interop/compio and
+# interop/xds included: they are workspace members on the one Cargo.lock.
+# interop/rust/Cargo.lock is not ours to update: it pins grpc-rust's interop
+# build at the commit in interop/versions.env and is regenerated with
+# `scripts/interop/build-rust.sh --update-lock` when that commit moves.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+    ignore:
+      # A new major of the HTTP/2, TLS or QUIC stack is a port, done by hand
+      # in its own change. Security fixes still come through Dependabot
+      # alerts and security updates.
+      - dependency-name: h2
+        update-types: [version-update:semver-major]
+      - dependency-name: rustls
+        update-types: [version-update:semver-major]
+      - dependency-name: "quinn*"
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
