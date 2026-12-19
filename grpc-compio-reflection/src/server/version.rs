@@ -1,72 +1,136 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
+//! The two protocol versions. Their messages are identical on the wire, so
+//! all answers are worked out on `v1` types and `v1alpha` calls are
+//! re-encoded on the way in and out.
 
-// Adapted from tonic-reflection 0.14.11 `src/server/v1.rs` and
-// `src/server/v1alpha.rs` for grpc-compio: one macro serves both versions,
-// answers each request in the call's own task, and reports a failed lookup
-// in an `ErrorResponse` without ending the call, as grpc-go does.
+use std::collections::HashSet;
+use std::sync::Arc;
 
-macro_rules! reflection_version {
-    ($version:ident) => {
+use grpc_compio::{Code, Status};
+use prost::Message;
+
+use super::index::{Index, Missing};
+use crate::pb::v1::server_reflection_request::MessageRequest as Ask;
+use crate::pb::v1::server_reflection_response::MessageResponse as Answer;
+use crate::pb::v1::{
+    ErrorResponse, ExtensionNumberResponse, FileDescriptorResponse, ListServiceResponse,
+    ServerReflectionRequest, ServerReflectionResponse, ServiceResponse,
+};
+
+/// The state of one `ServerReflectionInfo` call.
+#[derive(Debug)]
+struct Session {
+    index: Arc<Index>,
+    /// This service's own name, when it should list itself.
+    own_name: Option<&'static str>,
+    /// Files this call has already been sent.
+    sent: HashSet<String>,
+}
+
+impl Session {
+    fn respond(
+        &mut self,
+        request: ServerReflectionRequest,
+    ) -> Result<ServerReflectionResponse, Status> {
+        let answer = match &request.message_request {
+            Some(ask) => self.answer(ask).unwrap_or_else(|Missing(why)| {
+                Answer::ErrorResponse(ErrorResponse {
+                    error_code: Code::NotFound as i32,
+                    error_message: why,
+                })
+            }),
+            None => {
+                return Err(Status::invalid_argument(
+                    "reflection request has no message_request set",
+                ));
+            }
+        };
+        Ok(ServerReflectionResponse {
+            valid_host: request.host.clone(),
+            original_request: Some(request),
+            message_response: Some(answer),
+        })
+    }
+
+    fn answer(&mut self, ask: &Ask) -> Result<Answer, Missing> {
+        let index = &*self.index;
+        let file = match ask {
+            Ask::ListServices(_) => {
+                let service = index
+                    .services()
+                    .iter()
+                    .map(String::as_str)
+                    .chain(self.own_name)
+                    .map(|name| ServiceResponse {
+                        name: name.to_owned(),
+                    })
+                    .collect();
+                return Ok(Answer::ListServicesResponse(ListServiceResponse {
+                    service,
+                }));
+            }
+            Ask::AllExtensionNumbersOfType(message) => {
+                return Ok(Answer::AllExtensionNumbersResponse(
+                    ExtensionNumberResponse {
+                        extension_number: index.extension_numbers(message)?,
+                        base_type_name: message.clone(),
+                    },
+                ));
+            }
+            Ask::FileByFilename(name) => index.file_named(name)?,
+            Ask::FileContainingSymbol(symbol) => index.file_declaring(symbol)?,
+            Ask::FileContainingExtension(ext) => {
+                index.file_extending(&ext.containing_type, ext.extension_number)?
+            }
+        };
+        Ok(Answer::FileDescriptorResponse(FileDescriptorResponse {
+            file_descriptor_proto: index.with_imports(file, &mut self.sent),
+        }))
+    }
+}
+
+fn unchanged<T>(message: T) -> T {
+    message
+}
+
+/// Moves a message between the two versions through its encoding.
+fn reencode<From: Message, To: Message + Default>(message: From) -> To {
+    To::decode(message.encode_to_vec().as_slice())
+        .expect("v1 and v1alpha reflection messages have the same encoding")
+}
+
+macro_rules! version {
+    ($version:ident, $inward:path, $outward:path) => {
         pub(crate) mod $version {
-            use std::collections::BTreeSet;
             use std::fmt;
             use std::pin::Pin;
             use std::sync::Arc;
-            use std::task::{Context, Poll};
+            use std::task::{Context, Poll, ready};
 
             use futures_core::Stream;
             use grpc_compio::codec::Streaming;
-            use grpc_compio::{Code, Request, Response, Status};
+            use grpc_compio::{Request, Response, Status};
 
-            use crate::pb::$version::server_reflection_request::MessageRequest;
-            use crate::pb::$version::server_reflection_response::MessageResponse;
             pub use crate::pb::$version::server_reflection_server::{
                 SERVICE_NAME, ServerReflection, ServerReflectionServer,
             };
-            use crate::pb::$version::{
-                ErrorResponse, ExtensionNumberResponse, FileDescriptorResponse,
-                ListServiceResponse, ServerReflectionRequest, ServerReflectionResponse,
-                ServiceResponse,
-            };
-            use crate::server::{Lookup, NotFound, ReflectionServiceState};
+            use crate::pb::$version::{ServerReflectionRequest, ServerReflectionResponse};
+            use crate::server::index::Index;
 
-            /// The reflection service on one core; it isn't `Send`. Made by
-            /// [`Reflection`](crate::server::Reflection) or the
+            /// The reflection service bound to one core (not `Send`). Get
+            /// one through [`Reflection`](crate::server::Reflection) or
             /// [`Builder`](crate::server::Builder).
             #[derive(Debug)]
             pub struct ReflectionService {
-                state: Arc<ReflectionServiceState>,
+                index: Arc<Index>,
                 own_name: Option<&'static str>,
             }
 
             impl ReflectionService {
-                pub(crate) fn new(
-                    state: Arc<ReflectionServiceState>,
-                    own_name: Option<&'static str>,
-                ) -> Self {
-                    ReflectionService { state, own_name }
+                pub(crate) fn new(index: Arc<Index>, describe_self: bool) -> Self {
+                    ReflectionService {
+                        index,
+                        own_name: describe_self.then_some(SERVICE_NAME),
+                    }
                 }
             }
 
@@ -78,87 +142,28 @@ macro_rules! reflection_version {
                     request: Request<Streaming<ServerReflectionRequest>>,
                 ) -> Result<Response<ServerReflectionInfoStream>, Status> {
                     Ok(Response::new(ServerReflectionInfoStream {
-                        requests: request.into_inner(),
-                        state: self.state.clone(),
-                        own_name: self.own_name,
-                        sent: BTreeSet::new(),
+                        incoming: request.into_inner(),
+                        session: super::Session {
+                            index: Arc::clone(&self.index),
+                            own_name: self.own_name,
+                            sent: Default::default(),
+                        },
                     }))
                 }
             }
 
-            /// The responses of a `ServerReflectionInfo` call: one for each
-            /// request, in order.
+            /// What a `ServerReflectionInfo` call sends back: exactly one
+            /// response per request, in the order the requests came.
             pub struct ServerReflectionInfoStream {
-                requests: Streaming<ServerReflectionRequest>,
-                state: Arc<ReflectionServiceState>,
-                own_name: Option<&'static str>,
-                /// The files this call has sent, which later responses leave
-                /// out of the dependencies.
-                sent: BTreeSet<String>,
+                incoming: Streaming<ServerReflectionRequest>,
+                session: super::Session,
             }
 
             impl fmt::Debug for ServerReflectionInfoStream {
                 fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                     f.debug_struct("ServerReflectionInfoStream")
+                        .field("files_sent", &self.session.sent.len())
                         .finish_non_exhaustive()
-                }
-            }
-
-            fn error(status: NotFound) -> MessageResponse {
-                MessageResponse::ErrorResponse(ErrorResponse {
-                    error_code: Code::NotFound as i32,
-                    error_message: status.0,
-                })
-            }
-
-            impl ServerReflectionInfoStream {
-                fn files(&mut self, lookup: Lookup<'_>) -> MessageResponse {
-                    match self.state.file_with_dependencies(lookup, &mut self.sent) {
-                        Ok(file_descriptor_proto) => {
-                            MessageResponse::FileDescriptorResponse(FileDescriptorResponse {
-                                file_descriptor_proto,
-                            })
-                        }
-                        Err(e) => error(e),
-                    }
-                }
-
-                fn answer(&mut self, request: &MessageRequest) -> MessageResponse {
-                    match request {
-                        MessageRequest::FileByFilename(name) => self.files(Lookup::File(name)),
-                        MessageRequest::FileContainingSymbol(symbol) => {
-                            self.files(Lookup::Symbol(symbol))
-                        }
-                        MessageRequest::FileContainingExtension(ext) => self.files(
-                            Lookup::Extension(&ext.containing_type, ext.extension_number),
-                        ),
-                        MessageRequest::AllExtensionNumbersOfType(name) => {
-                            match self.state.extension_numbers(name) {
-                                Ok(extension_number) => {
-                                    MessageResponse::AllExtensionNumbersResponse(
-                                        ExtensionNumberResponse {
-                                            base_type_name: name.clone(),
-                                            extension_number,
-                                        },
-                                    )
-                                }
-                                Err(e) => error(e),
-                            }
-                        }
-                        MessageRequest::ListServices(_) => {
-                            let service = self
-                                .state
-                                .list_services()
-                                .iter()
-                                .map(String::as_str)
-                                .chain(self.own_name)
-                                .map(|name| ServiceResponse {
-                                    name: name.to_owned(),
-                                })
-                                .collect();
-                            MessageResponse::ListServicesResponse(ListServiceResponse { service })
-                        }
-                    }
                 }
             }
 
@@ -170,28 +175,16 @@ macro_rules! reflection_version {
                     cx: &mut Context<'_>,
                 ) -> Poll<Option<Self::Item>> {
                     let this = self.get_mut();
-                    let request = match Pin::new(&mut this.requests).poll_next(cx) {
-                        Poll::Pending => return Poll::Pending,
-                        Poll::Ready(None) => return Poll::Ready(None),
-                        Poll::Ready(Some(Err(status))) => return Poll::Ready(Some(Err(status))),
-                        Poll::Ready(Some(Ok(request))) => request,
-                    };
-                    let Some(message_request) = request.message_request.as_ref() else {
-                        return Poll::Ready(Some(Err(Status::invalid_argument(
-                            "invalid MessageRequest",
-                        ))));
-                    };
-                    let message_response = this.answer(message_request);
-                    Poll::Ready(Some(Ok(ServerReflectionResponse {
-                        valid_host: request.host.clone(),
-                        original_request: Some(request),
-                        message_response: Some(message_response),
-                    })))
+                    let next = ready!(Pin::new(&mut this.incoming).poll_next(cx));
+                    Poll::Ready(next.map(|request| {
+                        let request = $inward(request?);
+                        this.session.respond(request).map($outward)
+                    }))
                 }
             }
         }
     };
 }
 
-reflection_version!(v1);
-reflection_version!(v1alpha);
+version!(v1, super::unchanged, super::unchanged);
+version!(v1alpha, super::reencode, super::reencode);
