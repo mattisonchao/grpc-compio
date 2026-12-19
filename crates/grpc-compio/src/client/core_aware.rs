@@ -227,7 +227,11 @@ impl GrpcService for CoreAwareChannel {
             Some((core, channel)) => {
                 let (metadata, extensions, ()) = request.into_parts();
                 let again = Request::from_parts(metadata.clone(), extensions.clone(), ());
-                let first = Request::from_parts(metadata, extensions, ());
+                let mut first = Request::from_parts(metadata, extensions, ());
+                // Never wait on a core port: one that is down fails the
+                // call at once, and the shared port takes it, waiting for
+                // ready there if the call asked to.
+                first.set_wait_for_ready(false);
                 match channel.call(path, first, max_response_size).await {
                     // The core's port can't be reached: skip it for now,
                     // and send this call to the shared port.
