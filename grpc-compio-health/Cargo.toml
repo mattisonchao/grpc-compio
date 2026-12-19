@@ -1,0 +1,25 @@
+[package]
+name = "grpc-compio-health"
+description = "The gRPC health checking service (grpc.health.v1) for grpc-compio"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "health", "compio", "thread-per-core"]
+categories.workspace = true
+
+[dependencies]
+futures-core.workspace = true
+grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
+prost.workspace = true
+
+[build-dependencies]
+grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
+
+[dev-dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+
+[lints]
+workspace = true

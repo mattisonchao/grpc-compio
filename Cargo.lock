@@ -489,6 +489,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-health"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+ "futures-util",
+ "grpc-compio",
+ "grpc-compio-build",
+ "prost",
+]
+
+[[package]]
 name = "grpc-compio-interop"
 version = "0.1.0"
 dependencies = [

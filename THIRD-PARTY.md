@@ -27,6 +27,11 @@ Source: https://github.com/grpc/grpc-rust (tonic 0.14.11)
 - `grpc-compio/src/codec/{mod,buffer}.rs` (from `src/codec/`)
 - `grpc-compio/src/codec/prost.rs` (from tonic-prost 0.14.11 `src/codec.rs`)
 
+### Adapted from tonic-health 0.14.11
+
+- `grpc-compio-health/src/lib.rs` (from `src/lib.rs`)
+- `grpc-compio-health/src/server.rs` (from `src/server.rs`, with its tests)
+
 ### License
 
 ```
@@ -83,6 +88,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 ```
+## gRPC protos (Apache-2.0)
+
+Source: https://github.com/grpc/grpc-proto at `a0515b76877ff1298b0f430198043705a216541d`
+
+Copyright The gRPC Authors. Licensed under the Apache License, Version 2.0, the same license as this repository (see `LICENSE`). Copied unchanged, with their license headers:
+
+- `grpc-compio-health/proto/grpc/health/v1/health.proto`
 
 ## Oxia (Apache-2.0)
 
