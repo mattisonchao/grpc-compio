@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-fault"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "grpc-compio",
  "prost",
@@ -1032,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-rls"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "grpc-compio",
  "grpc-compio-build",
@@ -1049,7 +1049,7 @@ version = "0.5.0"
 
 [[package]]
 name = "grpc-compio-xds"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1073,7 +1073,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-xds-interop"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "compio",
  "grpc-compio",
