@@ -368,17 +368,6 @@ impl ServerNode {
     }
 }
 
-fn state_name(state: ConnectivityState) -> &'static str {
-    match state {
-        ConnectivityState::Unknown => "UNKNOWN",
-        ConnectivityState::Idle => "IDLE",
-        ConnectivityState::Connecting => "CONNECTING",
-        ConnectivityState::Ready => "READY",
-        ConnectivityState::TransientFailure => "TRANSIENT_FAILURE",
-        ConnectivityState::Shutdown => "SHUTDOWN",
-    }
-}
-
 /// A channel or subchannel, as channelz sees it. Made by
 /// [`Channelz::channel`] or [`ChannelNode::subchannel`]; removed from
 /// channelz when dropped.
@@ -478,7 +467,7 @@ impl ChannelNode {
         };
         self.trace.add(
             severity,
-            format!("Connectivity state changed to {}", state_name(state)),
+            format!("Connectivity state changed to {state}"),
             None,
         );
     }

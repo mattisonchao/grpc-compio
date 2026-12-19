@@ -236,6 +236,7 @@ async fn run_watch(
             retry: None,
             max_request_len: None,
             on_headers: None,
+            socket: None,
         },
     );
     // A failed send shows in the response, read next.

@@ -152,6 +152,11 @@ pub(crate) trait ClientTransport {
         false
     }
 
+    /// The error code of the GOAWAY the server sent, if it sent one.
+    fn goaway_code(&self) -> Option<u32> {
+        None
+    }
+
     /// Closes the connection: calls on it fail with `Cancelled`.
     fn close(&self);
 

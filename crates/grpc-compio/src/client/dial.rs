@@ -12,10 +12,34 @@ use super::endpoint::{Endpoint, Target};
 use super::http2::Http2;
 use super::proxy::{self, Proxy};
 use super::transport::{ClientTransport, Peer};
+use crate::channelz::Security;
 use crate::{Status, rt};
 
 fn unavailable(message: String) -> Status {
     Status::unavailable(format!("connection error: desc = \"transport: {message}\""))
+}
+
+/// A new connection, and what channelz reports about it.
+pub(crate) struct Dialed {
+    pub(crate) transport: Rc<dyn ClientTransport>,
+    pub(crate) local: Option<SocketAddr>,
+    pub(crate) remote: Option<SocketAddr>,
+    pub(crate) security: Option<Security>,
+}
+
+impl Dialed {
+    fn new(
+        (transport, security): (Rc<dyn ClientTransport>, Option<Security>),
+        local: Option<SocketAddr>,
+        remote: Option<SocketAddr>,
+    ) -> Self {
+        Dialed {
+            transport,
+            local,
+            remote,
+            security,
+        }
+    }
 }
 
 /// Dials `endpoint`, at `address` when a resolver found one, and starts
@@ -24,7 +48,7 @@ fn unavailable(message: String) -> Status {
 pub(crate) async fn dial(
     endpoint: &Endpoint,
     address: Option<SocketAddr>,
-) -> Result<Rc<dyn ClientTransport>, Status> {
+) -> Result<Dialed, Status> {
     let span = tracing::debug_span!(
         "grpc.client.connection",
         target = %endpoint.uri(),
@@ -43,11 +67,14 @@ async fn dial_in(
     endpoint: &Endpoint,
     address: Option<SocketAddr>,
     span: &Span,
-) -> Result<Rc<dyn ClientTransport>, Status> {
+) -> Result<Dialed, Status> {
     #[cfg(feature = "http3")]
     if endpoint.is_http3() {
         #[cfg(not(grpc_compio_sim))]
-        return super::http3::connect(endpoint, address, None).await;
+        {
+            let transport = super::http3::connect(endpoint, address, None).await?;
+            return Ok(Dialed::new((transport, None), None, address));
+        }
         // The simulator has no QUIC.
         #[cfg(grpc_compio_sim)]
         return Err(unavailable(format!(
@@ -57,10 +84,10 @@ async fn dial_in(
     }
     #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
     if let Some(transport) = try_http3(endpoint, address).await {
-        return Ok(transport);
+        return Ok(Dialed::new((transport, None), None, address));
     }
     let uri = endpoint.uri();
-    let http2 = match endpoint.target() {
+    let dialed = match endpoint.target() {
         Target::Tcp => {
             let (host, port) = proxy::authority_of(uri, endpoint.is_tls());
             let bare = host.trim_start_matches('[').trim_end_matches(']');
@@ -96,23 +123,28 @@ async fn dial_in(
             }
             let (stream, remote) = stream.ok_or_else(|| unavailable(last))?;
             tracing::debug!("connected");
-            secure(stream, endpoint, Some(remote)).await?
+            let local = stream.local_addr();
+            Dialed::new(
+                secure(stream, endpoint, Some(remote)).await?,
+                Some(local),
+                Some(remote),
+            )
         }
         #[cfg(unix)]
         Target::Unix(path) => {
             let stream = rt::UnixStream::connect(path)
                 .await
                 .map_err(|e| unavailable(format!("dial unix:{}: {e}", path.display())))?;
-            secure(stream, endpoint, None).await?
+            Dialed::new(secure(stream, endpoint, None).await?, None, None)
         }
         #[cfg(feature = "server")]
         Target::InProcess(id) => {
             let stream = crate::transport::in_process::connect(*id)
                 .map_err(|e| unavailable(format!("dial in-process listener {id}: {e}")))?;
-            secure(stream, endpoint, None).await?
+            Dialed::new(secure(stream, endpoint, None).await?, None, None)
         }
     };
-    Ok(http2)
+    Ok(dialed)
 }
 
 /// Dials `endpoint` through `proxy`: connects to the proxy, asks it for a
@@ -125,7 +157,7 @@ async fn through_proxy(
     host: String,
     port: u16,
     span: &Span,
-) -> Result<Rc<dyn ClientTransport>, Status> {
+) -> Result<Dialed, Status> {
     let proxied = format!("proxy {}:{}", proxy.host(), proxy.port());
     let proxies = rt::lookup_host(proxy.bare_host(), proxy.port())
         .await
@@ -136,13 +168,14 @@ async fn through_proxy(
         tracing::debug!(proxy = %at, "connecting to the proxy");
         match rt::TcpStream::connect(at).await {
             Ok(connected) => {
-                stream = Some(connected);
+                stream = Some((connected, at));
                 break;
             }
             Err(e) => last = format!("dial {proxied} at {at}: {e}"),
         }
     }
-    let mut stream = stream.ok_or_else(|| unavailable(last))?;
+    let (mut stream, remote) = stream.ok_or_else(|| unavailable(last))?;
+    let local = stream.local_addr();
     let (host, port) = match address {
         Some(address) => (address.ip().to_string(), address.port()),
         None => (host, port),
@@ -156,7 +189,9 @@ async fn through_proxy(
         .map_err(|why| unavailable(format!("{proxied} to {host}:{port}: {why}")))?;
     span.record("peer", display(format_args!("{host}:{port} via {proxied}")));
     tracing::debug!("tunnel open");
-    secure(proxy::Prefixed::new(rest, stream), endpoint, address).await
+    // The connection is to the proxy: channelz reports its address.
+    let secured = secure(proxy::Prefixed::new(rest, stream), endpoint, address).await?;
+    Ok(Dialed::new(secured, Some(local), Some(remote)))
 }
 
 /// Starts HTTP/2 on `io` (connected to `remote`, when it has an address),
@@ -165,7 +200,7 @@ async fn secure<I>(
     io: I,
     endpoint: &Endpoint,
     remote: Option<SocketAddr>,
-) -> Result<Rc<dyn ClientTransport>, Status>
+) -> Result<(Rc<dyn ClientTransport>, Option<Security>), Status>
 where
     I: AsyncRead + AsyncWrite + Unpin + 'static,
 {
@@ -176,11 +211,12 @@ where
             unavailable(format!("authentication handshake failed: {e}"))
         })?;
         tracing::debug!("TLS handshake done");
+        let security = io.security();
         let peer = Peer {
             addr: remote,
             certs,
         };
-        return Ok(Http2::handshake(io, endpoint, peer).await?);
+        return Ok((Http2::handshake(io, endpoint, peer).await?, Some(security)));
     }
     if endpoint.is_tls() {
         return Err(unavailable(format!(
@@ -194,7 +230,7 @@ where
         addr: remote,
         ..Peer::default()
     };
-    Ok(Http2::handshake(io, endpoint, peer).await?)
+    Ok((Http2::handshake(io, endpoint, peer).await?, None))
 }
 
 /// The longest an HTTP/3 attempt may take before the dial falls back to h2;

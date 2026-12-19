@@ -38,9 +38,10 @@ use super::resolver::Resolver;
 use super::service_config::RetryThrottler;
 use super::subchannel::{self, Command as SubCommand, PickConn, Report, SubchannelHandle};
 use super::transport::{CallStream, ClientTransport, OpenFuture};
+use crate::channelz::{CallCounters, ChannelNode, Severity, SocketCounters};
 use crate::metadata::MetadataMap;
 use crate::request::CancellationHandle;
-use crate::{Request as GrpcRequest, Status, rt};
+use crate::{Code, Request as GrpcRequest, Status, rt};
 
 /// What others ask the channel's driver to do.
 enum Command {
@@ -68,6 +69,18 @@ impl Source {
                 (Endpoint::clone(template), Some(*address))
             }
             _ => unreachable!("targets match their source"),
+        }
+    }
+
+    /// What channelz names the channel's target.
+    fn target(&self) -> String {
+        match self {
+            Source::List(endpoints) => endpoints
+                .iter()
+                .map(|e| e.uri().to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+            Source::Resolver(template) => template.uri().to_string(),
         }
     }
 
@@ -111,6 +124,9 @@ pub(crate) struct ChannelShared {
     /// What all of the channel's calls keep for replay.
     buffers: BufferPool,
     per_call_buffer: usize,
+    /// The channel in channelz, once started, when its endpoint reports to
+    /// channelz.
+    channelz: RefCell<Option<Rc<ChannelNode>>>,
 }
 
 impl ChannelShared {
@@ -140,6 +156,7 @@ impl ChannelShared {
             throttle: Rc::new(Cell::new(throttle)),
             buffers: BufferPool::new(channel_buffer),
             per_call_buffer,
+            channelz: RefCell::new(None),
         })
     }
 
@@ -164,6 +181,12 @@ impl ChannelShared {
         if driver.is_some() {
             return;
         }
+        let node = self
+            .source
+            .defaults()
+            .and_then(Endpoint::channelz_value)
+            .map(|channelz| Rc::new(channelz.channel(self.source.target())));
+        self.channelz.replace(node.clone());
         let owner = match &*self.source {
             Source::List(endpoints) => ChannelOwner::with_targets(
                 self.policy.clone(),
@@ -177,10 +200,14 @@ impl ChannelShared {
             self.board.clone(),
             self.commands.clone(),
             self.resolver.take(),
-            self.activity.clone(),
-            self.source
-                .defaults()
-                .and_then(Endpoint::idle_timeout_value),
+            Idleness {
+                activity: self.activity.clone(),
+                timeout: self
+                    .source
+                    .defaults()
+                    .and_then(Endpoint::idle_timeout_value),
+            },
+            node,
         )));
     }
 
@@ -198,6 +225,9 @@ impl ChannelShared {
         let (mut metadata, _extensions, ()) = request.into_parts();
         let selector = Rc::clone(&self.selector.borrow());
         let config = selector.select(path, &metadata)?;
+        // Started first, so the channel is in channelz to count this call.
+        self.start();
+        let mut tally = CallTally::start(self.channelz.borrow().as_deref());
         // The earliest of the call's own timeout, the endpoint's and the
         // config's wins.
         let default_timeout = match (self.default_timeout, config.timeout) {
@@ -251,7 +281,14 @@ impl ChannelShared {
             wait_for_ready,
         };
         let opened = self
-            .open(&target, metadata, deadline, cancel.as_ref(), timeout_header)
+            .open(
+                &target,
+                metadata,
+                deadline,
+                cancel.as_ref(),
+                timeout_header,
+                &mut tally,
+            )
             .await;
         let (stream, uri, headers) = match opened {
             Ok(opened) => opened,
@@ -262,6 +299,7 @@ impl ChannelShared {
                 return Err(status);
             }
         };
+        let socket = tally.socket.clone();
         let reopen = Rc::new(Retry {
             channel: self.clone(),
             path: path.into(),
@@ -289,10 +327,14 @@ impl ChannelShared {
                 }),
                 max_request_len: config.max_request_message_bytes,
                 on_headers,
+                socket,
             },
         );
         if let Some(filters) = filters {
             stream.on_end(move |status| filters.end(status));
+        }
+        if tally.channel.is_some() {
+            stream.on_end(move |status| tally.end(status.code() == Code::Ok));
         }
         // The call counts as activity until it ends.
         stream.on_end(move |_| drop::<ActiveCall>(active));
@@ -308,12 +350,14 @@ impl ChannelShared {
         deadline: Option<Instant>,
         cancel: Option<&CancellationHandle>,
         timeout_header: Option<Duration>,
+        tally: &mut CallTally,
     ) -> Result<(Box<dyn CallStream>, Uri, HeaderMap), Status> {
         let work = async {
             let info = target.info(&metadata);
             self.pick(Some(&info), target.wait_for_ready).await
         };
-        let (subchannel, mut transport) = bounded(deadline, cancel, work).await?;
+        let (subchannel, mut transport, socket) = bounded(deadline, cancel, work).await?;
+        tally.picked(&subchannel, socket);
         let (uri, headers) = head_of(&subchannel.endpoint, target.path, metadata, timeout_header)?;
         let mut tried = false;
         loop {
@@ -330,7 +374,9 @@ impl ChannelShared {
                     let metadata = MetadataMap::from_headers(headers.clone());
                     let info = target.info(&metadata);
                     let repick = self.pick(Some(&info), target.wait_for_ready);
-                    transport = bounded(deadline, cancel, repick).await?.1;
+                    let (picked, again, socket) = bounded(deadline, cancel, repick).await?;
+                    tally.picked(&picked, socket);
+                    transport = again;
                 }
                 Err(status) => return Err(status),
             }
@@ -343,7 +389,7 @@ impl ChannelShared {
         &self,
         call: Option<&PickInfo<'_>>,
         wait_for_ready: bool,
-    ) -> Result<(Rc<SubchannelHandle>, Rc<dyn ClientTransport>), Status> {
+    ) -> Result<Picked, Status> {
         self.start();
         loop {
             let (snapshot, version) = self.board.current();
@@ -356,7 +402,9 @@ impl ChannelShared {
                     let subchannel = backend.subchannel.clone();
                     let conns = loop {
                         match subchannel.pick() {
-                            PickConn::Go(transport) => return Ok((subchannel, transport)),
+                            PickConn::Go(transport, socket) => {
+                                return Ok((subchannel, transport, socket));
+                            }
                             // The call stays with the subchannel the picker
                             // chose while it opens another connection, so
                             // the picker isn't asked twice for one call.
@@ -462,6 +510,14 @@ impl fmt::Debug for ChannelShared {
     }
 }
 
+/// A picked subchannel, a connection of it, and that connection's
+/// channelz counters.
+type Picked = (
+    Rc<SubchannelHandle>,
+    Rc<dyn ClientTransport>,
+    Option<Rc<SocketCounters>>,
+);
+
 /// Opens another attempt of a call (a retry, a hedged attempt, or a refused
 /// stream again), on a connection picked anew.
 struct Retry {
@@ -491,7 +547,7 @@ impl Reopen for Retry {
         Box::pin(async move {
             let metadata = MetadataMap::from_headers(head.headers().clone());
             let info = PickInfo::with_config(&path, &metadata, &attributes, request_hash);
-            let (_, transport) = channel.pick(Some(&info), wait_for_ready).await?;
+            let (_, transport, _) = channel.pick(Some(&info), wait_for_ready).await?;
             transport.open(head).await
         })
     }
@@ -640,6 +696,13 @@ pub(super) fn request_head(uri: Uri, headers: HeaderMap) -> Request<()> {
     head
 }
 
+/// What the driver's idle timer needs: the channel's calls, and its idle
+/// timeout.
+struct Idleness {
+    activity: Rc<Activity>,
+    timeout: Option<Duration>,
+}
+
 /// The channel's driver. Runs until the channel is dropped.
 async fn run(
     mut owner: ChannelOwner,
@@ -647,9 +710,13 @@ async fn run(
     board: Rc<Board<Backend>>,
     commands: Rc<Queue<Command>>,
     mut resolver: Option<ResolverTask>,
-    activity: Rc<Activity>,
-    idle_timeout: Option<Duration>,
+    idleness: Idleness,
+    node: Option<Rc<ChannelNode>>,
 ) {
+    let Idleness {
+        activity,
+        timeout: idle_timeout,
+    } = idleness;
     let reports: Rc<Queue<Report>> = Rc::default();
     let resolve_now: Rc<Queue<()>> = Rc::default();
     let mut resolving: Option<rt::JoinHandle<()>> = None;
@@ -697,7 +764,12 @@ async fn run(
                         }
                         Event::ExitIdle
                     }
-                    Command::Resolved(update) => Event::Resolved(update),
+                    Command::Resolved(update) => {
+                        if let Some(node) = &node {
+                            trace_resolution(node, &update);
+                        }
+                        Event::Resolved(update)
+                    }
                     Command::Close => Event::Close,
                 };
                 owner.handle(event, &mut actions);
@@ -716,7 +788,12 @@ async fn run(
                         if !owner.checks_health() {
                             endpoint = endpoint.without_health_check();
                         }
-                        let handle = SubchannelHandle::new(endpoint, address);
+                        let sub = node.as_ref().map(|node| {
+                            let name = address
+                                .map_or_else(|| endpoint.uri().to_string(), |a| a.to_string());
+                            node.subchannel(name)
+                        });
+                        let handle = SubchannelHandle::new(endpoint, address, sub);
                         let task = rt::spawn(subchannel::run(id, handle.clone(), reports.clone()));
                         subchannels.insert(id, (handle, task));
                     }
@@ -740,7 +817,12 @@ async fn run(
                             task.detach();
                         }
                     }
-                    Action::Publish => board.publish(snapshot(&owner, &subchannels)),
+                    Action::Publish => {
+                        if let Some(node) = &node {
+                            node.set_state(connectivity(owner.view()));
+                        }
+                        board.publish(snapshot(&owner, &subchannels));
+                    }
                 }
             }
         }
@@ -810,5 +892,97 @@ async fn resolve<R: Resolver>(
                 resolver.resolve_now();
             }
         }
+    }
+}
+
+/// A channel's state, as channelz reports it.
+fn connectivity(view: View<'_>) -> ConnectivityState {
+    match view {
+        View::Idle => ConnectivityState::Idle,
+        View::Connecting => ConnectivityState::Connecting,
+        View::Failed(_) => ConnectivityState::TransientFailure,
+        View::Ready(_) => ConnectivityState::Ready,
+    }
+}
+
+/// Adds a resolver result to the channel's trace.
+fn trace_resolution(node: &ChannelNode, update: &Result<Vec<Target>, Status>) {
+    match update {
+        Ok(targets) => node.trace(
+            Severity::Info,
+            format!("Resolution returned {} addresses", targets.len()),
+        ),
+        Err(status) => node.trace(
+            Severity::Warning,
+            format!("Resolution failed: {}", status.message()),
+        ),
+    }
+}
+
+/// What channelz counts of one call: on its channel, then on the subchannel
+/// and connection it picked. A call dropped before it ends counts as
+/// failed.
+struct CallTally {
+    channel: Option<Rc<CallCounters>>,
+    subchannel: Option<Rc<CallCounters>>,
+    socket: Option<Rc<SocketCounters>>,
+    ended: bool,
+}
+
+impl CallTally {
+    fn start(node: Option<&ChannelNode>) -> Self {
+        let channel = node.map(|node| node.calls_rc().clone());
+        if let Some(channel) = &channel {
+            channel.call_started();
+        }
+        CallTally {
+            channel,
+            subchannel: None,
+            socket: None,
+            ended: false,
+        }
+    }
+
+    /// The call picked `subchannel` (the first time) and a connection with
+    /// `socket`, on which it opens a stream.
+    fn picked(&mut self, subchannel: &SubchannelHandle, socket: Option<Rc<SocketCounters>>) {
+        if self.channel.is_none() {
+            return;
+        }
+        if self.subchannel.is_none()
+            && let Some(node) = &subchannel.channelz
+        {
+            node.calls().call_started();
+            self.subchannel = Some(node.calls_rc().clone());
+        }
+        if let Some(old) = self.socket.take() {
+            // Refused there; tried again here.
+            old.stream_ended(false);
+        }
+        if let Some(socket) = &socket {
+            socket.local_stream_started();
+        }
+        self.socket = socket;
+    }
+
+    fn end(&mut self, ok: bool) {
+        if std::mem::replace(&mut self.ended, true) {
+            return;
+        }
+        if let Some(channel) = &self.channel {
+            channel.call_ended(ok);
+        }
+        if let Some(subchannel) = &self.subchannel {
+            subchannel.call_ended(ok);
+        }
+        if let Some(socket) = &self.socket {
+            socket.stream_ended(ok);
+        }
+    }
+}
+
+impl Drop for CallTally {
+    fn drop(&mut self) {
+        self.end(false);
     }
 }

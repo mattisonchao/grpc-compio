@@ -36,6 +36,8 @@ struct Noted {
     limit: Cell<Option<u32>>,
     /// The connection ended on a GOAWAY with ENHANCE_YOUR_CALM.
     too_many_pings: Cell<bool>,
+    /// The error code of the GOAWAY the server sent, if it sent one.
+    goaway: Cell<Option<u32>>,
 }
 
 /// The connection's one PING at a time, shared by keep-alive (asked from
@@ -209,6 +211,9 @@ impl Http2 {
                             );
                         }
                         Err(error) => {
+                            if error.is_go_away() && error.is_remote() {
+                                noted.goaway.set(error.reason().map(u32::from));
+                            }
                             if error.is_go_away()
                                 && error.reason() == Some(Reason::ENHANCE_YOUR_CALM)
                             {
@@ -276,6 +281,9 @@ impl Http2 {
         }
         if error.is_go_away() && error.is_remote() {
             self.going_away.set(true);
+            if let Some(reason) = error.reason() {
+                self.noted.goaway.set(Some(u32::from(reason)));
+            }
         }
         if error.is_io() || self.ended.is_set() {
             return connection_error(error.to_string());
@@ -374,6 +382,10 @@ impl ClientTransport for Http2 {
 
     fn too_many_pings(&self) -> bool {
         self.noted.too_many_pings.get()
+    }
+
+    fn goaway_code(&self) -> Option<u32> {
+        self.noted.goaway.get()
     }
 
     fn close(&self) {

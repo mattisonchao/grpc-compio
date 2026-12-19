@@ -19,6 +19,7 @@ use http::{HeaderMap, Request, StatusCode};
 
 use super::tap::CallTap;
 use super::transport::{CallStream, OpenFuture, Reset};
+use crate::channelz::SocketCounters;
 use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox};
 use crate::metadata::MetadataMap;
 use crate::request::CancellationHandle;
@@ -50,6 +51,8 @@ pub(crate) struct CallOptions {
     /// Sees the response headers before the caller; an error fails the
     /// call.
     pub(crate) on_headers: Option<HeadersHook>,
+    /// The connection's channelz counters, when its channel reports.
+    pub(crate) socket: Option<Rc<SocketCounters>>,
 }
 
 /// A hook on a call's response headers.
@@ -156,6 +159,7 @@ struct Call {
     released_early: usize,
     /// The call's span, which records the end.
     trace: Option<CallTrace>,
+    socket: Option<Rc<SocketCounters>>,
 }
 
 impl ClientStream {
@@ -184,6 +188,7 @@ impl ClientStream {
                 trace: None,
                 max_request_len: options.max_request_len,
                 on_headers: options.on_headers,
+                socket: options.socket,
             }),
         }
     }
@@ -250,6 +255,9 @@ impl ClientStream {
                 let size = message.len();
                 call.outbox.push(message, compressed)?;
                 call.emit(&CallEvent::MessageSent { size });
+                if let Some(socket) = &call.socket {
+                    socket.message_sent();
+                }
             }
             call.outbox.is_full()
         };
@@ -682,6 +690,9 @@ impl Call {
                     let size = self.deframer.last_wire_len();
                     self.emit(&CallEvent::MessageReceived { size });
                     self.tap(|tap| tap.on_message_received(&message));
+                    if let Some(socket) = &self.socket {
+                        socket.message_received();
+                    }
                     return Poll::Ready(Ok(Some(message)));
                 }
                 Ok(None) => {}

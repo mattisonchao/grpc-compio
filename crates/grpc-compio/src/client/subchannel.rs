@@ -10,7 +10,7 @@ use std::task::{Context, Poll};
 use std::time::Instant;
 
 use super::balance::{SubchannelId, SubchannelState};
-use super::dial::dial;
+use super::dial::{Dialed, dial};
 use super::endpoint::Endpoint;
 use super::health_check::{self, HealthCheck};
 use super::owner::channel::Watch;
@@ -19,6 +19,7 @@ use super::owner::subchannel::{
     Action, ConnId, Event, KeepAliveConfig, Subchannel, SubchannelConfig, choose,
 };
 use super::transport::ClientTransport;
+use crate::channelz::{ChannelNode, ConnectivityState, Severity, SocketCounters, SocketNode};
 use crate::{Status, rt};
 
 /// What others ask a subchannel to do.
@@ -43,6 +44,8 @@ pub(crate) enum Report {
 /// The connections of a subchannel, as calls see them.
 pub(crate) struct Conns {
     pub(crate) open: Box<[Rc<dyn ClientTransport>]>,
+    /// The channelz counters of each of `open`, when reporting.
+    pub(crate) sockets: Box<[Option<Rc<SocketCounters>>]>,
     /// Another connection is being dialed, or may be: a call that finds
     /// every one full waits for it rather than for a stream.
     pub(crate) growing: bool,
@@ -50,7 +53,7 @@ pub(crate) struct Conns {
 
 /// Where a new call goes on a subchannel.
 pub(crate) enum PickConn {
-    Go(Rc<dyn ClientTransport>),
+    Go(Rc<dyn ClientTransport>, Option<Rc<SocketCounters>>),
     /// Every connection is full and another is coming: wait for the
     /// subchannel's next connections.
     Wait(u64),
@@ -65,15 +68,23 @@ pub(crate) struct SubchannelHandle {
     pub(crate) address: Option<SocketAddr>,
     pub(crate) conns: Watch<Conns>,
     pub(crate) commands: Queue<Command>,
+    /// The subchannel in channelz, when the channel reports to it.
+    pub(crate) channelz: Option<ChannelNode>,
 }
 
 impl SubchannelHandle {
-    pub(crate) fn new(endpoint: Endpoint, address: Option<SocketAddr>) -> Rc<Self> {
+    pub(crate) fn new(
+        endpoint: Endpoint,
+        address: Option<SocketAddr>,
+        channelz: Option<ChannelNode>,
+    ) -> Rc<Self> {
         Rc::new(SubchannelHandle {
             endpoint,
             address,
+            channelz,
             conns: Watch::new(Conns {
                 open: Box::new([]),
+                sockets: Box::new([]),
                 growing: false,
             }),
             commands: Queue::default(),
@@ -107,7 +118,10 @@ impl SubchannelHandle {
             self.commands.push(Command::StreamWanted);
             return PickConn::Wait(version);
         }
-        PickConn::Go(conns.open[choice.index].clone())
+        PickConn::Go(
+            conns.open[choice.index].clone(),
+            conns.sockets.get(choice.index).cloned().flatten(),
+        )
     }
 }
 
@@ -130,7 +144,7 @@ type Timer = Pin<Box<dyn Future<Output = ()>>>;
 /// The health Watch stream in flight.
 type Watching = Pin<Box<dyn Future<Output = ()>>>;
 
-type Dialing = Pin<Box<dyn Future<Output = Result<Rc<dyn ClientTransport>, Status>>>>;
+type Dialing = Pin<Box<dyn Future<Output = Result<Dialed, Status>>>>;
 
 /// An open connection, as the driver tracks it.
 struct Open {
@@ -141,6 +155,8 @@ struct Open {
     pinging: bool,
     load: u32,
     limit: Option<u32>,
+    /// The connection in channelz, when reporting.
+    socket: Option<SocketNode>,
 }
 
 /// Runs the subchannel `id` until it is drained and its connections are
@@ -177,7 +193,9 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                 };
                 let conn = *conn;
                 match result {
-                    Ok(transport) => {
+                    Ok(dialed) => {
+                        let socket = register(&handle, &dialed);
+                        let transport = dialed.transport;
                         events.push(Event::DialDone {
                             conn,
                             result: Ok(()),
@@ -189,6 +207,7 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                             pinging: false,
                             load: 0,
                             limit: None,
+                            socket,
                         });
                     }
                     Err(status) => events.push(Event::DialDone {
@@ -296,13 +315,16 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
             let may_grow = sm.may_grow(now);
             if publish || may_grow != growing {
                 growing = may_grow;
-                let usable = sm
+                let usable: Vec<&Open> = sm
                     .usable()
                     .filter_map(|c| open.iter().find(|o| o.id == c))
-                    .map(|o| o.transport.clone())
                     .collect();
                 handle.conns.publish(Conns {
-                    open: usable,
+                    open: usable.iter().map(|o| o.transport.clone()).collect(),
+                    sockets: usable
+                        .iter()
+                        .map(|o| o.socket.as_ref().map(|s| s.counters_rc().clone()))
+                        .collect(),
                     growing,
                 });
                 if std::mem::take(&mut publish) {
@@ -337,6 +359,12 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
 /// Turns what changed on `conn` into events. `false` once it has ended.
 fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool {
     let id = conn.id;
+    if conn.transport.is_ended()
+        && let Some(socket) = &conn.socket
+        && let Some(code) = conn.transport.goaway_code()
+    {
+        socket.counters().goaway_received(code);
+    }
     if conn.transport.poll_ended(cx).is_ready() {
         if conn.transport.too_many_pings() && !conn.going_away {
             conn.going_away = true;
@@ -365,6 +393,9 @@ fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool
     let limit = conn.transport.stream_limit();
     if limit != conn.limit {
         conn.limit = limit;
+        if let Some(socket) = &conn.socket {
+            socket.counters().set_peer_max_concurrent_streams(limit);
+        }
         events.push(Event::StreamLimit { conn: id, limit });
     }
     let load = u32::try_from(conn.transport.load()).unwrap_or(u32::MAX);
@@ -398,7 +429,11 @@ fn act(
         Action::CancelDial { conn } => dials.retain(|(c, _)| *c != conn),
         Action::SendPing { conn } => {
             if let Some(o) = open.iter_mut().find(|o| o.id == conn) {
-                o.pinging |= o.transport.send_ping();
+                let sent = o.transport.send_ping();
+                o.pinging |= sent;
+                if sent && let Some(socket) = &o.socket {
+                    socket.counters().keepalive_sent();
+                }
             }
         }
         Action::Close { conn, status } => {
@@ -407,6 +442,38 @@ fn act(
             }
         }
         Action::Publish => *publish = true,
-        Action::State(state) => report.push(Report::State(id, state)),
+        Action::State(state) => {
+            if let Some(node) = &handle.channelz {
+                node.set_state(connectivity(&state));
+                if let SubchannelState::TransientFailure(status) = &state {
+                    let message = format!("Connection failed: {}", status.message());
+                    node.trace(Severity::Warning, message);
+                }
+            }
+            report.push(Report::State(id, state));
+        }
+    }
+}
+
+/// Registers a new connection with channelz, when the subchannel reports to
+/// it.
+fn register(handle: &SubchannelHandle, dialed: &Dialed) -> Option<SocketNode> {
+    let socket = handle
+        .channelz
+        .as_ref()?
+        .socket(dialed.local, dialed.remote);
+    if let Some(security) = &dialed.security {
+        socket.set_security(security.clone());
+    }
+    Some(socket)
+}
+
+/// A subchannel's state, as channelz reports it.
+fn connectivity(state: &SubchannelState) -> ConnectivityState {
+    match state {
+        SubchannelState::Idle => ConnectivityState::Idle,
+        SubchannelState::Connecting => ConnectivityState::Connecting,
+        SubchannelState::Ready => ConnectivityState::Ready,
+        SubchannelState::TransientFailure(_) => ConnectivityState::TransientFailure,
     }
 }

@@ -6,24 +6,8 @@ use std::time::{Instant, SystemTime};
 
 use crate::rt;
 
-/// The connectivity state of a channel or subchannel, as gRPC defines it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[non_exhaustive]
-pub enum ConnectivityState {
-    /// Not known.
-    #[default]
-    Unknown,
-    /// Not connected and not trying to.
-    Idle,
-    /// Connecting.
-    Connecting,
-    /// Connected and taking calls.
-    Ready,
-    /// The last attempt to connect failed.
-    TransientFailure,
-    /// Shut down for good.
-    Shutdown,
-}
+/// The connectivity state of a channel or subchannel: the client's own.
+pub use crate::client::ConnectivityState;
 
 /// The calls of a server, channel or subchannel, as a snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

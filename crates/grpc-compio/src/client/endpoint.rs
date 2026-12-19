@@ -74,6 +74,7 @@ pub struct Endpoint {
     per_call_buffer: usize,
     channel_buffer: usize,
     user_agent: HeaderValue,
+    channelz: Option<crate::channelz::Channelz>,
     #[cfg(feature = "tls")]
     tls: Option<crate::transport::tls::ClientTls>,
     /// `Some(true)`: HTTP/3 only; `Some(false)`: h2 only; `None`: h2, moving
@@ -144,6 +145,7 @@ impl Endpoint {
             service_config: None,
             per_call_buffer: super::replay::DEFAULT_PER_CALL_LIMIT,
             channel_buffer: super::replay::DEFAULT_PER_CHANNEL_LIMIT,
+            channelz: None,
             #[cfg(feature = "tls")]
             tls: None,
             #[cfg(feature = "http3")]
@@ -410,6 +412,20 @@ impl Endpoint {
 
     /// The most connections [`max_connections`](Self::max_connections) allows.
     pub const MAX_CONNECTIONS: usize = 10;
+
+    /// Reports channels made from this endpoint to `channelz`: the channel,
+    /// with its calls, state and trace; a subchannel for each address, with
+    /// its own; and each connection, with its streams and messages. A
+    /// balanced channel takes this setting from its first endpoint (or its
+    /// template). Without it, the channel counts nothing.
+    pub fn channelz(mut self, channelz: &crate::channelz::Channelz) -> Self {
+        self.channelz = Some(channelz.clone());
+        self
+    }
+
+    pub(crate) fn channelz_value(&self) -> Option<&crate::channelz::Channelz> {
+        self.channelz.as_ref()
+    }
 
     /// The HTTP/2 window of each stream. Default 1 MiB.
     pub fn initial_stream_window_size(mut self, size: impl Into<Option<u32>>) -> Self {

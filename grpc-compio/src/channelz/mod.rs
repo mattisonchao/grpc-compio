@@ -366,18 +366,12 @@ impl Channelz {
 
     /// Wraps `channel` so that channelz counts its calls, as a top-level
     /// channel to `target` whose state follows
-    /// [`Channel::is_connected`]. Make calls on the result as on the
+    /// [`Channel::state`]. Make calls on the result as on the
     /// channel. Must be called on a runtime.
     pub fn track(&self, target: impl Into<String>, channel: Channel) -> TrackedChannel<Channel> {
         let node = self.channel(target);
         let watched = channel.clone();
-        node.state_from(move || {
-            if watched.is_connected() {
-                ConnectivityState::Ready
-            } else {
-                ConnectivityState::Idle
-            }
-        });
+        node.state_from(move || watched.state(false));
         TrackedChannel::new(node, channel)
     }
 
