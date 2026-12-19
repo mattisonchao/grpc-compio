@@ -465,6 +465,10 @@ fn deadline_across_the_hop() {
         let cluster = Cluster::hashed(2, plain).await;
         let key = key_on(&HashPlacement::new(2), 1);
         let c = cluster.client(0);
+        // Connect first: the deadline is about the call across the hop, and
+        // a dial that outlasts it under load would end the call before the
+        // server saw it.
+        c.inner().ready().await.unwrap();
         let mut req = keyed(msg(0), key);
         req.set_timeout(Duration::from_millis(100));
         let start = rt::now();

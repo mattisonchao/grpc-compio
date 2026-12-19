@@ -388,6 +388,10 @@ fn cpp_cancel_after_round_trip_deadline_from_channel() {
             .unwrap()
             .timeout(Duration::from_millis(500))
             .connect_lazy();
+        // Connect first: the channel's deadline is about the round trip,
+        // and a dial that outlasts it under load would end the call before
+        // its first message.
+        channel.ready().await.unwrap();
         let started = rt::now();
         let stream = channel
             .call(&path("method"), Request::new(()), 4 * 1024 * 1024)

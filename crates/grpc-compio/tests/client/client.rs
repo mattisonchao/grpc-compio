@@ -372,6 +372,10 @@ fn deadline_exceeded_drops_server_handler() {
         let dropped = svc.dropped.clone();
         let server = start(svc, Server::builder()).await;
         let c = client(server.addr);
+        // Connect first: the deadline is about the call, and a dial that
+        // outlasts it under load would end the call before the server saw
+        // it.
+        c.inner().ready().await.unwrap();
         let mut req = Request::new(num(0));
         req.set_timeout(Duration::from_millis(50));
         let start = rt::now();

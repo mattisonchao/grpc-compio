@@ -135,20 +135,26 @@ fn every_end_is_seen_once() {
 
         let mut req = Request::new(Num { value: 0 });
         req.set_timeout(Duration::from_millis(30));
-        let resp = c
+        // The deadline may end the call before its response head arrives
+        // (a slow machine), or while the messages stream: either way it
+        // ends once, with DEADLINE_EXCEEDED.
+        let err = match c
             .server_streaming(req, "/test.Svc/Forever", Codec::default())
             .await
-            .unwrap();
-        let mut s = resp.into_inner();
-        let err = loop {
-            match s.message().await {
-                Ok(Some(_)) => continue,
-                Ok(None) => panic!("the stream ended"),
-                Err(status) => break status,
+        {
+            Err(status) => status,
+            Ok(resp) => {
+                let mut s = resp.into_inner();
+                loop {
+                    match s.message().await {
+                        Ok(Some(_)) => continue,
+                        Ok(None) => panic!("the stream ended"),
+                        Err(status) => break status,
+                    }
+                }
             }
         };
         assert_eq!(err.code(), Code::DeadlineExceeded);
-        drop(s);
         assert_eq!(
             take(&ends),
             [

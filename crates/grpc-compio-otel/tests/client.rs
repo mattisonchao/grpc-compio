@@ -123,6 +123,10 @@ fn deadline_exceeded() {
         let metrics = Metrics::new();
         let server = start(Server::builder()).await;
         let c = client(&metrics, server.addr);
+        // Connect first: the deadline is about the call, and a dial that
+        // outlasts it under load would end the call before its attempt
+        // started, with no attempt metrics.
+        c.inner().inner().ready().await.unwrap();
         let mut req = Request::new(num(0));
         req.set_timeout(Duration::from_millis(50));
         let err = c
