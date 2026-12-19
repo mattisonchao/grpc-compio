@@ -63,6 +63,26 @@ impl Service for Svc {
                 })
                 .await
             }
+            "/test.Svc/Details" => {
+                // Fails with the bytes of the request's `x-blob-bin` as the
+                // status details, and echoes them in the trailers.
+                grpc.unary(call, |req| async move {
+                    let blob = req
+                        .metadata()
+                        .get_bin("x-blob-bin")
+                        .map(|v| v.to_bytes().unwrap())
+                        .unwrap_or_default();
+                    let mut s = Status::with_details(
+                        Code::FailedPrecondition,
+                        "see the details",
+                        blob.clone(),
+                    );
+                    s.metadata_mut()
+                        .insert_bin("x-blob-bin", MetadataValue::from_bytes(&blob));
+                    Err::<Response<Num>, _>(s)
+                })
+                .await
+            }
             "/test.Svc/Fail" => {
                 grpc.unary(call, |_req| async {
                     let mut s = Status::invalid_argument("bad value");
@@ -277,6 +297,66 @@ fn client_channel(addr: SocketAddr) -> Channel {
     Endpoint::from_shared(format!("http://{addr}"))
         .unwrap()
         .connect_lazy()
+}
+
+#[test]
+fn binary_metadata_and_status_details_cross_the_wire() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        // Bytes that aren't text, as a google.rpc.Status would be.
+        let blob: Vec<u8> = (0..=255u8).rev().chain([0, 0, 10, 13]).collect();
+        let mut req = Request::new(num(1));
+        req.metadata_mut()
+            .insert_bin("x-blob-bin", MetadataValue::from_bytes(&blob));
+        let err = c
+            .unary(req, "/test.Svc/Details", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::FailedPrecondition);
+        assert_eq!(err.message(), "see the details");
+        assert_eq!(err.details(), &blob[..], "grpc-status-details-bin");
+        let echoed = err.metadata().get_bin("x-blob-bin").unwrap();
+        assert_eq!(echoed.to_bytes().unwrap(), &blob[..], "binary trailers");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn closing_the_channel_cancels_its_calls() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let dropped = svc.dropped.clone();
+        let server = start(svc, Server::builder()).await;
+        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .connect_lazy();
+        let c = Client::new(channel.clone());
+        let call = rt::spawn(async move {
+            c.unary(Request::new(num(0)), "/test.Svc/Sleep", Codec::default())
+                .await
+        });
+        rt::sleep(Duration::from_millis(100)).await;
+        channel.close();
+        let err = call.await.unwrap().unwrap_err();
+        assert_eq!(err.code(), Code::Cancelled, "{err:?}");
+        // The server sees the call go away.
+        for _ in 0..100 {
+            if dropped.get() {
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(dropped.get(), "the handler was dropped");
+        // The channel dials again for the next call.
+        let c = Client::new(channel.clone());
+        let resp = c
+            .unary(Request::new(num(5)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(resp.into_inner().value, 5);
+        server.shutdown().await;
+    });
 }
 
 #[test]
