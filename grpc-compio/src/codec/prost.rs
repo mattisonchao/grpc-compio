@@ -1,50 +1,31 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic-prost 0.14.11 src/codec.rs for grpc-compio.
+//! Protobuf messages through [`prost`].
+
+use std::marker::PhantomData;
+
+use prost::Message;
 
 use super::{BufferSettings, Codec, DecodeBuf, Decoder, EncodeBuf, Encoder};
 use crate::Status;
-use prost::Message;
-use std::marker::PhantomData;
 
-/// A [`Codec`] that implements `application/grpc+proto` via the prost library.
+/// The protobuf codec (`application/grpc+proto`): sends `T` and receives
+/// `U`, both [`prost`] messages. Generated code uses it by default.
 #[derive(Debug, Clone)]
 pub struct ProstCodec<T, U> {
-    _pd: PhantomData<(T, U)>,
+    types: PhantomData<(T, U)>,
 }
 
 impl<T, U> ProstCodec<T, U> {
-    /// Configure a ProstCodec with encoder/decoder buffer settings. This is used to control
-    /// how memory is allocated and grows per RPC.
+    /// A codec with default [`BufferSettings`]. To choose buffer sizes, build
+    /// a custom codec from [`raw_encoder`](Self::raw_encoder) and
+    /// [`raw_decoder`](Self::raw_decoder).
     pub fn new() -> Self {
-        Self { _pd: PhantomData }
+        ProstCodec { types: PhantomData }
     }
 }
 
 impl<T, U> Default for ProstCodec<T, U> {
     fn default() -> Self {
-        Self::new()
+        ProstCodec::new()
     }
 }
 
@@ -53,22 +34,16 @@ where
     T: Message + 'static,
     U: Message + Default + 'static,
 {
-    /// A tool for building custom codecs based on prost encoding and decoding.
-    /// See the codec_buffers example for one possible way to use this.
-    pub fn raw_encoder(buffer_settings: BufferSettings) -> <Self as Codec>::Encoder {
-        ProstEncoder {
-            _pd: PhantomData,
-            buffer_settings,
-        }
+    /// The encoder this codec uses, but with the given buffer settings; a
+    /// building block for codecs of your own.
+    pub fn raw_encoder(settings: BufferSettings) -> <Self as Codec>::Encoder {
+        ProstEncoder::new(settings)
     }
 
-    /// A tool for building custom codecs based on prost encoding and decoding.
-    /// See the codec_buffers example for one possible way to use this.
-    pub fn raw_decoder(buffer_settings: BufferSettings) -> <Self as Codec>::Decoder {
-        ProstDecoder {
-            _pd: PhantomData,
-            buffer_settings,
-        }
+    /// The decoder this codec uses, but with the given buffer settings; a
+    /// building block for codecs of your own.
+    pub fn raw_decoder(settings: BufferSettings) -> <Self as Codec>::Decoder {
+        ProstDecoder::new(settings)
     }
 }
 
@@ -79,45 +54,38 @@ where
 {
     type Encode = T;
     type Decode = U;
-
     type Encoder = ProstEncoder<T>;
     type Decoder = ProstDecoder<U>;
 
-    fn encoder(&mut self) -> Self::Encoder {
-        ProstEncoder {
-            _pd: PhantomData,
-            buffer_settings: BufferSettings::default(),
-        }
+    fn encoder(&mut self) -> ProstEncoder<T> {
+        ProstEncoder::default()
     }
 
-    fn decoder(&mut self) -> Self::Decoder {
-        ProstDecoder {
-            _pd: PhantomData,
-            buffer_settings: BufferSettings::default(),
-        }
+    fn decoder(&mut self) -> ProstDecoder<U> {
+        ProstDecoder::default()
     }
 }
 
-/// A [`Encoder`] that knows how to encode `T`.
+/// Serializes `T` in protobuf wire format.
 #[derive(Debug, Clone)]
 pub struct ProstEncoder<T> {
-    _pd: PhantomData<T>,
-    buffer_settings: BufferSettings,
+    settings: BufferSettings,
+    message: PhantomData<T>,
 }
 
 impl<T> ProstEncoder<T> {
-    /// Get a new encoder with explicit buffer settings
-    pub fn new(buffer_settings: BufferSettings) -> Self {
-        Self {
-            _pd: PhantomData,
-            buffer_settings,
+    /// An encoder that reports `settings` as its buffer settings.
+    pub fn new(settings: BufferSettings) -> Self {
+        ProstEncoder {
+            settings,
+            message: PhantomData,
         }
     }
 }
 
 impl<T> Default for ProstEncoder<T> {
     fn default() -> Self {
-        Self::new(Default::default())
+        ProstEncoder::new(BufferSettings::default())
     }
 }
 
@@ -125,38 +93,38 @@ impl<T: Message> Encoder for ProstEncoder<T> {
     type Item = T;
     type Error = Status;
 
-    fn encode(&mut self, item: Self::Item, buf: &mut EncodeBuf<'_>) -> Result<(), Self::Error> {
-        buf.reserve(item.encoded_len());
-        item.encode_raw(buf);
-
+    fn encode(&mut self, message: T, dst: &mut EncodeBuf<'_>) -> Result<(), Status> {
+        // Size the buffer once so the body is written without regrowing.
+        dst.reserve(message.encoded_len());
+        message.encode_raw(dst);
         Ok(())
     }
 
     fn buffer_settings(&self) -> BufferSettings {
-        self.buffer_settings
+        self.settings
     }
 }
 
-/// A [`Decoder`] that knows how to decode `U`.
+/// Parses `U` from protobuf wire format.
 #[derive(Debug, Clone)]
 pub struct ProstDecoder<U> {
-    _pd: PhantomData<U>,
-    buffer_settings: BufferSettings,
+    settings: BufferSettings,
+    message: PhantomData<U>,
 }
 
 impl<U> ProstDecoder<U> {
-    /// Get a new decoder with explicit buffer settings
-    pub fn new(buffer_settings: BufferSettings) -> Self {
-        Self {
-            _pd: PhantomData,
-            buffer_settings,
+    /// A decoder that reports `settings` as its buffer settings.
+    pub fn new(settings: BufferSettings) -> Self {
+        ProstDecoder {
+            settings,
+            message: PhantomData,
         }
     }
 }
 
 impl<U> Default for ProstDecoder<U> {
     fn default() -> Self {
-        Self::new(Default::default())
+        ProstDecoder::new(BufferSettings::default())
     }
 }
 
@@ -164,21 +132,80 @@ impl<U: Message + Default> Decoder for ProstDecoder<U> {
     type Item = U;
     type Error = Status;
 
-    fn decode(&mut self, buf: &mut DecodeBuf<'_>) -> Result<Option<Self::Item>, Self::Error> {
-        let item = Message::decode(buf)
-            .map(Option::Some)
-            .map_err(from_decode_error)?;
-
-        Ok(item)
+    fn decode(&mut self, src: &mut DecodeBuf<'_>) -> Result<Option<U>, Status> {
+        // A body that is not valid protobuf is the peer's bug, which gRPC
+        // reports as INTERNAL.
+        match U::decode(src) {
+            Ok(message) => Ok(Some(message)),
+            Err(err) => Err(Status::internal(err.to_string())),
+        }
     }
 
     fn buffer_settings(&self) -> BufferSettings {
-        self.buffer_settings
+        self.settings
     }
 }
 
-fn from_decode_error(error: prost::DecodeError) -> Status {
-    // Map Protobuf parse errors to an INTERNAL status code, as per
-    // https://github.com/grpc/grpc/blob/master/doc/statuscodes.md
-    Status::internal(error.to_string())
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Code;
+    use bytes::BytesMut;
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct Note {
+        #[prost(string, tag = "1")]
+        text: String,
+        #[prost(uint32, tag = "2")]
+        rank: u32,
+    }
+
+    #[test]
+    fn encodes_then_decodes_a_message() {
+        let mut codec = ProstCodec::<Note, Note>::new();
+        let note = Note {
+            text: "remember".into(),
+            rank: 3,
+        };
+
+        let mut body = BytesMut::new();
+        codec
+            .encoder()
+            .encode(note.clone(), &mut EncodeBuf::new(&mut body))
+            .unwrap();
+        assert_eq!(body.len(), note.encoded_len());
+
+        let len = body.len();
+        let decoded = codec
+            .decoder()
+            .decode(&mut DecodeBuf::new(&mut body, len))
+            .unwrap();
+        assert_eq!(decoded, Some(note));
+        assert!(body.is_empty());
+    }
+
+    #[test]
+    fn garbage_is_an_internal_error() {
+        // Field 1 declared as length-delimited with a length past the end.
+        let mut body = BytesMut::from(&[0x0a, 0x7f, b'x'][..]);
+        let err = ProstDecoder::<Note>::default()
+            .decode(&mut DecodeBuf::new(&mut body, 3))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Internal);
+    }
+
+    #[test]
+    fn raw_parts_carry_their_settings() {
+        let settings = BufferSettings::new(123, 456);
+        let enc = ProstCodec::<Note, Note>::raw_encoder(settings);
+        let dec = ProstCodec::<Note, Note>::raw_decoder(settings);
+        assert_eq!(enc.buffer_settings().buffer_size, 123);
+        assert_eq!(dec.buffer_settings().buffer_size, 123);
+        assert_eq!(
+            ProstEncoder::<Note>::default()
+                .buffer_settings()
+                .buffer_size,
+            8 << 10
+        );
+    }
 }
