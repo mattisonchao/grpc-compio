@@ -61,9 +61,9 @@ async fn worker(client: BenchClient<Channel>, options: Options, window: Window) 
         }
         Rpc::PingPong => {
             while !window.done() {
-                // The first ping is queued before the call is awaited: the
-                // call returns once the response headers arrive, and the
-                // server sends those with its first reply.
+                // The first ping is queued before the call is awaited, so
+                // its round trip includes opening the stream; the tonic
+                // client does the same.
                 let (sender, requests) = mpsc::unbounded();
                 let mut start = Instant::now();
                 let _ = sender.unbounded_send(payload.clone());
