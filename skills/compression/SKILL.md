@@ -63,7 +63,7 @@ sequenceDiagram
 - The client names its request encoding in `grpc-encoding` and lists what it accepts, in the order enabled, then `identity`, in `grpc-accept-encoding`.
 - The server answers with the first encoding in the client's list that it has enabled with `send_compressed`. If there is none, responses go uncompressed.
 - A request in an encoding the server doesn't accept fails with `UNIMPLEMENTED`; the status metadata carries `grpc-accept-encoding` with what the server does accept (`identity` when nothing).
-- The client refuses a response in an encoding it didn't accept, with `UNIMPLEMENTED`.
+- The client refuses a response in an encoding it didn't accept, with `INTERNAL`, as gRPC C++ and grpc-go do.
 
 Compression is per message: each message carries its own compressed flag, so a stream may mix compressed and plain messages.
 

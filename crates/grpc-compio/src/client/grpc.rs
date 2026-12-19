@@ -124,10 +124,14 @@ impl<T: GrpcService> Grpc<T> {
     /// one accepted, and sets the encoding of the response messages.
     async fn headers(&self, stream: &ClientStream) -> Result<MetadataMap, Status> {
         let headers = stream.headers().await?;
+        // A response in an encoding we didn't accept is the server's error,
+        // not ours: INTERNAL, as gRPC C++ and grpc-go fail it. (Only a
+        // server answers UNIMPLEMENTED, with the encodings it accepts.)
         let encoding = CompressionEncoding::from_encoding_header(
             headers.as_ref(),
             self.accept_compression_encodings,
-        )?;
+        )
+        .map_err(|refused| Status::internal(refused.message()))?;
         stream.set_encoding(encoding);
         Ok(headers)
     }

@@ -432,7 +432,22 @@ fn response_in_an_encoding_not_accepted_is_refused() {
             .unary(Request::new(msg("")), "/test.Raw/Echo", Codec::default())
             .await
             .unwrap_err();
-        assert_eq!(err.code(), Code::Unimplemented);
+        assert_eq!(err.code(), Code::Internal, "{err:?}");
+        assert!(
+            err.metadata().get("grpc-accept-encoding").is_none(),
+            "only a server lists what it accepts: {err:?}"
+        );
+        // An encoding no one knows: the same.
+        let addr = raw_server(|_, _| async {
+            Reply::ok(vec![(true, b"x".to_vec())]).header("grpc-encoding", "snappy")
+        })
+        .await;
+        let err = client(addr)
+            .accept_compressed(CompressionEncoding::Gzip)
+            .unary(Request::new(msg("")), "/test.Raw/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Internal, "{err:?}");
         let addr =
             raw_server(|_, _| async { Reply::ok(vec![(true, gzip(&msg("x").encode_to_vec()))]) })
                 .await;
