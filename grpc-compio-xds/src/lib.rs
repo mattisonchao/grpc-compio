@@ -5,6 +5,7 @@
 //!   types.
 
 pub mod bootstrap;
+mod client;
 pub mod resource;
 
 mod pb;
