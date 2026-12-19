@@ -8,3 +8,4 @@ All notable changes are recorded here. The crates share one version.
 - Runtime seam (`rt`) over compio with io_uring and polling drivers, and a deterministic runtime for tests (`--cfg grpc_compio_sim`): seeded scheduling, virtual time, a simulated network with faults, seed replay.
 - Codec: `Codec`/`Encoder`/`Decoder` without `Send`, `ProstCodec` (default `prost` feature), gRPC framing with a zero-copy `MessageDeframer`, `encode_message`/`decode_message`, and grpc-go-compatible `grpc-timeout` parsing.
 - Core types forked from tonic 0.14.11 without `Send` bounds, tower, hyper or a tokio runtime: `MetadataMap` and friends, `Status`/`Code`, `Request`/`Response`/`Extensions`, `CancellationHandle`. New on `Request`: `deadline`, `set_wait_for_ready`/`wait_for_ready`, and transport-neutral `local_addr`/`remote_addr`.
+- `include_proto!` and the `codegen` module of re-exports used by generated code.

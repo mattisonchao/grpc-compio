@@ -25,11 +25,14 @@ pub mod metadata;
 pub mod client;
 pub mod codec;
 #[doc(hidden)]
+pub mod codegen;
+#[doc(hidden)]
 pub mod rt;
 pub mod server;
 pub mod transport;
 
 mod extensions;
+mod macros;
 #[allow(dead_code)] // Includes client-side helpers.
 mod request;
 #[allow(dead_code)] // Includes client-side helpers.
