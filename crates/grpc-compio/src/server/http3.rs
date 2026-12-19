@@ -58,9 +58,8 @@ impl Router {
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        let socket =
-            std::net::UdpSocket::bind(addr).map_err(|source| Error::Bind { addr, source })?;
-        self.serve_http3_with_socket(socket, signal).await
+        let socket = bind_udp(addr).await?;
+        self.serve_http3_with_compio_socket(socket, signal).await
     }
 
     /// Serves over HTTP/3 on a UDP socket the application bound itself (for
@@ -71,6 +70,24 @@ impl Router {
     pub async fn serve_http3_with_socket(
         self,
         socket: std::net::UdpSocket,
+        signal: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
+        let socket = from_std(socket)?;
+        self.serve_http3_with_compio_socket(socket, signal).await
+    }
+
+    /// Serves over HTTP/3 on a compio UDP socket the application bound
+    /// itself, until `signal` completes, as
+    /// [`serve_http3_with_socket`](Self::serve_http3_with_socket) does. The
+    /// socket belongs to the current core's runtime; under compio-sim it is
+    /// a socket of the simulated machine.
+    ///
+    /// Not stable API yet: the tests' way onto compio-sim, which
+    /// simulates compio's sockets only.
+    #[doc(hidden)]
+    pub async fn serve_http3_with_compio_socket(
+        self,
+        socket: compio::net::UdpSocket,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
         let quic = quic_config(&self.config)?;
@@ -116,9 +133,8 @@ impl Router {
             .await
             .map_err(|source| Error::Bind { addr, source })?;
         let udp = SocketAddr::new(addr.ip(), listener.local_addr()?.port());
-        let socket =
-            std::net::UdpSocket::bind(udp).map_err(|source| Error::Bind { addr: udp, source })?;
-        self.serve_with_http3_listeners(listener, socket, signal)
+        let socket = bind_udp(udp).await?;
+        self.serve_with_http3_compio_listeners(listener, socket, signal)
             .await
     }
 
@@ -128,9 +144,28 @@ impl Router {
     /// connections, both tell clients to open no more calls (GOAWAY), and
     /// this returns once the calls in flight on either have ended.
     pub async fn serve_with_http3_listeners(
-        mut self,
+        self,
         listener: Listener,
         socket: std::net::UdpSocket,
+        signal: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
+        let socket = from_std(socket)?;
+        self.serve_with_http3_compio_listeners(listener, socket, signal)
+            .await
+    }
+
+    /// Serves h2 on `listener` and HTTP/3 on a compio UDP `socket`, as
+    /// [`serve_with_http3_listeners`](Self::serve_with_http3_listeners) does.
+    /// The socket belongs to the current core's runtime; under compio-sim it
+    /// is a socket of the simulated machine.
+    ///
+    /// Not stable API yet: the tests' way onto compio-sim, which
+    /// simulates compio's sockets only.
+    #[doc(hidden)]
+    pub async fn serve_with_http3_compio_listeners(
+        mut self,
+        listener: Listener,
+        socket: compio::net::UdpSocket,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
         let quic = quic_config(&self.config)?;
@@ -182,21 +217,35 @@ impl Router {
     }
 }
 
-/// Serves HTTP/3 on `socket` until `signal` completes, then drains.
-async fn run(
-    socket: std::net::UdpSocket,
-    quic: ServerConfig,
-    signal: impl Future<Output = ()>,
-    routes: Rc<Routes>,
-    config: Rc<Config>,
-) -> Result<(), Error> {
+/// A UDP socket bound to `addr` for HTTP/3. Under compio-sim, sockets are
+/// the simulated machine's and must be made through compio.
+async fn bind_udp(addr: SocketAddr) -> Result<compio::net::UdpSocket, Error> {
+    #[cfg(not(compio_sim))]
+    let socket = std::net::UdpSocket::bind(addr).and_then(from_std);
+    #[cfg(compio_sim)]
+    let socket = compio::net::UdpSocket::bind(addr).await;
+    socket.map_err(|source| Error::Bind { addr, source })
+}
+
+/// Takes over a std UDP socket on the current core.
+fn from_std(socket: std::net::UdpSocket) -> std::io::Result<compio::net::UdpSocket> {
     socket.set_nonblocking(true)?;
     // Where the kernel attaches control messages on arrival, a datagram
     // queued before compio-quic turns them on panics the core that reads
     // it. See `udp`.
     #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
     udp::prime(&socket)?;
-    let socket = compio::net::UdpSocket::from_std(socket)?;
+    compio::net::UdpSocket::from_std(socket)
+}
+
+/// Serves HTTP/3 on `socket` until `signal` completes, then drains.
+async fn run(
+    socket: compio::net::UdpSocket,
+    quic: ServerConfig,
+    signal: impl Future<Output = ()>,
+    routes: Rc<Routes>,
+    config: Rc<Config>,
+) -> Result<(), Error> {
     let endpoint = Endpoint::new(socket, EndpointConfig::default(), Some(quic), None)?;
     let local = endpoint.local_addr()?;
     let closing = Shutdown::default();
