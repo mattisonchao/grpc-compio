@@ -178,6 +178,37 @@ fn handed_calls_are_taken_until_done() {
 }
 
 #[test]
+fn connections_past_the_limit_are_refused_until_one_ends() {
+    let mut h = Harness::new();
+    h.state = CoreState::new().with_max_connections(Some(2));
+    let a = h.accept();
+    let _b = h.accept();
+    assert_eq!(h.event(Event::Accepted), [Action::Refuse]);
+    assert_eq!(h.event(Event::Accepted), [Action::Refuse]);
+    assert_eq!(h.state.connections(), 2);
+    // Refusing is no accept failure: accepting goes on, without a pause.
+    assert!(h.state.wants_accept());
+    assert_eq!(h.timeout(), None);
+    h.event(Event::ConnectionEnded(a));
+    let c = h.accept();
+    assert_ne!(c, a, "a freed slot takes a new id");
+    assert_eq!(h.event(Event::Accepted), [Action::Refuse]);
+    // Shutting down rejects rather than refuses.
+    h.event(Event::ShutdownRequested);
+    assert_eq!(h.event(Event::Accepted), [Action::Reject]);
+}
+
+#[test]
+fn a_limit_of_zero_refuses_every_connection() {
+    let mut h = Harness::new();
+    h.state = CoreState::new().with_max_connections(Some(0));
+    assert_eq!(h.event(Event::Accepted), [Action::Refuse]);
+    assert_eq!(h.state.connections(), 0);
+    // Handed calls still run: they come over the inbox, not the listener.
+    assert_eq!(h.event(Event::Handed), [Action::StartHanded]);
+}
+
+#[test]
 fn connections_ending_while_accepting_do_not_finish() {
     let mut h = Harness::new();
     let a = h.accept();

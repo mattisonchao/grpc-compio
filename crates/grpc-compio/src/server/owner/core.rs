@@ -3,7 +3,10 @@
 //! [`CoreState`] decides when to accept, keeps the registry of the
 //! connections it spawned, and runs the shutdown:
 //!
-//! 1. **Accepting**: every accepted connection is registered and spawned. An
+//! 1. **Accepting**: every accepted connection is registered and spawned,
+//!    unless the core already serves its most connections
+//!    (`Server::max_connections`): then the new one is closed at once, as
+//!    gRPC C++ does past `GRPC_ARG_MAX_ALLOWED_INCOMING_CONNECTIONS`. An
 //!    accept that fails for a reason that clears up by itself pauses
 //!    accepting for a while (5 ms, doubling up to 1 s, as grpc-go does).
 //!    When the listener is a stream of incoming connections that ends, the
@@ -55,6 +58,9 @@ pub(crate) enum Action {
     Spawn(ConnId),
     /// Drop the connection just accepted: the server is shutting down.
     Reject,
+    /// Close the connection just accepted: the core serves its most
+    /// connections already.
+    Refuse,
     /// Tell every registered connection to GOAWAY.
     GoAwayAll,
     /// Start the handed-over call.
@@ -80,6 +86,8 @@ pub(crate) enum Phase {
 pub(crate) struct CoreState {
     phase: Phase,
     connections: HashSet<ConnId>,
+    /// The most connections served at once; `None` for no limit.
+    max_connections: Option<usize>,
     next_id: u64,
     /// The delay after the last failed accept; zero after a success.
     delay: Duration,
@@ -100,11 +108,19 @@ impl CoreState {
         CoreState {
             phase: Phase::Accepting,
             connections: HashSet::new(),
+            max_connections: None,
             next_id: 0,
             delay: Duration::ZERO,
             paused_until: None,
             failed: false,
         }
+    }
+
+    /// Serves at most `max` connections at once, counting every registered
+    /// one (handshaking and draining too); `None` for no limit.
+    pub(crate) fn with_max_connections(mut self, max: Option<usize>) -> Self {
+        self.max_connections = max;
+        self
     }
 
     #[cfg(test)]
@@ -145,6 +161,13 @@ impl CoreState {
                     return;
                 }
                 self.delay = Duration::ZERO;
+                if self
+                    .max_connections
+                    .is_some_and(|max| self.connections.len() >= max)
+                {
+                    out.push(Action::Refuse);
+                    return;
+                }
                 let id = ConnId(self.next_id);
                 self.next_id += 1;
                 self.connections.insert(id);

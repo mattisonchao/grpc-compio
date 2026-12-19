@@ -16,6 +16,7 @@ mod handler_panic;
 mod interceptor;
 mod observer;
 mod observer_events;
+mod overload;
 mod per_core;
 mod redirect;
 mod restart;

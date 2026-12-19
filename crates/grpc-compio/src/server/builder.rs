@@ -60,6 +60,8 @@ pub(super) struct Config {
     pub(super) max_connection_idle: Option<Duration>,
     pub(super) max_connection_age: Option<Duration>,
     pub(super) max_connection_age_grace: Option<Duration>,
+    /// The most connections served at once on each core.
+    pub(super) max_connections: Option<usize>,
     /// What h2 responses advertise in `alt-svc`: HTTP/3, when served too.
     pub(super) alt_svc: Option<HeaderValue>,
     #[cfg(feature = "tls")]
@@ -103,6 +105,7 @@ impl Default for Config {
             max_connection_idle: None,
             max_connection_age: None,
             max_connection_age_grace: None,
+            max_connections: None,
             alt_svc: None,
             #[cfg(feature = "tls")]
             tls: None,
@@ -315,6 +318,25 @@ impl Server {
     /// Default 120 s, as grpc-go.
     pub fn handshake_timeout(mut self, timeout: Duration) -> Self {
         self.config.handshake_timeout = timeout;
+        self
+    }
+
+    /// The most connections each core serves at once, as gRPC C++'s
+    /// `GRPC_ARG_MAX_ALLOWED_INCOMING_CONNECTIONS`. Past it, a new
+    /// connection is closed as soon as it is accepted, before TLS or HTTP/2,
+    /// so its client fails fast and can try another server. Every
+    /// connection counts until it has closed: handshaking, serving and
+    /// draining. Default: no limit.
+    ///
+    /// The limit is per core: [`serve_per_core`](crate::transport::serve_per_core)
+    /// with `n` cores serves up to `n` times as many. A connection is
+    /// served whole by the core that accepted it, so that core is the one
+    /// its cost lands on; calls [routed](Self::route_by) to other cores
+    /// count on the connection where it was accepted, not as connections
+    /// elsewhere. Applies to the HTTP/2 listeners (TCP, Unix, in-process),
+    /// not to HTTP/3.
+    pub fn max_connections(mut self, max: impl Into<Option<usize>>) -> Self {
+        self.config.max_connections = max.into();
         self
     }
 

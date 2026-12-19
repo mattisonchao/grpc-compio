@@ -65,7 +65,7 @@ pub(super) async fn run_core(
             .core
             .serve(move |parcel| sender.send(CoreCommand::Handed(parcel)))
     };
-    let mut state = CoreState::new();
+    let mut state = CoreState::new().with_max_connections(config.max_connections);
     // Tells every connection to GOAWAY.
     let goaway = Shutdown::default();
     let mut signal = pin!(signal);
@@ -119,7 +119,14 @@ pub(super) async fn run_core(
                     }
                     Ok(Some(accepted)) => {
                         state.handle(core::Event::Accepted, now, &mut actions);
-                        if let Some(core::Action::Spawn(id)) = actions.last().copied() {
+                        if let Some(core::Action::Refuse) = actions.last() {
+                            actions.pop();
+                            // Dropping the stream closes it.
+                            tracing::debug!(
+                                peer = info.remote.map(display),
+                                "connection refused: the core serves its most connections",
+                            );
+                        } else if let Some(core::Action::Spawn(id)) = actions.last().copied() {
                             actions.pop();
                             let span = tracing::debug_span!(
                                 "grpc.server.connection",
@@ -167,6 +174,7 @@ pub(super) async fn run_core(
                     // Spawn and StartHanded are handled with their events;
                     // dropping a refused parcel or connection answers it.
                     core::Action::Spawn(_)
+                    | core::Action::Refuse
                     | core::Action::Reject
                     | core::Action::StartHanded
                     | core::Action::RefuseHanded => {}
