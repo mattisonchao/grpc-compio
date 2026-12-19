@@ -55,6 +55,7 @@ impl Default for Config {
 ///
 /// Every task still running when `main` finishes is dropped.
 pub fn run<F: Future + 'static>(seed: u64, config: Config, main: F) -> F::Output {
+    RUN.with(|run| run.set(run.get() + 1));
     let sim = Rc::new(Sim::new(seed, config));
     executor::enter(&sim, || sim.block_on(main))
 }
@@ -95,6 +96,20 @@ fn env_u64(name: &str) -> Option<u64> {
         Ok(n) => Some(n),
         Err(_) => panic!("{name} must be a number, got {value:?}"),
     }
+}
+
+thread_local! {
+    /// Counts the runs started on this thread.
+    static RUN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Which run on this thread is the latest (0 before any). `check` runs
+/// every seed on one thread, so state a thread keeps between runs (a cache
+/// in a thread-local) carries from one seed to the next, and a seed
+/// replayed alone would not see it: such state starts over when this
+/// changes.
+pub(crate) fn run_id() -> u64 {
+    RUN.with(std::cell::Cell::get)
 }
 
 /// The seed of the current run.
