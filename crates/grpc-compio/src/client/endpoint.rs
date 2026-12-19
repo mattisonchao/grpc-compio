@@ -662,6 +662,14 @@ impl Endpoint {
         Ok(self)
     }
 
+    /// An endpoint whose every dial fails: for settings that can't be
+    /// applied, where falling back to weaker ones would be wrong.
+    #[cfg(feature = "tls")]
+    pub(crate) fn unusable(mut self) -> Self {
+        self.target = Target::InProcess(u64::MAX);
+        self
+    }
+
     /// Whether only peers on this machine may be dialed.
     pub(crate) fn is_local_only(&self) -> bool {
         self.local

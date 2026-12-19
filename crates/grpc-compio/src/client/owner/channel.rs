@@ -81,7 +81,13 @@ pub(crate) enum Action {
     /// Ask the resolver to look again.
     RequestResolution,
     /// Create an idle subchannel for `target`.
-    CreateSubchannel { id: SubchannelId, target: Target },
+    CreateSubchannel {
+        id: SubchannelId,
+        target: Target,
+        /// TLS the endpoint brings, which its connections use instead of
+        /// the channel's.
+        security: Option<DialSecurity>,
+    },
     /// Start connecting a subchannel.
     ConnectSubchannel { id: SubchannelId },
     /// The address went away: the subchannel takes no new calls, and closes
@@ -109,8 +115,43 @@ pub(crate) struct View<'a> {
 /// Marks the endpoints of `Channel::balance_list` by their index.
 struct ListIndex(usize);
 
+/// The transport security an endpoint brings in its attributes (a
+/// [`TransportSecurity`](crate::transport::TransportSecurity), as xDS sets it
+/// per cluster), compared by identity: endpoints at one address with
+/// different security get different subchannels.
+#[derive(Clone, Debug)]
+pub(crate) struct DialSecurity {
+    key: usize,
+    #[cfg(feature = "tls")]
+    pub(crate) tls: crate::transport::TransportSecurity,
+}
+
+impl PartialEq for DialSecurity {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for DialSecurity {}
+
+fn dial_security(attributes: &crate::client::lb::Attributes) -> Option<DialSecurity> {
+    #[cfg(feature = "tls")]
+    return attributes
+        .get::<crate::transport::TransportSecurity>()
+        .map(|tls| DialSecurity {
+            key: tls.key(),
+            tls: tls.clone(),
+        });
+    #[cfg(not(feature = "tls"))]
+    {
+        let _ = attributes;
+        None
+    }
+}
+
 struct Sub {
     target: Target,
+    security: Option<usize>,
     state: SubchannelState,
 }
 
@@ -131,7 +172,7 @@ pub(crate) struct ChannelOwner {
     /// What the policy wakes the driver with.
     waker: PolicyWaker,
     subchannels: BTreeMap<SubchannelId, Sub>,
-    by_target: HashMap<Target, SubchannelId>,
+    by_target: HashMap<(Target, Option<usize>), SubchannelId>,
     last_id: SubchannelId,
     /// What the policy last published.
     state: Connectivity,
@@ -410,22 +451,26 @@ impl ChannelOwner {
                     Some(ListIndex(i)) => Target::Endpoint(*i),
                     None => Target::Addresses(e.addresses.into()),
                 };
-                let id = match self.by_target.get(&target) {
+                let security = dial_security(&e.attributes);
+                let security_key = security.as_ref().map(|s| s.key);
+                let id = match self.by_target.get(&(target.clone(), security_key)) {
                     Some(id) => *id,
                     None => {
                         self.last_id += 1;
                         let id = self.last_id;
-                        self.by_target.insert(target.clone(), id);
+                        self.by_target.insert((target.clone(), security_key), id);
                         self.subchannels.insert(
                             id,
                             Sub {
                                 target: target.clone(),
+                                security: security_key,
                                 state: SubchannelState::Idle,
                             },
                         );
                         out.push(Action::CreateSubchannel {
                             id,
                             target: target.clone(),
+                            security,
                         });
                         id
                     }
@@ -471,7 +516,7 @@ impl ChannelOwner {
         }
         for id in removed {
             if let Some(sub) = self.subchannels.remove(&id) {
-                self.by_target.remove(&sub.target);
+                self.by_target.remove(&(sub.target, sub.security));
                 out.push(Action::RemoveSubchannel { id });
             }
         }

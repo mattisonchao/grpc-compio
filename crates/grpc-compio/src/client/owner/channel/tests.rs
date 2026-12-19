@@ -29,7 +29,7 @@ fn show(action: &Action) -> String {
         Action::StartResolver => "start resolver".into(),
         Action::StopResolver => "stop resolver".into(),
         Action::RequestResolution => "resolve now".into(),
-        Action::CreateSubchannel { id, target } => match target {
+        Action::CreateSubchannel { id, target, .. } => match target {
             Target::Addresses(a) => format!("create {id} {}", a[0].ip()),
             Target::Endpoint(i) => format!("create {id} endpoint {i}"),
         },

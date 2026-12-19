@@ -578,6 +578,14 @@ impl TransportSecurity {
         })
     }
 
+    /// Its identity: clones share it, separate builds don't.
+    pub(crate) fn key(&self) -> usize {
+        match &self.source {
+            Source::Fixed(config) => Arc::as_ptr(config) as usize,
+            Source::Reloading(reloading) => Arc::as_ptr(reloading) as *const () as usize,
+        }
+    }
+
     /// The TLS for dialing `host`.
     pub(crate) fn for_host(&self, host: &str) -> Result<ClientTls, Error> {
         let name = self.domain_name.as_deref().unwrap_or(host);

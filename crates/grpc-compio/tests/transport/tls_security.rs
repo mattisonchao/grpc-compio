@@ -922,4 +922,51 @@ fn rustls_configs_replace_the_other_tls_settings() {
             .tls_config(client.identity(pki.user.identity()))
             .is_err()
     );
+/// Hands out one update, then nothing more.
+struct OneUpdate(Option<grpc_compio::client::ResolverUpdate>);
+
+impl grpc_compio::client::NameResolver for OneUpdate {
+    async fn next(&mut self) -> Result<grpc_compio::client::ResolverUpdate, Status> {
+        match self.0.take() {
+            Some(update) => Ok(update),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// A resolved endpoint that carries a `TransportSecurity` attribute is
+/// dialed with it: per-endpoint TLS, as xDS sets it per cluster.
+#[test]
+fn an_endpoint_attribute_secures_its_subchannel() {
+    use grpc_compio::client::{Policy, ResolvedEndpoint, ResolverUpdate};
+    use grpc_compio::transport::TransportSecurity;
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = start(
+                Whoami,
+                Server::builder()
+                    .tls_config(ServerTlsConfig::new().identity(pki.server.identity()))
+                    .unwrap(),
+            )
+            .await;
+            let security =
+                TransportSecurity::new(ClientTlsConfig::new().ca_certificate(pki.ca())).unwrap();
+            let balanced = |endpoint: ResolvedEndpoint| {
+                Channel::balance_with(
+                    Endpoint::from_static("http://localhost"),
+                    OneUpdate(Some(ResolverUpdate::new([endpoint]))),
+                    Policy::RoundRobin,
+                )
+            };
+            let secured =
+                balanced(ResolvedEndpoint::new([server.addr]).with_attribute(security.clone()));
+            assert_eq!(whoami(secured).await.unwrap().auth, "tls/privacy");
+            // Without the attribute, the template's plaintext fails.
+            let plain = balanced(ResolvedEndpoint::new([server.addr]));
+            assert!(whoami(plain).await.is_err());
+            server.shutdown().await;
+        }
+    });
 }

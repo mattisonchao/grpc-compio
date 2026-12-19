@@ -988,7 +988,11 @@ async fn run(
                         drop(resolving.take());
                     }
                     Action::RequestResolution => resolve_now.push(()),
-                    Action::CreateSubchannel { id, target } => {
+                    Action::CreateSubchannel {
+                        id,
+                        target,
+                        security,
+                    } => {
                         let (mut endpoint, addresses) = source.endpoint_of(&target);
                         if !owner.checks_health() {
                             endpoint = endpoint.without_health_check();
@@ -999,6 +1003,7 @@ async fn run(
                                 .map_or_else(|| endpoint.uri().to_string(), |a| a.to_string());
                             node.subchannel(name)
                         });
+                        let endpoint = with_security(endpoint, security);
                         let handle =
                             SubchannelHandle::new(endpoint, addresses, sub, keep_alive.clone());
                         let task = rt::spawn(subchannel::run(id, handle.clone(), reports.clone()));
@@ -1199,4 +1204,24 @@ impl Drop for CallTally {
     fn drop(&mut self) {
         self.end(false);
     }
+/// The endpoint a subchannel dials: the channel's, secured as its resolved
+/// endpoint says. Security that can't be applied fails every dial rather
+/// than falling back to plaintext.
+fn with_security(
+    endpoint: Endpoint,
+    security: Option<super::owner::channel::DialSecurity>,
+) -> Endpoint {
+    #[cfg(feature = "tls")]
+    if let Some(security) = security {
+        return match endpoint.clone().transport_security(&security.tls) {
+            Ok(secured) => secured,
+            Err(error) => {
+                tracing::error!(%error, "cannot apply the endpoint's transport security");
+                endpoint.unusable()
+            }
+        };
+    }
+    #[cfg(not(feature = "tls"))]
+    let _ = security;
+    endpoint
 }
