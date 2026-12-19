@@ -107,6 +107,20 @@ pub(super) fn get<'v>(object: &'v Map<String, Value>, key: &str) -> Option<&'v V
     object.get(key).filter(|v| !v.is_null())
 }
 
+/// The value of `key`, or an error if it is absent.
+pub(super) fn required<'v>(
+    object: &'v Map<String, Value>,
+    key: &str,
+    path: &str,
+    errors: &mut Errors,
+) -> Option<&'v Value> {
+    let value = get(object, key);
+    if value.is_none() {
+        errors.add(&field(path, key), "field not present");
+    }
+    value
+}
+
 pub(super) fn object<'v>(
     value: &'v Value,
     path: &str,
@@ -141,6 +155,43 @@ pub(super) fn boolean(value: &Value, path: &str, errors: &mut Errors) -> Option<
         errors.add(path, "is not a boolean");
     }
     boolean
+}
+
+/// A number, or a string holding one (proto3 JSON allows both).
+pub(super) fn number(value: &Value, path: &str, errors: &mut Errors) -> Option<f64> {
+    let parsed = match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => {
+            errors.add(path, "is not a number");
+            return None;
+        }
+    };
+    let parsed = parsed.filter(|n| n.is_finite());
+    if parsed.is_none() {
+        errors.add(path, "failed to parse number");
+    }
+    parsed
+}
+
+/// An integer, as a number or a string.
+pub(super) fn integer(value: &Value, path: &str, errors: &mut Errors) -> Option<i64> {
+    let parsed = match value {
+        Value::Number(n) => n.as_i64().or_else(|| {
+            n.as_f64()
+                .filter(|f| f.fract() == 0.0 && f.abs() < 2f64.powi(63))
+                .map(|f| f as i64)
+        }),
+        Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => {
+            errors.add(path, "is not a number");
+            return None;
+        }
+    };
+    if parsed.is_none() {
+        errors.add(path, "failed to parse number");
+    }
+    parsed
 }
 
 /// A non-negative integer, as a number or a string.

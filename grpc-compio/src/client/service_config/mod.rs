@@ -28,6 +28,7 @@
 
 mod duration;
 mod json;
+mod policy;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -37,6 +38,7 @@ use serde_json::{Map, Value};
 
 pub use self::json::ServiceConfigError;
 use self::json::{Errors, field};
+pub use self::policy::{HedgingPolicy, MAX_ATTEMPTS_LIMIT, RetryPolicy, RetryThrottling};
 
 /// A parsed and validated service config.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,6 +50,7 @@ pub struct ServiceConfig {
     default: Option<usize>,
     load_balancing_config: Option<Value>,
     load_balancing_policy: Option<String>,
+    retry_throttling: Option<RetryThrottling>,
 }
 
 /// The settings for the calls one `methodConfig` entry names.
@@ -59,6 +62,9 @@ pub struct MethodConfig {
     wait_for_ready: Option<bool>,
     max_request_message_bytes: Option<usize>,
     max_response_message_bytes: Option<usize>,
+    // At most one of the two is set.
+    retry_policy: Option<RetryPolicy>,
+    hedging_policy: Option<HedgingPolicy>,
 }
 
 impl ServiceConfig {
@@ -90,6 +96,10 @@ impl ServiceConfig {
         if let Some(policy) = json::get(top, "loadBalancingPolicy") {
             self.load_balancing_policy =
                 json::string(policy, "loadBalancingPolicy", errors).map(str::to_owned);
+        }
+        if let Some(throttling) = json::get(top, "retryThrottling") {
+            self.retry_throttling =
+                policy::read_retry_throttling(throttling, "retryThrottling", errors);
         }
         if let Some(list) = json::get(top, "methodConfig")
             && let Some(list) = json::array(list, "methodConfig", errors)
@@ -191,6 +201,11 @@ impl ServiceConfig {
     pub fn load_balancing_policy(&self) -> Option<&str> {
         self.load_balancing_policy.as_deref()
     }
+
+    /// The retry throttling policy, shared by all calls to a server.
+    pub fn retry_throttling(&self) -> Option<&RetryThrottling> {
+        self.retry_throttling.as_ref()
+    }
 }
 
 impl std::str::FromStr for ServiceConfig {
@@ -218,7 +233,30 @@ impl MethodConfig {
         if let Some((v, p)) = read("maxResponseMessageBytes") {
             config.max_response_message_bytes = json::unsigned(v, &p, errors).map(size);
         }
+        let retry = read("retryPolicy");
+        let hedging = read("hedgingPolicy");
+        if let Some((v, p)) = &retry {
+            config.retry_policy = policy::read_retry_policy(v, p, errors);
+        }
+        if let Some((v, p)) = &hedging {
+            config.hedging_policy = policy::read_hedging_policy(v, p, errors);
+        }
+        if let (Some(_), Some((_, p))) = (retry, hedging) {
+            errors.add(&p, "cannot be set together with retryPolicy");
+        }
         config
+    }
+
+    /// How failed calls are retried. Never set together with
+    /// [`hedging_policy`](Self::hedging_policy).
+    pub fn retry_policy(&self) -> Option<&RetryPolicy> {
+        self.retry_policy.as_ref()
+    }
+
+    /// How calls are hedged. Never set together with
+    /// [`retry_policy`](Self::retry_policy).
+    pub fn hedging_policy(&self) -> Option<&HedgingPolicy> {
+        self.hedging_policy.as_ref()
     }
 
     /// The deadline for calls, from when they start (`timeout`). A shorter
