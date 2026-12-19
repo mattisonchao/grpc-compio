@@ -51,6 +51,19 @@ impl Pki {
         config
     }
 
+    /// A raw rustls server with this certificate (TLS 1.3, ALPN `h3`).
+    pub fn rustls_server(&self) -> rustls::ServerConfig {
+        let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(self.key.as_bytes()).unwrap();
+        let mut config = rustls::ServerConfig::builder_with_provider(provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![self.der()], key)
+            .unwrap();
+        config.alpn_protocols = vec![b"h3".to_vec()];
+        config
+    }
+
     fn der(&self) -> rustls::pki_types::CertificateDer<'static> {
         rustls::pki_types::CertificateDer::from_pem_slice(self.cert.as_bytes()).unwrap()
     }
