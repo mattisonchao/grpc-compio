@@ -137,6 +137,65 @@ fn a_dropped_scope_answers_with_nothing() {
     });
 }
 
+/// On compio-sim, the owner is core 1 of a simulated process and the asker
+/// core 0, as threads are on compio.
+#[cfg(compio_sim)]
+#[test]
+fn answers_from_another_core() {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    rt::test(|| async {
+        let done = Rc::new(Cell::new(false));
+        let main = RefCell::new(Some({
+            let done = done.clone();
+            async move {
+                let channelz = Channelz::new();
+                let id = Rc::new(Cell::new(None));
+                let stop = Rc::new(Cell::new(false));
+                let owner = compio_sim::process::spawn_on_core(1, {
+                    let (channelz, id, stop) = (channelz.clone(), id.clone(), stop.clone());
+                    async move {
+                        let server = channelz.server("other core");
+                        server.calls().call_started();
+                        id.set(Some(server.id()));
+                        // Keep the core running (its pump answers) until told.
+                        while !stop.get() {
+                            rt::sleep(Duration::from_millis(5)).await;
+                        }
+                    }
+                });
+                let id = loop {
+                    if let Some(id) = id.get() {
+                        break id;
+                    }
+                    rt::sleep(Duration::from_millis(1)).await;
+                };
+                let info = channelz.server_info(id).await.unwrap();
+                assert_eq!(info.calls.started, 1);
+                stop.set(true);
+                owner.await.unwrap();
+                assert!(channelz.server_info(id).await.is_none());
+                done.set(true);
+            }
+        }));
+        compio_sim::process::Builder::new("node")
+            .cores(2)
+            .spawn(move || {
+                let body = main.borrow_mut().take();
+                async move {
+                    if let Some(body) = body {
+                        body.await;
+                    }
+                }
+            });
+        while !done.get() {
+            rt::sleep(Duration::from_millis(1)).await;
+        }
+    });
+}
+
+#[cfg(not(compio_sim))]
 #[test]
 fn answers_from_another_thread() {
     #[cfg(not(grpc_compio_sim))]
