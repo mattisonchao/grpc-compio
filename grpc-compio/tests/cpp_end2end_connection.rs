@@ -218,8 +218,6 @@ mod sim_only {
     // keepalive_timeout.cc: KeepaliveTimeout, which also checks that the
     // call's status says the keep-alive ping went unanswered.
     #[test]
-    #[ignore = "a call failed by the client's keep-alive says \"broken pipe\", not why: \
-                the keep-alive reason is only logged"]
     fn cpp_keepalive_timeout_reason() {
         rt::test(|| async {
             let err = keepalive_timeout().await;
