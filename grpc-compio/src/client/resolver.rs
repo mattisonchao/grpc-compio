@@ -20,8 +20,8 @@ const MAX_RETRY: Duration = Duration::from_secs(30);
 /// Produces the addresses of the servers a balanced channel spreads calls
 /// across, and updates to them.
 ///
-/// A balanced channel calls [`next`](Resolver::next) in a loop on its own
-/// task and hands each list to its load-balancing policy, which connects to
+/// A channel made with [`Channel::balance_with`](super::Channel::balance_with)
+/// calls [`next`](Resolver::next) in a loop on its own task and hands each list to its load-balancing policy, which connects to
 /// new addresses and drops the ones that are gone. Implement it to find
 /// servers in a registry such as Kubernetes or Consul.
 ///

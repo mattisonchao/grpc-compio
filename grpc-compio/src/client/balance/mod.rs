@@ -7,9 +7,7 @@
 //! [`Controller`]: create, connect and remove subchannels, publish the state
 //! calls see, and ask the resolver to look again.
 
-// The balanced channel is the next step.
-#![allow(dead_code)]
-
+mod channel;
 mod pick_first;
 mod round_robin;
 #[cfg(test)]
@@ -22,6 +20,7 @@ use std::rc::Rc;
 
 use http::Uri;
 
+pub(crate) use self::channel::Balancer;
 use self::pick_first::PickFirst;
 use self::round_robin::RoundRobin;
 use super::connection::Connection;

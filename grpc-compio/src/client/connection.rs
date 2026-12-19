@@ -98,13 +98,11 @@ impl Connection {
 
     /// The HTTP/2 connection, dialed now if there is none. Fails at once
     /// while backing off after a failed dial.
-    #[allow(dead_code)] // Used by balanced channels.
     pub(crate) async fn connect(self: &Rc<Self>) -> Result<Rc<Http2>, Status> {
         self.transport(false).await
     }
 
     /// Until when the connection backs off after a failed dial.
-    #[allow(dead_code)] // Used by balanced channels.
     pub(crate) fn backoff_until(&self) -> Option<Instant> {
         match &*self.transport.borrow() {
             Transport::Failed { until, .. } if rt::now() < *until => Some(*until),
@@ -378,7 +376,6 @@ impl Http2 {
     }
 
     /// Waits until the connection has ended.
-    #[allow(dead_code)] // Used by balanced channels.
     pub(crate) async fn ended(&self) {
         poll_fn(|cx| self.ended.poll_set(cx)).await
     }
