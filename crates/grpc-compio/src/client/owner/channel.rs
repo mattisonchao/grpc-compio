@@ -94,6 +94,8 @@ pub(crate) struct View<'a> {
     pub(crate) state: &'a Connectivity,
     pub(crate) picker: &'a Rc<dyn EndpointPicker>,
     pub(crate) config_selector: Option<&'a Rc<dyn ConfigSelector>>,
+    /// Whether a resolver result has arrived (always, without a resolver).
+    pub(crate) resolved: bool,
 }
 
 /// Marks the endpoints of `Channel::balance_list` by their index.
@@ -200,6 +202,7 @@ impl ChannelOwner {
             state: &self.state,
             picker: &self.picker,
             config_selector: self.config_selector.as_ref(),
+            resolved: self.latest.is_some(),
         }
     }
 
@@ -494,6 +497,7 @@ pub(crate) struct Snapshot<H> {
     ready: Box<[H]>,
     ready_ids: Box<[SubchannelId]>,
     config_selector: Option<Rc<dyn ConfigSelector>>,
+    resolved: bool,
 }
 
 impl<H> std::fmt::Debug for Snapshot<H> {
@@ -540,6 +544,7 @@ impl<H> Snapshot<H> {
             ready: Box::new([]),
             ready_ids: Box::new([]),
             config_selector: None,
+            resolved: false,
         }
     }
 
@@ -557,6 +562,7 @@ impl<H> Snapshot<H> {
             ready,
             ready_ids,
             config_selector: view.config_selector.cloned(),
+            resolved: view.resolved,
         }
     }
 
@@ -614,6 +620,11 @@ impl<H> Snapshot<H> {
             Connectivity::Ready => ConnectivityState::Ready,
             Connectivity::TransientFailure(_) => ConnectivityState::TransientFailure,
         }
+    }
+
+    /// Whether the channel has had a resolver result.
+    pub(crate) fn is_resolved(&self) -> bool {
+        self.resolved
     }
 
     pub(crate) fn config_selector(&self) -> Option<&Rc<dyn ConfigSelector>> {

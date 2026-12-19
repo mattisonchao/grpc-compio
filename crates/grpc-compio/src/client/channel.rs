@@ -263,6 +263,25 @@ impl ChannelShared {
         let cancel = request.remove_cancellation_handle();
         let asked_to_wait = request.wait_for_ready();
         let (mut metadata, mut extensions, ()) = request.into_parts();
+        // A call made before the resolver's first result waits for it, so
+        // that the resolver's config selector (xDS routes) configures it
+        // (gRFC A31).
+        if matches!(*self.source, Source::Resolver(_)) && !self.board.current().0.is_resolved() {
+            self.start();
+            // Waking the channel starts its resolver.
+            self.commands.push(Command::ExitIdle);
+            let (deadline, _) = deadline_of(&metadata, self.default_timeout);
+            let resolved = async {
+                loop {
+                    let (snapshot, version) = self.board.current();
+                    if snapshot.is_resolved() {
+                        return Ok(());
+                    }
+                    self.board.changed(version).await;
+                }
+            };
+            bounded(deadline, cancel.as_ref(), resolved).await?;
+        }
         let selector = self.config_selector();
         let config = selector.select(path, &metadata)?;
         // Started first, so the channel is in channelz to count this call.
