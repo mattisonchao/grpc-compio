@@ -209,3 +209,118 @@ fn http3_needs_tls() {
         let _ = Code::Ok;
     });
 }
+
+/// Adds to the `value` of every request and response message it sees, and
+/// logs the end of the call.
+struct AddHook {
+    to_request: i64,
+    to_response: i64,
+    ends: Rc<std::cell::RefCell<Vec<Code>>>,
+}
+
+fn add(message: bytes::Bytes, add: i64) -> Result<bytes::Bytes, Status> {
+    use prost::Message as _;
+    let mut n = Num::decode(message).map_err(|e| Status::internal(e.to_string()))?;
+    n.value += add;
+    Ok(n.encode_to_vec().into())
+}
+
+impl grpc_compio::service::CallHook for AddHook {
+    fn on_request(&self, message: bytes::Bytes) -> Result<bytes::Bytes, Status> {
+        add(message, self.to_request)
+    }
+
+    fn on_response(&self, message: bytes::Bytes) -> Result<bytes::Bytes, Status> {
+        add(message, self.to_response)
+    }
+
+    fn on_end(&self, status: &mut Status) {
+        self.ends.borrow_mut().push(status.code());
+    }
+}
+
+/// Server side: adds 100 to requests and 1000 to responses.
+struct ServerAdds(Rc<std::cell::RefCell<Vec<Code>>>);
+
+impl grpc_compio::service::Layer for ServerAdds {
+    async fn call(&self, mut call: Call, next: grpc_compio::service::Next<'_>) -> Status {
+        call.hook(AddHook {
+            to_request: 100,
+            to_response: 1000,
+            ends: self.0.clone(),
+        });
+        next.run(call).await
+    }
+}
+
+/// Client side: adds 10 to requests and 10000 to responses.
+struct ClientAdds(Rc<std::cell::RefCell<Vec<Code>>>);
+
+impl grpc_compio::service::ClientLayer for ClientAdds {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        next: grpc_compio::service::ClientNext<'_>,
+    ) -> Result<grpc_compio::client::ClientStream, Status> {
+        let stream = next.run(path, request).await?;
+        stream.hook(AddHook {
+            to_request: 10,
+            to_response: 10000,
+            ends: self.0.clone(),
+        });
+        Ok(stream)
+    }
+}
+
+/// Layers and hooks work the same on HTTP/3 as on h2, on both sides.
+#[test]
+fn layers_and_hooks_work_over_http3() {
+    rt::block_on(async {
+        let pki = certs::Pki::new();
+        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let socket = std::net::UdpSocket::bind(addr).unwrap();
+        let stop = Trigger::default();
+        let server_ends = Rc::default();
+        let mut server = Server::builder()
+            .tls_config(pki.server())
+            .unwrap()
+            .layer(ServerAdds(Rc::clone(&server_ends)));
+        let router = server.add_service(Svc::default());
+        let serving =
+            rt::spawn(router.serve_with_http3_listeners(listener, socket, stop.clone().wait()));
+        let running = Running {
+            addr,
+            client_tls: pki.client(),
+            stop,
+            serving,
+        };
+        for http3 in [false, true] {
+            let client_ends = Rc::default();
+            let channel = running
+                .client(http3)
+                .inner()
+                .clone()
+                .layer(ClientAdds(Rc::clone(&client_ends)));
+            let c = Client::new(channel);
+            let reply = c
+                .unary(
+                    Request::new(Num { value: 0 }),
+                    "/test.Svc/Sleep",
+                    Codec::default(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(reply.into_inner().value, 11110, "http3: {http3}");
+            assert_eq!(*client_ends.borrow(), [Code::Ok], "http3: {http3}");
+            c.inner().close();
+        }
+        rt::sleep(Duration::from_millis(20)).await;
+        assert_eq!(*server_ends.borrow(), [Code::Ok, Code::Ok]);
+        running.stop.fire();
+        running.serving.await.unwrap().unwrap();
+    });
+}
