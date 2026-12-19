@@ -106,7 +106,19 @@ publish-check:
 
 # Publish the crates to crates.io, in dependency order (needs CARGO_REGISTRY_TOKEN).
 publish:
-    for crate in {{published}}; do cargo publish -p "$crate"; done
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # A rerun skips the crates this version already published.
+    version=$(cargo metadata --no-deps --format-version 1 \
+        | jq -r '.packages[] | select(.name == "grpc-compio") | .version')
+    for crate in {{published}}; do
+        if curl -sf -A "grpc-compio-release (github.com/mattisonchao/grpc-compio)" \
+            "https://crates.io/api/v1/crates/$crate/$version" > /dev/null; then
+            echo "$crate $version is already on crates.io; skipping"
+        else
+            cargo publish -p "$crate"
+        fi
+    done
 
 # Everything a release must pass: the full check, more simulator seeds, interop and packaging.
 release-check: check (sim-test "1000") interop publish-check
