@@ -37,20 +37,6 @@ impl Pki {
         ClientTlsConfig::new().ca_certificate(Certificate::from_pem(&self.cert))
     }
 
-    /// A raw rustls server with this certificate (TLS 1.3, ALPN `h3`).
-    pub fn rustls_server(&self) -> rustls::ServerConfig {
-        let cert = self.der();
-        let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(self.key.as_bytes()).unwrap();
-        let mut config = rustls::ServerConfig::builder_with_provider(provider())
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert], key)
-            .unwrap();
-        config.alpn_protocols = vec![b"h3".to_vec()];
-        config
-    }
-
     /// A raw rustls client that trusts this certificate (TLS 1.3, ALPN
     /// `h3`).
     pub fn rustls_client(&self) -> rustls::ClientConfig {

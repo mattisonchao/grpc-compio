@@ -2,7 +2,7 @@
 //! connections, and their request streams.
 
 use std::future::{Future, poll_fn};
-use std::io;
+
 use std::net::SocketAddr;
 use std::pin::pin;
 use std::rc::Rc;
@@ -28,14 +28,11 @@ impl Router {
     /// Serves over HTTP/3 on UDP `addr`, on the current core, until the
     /// process ends. Experimental.
     ///
-    /// `tls` must allow TLS 1.3, which QUIC requires; with no ALPN protocols
-    /// set, `h3` is used.
-    pub async fn serve_http3(
-        self,
-        addr: SocketAddr,
-        tls: rustls::ServerConfig,
-    ) -> Result<(), Error> {
-        self.serve_http3_with_shutdown(addr, tls, std::future::pending())
+    /// HTTP/3 runs over TLS only: it takes the server's
+    /// [`tls_config`](crate::transport::Server::tls_config), with ALPN `h3`
+    /// instead of `h2`, and fails with [`Error::Tls`] without one.
+    pub async fn serve_http3(self, addr: SocketAddr) -> Result<(), Error> {
+        self.serve_http3_with_shutdown(addr, std::future::pending())
             .await
     }
 
@@ -44,12 +41,11 @@ impl Router {
     pub async fn serve_http3_with_shutdown(
         self,
         addr: SocketAddr,
-        tls: rustls::ServerConfig,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
         let socket =
             std::net::UdpSocket::bind(addr).map_err(|source| Error::Bind { addr, source })?;
-        self.serve_http3_with_socket(socket, tls, signal).await
+        self.serve_http3_with_socket(socket, signal).await
     }
 
     /// Serves over HTTP/3 on a UDP socket the application bound itself (for
@@ -61,10 +57,9 @@ impl Router {
     pub async fn serve_http3_with_socket(
         self,
         socket: std::net::UdpSocket,
-        tls: rustls::ServerConfig,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        let quic = quic_config(&self.config, tls)?;
+        let quic = quic_config(&self.config)?;
         socket.set_nonblocking(true)?;
         let socket = compio::net::UdpSocket::from_std(socket)?;
         let endpoint = Endpoint::new(socket, EndpointConfig::default(), Some(quic), None)?;
@@ -107,10 +102,13 @@ impl Router {
 }
 
 /// The QUIC settings of the endpoint, from the server's.
-fn quic_config(config: &Config, tls: rustls::ServerConfig) -> Result<ServerConfig, Error> {
-    let tls = super::with_alpn(tls);
-    let crypto = QuicServerConfig::try_from(tls)
-        .map_err(|e| Error::Io(io::Error::new(io::ErrorKind::InvalidInput, e)))?;
+fn quic_config(config: &Config) -> Result<ServerConfig, Error> {
+    let tls = config
+        .tls
+        .as_ref()
+        .ok_or_else(|| Error::Tls("HTTP/3 needs a TLS config (Server::tls_config)".to_owned()))?;
+    let crypto = QuicServerConfig::try_from(tls.rustls_config(super::ALPN))
+        .map_err(|e| Error::Tls(format!("HTTP/3 needs TLS 1.3: {e}")))?;
     let mut transport = TransportConfig::default();
     transport
         .stream_receive_window(VarInt::from_u32(config.initial_stream_window_size))
