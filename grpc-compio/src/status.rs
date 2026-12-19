@@ -1,888 +1,165 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic 0.14.11 src/status.rs for grpc-compio.
-
-use std::{borrow::Cow, error::Error, fmt, sync::Arc};
+use std::error::Error;
+use std::fmt;
+use std::io;
+use std::sync::Arc;
 
 use base64::Engine as _;
 use bytes::Bytes;
-use http::{
-    HeaderName,
-    header::{HeaderMap, HeaderValue},
-};
+use http::{HeaderMap, HeaderName, HeaderValue};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode, percent_encode};
-use tracing::{debug, trace, warn};
 
-use crate::metadata::GRPC_CONTENT_TYPE;
-use crate::metadata::MetadataMap;
+use crate::metadata::{GRPC_CONTENT_TYPE, MetadataMap};
+use crate::util::base64::{STANDARD, STANDARD_NO_PAD};
 
-const ENCODING_SET: &AsciiSet = &CONTROLS
-    .add(b' ')
-    .add(b'"')
-    .add(b'#')
-    .add(b'%')
-    .add(b'<')
-    .add(b'>')
-    .add(b'`')
-    .add(b'?')
-    .add(b'{')
-    .add(b'}');
+type DynError = dyn Error + Send + Sync + 'static;
 
-/// A gRPC status describing the result of an RPC call.
+/// Bytes escaped in `grpc-message`. The spec requires escaping everything
+/// outside printable ASCII and `%`; spaces are escaped too, which every
+/// decoder accepts.
+const MESSAGE_ESCAPES: &AsciiSet = &CONTROLS.add(b' ').add(b'%');
+
+/// The canonical gRPC status codes.
 ///
-/// Values can be created using the `new` function or one of the specialized
-/// associated functions.
-/// ```rust
-/// # use grpc_compio::{Status, Code};
-/// let status1 = Status::new(Code::InvalidArgument, "name is invalid");
-/// let status2 = Status::invalid_argument("name is invalid");
+/// The numbering and meanings follow gRPC's [status code reference].
 ///
-/// assert_eq!(status1.code(), Code::InvalidArgument);
-/// assert_eq!(status1.code(), status2.code());
-/// ```
-#[derive(Clone)]
-pub struct Status(Box<StatusInner>);
-
-/// Box the contents of Status to avoid large error variants
-#[derive(Clone)]
-struct StatusInner {
-    /// The gRPC status code, found in the `grpc-status` header.
-    code: Code,
-    /// A relevant error message, found in the `grpc-message` header.
-    message: String,
-    /// Binary opaque details, found in the `grpc-status-details-bin` header.
-    details: Bytes,
-    /// Custom metadata, found in the user-defined headers.
-    /// If the metadata contains any headers with names reserved either by the gRPC spec
-    /// or by `Status` fields above, they will be ignored.
-    metadata: MetadataMap,
-    /// Optional underlying error.
-    source: Option<Arc<dyn Error + Send + Sync + 'static>>,
-}
-
-impl StatusInner {
-    fn into_status(self) -> Status {
-        Status(Box::new(self))
-    }
-}
-
-/// gRPC status codes used by [`Status`].
-///
-/// These variants match the [gRPC status codes].
-///
-/// [gRPC status codes]: https://github.com/grpc/grpc/blob/master/doc/statuscodes.md#status-codes-and-their-use-in-grpc
+/// [status code reference]: https://github.com/grpc/grpc/blob/master/doc/statuscodes.md
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Code {
-    /// The operation completed successfully.
+    /// Success; not an error.
     Ok = 0,
-
-    /// The operation was cancelled.
+    /// The caller cancelled the operation.
     Cancelled = 1,
-
-    /// Unknown error.
+    /// An error with no better fitting code, or from an unknown error space.
     Unknown = 2,
-
-    /// Client specified an invalid argument.
+    /// The request was malformed, whatever the state of the system.
     InvalidArgument = 3,
-
-    /// Deadline expired before operation could complete.
+    /// The deadline passed before the operation finished.
     DeadlineExceeded = 4,
-
-    /// Some requested entity was not found.
+    /// The requested entity does not exist.
     NotFound = 5,
-
-    /// Some entity that we attempted to create already exists.
+    /// The entity to be created is already there.
     AlreadyExists = 6,
-
-    /// The caller does not have permission to execute the specified operation.
+    /// The caller is not allowed to do this.
     PermissionDenied = 7,
-
-    /// Some resource has been exhausted.
+    /// A quota or limit ran out, such as memory or a per-user rate.
     ResourceExhausted = 8,
-
-    /// The system is not in a state required for the operation's execution.
+    /// The system is not in the state the operation needs.
     FailedPrecondition = 9,
-
-    /// The operation was aborted.
+    /// The operation was abandoned, typically because of a concurrency
+    /// conflict.
     Aborted = 10,
-
-    /// Operation was attempted past the valid range.
+    /// The operation went past the valid range, such as reading past the end.
     OutOfRange = 11,
-
-    /// Operation is not implemented or not supported.
+    /// The operation is not implemented or not supported.
     Unimplemented = 12,
-
-    /// Internal error.
+    /// An invariant the system relies on was broken.
     Internal = 13,
-
-    /// The service is currently unavailable.
+    /// The service cannot be reached right now; retrying later may help.
     Unavailable = 14,
-
-    /// Unrecoverable data loss or corruption.
+    /// Data was lost or corrupted beyond recovery.
     DataLoss = 15,
-
-    /// The request does not have valid authentication credentials
+    /// The caller's identity could not be established.
     Unauthenticated = 16,
 }
 
+/// Every code, indexed by its number.
+const CODES: [Code; 17] = [
+    Code::Ok,
+    Code::Cancelled,
+    Code::Unknown,
+    Code::InvalidArgument,
+    Code::DeadlineExceeded,
+    Code::NotFound,
+    Code::AlreadyExists,
+    Code::PermissionDenied,
+    Code::ResourceExhausted,
+    Code::FailedPrecondition,
+    Code::Aborted,
+    Code::OutOfRange,
+    Code::Unimplemented,
+    Code::Internal,
+    Code::Unavailable,
+    Code::DataLoss,
+    Code::Unauthenticated,
+];
+
+/// `grpc-status` values, indexed by code number.
+const CODE_DIGITS: [&str; 17] = [
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+];
+
 impl Code {
-    /// Get description of this `Code`.
-    /// ```
-    /// fn make_grpc_request() -> grpc_compio::Code {
-    ///     // ...
-    ///     grpc_compio::Code::Ok
-    /// }
-    /// let code = make_grpc_request();
-    /// println!("Operation completed. Human readable description: {}", code.description());
-    /// ```
-    /// If you only need description in `println`, `format`, `log` and other
-    /// formatting contexts, you may want to use `Display` impl for `Code`
-    /// instead.
-    pub fn description(&self) -> &'static str {
-        match self {
-            Code::Ok => "The operation completed successfully",
-            Code::Cancelled => "The operation was cancelled",
-            Code::Unknown => "Unknown error",
-            Code::InvalidArgument => "Client specified an invalid argument",
-            Code::DeadlineExceeded => "Deadline expired before operation could complete",
-            Code::NotFound => "Some requested entity was not found",
-            Code::AlreadyExists => "Some entity that we attempted to create already exists",
-            Code::PermissionDenied => {
-                "The caller does not have permission to execute the specified operation"
-            }
-            Code::ResourceExhausted => "Some resource has been exhausted",
-            Code::FailedPrecondition => {
-                "The system is not in a state required for the operation's execution"
-            }
-            Code::Aborted => "The operation was aborted",
-            Code::OutOfRange => "Operation was attempted past the valid range",
-            Code::Unimplemented => "Operation is not implemented or not supported",
-            Code::Internal => "Internal error",
-            Code::Unavailable => "The service is currently unavailable",
-            Code::DataLoss => "Unrecoverable data loss or corruption",
-            Code::Unauthenticated => "The request does not have valid authentication credentials",
-        }
-    }
-}
-
-impl std::fmt::Display for Code {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(self.description(), f)
-    }
-}
-
-// ===== impl Status =====
-
-impl Status {
-    /// Create a new `Status` with the associated code and message.
-    pub fn new(code: Code, message: impl Into<String>) -> Status {
-        StatusInner {
-            code,
-            message: message.into(),
-            details: Bytes::new(),
-            metadata: MetadataMap::new(),
-            source: None,
-        }
-        .into_status()
-    }
-
-    /// The operation completed successfully.
-    pub fn ok(message: impl Into<String>) -> Status {
-        Status::new(Code::Ok, message)
-    }
-
-    /// The operation was cancelled (typically by the caller).
-    pub fn cancelled(message: impl Into<String>) -> Status {
-        Status::new(Code::Cancelled, message)
-    }
-
-    /// Unknown error. An example of where this error may be returned is if a
-    /// `Status` value received from another address space belongs to an error-space
-    /// that is not known in this address space. Also errors raised by APIs that
-    /// do not return enough error information may be converted to this error.
-    pub fn unknown(message: impl Into<String>) -> Status {
-        Status::new(Code::Unknown, message)
-    }
-
-    /// Client specified an invalid argument. Note that this differs from
-    /// `FailedPrecondition`. `InvalidArgument` indicates arguments that are
-    /// problematic regardless of the state of the system (e.g., a malformed file
-    /// name).
-    pub fn invalid_argument(message: impl Into<String>) -> Status {
-        Status::new(Code::InvalidArgument, message)
-    }
-
-    /// Deadline expired before operation could complete. For operations that
-    /// change the state of the system, this error may be returned even if the
-    /// operation has completed successfully. For example, a successful response
-    /// from a server could have been delayed long enough for the deadline to
-    /// expire.
-    pub fn deadline_exceeded(message: impl Into<String>) -> Status {
-        Status::new(Code::DeadlineExceeded, message)
-    }
-
-    /// Some requested entity (e.g., file or directory) was not found.
-    pub fn not_found(message: impl Into<String>) -> Status {
-        Status::new(Code::NotFound, message)
-    }
-
-    /// Some entity that we attempted to create (e.g., file or directory) already
-    /// exists.
-    pub fn already_exists(message: impl Into<String>) -> Status {
-        Status::new(Code::AlreadyExists, message)
-    }
-
-    /// The caller does not have permission to execute the specified operation.
-    /// `PermissionDenied` must not be used for rejections caused by exhausting
-    /// some resource (use `ResourceExhausted` instead for those errors).
-    /// `PermissionDenied` must not be used if the caller cannot be identified
-    /// (use `Unauthenticated` instead for those errors).
-    pub fn permission_denied(message: impl Into<String>) -> Status {
-        Status::new(Code::PermissionDenied, message)
-    }
-
-    /// Some resource has been exhausted, perhaps a per-user quota, or perhaps
-    /// the entire file system is out of space.
-    pub fn resource_exhausted(message: impl Into<String>) -> Status {
-        Status::new(Code::ResourceExhausted, message)
-    }
-
-    /// Operation was rejected because the system is not in a state required for
-    /// the operation's execution. For example, directory to be deleted may be
-    /// non-empty, an rmdir operation is applied to a non-directory, etc.
-    ///
-    /// A litmus test that may help a service implementor in deciding between
-    /// `FailedPrecondition`, `Aborted`, and `Unavailable`:
-    /// (a) Use `Unavailable` if the client can retry just the failing call.
-    /// (b) Use `Aborted` if the client should retry at a higher-level (e.g.,
-    ///     restarting a read-modify-write sequence).
-    /// (c) Use `FailedPrecondition` if the client should not retry until the
-    ///     system state has been explicitly fixed.  E.g., if an "rmdir" fails
-    ///     because the directory is non-empty, `FailedPrecondition` should be
-    ///     returned since the client should not retry unless they have first
-    ///     fixed up the directory by deleting files from it.
-    pub fn failed_precondition(message: impl Into<String>) -> Status {
-        Status::new(Code::FailedPrecondition, message)
-    }
-
-    /// The operation was aborted, typically due to a concurrency issue like
-    /// sequencer check failures, transaction aborts, etc.
-    ///
-    /// See litmus test above for deciding between `FailedPrecondition`,
-    /// `Aborted`, and `Unavailable`.
-    pub fn aborted(message: impl Into<String>) -> Status {
-        Status::new(Code::Aborted, message)
-    }
-
-    /// Operation was attempted past the valid range. E.g., seeking or reading
-    /// past end of file.
-    ///
-    /// Unlike `InvalidArgument`, this error indicates a problem that may be
-    /// fixed if the system state changes. For example, a 32-bit file system will
-    /// generate `InvalidArgument` if asked to read at an offset that is not in the
-    /// range [0,2^32-1], but it will generate `OutOfRange` if asked to read from
-    /// an offset past the current file size.
-    ///
-    /// There is a fair bit of overlap between `FailedPrecondition` and
-    /// `OutOfRange`. We recommend using `OutOfRange` (the more specific error)
-    /// when it applies so that callers who are iterating through a space can
-    /// easily look for an `OutOfRange` error to detect when they are done.
-    pub fn out_of_range(message: impl Into<String>) -> Status {
-        Status::new(Code::OutOfRange, message)
-    }
-
-    /// Operation is not implemented or not supported/enabled in this service.
-    pub fn unimplemented(message: impl Into<String>) -> Status {
-        Status::new(Code::Unimplemented, message)
-    }
-
-    /// Internal errors. Means some invariants expected by underlying system has
-    /// been broken. If you see one of these errors, something is very broken.
-    pub fn internal(message: impl Into<String>) -> Status {
-        Status::new(Code::Internal, message)
-    }
-
-    /// The service is currently unavailable.  This is a most likely a transient
-    /// condition and may be corrected by retrying with a back-off.
-    ///
-    /// See litmus test above for deciding between `FailedPrecondition`,
-    /// `Aborted`, and `Unavailable`.
-    pub fn unavailable(message: impl Into<String>) -> Status {
-        Status::new(Code::Unavailable, message)
-    }
-
-    /// Unrecoverable data loss or corruption.
-    pub fn data_loss(message: impl Into<String>) -> Status {
-        Status::new(Code::DataLoss, message)
-    }
-
-    /// The request does not have valid authentication credentials for the
-    /// operation.
-    pub fn unauthenticated(message: impl Into<String>) -> Status {
-        Status::new(Code::Unauthenticated, message)
-    }
-
-    pub(crate) fn from_error_generic(
-        err: impl Into<Box<dyn Error + Send + Sync + 'static>>,
-    ) -> Status {
-        Self::from_error(err.into())
-    }
-
-    /// Create a `Status` from various types of `Error`.
-    ///
-    /// Inspects the error source chain for recognizable errors, including statuses and HTTP/2
-    /// errors, and attempts to map them to a `Status`, or else returns an Unknown `Status`.
-    pub fn from_error(err: Box<dyn Error + Send + Sync + 'static>) -> Status {
-        Status::try_from_error(err).unwrap_or_else(|err| {
-            let mut status = Status::new(Code::Unknown, err.to_string());
-            status.0.source = Some(err.into());
-            status
-        })
-    }
-
-    /// Create a `Status` from various types of `Error`.
-    ///
-    /// Returns the error if a status could not be created.
-    ///
-    /// # Downcast stability
-    /// This function does not provide any stability guarantees around how it will downcast errors into
-    /// status codes.
-    pub fn try_from_error(
-        err: Box<dyn Error + Send + Sync + 'static>,
-    ) -> Result<Status, Box<dyn Error + Send + Sync + 'static>> {
-        let err = match err.downcast::<Status>() {
-            Ok(status) => {
-                return Ok(*status);
-            }
-            Err(err) => err,
-        };
-
-        let err = match err.downcast::<h2::Error>() {
-            Ok(h2) => {
-                return Ok(Status::from_h2_error(h2));
-            }
-            Err(err) => err,
-        };
-
-        if let Some(mut status) = find_status_in_source_chain(&*err) {
-            status.0.source = Some(err.into());
-            return Ok(status);
-        }
-
-        Err(err)
-    }
-
-    // FIXME: bubble this into `transport` and expose generic http2 reasons.
-
-    fn from_h2_error(err: Box<h2::Error>) -> Status {
-        let code = Self::code_from_h2(&err);
-
-        let mut status = Self::new(code, format!("h2 protocol error: {err}"));
-        status.0.source = Some(Arc::new(*err));
-        status
-    }
-
-    fn code_from_h2(err: &h2::Error) -> Code {
-        // See https://github.com/grpc/grpc/blob/3977c30/doc/PROTOCOL-HTTP2.md#errors
-        match err.reason() {
-            // NO_ERROR on a RST_STREAM means the peer reset the stream without a gRPC status.
-            // Per the spec this is still a protocol violation and must be mapped to INTERNAL.
-            Some(h2::Reason::NO_ERROR)
-            | Some(h2::Reason::PROTOCOL_ERROR)
-            | Some(h2::Reason::INTERNAL_ERROR)
-            | Some(h2::Reason::FLOW_CONTROL_ERROR)
-            | Some(h2::Reason::SETTINGS_TIMEOUT)
-            | Some(h2::Reason::FRAME_SIZE_ERROR)
-            | Some(h2::Reason::COMPRESSION_ERROR)
-            | Some(h2::Reason::CONNECT_ERROR) => Code::Internal,
-            Some(h2::Reason::REFUSED_STREAM) => Code::Unavailable,
-            Some(h2::Reason::CANCEL) => Code::Cancelled,
-            Some(h2::Reason::ENHANCE_YOUR_CALM) => Code::ResourceExhausted,
-            Some(h2::Reason::INADEQUATE_SECURITY) => Code::PermissionDenied,
-
-            _ => Code::Unknown,
-        }
-    }
-
-    fn to_h2_error(&self) -> h2::Error {
-        // conservatively transform to h2 error codes...
-        let reason = match self.code() {
-            Code::Cancelled => h2::Reason::CANCEL,
-            _ => h2::Reason::INTERNAL_ERROR,
-        };
-
-        reason.into()
-    }
-
-    pub(crate) fn map_error<E>(err: E) -> Status
-    where
-        E: Into<Box<dyn Error + Send + Sync>>,
-    {
-        let err: Box<dyn Error + Send + Sync> = err.into();
-        Status::from_error(err)
-    }
-
-    /// Extract a `Status` from an HTTP `HeaderMap`.
-    pub fn from_header_map(header_map: &HeaderMap) -> Option<Status> {
-        let code = Code::from_bytes(header_map.get(Self::GRPC_STATUS)?.as_ref());
-
-        let error_message = match header_map.get(Self::GRPC_MESSAGE) {
-            Some(header) => percent_decode(header.as_bytes())
-                .decode_utf8()
-                .map(|cow| cow.to_string()),
-            None => Ok(String::new()),
-        };
-
-        let details = match header_map.get(Self::GRPC_STATUS_DETAILS) {
-            Some(header) => crate::util::base64::STANDARD
-                .decode(header.as_bytes())
-                .expect("Invalid status header, expected base64 encoded value")
-                .into(),
-            None => Bytes::new(),
-        };
-
-        let other_headers = {
-            let mut header_map = header_map.clone();
-            header_map.remove(Self::GRPC_STATUS);
-            header_map.remove(Self::GRPC_MESSAGE);
-            header_map.remove(Self::GRPC_STATUS_DETAILS);
-            header_map
-        };
-
-        let (code, message) = match error_message {
-            Ok(message) => (code, message),
-            Err(e) => {
-                let error_message = format!("Error deserializing status message header: {e}");
-                warn!(error_message);
-                (Code::Unknown, error_message)
-            }
-        };
-
-        Some(
-            StatusInner {
-                code,
-                message,
-                details,
-                metadata: MetadataMap::from_headers(other_headers),
-                source: None,
-            }
-            .into_status(),
-        )
-    }
-
-    /// Get the gRPC `Code` of this `Status`.
-    pub fn code(&self) -> Code {
-        self.0.code
-    }
-
-    /// Get the text error message of this `Status`.
-    pub fn message(&self) -> &str {
-        &self.0.message
-    }
-
-    /// Get the opaque error details of this `Status`.
-    pub fn details(&self) -> &[u8] {
-        &self.0.details
-    }
-
-    /// Get a reference to the custom metadata.
-    pub fn metadata(&self) -> &MetadataMap {
-        &self.0.metadata
-    }
-
-    /// Get a mutable reference to the custom metadata.
-    pub fn metadata_mut(&mut self) -> &mut MetadataMap {
-        &mut self.0.metadata
-    }
-
-    pub(crate) fn to_header_map(&self) -> Result<HeaderMap, Self> {
-        let mut header_map = HeaderMap::with_capacity(3 + self.0.metadata.len());
-        self.add_header(&mut header_map)?;
-        Ok(header_map)
-    }
-
-    /// Add headers from this `Status` into `header_map`.
-    pub fn add_header(&self, header_map: &mut HeaderMap) -> Result<(), Self> {
-        header_map.extend(self.0.metadata.clone().into_sanitized_headers());
-
-        header_map.insert(Self::GRPC_STATUS, self.0.code.to_header_value());
-
-        if !self.0.message.is_empty() {
-            let to_write = Bytes::copy_from_slice(
-                Cow::from(percent_encode(self.message().as_bytes(), ENCODING_SET)).as_bytes(),
-            );
-
-            header_map.insert(
-                Self::GRPC_MESSAGE,
-                HeaderValue::from_maybe_shared(to_write).map_err(invalid_header_value_byte)?,
-            );
-        }
-
-        if !self.0.details.is_empty() {
-            let details = crate::util::base64::STANDARD_NO_PAD.encode(&self.0.details[..]);
-
-            header_map.insert(
-                Self::GRPC_STATUS_DETAILS,
-                HeaderValue::from_maybe_shared(details).map_err(invalid_header_value_byte)?,
-            );
-        }
-
-        Ok(())
-    }
-
-    /// Create a new `Status` with the associated code, message, and binary details field.
-    pub fn with_details(code: Code, message: impl Into<String>, details: Bytes) -> Status {
-        Self::with_details_and_metadata(code, message, details, MetadataMap::new())
-    }
-
-    /// Create a new `Status` with the associated code, message, and custom metadata
-    pub fn with_metadata(code: Code, message: impl Into<String>, metadata: MetadataMap) -> Status {
-        Self::with_details_and_metadata(code, message, Bytes::new(), metadata)
-    }
-
-    /// Create a new `Status` with the associated code, message, binary details field and custom metadata
-    pub fn with_details_and_metadata(
-        code: Code,
-        message: impl Into<String>,
-        details: Bytes,
-        metadata: MetadataMap,
-    ) -> Status {
-        StatusInner {
-            code,
-            message: message.into(),
-            details,
-            metadata,
-            source: None,
-        }
-        .into_status()
-    }
-
-    /// Add a source error to this status.
-    pub fn set_source(&mut self, source: Arc<dyn Error + Send + Sync + 'static>) -> &mut Status {
-        self.0.source = Some(source);
-        self
-    }
-
-    /// Build an `http::Response` from the given `Status`.
-    pub fn into_http<B: Default>(self) -> http::Response<B> {
-        let mut response = http::Response::new(B::default());
-        response
-            .headers_mut()
-            .insert(http::header::CONTENT_TYPE, GRPC_CONTENT_TYPE);
-        self.add_header(response.headers_mut()).unwrap();
-        response.extensions_mut().insert(self);
-        response
-    }
-
-    #[doc(hidden)]
-    pub const GRPC_STATUS: HeaderName = HeaderName::from_static("grpc-status");
-    #[doc(hidden)]
-    pub const GRPC_MESSAGE: HeaderName = HeaderName::from_static("grpc-message");
-    #[doc(hidden)]
-    pub const GRPC_STATUS_DETAILS: HeaderName = HeaderName::from_static("grpc-status-details-bin");
-}
-
-fn find_status_in_source_chain(err: &(dyn Error + 'static)) -> Option<Status> {
-    let mut source = Some(err);
-
-    while let Some(err) = source {
-        if let Some(status) = err.downcast_ref::<Status>() {
-            return Some(
-                StatusInner {
-                    code: status.0.code,
-                    message: status.0.message.clone(),
-                    details: status.0.details.clone(),
-                    metadata: status.0.metadata.clone(),
-                    // Since `Status` is not `Clone`, any `source` on the original Status
-                    // cannot be cloned so must remain with the original `Status`.
-                    source: None,
-                }
-                .into_status(),
-            );
-        }
-
-        if let Some(timeout) = err.downcast_ref::<TimeoutExpired>() {
-            return Some(Status::cancelled(timeout.to_string()));
-        }
-
-        // If we are unable to connect to the server, map this to UNAVAILABLE.  This is
-        // consistent with the behavior of a C++ gRPC client when the server is not running, and
-        // matches the spec of:
-        // > The service is currently unavailable. This is most likely a transient condition that
-        // > can be corrected if retried with a backoff.
-        if let Some(connect) = err.downcast_ref::<ConnectError>() {
-            return Some(Status::unavailable(connect.to_string()));
-        }
-
-        source = err.source();
-    }
-
-    None
-}
-
-impl fmt::Debug for Status {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl fmt::Debug for StatusInner {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // A manual impl to reduce the noise of frequently empty fields.
-        let mut builder = f.debug_struct("Status");
-
-        builder.field("code", &self.code);
-
-        if !self.message.is_empty() {
-            builder.field("message", &self.message);
-        }
-
-        if !self.details.is_empty() {
-            builder.field("details", &self.details);
-        }
-
-        if !self.metadata.is_empty() {
-            builder.field("metadata", &self.metadata);
-        }
-
-        builder.field("source", &self.source);
-
-        builder.finish()
-    }
-}
-
-fn invalid_header_value_byte<Error: fmt::Display>(err: Error) -> Status {
-    debug!("Invalid header: {}", err);
-    Status::new(
-        Code::Internal,
-        "Couldn't serialize non-text grpc status header".to_string(),
-    )
-}
-
-impl From<h2::Error> for Status {
-    fn from(err: h2::Error) -> Self {
-        Status::from_h2_error(Box::new(err))
-    }
-}
-
-impl From<Status> for h2::Error {
-    fn from(status: Status) -> Self {
-        status.to_h2_error()
-    }
-}
-
-impl From<std::io::Error> for Status {
-    fn from(err: std::io::Error) -> Self {
-        use std::io::ErrorKind;
-        let code = match err.kind() {
-            ErrorKind::BrokenPipe
-            | ErrorKind::WouldBlock
-            | ErrorKind::WriteZero
-            | ErrorKind::Interrupted => Code::Internal,
-            ErrorKind::ConnectionRefused
-            | ErrorKind::ConnectionReset
-            | ErrorKind::NotConnected
-            | ErrorKind::AddrInUse
-            | ErrorKind::AddrNotAvailable => Code::Unavailable,
-            ErrorKind::AlreadyExists => Code::AlreadyExists,
-            ErrorKind::ConnectionAborted => Code::Aborted,
-            ErrorKind::InvalidData => Code::DataLoss,
-            ErrorKind::InvalidInput => Code::InvalidArgument,
-            ErrorKind::NotFound => Code::NotFound,
-            ErrorKind::PermissionDenied => Code::PermissionDenied,
-            ErrorKind::TimedOut => Code::DeadlineExceeded,
-            ErrorKind::UnexpectedEof => Code::OutOfRange,
-            _ => Code::Unknown,
-        };
-        Status::new(code, err.to_string())
-    }
-}
-
-impl fmt::Display for Status {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "code: '{}'", self.code())?;
-
-        if !self.message().is_empty() {
-            write!(f, ", message: {:?}", self.message())?;
-        }
-        // We intentionally omit `self.details` since it's binary data, not fit for human eyes.
-        // Additionally, `self.metadata` contains low-level details that only belong in the `Debug`
-        // impl.
-        if let Some(source) = self.source() {
-            write!(f, ", source: {source:?}")?;
-        }
-        Ok(())
-    }
-}
-
-impl Error for Status {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        self.0.source.as_ref().map(|err| (&**err) as _)
-    }
-}
-
-///
-/// Take the `Status` value from `trailers` if it is available, else from `status_code`.
-///
-pub(crate) fn infer_grpc_status(
-    trailers: Option<&HeaderMap>,
-    status_code: http::StatusCode,
-) -> Result<(), Option<Status>> {
-    if let Some(trailers) = trailers
-        && let Some(status) = Status::from_header_map(trailers)
-    {
-        if status.code() == Code::Ok {
-            return Ok(());
+    /// The code numbered `value`, or [`Code::Unknown`] for a number gRPC
+    /// does not define.
+    pub const fn from_i32(value: i32) -> Code {
+        if value >= 0 && (value as usize) < CODES.len() {
+            CODES[value as usize]
         } else {
-            return Err(status.into());
-        }
-    }
-    trace!("trailers missing grpc-status");
-    let code = match status_code {
-        // Borrowed from https://github.com/grpc/grpc/blob/master/doc/http-grpc-status-mapping.md
-        http::StatusCode::BAD_REQUEST => Code::Internal,
-        http::StatusCode::UNAUTHORIZED => Code::Unauthenticated,
-        http::StatusCode::FORBIDDEN => Code::PermissionDenied,
-        http::StatusCode::NOT_FOUND => Code::Unimplemented,
-        http::StatusCode::TOO_MANY_REQUESTS
-        | http::StatusCode::BAD_GATEWAY
-        | http::StatusCode::SERVICE_UNAVAILABLE
-        | http::StatusCode::GATEWAY_TIMEOUT => Code::Unavailable,
-        // We got a 200 but no grpc-status trailer.
-        //
-        // Per the gRPC-over-HTTP/2 protocol, grpc-status MUST be present in Trailers
-        // even when the HTTP status is 200 OK. A clean end-of-stream without a
-        // grpc-status trailer is therefore a protocol violation.
-        http::StatusCode::OK => {
-            return Err(Some(Status::unknown(
-                "protocol error: missing grpc-status trailer, stream was terminated without a final status (possible truncation by a proxy or load balancer)",
-            )));
-        }
-        _ => Code::Unknown,
-    };
-
-    let msg = format!(
-        "grpc-status header missing, mapped from HTTP status code {}",
-        status_code.as_u16(),
-    );
-    let status = Status::new(code, msg);
-    Err(status.into())
-}
-
-// ===== impl Code =====
-
-impl Code {
-    /// Get the `Code` that represents the integer, if known.
-    ///
-    /// If not known, returns `Code::Unknown` (surprise!).
-    pub const fn from_i32(i: i32) -> Code {
-        match i {
-            0 => Code::Ok,
-            1 => Code::Cancelled,
-            2 => Code::Unknown,
-            3 => Code::InvalidArgument,
-            4 => Code::DeadlineExceeded,
-            5 => Code::NotFound,
-            6 => Code::AlreadyExists,
-            7 => Code::PermissionDenied,
-            8 => Code::ResourceExhausted,
-            9 => Code::FailedPrecondition,
-            10 => Code::Aborted,
-            11 => Code::OutOfRange,
-            12 => Code::Unimplemented,
-            13 => Code::Internal,
-            14 => Code::Unavailable,
-            15 => Code::DataLoss,
-            16 => Code::Unauthenticated,
-
-            _ => Code::Unknown,
+            Code::Unknown
         }
     }
 
-    /// Convert the string representation of a `Code` (as stored, for example, in the `grpc-status`
-    /// header in a response) into a `Code`. Returns `Code::Unknown` if the code string is not a
-    /// valid gRPC status code.
+    /// Parses a `grpc-status` value: the code's number in decimal ASCII.
+    /// Anything else, including numbers gRPC does not define, gives
+    /// [`Code::Unknown`].
     pub fn from_bytes(bytes: &[u8]) -> Code {
-        match bytes.len() {
-            1 => match bytes[0] {
-                b'0' => Code::Ok,
-                b'1' => Code::Cancelled,
-                b'2' => Code::Unknown,
-                b'3' => Code::InvalidArgument,
-                b'4' => Code::DeadlineExceeded,
-                b'5' => Code::NotFound,
-                b'6' => Code::AlreadyExists,
-                b'7' => Code::PermissionDenied,
-                b'8' => Code::ResourceExhausted,
-                b'9' => Code::FailedPrecondition,
-                _ => Code::parse_err(),
-            },
-            2 => match (bytes[0], bytes[1]) {
-                (b'1', b'0') => Code::Aborted,
-                (b'1', b'1') => Code::OutOfRange,
-                (b'1', b'2') => Code::Unimplemented,
-                (b'1', b'3') => Code::Internal,
-                (b'1', b'4') => Code::Unavailable,
-                (b'1', b'5') => Code::DataLoss,
-                (b'1', b'6') => Code::Unauthenticated,
-                _ => Code::parse_err(),
-            },
-            _ => Code::parse_err(),
+        let well_formed = match bytes {
+            [d] => d.is_ascii_digit(),
+            [b'1'..=b'9', d] => d.is_ascii_digit(),
+            _ => false,
+        };
+        if !well_formed {
+            tracing::trace!(value = ?bytes, "unparseable grpc-status");
+            return Code::Unknown;
         }
+        let number = bytes.iter().fold(0, |n, d| n * 10 + i32::from(d - b'0'));
+        Code::from_i32(number)
     }
 
     fn to_header_value(self) -> HeaderValue {
-        match self {
-            Code::Ok => HeaderValue::from_static("0"),
-            Code::Cancelled => HeaderValue::from_static("1"),
-            Code::Unknown => HeaderValue::from_static("2"),
-            Code::InvalidArgument => HeaderValue::from_static("3"),
-            Code::DeadlineExceeded => HeaderValue::from_static("4"),
-            Code::NotFound => HeaderValue::from_static("5"),
-            Code::AlreadyExists => HeaderValue::from_static("6"),
-            Code::PermissionDenied => HeaderValue::from_static("7"),
-            Code::ResourceExhausted => HeaderValue::from_static("8"),
-            Code::FailedPrecondition => HeaderValue::from_static("9"),
-            Code::Aborted => HeaderValue::from_static("10"),
-            Code::OutOfRange => HeaderValue::from_static("11"),
-            Code::Unimplemented => HeaderValue::from_static("12"),
-            Code::Internal => HeaderValue::from_static("13"),
-            Code::Unavailable => HeaderValue::from_static("14"),
-            Code::DataLoss => HeaderValue::from_static("15"),
-            Code::Unauthenticated => HeaderValue::from_static("16"),
-        }
+        HeaderValue::from_static(CODE_DIGITS[self as usize])
     }
 
-    fn parse_err() -> Code {
-        trace!("error parsing grpc-status");
-        Code::Unknown
+    /// A short English explanation of the code, also what `Display` prints.
+    ///
+    /// ```
+    /// use grpc_compio::Code;
+    ///
+    /// assert_eq!(Code::NotFound.description(), "requested entity not found");
+    /// assert_eq!(Code::Unavailable.to_string(), Code::Unavailable.description());
+    /// ```
+    pub fn description(&self) -> &'static str {
+        match self {
+            Code::Ok => "success",
+            Code::Cancelled => "operation cancelled",
+            Code::Unknown => "unknown error",
+            Code::InvalidArgument => "invalid argument",
+            Code::DeadlineExceeded => "deadline exceeded",
+            Code::NotFound => "requested entity not found",
+            Code::AlreadyExists => "entity already exists",
+            Code::PermissionDenied => "permission denied",
+            Code::ResourceExhausted => "resource exhausted",
+            Code::FailedPrecondition => "system not in the required state",
+            Code::Aborted => "operation aborted",
+            Code::OutOfRange => "out of the valid range",
+            Code::Unimplemented => "not implemented or not supported",
+            Code::Internal => "internal error",
+            Code::Unavailable => "service unavailable",
+            Code::DataLoss => "unrecoverable data loss",
+            Code::Unauthenticated => "missing or invalid credentials",
+        }
+    }
+}
+
+impl fmt::Display for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.description())
     }
 }
 
 impl From<i32> for Code {
-    fn from(i: i32) -> Self {
-        Code::from_i32(i)
+    fn from(value: i32) -> Code {
+        Code::from_i32(value)
     }
 }
 
@@ -893,180 +170,681 @@ impl From<Code> for i32 {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::BoxError;
+/// The outcome of an RPC: a [`Code`], a message for humans, and optionally
+/// binary details and extra metadata, all carried in the response
+/// trailers.
+///
+/// Handlers return a `Status` as their error, and clients get one when a
+/// call fails.
+///
+/// ```rust
+/// use grpc_compio::{Code, Status};
+///
+/// let err = Status::not_found("no user 42");
+/// assert_eq!(err.code(), Code::NotFound);
+/// assert_eq!(err.message(), "no user 42");
+/// assert_eq!(err.code(), Status::new(Code::NotFound, "").code());
+/// ```
+#[derive(Clone)]
+pub struct Status(Box<Parts>);
 
-    #[derive(Debug)]
-    struct Nested(BoxError);
+// Boxed so that `Result<T, Status>` stays small.
+#[derive(Clone)]
+struct Parts {
+    code: Code,
+    message: String,
+    details: Bytes,
+    metadata: MetadataMap,
+    source: Option<Arc<DynError>>,
+}
 
-    impl fmt::Display for Nested {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write!(f, "nested error: {}", self.0)
+macro_rules! constructors {
+    ($($(#[$doc:meta])* $name:ident => $code:ident;)*) => {
+        $(
+            $(#[$doc])*
+            pub fn $name(message: impl Into<String>) -> Status {
+                Status::new(Code::$code, message)
+            }
+        )*
+    };
+}
+
+impl Status {
+    #[doc(hidden)]
+    pub const GRPC_STATUS: HeaderName = HeaderName::from_static("grpc-status");
+    #[doc(hidden)]
+    pub const GRPC_MESSAGE: HeaderName = HeaderName::from_static("grpc-message");
+    #[doc(hidden)]
+    pub const GRPC_STATUS_DETAILS: HeaderName = HeaderName::from_static("grpc-status-details-bin");
+
+    /// A status with `code` and `message`, and no details or metadata.
+    pub fn new(code: Code, message: impl Into<String>) -> Status {
+        Status::with_details_and_metadata(code, message, Bytes::new(), MetadataMap::new())
+    }
+
+    constructors! {
+        /// A [`Code::Ok`] status.
+        ok => Ok;
+        /// A [`Code::Cancelled`] status.
+        cancelled => Cancelled;
+        /// A [`Code::Unknown`] status.
+        unknown => Unknown;
+        /// A [`Code::InvalidArgument`] status.
+        invalid_argument => InvalidArgument;
+        /// A [`Code::DeadlineExceeded`] status.
+        deadline_exceeded => DeadlineExceeded;
+        /// A [`Code::NotFound`] status.
+        not_found => NotFound;
+        /// A [`Code::AlreadyExists`] status.
+        already_exists => AlreadyExists;
+        /// A [`Code::PermissionDenied`] status.
+        permission_denied => PermissionDenied;
+        /// A [`Code::ResourceExhausted`] status.
+        resource_exhausted => ResourceExhausted;
+        /// A [`Code::FailedPrecondition`] status.
+        failed_precondition => FailedPrecondition;
+        /// A [`Code::Aborted`] status.
+        aborted => Aborted;
+        /// A [`Code::OutOfRange`] status.
+        out_of_range => OutOfRange;
+        /// A [`Code::Unimplemented`] status.
+        unimplemented => Unimplemented;
+        /// A [`Code::Internal`] status.
+        internal => Internal;
+        /// A [`Code::Unavailable`] status.
+        unavailable => Unavailable;
+        /// A [`Code::DataLoss`] status.
+        data_loss => DataLoss;
+        /// A [`Code::Unauthenticated`] status.
+        unauthenticated => Unauthenticated;
+    }
+
+    /// A status that also carries binary `details`, sent base64-encoded in
+    /// `grpc-status-details-bin` (typically a `google.rpc.Status`).
+    pub fn with_details(code: Code, message: impl Into<String>, details: Bytes) -> Status {
+        Status::with_details_and_metadata(code, message, details, MetadataMap::new())
+    }
+
+    /// A status that also carries custom trailers in `metadata`.
+    pub fn with_metadata(code: Code, message: impl Into<String>, metadata: MetadataMap) -> Status {
+        Status::with_details_and_metadata(code, message, Bytes::new(), metadata)
+    }
+
+    /// A status with binary `details` and custom `metadata`.
+    pub fn with_details_and_metadata(
+        code: Code,
+        message: impl Into<String>,
+        details: Bytes,
+        metadata: MetadataMap,
+    ) -> Status {
+        Status(Box::new(Parts {
+            code,
+            message: message.into(),
+            details,
+            metadata,
+            source: None,
+        }))
+    }
+
+    /// Records the error that caused this status, returned by
+    /// [`Error::source`].
+    pub fn set_source(&mut self, source: Arc<dyn Error + Send + Sync + 'static>) -> &mut Status {
+        self.0.source = Some(source);
+        self
+    }
+
+    /// Turns any error into a status, recognising errors this crate knows.
+    ///
+    /// A `Status`, an `h2::Error`, or an error whose source chain contains a
+    /// `Status`, [`TimeoutExpired`] or [`ConnectError`] maps to a matching
+    /// code. Anything else becomes [`Code::Unknown`] with the error's text.
+    /// The original error is kept as the source.
+    pub fn from_error(err: Box<dyn Error + Send + Sync + 'static>) -> Status {
+        match Status::try_from_error(err) {
+            Ok(status) => status,
+            Err(err) => {
+                let mut status = Status::unknown(err.to_string());
+                status.0.source = Some(Arc::from(err));
+                status
+            }
         }
     }
 
-    impl std::error::Error for Nested {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            Some(&*self.0)
+    /// Like [`from_error`](Status::from_error), but hands the error back
+    /// when nothing in it is recognised.
+    ///
+    /// Which error types are recognised may change between releases.
+    pub fn try_from_error(
+        err: Box<dyn Error + Send + Sync + 'static>,
+    ) -> Result<Status, Box<dyn Error + Send + Sync + 'static>> {
+        let err = match err.downcast::<Status>() {
+            Ok(status) => return Ok(*status),
+            Err(other) => other,
+        };
+        let err = match err.downcast::<h2::Error>() {
+            Ok(h2) => return Ok(Status::from(*h2)),
+            Err(other) => other,
+        };
+        match recognise_chain(&*err) {
+            Some(mut status) => {
+                status.0.source = Some(Arc::from(err));
+                Ok(status)
+            }
+            None => Err(err),
         }
     }
 
-    #[test]
-    fn from_error_status() {
-        let orig = Status::new(Code::OutOfRange, "weeaboo");
-        let found = Status::from_error(Box::new(orig));
+    /// Reads the status a peer sent in trailers (or a trailers-only
+    /// response). `None` when there is no `grpc-status`.
+    ///
+    /// `grpc-message` is percent-decoded; escapes that are not valid are
+    /// kept as they are. Headers other than the three status headers become
+    /// the status's metadata.
+    pub fn from_header_map(header_map: &HeaderMap) -> Option<Status> {
+        let mut code = Code::from_bytes(header_map.get(Self::GRPC_STATUS)?.as_bytes());
 
-        assert_eq!(found.code(), Code::OutOfRange);
-        assert_eq!(found.message(), "weeaboo");
-    }
+        let message = match header_map.get(Self::GRPC_MESSAGE) {
+            None => String::new(),
+            Some(raw) => match percent_decode(raw.as_bytes()).decode_utf8() {
+                Ok(text) => text.into_owned(),
+                Err(err) => {
+                    code = Code::Unknown;
+                    let note = format!("grpc-message is not valid UTF-8 once decoded: {err}");
+                    tracing::warn!("{note}");
+                    note
+                }
+            },
+        };
 
-    #[test]
-    fn from_error_unknown() {
-        let orig: BoxError = "peek-a-boo".into();
-        let found = Status::from_error(orig);
+        let details = match header_map.get(Self::GRPC_STATUS_DETAILS) {
+            None => Bytes::new(),
+            Some(raw) => match STANDARD.decode(raw.as_bytes()) {
+                Ok(bytes) => bytes.into(),
+                Err(err) => {
+                    tracing::debug!("ignoring grpc-status-details-bin that is not base64: {err}");
+                    Bytes::new()
+                }
+            },
+        };
 
-        assert_eq!(found.code(), Code::Unknown);
-        assert_eq!(found.message(), "peek-a-boo".to_string());
-    }
-
-    #[test]
-    fn from_error_nested() {
-        let orig = Nested(Box::new(Status::new(Code::OutOfRange, "weeaboo")));
-        let found = Status::from_error(Box::new(orig));
-
-        assert_eq!(found.code(), Code::OutOfRange);
-        assert_eq!(found.message(), "weeaboo");
-    }
-
-    #[test]
-
-    fn from_error_h2() {
-        use std::error::Error as _;
-
-        let orig = h2::Error::from(h2::Reason::CANCEL);
-        let found = Status::from_error(Box::new(orig));
-
-        assert_eq!(found.code(), Code::Cancelled);
-
-        let source = found
-            .source()
-            .and_then(|err| err.downcast_ref::<h2::Error>())
-            .unwrap();
-        assert_eq!(source.reason(), Some(h2::Reason::CANCEL));
-    }
-
-    #[test]
-
-    fn code_from_h2_frame_size_error() {
-        let err = h2::Error::from(h2::Reason::FRAME_SIZE_ERROR);
-        assert_eq!(Status::code_from_h2(&err), Code::Internal);
-    }
-
-    #[test]
-
-    fn to_h2_error() {
-        let orig = Status::new(Code::Cancelled, "stop eet!");
-        let err = orig.to_h2_error();
-
-        assert_eq!(err.reason(), Some(h2::Reason::CANCEL));
-    }
-
-    #[test]
-    fn code_from_i32() {
-        // This for loop should catch if we ever add a new variant and don't
-        // update From<i32>.
-        for i in 0..(Code::Unauthenticated as i32) {
-            let code = Code::from(i);
-            assert_eq!(
-                i, code as i32,
-                "Code::from({}) returned {:?} which is {}",
-                i, code, code as i32,
-            );
+        let mut rest = header_map.clone();
+        for name in [
+            Self::GRPC_STATUS,
+            Self::GRPC_MESSAGE,
+            Self::GRPC_STATUS_DETAILS,
+        ] {
+            rest.remove(name);
         }
 
-        assert_eq!(Code::from(-1), Code::Unknown);
+        Some(Status::with_details_and_metadata(
+            code,
+            message,
+            details,
+            MetadataMap::from_headers(rest),
+        ))
     }
 
-    #[test]
-    fn constructors() {
-        assert_eq!(Status::ok("").code(), Code::Ok);
-        assert_eq!(Status::cancelled("").code(), Code::Cancelled);
-        assert_eq!(Status::unknown("").code(), Code::Unknown);
-        assert_eq!(Status::invalid_argument("").code(), Code::InvalidArgument);
-        assert_eq!(Status::deadline_exceeded("").code(), Code::DeadlineExceeded);
-        assert_eq!(Status::not_found("").code(), Code::NotFound);
-        assert_eq!(Status::already_exists("").code(), Code::AlreadyExists);
-        assert_eq!(Status::permission_denied("").code(), Code::PermissionDenied);
-        assert_eq!(
-            Status::resource_exhausted("").code(),
-            Code::ResourceExhausted
-        );
-        assert_eq!(
-            Status::failed_precondition("").code(),
-            Code::FailedPrecondition
-        );
-        assert_eq!(Status::aborted("").code(), Code::Aborted);
-        assert_eq!(Status::out_of_range("").code(), Code::OutOfRange);
-        assert_eq!(Status::unimplemented("").code(), Code::Unimplemented);
-        assert_eq!(Status::internal("").code(), Code::Internal);
-        assert_eq!(Status::unavailable("").code(), Code::Unavailable);
-        assert_eq!(Status::data_loss("").code(), Code::DataLoss);
-        assert_eq!(Status::unauthenticated("").code(), Code::Unauthenticated);
+    /// The status code.
+    pub fn code(&self) -> Code {
+        self.0.code
     }
 
-    #[test]
-    fn details() {
-        const DETAILS: &[u8] = &[0, 2, 3];
+    /// The human-readable message, possibly empty.
+    pub fn message(&self) -> &str {
+        &self.0.message
+    }
 
-        let status = Status::with_details(Code::Unavailable, "some message", DETAILS.into());
+    /// The binary details, empty if none were set.
+    pub fn details(&self) -> &[u8] {
+        &self.0.details
+    }
 
-        assert_eq!(status.details(), DETAILS);
+    /// Custom metadata sent alongside the status.
+    pub fn metadata(&self) -> &MetadataMap {
+        &self.0.metadata
+    }
 
-        let header_map = status.to_header_map().unwrap();
+    /// Mutable access to the custom metadata.
+    pub fn metadata_mut(&mut self) -> &mut MetadataMap {
+        &mut self.0.metadata
+    }
 
-        let b64_details = crate::util::base64::STANDARD_NO_PAD.encode(DETAILS);
+    pub(crate) fn to_header_map(&self) -> Result<HeaderMap, Status> {
+        let mut headers = HeaderMap::with_capacity(self.0.metadata.len() + 3);
+        self.add_header(&mut headers)?;
+        Ok(headers)
+    }
 
-        assert_eq!(header_map[Status::GRPC_STATUS_DETAILS], b64_details);
+    /// Writes this status into `header_map`: its metadata (minus names the
+    /// protocol reserves), then `grpc-status`, and `grpc-message` and
+    /// `grpc-status-details-bin` when they are not empty.
+    pub fn add_header(&self, header_map: &mut HeaderMap) -> Result<(), Status> {
+        header_map.extend(self.0.metadata.clone().into_sanitized_headers());
+        header_map.insert(Self::GRPC_STATUS, self.0.code.to_header_value());
 
-        let status = Status::from_header_map(&header_map).unwrap();
+        if !self.0.message.is_empty() {
+            let escaped = percent_encode(self.0.message.as_bytes(), MESSAGE_ESCAPES).to_string();
+            header_map.insert(Self::GRPC_MESSAGE, header_value(escaped)?);
+        }
+        if !self.0.details.is_empty() {
+            let encoded = STANDARD_NO_PAD.encode(&self.0.details);
+            header_map.insert(Self::GRPC_STATUS_DETAILS, header_value(encoded)?);
+        }
+        Ok(())
+    }
 
-        assert_eq!(status.details(), DETAILS);
+    /// A trailers-only HTTP response for this status: `content-type:
+    /// application/grpc` and the status headers, with an empty body. The
+    /// status itself is stored in the response's extensions.
+    pub fn into_http<B: Default>(self) -> http::Response<B> {
+        let mut response = http::Response::new(B::default());
+        let headers = response.headers_mut();
+        headers.insert(http::header::CONTENT_TYPE, GRPC_CONTENT_TYPE);
+        if self.add_header(headers).is_err() {
+            // Only reachable if a header failed to encode; still answer
+            // with a well-formed status.
+            Status::internal("status could not be encoded")
+                .add_header(headers)
+                .expect("a fixed ASCII status encodes");
+        }
+        response.extensions_mut().insert(self);
+        response
     }
 }
 
-/// Error returned if a request didn't complete within the configured timeout.
-///
-/// Timeouts can be configured with `Endpoint::timeout`, `Server::timeout`, or by
-/// setting the [`grpc-timeout` metadata value][spec].
-///
-/// [spec]: https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md
+fn header_value(text: String) -> Result<HeaderValue, Status> {
+    HeaderValue::try_from(text).map_err(|err| {
+        tracing::debug!("status header is not a valid header value: {err}");
+        Status::internal("status could not be encoded as headers")
+    })
+}
+
+/// Looks through `err` and its sources for an error with a known status.
+fn recognise_chain(err: &(dyn Error + 'static)) -> Option<Status> {
+    let mut current = Some(err);
+    while let Some(err) = current {
+        if let Some(status) = err.downcast_ref::<Status>() {
+            // The source is shared with the original, so it can't move here.
+            let mut copy = status.clone();
+            copy.0.source = None;
+            return Some(copy);
+        }
+        if let Some(timeout) = err.downcast_ref::<TimeoutExpired>() {
+            return Some(Status::cancelled(timeout.to_string()));
+        }
+        // Failing to connect at all is transient, so it maps to UNAVAILABLE
+        // as in other gRPC clients.
+        if let Some(connect) = err.downcast_ref::<ConnectError>() {
+            return Some(Status::unavailable(connect.to_string()));
+        }
+        current = err.source();
+    }
+    None
+}
+
+/// The code for an HTTP/2 error, following the error table of gRPC's
+/// HTTP/2 protocol spec. Errors without a reason (I/O, library errors) and
+/// reasons the table leaves out are `Unknown`.
+fn code_for_h2(err: &h2::Error) -> Code {
+    let Some(reason) = err.reason() else {
+        return Code::Unknown;
+    };
+    match u32::from(reason) {
+        // NO_ERROR, PROTOCOL_ERROR, INTERNAL_ERROR, FLOW_CONTROL_ERROR,
+        // SETTINGS_TIMEOUT, then FRAME_SIZE_ERROR. A reset with NO_ERROR
+        // before a status arrived is still a broken call.
+        0x0..=0x4 | 0x6 => Code::Internal,
+        // REFUSED_STREAM: the server did no work, so it is safe to retry.
+        0x7 => Code::Unavailable,
+        // CANCEL
+        0x8 => Code::Cancelled,
+        // COMPRESSION_ERROR, CONNECT_ERROR
+        0x9 | 0xa => Code::Internal,
+        // ENHANCE_YOUR_CALM
+        0xb => Code::ResourceExhausted,
+        // INADEQUATE_SECURITY
+        0xc => Code::PermissionDenied,
+        _ => Code::Unknown,
+    }
+}
+
+impl From<h2::Error> for Status {
+    fn from(err: h2::Error) -> Status {
+        let mut status = Status::new(code_for_h2(&err), format!("HTTP/2 error: {err}"));
+        status.0.source = Some(Arc::new(err));
+        status
+    }
+}
+
+impl From<Status> for h2::Error {
+    /// The reason to reset a stream with: `CANCEL` for a cancelled call,
+    /// otherwise `INTERNAL_ERROR`.
+    fn from(status: Status) -> h2::Error {
+        let reason = if status.code() == Code::Cancelled {
+            h2::Reason::CANCEL
+        } else {
+            h2::Reason::INTERNAL_ERROR
+        };
+        h2::Error::from(reason)
+    }
+}
+
+impl From<io::Error> for Status {
+    fn from(err: io::Error) -> Status {
+        use io::ErrorKind as K;
+        let code = match err.kind() {
+            K::ConnectionRefused
+            | K::ConnectionReset
+            | K::NotConnected
+            | K::AddrInUse
+            | K::AddrNotAvailable => Code::Unavailable,
+            K::BrokenPipe | K::WouldBlock | K::WriteZero | K::Interrupted => Code::Internal,
+            K::TimedOut => Code::DeadlineExceeded,
+            K::ConnectionAborted => Code::Aborted,
+            K::NotFound => Code::NotFound,
+            K::AlreadyExists => Code::AlreadyExists,
+            K::PermissionDenied => Code::PermissionDenied,
+            K::InvalidInput => Code::InvalidArgument,
+            K::InvalidData => Code::DataLoss,
+            K::UnexpectedEof => Code::OutOfRange,
+            _ => Code::Unknown,
+        };
+        Status::new(code, err.to_string())
+    }
+}
+
+impl fmt::Debug for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let parts = &*self.0;
+        let mut out = f.debug_struct("Status");
+        out.field("code", &parts.code);
+        if !parts.message.is_empty() {
+            out.field("message", &parts.message);
+        }
+        if !parts.details.is_empty() {
+            out.field("details", &parts.details);
+        }
+        if !parts.metadata.is_empty() {
+            out.field("metadata", &parts.metadata);
+        }
+        out.field("source", &parts.source);
+        out.finish()
+    }
+}
+
+impl fmt::Display for Status {
+    /// Prints the code and message, and the source if any. Details and
+    /// metadata are left to `Debug`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "status {:?} ({})", self.code(), self.code())?;
+        if !self.message().is_empty() {
+            write!(f, ": {}", self.message())?;
+        }
+        if let Some(source) = &self.0.source {
+            write!(f, " [caused by: {source}]")?;
+        }
+        Ok(())
+    }
+}
+
+impl Error for Status {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        let source: &DynError = self.0.source.as_deref()?;
+        Some(source)
+    }
+}
+
+/// The error for a call or connection that ran past its configured
+/// timeout (`Endpoint::timeout`, `Server::timeout`, or the client's
+/// `grpc-timeout`). Converted to a [`Code::Cancelled`] status.
 #[derive(Debug)]
 pub struct TimeoutExpired(pub ());
 
 impl fmt::Display for TimeoutExpired {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Timeout expired")
+        f.write_str("the timeout expired")
     }
 }
 
-// std::error::Error only requires a type to impl Debug and Display
-impl std::error::Error for TimeoutExpired {}
+impl Error for TimeoutExpired {}
 
-/// Wrapper type to indicate that an error occurs during the connection
-/// process, so that the appropriate gRPC Status can be inferred.
+/// Marks an error that happened while connecting, so that it converts to a
+/// [`Code::Unavailable`] status.
 #[derive(Debug)]
 pub struct ConnectError(pub Box<dyn std::error::Error + Send + Sync>);
 
 impl fmt::Display for ConnectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.0, f)
+        fmt::Display::fmt(&*self.0, f)
     }
 }
 
-impl std::error::Error for ConnectError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.0.as_ref())
+impl Error for ConnectError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&*self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct Wrapper(&'static str, Box<DynError>);
+
+    impl fmt::Display for Wrapper {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    impl Error for Wrapper {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            Some(&*self.1)
+        }
+    }
+
+    #[test]
+    fn numbers_and_codes_agree() {
+        for (n, code) in CODES.iter().enumerate() {
+            assert_eq!(*code as usize, n);
+            assert_eq!(i32::from(*code), n as i32);
+            assert_eq!(Code::from(n as i32), *code);
+            assert_eq!(Code::from_bytes(CODE_DIGITS[n].as_bytes()), *code);
+            assert_eq!(code.to_header_value(), CODE_DIGITS[n]);
+        }
+        for bad in [17, 100, -3, i32::MIN, i32::MAX] {
+            assert_eq!(Code::from_i32(bad), Code::Unknown);
+        }
+        for bad in ["", "17", "07", "+1", " 1", "1 ", "x", "123"] {
+            assert_eq!(Code::from_bytes(bad.as_bytes()), Code::Unknown, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn named_constructors_set_their_code() {
+        let made = [
+            Status::ok("m"),
+            Status::cancelled("m"),
+            Status::unknown("m"),
+            Status::invalid_argument("m"),
+            Status::deadline_exceeded("m"),
+            Status::not_found("m"),
+            Status::already_exists("m"),
+            Status::permission_denied("m"),
+            Status::resource_exhausted("m"),
+            Status::failed_precondition("m"),
+            Status::aborted("m"),
+            Status::out_of_range("m"),
+            Status::unimplemented("m"),
+            Status::internal("m"),
+            Status::unavailable("m"),
+            Status::data_loss("m"),
+            Status::unauthenticated("m"),
+        ];
+        for (status, code) in made.iter().zip(CODES) {
+            assert_eq!(status.code(), code);
+            assert_eq!(status.message(), "m");
+            assert!(status.details().is_empty());
+            assert!(status.metadata().is_empty());
+        }
+    }
+
+    #[test]
+    fn errors_are_recognised_through_chains() {
+        let direct = Status::from_error(Box::new(Status::aborted("conflict")));
+        assert_eq!(
+            (direct.code(), direct.message()),
+            (Code::Aborted, "conflict")
+        );
+
+        let wrapped = Wrapper("outer", Box::new(Status::data_loss("disk")));
+        let found = Status::from_error(Box::new(wrapped));
+        assert_eq!((found.code(), found.message()), (Code::DataLoss, "disk"));
+        assert_eq!(found.source().unwrap().to_string(), "outer");
+
+        let timeout = Wrapper("rpc", Box::new(TimeoutExpired(())));
+        assert_eq!(
+            Status::from_error(Box::new(timeout)).code(),
+            Code::Cancelled
+        );
+
+        let refused = ConnectError(Box::new(io::Error::from(io::ErrorKind::ConnectionRefused)));
+        assert_eq!(
+            Status::from_error(Box::new(refused)).code(),
+            Code::Unavailable
+        );
+
+        let other: Box<DynError> = "plain failure".into();
+        let back = Status::try_from_error(other).unwrap_err();
+        assert_eq!(back.to_string(), "plain failure");
+        let unknown = Status::from_error(back);
+        assert_eq!(
+            (unknown.code(), unknown.message()),
+            (Code::Unknown, "plain failure")
+        );
+        assert!(unknown.source().is_some());
+    }
+
+    #[test]
+    fn h2_reasons_map_to_codes_and_back() {
+        let cases = [
+            (h2::Reason::NO_ERROR, Code::Internal),
+            (h2::Reason::PROTOCOL_ERROR, Code::Internal),
+            (h2::Reason::FRAME_SIZE_ERROR, Code::Internal),
+            (h2::Reason::STREAM_CLOSED, Code::Unknown),
+            (h2::Reason::REFUSED_STREAM, Code::Unavailable),
+            (h2::Reason::CANCEL, Code::Cancelled),
+            (h2::Reason::CONNECT_ERROR, Code::Internal),
+            (h2::Reason::ENHANCE_YOUR_CALM, Code::ResourceExhausted),
+            (h2::Reason::INADEQUATE_SECURITY, Code::PermissionDenied),
+            (h2::Reason::HTTP_1_1_REQUIRED, Code::Unknown),
+        ];
+        for (reason, code) in cases {
+            let status = Status::from_error(Box::new(h2::Error::from(reason)));
+            assert_eq!(status.code(), code, "{reason:?}");
+            let source = status.source().unwrap().downcast_ref::<h2::Error>();
+            assert_eq!(source.unwrap().reason(), Some(reason));
+        }
+
+        let reset: h2::Error = Status::cancelled("bye").into();
+        assert_eq!(reset.reason(), Some(h2::Reason::CANCEL));
+        let reset: h2::Error = Status::not_found("x").into();
+        assert_eq!(reset.reason(), Some(h2::Reason::INTERNAL_ERROR));
+    }
+
+    #[test]
+    fn io_errors_get_sensible_codes() {
+        use io::ErrorKind as K;
+        for (kind, code) in [
+            (K::ConnectionReset, Code::Unavailable),
+            (K::BrokenPipe, Code::Internal),
+            (K::TimedOut, Code::DeadlineExceeded),
+            (K::UnexpectedEof, Code::OutOfRange),
+            (K::InvalidData, Code::DataLoss),
+            (K::Other, Code::Unknown),
+        ] {
+            assert_eq!(Status::from(io::Error::from(kind)).code(), code, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn headers_round_trip_with_details_and_metadata() {
+        let mut metadata = MetadataMap::new();
+        metadata.insert("x-retry-after", "3".parse().unwrap());
+        let details = Bytes::from_static(b"\x08\x05\xff");
+        let status = Status::with_details_and_metadata(
+            Code::ResourceExhausted,
+            "slow down, 100% busy",
+            details.clone(),
+            metadata,
+        );
+
+        let headers = status.to_header_map().unwrap();
+        assert_eq!(headers[Status::GRPC_STATUS], "8");
+        assert_eq!(
+            headers[Status::GRPC_MESSAGE],
+            "slow%20down,%20100%25%20busy"
+        );
+        assert_eq!(
+            headers[Status::GRPC_STATUS_DETAILS],
+            STANDARD_NO_PAD.encode(&details)
+        );
+
+        let back = Status::from_header_map(&headers).unwrap();
+        assert_eq!(back.code(), Code::ResourceExhausted);
+        assert_eq!(back.message(), "slow down, 100% busy");
+        assert_eq!(back.details(), &details[..]);
+        assert_eq!(back.metadata().get("x-retry-after").unwrap(), "3");
+        assert!(back.metadata().get("grpc-status").is_none());
+    }
+
+    #[test]
+    fn empty_parts_are_not_written() {
+        let headers = Status::ok("").to_header_map().unwrap();
+        assert_eq!(headers.len(), 1);
+        assert_eq!(headers[Status::GRPC_STATUS], "0");
+    }
+
+    #[test]
+    fn hostile_status_headers_do_not_panic() {
+        let mut headers = HeaderMap::new();
+        headers.insert(Status::GRPC_STATUS, HeaderValue::from_static("5"));
+        headers.insert(Status::GRPC_STATUS_DETAILS, HeaderValue::from_static("@@@"));
+        headers.insert(Status::GRPC_MESSAGE, HeaderValue::from_static("%ff%fe"));
+        let status = Status::from_header_map(&headers).unwrap();
+        assert_eq!(status.code(), Code::Unknown);
+        assert!(status.details().is_empty());
+        assert!(status.message().contains("UTF-8"));
+
+        headers.insert(
+            Status::GRPC_STATUS_DETAILS,
+            HeaderValue::from_static("AQI="),
+        );
+        headers.remove(Status::GRPC_MESSAGE);
+        let status = Status::from_header_map(&headers).unwrap();
+        assert_eq!(status.code(), Code::NotFound);
+        assert_eq!(status.details(), [1, 2]);
+    }
+
+    #[test]
+    fn into_http_is_trailers_only() {
+        let response: http::Response<()> = Status::unimplemented("nope").into_http();
+        let headers = response.headers();
+        assert_eq!(headers[http::header::CONTENT_TYPE], "application/grpc");
+        assert_eq!(headers[Status::GRPC_STATUS], "12");
+        assert_eq!(headers[Status::GRPC_MESSAGE], "nope");
+        let kept = response.extensions().get::<Status>().unwrap();
+        assert_eq!(kept.code(), Code::Unimplemented);
+    }
+
+    #[test]
+    fn display_mentions_code_message_and_cause() {
+        let mut status = Status::internal("boom");
+        assert_eq!(status.to_string(), "status Internal (internal error): boom");
+        status.set_source(Arc::new(io::Error::other("disk full")));
+        assert!(status.to_string().ends_with("[caused by: disk full]"));
+        let debug = format!("{:?}", Status::ok(""));
+        assert!(!debug.contains("message"));
     }
 }
