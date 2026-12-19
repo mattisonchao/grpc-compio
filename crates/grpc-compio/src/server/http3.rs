@@ -21,9 +21,9 @@ use crate::codec::Chunk;
 use crate::request::ConnectInfo;
 use crate::rt;
 use crate::server::builder::{Config, PeerCerts, Router, Routes, prepare, start_call};
-use crate::server::shutdown::{Shutdown, Watch};
-use crate::transport::Error;
 use crate::server::relay;
+use crate::server::shutdown::{Shutdown, Watch};
+use crate::transport::{Error, Listener, ListenerOptions};
 
 /// HTTP/3's code for closing a connection without an error.
 const H3_NO_ERROR: u32 = 0x100;
@@ -63,14 +63,7 @@ impl Router {
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
         let quic = quic_config(&self.config)?;
-        socket.set_nonblocking(true)?;
-        let socket = compio::net::UdpSocket::from_std(socket)?;
-        let endpoint = Endpoint::new(socket, EndpointConfig::default(), Some(quic), None)?;
-        let local = endpoint.local_addr()?;
-
-        let closing = Shutdown::default();
         let routes = Rc::new(self.routes);
-        let config = Rc::new(self.config);
         // Takes the calls other cores hand to this one, until serving ends.
         let _handed = {
             let weak = Rc::downgrade(&routes);
@@ -80,35 +73,136 @@ impl Router {
                 }
             })
         };
-        {
-            let waiter = closing.watch();
-            let mut signal = pin!(signal);
-            let mut accepting = pin!(async {
-                while let Some(Some(incoming)) = waiter.until(endpoint.wait_incoming()).await {
-                    let connection = serve_connection(
-                        incoming,
-                        local,
-                        routes.clone(),
-                        config.clone(),
-                        closing.watch(),
-                    );
-                    rt::spawn(connection).detach();
-                }
-            });
-            poll_fn(|cx| {
-                if signal.as_mut().poll(cx).is_ready() {
-                    closing.fire();
-                }
-                accepting.as_mut().poll(cx)
-            })
-            .await;
-        }
-        closing.fire();
-        closing.drained().await;
-        endpoint.close(VarInt::from_u32(H3_NO_ERROR), b"");
-        let _ = rt::timeout(config.handshake_timeout, endpoint.shutdown()).await;
-        Ok(())
+        run(socket, quic, signal, routes, Rc::new(self.config)).await
     }
+
+    /// Serves h2 on TCP and HTTP/3 on UDP, both on `addr`'s port, with the
+    /// same services, on the current core, until the process ends.
+    ///
+    /// HTTP/3 needs the server's
+    /// [`tls_config`](crate::transport::Server::tls_config); h2 then runs
+    /// over TLS too.
+    pub async fn serve_with_http3(self, addr: SocketAddr) -> Result<(), Error> {
+        self.serve_with_http3_and_shutdown(addr, std::future::pending())
+            .await
+    }
+
+    /// Serves h2 and HTTP/3 on `addr`'s port until `signal` completes, then
+    /// shuts both down gracefully. With port 0, both take the port TCP
+    /// picked.
+    pub async fn serve_with_http3_and_shutdown(
+        self,
+        addr: SocketAddr,
+        signal: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
+        let listener = Listener::bind(addr, ListenerOptions::new())
+            .await
+            .map_err(|source| Error::Bind { addr, source })?;
+        let udp = SocketAddr::new(addr.ip(), listener.local_addr()?.port());
+        let socket =
+            std::net::UdpSocket::bind(udp).map_err(|source| Error::Bind { addr: udp, source })?;
+        self.serve_with_http3_listeners(listener, socket, signal)
+            .await
+    }
+
+    /// Serves h2 on `listener` and HTTP/3 on `socket` (which the application
+    /// bound, usually on the same port), with the same services, until
+    /// `signal` completes. Then one shutdown drains both: neither takes new
+    /// connections, both tell clients to open no more calls (GOAWAY), and
+    /// this returns once the calls in flight on either have ended.
+    pub async fn serve_with_http3_listeners(
+        self,
+        listener: Listener,
+        socket: std::net::UdpSocket,
+        signal: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
+        let quic = quic_config(&self.config)?;
+        let (routes, config, _port) = self.ready(&listener);
+        let stop = Shutdown::default();
+        let fired = |watch: Watch| async move {
+            let _ = watch.until(std::future::pending::<()>()).await;
+        };
+        // h2's core driver takes the calls other cores hand this one.
+        let mut h2 = pin!(crate::transport::driver::run_core(
+            listener,
+            fired(stop.watch()),
+            routes.clone(),
+            config.clone(),
+        ));
+        let mut h3 = pin!(run(socket, quic, fired(stop.watch()), routes, config));
+        let mut signal = pin!(signal);
+        let (mut h2_done, mut h3_done) = (None, None);
+        let mut signalled = false;
+        poll_fn(|cx| {
+            if !signalled && signal.as_mut().poll(cx).is_ready() {
+                signalled = true;
+                stop.fire();
+            }
+            if h2_done.is_none()
+                && let Poll::Ready(result) = h2.as_mut().poll(cx)
+            {
+                // One failing (or ending) stops the other.
+                stop.fire();
+                h2_done = Some(result);
+            }
+            if h3_done.is_none()
+                && let Poll::Ready(result) = h3.as_mut().poll(cx)
+            {
+                stop.fire();
+                h3_done = Some(result);
+            }
+            if h2_done.is_some() && h3_done.is_some() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        h2_done.unwrap_or(Ok(())).and(h3_done.unwrap_or(Ok(())))
+    }
+}
+
+/// Serves HTTP/3 on `socket` until `signal` completes, then drains.
+async fn run(
+    socket: std::net::UdpSocket,
+    quic: ServerConfig,
+    signal: impl Future<Output = ()>,
+    routes: Rc<Routes>,
+    config: Rc<Config>,
+) -> Result<(), Error> {
+    socket.set_nonblocking(true)?;
+    let socket = compio::net::UdpSocket::from_std(socket)?;
+    let endpoint = Endpoint::new(socket, EndpointConfig::default(), Some(quic), None)?;
+    let local = endpoint.local_addr()?;
+    let closing = Shutdown::default();
+    {
+        let waiter = closing.watch();
+        let mut signal = pin!(signal);
+        let mut accepting = pin!(async {
+            while let Some(Some(incoming)) = waiter.until(endpoint.wait_incoming()).await {
+                let connection = serve_connection(
+                    incoming,
+                    local,
+                    routes.clone(),
+                    config.clone(),
+                    closing.watch(),
+                );
+                rt::spawn(connection).detach();
+            }
+        });
+        poll_fn(|cx| {
+            if signal.as_mut().poll(cx).is_ready() {
+                closing.fire();
+            }
+            accepting.as_mut().poll(cx)
+        })
+        .await;
+    }
+    closing.fire();
+    closing.drained().await;
+    endpoint.close(VarInt::from_u32(H3_NO_ERROR), b"");
+    let _ = rt::timeout(config.handshake_timeout, endpoint.shutdown()).await;
+    Ok(())
 }
 
 /// The QUIC settings of the endpoint, from the server's.

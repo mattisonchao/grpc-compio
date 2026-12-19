@@ -394,6 +394,20 @@ impl Router {
         listener: Listener,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        let (routes, config, _port) = self.ready(&listener);
+        super::driver::run_core(listener, signal, routes, config).await
+    }
+
+    /// The routes and settings to serve with on `listener`'s core, and its
+    /// port registration, kept while serving.
+    pub(super) fn ready(
+        self,
+        listener: &Listener,
+    ) -> (
+        Rc<Routes>,
+        Rc<Config>,
+        Option<crate::routing::redirect::PortGuard>,
+    ) {
         let mut routes = self.routes;
         routes.core.check();
         // A server that routes calls tells clients how, unless the
@@ -404,12 +418,10 @@ impl Router {
                 .entry(crate::routing::service::SERVICE)
                 .or_insert_with(|| Rc::new(service));
         }
-        let _port = listener
+        let port = listener
             .core_addr()
             .and_then(|addr| routes.core.register_port(addr.port()));
-        let routes = Rc::new(routes);
-        let config = Rc::new(self.config);
-        super::driver::run_core(listener, signal, routes, config).await
+        (Rc::new(routes), Rc::new(self.config), port)
     }
 }
 
