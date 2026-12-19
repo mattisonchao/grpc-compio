@@ -468,3 +468,134 @@ fn many_concurrent_calls_each_end_once() {
         server.shutdown().await;
     });
 }
+
+/// The sizes a call took, then sent.
+type CallSizes = (Vec<usize>, Vec<usize>);
+
+/// Records the size on the wire of each message each call takes and sends.
+#[derive(Clone, Default)]
+struct Sizes(Rc<RefCell<Vec<CallSizes>>>);
+
+struct SizeSpan {
+    log: Sizes,
+    received: RefCell<Vec<usize>>,
+    sent: RefCell<Vec<usize>>,
+}
+
+impl CallObserver for Sizes {
+    type Span = SizeSpan;
+
+    fn on_start(&self, _call: &CallInfo<'_>) -> SizeSpan {
+        SizeSpan {
+            log: self.clone(),
+            received: RefCell::default(),
+            sent: RefCell::default(),
+        }
+    }
+}
+
+impl CallSpan for SizeSpan {
+    fn on_message_received_bytes(&self, size: usize) {
+        self.received.borrow_mut().push(size);
+    }
+
+    fn on_message_sent_bytes(&self, size: usize) {
+        self.sent.borrow_mut().push(size);
+    }
+
+    fn on_end(self, _status: &Status, _elapsed: Duration) {
+        let entry = (self.received.take(), self.sent.take());
+        self.log.0.borrow_mut().push(entry);
+    }
+}
+
+impl Sizes {
+    async fn one(&self) -> CallSizes {
+        for _ in 0..500 {
+            if !self.0.borrow().is_empty() {
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        let log = self.0.borrow();
+        assert_eq!(log.len(), 1);
+        log[0].clone()
+    }
+}
+
+#[test]
+fn message_sizes_are_their_bytes_on_the_wire() {
+    rt::test(|| async {
+        let sizes = Sizes::default();
+        let server = start(Svc, Server::builder().observer(sizes.clone())).await;
+        let c = client(server.addr);
+        // `value: 300` encodes as a tag byte and a two-byte varint.
+        let reply = c
+            .unary(Request::new(num(300)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(reply.into_inner().value, 300);
+        assert_eq!(sizes.one().await, (vec![3], vec![3]));
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// With compression, the sizes are the compressed bytes.
+#[cfg(feature = "gzip")]
+#[test]
+fn message_sizes_are_compressed_sizes() {
+    use grpc_compio::codec::CompressionEncoding;
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct Text {
+        #[prost(string, tag = "1")]
+        text: String,
+    }
+
+    struct Zip;
+
+    impl NamedService for Zip {
+        const NAME: &'static str = "test.Zip";
+    }
+
+    impl Service for Zip {
+        async fn call(&self, call: Call) -> Status {
+            Grpc::new(ProstCodec::<Text, Text>::default())
+                .accept_compressed(CompressionEncoding::Gzip)
+                .send_compressed(CompressionEncoding::Gzip)
+                .unary(
+                    call,
+                    |req| async move { Ok(Response::new(req.into_inner())) },
+                )
+                .await
+        }
+    }
+
+    rt::test(|| async {
+        let sizes = Sizes::default();
+        let server = start(Zip, Server::builder().observer(sizes.clone())).await;
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+        let c = Client::new(endpoint.connect_lazy())
+            .send_compressed(CompressionEncoding::Gzip)
+            .accept_compressed(CompressionEncoding::Gzip);
+        let text = "a".repeat(4000);
+        let reply = c
+            .unary(
+                Request::new(Text { text: text.clone() }),
+                "/test.Zip/Echo",
+                ProstCodec::<Text, Text>::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply.into_inner().text, text);
+        let (received, sent) = sizes.one().await;
+        // 4003 bytes before compression; far fewer after.
+        assert_eq!(received.len(), 1);
+        assert_eq!(sent.len(), 1);
+        assert!(received[0] > 0 && received[0] < 200, "{received:?}");
+        assert!(sent[0] > 0 && sent[0] < 200, "{sent:?}");
+        c.inner().close();
+        server.shutdown().await;
+    });
+}

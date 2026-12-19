@@ -67,6 +67,23 @@ pub trait CallSpan: 'static {
     /// A response message went out to the transport.
     fn on_message_sent(&self) {}
 
+    /// The handler took a request message of `size` bytes on the wire: as
+    /// the client sent it (compressed, if it was), without its 5-byte prefix.
+    /// By default this calls [`on_message_received`](Self::on_message_received).
+    fn on_message_received_bytes(&self, size: usize) {
+        let _ = size;
+        self.on_message_received();
+    }
+
+    /// A response message of `size` bytes on the wire went out to the
+    /// transport: compressed, if the call compresses, without its 5-byte
+    /// prefix. By default this calls
+    /// [`on_message_sent`](Self::on_message_sent).
+    fn on_message_sent_bytes(&self, size: usize) {
+        let _ = size;
+        self.on_message_sent();
+    }
+
     /// The call ended, `elapsed` after it started. Called exactly once per
     /// call, with the status the client was sent: the handler's or an
     /// interceptor's, `DeadlineExceeded` when the deadline passed, or
@@ -151,19 +168,19 @@ impl<O: CallObserver> DynObserver for O {
 
 #[cfg(feature = "server")]
 trait DynSpan {
-    fn received(&self);
-    fn sent(&self);
+    fn received(&self, size: usize);
+    fn sent(&self, size: usize);
     fn end(self: Box<Self>, status: &Status, elapsed: Duration);
 }
 
 #[cfg(feature = "server")]
 impl<S: CallSpan> DynSpan for S {
-    fn received(&self) {
-        self.on_message_received();
+    fn received(&self, size: usize) {
+        self.on_message_received_bytes(size);
     }
 
-    fn sent(&self) {
-        self.on_message_sent();
+    fn sent(&self, size: usize) {
+        self.on_message_sent_bytes(size);
     }
 
     fn end(self: Box<Self>, status: &Status, elapsed: Duration) {
@@ -236,15 +253,17 @@ pub(crate) struct ObservedCall {
 
 #[cfg(feature = "server")]
 impl ObservedCall {
-    pub(crate) fn received(&self) {
+    /// A request message of `size` bytes on the wire was taken.
+    pub(crate) fn received(&self, size: usize) {
         if let Some(span) = &self.span {
-            span.received();
+            span.received(size);
         }
     }
 
-    pub(crate) fn sent(&self) {
+    /// A response message of `size` bytes on the wire went out.
+    pub(crate) fn sent(&self, size: usize) {
         if let Some(span) = &self.span {
-            span.sent();
+            span.sent(size);
         }
     }
 

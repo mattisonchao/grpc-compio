@@ -166,7 +166,7 @@ impl<S: ServerStream> CallState<S> {
         if message.is_some()
             && let Some(observed) = &self.observed
         {
-            observed.received();
+            observed.received(self.inbound.deframer.last_wire_len());
         }
         Poll::Ready(Ok(message))
     }
@@ -190,11 +190,12 @@ impl<S: ServerStream> CallState<S> {
         let Some((bytes, compressed)) = message.take() else {
             return Poll::Ready(Ok(()));
         };
+        let size = bytes.len();
         if let Err(status) = outbound.outbox.push(bytes, compressed) {
             return Poll::Ready(Err(self.fail(status)));
         }
         if let Some(observed) = &self.observed {
-            observed.sent();
+            observed.sent(size);
         }
         Poll::Ready(Ok(()))
     }
