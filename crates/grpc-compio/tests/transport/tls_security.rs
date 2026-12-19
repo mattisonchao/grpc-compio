@@ -510,8 +510,8 @@ fn a_pem_file_watcher_picks_up_rotated_files() {
         let (old, new) = (old.clone(), new.clone());
         async move {
             let (cert, key) = (file("watch-cert.pem"), file("watch-key.pem"));
-            std::fs::write(&cert, &old.server.cert).unwrap();
-            std::fs::write(&key, &old.server.key).unwrap();
+            crate::common::real_fs::write(&cert, &old.server.cert).unwrap();
+            crate::common::real_fs::write(&key, &old.server.key).unwrap();
             let watcher = PemFileWatcher::builder()
                 .identity(&cert, &key)
                 .refresh_interval(Duration::from_secs(1))
@@ -529,8 +529,8 @@ fn a_pem_file_watcher_picks_up_rotated_files() {
 
             // A rotation: the key first, then the certificate. Within the
             // interval nothing changes.
-            std::fs::write(&key, &new.server.key).unwrap();
-            std::fs::write(&cert, &new.server.cert).unwrap();
+            crate::common::real_fs::write(&key, &new.server.key).unwrap();
+            crate::common::real_fs::write(&cert, &new.server.cert).unwrap();
             whoami(tls_channel(server.addr, trusts(&old)))
                 .await
                 .unwrap();
@@ -548,8 +548,8 @@ fn a_pem_file_watcher_picks_up_rotated_files() {
             loader.await.unwrap();
             assert!(done.get() > 0);
             server.shutdown().await;
-            let _ = std::fs::remove_file(&cert);
-            let _ = std::fs::remove_file(&key);
+            let _ = crate::common::real_fs::remove_file(&cert);
+            let _ = crate::common::real_fs::remove_file(&key);
         }
     });
 }

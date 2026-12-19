@@ -1,6 +1,6 @@
 //! grpc-compio's client against its server over HTTP/3: every call kind,
 //! metadata, errors, deadlines, cancellation and flow control. On compio
-//! only: the deterministic runtime has no UDP.
+//! and compio-sim; the deterministic runtime has no UDP.
 
 #![cfg(not(grpc_compio_sim))]
 
@@ -239,12 +239,24 @@ async fn start_tls(
     server_tls: ServerTlsConfig,
     client_tls: ClientTlsConfig,
 ) -> Running {
-    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let addr = socket.local_addr().unwrap();
     let stop = Trigger::default();
     let mut server = server.tls_config(server_tls).unwrap();
     let router = server.add_service(svc);
-    let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
+    // A std socket on compio; a simulated compio socket on compio-sim.
+    #[cfg(not(compio_sim))]
+    let (addr, serving) = {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
+        let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
+        (addr, serving)
+    };
+    #[cfg(compio_sim)]
+    let (addr, serving) = {
+        let socket = compio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let serving = rt::spawn(router.serve_http3_with_compio_socket(socket, stop.clone().wait()));
+        (addr, serving)
+    };
     Running {
         addr,
         client_tls,
@@ -778,9 +790,20 @@ fn shutdown_delivers_the_tail_of_the_last_response() {
 fn no_server_is_unavailable() {
     rt::test(|| async {
         let client_tls = certs::Pki::new().client();
-        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let port = socket.local_addr().unwrap().port();
-        drop(socket);
+        // A port nothing is bound to.
+        #[cfg(not(compio_sim))]
+        let port = std::net::UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        #[cfg(compio_sim)]
+        let port = compio::net::UdpSocket::bind("127.0.0.1:0")
+            .await
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let endpoint = Endpoint::from_shared(format!("https://127.0.0.1:{port}"))
             .unwrap()
             .http3(true)
@@ -820,13 +843,23 @@ fn untrusted_server_is_unavailable() {
 #[test]
 fn a_server_without_tls_is_refused() {
     rt::test(|| async {
-        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let mut server = Server::builder();
-        let err = server
-            .add_service(Svc::default())
-            .serve_http3_with_socket(socket, std::future::ready(()))
-            .await
-            .unwrap_err();
+        let router = server.add_service(Svc::default());
+        #[cfg(not(compio_sim))]
+        let served = {
+            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            router
+                .serve_http3_with_socket(socket, std::future::ready(()))
+                .await
+        };
+        #[cfg(compio_sim)]
+        let served = {
+            let socket = compio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            router
+                .serve_http3_with_compio_socket(socket, std::future::ready(()))
+                .await
+        };
+        let err = served.unwrap_err();
         assert!(matches!(err, Error::Tls(_)), "{err:?}");
     });
 }
@@ -1105,8 +1138,8 @@ fn key_logs_cover_http3() {
         let pid = std::process::id();
         let server_log = dir.join(format!("grpc-compio-h3-{pid}-server-keys.log"));
         let client_log = dir.join(format!("grpc-compio-h3-{pid}-client-keys.log"));
-        let _ = std::fs::remove_file(&server_log);
-        let _ = std::fs::remove_file(&client_log);
+        let _ = crate::common::real_fs::remove_file(&server_log);
+        let _ = crate::common::real_fs::remove_file(&client_log);
         let pki = certs::Pki::new();
         let server = start_tls(
             Svc::default(),
@@ -1122,7 +1155,7 @@ fn key_logs_cover_http3() {
             .unwrap();
         assert_eq!(resp.into_inner().value, 3);
         let secrets = |path: &std::path::Path| {
-            let mut lines: Vec<String> = std::fs::read_to_string(path)
+            let mut lines: Vec<String> = crate::common::real_fs::read_to_string(path)
                 .unwrap()
                 .lines()
                 .filter(|l| l.contains("TRAFFIC_SECRET_0 "))
@@ -1136,8 +1169,8 @@ fn key_logs_cover_http3() {
         assert_eq!(secrets(&server_log), client);
         c.inner().close();
         server.shutdown().await;
-        let _ = std::fs::remove_file(&server_log);
-        let _ = std::fs::remove_file(&client_log);
+        let _ = crate::common::real_fs::remove_file(&server_log);
+        let _ = crate::common::real_fs::remove_file(&client_log);
     });
 }
 

@@ -828,7 +828,7 @@ fn temp_file(name: &str) -> std::path::PathBuf {
 
 /// The key log lines of a file: (label, client random, secret).
 fn key_log_lines(path: &std::path::Path) -> Vec<(String, String, String)> {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(text) = crate::common::real_fs::read_to_string(path) else {
         return Vec::new();
     };
     text.lines()
@@ -866,8 +866,8 @@ fn key_log_paths_get_both_sides_secrets() {
         async move {
             let (server_log, client_log) =
                 (temp_file("server-keys.log"), temp_file("client-keys.log"));
-            let _ = std::fs::remove_file(&server_log);
-            let _ = std::fs::remove_file(&client_log);
+            let _ = crate::common::real_fs::remove_file(&server_log);
+            let _ = crate::common::real_fs::remove_file(&client_log);
             let server = start_tls(tls_server(&pki).key_log_path(&server_log)).await;
             let c = client(server.addr, client_tls(&pki).key_log_path(&client_log));
             assert_eq!(echo(&c).await.unwrap().into_inner().value, -1);
@@ -888,8 +888,8 @@ fn key_log_paths_get_both_sides_secrets() {
             assert_eq!(key_log_lines(&client_log), client_lines);
             assert_eq!(traffic_secrets(&key_log_lines(&server_log)).len(), 4);
             server.shutdown().await;
-            let _ = std::fs::remove_file(&server_log);
-            let _ = std::fs::remove_file(&client_log);
+            let _ = crate::common::real_fs::remove_file(&server_log);
+            let _ = crate::common::real_fs::remove_file(&client_log);
         }
     });
 }
@@ -952,7 +952,7 @@ fn the_environment_sets_default_roots_and_the_key_log() {
         (temp_file("env-server.key"), &pki.server.key),
     ];
     for (path, pem) in &files {
-        std::fs::write(path, pem).unwrap();
+        crate::common::real_fs::write(path, pem).unwrap();
     }
     let key_log = temp_file("env-keys.log");
     run_child(
@@ -965,9 +965,9 @@ fn the_environment_sets_default_roots_and_the_key_log() {
         ],
     );
     for (path, _) in &files {
-        let _ = std::fs::remove_file(path);
+        let _ = crate::common::real_fs::remove_file(path);
     }
-    let _ = std::fs::remove_file(&key_log);
+    let _ = crate::common::real_fs::remove_file(&key_log);
 }
 
 #[test]
@@ -975,14 +975,15 @@ fn environment_child() {
     if std::env::var_os(CHILD).is_none() {
         return;
     }
-    let read = |var: &str| std::fs::read_to_string(std::env::var_os(var).unwrap()).unwrap();
+    let read =
+        |var: &str| crate::common::real_fs::read_to_string(std::env::var_os(var).unwrap()).unwrap();
     let identity = Identity::from_pem(read(SERVER_CERT), read(SERVER_KEY));
     let key_log = std::path::PathBuf::from(std::env::var_os("SSLKEYLOGFILE").unwrap());
     let other = Pki::new();
     rt::test(|| {
         let (identity, key_log, other) = (identity.clone(), key_log.clone(), other.clone());
         async move {
-            let _ = std::fs::remove_file(&key_log);
+            let _ = crate::common::real_fs::remove_file(&key_log);
             let server = start_tls(ServerTlsConfig::new().identity(identity.clone())).await;
             // No roots given: the file's, which trust the server.
             let defaults = client(server.addr, ClientTlsConfig::new());
@@ -991,7 +992,10 @@ fn environment_child() {
             let given = client(server.addr, client_tls(&other));
             assert_eq!(echo(&given).await.unwrap_err().code(), Code::Unavailable);
             // SSLKEYLOGFILE is set, but nothing asked for a key log.
-            assert!(!key_log.exists(), "keys were logged without use_key_log");
+            assert!(
+                !crate::common::real_fs::exists(&key_log),
+                "keys were logged without use_key_log"
+            );
             server.shutdown().await;
 
             let server = start_tls(ServerTlsConfig::new().identity(identity).use_key_log()).await;
@@ -1005,7 +1009,7 @@ fn environment_child() {
             server.shutdown().await;
         }
     });
-    let _ = std::fs::remove_file(&key_log);
+    let _ = crate::common::real_fs::remove_file(&key_log);
 }
 
 /// An empty OS trust store isn't an error while other roots are given:

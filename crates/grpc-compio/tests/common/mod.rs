@@ -385,3 +385,46 @@ pub fn test_with<Fut: Future<Output = ()>>(
 ) {
     compio_sim::runner::Config::from_env().run_test(name, &Configured(configure, body));
 }
+
+/// `std::fs` on the real machine's disk, for files a test shares with the
+/// library's host-side file I/O (key logs, certificate files): under
+/// compio-sim these run outside the simulation, as the library's do (see
+/// `rt::on_the_real_disk`).
+pub mod real_fs {
+    use std::io;
+    use std::path::Path;
+
+    use grpc_compio::rt::on_the_real_disk;
+
+    pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+        on_the_real_disk(|| std::fs::read(path))
+    }
+
+    pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
+        on_the_real_disk(|| std::fs::read_to_string(path))
+    }
+
+    pub fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<()> {
+        on_the_real_disk(|| std::fs::write(path, contents))
+    }
+
+    pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+        on_the_real_disk(|| std::fs::rename(from, to))
+    }
+
+    pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
+        on_the_real_disk(|| std::fs::remove_file(path))
+    }
+
+    pub fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
+        on_the_real_disk(|| std::fs::create_dir_all(path))
+    }
+
+    pub fn remove_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
+        on_the_real_disk(|| std::fs::remove_dir_all(path))
+    }
+
+    pub fn exists(path: impl AsRef<Path>) -> bool {
+        on_the_real_disk(|| path.as_ref().exists())
+    }
+}
