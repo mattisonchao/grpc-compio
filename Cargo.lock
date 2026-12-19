@@ -1009,7 +1009,6 @@ dependencies = [
 name = "grpc-compio-rls"
 version = "0.1.0"
 dependencies = [
- "futures-util",
  "grpc-compio",
  "grpc-compio-build",
  "http",
