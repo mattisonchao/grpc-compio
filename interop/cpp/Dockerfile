@@ -1,6 +1,7 @@
-# Builds gRPC C++'s interop_client and interop_server (test/cpp/interop), and
-# grpc_cli (test/cpp/util) for the health and reflection cases, at a
-# pinned tag with Bazel, and ships them in a small runtime image.
+# Builds gRPC C++'s interop_client and interop_server (test/cpp/interop),
+# grpc_cli (test/cpp/util) for the health and reflection cases, and its
+# benchmark driver and worker (qps_json_driver, qps_worker in test/cpp/qps),
+# at a pinned tag with Bazel, and ships them in a small runtime image.
 #
 # Built by scripts/interop/build-cpp.sh, which passes the versions from
 # interop/versions.env and tags the image grpc-compio-interop-cpp:<version>.
@@ -40,9 +41,12 @@ RUN --mount=type=cache,target=/root/.cache/bazel \
       //test/cpp/interop:interop_client \
       //test/cpp/interop:interop_server \
       //test/cpp/util:grpc_cli \
+      //test/cpp/qps:qps_json_driver \
+      //test/cpp/qps:qps_worker \
  && mkdir -p /out \
  && cp bazel-bin/test/cpp/interop/interop_client bazel-bin/test/cpp/interop/interop_server \
-       bazel-bin/test/cpp/util/grpc_cli /out/
+       bazel-bin/test/cpp/util/grpc_cli \
+       bazel-bin/test/cpp/qps/qps_json_driver bazel-bin/test/cpp/qps/qps_worker /out/
 
 FROM ubuntu:24.04
 RUN apt-get update \
