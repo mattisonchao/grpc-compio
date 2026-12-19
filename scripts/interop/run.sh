@@ -31,7 +31,8 @@
 #                            --server port first, and stop it afterwards
 #   Their paths come from COMPIO_INTEROP_CLIENT and COMPIO_INTEROP_SERVER
 #   (default: target/release/interop-client and interop-server). The server is
-#   started as `COMPIO_INTEROP_SERVER --port=PORT`, like the official ones.
+#   started as `COMPIO_INTEROP_SERVER --port=PORT --max_concurrent_streams=2`
+#   (the limit max_concurrent_streams_connection_scaling needs).
 #
 # Example:
 #   scripts/interop/run.sh -s localhost:10000 -- interop/.cache/bin/go-interop-client
@@ -129,7 +130,7 @@ if ((compio_server)); then
   [[ -x "${COMPIO_INTEROP_SERVER}" ]] || die "grpc-compio interop server not found at ${COMPIO_INTEROP_SERVER}; set COMPIO_INTEROP_SERVER"
   server_log="${INTEROP_CACHE}/logs/compio-server-${port}.log"
   mkdir -p "$(dirname "${server_log}")"
-  "${COMPIO_INTEROP_SERVER}" --port="${port}" >"${server_log}" 2>&1 &
+  "${COMPIO_INTEROP_SERVER}" --port="${port}" --max_concurrent_streams=2 >"${server_log}" 2>&1 &
   server_pid=$!
   trap 'kill "${server_pid}" 2>/dev/null' EXIT
   deadline=$((SECONDS + 30))

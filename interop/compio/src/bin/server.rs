@@ -241,9 +241,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("--use_tls is not supported".into());
     }
     let port: u16 = flags.num("port", 10000)?;
+    // max_concurrent_streams_connection_scaling needs a server that allows
+    // two streams per connection (validate.sh passes 2).
+    let max_streams: u32 = flags.num("max_concurrent_streams", 0)?;
     let addr: SocketAddr = format!("[::]:{port}").parse()?;
     eprintln!("grpc-compio interop server listening on {addr}");
     Server::builder()
+        .max_concurrent_streams((max_streams > 0).then_some(max_streams))
         .add_service(TestServiceServer::new(Interop))
         .serve(addr)
         .await?;

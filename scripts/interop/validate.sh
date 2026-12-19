@@ -77,7 +77,7 @@ server_cmd() { # impl port
     rust-tonic) echo "${INTEROP_BIN}/rust-interop-server --port=$2 --codec=prost" ;;
     rust-grpc) echo "${INTEROP_BIN}/rust-interop-server --port=$2 --codec=protobuf" ;;
     cpp) echo "${INTEROP_BIN}/cpp-interop-server --port=$2" ;;
-    compio) echo "${COMPIO_INTEROP_SERVER} --port=$2" ;;
+    compio) echo "${COMPIO_INTEROP_SERVER} --port=$2 --max_concurrent_streams=2" ;;
     *) die "unknown implementation: $1" ;;
   esac
 }
