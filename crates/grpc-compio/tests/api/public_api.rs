@@ -202,6 +202,33 @@ use grpc_compio::transport::TcpKeepalive as _;
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 use grpc_compio::transport::serve_per_core as _;
 
+// Custom transports.
+#[cfg(feature = "client")]
+use grpc_compio::client::Connector as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::DialTarget as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::TcpConnector as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::Accepted as _;
+use grpc_compio::transport::AsyncRead as _;
+use grpc_compio::transport::AsyncWrite as _;
+#[cfg(not(grpc_compio_sim))]
+use grpc_compio::transport::CompioIo as _;
+#[cfg(feature = "client")]
+use grpc_compio::transport::Connector as _;
+#[cfg(feature = "client")]
+use grpc_compio::transport::DialTarget as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::ExternalAcceptor as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::HandOverError as _;
+use grpc_compio::transport::ReadBuf as _;
+#[cfg(feature = "client")]
+use grpc_compio::transport::TcpConnector as _;
+#[cfg(all(feature = "server", not(grpc_compio_sim)))]
+use grpc_compio::transport::serve_per_core_with as _;
+
 use grpc_compio::channelz::CallCounters as _;
 use grpc_compio::channelz::CallStats as _;
 use grpc_compio::channelz::ChannelInfo as _;
