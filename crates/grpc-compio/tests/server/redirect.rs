@@ -863,3 +863,114 @@ fn serve_per_core_routes_to_the_owner() {
     server.join().unwrap();
     group.close();
 }
+
+/// What the layered cluster's hooks saw, on every core.
+static HOPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Attaches a [`HopHook`] to every call.
+struct HopLayer;
+
+impl grpc_compio::service::Layer for HopLayer {
+    async fn call(&self, mut call: Call, next: grpc_compio::service::Next<'_>) -> Status {
+        let method = call.method().to_owned();
+        call.hook(HopHook(method));
+        next.run(call).await
+    }
+}
+
+/// Logs the core each response came from and the end of the call.
+struct HopHook(String);
+
+impl grpc_compio::service::CallHook for HopHook {
+    fn on_response(&self, message: Bytes) -> Result<Bytes, Status> {
+        use prost::Message as _;
+        let text = Msg::decode(message.clone()).unwrap().text;
+        let core = text.split('/').next().unwrap().to_owned();
+        HOPS.lock().unwrap().push(format!("{} from {core}", self.0));
+        Ok(message)
+    }
+
+    fn on_end(&self, status: &mut Status) {
+        HOPS.lock()
+            .unwrap()
+            .push(format!("{} end {:?}", self.0, status.code()));
+    }
+}
+
+fn layered(server: Server) -> Server {
+    server.layer(HopLayer)
+}
+
+/// Waits until a call to `method` has ended, then a little longer (so a
+/// second end would show), and gives what the hooks logged for it.
+async fn hops(method: &str) -> Vec<String> {
+    let logged = || -> Vec<String> {
+        HOPS.lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.starts_with(method))
+            .cloned()
+            .collect()
+    };
+    rt::timeout(Duration::from_secs(10), async {
+        while !logged().iter().any(|e| e.contains(" end ")) {
+            rt::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("the call did not end");
+    rt::sleep(Duration::from_millis(50)).await;
+    logged()
+}
+
+/// A call handed to another core runs that core's layers, once, and its
+/// hooks end once, however the call ends.
+#[test]
+fn layers_run_once_on_the_core_a_call_is_handed_to() {
+    rt::test(|| async {
+        HOPS.lock().unwrap().clear();
+        let cluster = Cluster::hashed(2, layered).await;
+        let key = key_on(&HashPlacement::new(2), 1);
+        let c = cluster.client(0);
+        c.inner().ready().await.unwrap();
+
+        assert_from(&where_is(&c, Some(key)).await.unwrap(), 1);
+        assert_eq!(
+            hops("/test.Shard/Where").await,
+            ["/test.Shard/Where from 1", "/test.Shard/Where end Ok"]
+        );
+
+        let mut req = keyed(msg(0), key);
+        req.set_timeout(Duration::from_millis(100));
+        let err = c
+            .unary(req, "/test.Shard/Sleep", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::DeadlineExceeded);
+        let ended = hops("/test.Shard/Sleep").await;
+        assert_eq!(ended.len(), 1, "{ended:?}");
+        assert!(
+            ended[0].ends_with("DeadlineExceeded") || ended[0].ends_with("Cancelled"),
+            "{ended:?}"
+        );
+
+        let resp = c
+            .server_streaming(keyed(msg(0), key), "/test.Shard/Ticks", Codec::default())
+            .await
+            .unwrap();
+        let mut ticks = resp.into_inner();
+        ticks.message().await.unwrap().unwrap();
+        drop(ticks);
+        let ended = hops("/test.Shard/Ticks").await;
+        assert_eq!(
+            ended.last().unwrap(),
+            "/test.Shard/Ticks end Cancelled",
+            "{ended:?}"
+        );
+        assert_eq!(ended.iter().filter(|e| e.contains(" end ")).count(), 1);
+        assert!(ended.iter().all(|e| !e.contains(" from 0")), "{ended:?}");
+
+        c.inner().close();
+        cluster.stop().await;
+    });
+}

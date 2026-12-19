@@ -14,6 +14,7 @@ mod decode_errors;
 mod gate;
 mod handler_panic;
 mod interceptor;
+mod layers;
 mod observer;
 mod observer_events;
 mod overload;
