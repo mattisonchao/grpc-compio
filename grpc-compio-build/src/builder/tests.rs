@@ -1,344 +1,219 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic-prost-build 0.14.11 src/tests.rs for grpc-compio.
-
 use super::*;
-use crate::Method as _;
-use prost_build::{Comments, Method};
-use quote::quote;
+use prost_types::{
+    FileDescriptorProto, FileDescriptorSet, MethodDescriptorProto, MethodOptions,
+    ServiceDescriptorProto,
+};
 
-fn create_test_method(input_type: String, output_type: String) -> ProstMethod {
-    ProstMethod {
-        prost_method: Method {
-            name: "TestMethod".to_string(),
-            proto_name: "testMethod".to_string(),
-            comments: Comments {
-                leading: vec![],
-                trailing: vec![],
-                leading_detached: vec![],
-            },
-            input_type: input_type.clone(),
-            output_type: output_type.clone(),
-            input_proto_type: input_type,
-            output_proto_type: output_type,
-            client_streaming: false,
-            server_streaming: false,
-            options: prost_types::MethodOptions::default(),
-        },
-        codec_path: DEFAULT_CODEC_PATH.to_string(),
+fn rules(primitives: &'static [&'static str]) -> TypeRules {
+    TypeRules {
+        codec_path: PROST_CODEC.to_owned(),
+        primitives,
     }
 }
 
+/// Resolves `ty` and returns the type as a string without spaces.
+fn resolved(rules: &TypeRules, ty: &str, proto_path: &str, compile_wkt: bool) -> String {
+    rules
+        .resolve(ty, proto_path, compile_wkt)
+        .to_string()
+        .split_whitespace()
+        .collect()
+}
+
 #[test]
-fn test_request_response_name_google_types_not_compiled() {
-    // Test Google well-known types when compile_well_known_types is false
-    let test_cases = vec![
-        (".google.protobuf.Empty", quote!(())),
-        (".google.protobuf.Any", quote!(::prost_types::Any)),
+fn well_known_types_come_from_prost_types() {
+    let r = rules(UNIT_ONLY);
+    let cases = [
+        (".google.protobuf.Empty", "()"),
         (
             ".google.protobuf.StringValue",
-            quote!(::prost::alloc::string::String),
+            "::prost::alloc::string::String",
         ),
-        (
-            ".google.protobuf.Timestamp",
-            quote!(::prost_types::Timestamp),
-        ),
-        (".google.protobuf.Duration", quote!(::prost_types::Duration)),
-        (".google.protobuf.Value", quote!(::prost_types::Value)),
+        (".google.protobuf.FieldMask", "::prost_types::FieldMask"),
+        (".google.protobuf.Struct", "::prost_types::Struct"),
+        (".google.protobuf.Any", "::prost_types::Any"),
     ];
+    for (ty, want) in cases {
+        assert_eq!(resolved(&r, ty, "super", false), want, "{ty}");
+    }
+}
 
-    for (type_name, expected) in test_cases {
-        let method = create_test_method(type_name.to_string(), type_name.to_string());
-        let (request, response) = method.request_response_name("super", false);
-
+#[test]
+fn compiled_well_known_types_are_local() {
+    let r = rules(UNIT_ONLY);
+    for name in ["Empty", "StringValue", "Duration"] {
+        let ty = format!(".google.protobuf.{name}");
         assert_eq!(
-            request.to_string(),
-            expected.to_string(),
-            "Failed for input type: {type_name}"
-        );
-        assert_eq!(
-            response.to_string(),
-            expected.to_string(),
-            "Failed for output type: {type_name}"
+            resolved(&r, &ty, "super", true),
+            format!("super::google::protobuf::{name}")
         );
     }
 }
 
 #[test]
-fn test_request_response_name_google_types_compiled() {
-    // Test Google well-known types when compile_well_known_types is true
-    let test_cases = vec![
-        ".google.protobuf.Empty",
-        ".google.protobuf.Any",
-        ".google.protobuf.StringValue",
-        ".google.protobuf.Timestamp",
-    ];
+fn only_unit_is_a_primitive_by_default() {
+    let r = rules(UNIT_ONLY);
+    assert_eq!(resolved(&r, "()", "super", false), "()");
+    // Without the extended rules a primitive name is taken as a message.
+    assert_eq!(resolved(&r, "u64", "super", false), "super::u64");
+}
 
-    for type_name in test_cases {
-        let method = create_test_method(type_name.to_string(), type_name.to_string());
-        let (request, response) = method.request_response_name("super", true);
+#[test]
+fn extended_rules_accept_primitives() {
+    let r = rules(WITH_PRIMITIVES);
+    for ty in WITH_PRIMITIVES {
+        assert_eq!(resolved(&r, ty, "crate::pb", false), *ty);
+    }
+    // Only exact names count: a message whose name ends like one is not one.
+    assert_eq!(resolved(&r, "Menu32", "super", false), "super::Menu32");
+}
 
-        // When compile_well_known_types is true, it should use the normal path logic
-        let expected_path = format!(
-            "super :: google :: protobuf :: {}",
-            type_name.trim_start_matches(".google.protobuf.")
-        );
-
-        assert_eq!(
-            request.to_string(),
-            expected_path,
-            "Failed for input type: {type_name}"
-        );
-        assert_eq!(
-            response.to_string(),
-            expected_path,
-            "Failed for output type: {type_name}"
-        );
+#[test]
+fn absolute_paths_are_kept() {
+    let r = rules(UNIT_ONLY);
+    for ty in ["::shared::v1::Ping", "crate::pb::Pong"] {
+        assert_eq!(resolved(&r, ty, "super", false), ty);
     }
 }
 
 #[test]
-fn test_request_response_name_non_path_types() {
-    // Test types in NON_PATH_TYPE_ALLOWLIST
-    let method = create_test_method("()".to_string(), "()".to_string());
-    let (request, response) = method.request_response_name("super", false);
-
-    assert_eq!(request.to_string(), "()");
-    assert_eq!(response.to_string(), "()");
-}
-
-#[test]
-fn test_request_response_name_extern_types() {
-    // Test extern types that start with :: or crate::
-    let test_cases = vec![
-        "::my_crate::MyType",
-        "crate::module::MyType",
-        "::external::lib::Type",
+fn dotted_names_go_under_the_proto_path() {
+    let r = rules(UNIT_ONLY);
+    let cases = [
+        ("Ping", "super", "super::Ping"),
+        ("chat.v1.Message", "super", "super::chat::v1::Message"),
+        (".chat.v1.Message", "super", "super::chat::v1::Message"),
+        ("Ping", "crate::generated", "crate::generated::Ping"),
+        ("super::other::Ping", "super", "super::super::other::Ping"),
     ];
-
-    for type_name in test_cases {
-        let method = create_test_method(type_name.to_string(), type_name.to_string());
-        let (request, response) = method.request_response_name("super", false);
-
-        // The parsed TokenStream includes spaces between path segments
-        let expected = match type_name {
-            "::my_crate::MyType" => ":: my_crate :: MyType",
-            "crate::module::MyType" => "crate :: module :: MyType",
-            "::external::lib::Type" => ":: external :: lib :: Type",
-            _ => panic!("Unknown test case: {type_name}"),
-        };
-
-        assert_eq!(
-            request.to_string(),
-            expected,
-            "Failed for input type: {type_name}"
-        );
-        assert_eq!(
-            response.to_string(),
-            expected,
-            "Failed for output type: {type_name}"
-        );
+    for (ty, base, want) in cases {
+        assert_eq!(resolved(&r, ty, base, false), want, "{ty} under {base}");
     }
 }
 
 #[test]
-fn test_request_response_name_regular_protobuf_types() {
-    // Test regular protobuf types (with dots)
-    let test_cases = vec![
-        ("mypackage.MyMessage", "super :: mypackage :: MyMessage"),
-        ("com.example.User", "super :: com :: example :: User"),
-        (".mypackage.MyMessage", "super :: mypackage :: MyMessage"), // Leading dot
-        (
-            "nested.package.Message",
-            "super :: nested :: package :: Message",
-        ),
-    ];
+fn methods_resolve_request_and_response_separately() {
+    let method = ProstMethod {
+        inner: prost_build::Method {
+            name: "check".to_owned(),
+            proto_name: "Check".to_owned(),
+            comments: Default::default(),
+            input_type: ".google.protobuf.Empty".to_owned(),
+            output_type: "Status".to_owned(),
+            input_proto_type: ".google.protobuf.Empty".to_owned(),
+            output_proto_type: ".health.Status".to_owned(),
+            options: MethodOptions {
+                deprecated: Some(true),
+                ..Default::default()
+            },
+            client_streaming: false,
+            server_streaming: true,
+        },
+        types: rules(UNIT_ONLY),
+    };
+    use crate::Method as _;
+    let (req, resp) = method.request_response_name("super", false);
+    assert_eq!(req.to_string(), "()");
+    assert_eq!(resp.to_string(), "super :: Status");
+    assert!(method.deprecated());
+    assert_eq!(method.codec_path(), PROST_CODEC);
+}
 
-    for (input, expected) in test_cases {
-        let method = create_test_method(input.to_string(), input.to_string());
-        let (request, response) = method.request_response_name("super", false);
-
-        assert_eq!(
-            request.to_string(),
-            expected,
-            "Failed for input type: {input}"
-        );
-        assert_eq!(
-            response.to_string(),
-            expected,
-            "Failed for output type: {input}"
-        );
+/// A file with one message and a service that has one RPC of each shape.
+fn pinger_fds() -> FileDescriptorSet {
+    let rpc = |name: &str, client_streaming, server_streaming| MethodDescriptorProto {
+        name: Some(name.to_owned()),
+        input_type: Some(".ping.Ping".to_owned()),
+        output_type: Some(".ping.Ping".to_owned()),
+        client_streaming: Some(client_streaming),
+        server_streaming: Some(server_streaming),
+        ..Default::default()
+    };
+    FileDescriptorSet {
+        file: vec![FileDescriptorProto {
+            name: Some("ping.proto".to_owned()),
+            package: Some("ping".to_owned()),
+            syntax: Some("proto3".to_owned()),
+            message_type: vec![prost_types::DescriptorProto {
+                name: Some("Ping".to_owned()),
+                ..Default::default()
+            }],
+            service: vec![ServiceDescriptorProto {
+                name: Some("Pinger".to_owned()),
+                method: vec![
+                    rpc("Once", false, false),
+                    rpc("Listen", false, true),
+                    rpc("Send", true, false),
+                    rpc("Chat", true, true),
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
     }
 }
 
-#[test]
-fn test_request_response_name_different_proto_paths() {
-    // Test with different proto_path values
-    let method = create_test_method(
-        "mypackage.MyMessage".to_string(),
-        "mypackage.MyResponse".to_string(),
-    );
-
-    let test_paths = vec!["super", "crate::proto", "crate"];
-
-    for proto_path in test_paths {
-        let (request, response) = method.request_response_name(proto_path, false);
-
-        // Handle the case where proto_path contains :: which gets spaced out
-        let expected_request = if proto_path.contains("::") {
-            format!(
-                "{} :: mypackage :: MyMessage",
-                proto_path.replace("::", " :: ")
-            )
-        } else {
-            format!("{proto_path} :: mypackage :: MyMessage")
-        };
-        let expected_response = if proto_path.contains("::") {
-            format!(
-                "{} :: mypackage :: MyResponse",
-                proto_path.replace("::", " :: ")
-            )
-        } else {
-            format!("{proto_path} :: mypackage :: MyResponse")
-        };
-
-        assert_eq!(
-            request.to_string(),
-            expected_request,
-            "Failed for proto_path: {proto_path}"
-        );
-        assert_eq!(
-            response.to_string(),
-            expected_response,
-            "Failed for proto_path: {proto_path}"
-        );
-    }
+/// A fresh, empty directory for one test's output.
+fn scratch_dir(test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("grpc-compio-build-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 #[test]
-fn test_request_response_name_mixed_types() {
-    // Test with different request and response types
-    let method = create_test_method(
-        ".google.protobuf.Empty".to_string(),
-        "mypackage.MyResponse".to_string(),
-    );
-    let (request, response) = method.request_response_name("super", false);
-
-    assert_eq!(request.to_string(), "()");
-    assert_eq!(response.to_string(), "super :: mypackage :: MyResponse");
-
-    // Test with extern type as request and google type as response
-    let method = create_test_method(
-        "::external::Request".to_string(),
-        ".google.protobuf.Any".to_string(),
-    );
-    let (request, response) = method.request_response_name("super", false);
-
-    assert_eq!(request.to_string(), ":: external :: Request");
-    assert_eq!(response.to_string(), ":: prost_types :: Any");
+fn compiles_a_descriptor_set() {
+    let dir = scratch_dir("fds");
+    configure()
+        .out_dir(&dir)
+        .emit_rerun_if_changed(false)
+        .compile_fds(pinger_fds())
+        .unwrap();
+    let code = std::fs::read_to_string(dir.join("ping.rs")).unwrap();
+    assert!(code.contains("pub struct Ping {"));
+    assert!(code.contains("pub mod pinger_server {"));
+    assert!(code.contains("pub mod pinger_client {"));
+    assert!(code.contains("\"/ping.Pinger/Chat\""));
+    assert!(code.contains("type ListenStream:"));
+    assert!(code.contains("pub async fn connect<D>"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn test_is_google_type() {
-    assert!(is_google_type(".google.protobuf.Empty"));
-    assert!(is_google_type(".google.protobuf.Any"));
-    assert!(is_google_type(".google.protobuf.Timestamp"));
-
-    assert!(!is_google_type("google.protobuf.Empty")); // Missing leading dot
-    assert!(!is_google_type(".google.api.Http")); // Not protobuf package
-    assert!(!is_google_type("mypackage.Message"));
-    assert!(!is_google_type(""));
+fn services_can_be_switched_off() {
+    let dir = scratch_dir("no-services");
+    configure()
+        .out_dir(&dir)
+        .build_client(false)
+        .build_server(false)
+        .compile_fds(pinger_fds())
+        .unwrap();
+    let code = std::fs::read_to_string(dir.join("ping.rs")).unwrap();
+    assert!(code.contains("pub struct Ping {"));
+    assert!(!code.contains("pinger_server") && !code.contains("pinger_client"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn test_extended_non_path_type_allowlist() {
-    // prost-build already compiles some well known types into
-    // their rust primitive type counterpart. grpc-compio-build must
-    // use the given primitive type.
-    let test_cases = vec![
-        ("()", quote!(())),
-        ("bool", quote!(bool)),
-        ("i32", quote!(i32)),
-        ("i64", quote!(i64)),
-        ("u32", quote!(u32)),
-        ("u64", quote!(u64)),
-        ("f32", quote!(f32)),
-        ("f64", quote!(f64)),
-    ];
-
-    NON_PATH_TYPE_ALLOWLIST.set(EXTENDED_NON_PATH_TYPE_ALLOWLIST);
-
-    NON_PATH_TYPE_ALLOWLIST.with(|set_allowlist| {
-        let allowlist = set_allowlist.borrow();
-
-        assert_eq!(allowlist.len(), test_cases.len());
-
-        for (type_name, expected) in test_cases {
-            assert!(allowlist.contains(&type_name));
-
-            let method = create_test_method(type_name.to_string(), type_name.to_string());
-            let (request, response) = method.request_response_name("super", false);
-
-            assert_eq!(
-                request.to_string(),
-                expected.to_string(),
-                "Failed for input type: {type_name}"
-            );
-            assert_eq!(
-                response.to_string(),
-                expected.to_string(),
-                "Failed for output type: {type_name}"
-            );
-        }
-    });
-}
-
-#[test]
-fn test_default_non_path_type_allowlist() {
-    NON_PATH_TYPE_ALLOWLIST.with(|set_allowlist| {
-        let allowlist = set_allowlist.borrow();
-
-        // Verify that the default NON_PATH_TYPE_ALLOWLIST contains expected values.
-        assert!(allowlist.contains(&"()"));
-        assert_eq!(allowlist.len(), 1);
-    });
-}
-
-#[test]
-fn test_edge_cases() {
-    // Test empty string types - skip this test as empty strings cause parse errors
-    // This is an edge case that should be handled at a higher level
-
-    // Test types with multiple dots
-    let method = create_test_method("a.b.c.d.Message".to_string(), "x.y.z.Response".to_string());
-    let (request, response) = method.request_response_name("super", false);
-    assert_eq!(request.to_string(), "super :: a :: b :: c :: d :: Message");
-    assert_eq!(response.to_string(), "super :: x :: y :: z :: Response");
-
-    // Test type that ends with () but has a package
-    let method = create_test_method("mypackage.()".to_string(), "mypackage.()".to_string());
-    let (request, response) = method.request_response_name("super", false);
-    assert_eq!(request.to_string(), "mypackage . ()");
-    assert_eq!(response.to_string(), "mypackage . ()");
+fn builder_settings_reach_the_generated_code() {
+    let dir = scratch_dir("settings");
+    configure()
+        .out_dir(&dir)
+        .build_client(false)
+        .build_transport(false)
+        .emit_package(false)
+        .generate_default_stubs(true)
+        .codec_path("my::Codec")
+        .server_attribute("Pinger", "#[doc(alias = \"pinger\")]")
+        .trait_attribute("Pinger", "#[allow(clippy::needless_lifetimes)]")
+        .compile_fds(pinger_fds())
+        .unwrap();
+    let code = std::fs::read_to_string(dir.join("ping.rs")).unwrap();
+    assert!(!code.contains("pinger_client"));
+    assert!(code.contains("\"/Pinger/Once\""));
+    assert!(code.contains("my::Codec::default()"));
+    assert!(code.contains("BoxStream<super::Ping>"));
+    assert!(code.contains("#[doc(alias = \"pinger\")]"));
+    assert!(code.contains("#[allow(clippy::needless_lifetimes)]"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
