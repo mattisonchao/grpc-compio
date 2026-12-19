@@ -15,7 +15,8 @@ use crate::codec::{
 };
 use crate::metadata::MetadataMap;
 use crate::server::Call;
-use crate::{Request, Response, Status};
+use crate::response::take_trailers;
+use crate::{Code, Request, Response, Status};
 
 /// Runs calls of one method with codec `C`: decodes requests, calls the
 /// handler, encodes responses.
@@ -231,15 +232,17 @@ impl<C: Codec> Grpc<C> {
         headers
     }
 
-    /// Sends a single response message and ends the call with OK. The
-    /// response may turn compression off for its message.
+    /// Sends a single response message and ends the call with OK and the
+    /// response's trailers. The response may turn compression off for its
+    /// message.
     async fn send_one(
         &mut self,
         call: &mut Call,
         response: Response<C::Encode>,
         encoding: Option<CompressionEncoding>,
     ) -> Status {
-        let (metadata, message, extensions) = response.into_parts();
+        let (metadata, message, mut extensions) = response.into_parts();
+        let trailers = take_trailers(&mut extensions);
         call.responses
             .set_metadata(self.response_headers(metadata, encoding));
         let compress = encoding.filter(|_| !compression_disabled(&extensions));
@@ -247,11 +250,13 @@ impl<C: Codec> Grpc<C> {
         if let Err(status) = self.send(call, &mut encoder, message, compress).await {
             return status;
         }
-        Status::ok("")
+        ok_with(trailers)
     }
 
-    /// Sends every message of the handler's stream. An error item ends the
-    /// call with that status; the end of the stream ends it with OK.
+    /// Sends every message of the handler's stream. The end of the stream
+    /// ends the call with OK and the response's trailers. An error item
+    /// ends it with that status; an `Ok` one, with its metadata added to
+    /// the response's trailers.
     async fn send_stream<S>(
         &mut self,
         call: &mut Call,
@@ -261,7 +266,8 @@ impl<C: Codec> Grpc<C> {
     where
         S: Stream<Item = Result<C::Encode, Status>>,
     {
-        let (metadata, stream, _extensions) = response.into_parts();
+        let (metadata, stream, mut extensions) = response.into_parts();
+        let trailers = take_trailers(&mut extensions);
         call.responses
             .set_metadata(self.response_headers(metadata, encoding));
         // Headers go out now, as tonic does: a client may wait for them
@@ -272,7 +278,10 @@ impl<C: Codec> Grpc<C> {
         loop {
             let item = poll_fn(|cx| stream.as_mut().poll_next(cx)).await;
             let message = match item {
-                None => return Status::ok(""),
+                None => return ok_with(trailers),
+                Some(Err(status)) if status.code() == Code::Ok => {
+                    return with_trailers(status, trailers);
+                }
                 Some(Err(status)) => return status,
                 Some(Ok(message)) => message,
             };
@@ -305,6 +314,23 @@ impl<C: Codec> Grpc<C> {
 fn compression_disabled(extensions: &Extensions) -> bool {
     extensions.get::<SingleMessageCompressionOverride>()
         == Some(&SingleMessageCompressionOverride::Disable)
+}
+
+/// An `Ok` status carrying `trailers`.
+fn ok_with(trailers: Option<MetadataMap>) -> Status {
+    match trailers {
+        Some(trailers) => Status::with_metadata(Code::Ok, "", trailers),
+        None => Status::ok(""),
+    }
+}
+
+/// `status` with its metadata added to `trailers`.
+fn with_trailers(mut status: Status, trailers: Option<MetadataMap>) -> Status {
+    if let Some(mut trailers) = trailers {
+        trailers.merge(std::mem::take(status.metadata_mut()));
+        *status.metadata_mut() = trailers;
+    }
+    status
 }
 
 /// Builds the handler's `Request` from the call's head and `message`.

@@ -127,6 +127,55 @@ impl<T> Response<T> {
         }
     }
 
+    /// The trailing metadata: sent after the last message, next to
+    /// `grpc-status`.
+    ///
+    /// On the server, a handler sets them with [`set_trailers`] or
+    /// [`trailers_mut`]; [`server::Grpc`] (and so every generated server)
+    /// sends them in the trailers when the call ends with `Ok`, as
+    /// `grpc.SetTrailer` does in grpc-go. If the call fails instead, the
+    /// error [`Status`]'s own metadata goes out and these are dropped. A
+    /// streaming handler that only knows its trailers once its stream ends
+    /// can also end the stream with an `Ok` status that carries them:
+    /// `Err(Status::with_metadata(Code::Ok, "", trailers))`.
+    ///
+    /// On the client, a call whose response isn't a stream fills these from
+    /// the trailers it received, without `grpc-status` and `grpc-message`,
+    /// and, as tonic does, also merges them into [`metadata`]. A streaming
+    /// response's trailers come from [`Streaming::trailers`] once its
+    /// messages have ended.
+    ///
+    /// `None` when none were set or received.
+    ///
+    /// ```rust
+    /// # use grpc_compio::Response;
+    /// let mut response = Response::new(());
+    /// response.trailers_mut().insert("x-checksum", "abc".parse().unwrap());
+    /// assert_eq!(response.trailers().unwrap().get("x-checksum").unwrap(), "abc");
+    /// ```
+    ///
+    /// [`set_trailers`]: Response::set_trailers
+    /// [`trailers_mut`]: Response::trailers_mut
+    /// [`metadata`]: Response::metadata
+    /// [`server::Grpc`]: crate::server::Grpc
+    /// [`Status`]: crate::Status
+    /// [`Streaming::trailers`]: crate::codec::Streaming::trailers
+    pub fn trailers(&self) -> Option<&MetadataMap> {
+        self.extensions.get::<Trailers>().map(|t| &t.0)
+    }
+
+    /// A mutable reference to the trailing metadata, empty if none was set.
+    /// See [`trailers`](Response::trailers).
+    pub fn trailers_mut(&mut self) -> &mut MetadataMap {
+        &mut self.extensions.get_or_insert_default::<Trailers>().0
+    }
+
+    /// Sets the trailing metadata, replacing any set before. See
+    /// [`trailers`](Response::trailers).
+    pub fn set_trailers(&mut self, trailers: MetadataMap) {
+        self.extensions.insert(Trailers(trailers));
+    }
+
     /// Returns a reference to the associated extensions.
     pub fn extensions(&self) -> &Extensions {
         &self.extensions
@@ -147,6 +196,16 @@ impl<T> Response<T> {
         self.extensions
             .insert(crate::codec::SingleMessageCompressionOverride::Disable);
     }
+}
+
+/// The trailing metadata of a [`Response`], kept in its extensions so that
+/// it survives [`Response::into_parts`] and [`Response::from_parts`].
+#[derive(Debug, Clone, Default)]
+struct Trailers(MetadataMap);
+
+/// Takes the trailing metadata out of a response's `extensions`.
+pub(crate) fn take_trailers(extensions: &mut Extensions) -> Option<MetadataMap> {
+    extensions.remove::<Trailers>().map(|t| t.0)
 }
 
 impl<T> From<T> for Response<T> {
