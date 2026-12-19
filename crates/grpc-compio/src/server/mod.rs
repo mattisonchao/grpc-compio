@@ -46,7 +46,7 @@ pub(crate) use self::call::{CallState, Outcome, drive, trailers_only};
 pub use self::grpc::Grpc;
 use self::stream::ServerStream;
 use crate::Status;
-use crate::codec::CompressionEncoding;
+use crate::codec::{CompressionEncoding, ToSend};
 use crate::service::CallType;
 
 /// A service with a gRPC name, as generated code gives it: `package.Service`.
@@ -221,8 +221,7 @@ pub(crate) trait CallHandle {
     fn poll_send(
         &self,
         cx: &mut std::task::Context<'_>,
-        message: &mut Option<(Bytes, bool)>,
-        plain: Option<&Bytes>,
+        message: &mut Option<ToSend>,
     ) -> std::task::Poll<Result<(), Status>>;
     fn fail(&self, status: Status) -> Status;
     fn request_headers(&self);
@@ -251,10 +250,9 @@ impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
     fn poll_send(
         &self,
         cx: &mut std::task::Context<'_>,
-        message: &mut Option<(Bytes, bool)>,
-        plain: Option<&Bytes>,
+        message: &mut Option<ToSend>,
     ) -> std::task::Poll<Result<(), Status>> {
-        self.borrow_mut().poll_send(cx, message, plain)
+        self.borrow_mut().poll_send(cx, message)
     }
 
     fn request_headers(&self) {
@@ -390,33 +388,28 @@ impl Responses {
     /// transport has room, and before the call's status; this waits while
     /// about 32 KiB is queued.
     pub async fn send(&mut self, message: Bytes) -> Result<(), Status> {
-        self.send_message(message, false, None).await
+        self.send_message(ToSend::Plain(message)).await
     }
 
     /// Sends `message`, already compressed with the encoding that the
     /// response metadata names in `grpc-encoding`, with the compressed flag.
     pub async fn send_compressed(&mut self, message: Bytes) -> Result<(), Status> {
-        self.send_message(message, true, None).await
+        self.send_message(ToSend::Compressed(message)).await
     }
 
-    /// Sends `message`, compressed from `plain`, which the server's
-    /// observer sees.
-    pub(crate) async fn send_compressed_from(
+    /// Sends `message`, compressed with `encoding` as it is queued, so the
+    /// call's observer sees its plain bytes.
+    pub(crate) async fn send_compressing(
         &mut self,
         message: Bytes,
-        plain: &Bytes,
+        encoding: CompressionEncoding,
     ) -> Result<(), Status> {
-        self.send_message(message, true, Some(plain)).await
+        self.send_message(ToSend::Compress(message, encoding)).await
     }
 
-    async fn send_message(
-        &mut self,
-        message: Bytes,
-        compressed: bool,
-        plain: Option<&Bytes>,
-    ) -> Result<(), Status> {
-        let mut message = Some((message, compressed));
-        poll_fn(|cx| self.call.poll_send(cx, &mut message, plain)).await
+    async fn send_message(&mut self, message: ToSend) -> Result<(), Status> {
+        let mut message = Some(message);
+        poll_fn(|cx| self.call.poll_send(cx, &mut message)).await
     }
 }
 

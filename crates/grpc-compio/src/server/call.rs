@@ -24,7 +24,8 @@ use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
-use crate::codec::{CompressionEncoding, MessageDeframer, Outbox};
+use crate::codec::compression::compress;
+use crate::codec::{CompressionEncoding, MessageDeframer, Outbox, ToSend};
 use crate::server::stream::ServerStream;
 use crate::service::ObservedCall;
 use crate::trace::CallTrace;
@@ -184,36 +185,40 @@ impl<S: ServerStream> CallState<S> {
         Poll::Ready(Ok(message))
     }
 
-    /// Queues `message` (bytes, compressed) once the outbox has room. A
-    /// message after the call ended or failed is dropped quietly. `plain`
-    /// is a compressed message's bytes before compression, for the
-    /// observer.
+    /// Queues `message` once the outbox has room, compressing it first when
+    /// it asks to be. A message after the call ended or failed is dropped
+    /// quietly.
     pub(crate) fn poll_send(
         &mut self,
         cx: &mut Context<'_>,
-        message: &mut Option<(Bytes, bool)>,
-        plain: Option<&Bytes>,
+        message: &mut Option<ToSend>,
     ) -> Poll<Result<(), Status>> {
         if self.finished || self.failed.is_some() {
             *message = None;
             return Poll::Ready(Ok(()));
         }
-        let outbound = &mut self.outbound;
-        if outbound.outbox.is_full() {
-            outbound.sender = Some(cx.waker().clone());
+        if self.outbound.outbox.is_full() {
+            self.outbound.sender = Some(cx.waker().clone());
             return Poll::Pending;
         }
-        let Some((bytes, compressed)) = message.take() else {
+        let Some(message) = message.take() else {
             return Poll::Ready(Ok(()));
         };
-        let size = bytes.len();
-        // Kept for the observer only (a reference count, not a copy).
-        let seen = match (&self.observed, compressed) {
-            (None, _) => None,
-            (Some(_), false) => Some(bytes.clone()),
-            (Some(_), true) => plain.cloned(),
+        // `seen` is the plain message, kept for the observer only (a
+        // reference count, not a copy).
+        let (bytes, compressed, seen) = match message {
+            ToSend::Plain(bytes) => {
+                let seen = self.observed.as_ref().map(|_| bytes.clone());
+                (bytes, false, seen)
+            }
+            ToSend::Compress(plain, encoding) => match compress(encoding, &plain) {
+                Ok(packed) => (packed, true, self.observed.as_ref().map(|_| plain)),
+                Err(status) => return Poll::Ready(Err(self.fail(status))),
+            },
+            ToSend::Compressed(bytes) => (bytes, true, None),
         };
-        if let Err(status) = outbound.outbox.push(bytes, compressed) {
+        let size = bytes.len();
+        if let Err(status) = self.outbound.outbox.push(bytes, compressed) {
             return Poll::Ready(Err(self.fail(status)));
         }
         if let Some(observed) = &self.observed {

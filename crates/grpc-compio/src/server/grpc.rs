@@ -8,7 +8,7 @@ use bytes::BytesMut;
 use futures_core::Stream;
 use http::{Extensions, HeaderMap};
 
-use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER, compress};
+use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER};
 use crate::codec::{
     Codec, CompressionEncoding, DEFAULT_MAX_RECV_MESSAGE_SIZE, DEFAULT_MAX_SEND_MESSAGE_SIZE,
     EnabledCompressionEncodings, ResponseItem, SingleMessageCompressionOverride, Streaming,
@@ -327,12 +327,7 @@ impl<C: Codec> Grpc<C> {
         let bytes = encode_message_in(encoder, message, self.max_encoding_message_size, buf)?;
         match compress_with {
             None => call.responses.send(bytes).await,
-            Some(encoding) => {
-                let compressed = compress(encoding, &bytes)?;
-                call.responses
-                    .send_compressed_from(compressed, &bytes)
-                    .await
-            }
+            Some(encoding) => call.responses.send_compressing(bytes, encoding).await,
         }
     }
 }

@@ -36,6 +36,17 @@ pub(crate) use self::streaming::MessageSource;
 pub use self::streaming::Streaming;
 pub use self::write::{Outgoing, ResponseItem, WriteOptions};
 
+/// A message on its way to a call's outbox, client or server.
+pub(crate) enum ToSend {
+    /// Sent as it is.
+    Plain(bytes::Bytes),
+    /// Compressed with the encoding as it is queued, so the call's hooks
+    /// and observers see its plain bytes.
+    Compress(bytes::Bytes, CompressionEncoding),
+    /// Already compressed by the caller: its plain bytes are unknown.
+    Compressed(bytes::Bytes),
+}
+
 /// Bytes in the prefix gRPC puts before every message: a one-byte
 /// compressed flag followed by a big-endian `u32` length.
 #[doc(hidden)]
