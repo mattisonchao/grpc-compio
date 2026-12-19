@@ -24,4 +24,4 @@ mod placement;
 
 pub use bucket::{BucketPlacement, BucketTable};
 pub use group::{CoreGroup, CoreHandle, Inbox, Job, SendError};
-pub use placement::{CoreId, HashPlacement, Placement, jump_hash, mix64};
+pub use placement::{CoreId, HashPlacement, Placement, PlacementSpec, jump_hash, mix64};

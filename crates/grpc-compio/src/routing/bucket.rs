@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::{Arc, RwLock};
 
-use super::placement::{CoreId, Placement, mix64};
+use super::placement::{CoreId, Placement, PlacementSpec, mix64};
 
 /// One version of a bucket table: the core of each bucket.
 ///
@@ -214,6 +214,14 @@ impl BucketPlacement {
 impl Placement for BucketPlacement {
     fn core_of(&self, key: u64) -> Option<CoreId> {
         Some(self.core(key))
+    }
+
+    fn spec(&self) -> Option<PlacementSpec> {
+        Some(PlacementSpec::Buckets(self.table()))
+    }
+
+    fn version(&self) -> u64 {
+        BucketPlacement::version(self)
     }
 }
 

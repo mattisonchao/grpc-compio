@@ -56,17 +56,51 @@ impl fmt::Display for CoreId {
 pub trait Placement: Send + Sync + 'static {
     /// The core that owns `key`, if one is known.
     fn core_of(&self, key: u64) -> Option<CoreId>;
+
+    /// This placement in a form a client can compute itself, for the
+    /// placement service that clients routing calls to the owner core read
+    /// (see [`CoreAwareChannel`](crate::client::CoreAwareChannel)). `None`,
+    /// the default, for a placement only the application can compute:
+    /// clients then send every call to the shared port, and the server
+    /// redirects it.
+    fn spec(&self) -> Option<PlacementSpec> {
+        None
+    }
+
+    /// A number that changes whenever the placement does, such as a bucket
+    /// table's version; 0, the default, for one that never changes. A
+    /// server stamps it on calls it had to redirect, so clients that route
+    /// by an older version know to fetch the placement again.
+    fn version(&self) -> u64 {
+        0
+    }
 }
 
 impl<P: Placement + ?Sized> Placement for Arc<P> {
     fn core_of(&self, key: u64) -> Option<CoreId> {
         (**self).core_of(key)
     }
+
+    fn spec(&self) -> Option<PlacementSpec> {
+        (**self).spec()
+    }
+
+    fn version(&self) -> u64 {
+        (**self).version()
+    }
 }
 
 impl<P: Placement + ?Sized> Placement for Box<P> {
     fn core_of(&self, key: u64) -> Option<CoreId> {
         (**self).core_of(key)
+    }
+
+    fn spec(&self) -> Option<PlacementSpec> {
+        (**self).spec()
+    }
+
+    fn version(&self) -> u64 {
+        (**self).version()
     }
 }
 
@@ -170,6 +204,48 @@ impl HashPlacement {
 impl Placement for HashPlacement {
     fn core_of(&self, key: u64) -> Option<CoreId> {
         Some(self.core(key))
+    }
+
+    fn spec(&self) -> Option<PlacementSpec> {
+        Some(PlacementSpec::Hash(*self))
+    }
+}
+
+/// A placement a client can compute on its own: what a server's placement
+/// service reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PlacementSpec {
+    /// [`HashPlacement`] over its number of cores.
+    Hash(HashPlacement),
+    /// [`BucketPlacement`](super::BucketPlacement), at one version of its
+    /// table.
+    Buckets(Arc<super::BucketTable>),
+}
+
+impl PlacementSpec {
+    /// The core that owns `key`.
+    pub fn core(&self, key: u64) -> CoreId {
+        match self {
+            PlacementSpec::Hash(hash) => hash.core(key),
+            PlacementSpec::Buckets(table) => table.core(key),
+        }
+    }
+
+    /// The number of cores.
+    pub fn cores(&self) -> u32 {
+        match self {
+            PlacementSpec::Hash(hash) => hash.cores(),
+            PlacementSpec::Buckets(table) => table.cores(),
+        }
+    }
+
+    /// The placement's version: the bucket table's, or 0 for a hash.
+    pub fn version(&self) -> u64 {
+        match self {
+            PlacementSpec::Hash(_) => 0,
+            PlacementSpec::Buckets(table) => table.version(),
+        }
     }
 }
 
