@@ -9,7 +9,6 @@
 #[allow(unsafe_code)]
 mod buffer;
 pub(crate) mod compression;
-#[allow(dead_code)] // Includes client-side helpers.
 mod framing;
 mod outbox;
 #[cfg(feature = "prost")]

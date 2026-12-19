@@ -79,6 +79,7 @@ impl<T> Response<T> {
 
     /// Converts the head of an HTTP response into gRPC metadata and
     /// extensions, keeping its body as the message.
+    #[cfg(test)]
     pub(crate) fn from_http(response: http::Response<T>) -> Self {
         let (parts, body) = response.into_parts();
         Self::from_parts(
@@ -91,6 +92,7 @@ impl<T> Response<T> {
     /// Builds the HTTP/2 response for this reply. Headers the protocol sets
     /// itself (`te`, `content-type`, `grpc-status`, `grpc-message` and
     /// `grpc-message-type`) are dropped from the user's metadata first.
+    #[cfg(test)]
     pub(crate) fn into_http(self) -> http::Response<T> {
         let (metadata, message, extensions) = self.into_parts();
         let (mut parts, ()) = http::Response::new(()).into_parts();
@@ -219,6 +221,7 @@ pub(crate) struct RemoteAddr(pub(crate) SocketAddr);
 pub(crate) struct ServerCerts(pub(crate) crate::transport::tls::PeerCerts);
 
 /// Takes the trailing metadata out of a response's `extensions`.
+#[cfg(feature = "server")]
 pub(crate) fn take_trailers(extensions: &mut Extensions) -> Option<MetadataMap> {
     extensions.remove::<Trailers>().map(|t| t.0)
 }

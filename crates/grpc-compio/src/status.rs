@@ -409,6 +409,7 @@ impl Status {
         &mut self.0.metadata
     }
 
+    #[cfg(test)]
     pub(crate) fn to_header_map(&self) -> Result<HeaderMap, Status> {
         let mut headers = HeaderMap::with_capacity(self.0.metadata.len() + 3);
         self.add_header(&mut headers)?;

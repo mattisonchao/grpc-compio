@@ -79,7 +79,6 @@
 // `#[repr(transparent)]` wrappers and `http` header types. No other module uses
 // `unsafe`.
 #[allow(unsafe_code)]
-#[allow(dead_code)] // Includes client-side helpers.
 pub mod metadata;
 
 #[cfg(feature = "client")]
@@ -97,13 +96,9 @@ pub mod transport;
 
 mod extensions;
 mod macros;
-#[allow(dead_code)] // Includes client-side helpers.
 mod request;
-#[allow(dead_code)] // Includes client-side helpers.
 mod response;
-#[allow(dead_code)] // Includes client-side helpers.
 mod status;
-#[allow(dead_code)] // Includes client-side helpers.
 mod timeout;
 mod trace;
 mod util;

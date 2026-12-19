@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 /// The largest count the header may carry: eight digits.
+#[cfg(any(feature = "client", test))]
 const MAX_COUNT: u64 = 99_999_999;
 
 /// The longest timeout read: what 63 bits of nanoseconds hold, the range a
@@ -26,6 +27,7 @@ const UNITS: [(u8, u64); 6] = [
 /// Writes `timeout` for the header, in the finest unit whose count fits in
 /// eight digits. Counts are rounded up, so the receiver never gets less
 /// time than the sender has left.
+#[cfg(any(feature = "client", test))]
 pub(crate) fn encode_timeout(timeout: Duration) -> String {
     let nanos = timeout.as_nanos();
     let (letter, count) = UNITS

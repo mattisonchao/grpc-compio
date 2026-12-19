@@ -1,8 +1,11 @@
+#[cfg(any(feature = "client", test))]
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Poll, Waker};
+#[cfg(any(feature = "client", test))]
+use std::task::Poll;
+use std::task::Waker;
 use std::time::{Duration, Instant};
 
 use futures_core::Stream;
@@ -207,6 +210,7 @@ impl<T> Request<T> {
         self.extensions.get::<Deadline>().map(|d| d.0)
     }
 
+    #[cfg(any(feature = "server", test))]
     pub(crate) fn set_deadline(&mut self, deadline: Instant) {
         self.extensions.insert(Deadline(deadline));
     }
@@ -299,6 +303,7 @@ impl<T> Request<T> {
     }
 
     /// Takes the handle out of the extensions, if one was ever requested.
+    #[cfg(any(feature = "client", test))]
     pub(crate) fn remove_cancellation_handle(&mut self) -> Option<CancellationHandle> {
         self.extensions.remove::<CancellationHandle>()
     }
@@ -399,11 +404,13 @@ impl CancellationHandle {
     }
 
     /// `true` once any clone of this handle has been cancelled.
+    #[cfg(any(feature = "client", test))]
     pub(crate) fn is_cancelled(&self) -> bool {
         self.shared.fired.load(Ordering::Acquire)
     }
 
     /// Completes when the handle is cancelled.
+    #[cfg(any(feature = "client", test))]
     pub(crate) fn cancelled(&self) -> impl Future<Output = ()> + '_ {
         std::future::poll_fn(move |cx| {
             if self.is_cancelled() {
@@ -425,6 +432,7 @@ impl CancellationHandle {
 /// and of its observed duration. The server puts this in each request's
 /// extensions, so it travels with a call handed to another core.
 #[derive(Debug, Clone, Copy)]
+#[cfg(feature = "server")]
 pub(crate) struct CallArrived(pub(crate) Instant);
 
 /// The socket addresses of the connection a call came in on. The server puts

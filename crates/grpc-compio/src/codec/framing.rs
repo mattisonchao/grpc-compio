@@ -106,12 +106,14 @@ pub(crate) struct Chunk(Chain<Cursor<[u8; PREFIX_LEN]>, Bytes>);
 
 impl Chunk {
     /// `message` after its own prefix; fails as [`message_prefix`] does.
+    #[cfg(test)]
     pub(crate) fn new(message: Bytes) -> Result<Self, Status> {
         Ok(Chunk::with_prefix(message_prefix(message.len())?, message))
     }
 
     /// `message` after its compressed-flag prefix; fails as
     /// [`message_prefix`] does.
+    #[cfg(test)]
     pub(crate) fn compressed(message: Bytes) -> Result<Self, Status> {
         let mut prefix = message_prefix(message.len())?;
         prefix[0] = COMPRESSED;
@@ -132,6 +134,7 @@ impl Chunk {
     }
 
     /// Nothing: ends a stream without sending more.
+    #[cfg(any(feature = "client", test))]
     pub(crate) fn end() -> Self {
         Chunk::raw(Bytes::new())
     }
