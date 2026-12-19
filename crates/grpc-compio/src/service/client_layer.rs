@@ -1,0 +1,194 @@
+//! Client layers: async code around each call a channel makes.
+
+use std::fmt;
+use std::future::{Future, poll_fn};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::Poll;
+
+use crate::client::ClientStream;
+use crate::service::{HANDLER_PANICKED, panic_message};
+use crate::{Request, Status};
+
+/// Wraps every call a channel makes: async code around the opening of the
+/// call that can read and change its metadata, deadline and extensions,
+/// fail it without sending it, retry the opening, and attach a
+/// [`CallHook`](super::CallHook) to the stream to see and change its
+/// messages, response headers and final status.
+///
+/// Add one with [`Channel::layer`](crate::client::Channel::layer) or
+/// [`CoreAwareChannel::layer`](crate::client::CoreAwareChannel::layer). The
+/// first layer added is the outermost: it sees the call first. Layers run
+/// before the channel's call credentials and its config selector, and
+/// above the choice of connection and transport (HTTP/2 or HTTP/3).
+///
+/// The layer's future ends when the call is open (`next` gives its stream),
+/// before any response; what comes after, it follows with a hook. So it can
+/// retry an opening that fails (`Unavailable` before anything was sent,
+/// say), as [`ClientNext`] can run more than once, but not a call whose
+/// messages already went out: the channel's retry policy (gRFC A6, from the
+/// service config) does that, replaying what was sent. A layer that panics
+/// fails the call `Unknown`.
+///
+/// ```
+/// use grpc_compio::client::ClientStream;
+/// use grpc_compio::service::{ClientLayer, ClientNext};
+/// use grpc_compio::{Code, Request, Status};
+///
+/// /// Adds a token, and tries the opening again once when it is
+/// /// `Unavailable`.
+/// struct Token;
+///
+/// impl ClientLayer for Token {
+///     async fn call(
+///         &self,
+///         path: &str,
+///         mut request: Request<()>,
+///         next: ClientNext<'_>,
+///     ) -> Result<ClientStream, Status> {
+///         request.metadata_mut().insert("authorization", "Bearer t".parse().unwrap());
+///         let retry = request.metadata().clone();
+///         match next.run(path, request).await {
+///             Err(status) if status.code() == Code::Unavailable => {
+///                 next.run(path, Request::from_parts(retry, Default::default(), ())).await
+///             }
+///             opened => opened,
+///         }
+///     }
+/// }
+///
+/// let channel = grpc_compio::client::Endpoint::from_static("http://[::1]:50051")
+///     .connect_lazy()
+///     .layer(Token);
+/// ```
+pub trait ClientLayer: 'static {
+    /// Opens the call to `path` with the metadata and options of `request`:
+    /// go on with [`next.run`](ClientNext::run), or return an error without
+    /// it.
+    fn call<'a>(
+        &'a self,
+        path: &'a str,
+        request: Request<()>,
+        next: ClientNext<'a>,
+    ) -> impl Future<Output = Result<ClientStream, Status>> + 'a;
+}
+
+/// The rest of a call's way out: the layers after this one, then the
+/// channel. It is `Copy`: running it again opens the call again.
+#[derive(Clone, Copy)]
+pub struct ClientNext<'a> {
+    layers: &'a [Rc<dyn DynClientLayer>],
+    target: &'a dyn CallTarget,
+    max_response_size: usize,
+}
+
+impl fmt::Debug for ClientNext<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClientNext")
+            .field("layers", &self.layers.len())
+            .field("max_response_size", &self.max_response_size)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> ClientNext<'a> {
+    pub(crate) fn new(
+        layers: &'a [Rc<dyn DynClientLayer>],
+        target: &'a dyn CallTarget,
+        max_response_size: usize,
+    ) -> Self {
+        ClientNext {
+            layers,
+            target,
+            max_response_size,
+        }
+    }
+
+    /// Opens the call through the rest of the layers and the channel, and
+    /// gives its stream.
+    pub async fn run(self, path: &str, request: Request<()>) -> Result<ClientStream, Status> {
+        let Some((layer, layers)) = self.layers.split_first() else {
+            return self
+                .target
+                .open(path, request, self.max_response_size)
+                .await;
+        };
+        let next = ClientNext { layers, ..self };
+        // A layer that panics fails its call, not the caller's task.
+        let mut opening = match catch_unwind(AssertUnwindSafe(|| layer.call(path, request, next))) {
+            Ok(opening) => opening,
+            Err(payload) => return Err(panicked(payload)),
+        };
+        poll_fn(
+            |cx| match catch_unwind(AssertUnwindSafe(|| opening.as_mut().poll(cx))) {
+                Ok(poll) => poll,
+                Err(payload) => Poll::Ready(Err(panicked(payload))),
+            },
+        )
+        .await
+    }
+}
+
+fn panicked(payload: Box<dyn std::any::Any + Send>) -> Status {
+    tracing::error!(
+        panic = panic_message(payload.as_ref()),
+        "a client layer panicked; the call fails UNKNOWN",
+    );
+    Status::unknown(HANDLER_PANICKED)
+}
+
+/// What a call opens on once past the layers: a channel.
+pub(crate) trait CallTarget {
+    fn open<'a>(
+        &'a self,
+        path: &'a str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>>;
+}
+
+/// A client layer, boxed so layers of different types can share a channel.
+pub(crate) trait DynClientLayer {
+    fn call<'a>(
+        &'a self,
+        path: &'a str,
+        request: Request<()>,
+        next: ClientNext<'a>,
+    ) -> Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>>;
+}
+
+impl<L: ClientLayer> DynClientLayer for L {
+    fn call<'a>(
+        &'a self,
+        path: &'a str,
+        request: Request<()>,
+        next: ClientNext<'a>,
+    ) -> Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>> {
+        Box::pin(ClientLayer::call(self, path, request, next))
+    }
+}
+
+/// A channel's layers, outermost first.
+#[derive(Clone, Default)]
+pub(crate) struct ClientLayers(Option<Rc<[Rc<dyn DynClientLayer>]>>);
+
+impl ClientLayers {
+    /// These layers, then `layer`.
+    pub(crate) fn push(&mut self, layer: impl ClientLayer) {
+        let mut layers: Vec<_> = self.0.as_deref().unwrap_or_default().to_vec();
+        layers.push(Rc::new(layer));
+        self.0 = Some(layers.into());
+    }
+
+    /// The layers, unless there are none.
+    pub(crate) fn get(&self) -> Option<&Rc<[Rc<dyn DynClientLayer>]>> {
+        self.0.as_ref()
+    }
+}
+
+impl fmt::Debug for ClientLayers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0.as_ref().map_or(0, |layers| layers.len()))
+    }
+}

@@ -61,6 +61,7 @@ pub use self::resolver::{
 };
 pub use self::tap::CallTap;
 pub use crate::connectivity::ConnectivityState;
+use crate::service::{CallTarget, ClientLayers, ClientNext};
 use crate::{Request, Status};
 
 /// Something calls can be made on: a [`Channel`], or a channel wrapped by
@@ -94,6 +95,8 @@ pub struct Channel {
     shared: Rc<ChannelShared>,
     /// The call credentials every call carries, if any.
     credentials: Option<Rc<crate::credentials::Binding>>,
+    /// The layers every call goes through, outermost first.
+    layers: ClientLayers,
 }
 
 impl fmt::Debug for Channel {
@@ -108,6 +111,7 @@ impl Channel {
         Channel {
             credentials: endpoint.call_credentials_binding(),
             shared: ChannelShared::from_list(vec![endpoint], Policy::PickFirst),
+            layers: ClientLayers::default(),
         }
     }
 
@@ -130,6 +134,7 @@ impl Channel {
                 .first()
                 .and_then(Endpoint::call_credentials_binding),
             shared: ChannelShared::from_list(endpoints, Policy::RoundRobin),
+            layers: ClientLayers::default(),
         }
     }
 
@@ -342,8 +347,57 @@ fn check_method_path(path: &str) -> Result<(), Status> {
     }
 }
 
-impl GrpcService for Channel {
-    async fn call(
+impl Channel {
+    /// This channel, with every call going through `layer`, after the
+    /// layers added before it: the first added is the outermost. See
+    /// [`ClientLayer`].
+    ///
+    /// The channel it gives shares this one's connections, credentials and
+    /// balancing; calls made on this one don't go through `layer`. It is
+    /// still a `Channel`, so a generated client's type doesn't change.
+    ///
+    /// ```
+    /// use std::time::Instant;
+    /// use grpc_compio::client::{ClientStream, Endpoint};
+    /// use grpc_compio::service::{CallHook, ClientLayer, ClientNext};
+    /// use grpc_compio::{Request, Status};
+    ///
+    /// /// Logs how long each call took, and how it ended.
+    /// struct Timing;
+    ///
+    /// struct Ended(String, Instant);
+    ///
+    /// impl CallHook for Ended {
+    ///     fn on_end(&self, status: &mut Status) {
+    ///         println!("{}: {:?} in {:?}", self.0, status.code(), self.1.elapsed());
+    ///     }
+    /// }
+    ///
+    /// impl ClientLayer for Timing {
+    ///     async fn call(
+    ///         &self,
+    ///         path: &str,
+    ///         request: Request<()>,
+    ///         next: ClientNext<'_>,
+    ///     ) -> Result<ClientStream, Status> {
+    ///         let start = Instant::now();
+    ///         let stream = next.run(path, request).await?;
+    ///         stream.hook(Ended(path.to_owned(), start));
+    ///         Ok(stream)
+    ///     }
+    /// }
+    ///
+    /// let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy().layer(Timing);
+    /// ```
+    ///
+    /// [`ClientLayer`]: crate::service::ClientLayer
+    pub fn layer(mut self, layer: impl crate::service::ClientLayer) -> Self {
+        self.layers.push(layer);
+        self
+    }
+
+    /// Opens a call past the layers.
+    async fn open(
         &self,
         path: &str,
         mut request: Request<()>,
@@ -354,6 +408,35 @@ impl GrpcService for Channel {
             credentials.apply(path, request.metadata_mut()).await?;
         }
         self.shared.call(path, request, max_response_size).await
+    }
+}
+
+impl CallTarget for Channel {
+    fn open<'a>(
+        &'a self,
+        path: &'a str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>> {
+        Box::pin(Channel::open(self, path, request, max_response_size))
+    }
+}
+
+impl GrpcService for Channel {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        match self.layers.get() {
+            None => self.open(path, request, max_response_size).await,
+            Some(layers) => {
+                ClientNext::new(layers, self, max_response_size)
+                    .run(path, request)
+                    .await
+            }
+        }
     }
 }
 
@@ -387,6 +470,7 @@ impl Balanced {
         Channel {
             shared: (self.make)(self.policy, registry),
             credentials: self.credentials,
+            layers: ClientLayers::default(),
         }
     }
 }

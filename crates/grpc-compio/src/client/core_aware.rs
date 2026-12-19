@@ -19,6 +19,7 @@ use super::{Channel, ClientStream, ConnectivityState, Endpoint, GrpcService};
 use crate::metadata::MetadataMap;
 use crate::routing::CoreId;
 use crate::routing::service::{GET, Report, STAMP, parse_stamp};
+use crate::service::{CallTarget, ClientLayers, ClientNext};
 use crate::{Code, Request, Status, rt};
 
 /// How long a placement fetch may take.
@@ -71,6 +72,8 @@ type KeyFn = dyn Fn(&str, &MetadataMap) -> Option<u64>;
 #[derive(Clone)]
 pub struct CoreAwareChannel {
     shared: Rc<Shared>,
+    /// The layers every call goes through, outermost first.
+    layers: ClientLayers,
 }
 
 struct Shared {
@@ -130,6 +133,7 @@ impl CoreAwareChannel {
                 driver: RefCell::new(None),
                 endpoint,
             }),
+            layers: ClientLayers::default(),
         }
     }
 
@@ -259,8 +263,18 @@ impl Shared {
     }
 }
 
-impl GrpcService for CoreAwareChannel {
-    async fn call(
+impl CoreAwareChannel {
+    /// This channel, with every call going through `layer`, after the
+    /// layers added before it: the first added is the outermost. Layers run
+    /// on the calling core, before the call picks a server core. See
+    /// [`ClientLayer`](crate::service::ClientLayer) and [`Channel::layer`].
+    pub fn layer(mut self, layer: impl crate::service::ClientLayer) -> Self {
+        self.layers.push(layer);
+        self
+    }
+
+    /// Opens a call past the layers.
+    async fn open(
         &self,
         path: &str,
         request: Request<()>,
@@ -311,6 +325,40 @@ impl GrpcService for CoreAwareChannel {
         };
         shared.watch(&stream, direct);
         Ok(stream)
+    }
+}
+
+impl CallTarget for CoreAwareChannel {
+    fn open<'a>(
+        &'a self,
+        path: &'a str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>> {
+        Box::pin(CoreAwareChannel::open(
+            self,
+            path,
+            request,
+            max_response_size,
+        ))
+    }
+}
+
+impl GrpcService for CoreAwareChannel {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        match self.layers.get() {
+            None => self.open(path, request, max_response_size).await,
+            Some(layers) => {
+                ClientNext::new(layers, self, max_response_size)
+                    .run(path, request)
+                    .await
+            }
+        }
     }
 }
 

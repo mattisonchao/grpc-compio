@@ -6,6 +6,8 @@
 //! (checking credentials, adding metadata), and a [`CallObserver`] covers
 //! what metrics and tracing need.
 
+#[cfg(feature = "client")]
+mod client_layer;
 mod hook;
 mod intercepted;
 mod interceptor;
@@ -13,6 +15,10 @@ mod interceptor;
 mod layer;
 mod observer;
 
+#[cfg(feature = "client")]
+pub(crate) use self::client_layer::{CallTarget, ClientLayers};
+#[cfg(feature = "client")]
+pub use self::client_layer::{ClientLayer, ClientNext};
 pub use self::hook::CallHook;
 pub(crate) use self::hook::{HANDLER_PANICKED, Hooks, panic_message};
 pub use self::intercepted::InterceptedService;
