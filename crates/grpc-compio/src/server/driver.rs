@@ -253,9 +253,9 @@ fn is_temporary(error: &io::Error) -> bool {
         error.kind(),
         Interrupted | WouldBlock | ConnectionAborted | ConnectionReset | TimedOut
     );
-    #[cfg(all(unix, not(grpc_compio_sim)))]
+    #[cfg(unix)]
     let out_of_descriptors = matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE));
-    #[cfg(not(all(unix, not(grpc_compio_sim))))]
+    #[cfg(not(unix))]
     let out_of_descriptors = false;
     gone_before_taken || out_of_descriptors
 }
@@ -997,7 +997,7 @@ mod tests {
             assert!(is_temporary(&kind.into()), "{kind:?}");
         }
         assert!(!is_temporary(&io::ErrorKind::PermissionDenied.into()));
-        #[cfg(all(unix, not(grpc_compio_sim)))]
+        #[cfg(unix)]
         assert!(is_temporary(&io::Error::from_raw_os_error(libc::EMFILE)));
     }
 }

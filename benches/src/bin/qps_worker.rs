@@ -7,20 +7,12 @@
 //!
 //! The driver (gRPC C++'s `qps_json_driver`) connects to `--driver_port` and
 //! starts benchmark servers and clients on it; see `benches/qps/run.sh`.
-//! It needs the real runtime; under the simulator it only says so.
+//! It needs the real runtime.
 
-#[cfg(grpc_compio_sim)]
-fn main() {
-    eprintln!("the benchmark worker needs the real runtime, not the simulator");
-    std::process::exit(2);
-}
-
-#[cfg(not(grpc_compio_sim))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     real::main()
 }
 
-#[cfg(not(grpc_compio_sim))]
 mod real {
     use std::net::SocketAddr;
     use std::time::Duration;

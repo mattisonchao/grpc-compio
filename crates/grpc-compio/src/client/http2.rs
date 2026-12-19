@@ -299,9 +299,9 @@ impl Http2 {
             let_go,
             target: endpoint.uri().clone(),
             span,
-            #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+            #[cfg(feature = "http3")]
             discovery: endpoint.discovery_key(),
-            #[cfg(not(all(feature = "http3", not(grpc_compio_sim))))]
+            #[cfg(not(feature = "http3"))]
             discovery: None,
             moving: Cell::new(false),
             server_header_limit,

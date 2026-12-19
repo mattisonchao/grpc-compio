@@ -419,7 +419,7 @@ type Receiver = Rc<dyn Fn(Parcel)>;
 
 thread_local! {
     /// The servers on this thread that take handed-off calls, by group and
-    /// core. Under the deterministic runtime every core lives on one thread.
+    /// core. On compio-sim every core lives on one thread.
     static RECEIVERS: RefCell<HashMap<(usize, CoreId), Receiver>> =
         RefCell::new(HashMap::new());
 }

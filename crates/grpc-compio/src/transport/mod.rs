@@ -10,7 +10,7 @@ pub(crate) mod custom;
 mod error;
 mod frame_size;
 pub(crate) mod header_limits;
-#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+#[cfg(feature = "http3")]
 pub(crate) mod http3;
 #[cfg(all(feature = "client", feature = "server"))]
 pub(crate) mod in_process;

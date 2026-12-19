@@ -7,7 +7,7 @@
 //! (it is `!Send`); make one per core to call from several cores.
 
 // HTTP/3 discovery through alt-svc; sans-IO, so tested on every runtime.
-#[cfg_attr(not(all(feature = "http3", not(grpc_compio_sim))), allow(dead_code))]
+#[cfg_attr(not(feature = "http3"), allow(dead_code))]
 mod alt_svc;
 mod attempts;
 mod balance;
@@ -24,7 +24,7 @@ mod handle;
 mod health_check;
 mod hints;
 mod http2;
-#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+#[cfg(feature = "http3")]
 mod http3;
 mod idle;
 pub mod lb;

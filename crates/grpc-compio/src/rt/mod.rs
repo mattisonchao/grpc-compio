@@ -4,27 +4,18 @@
 //! timers, the clock, TCP and Unix sockets. Normal builds use compio. Builds
 //! with `RUSTFLAGS="--cfg compio_sim"` use compio too, but compio-sim
 //! simulates it: a seeded scheduler, virtual time and a simulated network.
-//! Builds with `RUSTFLAGS="--cfg grpc_compio_sim"` use the older
-//! deterministic runtime in `sim` instead.
 //!
 //! This module is public only so that tests and the test harness can use it.
 //! It is not part of the stable API.
 
 use std::fmt;
 
-#[cfg(not(grpc_compio_sim))]
 mod real;
-#[cfg(not(grpc_compio_sim))]
 pub use real::*;
-#[cfg(all(unix, not(grpc_compio_sim)))]
+#[cfg(unix)]
 mod real_unix;
-#[cfg(all(unix, not(grpc_compio_sim)))]
+#[cfg(unix)]
 pub use real_unix::*;
-
-#[cfg(grpc_compio_sim)]
-pub mod sim;
-#[cfg(grpc_compio_sim)]
-pub use sim::api::*;
 
 /// Why a spawned task produced no output.
 #[derive(Debug)]
@@ -77,9 +68,7 @@ pub fn on_the_real_disk<T>(f: impl FnOnce() -> T) -> T {
 /// compio-sim once per seed: `COMPIO_SIM_SEED=<seed>` replays one seed,
 /// otherwise `COMPIO_SIM_SEEDS` seeds run, and a failure reports the seed
 /// that caused it; a seed still running after an hour of virtual time
-/// fails. Under the older `--cfg grpc_compio_sim` it runs on the built-in
-/// deterministic runtime: `GRPC_COMPIO_SIM_SEED=<seed>` replays one seed,
-/// otherwise `GRPC_COMPIO_SIM_SEEDS` seeds (default 64) run.
+/// fails.
 ///
 /// On compio-sim the test is named after the function that calls `test`,
 /// for the replay hint compio-sim prints.
@@ -88,7 +77,7 @@ where
     F: Fn() -> Fut + Sync,
     Fut: std::future::Future<Output = ()> + 'static,
 {
-    #[cfg(not(any(grpc_compio_sim, compio_sim)))]
+    #[cfg(not(compio_sim))]
     {
         use compio::runtime::ResumeUnwind;
         // Run the body as a spawned task, which is polled only when woken.
@@ -97,26 +86,22 @@ where
         block_on(async { compio::runtime::spawn(f()).await.resume_unwind() })
             .expect("the test's task was cancelled");
     }
-    #[cfg(all(compio_sim, not(grpc_compio_sim)))]
+    #[cfg(compio_sim)]
     {
         compio_sim::runner::Config::from_env().run_test(test_name::<F>(), &SimTest(f));
-    }
-    #[cfg(grpc_compio_sim)]
-    {
-        sim::check(sim::Config::default(), f);
     }
 }
 
 /// A test body on compio-sim.
-#[cfg(all(compio_sim, not(grpc_compio_sim)))]
+#[cfg(compio_sim)]
 struct SimTest<F>(F);
 
 /// A test still running after this much virtual time fails: something keeps
 /// a timer going (a keep-alive, a retry) and the test never ends.
-#[cfg(all(compio_sim, not(grpc_compio_sim)))]
+#[cfg(compio_sim)]
 const TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(3600);
 
-#[cfg(all(compio_sim, not(grpc_compio_sim)))]
+#[cfg(compio_sim)]
 impl<F, Fut> compio_sim::runner::Test for SimTest<F>
 where
     F: Fn() -> Fut,

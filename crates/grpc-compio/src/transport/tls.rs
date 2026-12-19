@@ -2,7 +2,7 @@
 //!
 //! rustls works on bytes only, so TLS runs over
 //! [`rt::TcpStream`](crate::rt::TcpStream) through tokio-rustls, the same on
-//! compio and under the deterministic runtime.
+//! compio and on compio-sim.
 
 use std::fmt;
 use std::io;
@@ -474,7 +474,7 @@ impl fmt::Debug for ServerTls {
 impl ServerTls {
     /// The rustls configuration, for QUIC, with ALPN `protocol` first instead
     /// of `h2`.
-    #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+    #[cfg(feature = "http3")]
     pub(crate) fn rustls_config(&self, protocol: &[u8]) -> ServerConfig {
         let mut config = ServerConfig::clone(&self.source.current());
         config.alpn_protocols = alpn_with(protocol, &config.alpn_protocols);
@@ -1042,7 +1042,7 @@ impl fmt::Debug for ClientTls {
     }
 }
 
-#[cfg(all(feature = "client", feature = "http3", not(grpc_compio_sim)))]
+#[cfg(all(feature = "client", feature = "http3"))]
 impl ClientTls {
     /// The rustls configuration, for QUIC, with ALPN `protocol` first instead
     /// of `h2`.

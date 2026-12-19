@@ -19,21 +19,20 @@ pub(crate) mod gate;
 mod grpc;
 pub(crate) mod head;
 pub(crate) mod http2;
-#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+#[cfg(feature = "http3")]
 mod http3;
 pub(crate) mod incoming;
 mod linger;
 pub(crate) mod listener;
 pub(crate) mod load;
 mod owner;
-#[cfg(not(grpc_compio_sim))]
 pub(crate) mod per_core;
 mod ping_watch;
 pub(crate) mod redirect;
 // Moves a call's stream between cores for transports whose streams aren't
 // `Send` (HTTP/3).
 mod call_handle;
-#[cfg_attr(not(all(feature = "http3", not(grpc_compio_sim))), allow(dead_code))]
+#[cfg_attr(not(feature = "http3"), allow(dead_code))]
 pub(crate) mod relay;
 mod requests;
 mod responses;
@@ -57,7 +56,6 @@ pub use self::grpc::Grpc;
 pub use self::incoming::{Accepted, ExternalAcceptor, HandOverError};
 pub use self::listener::{Listener, ListenerOptions};
 pub use self::load::LoadShed;
-#[cfg(not(grpc_compio_sim))]
 pub use self::per_core::{PerCoreServer, serve_per_core, serve_per_core_with};
 pub use self::requests::Requests;
 pub use self::responses::Responses;

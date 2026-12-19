@@ -71,7 +71,6 @@ impl TcpOptions {
     }
 
     /// Sets the options on `socket`.
-    #[cfg(not(grpc_compio_sim))]
     pub(crate) fn apply(&self, socket: socket2::SockRef<'_>) -> std::io::Result<()> {
         socket.set_tcp_nodelay(self.nodelay)?;
         match &self.keepalive {

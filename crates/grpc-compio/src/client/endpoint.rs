@@ -779,9 +779,6 @@ impl Endpoint {
     /// handshake in half the connect timeout, at most 3 s), the client stays on
     /// HTTP/2 and tries HTTP/3 again after a backoff, from 1 s doubling up
     /// to 5 min. `http3(false)` keeps the endpoint on HTTP/2.
-    ///
-    /// The deterministic simulator has no QUIC: under it, calls on an
-    /// HTTP/3 endpoint fail with `UNAVAILABLE`.
     #[cfg(feature = "http3")]
     pub fn http3(mut self, enabled: bool) -> Self {
         self.http3 = Some(enabled);
@@ -796,7 +793,7 @@ impl Endpoint {
 
     /// The server's authority (`host:port`), the key of what it advertised,
     /// when this endpoint may move to HTTP/3 on its advertisement.
-    #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+    #[cfg(feature = "http3")]
     pub(crate) fn discovery_key(&self) -> Option<String> {
         if self.http3.is_some() || !self.is_tls() || !matches!(self.target, Target::Tcp) {
             return None;
@@ -1023,7 +1020,7 @@ impl Endpoint {
     }
 
     /// The connect timeout set, else the shortest one gRPC gives a dial.
-    #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+    #[cfg(feature = "http3")]
     pub(crate) fn connect_timeout_value(&self) -> Duration {
         self.connect_timeout
             .unwrap_or(super::owner::backoff::MIN_CONNECT_TIMEOUT)

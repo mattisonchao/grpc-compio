@@ -158,24 +158,10 @@ thread_local! {
     static CACHE: RefCell<Http3Cache> = RefCell::new(Http3Cache::default());
 }
 
-#[cfg(grpc_compio_sim)]
-thread_local! {
-    /// The simulator run the cache belongs to.
-    static CACHE_RUN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
 /// Runs `f` on this core's cache.
 pub(crate) fn with_cache<T>(f: impl FnOnce(&mut Http3Cache) -> T) -> T {
-    // Under the simulator, every seed of a test runs on one thread and its
-    // servers get the same addresses: a cache from the last seed would
-    // change this one, which a replay of this seed alone would not see.
-    #[cfg(grpc_compio_sim)]
-    {
-        let run = crate::rt::sim::run_id();
-        if CACHE_RUN.with(|r| r.replace(run)) != run {
-            CACHE.with(|cache| *cache.borrow_mut() = Http3Cache::default());
-        }
-    }
+    // compio-sim runs each seed on a thread of its own, so a seed starts
+    // with an empty cache, as a replay of it alone does.
     CACHE.with(|cache| f(&mut cache.borrow_mut()))
 }
 

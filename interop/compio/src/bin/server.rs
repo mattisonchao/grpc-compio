@@ -550,9 +550,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         h2.await?;
         return Ok(());
     }
-    #[cfg(grpc_compio_sim)]
-    return Err("HTTP/3 is not available under the deterministic simulator".into());
-    #[cfg(not(grpc_compio_sim))]
     {
         let udp: SocketAddr = format!("[::]:{port_http3}").parse()?;
         eprintln!("grpc-compio interop server listening on {udp} (HTTP/3)");

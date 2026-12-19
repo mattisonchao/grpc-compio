@@ -168,7 +168,7 @@ impl Listener {
     }
 
     async fn bind_one(addr: SocketAddr, options: ListenerOptions) -> io::Result<rt::TcpListener> {
-        #[cfg(not(any(grpc_compio_sim, compio_sim)))]
+        #[cfg(not(compio_sim))]
         {
             let socket = socket2::Socket::new(
                 socket2::Domain::for_address(addr),
@@ -194,15 +194,9 @@ impl Listener {
         // compio-sim simulates compio's sockets only: the socket is made
         // through compio, and `configure`, which needs a real socket, is not
         // called.
-        #[cfg(all(compio_sim, not(grpc_compio_sim)))]
+        #[cfg(compio_sim)]
         {
             rt::TcpListener::bind_reusable(addr, options.reuse_port, BACKLOG).await
-        }
-        #[cfg(grpc_compio_sim)]
-        {
-            // The simulated network has no socket options.
-            let _ = (options, BACKLOG);
-            rt::TcpListener::bind(addr).await
         }
     }
 
@@ -369,7 +363,6 @@ impl Listener {
     }
 
     /// Sets the TCP options of the connections it accepts from now on.
-    #[cfg(not(grpc_compio_sim))]
     pub(crate) fn with_tcp(mut self, tcp: TcpOptions) -> Self {
         self.tcp = tcp;
         self

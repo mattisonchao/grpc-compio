@@ -198,7 +198,6 @@ fn answers_from_another_core() {
 #[cfg(not(compio_sim))]
 #[test]
 fn answers_from_another_thread() {
-    #[cfg(not(grpc_compio_sim))]
     {
         let channelz = Channelz::new();
         let (ids_tx, ids_rx) = std::sync::mpsc::channel();
