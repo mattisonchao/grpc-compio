@@ -218,7 +218,7 @@ fn is_temporary(error: &io::Error) -> bool {
 }
 
 /// Starts a call another core handed over.
-fn start_handed(parcel: Parcel, routes: &Rc<Routes>) {
+pub(super) fn start_handed(parcel: Parcel, routes: &Rc<Routes>) {
     if let Some(call) = routes.core.receive(parcel) {
         let ended = call.ended;
         start_call(

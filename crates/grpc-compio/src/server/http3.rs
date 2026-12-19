@@ -22,6 +22,7 @@ use crate::rt;
 use crate::server::builder::{Config, PeerCerts, Router, Routes, prepare, start_call};
 use crate::server::shutdown::{Shutdown, Watch};
 use crate::transport::Error;
+use crate::server::relay;
 
 /// HTTP/3's code for closing a connection without an error.
 const H3_NO_ERROR: u32 = 0x100;
@@ -69,6 +70,15 @@ impl Router {
         let closing = Shutdown::default();
         let routes = Rc::new(self.routes);
         let config = Rc::new(self.config);
+        // Takes the calls other cores hand to this one, until serving ends.
+        let _handed = {
+            let weak = Rc::downgrade(&routes);
+            routes.core.serve(move |parcel| {
+                if let Some(routes) = weak.upgrade() {
+                    crate::transport::driver::start_handed(parcel, &routes);
+                }
+            })
+        };
         {
             let waiter = closing.watch();
             let mut signal = pin!(signal);
@@ -247,8 +257,17 @@ async fn start_request(
     {
         return;
     }
-    // HTTP/3 calls run on the core whose connection they came on: they are
-    // not handed to another core (their streams are not `Send`).
+    // A call whose key another core owns goes there. Its h3 stream isn't
+    // `Send`, so this core keeps it and relays it to the owner's stream.
+    if let Some(owner) = shared.routes.core.owner_elsewhere(&mut head) {
+        let (relayed, end) = relay::pair();
+        let routes = &shared.routes;
+        let _ended = routes
+            .core
+            .hand_off(head, relayed, &content_type, deadline, owner);
+        relay::run(end, stream).await;
+        return;
+    }
     start_call(
         head,
         stream,
