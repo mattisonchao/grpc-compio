@@ -28,11 +28,13 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use super::Error;
 
 mod reload;
+mod verify;
 
 use reload::Reloading;
 pub use reload::{
     CertificateProvider, CertificateStore, KeyMaterial, PemFileWatcher, PemFileWatcherBuilder,
 };
+pub use verify::{SanMatchers, ServerNameCheck, SubjectAltNames};
 
 /// A certificate provider, in a config that is `Debug` and `Clone`.
 #[derive(Clone)]
@@ -419,6 +421,67 @@ pub struct ClientTlsConfig {
     cas: Vec<Certificate>,
     identity: Option<Identity>,
     provider: Option<Provider>,
+    name_check: Option<NameCheck>,
+}
+
+/// A server name check, in a config that is `Debug` and `Clone`.
+#[derive(Clone)]
+struct NameCheck(Arc<dyn ServerNameCheck>);
+
+impl fmt::Debug for NameCheck {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ServerNameCheck")
+    }
+}
+
+/// A client's TLS, built once and shared: what an endpoint dials with when
+/// its transport security comes from elsewhere, as xDS sets it per endpoint
+/// (gRFC A29). Cheap to clone, and `Send + Sync`, so it can travel in
+/// resolver updates and endpoint attributes.
+///
+/// Apply it with
+/// [`Endpoint::transport_security`](crate::client::Endpoint::transport_security).
+/// With a [`certificate_provider`](ClientTlsConfig::certificate_provider),
+/// every endpoint it is applied to follows the provider's changes.
+#[derive(Clone)]
+pub struct TransportSecurity {
+    source: Source<ClientConfig>,
+    domain_name: Option<String>,
+}
+
+impl fmt::Debug for TransportSecurity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TransportSecurity")
+            .field("domain_name", &self.domain_name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TransportSecurity {
+    /// Builds `config` now.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Tls`] as
+    /// [`Endpoint::tls_config`](crate::client::Endpoint::tls_config).
+    pub fn new(config: ClientTlsConfig) -> Result<Self, Error> {
+        Ok(TransportSecurity {
+            source: config.source()?,
+            domain_name: config.domain_name,
+        })
+    }
+
+    /// The TLS for dialing `host`.
+    pub(crate) fn for_host(&self, host: &str) -> Result<ClientTls, Error> {
+        let name = self.domain_name.as_deref().unwrap_or(host);
+        let name = name.trim_start_matches('[').trim_end_matches(']');
+        let server_name = ServerName::try_from(name.to_owned())
+            .map_err(|e| tls_error(format!("invalid server name {name:?}: {e}")))?;
+        Ok(ClientTls {
+            source: self.source.clone(),
+            server_name,
+        })
+    }
 }
 
 #[cfg(feature = "client")]
@@ -462,13 +525,23 @@ impl ClientTlsConfig {
         self
     }
 
+    /// Checks the server's certificate with `check` instead of against the
+    /// host name (or [`domain_name`](Self::domain_name), which is then only
+    /// sent as SNI). The chain must still lead to a trusted CA. For xDS's
+    /// SAN matchers, use [`SanMatchers`].
+    pub fn server_name_check(mut self, check: impl ServerNameCheck) -> Self {
+        self.name_check = Some(NameCheck(Arc::new(check)));
+        self
+    }
+
     /// The settings for dialing `host`.
     pub(crate) fn build(&self, host: &str) -> Result<ClientTls, Error> {
-        let name = self.domain_name.as_deref().unwrap_or(host);
-        let name = name.trim_start_matches('[').trim_end_matches(']');
-        let server_name = ServerName::try_from(name.to_owned())
-            .map_err(|e| tls_error(format!("invalid server name {name:?}: {e}")))?;
-        let source = match &self.provider {
+        TransportSecurity::new(self.clone())?.for_host(host)
+    }
+
+    /// The rustls config, fixed or reloading.
+    fn source(&self) -> Result<Source<ClientConfig>, Error> {
+        Ok(match &self.provider {
             None => Source::Fixed(Arc::new(self.rustls(None, self.identity.as_ref())?)),
             Some(Provider(provider)) => {
                 let settings = ClientTlsConfig {
@@ -485,10 +558,6 @@ impl ClientTlsConfig {
                     },
                 )?))
             }
-        };
-        Ok(ClientTls {
-            source,
-            server_name,
         })
     }
 
@@ -508,8 +577,24 @@ impl ClientTlsConfig {
         }
         let builder = ClientConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
-            .map_err(tls_error)?
-            .with_root_certificates(roots);
+            .map_err(tls_error)?;
+        let builder = match &self.name_check {
+            None => builder.with_root_certificates(roots),
+            Some(NameCheck(check)) => {
+                let webpki = rustls::client::WebPkiServerVerifier::builder_with_provider(
+                    Arc::new(roots),
+                    provider(),
+                )
+                .build()
+                .map_err(tls_error)?;
+                builder
+                    .dangerous()
+                    .with_custom_certificate_verifier(Arc::new(verify::NameCheckVerifier::new(
+                        webpki,
+                        check.clone(),
+                    )))
+            }
+        };
         let mut config = match identity {
             None => builder.with_no_client_auth(),
             Some(identity) => {

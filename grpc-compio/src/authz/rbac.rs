@@ -101,6 +101,15 @@ impl StringMatch {
         }
     }
 
+    /// The value of an exact matcher, and whether it ignores case.
+    #[cfg(feature = "tls")]
+    pub(crate) fn exact_value(&self) -> Option<(&str, bool)> {
+        match &self.kind {
+            StringKind::Exact(value) => Some((value, self.ignore_case)),
+            _ => None,
+        }
+    }
+
     /// Whether `value` matches.
     pub fn matches(&self, value: &str) -> bool {
         let fold = |s: &str| -> String {

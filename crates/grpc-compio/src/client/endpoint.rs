@@ -387,6 +387,25 @@ impl Endpoint {
         Ok(self)
     }
 
+    /// Dials with TLS that was built already, replacing any
+    /// [`tls_config`](Self::tls_config): for transport security that comes
+    /// with the endpoint from elsewhere, as xDS gives it per endpoint
+    /// (gRFC A29). Building happens once, in
+    /// [`TransportSecurity::new`](crate::transport::TransportSecurity::new);
+    /// this only names the server.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Tls`] if the server name is invalid.
+    #[cfg(feature = "tls")]
+    pub fn transport_security(
+        mut self,
+        security: &crate::transport::TransportSecurity,
+    ) -> Result<Self, Error> {
+        self.tls = Some(security.for_host(self.uri.host().unwrap_or_default())?);
+        Ok(self)
+    }
+
     /// The TLS to dial with, if any.
     #[cfg(feature = "tls")]
     pub(crate) fn tls(&self) -> Option<&crate::transport::tls::ClientTls> {

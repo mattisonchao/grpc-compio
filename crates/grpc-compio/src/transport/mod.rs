@@ -18,7 +18,7 @@ pub use error::Error;
 #[cfg(feature = "tls")]
 pub use rustls::pki_types::CertificateDer;
 #[cfg(all(feature = "tls", feature = "client"))]
-pub use tls::ClientTlsConfig;
+pub use tls::{ClientTlsConfig, SanMatchers, ServerNameCheck, SubjectAltNames, TransportSecurity};
 #[cfg(all(feature = "tls", feature = "server"))]
 pub use tls::ServerTlsConfig;
 #[cfg(feature = "tls")]
