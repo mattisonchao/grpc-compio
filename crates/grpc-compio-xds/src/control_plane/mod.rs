@@ -2,6 +2,8 @@
 //! [`Store`] of resources over ADS (state of the world), answering each
 //! change of subscription and pushing every change of the store to every
 //! stream. Resources come from a [`Scenario`] (JSON), or are set directly.
+//! An [`LrsServer`] beside it takes the load reports of clusters that send
+//! them here.
 //!
 //! Not a production control plane: no delta xDS, no per-node views, no
 //! persistence. Enabled by the `control-plane` feature.
@@ -28,8 +30,10 @@ use crate::pb::envoy::service::discovery::v3::{
 };
 use crate::resource::ResourceType;
 
+mod lrs;
 mod scenario;
 
+pub use lrs::{ClusterLoad, LrsServer};
 pub use scenario::{Scenario, ScenarioError};
 
 /// The resources a control plane serves, by type and name. Every change

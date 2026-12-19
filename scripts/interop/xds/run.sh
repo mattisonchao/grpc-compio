@@ -10,6 +10,8 @@
 #   compio-to-go-{round-robin,weighted,header-route,fault}
 #   go-to-go-tls, compio-to-go-tls   xDS credentials (gRFC A29): mTLS from the
 #                              cluster and the Go servers' listeners
+#   go-to-go-lrs, compio-to-go-lrs   load reports (LRS) to the control plane
+#                              add up to the calls made
 # Scenarios: round robin over 2 backends, weighted clusters 1:3, a route by
 # header, and fault injection (abort with UNAVAILABLE).
 #
@@ -22,14 +24,14 @@ CASES=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base-port) BASE_PORT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) CASES+=("$1"); shift ;;
   esac
 done
 ALL_CASES=(go-to-go-round-robin go-to-compio-round-robin go-to-compio-weighted
   go-to-compio-header-route go-to-compio-fault
   compio-to-go-round-robin compio-to-go-weighted compio-to-go-header-route compio-to-go-fault
-  go-to-go-tls compio-to-go-tls)
+  go-to-go-tls compio-to-go-tls go-to-go-lrs compio-to-go-lrs)
 [[ ${#CASES[@]} -gt 0 ]] || CASES=("${ALL_CASES[@]}")
 
 GO_XDS_CLIENT="${INTEROP_BIN}/go-xds-client"
@@ -190,6 +192,24 @@ JSON
         sleep 1
       done
       expect_spread "${out}" $((NUM_RPCS / 4)) go-1 go-2
+      ;;
+    lrs)
+      # Load reporting (LRS): cluster c reports to the control plane, which
+      # logs each report; the reports must add up to the calls made.
+      scenario "${WORK}/s.json" '[{"prefix": "/", "cluster": "c"}]' \
+        "\"clusters\": [{\"name\": \"c\", \"lrs\": true}],
+  \"endpoints\": [{\"name\": \"c\", \"addresses\": [\"127.0.0.1:${B1}\", \"127.0.0.1:${B2}\"]}]"
+      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
+      start_backends; start_client "${client}"
+      out="$(peers)" || return 1
+      expect_spread "${out}" $((NUM_RPCS / 4)) "${h}-1" "${h}-2" || return 1
+      # Reports come every second: wait for the ones covering those calls.
+      sleep 3
+      local log="${XDS_LOG_DIR}/control-plane-${CP_PORT}.log" ok failed
+      ok="$(awk '$1 == "lrs" && $2 == "cluster=c" {sub("succeeded=", "", $3); n += $3} END {print n + 0}' "${log}")"
+      failed="$(awk '$1 == "lrs" && $2 == "cluster=c" {sub("failed=", "", $4); n += $4} END {print n + 0}' "${log}")"
+      (( ok >= NUM_RPCS && failed == 0 )) \
+        || { echo "  LRS reported ${ok} succeeded and ${failed} failed calls, want >= ${NUM_RPCS} and 0"; grep '^lrs' "${log}" | tail -5 | sed 's/^/  /'; return 1; }
       ;;
     *) die "unknown case ${c}" ;;
   esac

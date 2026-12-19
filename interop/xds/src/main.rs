@@ -2,7 +2,9 @@
 //!
 //! - `control-plane --port P --scenario FILE`: serves the resources of a
 //!   JSON scenario (see `grpc_compio_xds::control_plane::Scenario`) over
-//!   ADS until killed. `--ready-file F` writes F once it listens.
+//!   ADS until killed, and takes load reports (LRS) of its `"lrs": true`
+//!   clusters every second, printing an `lrs cluster=... succeeded=...` line
+//!   per cluster per report. `--ready-file F` writes F once it listens.
 //! - `backend --port P --hostname H`: a plain grpc-compio TestService that
 //!   answers EmptyCall and UnaryCall with its hostname (in the response and
 //!   a `hostname` header), as the xDS interop clients count backends by.
@@ -23,12 +25,13 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::rc::Rc;
+use std::time::Duration;
 
 use grpc_compio::client::Endpoint;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::transport::Server;
 use grpc_compio::{Request, Response, Status};
-use grpc_compio_xds::control_plane::{AdsServer, Scenario, Store};
+use grpc_compio_xds::control_plane::{AdsServer, LrsServer, Scenario, Store};
 
 mod client;
 
@@ -109,8 +112,20 @@ async fn control_plane(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::
     if let Some(f) = a.get("ready-file") {
         std::fs::write(f, "ready\n")?;
     }
+    // Load reports, one line per cluster per report, for the LRS cases.
+    let lrs = LrsServer::new(
+        scenario.lrs_clusters().to_vec(),
+        Duration::from_secs(1),
+        |l| {
+            println!(
+                "lrs cluster={} succeeded={} failed={} issued={} dropped={}",
+                l.cluster, l.succeeded, l.failed, l.issued, l.dropped
+            )
+        },
+    );
     Server::builder()
         .add_service(AdsServer::new(store))
+        .add_service(lrs)
         .serve(addr)
         .await?;
     Ok(())

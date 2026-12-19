@@ -76,6 +76,7 @@ fn err(msg: impl Into<String>) -> ScenarioError {
 #[derive(Debug, Clone, Default)]
 pub struct Scenario {
     resources: Vec<(ResourceType, String, prost_types::Any)>,
+    lrs_clusters: Vec<String>,
 }
 
 fn any<M: Message>(type_name: &str, m: &M) -> prost_types::Any {
@@ -754,13 +755,27 @@ impl Scenario {
         for r in list(&v, "route_configs")? {
             add(ResourceType::RouteConfiguration, route_config(r)?);
         }
+        let mut lrs_clusters = Vec::new();
         for c in list(&v, "clusters")? {
-            add(ResourceType::Cluster, cluster(c)?);
+            let (name, any) = cluster(c)?;
+            if c.get("lrs").and_then(Value::as_bool) == Some(true) {
+                lrs_clusters.push(name.clone());
+            }
+            add(ResourceType::Cluster, (name, any));
         }
         for e in list(&v, "endpoints")? {
             add(ResourceType::ClusterLoadAssignment, endpoints(e)?);
         }
-        Ok(Scenario { resources })
+        Ok(Scenario {
+            resources,
+            lrs_clusters,
+        })
+    }
+
+    /// The clusters that report load to this control plane (`"lrs": true`),
+    /// for an [`LrsServer`](super::LrsServer).
+    pub fn lrs_clusters(&self) -> &[String] {
+        &self.lrs_clusters
     }
 
     pub(super) fn apply(&self, store: &Store) {
