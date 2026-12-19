@@ -272,9 +272,12 @@ impl Server {
     /// [`core_group`](Self::core_group) as the key's owner, the call is
     /// handed, unread, to that core, which runs it through its own services
     /// and observer, with the same deadline. The connection stays on this
-    /// core, which passes the call's frames on. A call whose owner core has
-    /// stopped serving fails with `Unavailable`; one whose owner hasn't
-    /// started yet waits in its inbox.
+    /// core, which passes the call's frames on. If the owner core no longer
+    /// owns the key when the call arrives (a custom placement moved it), it
+    /// gives the call back, and this core looks the owner up again, a few
+    /// times at most before failing the call with `Unavailable`. A call
+    /// whose owner core has stopped serving fails with `Unavailable`; one
+    /// whose owner hasn't started yet waits in its inbox.
     ///
     /// ```
     /// use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};

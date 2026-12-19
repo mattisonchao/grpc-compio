@@ -10,7 +10,7 @@ mod common;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::time::Duration;
@@ -653,6 +653,148 @@ fn many_concurrent_calls_spread_over_cores() {
             let seen = ended.iter().filter(|(c, _)| *c == core).count();
             assert_eq!(seen, per_core.get(&core).copied().unwrap_or(0));
         }
+        for c in clients {
+            c.inner().close();
+        }
+        cluster.stop().await;
+    });
+}
+
+/// A custom placement over a shared table of owners. Core `stale`'s view
+/// answers `lag` lookups with `wrong` before it catches up with the table.
+struct Table {
+    owners: Mutex<HashMap<u64, CoreId>>,
+    stale: CoreId,
+    wrong: CoreId,
+    lag: AtomicU32,
+}
+
+struct View {
+    table: Arc<Table>,
+    me: CoreId,
+}
+
+impl Placement for View {
+    fn core_of(&self, key: u64) -> Option<CoreId> {
+        let table = &self.table;
+        // The table's lock also orders the lag countdown.
+        let owners = table.owners.lock().unwrap();
+        if self.me == table.stale {
+            let lag = table.lag.load(Ordering::SeqCst);
+            if lag > 0 {
+                table.lag.store(lag - 1, Ordering::SeqCst);
+                return Some(table.wrong);
+            }
+        }
+        owners.get(&key).copied()
+    }
+}
+
+fn views(table: &Arc<Table>) -> Placements {
+    let table = table.clone();
+    Arc::new(move |me| {
+        Arc::new(View {
+            table: table.clone(),
+            me,
+        }) as Arc<dyn Placement>
+    })
+}
+
+#[test]
+fn stale_owner_bounces_the_call_back() {
+    rt::test(|| async {
+        // Core 0 still thinks core 1 owns key 7, which moved to core 2.
+        let table = Arc::new(Table {
+            owners: Mutex::new(HashMap::from([(7, CoreId::new(2))])),
+            stale: CoreId::new(0),
+            wrong: CoreId::new(1),
+            lag: AtomicU32::new(1),
+        });
+        let cluster = Cluster::start(3, views(&table), plain).await;
+        let c = cluster.client(0);
+        assert_from(&where_is(&c, Some(7)).await.unwrap(), 2);
+        assert_eq!(table.lag.load(Ordering::SeqCst), 0);
+        // Core 1 gave it back without running it.
+        assert_eq!(
+            cluster.settled("/test.Shard/Where", 1).await,
+            [(2, Code::Ok)]
+        );
+
+        // Stale for longer than the retries: the call fails, unrun.
+        table.lag.store(100, Ordering::SeqCst);
+        let err = where_is(&c, Some(7)).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert!(table.lag.load(Ordering::SeqCst) < 100);
+        assert_eq!(cluster.ended("/test.Shard/Where").len(), 1);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn moving_placement_under_load() {
+    rt::test(|| async {
+        // Keys move between cores 1..n, never to core 0, so no call may run
+        // on core 0, which accepts half of them.
+        let n = 4;
+        let keys = 8u64;
+        let table = Arc::new(Table {
+            owners: Mutex::new((0..keys).map(|k| (k, CoreId::new(1))).collect()),
+            stale: CoreId::new(n),
+            wrong: CoreId::new(0),
+            lag: AtomicU32::new(0),
+        });
+        let cluster = Cluster::start(n, views(&table), plain).await;
+        let moving = Arc::new(AtomicBool::new(true));
+        let mover = {
+            let (table, moving) = (table.clone(), moving.clone());
+            rt::spawn(async move {
+                let mut step = 0u64;
+                while moving.load(Ordering::SeqCst) {
+                    let key = step % keys;
+                    let to = CoreId::new(1 + ((step / keys + key) % (n as u64 - 1)) as u32);
+                    table.owners.lock().unwrap().insert(key, to);
+                    step += 1;
+                    rt::sleep(Duration::from_micros(300)).await;
+                }
+            })
+        };
+        let clients: Vec<_> = (0..n).map(|core| cluster.client(core)).collect();
+        let calls = 120u64;
+        let codes = futures_util::future::join_all((0..calls).map(|i| {
+            let c = &clients[if i % 2 == 0 {
+                0
+            } else {
+                (i % n as u64) as usize
+            }];
+            async move {
+                match where_is(c, Some(i % keys)).await {
+                    Ok(_) => Code::Ok,
+                    Err(status) => status.code(),
+                }
+            }
+        }))
+        .await;
+        moving.store(false, Ordering::SeqCst);
+        mover.await.unwrap();
+        // Every call ran on a core that owned its key when it arrived there,
+        // or gave up after a few bounces.
+        let ok = codes.iter().filter(|c| **c == Code::Ok).count();
+        assert!(
+            codes
+                .iter()
+                .all(|c| matches!(c, Code::Ok | Code::Unavailable)),
+            "{codes:?}"
+        );
+        assert!(ok > calls as usize / 2, "only {ok} of {calls} calls ran");
+        assert_eq!(cluster.ended("/test.Shard/Where").len(), ok);
+        assert!(
+            cluster
+                .ended("/test.Shard/Where")
+                .iter()
+                .all(|(core, _)| *core != 0),
+            "a call ran on core 0, which owns no key"
+        );
         for c in clients {
             c.inner().close();
         }

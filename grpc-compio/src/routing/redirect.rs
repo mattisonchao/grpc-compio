@@ -8,6 +8,10 @@
 //! handler, deadline, observer and flow control are the same as for a call
 //! that arrived there. Every frame still passes through the accepting core,
 //! which drives the connection.
+//!
+//! A custom placement can move a key while a call is on its way. The owner
+//! then looks the key up again, and if it no longer owns it, sends the call
+//! back, still unread, to the accepting core, which looks up the owner again.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -30,6 +34,10 @@ use crate::metadata::MetadataMap;
 use crate::server::trailers_only;
 use crate::transport::stream::{ServerStream, StreamGone};
 use crate::{Status, rt};
+
+/// How many times one call may be handed to an owner before it fails with
+/// `Unavailable`: the first hand-off, and three more after bounces.
+const MAX_HANDOFFS: u32 = 4;
 
 /// Computes a call's route key from its method path and request metadata.
 type KeyFn = dyn Fn(&str, &MetadataMap) -> Option<u64>;
@@ -123,15 +131,42 @@ impl CoreRouting {
             stream: Box::new(stream),
             content_type: content_type.clone(),
             deadline,
+            key,
+            origin: *me,
+            handoffs: 0,
             ended: call_ended,
         }));
         forward(group, owner, parcel);
         Dispatched::Moved(ended)
     }
 
-    /// A call handed to this core: returns it to run here.
+    /// A call handed to this core, or handed back to it. Returns it to run
+    /// here, or sends it on: back to the core that accepted it when this
+    /// core no longer owns its key, or to the new owner when this is the
+    /// accepting core.
     pub(crate) fn receive(&self, mut parcel: Parcel) -> Option<Moving> {
-        parcel.0.take()
+        let Some((group, me)) = &self.core else {
+            return parcel.0.take();
+        };
+        let moving = parcel.0.as_mut()?;
+        let owner = self
+            .route
+            .as_ref()
+            .and_then(|route| route.placement.core_of(moving.key));
+        let owner = match owner {
+            Some(owner) if owner != *me => owner,
+            // This core owns the key, or nothing here says who does.
+            _ => return parcel.0.take(),
+        };
+        if moving.origin != *me {
+            // A stale view sent the call here: give it back, unread, to the
+            // core that accepted it, to look the owner up again.
+            let origin = moving.origin;
+            send(group, origin, parcel);
+        } else {
+            forward(group, owner, parcel);
+        }
+        None
     }
 
     /// Starts taking calls handed to this core: registers `receiver` for
@@ -185,8 +220,12 @@ impl Drop for Serving {
     }
 }
 
-/// Hands `parcel`, on the core that accepted it, to its owner `to`.
+/// Hands `parcel`, on the core that accepted it, to its owner `to`, unless
+/// it was handed on too often already.
 fn forward(group: &CoreGroup, to: CoreId, mut parcel: Parcel) {
+    let Some(moving) = parcel.0.as_mut() else {
+        return;
+    };
     if to.get() >= group.len() {
         parcel.refuse(Status::internal(format!(
             "the placement named core {to}, but there are {} cores",
@@ -194,6 +233,13 @@ fn forward(group: &CoreGroup, to: CoreId, mut parcel: Parcel) {
         )));
         return;
     }
+    if moving.handoffs >= MAX_HANDOFFS {
+        parcel.refuse(Status::unavailable(
+            "the owner of the call's route key kept moving",
+        ));
+        return;
+    }
+    moving.handoffs += 1;
     send(group, to, parcel);
 }
 
@@ -225,6 +271,11 @@ pub(crate) struct Moving {
     pub(crate) stream: Box<dyn ServerStream + Send>,
     pub(crate) content_type: HeaderValue,
     pub(crate) deadline: Option<Instant>,
+    key: u64,
+    /// The core that accepted the call and drives its connection.
+    origin: CoreId,
+    /// How many times the call was handed to an owner.
+    handoffs: u32,
     /// Tells the accepting core when the call ends.
     pub(crate) ended: CallEnded,
 }
