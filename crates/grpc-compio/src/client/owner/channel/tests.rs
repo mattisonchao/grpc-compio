@@ -14,6 +14,7 @@ fn addr(n: u8) -> Target {
 fn show(action: &Action) -> String {
     match action {
         Action::StartResolver => "start resolver".into(),
+        Action::StopResolver => "stop resolver".into(),
         Action::RequestResolution => "resolve now".into(),
         Action::CreateSubchannel { id, target } => match target {
             Target::Address(a) => format!("create {id} {}", a.ip()),
@@ -60,6 +61,7 @@ impl H {
             View::Connecting => "connecting".into(),
             View::Ready(ids) => format!("ready {ids:?}"),
             View::Failed(status) => format!("failed: {}", status.message()),
+            View::Shutdown => "shutdown".into(),
         }
     }
 }
@@ -280,6 +282,35 @@ fn updates_after_close_wait_for_the_next_call() {
     assert_eq!(out[0], "create 2 10.0.0.2");
 }
 
+#[test]
+fn shutdown_closes_every_subchannel_and_stops_the_resolver_for_good() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    h.sub(1, SubchannelState::Ready);
+    assert_eq!(
+        h.ev(Event::Shutdown),
+        ["close 1", "close 2", "publish", "stop resolver"]
+    );
+    assert_eq!(h.view(), "shutdown");
+    assert_eq!(h.state(), ConnectivityState::Shutdown);
+    // Nothing starts it again.
+    assert!(h.ev(Event::ExitIdle).is_empty());
+    assert!(h.resolved(&[3]).is_empty());
+    assert!(h.sub(1, SubchannelState::Idle).is_empty());
+    assert!(h.ev(Event::Close).is_empty());
+    assert!(h.ev(Event::Shutdown).is_empty());
+    assert_eq!(h.view(), "shutdown");
+}
+
+#[test]
+fn shutdown_before_the_first_call_has_no_resolver_to_stop() {
+    let mut h = H::new(Policy::PickFirst);
+    assert_eq!(h.ev(Event::Shutdown), ["publish"]);
+    assert_eq!(h.view(), "shutdown");
+    assert!(h.ev(Event::ExitIdle).is_empty());
+}
+
 // Snapshots.
 
 #[test]
@@ -302,6 +333,14 @@ fn a_snapshot_tells_calls_what_to_do() {
     match failed.pick(false, |_| 0) {
         Pick::Fail(status) => assert_eq!(status.message(), "down"),
         other => panic!("{other:?}"),
+    }
+    // Shut down fails even a call that waits for ready.
+    let shut: Snapshot<u8> = Snapshot::Shutdown;
+    for wait_for_ready in [false, true] {
+        match shut.pick(wait_for_ready, |_| 0) {
+            Pick::Fail(status) => assert_eq!(status.code(), crate::Code::Cancelled),
+            other => panic!("{other:?}"),
+        }
     }
     let ready = Snapshot::Ready(vec![10u8, 20, 30].into());
     assert!(ready.is_ready() && !failed.is_ready());
@@ -356,6 +395,7 @@ impl H {
             View::Connecting => Snapshot::Connecting,
             View::Ready(ids) => Snapshot::Ready(ids.into()),
             View::Failed(status) => Snapshot::Failed(status.clone()),
+            View::Shutdown => Snapshot::Shutdown,
         };
         snapshot.connectivity()
     }

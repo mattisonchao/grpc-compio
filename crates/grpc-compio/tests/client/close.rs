@@ -1,18 +1,21 @@
-//! Closing a channel with calls in flight ends each of them promptly with
-//! CANCELLED, whichever way it waits: for its response, to send, or for a
-//! connection or a pick.
+//! Closing or shutting down a channel with calls in flight ends each of
+//! them promptly with CANCELLED, whichever way it waits: for its response,
+//! to send, or for a connection or a pick; shutting down also fails every
+//! later call.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use grpc_compio::client::{Channel, ClientStream, Endpoint, GrpcService, ManualResolver, Policy};
+use grpc_compio::client::{
+    Channel, ClientStream, ConnectivityState, Endpoint, GrpcService, ManualResolver, Policy,
+};
 use grpc_compio::server::Call;
 use grpc_compio::transport::Server;
 use grpc_compio::{Code, Request, Status, rt};
 
-use crate::common::script::{Seen, forever, path, random, script};
+use crate::common::script::{End, Seen, forever, path, random, script};
 use crate::common::{Running, start};
 
 /// How long a call may take to end once its channel is closed.
@@ -348,5 +351,124 @@ fn close_resets_each_stream_then_sends_goaway() {
         let wire = wire.borrow();
         assert_eq!(wire.stream.as_deref(), Some("reset Some(CANCEL)"));
         assert_eq!(wire.connection.as_deref(), Some("goaway"));
+    });
+}
+
+/// Oxia's case: a client with an open bidi stream shuts its channel down
+/// while it keeps the stream; the server sees the call cancelled, and its
+/// graceful stop finishes promptly rather than waiting for the call.
+#[test]
+fn shutdown_lets_the_server_stop_gracefully() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = holding(&seen).await;
+        let channel = channel(&server);
+        let stream = Rc::new(open(&channel, "Head").await);
+        stream.headers().await.unwrap();
+        stream.message().await.unwrap();
+        let reading = spawn({
+            let stream = stream.clone();
+            async move { stream.message().await }
+        });
+        channel.shutdown();
+        assert_cancelled(ended(&reading, "the read").await, "bidi read");
+        assert_eq!(seen.ended().await, End::Cancelled, "the server's handler");
+        let stopped = rt::timeout(PROMPTLY, server.shutdown()).await;
+        assert!(stopped.is_ok(), "the server's graceful stop waited");
+        drop(stream);
+    });
+}
+
+/// Every call ends CANCELLED: in flight (each kind, each way it waits),
+/// queued for a connection, and every later one, even one that waits for
+/// ready. The channel's state is SHUTDOWN from then on.
+#[test]
+fn shutdown_cancels_every_call_for_good() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = holding(&seen).await;
+        let channel = channel(&server);
+        let unary = open(&channel, "Hold").await;
+        unary.send_message(Bytes::from_static(b"x")).await.unwrap();
+        unary.close_send();
+        let bidi = Rc::new(open(&channel, "Head").await);
+        bidi.headers().await.unwrap();
+        bidi.message().await.unwrap();
+        running(&seen, 2).await;
+        let waiting_head = spawn(async move { unary.headers().await.map(|_| ()) });
+        let reading = spawn({
+            let bidi = bidi.clone();
+            async move { bidi.message().await }
+        });
+        let sending = spawn({
+            let bidi = bidi.clone();
+            async move { send_until_blocked(&bidi).await }
+        });
+        rt::sleep(Duration::from_millis(100)).await;
+        channel.shutdown();
+        assert_cancelled(ended(&waiting_head, "the head").await, "unary");
+        assert_cancelled(ended(&reading, "the read").await, "bidi read");
+        assert_cancelled(ended(&sending, "the send").await, "bidi send");
+        assert_eq!(channel.state(true), ConnectivityState::Shutdown);
+        for wait_for_ready in [false, true] {
+            let mut request = Request::new(());
+            request.set_wait_for_ready(wait_for_ready);
+            let later = channel.call(&path("Hold"), request, 1024).await;
+            assert_cancelled(later.map(|_| ()), "a later call");
+        }
+        assert_cancelled(channel.ready().await, "ready");
+        // `close` doesn't bring it back.
+        channel.close();
+        assert_eq!(channel.state(true), ConnectivityState::Shutdown);
+        seen.idle().await;
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn shutdown_ends_calls_waiting_for_a_connection_or_a_pick() {
+    rt::test(|| async {
+        let refused = Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
+        let resolver = ManualResolver::new();
+        let unresolved = Channel::balance_with(
+            Endpoint::from_static("http://test"),
+            resolver.clone(),
+            Policy::RoundRobin,
+        );
+        let mut waiting = Vec::new();
+        for channel in [&refused, &unresolved] {
+            waiting.push(spawn({
+                let channel = channel.clone();
+                async move {
+                    let mut request = Request::new(());
+                    request.set_wait_for_ready(true);
+                    channel.call(&path("Hold"), request, 1024).await.map(|_| ())
+                }
+            }));
+        }
+        rt::sleep(Duration::from_millis(100)).await;
+        assert!(waiting.iter().all(|call| call.borrow().is_none()));
+        refused.shutdown();
+        unresolved.shutdown();
+        for call in &waiting {
+            assert_cancelled(ended(call, "the queued call").await, "queued");
+        }
+        assert_eq!(unresolved.state(true), ConnectivityState::Shutdown);
+    });
+}
+
+/// A channel shut down before its first call never dials.
+#[test]
+fn shutdown_before_any_call() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = holding(&seen).await;
+        let channel = channel(&server);
+        channel.shutdown();
+        let call = channel.call(&path("Hold"), Request::new(()), 1024).await;
+        assert_cancelled(call.map(|_| ()), "the first call");
+        assert_eq!(channel.state(true), ConnectivityState::Shutdown);
+        assert_eq!(seen.calls.get(), 0);
+        server.shutdown().await;
     });
 }

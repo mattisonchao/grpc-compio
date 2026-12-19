@@ -276,6 +276,22 @@ impl Channel {
     pub fn close(&self) {
         self.shared.close();
     }
+
+    /// Shuts the channel (and its clones) down for good, as gRPC's
+    /// `Close`. Calls in flight or waiting for a connection, and every
+    /// later call, end with `Cancelled`; each open stream is reset, the
+    /// connections close with GOAWAY, the resolver stops, and the state is
+    /// [`Shutdown`](ConnectivityState::Shutdown) from then on.
+    ///
+    /// ```
+    /// # use grpc_compio::client::{Channel, ConnectivityState, Endpoint};
+    /// let channel = Channel::from_endpoint(Endpoint::from_static("http://[::1]:50051"));
+    /// channel.shutdown();
+    /// assert_eq!(channel.state(true), ConnectivityState::Shutdown);
+    /// ```
+    pub fn shutdown(&self) {
+        self.shared.shutdown();
+    }
 }
 
 /// Fails a method path that names no method: one without its leading `/`

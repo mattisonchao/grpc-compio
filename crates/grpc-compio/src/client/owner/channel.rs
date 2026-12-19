@@ -43,6 +43,9 @@ pub(crate) enum Event {
     /// subchannels drain rather than fail anything. The resolver keeps
     /// running.
     EnterIdle,
+    /// `Channel::shutdown`: close every connection, failing their calls,
+    /// and stop the resolver, for good. Every later event is ignored.
+    Shutdown,
 }
 
 /// What the driver must do.
@@ -50,6 +53,8 @@ pub(crate) enum Event {
 pub(crate) enum Action {
     /// Start the resolver (once, on the first call).
     StartResolver,
+    /// Stop the resolver, for good (`Channel::shutdown`).
+    StopResolver,
     /// Ask the resolver to look again.
     RequestResolution,
     /// Create an idle subchannel for `target`.
@@ -59,7 +64,8 @@ pub(crate) enum Action {
     /// The policy dropped a subchannel: it takes no new calls, and closes
     /// once the calls on it end.
     RemoveSubchannel { id: SubchannelId },
-    /// Close a subchannel now, failing its calls (`Channel::close`).
+    /// Close a subchannel now, failing its calls (`Channel::close` and
+    /// `Channel::shutdown`).
     CloseSubchannel { id: SubchannelId },
     /// Publish a new snapshot, from [`ChannelOwner::view`].
     Publish,
@@ -73,6 +79,8 @@ pub(crate) enum View<'a> {
     Connecting,
     Ready(&'a [SubchannelId]),
     Failed(&'a Status),
+    /// Shut down for good: every call fails.
+    Shutdown,
 }
 
 /// The state machine of one channel.
@@ -90,6 +98,8 @@ pub(crate) struct ChannelOwner {
     /// The latest resolver result, handed to the policy when it becomes
     /// active.
     latest: Option<Result<Vec<Target>, Status>>,
+    /// `Shutdown` happened.
+    shut: bool,
 }
 
 impl ChannelOwner {
@@ -105,6 +115,7 @@ impl ChannelOwner {
             active: false,
             resolver_started: false,
             latest: None,
+            shut: false,
         }
     }
 
@@ -124,6 +135,9 @@ impl ChannelOwner {
 
     /// What calls should see now.
     pub(crate) fn view(&self) -> View<'_> {
+        if self.shut {
+            return View::Shutdown;
+        }
         match &self.lb {
             LbState::Idle => View::Idle,
             LbState::Connecting => View::Connecting,
@@ -140,6 +154,9 @@ impl ChannelOwner {
 
     /// Handles `event`, pushing what to do onto `out`.
     pub(crate) fn handle(&mut self, event: Event, out: &mut Vec<Action>) {
+        if self.shut {
+            return;
+        }
         match event {
             Event::ExitIdle => {
                 if !self.resolver_started {
@@ -186,16 +203,26 @@ impl ChannelOwner {
                 self.lb = LbState::Idle;
                 out.push(Action::Publish);
             }
-            Event::Close => {
-                self.active = false;
-                for id in std::mem::take(&mut self.subchannels).into_keys() {
-                    out.push(Action::CloseSubchannel { id });
+            Event::Close => self.close(out),
+            Event::Shutdown => {
+                self.close(out);
+                self.shut = true;
+                if self.resolver_started {
+                    out.push(Action::StopResolver);
                 }
-                self.policy = self.kind.build().0;
-                self.lb = LbState::Idle;
-                out.push(Action::Publish);
             }
         }
+    }
+
+    /// Closes every subchannel, failing their calls, and starts over idle.
+    fn close(&mut self, out: &mut Vec<Action>) {
+        self.active = false;
+        for id in std::mem::take(&mut self.subchannels).into_keys() {
+            out.push(Action::CloseSubchannel { id });
+        }
+        self.policy = self.kind.build().0;
+        self.lb = LbState::Idle;
+        out.push(Action::Publish);
     }
 
     fn with_policy<T>(
@@ -294,6 +321,9 @@ pub(crate) enum Snapshot<H> {
     Connecting,
     Ready(Box<[H]>),
     Failed(Status),
+    /// The channel was shut down: every call fails, even one that waits
+    /// for ready.
+    Shutdown,
 }
 
 /// The outcome of a pick.
@@ -322,6 +352,7 @@ impl<H> Snapshot<H> {
             Snapshot::Connecting => Pick::Queue { exit_idle: false },
             Snapshot::Failed(_) if wait_for_ready => Pick::Queue { exit_idle: false },
             Snapshot::Failed(status) => Pick::Fail(status.clone()),
+            Snapshot::Shutdown => Pick::Fail(shut_down()),
         }
     }
 
@@ -336,8 +367,14 @@ impl<H> Snapshot<H> {
             Snapshot::Connecting => ConnectivityState::Connecting,
             Snapshot::Ready(_) => ConnectivityState::Ready,
             Snapshot::Failed(_) => ConnectivityState::TransientFailure,
+            Snapshot::Shutdown => ConnectivityState::Shutdown,
         }
     }
+}
+
+/// What a call on a shut-down channel ends with.
+pub(crate) fn shut_down() -> Status {
+    Status::cancelled("grpc: the client connection is closing")
 }
 
 /// The board calls read the channel's snapshot from.
