@@ -4,7 +4,8 @@ use std::net::SocketAddr;
 use std::time::SystemTime;
 
 use grpc_compio::channelz::{
-    CallStats, ChannelInfo, Channelz, ConnectivityState, EntityRef, ServerInfo, SocketInfo,
+    CallStats, ChannelInfo, ChannelTrace, Channelz, ConnectivityState, EntityRef, Security,
+    ServerInfo, Severity, SocketInfo, TraceChild,
 };
 use grpc_compio::{Request, Response, Status};
 
@@ -212,6 +213,7 @@ fn channel_data(info: &ChannelInfo) -> pb::ChannelData {
         calls_succeeded: count(calls.succeeded),
         calls_failed: count(calls.failed),
         last_call_started_timestamp: timestamp(calls.last_started),
+        trace: Some(trace(&info.trace)),
         ..Default::default()
     }
 }
@@ -247,6 +249,7 @@ fn server(info: ServerInfo) -> pb::Server {
             calls_succeeded: count(info.calls.succeeded),
             calls_failed: count(info.calls.failed),
             last_call_started_timestamp: timestamp(info.calls.last_started),
+            trace: Some(trace(&info.trace)),
             ..Default::default()
         }),
         listen_socket: info.listen_sockets.into_iter().map(socket_ref).collect(),
@@ -283,11 +286,54 @@ fn socket(info: SocketInfo) -> pb::Socket {
             last_remote_stream_created_timestamp: timestamp(stats.last_remote_stream_created),
             last_message_sent_timestamp: timestamp(stats.last_message_sent),
             last_message_received_timestamp: timestamp(stats.last_message_received),
+            peer_max_concurrent_streams: stats.peer_max_concurrent_streams.unwrap_or(0),
+            received_goaway_error: stats.received_goaway,
             ..Default::default()
         }),
         local: info.local.map(address),
         remote: info.remote.map(address),
-        security: None,
+        security: info.security.map(security),
         remote_name: String::new(),
+    }
+}
+
+fn trace(trace: &ChannelTrace) -> pb::ChannelTrace {
+    use pb::channel_trace_event::{ChildRef, Severity as Wire};
+    pb::ChannelTrace {
+        num_events_logged: count(trace.events_logged),
+        creation_timestamp: timestamp(Some(trace.created)),
+        events: trace
+            .events
+            .iter()
+            .map(|event| pb::ChannelTraceEvent {
+                description: event.description.clone(),
+                severity: match event.severity {
+                    Severity::Info => Wire::CtInfo,
+                    Severity::Warning => Wire::CtWarning,
+                    Severity::Error => Wire::CtError,
+                    _ => Wire::CtUnknown,
+                }
+                .into(),
+                timestamp: timestamp(Some(event.at)),
+                child_ref: event.child.clone().and_then(|child| match child {
+                    TraceChild::Channel(child) => Some(ChildRef::ChannelRef(channel_ref(child))),
+                    TraceChild::Subchannel(child) => {
+                        Some(ChildRef::SubchannelRef(subchannel_ref(child)))
+                    }
+                    _ => None,
+                }),
+            })
+            .collect(),
+    }
+}
+
+fn security(security: Security) -> pb::Security {
+    use pb::security::{Model, Tls, tls::CipherSuite};
+    pb::Security {
+        model: Some(Model::Tls(Tls {
+            cipher_suite: Some(CipherSuite::StandardName(security.cipher_suite)),
+            local_certificate: security.local_certificate.unwrap_or_default(),
+            remote_certificate: security.remote_certificate.unwrap_or_default(),
+        })),
     }
 }

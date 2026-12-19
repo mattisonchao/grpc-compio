@@ -1,5 +1,7 @@
 [package]
 name = "grpc-compio-channelz"
+# Released with 0.4, after 0.1 to 0.3.
+publish = false
 description = "The gRPC channelz service (grpc.channelz.v1) and the admin services for grpc-compio"
 readme = "README.md"
 version.workspace = true
