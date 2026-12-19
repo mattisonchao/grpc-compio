@@ -74,6 +74,8 @@ struct Config {
     max_connection_idle: Option<Duration>,
     max_connection_age: Option<Duration>,
     max_connection_age_grace: Option<Duration>,
+    #[cfg(feature = "tls")]
+    tls: Option<super::tls::ServerTls>,
 }
 
 impl Default for Config {
@@ -92,6 +94,8 @@ impl Default for Config {
             max_connection_idle: None,
             max_connection_age: None,
             max_connection_age_grace: None,
+            #[cfg(feature = "tls")]
+            tls: None,
         }
     }
 }
@@ -203,6 +207,21 @@ impl Server {
     pub fn observer(mut self, observer: impl CallObserver) -> Self {
         self.observer = Observer::new(observer);
         self
+    }
+
+    /// Serves over TLS with `config`, instead of plain HTTP/2 (h2c).
+    ///
+    /// Clients must select HTTP/2 with ALPN, as grpc-go requires. With a
+    /// client CA, the client's certificates are available to handlers through
+    /// [`Request::peer_certs`](crate::Request::peer_certs).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Tls`] if the identity or the CA doesn't parse.
+    #[cfg(feature = "tls")]
+    pub fn tls_config(mut self, config: super::tls::ServerTlsConfig) -> Result<Self, Error> {
+        self.config.tls = Some(config.build()?);
+        Ok(self)
     }
 
     /// Adds a service and returns a router to add more and serve.
@@ -345,13 +364,22 @@ async fn accept_loop(
             None => return Ok(()),
             Some(Ok((stream, info))) => {
                 delay = Duration::ZERO;
-                let connection = serve_connection(
-                    stream,
-                    info,
-                    routes.clone(),
-                    config.clone(),
-                    Closing::waiter(closing),
-                );
+                let waiter = Closing::waiter(closing);
+                #[cfg(feature = "tls")]
+                if let Some(tls) = &config.tls {
+                    let connection = serve_tls(
+                        stream,
+                        tls.clone(),
+                        info,
+                        routes.clone(),
+                        config.clone(),
+                        waiter,
+                    );
+                    rt::spawn(connection).detach();
+                    continue;
+                }
+                let connection =
+                    serve_connection(stream, info, None, routes.clone(), config.clone(), waiter);
                 rt::spawn(connection).detach();
                 continue;
             }
@@ -389,11 +417,47 @@ fn is_temporary(error: &io::Error) -> bool {
     by_kind || out_of_files
 }
 
+/// The client's certificates of a TLS connection: never any without TLS.
+#[cfg(feature = "tls")]
+type PeerCerts = super::tls::PeerCerts;
+#[cfg(not(feature = "tls"))]
+type PeerCerts = std::convert::Infallible;
+
+/// Runs the TLS handshake on a new connection, within the TLS timeout, then
+/// serves its calls.
+#[cfg(feature = "tls")]
+async fn serve_tls(
+    stream: super::conn::Conn,
+    tls: super::tls::ServerTls,
+    info: ConnectInfo,
+    routes: Rc<Routes>,
+    config: Rc<Config>,
+    waiter: Waiter,
+) {
+    let handshake = rt::timeout(tls.timeout(), tls.accept(stream));
+    let (io, certs) = match waiter.unless_closed(handshake).await {
+        None => return,
+        Some(Ok(Ok(accepted))) => accepted,
+        Some(Ok(Err(error))) => {
+            // grpc-go logs these as warnings; a scanner or a bad client is
+            // not the server's problem.
+            tracing::debug!(remote = ?info.remote, %error, "TLS handshake failed");
+            return;
+        }
+        Some(Err(_)) => {
+            tracing::debug!(remote = ?info.remote, "no TLS handshake in time");
+            return;
+        }
+    };
+    serve_connection(io, info, certs, routes, config, waiter).await;
+}
+
 /// Serves the calls of one connection until the client closes it, or the
 /// shutdown starts and its calls end.
 async fn serve_connection<I>(
     io: I,
     info: ConnectInfo,
+    peer_certs: Option<PeerCerts>,
     routes: Rc<Routes>,
     config: Rc<Config>,
     waiter: Waiter,
@@ -447,9 +511,15 @@ async fn serve_connection<I>(
         })
         .await;
         match accepted {
-            Ok(Some(Ok((request, respond)))) => {
-                serve_request(request, respond, info, &routes, &config, &calls)
-            }
+            Ok(Some(Ok((request, respond)))) => serve_request(
+                request,
+                respond,
+                info,
+                peer_certs.as_ref(),
+                &routes,
+                &config,
+                &calls,
+            ),
             Ok(Some(Err(error))) => {
                 tracing::debug!(remote = ?info.remote, %error, "connection failed");
                 return;
@@ -644,6 +714,7 @@ fn serve_request(
     request: Request<RecvStream>,
     respond: SendResponse<Chunk>,
     info: ConnectInfo,
+    peer_certs: Option<&PeerCerts>,
     routes: &Rc<Routes>,
     config: &Rc<Config>,
     calls: &Rc<OpenCalls>,
@@ -664,6 +735,14 @@ fn serve_request(
         }
     };
     head.extensions.insert(info);
+    // Before the observer starts, so it sees them too.
+    #[cfg(feature = "tls")]
+    if let Some(certs) = peer_certs {
+        head.extensions
+            .insert(crate::request::PeerCertificates(certs.clone()));
+    }
+    #[cfg(not(feature = "tls"))]
+    let _ = peer_certs;
     let service = routes.route(head.uri.path()).cloned();
     let call_type = service.as_ref().and_then(|s| s.call_type(head.uri.path()));
     let observed = routes.observer.start(&mut head, call_type);

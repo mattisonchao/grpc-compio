@@ -22,9 +22,12 @@ h2 = "0.4.21"
 http = "1"
 percent-encoding = "2"
 prost = "0.14"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 socket2 = "0.6"
 tokio = { version = "1", default-features = false }
 thiserror = "2"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tracing = "0.1"
 
 [workspace.lints.rust]

@@ -120,6 +120,7 @@ Copyright 2026 The Oxia Authors. Licensed under the Apache License, Version 2.0,
 - `grpc-compio/src/server/call.rs` (from `rpc/grpc_server.rs`)
 - `grpc-compio/src/transport/server.rs` (from `rpc/grpc_server.rs` and `rpc/grpc_server/listener.rs`)
 - `grpc-compio/src/transport/shutdown.rs` (from `rpc/grpc_server/listener.rs`)
+- `grpc-compio/src/transport/tls.rs` (`TlsIo`, ALPN checks and the TLS handshake with its timeout, from `rpc/tcp.rs`, `rpc/connection.rs` and `rpc/grpc_server/listener.rs`)
 
 ## gRPC examples (Apache-2.0)
 

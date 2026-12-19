@@ -25,6 +25,11 @@ pub enum Error {
     /// Connecting to a server failed.
     #[error("failed to connect: {0}")]
     Connect(#[source] crate::Status),
+    /// A TLS setting that can't be used: a certificate or key that doesn't
+    /// parse, or a missing identity.
+    #[cfg(feature = "tls")]
+    #[error("invalid TLS configuration: {0}")]
+    Tls(String),
     /// Another I/O failure.
     #[error(transparent)]
     Io(#[from] io::Error),

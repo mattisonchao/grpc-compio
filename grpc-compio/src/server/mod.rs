@@ -115,6 +115,18 @@ impl Call {
             .and_then(|i| i.remote)
     }
 
+    /// The client's certificate chain, leaf first, on a server with TLS: as
+    /// [`Request::peer_certs`](crate::Request::peer_certs).
+    #[cfg(feature = "tls")]
+    pub fn peer_certs(
+        &self,
+    ) -> Option<std::sync::Arc<Vec<crate::transport::CertificateDer<'static>>>> {
+        self.head
+            .extensions
+            .get::<crate::request::PeerCertificates>()
+            .map(|certs| certs.0.clone())
+    }
+
     /// Takes the request headers and extensions, leaving them empty.
     pub fn take_parts(&mut self) -> (HeaderMap, Extensions) {
         (

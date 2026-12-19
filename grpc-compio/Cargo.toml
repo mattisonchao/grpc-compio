@@ -18,6 +18,8 @@ io-uring = ["compio/io-uring"]
 polling = ["compio/polling"]
 # The protobuf codec, on prost.
 prost = ["dep:prost"]
+# TLS on rustls (ring provider), with ALPN `h2`.
+tls = ["dep:rustls", "dep:tokio-rustls"]
 
 [dependencies]
 base64.workspace = true
@@ -27,9 +29,11 @@ h2.workspace = true
 http.workspace = true
 percent-encoding.workspace = true
 prost = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 socket2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-rustls = { workspace = true, optional = true }
 tracing.workspace = true
 
 # The real runtime. Builds with `--cfg grpc_compio_sim` use the deterministic
@@ -41,12 +45,21 @@ futures-io.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+base64.workspace = true
 bytes.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 h2.workspace = true
 http.workspace = true
 prost.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
+tokio-rustls.workspace = true
 
 [lints]
 workspace = true
+
+
+[[test]]
+name = "tls"
+required-features = ["tls"]

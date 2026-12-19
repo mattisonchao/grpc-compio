@@ -244,6 +244,18 @@ impl<T> Request<T> {
             .and_then(|i| i.remote)
     }
 
+    /// The client's certificate chain, leaf first, on a server with TLS.
+    ///
+    /// `None` on the client side, without TLS, and when the client sent no
+    /// certificate (the server asks for one only with a client CA, see
+    /// [`ServerTlsConfig::client_ca_root`](crate::transport::ServerTlsConfig::client_ca_root)).
+    #[cfg(feature = "tls")]
+    pub fn peer_certs(&self) -> Option<Arc<Vec<crate::transport::CertificateDer<'static>>>> {
+        self.extensions()
+            .get::<PeerCertificates>()
+            .map(|certs| certs.0.clone())
+    }
+
     /// The deadline of this call, on the server side.
     ///
     /// Set from the client's `grpc-timeout` header (capped by the server's
@@ -521,6 +533,11 @@ pub(crate) struct ConnectInfo {
     pub(crate) local: Option<SocketAddr>,
     pub(crate) remote: Option<SocketAddr>,
 }
+
+/// The client's certificates of a TLS connection. Inserted by the server.
+#[cfg(feature = "tls")]
+#[derive(Debug, Clone)]
+pub(crate) struct PeerCertificates(pub(crate) crate::transport::tls::PeerCerts);
 
 /// The server-side deadline of a call.
 #[derive(Debug, Clone, Copy)]
