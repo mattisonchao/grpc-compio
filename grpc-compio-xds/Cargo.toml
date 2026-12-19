@@ -33,6 +33,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true
+grpc-compio-health = { path = "../grpc-compio-health" }
 
 [build-dependencies]
 grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
@@ -40,6 +41,3 @@ prost-build.workspace = true
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-grpc-compio-health = { path = "../grpc-compio-health" }

@@ -1204,6 +1204,8 @@ impl Drop for CallTally {
     fn drop(&mut self) {
         self.end(false);
     }
+}
+
 /// The endpoint a subchannel dials: the channel's, secured as its resolved
 /// endpoint says. Security that can't be applied fails every dial rather
 /// than falling back to plaintext.
