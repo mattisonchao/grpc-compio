@@ -11,6 +11,49 @@
 //! assert_eq!(2 + 2, 4);
 //! ```
 //!
+//! # Tracing
+//!
+//! grpc-compio reports calls and connections with [`tracing`] spans and
+//! events under the `grpc_compio` target. With no subscriber, or with their
+//! level off, they cost a check per call: a disabled call span doesn't even
+//! read the clock.
+//!
+//! | Span | Level | Fields |
+//! |---|---|---|
+//! | `grpc.server` | `INFO` | `rpc.service`, `rpc.method`, `rpc.call_type`, `peer`, then `grpc.code`, `duration_us` |
+//! | `grpc.client` | `INFO` | `rpc.service`, `rpc.method`, `rpc.call_type`, `target`, `peer`, then `grpc.code`, `duration_us` |
+//! | `grpc.server.connection` | `DEBUG` | `peer`, `local` |
+//! | `grpc.client.connection` | `DEBUG` | `target`, then `peer` |
+//!
+//! - **Call spans.** One per call, on each side. `rpc.service` and
+//!   `rpc.method` split the path `/package.Service/Method`;
+//!   `rpc.call_type` is `unary`, `client_streaming`, `server_streaming`,
+//!   `bidi_streaming`, or `unknown` (a server method its service doesn't
+//!   describe). `peer` is the other side's socket address, when the
+//!   transport has one; `target` is the endpoint URI the client dialed.
+//!   When the call ends, `grpc.code` gets the final status code (as
+//!   [`Code`]'s name, such as `DeadlineExceeded`) and `duration_us` the
+//!   time since the call started, in microseconds. That includes calls that
+//!   end at their deadline, are cancelled, or that the client resets
+//!   (`Cancelled` on the server). A call that ends with an error also logs a
+//!   `DEBUG` event `call failed` with `grpc.code` and `grpc.message`.
+//! - **Nesting.** A server handler runs inside its call's span, so the
+//!   handler's own events and spans nest under it, also when
+//!   [core routing](crate::routing) runs the call on another core. A server
+//!   call's span is a child of its connection's span (the accepting core's,
+//!   for a handed call). On the client, [`Grpc`](client::Grpc) runs the
+//!   call in its span until the response's head arrives; a response stream
+//!   is read outside it, and the span closes when the call is dropped.
+//! - **Connection events** (`DEBUG`, in the connection's span). Server:
+//!   `connection accepted`, `TLS handshake done` or `TLS handshake failed`,
+//!   `HTTP/2 handshake done` or `HTTP/2 handshake failed`,
+//!   `sending GOAWAY` (`reason`), and `connection closed` (`reason`).
+//!   Client: `connecting` and `connect attempt failed` (`address`),
+//!   `connected`, the TLS and HTTP/2 handshake events,
+//!   `received GOAWAY` (`reason`), `closing connection` (`reason`, when
+//!   the channel closes it), `connection closed` (`reason`), and
+//!   `connect failed` (`reason`).
+//!
 //! [compio]: https://github.com/compio-rs/compio
 //! [`h2`]: https://github.com/hyperium/h2
 //! [tonic]: https://github.com/hyperium/tonic
