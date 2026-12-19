@@ -8,6 +8,7 @@
 //!   tree, or it fails with the cluster's error.
 //! - `xds_cluster_impl_experimental`: drops, circuit breaking and load
 //!   reporting for one cluster's priority.
+//! - `xds_override_host_experimental`: stateful session affinity (A55).
 //!
 //! [`registry`] adds them to grpc-compio's own policies (priority,
 //! weighted_target, wrr_locality, ring_hash, round_robin, ...).
@@ -20,10 +21,12 @@ use serde_json::{Map, Value};
 mod cds;
 mod cluster_impl;
 mod cluster_manager;
+mod override_host;
 #[cfg(test)]
 pub(crate) mod testing;
 
 pub use cluster_impl::{ClusterStats, LoadStore, LocalityStats};
+pub use override_host::{EndpointHealth, status_json};
 
 /// The cluster manager child a call's route chose: `cluster:<name>` or
 /// `cluster_specifier_plugin:<name>`. The xDS config selector puts it in
@@ -38,6 +41,7 @@ pub fn registry(loads: Rc<LoadStore>) -> Registry {
     r.register(cluster_manager::Builder);
     r.register(cds::Builder);
     r.register(cluster_impl::Builder { loads });
+    r.register(override_host::Builder);
     r
 }
 
