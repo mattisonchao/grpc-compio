@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["grpc-compio", "grpc-compio-build", "grpc-compio-sim", "tests/codegen", "examples"]
+members = ["grpc-compio", "grpc-compio-build", "grpc-compio-sim", "tests/codegen", "examples", "interop/compio"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,0 +1,251 @@
+//! grpc-compio's interop server: `grpc.testing.TestService` as gRPC's
+//! interop test descriptions define it.
+//!
+//! ```text
+//! interop-server --port=10000
+//! ```
+
+use std::collections::VecDeque;
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use futures_util::stream::{self, LocalBoxStream, StreamExt};
+use grpc_compio::codec::Streaming;
+use grpc_compio::metadata::MetadataMap;
+use grpc_compio::transport::Server;
+use grpc_compio::{Code, Request, Response, Status};
+
+use grpc_compio_interop::pb::test_service_server::{TestService, TestServiceServer};
+use grpc_compio_interop::pb::{
+    BoolValue, EchoStatus, Empty, ResponseParameters, SimpleRequest, SimpleResponse,
+    StreamingInputCallRequest, StreamingInputCallResponse, StreamingOutputCallRequest,
+    StreamingOutputCallResponse,
+};
+use grpc_compio_interop::{Flags, payload};
+
+const ECHO_INITIAL: &str = "x-grpc-test-echo-initial";
+const ECHO_TRAILING: &str = "x-grpc-test-echo-trailing-bin";
+
+type ResponseStream = LocalBoxStream<'static, Result<StreamingOutputCallResponse, Status>>;
+
+struct Interop;
+
+/// Copies the echo-initial header the client asked for onto `response`.
+fn echo_initial<T>(request: &MetadataMap, response: &mut Response<T>) {
+    if let Some(v) = request.get(ECHO_INITIAL) {
+        response.metadata_mut().insert(ECHO_INITIAL, v.clone());
+    }
+}
+
+/// The status a request asks the server to end with, if any. It carries the
+/// echo-trailing header, the one place this server can send trailing
+/// metadata.
+fn requested_status(status: Option<&EchoStatus>, request: &MetadataMap) -> Option<Status> {
+    let status = status.filter(|s| s.code != 0)?;
+    let mut metadata = MetadataMap::new();
+    if let Some(v) = request.get_bin(ECHO_TRAILING) {
+        metadata.insert_bin(ECHO_TRAILING, v.clone());
+    }
+    Some(Status::with_metadata(
+        Code::from(status.code),
+        status.message.clone(),
+        metadata,
+    ))
+}
+
+/// This server has no compression: a message the client says it sent
+/// compressed arrived uncompressed, or the call was refused earlier for its
+/// `grpc-encoding`.
+fn check_not_expecting_compression(expect: Option<&BoolValue>) -> Result<(), Status> {
+    if expect.is_some_and(|e| e.value) {
+        return Err(Status::invalid_argument(
+            "expected a compressed message, got an uncompressed one",
+        ));
+    }
+    Ok(())
+}
+
+fn output(params: &ResponseParameters, peer: Option<SocketAddr>) -> StreamingOutputCallResponse {
+    StreamingOutputCallResponse {
+        payload: Some(payload(params.size)),
+        peer_socket_address: match (&params.fill_peer_socket_address, peer) {
+            (Some(BoolValue { value: true }), Some(peer)) => peer.to_string(),
+            _ => String::new(),
+        },
+    }
+}
+
+async fn pause(params: &ResponseParameters) {
+    if params.interval_us > 0 {
+        compio::time::sleep(Duration::from_micros(params.interval_us as u64)).await;
+    }
+}
+
+impl TestService for Interop {
+    async fn empty_call(&self, request: Request<Empty>) -> Result<Response<Empty>, Status> {
+        let mut response = Response::new(Empty {});
+        echo_initial(request.metadata(), &mut response);
+        Ok(response)
+    }
+
+    async fn unary_call(
+        &self,
+        request: Request<SimpleRequest>,
+    ) -> Result<Response<SimpleResponse>, Status> {
+        let metadata = request.metadata().clone();
+        let req = request.into_inner();
+        check_not_expecting_compression(req.expect_compressed.as_ref())?;
+        if let Some(status) = requested_status(req.response_status.as_ref(), &metadata) {
+            return Err(status);
+        }
+        let mut response = Response::new(SimpleResponse {
+            payload: Some(payload(req.response_size)),
+            ..Default::default()
+        });
+        echo_initial(&metadata, &mut response);
+        Ok(response)
+    }
+
+    async fn cacheable_unary_call(
+        &self,
+        request: Request<SimpleRequest>,
+    ) -> Result<Response<SimpleResponse>, Status> {
+        self.unary_call(request).await
+    }
+
+    type StreamingOutputCallStream = ResponseStream;
+
+    async fn streaming_output_call(
+        &self,
+        request: Request<StreamingOutputCallRequest>,
+    ) -> Result<Response<Self::StreamingOutputCallStream>, Status> {
+        let peer = request.remote_addr();
+        let metadata = request.metadata().clone();
+        let req = request.into_inner();
+        let status = requested_status(req.response_status.as_ref(), &metadata);
+        let responses = stream::iter(req.response_parameters).then(move |params| async move {
+            pause(&params).await;
+            Ok(output(&params, peer))
+        });
+        let responses = responses.chain(stream::iter(status.map(Err)));
+        let mut response = Response::new(responses.boxed_local());
+        echo_initial(&metadata, &mut response);
+        Ok(response)
+    }
+
+    async fn streaming_input_call(
+        &self,
+        request: Request<Streaming<StreamingInputCallRequest>>,
+    ) -> Result<Response<StreamingInputCallResponse>, Status> {
+        let metadata = request.metadata().clone();
+        let mut requests = request.into_inner();
+        let mut size = 0;
+        while let Some(req) = requests.message().await? {
+            check_not_expecting_compression(req.expect_compressed.as_ref())?;
+            size += req.payload.map_or(0, |p| p.body.len()) as i32;
+        }
+        let mut response = Response::new(StreamingInputCallResponse {
+            aggregated_payload_size: size,
+        });
+        echo_initial(&metadata, &mut response);
+        Ok(response)
+    }
+
+    type FullDuplexCallStream = ResponseStream;
+
+    async fn full_duplex_call(
+        &self,
+        request: Request<Streaming<StreamingOutputCallRequest>>,
+    ) -> Result<Response<Self::FullDuplexCallStream>, Status> {
+        let peer = request.remote_addr();
+        let metadata = request.metadata().clone();
+        let state = Duplex {
+            requests: request.into_inner(),
+            pending: VecDeque::new(),
+            metadata: metadata.clone(),
+            done: false,
+        };
+        // Answers each request as it arrives, so ping-pong works.
+        let responses = stream::unfold(state, move |mut s| async move {
+            loop {
+                if s.done {
+                    return None;
+                }
+                if let Some(params) = s.pending.pop_front() {
+                    pause(&params).await;
+                    return Some((Ok(output(&params, peer)), s));
+                }
+                match s.requests.message().await {
+                    Ok(Some(req)) => {
+                        if let Some(status) =
+                            requested_status(req.response_status.as_ref(), &s.metadata)
+                        {
+                            s.done = true;
+                            return Some((Err(status), s));
+                        }
+                        s.pending.extend(req.response_parameters);
+                    }
+                    Ok(None) => return None,
+                    Err(status) => {
+                        s.done = true;
+                        return Some((Err(status), s));
+                    }
+                }
+            }
+        });
+        let mut response = Response::new(responses.boxed_local());
+        echo_initial(&metadata, &mut response);
+        Ok(response)
+    }
+
+    type HalfDuplexCallStream = ResponseStream;
+
+    async fn half_duplex_call(
+        &self,
+        request: Request<Streaming<StreamingOutputCallRequest>>,
+    ) -> Result<Response<Self::HalfDuplexCallStream>, Status> {
+        let peer = request.remote_addr();
+        let metadata = request.metadata().clone();
+        let mut requests = request.into_inner();
+        let mut params = Vec::new();
+        while let Some(req) = requests.message().await? {
+            params.extend(req.response_parameters);
+        }
+        let responses = stream::iter(params).then(move |params| async move {
+            pause(&params).await;
+            Ok(output(&params, peer))
+        });
+        let mut response = Response::new(responses.boxed_local());
+        echo_initial(&metadata, &mut response);
+        Ok(response)
+    }
+
+    async fn unimplemented_call(&self, _: Request<Empty>) -> Result<Response<Empty>, Status> {
+        Err(Status::unimplemented(
+            "UnimplementedCall is not implemented",
+        ))
+    }
+}
+
+struct Duplex {
+    requests: Streaming<StreamingOutputCallRequest>,
+    pending: VecDeque<ResponseParameters>,
+    metadata: MetadataMap,
+    done: bool,
+}
+
+#[compio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let flags = Flags::from_env()?;
+    if flags.bool("use_tls", false) {
+        return Err("--use_tls is not supported".into());
+    }
+    let port: u16 = flags.num("port", 10000)?;
+    let addr: SocketAddr = format!("[::]:{port}").parse()?;
+    eprintln!("grpc-compio interop server listening on {addr}");
+    Server::builder()
+        .add_service(TestServiceServer::new(Interop))
+        .serve(addr)
+        .await?;
+    Ok(())
+}
