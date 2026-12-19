@@ -85,6 +85,10 @@ impl Listener {
                 socket2::Type::STREAM,
                 Some(socket2::Protocol::TCP),
             )?;
+            // Bind a port that still has connections from an earlier listener
+            // (established or in TIME_WAIT), as Go and C++ servers do. Not on
+            // Windows, where SO_REUSEADDR lets another socket take a port in use.
+            #[cfg(not(windows))]
             socket.set_reuse_address(true)?;
             if options.reuse_port {
                 socket.set_reuse_port(true)?;

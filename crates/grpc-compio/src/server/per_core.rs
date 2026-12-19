@@ -114,13 +114,15 @@ where
     })
 }
 
-/// A listening socket with `SO_REUSEADDR` and `SO_REUSEPORT`.
+/// A listening socket with `SO_REUSEADDR` (so it binds a port that still has
+/// connections from an earlier listener) and `SO_REUSEPORT`.
 fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
     let socket = socket2::Socket::new(
         socket2::Domain::for_address(addr),
         socket2::Type::STREAM,
         Some(socket2::Protocol::TCP),
     )?;
+    #[cfg(not(windows))]
     socket.set_reuse_address(true)?;
     socket.set_reuse_port(true)?;
     socket.bind(&addr.into())?;

@@ -11,6 +11,7 @@ mod interceptor;
 mod observer;
 mod per_core;
 mod redirect;
+mod restart;
 mod server_streaming;
 mod server_unary;
 mod trailers;
