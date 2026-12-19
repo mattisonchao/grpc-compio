@@ -1,61 +1,48 @@
-// Copyright 2026 The Oxia Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-// Adapted from Oxia crates/oxia-common/src/rpc/grpc.rs (at f07ffb00) for grpc-compio.
-
-//! gRPC message framing: a one-byte compression flag and a four-byte
-//! big-endian length before each message.
+//! Length-prefixed gRPC messages.
+//!
+//! On the wire every message follows five bytes: a flag (1 when the
+//! message is compressed, else 0) and the message length as a big-endian
+//! `u32`.
 
 use std::collections::VecDeque;
-use std::io::IoSlice;
+use std::io::{Cursor, IoSlice};
 
+use bytes::buf::Chain;
 use bytes::{Buf, Bytes, BytesMut};
 
 use super::compression::{CompressionEncoding, decompress};
 use super::{DecodeBuf, Decoder, EncodeBuf, Encoder};
 use crate::{Code, Status};
 
-/// The length of the prefix of a message: a byte that says whether it is
-/// compressed, then its length in four bytes, big-endian.
+/// The length of the flag and length before every message.
 pub const PREFIX_LEN: usize = 5;
 
-/// The largest message that can be sent: grpc-go's limit, `i32::MAX`, less
-/// the prefix, so a message with its prefix fits in what h2 takes at once.
+/// The longest message that may be sent: with its prefix it stays within
+/// `i32::MAX` bytes, the limit gRPC implementations share.
 pub const MAX_SEND_MESSAGE_LEN: usize = i32::MAX as usize - PREFIX_LEN;
 
-/// The prefix of an uncompressed message of `len` bytes.
-///
-/// Fails with `ResourceExhausted`, as grpc-go does, for a message longer than
-/// [`MAX_SEND_MESSAGE_LEN`].
+/// The flag of a compressed message.
+const COMPRESSED: u8 = 1;
+
+/// The prefix of an uncompressed message `len` bytes long, or
+/// `ResourceExhausted` past [`MAX_SEND_MESSAGE_LEN`].
 pub fn message_prefix(len: usize) -> Result<[u8; PREFIX_LEN], Status> {
-    if len > MAX_SEND_MESSAGE_LEN {
+    let Some(len) = u32::try_from(len)
+        .ok()
+        .filter(|_| len <= MAX_SEND_MESSAGE_LEN)
+    else {
         return Err(Status::new(
             Code::ResourceExhausted,
-            format!("message of {len} bytes is over the limit of {MAX_SEND_MESSAGE_LEN} bytes"),
+            format!("cannot send a message of {len} bytes: at most {MAX_SEND_MESSAGE_LEN} fit"),
         ));
-    }
-    let len = u32::try_from(len).expect("checked: at most MAX_SEND_MESSAGE_LEN");
-    let [a, b, c, d] = len.to_be_bytes();
-    Ok([0, a, b, c, d])
+    };
+    let mut prefix = [0; PREFIX_LEN];
+    prefix[1..].copy_from_slice(&len.to_be_bytes());
+    Ok(prefix)
 }
 
-/// Encodes `item` with `encoder` into a message without its prefix, in a
-/// buffer sized to the message (for an encoder that reserves what it needs,
-/// as prost's does).
-///
-/// Fails with `ResourceExhausted` when the encoded message is longer than
-/// `max_len`, as tonic does for `max_encoding_message_size`.
+/// Encodes `item` (without a prefix) into a buffer of its own. A message
+/// longer than `max_len` fails with `OutOfRange`.
 pub fn encode_message<E>(encoder: &mut E, item: E::Item, max_len: usize) -> Result<Bytes, Status>
 where
     E: Encoder<Error = Status>,
@@ -63,103 +50,88 @@ where
     encode_message_in(encoder, item, max_len, &mut BytesMut::new())
 }
 
-/// As [`encode_message`], but in `buf`, a buffer kept for the messages of a
-/// stream: each message is split off it, so small messages share one
-/// allocation (of the encoder's buffer size) instead of one each. `buf`
-/// is left empty.
+/// Encodes `item` (without a prefix) at the start of `scratch`, a buffer a
+/// stream keeps for its messages, and splits it off. Small messages thus
+/// share the allocation of `scratch`, which is sized from the encoder's
+/// buffer settings the first time. `scratch` is empty after, whatever
+/// happened.
+///
+/// A message longer than `max_len` fails with `OutOfRange`.
 pub(crate) fn encode_message_in<E>(
     encoder: &mut E,
     item: E::Item,
     max_len: usize,
-    buf: &mut BytesMut,
+    scratch: &mut BytesMut,
 ) -> Result<Bytes, Status>
 where
     E: Encoder<Error = Status>,
 {
-    debug_assert!(buf.is_empty());
-    if buf.capacity() == 0 {
-        buf.reserve(encoder.buffer_settings().buffer_size);
+    debug_assert!(scratch.is_empty(), "scratch holds a message already");
+    if scratch.capacity() == 0 {
+        scratch.reserve(encoder.buffer_settings().buffer_size);
     }
-    if let Err(status) = encoder.encode(item, &mut EncodeBuf::new(buf)) {
-        buf.clear();
-        return Err(status);
-    }
-    let limit = max_len.min(MAX_SEND_MESSAGE_LEN);
-    if buf.len() > limit {
-        let len = buf.len();
-        buf.clear();
+    let encoded = encoder.encode(item, &mut EncodeBuf::new(scratch));
+    let len = scratch.len();
+    let max_len = max_len.min(MAX_SEND_MESSAGE_LEN);
+    let fits = len <= max_len;
+    let message = scratch.split().freeze();
+    encoded?;
+    if !fits {
         return Err(Status::new(
             Code::OutOfRange,
-            format!(
-                "Error, encoded message length too large: found {len} bytes, the limit is: {limit} bytes"
-            ),
+            format!("encoded message is {len} bytes, over the {max_len} byte limit"),
         ));
     }
-    Ok(buf.split().freeze())
+    Ok(message)
 }
 
-/// Decodes one message (without its prefix) with `decoder`.
-///
-/// A decoder that returns no item for a whole message is an `Internal` error:
-/// every message carries exactly one item.
+/// Decodes one message (its prefix already removed). A decoder must give
+/// one item per message; none is an `Internal` error.
 pub fn decode_message<D>(decoder: &mut D, message: Bytes) -> Result<D::Item, Status>
 where
     D: Decoder<Error = Status>,
 {
     let len = message.len();
     let mut buf = BytesMut::from(message);
-    let item = decoder.decode(&mut DecodeBuf::new(&mut buf, len))?;
-    item.ok_or_else(|| Status::internal("the decoder returned no message"))
+    match decoder.decode(&mut DecodeBuf::new(&mut buf, len))? {
+        Some(item) => Ok(item),
+        None => Err(Status::internal("the decoder gave no item for a message")),
+    }
 }
 
-/// A message after its prefix, as one buffer that h2 sends without copying
-/// the message.
+/// What goes on an HTTP/2 stream: a prefix (maybe already sent, or none)
+/// followed by a body, which is never copied.
 #[derive(Debug)]
-pub(crate) struct Chunk {
-    prefix: [u8; PREFIX_LEN],
-    /// The bytes of the prefix that went out already.
-    sent: usize,
-    message: Bytes,
-}
+pub(crate) struct Chunk(Chain<Cursor<[u8; PREFIX_LEN]>, Bytes>);
 
 impl Chunk {
-    /// `message` after its prefix, or the status of [`message_prefix`] for a
-    /// message longer than [`MAX_SEND_MESSAGE_LEN`].
+    /// `message` after its own prefix; fails as [`message_prefix`] does.
     pub(crate) fn new(message: Bytes) -> Result<Self, Status> {
-        Ok(Chunk {
-            prefix: message_prefix(message.len())?,
-            sent: 0,
-            message,
-        })
+        Ok(Chunk::with_prefix(message_prefix(message.len())?, message))
     }
 
-    /// `message` after `prefix`.
-    pub(crate) fn with_prefix(prefix: [u8; PREFIX_LEN], message: Bytes) -> Self {
-        Chunk {
-            prefix,
-            sent: 0,
-            message,
-        }
-    }
-
-    /// Bytes that already hold their framing (or none, to end a stream).
-    pub(crate) fn raw(bytes: Bytes) -> Self {
-        Chunk {
-            prefix: [0; PREFIX_LEN],
-            sent: PREFIX_LEN,
-            message: bytes,
-        }
-    }
-
-    /// `message`, compressed with the call's encoding, after its prefix with
-    /// the compressed flag.
+    /// `message` after its compressed-flag prefix; fails as
+    /// [`message_prefix`] does.
     pub(crate) fn compressed(message: Bytes) -> Result<Self, Status> {
-        let mut chunk = Chunk::new(message)?;
-        chunk.prefix[0] = 1;
-        Ok(chunk)
+        let mut prefix = message_prefix(message.len())?;
+        prefix[0] = COMPRESSED;
+        Ok(Chunk::with_prefix(prefix, message))
     }
 
-    /// No bytes, to end a stream with no message.
+    /// `body` after the given `prefix`.
+    pub(crate) fn with_prefix(prefix: [u8; PREFIX_LEN], body: Bytes) -> Self {
+        Chunk(Cursor::new(prefix).chain(body))
+    }
+
+    /// Bytes that are framed already (a batch of messages), without a
+    /// prefix of their own.
+    pub(crate) fn raw(framed: Bytes) -> Self {
+        let mut prefix = Cursor::new([0; PREFIX_LEN]);
+        prefix.set_position(PREFIX_LEN as u64);
+        Chunk(prefix.chain(framed))
+    }
+
+    /// Nothing: ends a stream without sending more.
     pub(crate) fn end() -> Self {
         Chunk::raw(Bytes::new())
     }
@@ -167,372 +139,202 @@ impl Chunk {
 
 impl Buf for Chunk {
     fn remaining(&self) -> usize {
-        PREFIX_LEN - self.sent + self.message.len()
+        self.0.remaining()
     }
 
     fn chunk(&self) -> &[u8] {
-        if self.sent < PREFIX_LEN {
-            &self.prefix[self.sent..]
-        } else {
-            &self.message
-        }
+        self.0.chunk()
     }
 
     fn advance(&mut self, cnt: usize) {
-        let in_prefix = cnt.min(PREFIX_LEN - self.sent);
-        self.sent += in_prefix;
-        self.message.advance(cnt - in_prefix);
+        self.0.advance(cnt);
     }
 
     fn chunks_vectored<'a>(&'a self, dst: &mut [IoSlice<'a>]) -> usize {
-        let parts = [&self.prefix[self.sent..], &self.message[..]];
-        let parts = parts.into_iter().filter(|part| !part.is_empty());
-        dst.iter_mut()
-            .zip(parts)
-            .map(|(slot, part)| *slot = IoSlice::new(part))
-            .count()
+        self.0.chunks_vectored(dst)
     }
 }
 
-/// Takes the messages of a stream out of the bytes that arrive for it.
+/// A message's flag and length, read off the front of the stream.
+#[derive(Debug, Clone, Copy)]
+struct Header {
+    flag: u8,
+    len: usize,
+}
+
+/// Splits the bytes that arrive on a stream into its messages.
 ///
-/// A message that arrives in one chunk is taken without a copy, as a part of
-/// that chunk. One that spans chunks is copied into a buffer of its own.
+/// Bytes are kept as they arrived. A message within one arrival is handed
+/// out as a slice of it, without a copy; only a message spread over several
+/// arrivals is copied together.
 #[derive(Debug)]
 pub struct MessageDeframer {
-    /// The chunks that arrived and aren't taken yet: the first one in part.
-    chunks: VecDeque<Bytes>,
-    /// The bytes in `chunks`.
-    buffered: usize,
-    /// The longest message that it takes.
+    arrived: VecDeque<Bytes>,
+    /// The bytes in `arrived`.
+    len: usize,
     max_len: usize,
-    /// The encoding of compressed messages: `None` refuses them.
+    /// How compressed messages are compressed; `None` refuses them.
     encoding: Option<CompressionEncoding>,
 }
 
 impl MessageDeframer {
-    /// A deframer that refuses a message longer than `max_len`.
+    /// A deframer that takes messages of at most `max_len` bytes.
     pub fn new(max_len: usize) -> Self {
-        Self {
-            chunks: VecDeque::new(),
-            buffered: 0,
+        MessageDeframer {
+            arrived: VecDeque::new(),
+            len: 0,
             max_len,
             encoding: None,
         }
     }
 
-    /// Adds the bytes that arrived next.
-    pub fn push(&mut self, chunk: Bytes) {
-        if !chunk.is_empty() {
-            self.buffered += chunk.len();
-            self.chunks.push_back(chunk);
+    /// Adds bytes that arrived.
+    pub fn push(&mut self, bytes: Bytes) {
+        if bytes.is_empty() {
+            return;
         }
+        self.len += bytes.len();
+        self.arrived.push_back(bytes);
     }
 
-    /// Sets the encoding of the messages with the compressed flag, from the
-    /// call's `grpc-encoding`. With none (the default), such a message fails
-    /// with `Internal`.
+    /// The encoding of compressed messages, from the call's `grpc-encoding`.
+    /// Without one (the default) a compressed message is an `Internal`
+    /// error.
     pub fn set_encoding(&mut self, encoding: Option<CompressionEncoding>) {
         self.encoding = encoding;
     }
 
-    /// Changes the longest message it takes.
+    /// Sets the longest message taken.
     pub fn set_max_len(&mut self, max_len: usize) {
         self.max_len = max_len;
     }
 
-    /// The bytes that arrived and aren't taken yet.
+    /// The bytes that arrived and were not taken.
     pub fn buffered(&self) -> usize {
-        self.buffered
+        self.len
     }
 
-    /// The length of the next message with its prefix, once its prefix has
-    /// arrived, whether or not the message is longer than the limit.
+    /// The length of the next message, prefix included, once the prefix is
+    /// here (even when the message is too long to take).
     pub fn next_len(&self) -> Option<usize> {
-        let [_, a, b, c, d] = self.prefix()?;
-        Some(PREFIX_LEN + u32::from_be_bytes([a, b, c, d]) as usize)
+        self.header().map(|header| PREFIX_LEN + header.len)
     }
 
-    /// The next message, once it has arrived whole, and `None` until then.
+    /// The next message once all of it is here, `None` before.
     ///
-    /// The failures use grpc-go's codes, at the points where grpc-go fails:
+    /// Errors, after which the stream is to be ended:
     ///
-    /// - a message longer than the limit fails with `ResourceExhausted` as
-    ///   soon as its prefix arrives,
-    /// - a compressed message fails with `Internal` once it has arrived
-    ///   whole when the call has no encoding (see [`set_encoding`]),
-    /// - a compressed message that doesn't decompress fails with `Internal`,
-    ///   and one that decompresses to more than the limit fails with
-    ///   `ResourceExhausted`, without decompressing past the limit,
-    /// - an unknown flag fails with `Internal`.
-    ///
-    /// After an error the stream is to be ended.
-    ///
-    /// [`set_encoding`]: MessageDeframer::set_encoding
+    /// - `ResourceExhausted` for a message longer than the limit, as soon as
+    ///   its prefix is here, and for one that decompresses past the limit
+    ///   (decompression stops there);
+    /// - `Internal` for a compressed message when no encoding was set (see
+    ///   [`set_encoding`](MessageDeframer::set_encoding)), for one that does
+    ///   not decompress, and for a flag other than 0 or 1; these once the
+    ///   whole message is here.
     pub fn take_message(&mut self) -> Result<Option<Bytes>, Status> {
-        let Some([format, a, b, c, d]) = self.prefix() else {
+        let Some(Header { flag, len }) = self.header() else {
             return Ok(None);
         };
-        let len = u32::from_be_bytes([a, b, c, d]) as usize;
         if len > self.max_len {
             return Err(Status::new(
                 Code::ResourceExhausted,
                 format!(
-                    "message of {len} bytes is over the limit of {} bytes",
+                    "received a message of {len} bytes, over the {} byte limit",
                     self.max_len
                 ),
             ));
         }
-        if self.buffered < PREFIX_LEN + len {
+        if self.len < PREFIX_LEN + len {
             return Ok(None);
         }
-        let encoding = match (format, self.encoding) {
-            (0, _) => None,
-            (1, Some(encoding)) => Some(encoding),
-            (1, None) => {
+        let encoding = match flag {
+            0 => None,
+            COMPRESSED => Some(self.encoding.ok_or_else(|| {
+                Status::new(
+                    Code::Internal,
+                    "received a compressed message, but the call has no encoding",
+                )
+            })?),
+            other => {
                 return Err(Status::new(
                     Code::Internal,
-                    "compressed message on a call with no encoding",
-                ));
-            }
-            (format, _) => {
-                return Err(Status::new(
-                    Code::Internal,
-                    format!("unknown message format {format}"),
+                    format!("received a message with the unknown flag {other}"),
                 ));
             }
         };
-        self.skip(PREFIX_LEN);
-        let message = self.take(len);
+        self.drop_front(PREFIX_LEN);
+        let body = self.split_front(len);
         match encoding {
-            None => Ok(Some(message)),
-            Some(encoding) => decompress(encoding, &message, self.max_len).map(Some),
+            None => Ok(Some(body)),
+            Some(encoding) => decompress(encoding, &body, self.max_len).map(Some),
         }
     }
 
-    /// The prefix of the next message, once it has arrived.
-    fn prefix(&self) -> Option<[u8; PREFIX_LEN]> {
-        if self.buffered < PREFIX_LEN {
+    /// The header at the front, once all five bytes are here.
+    fn header(&self) -> Option<Header> {
+        if self.len < PREFIX_LEN {
             return None;
         }
-        let mut prefix = [0; PREFIX_LEN];
-        let mut filled = 0;
-        for chunk in &self.chunks {
-            let n = (PREFIX_LEN - filled).min(chunk.len());
-            prefix[filled..filled + n].copy_from_slice(&chunk[..n]);
-            filled += n;
-            if filled == PREFIX_LEN {
+        let mut prefix = [0u8; PREFIX_LEN];
+        let mut at = 0;
+        for bytes in &self.arrived {
+            let n = bytes.len().min(PREFIX_LEN - at);
+            prefix[at..at + n].copy_from_slice(&bytes[..n]);
+            at += n;
+            if at == PREFIX_LEN {
                 break;
             }
         }
-        Some(prefix)
+        let [flag, length @ ..] = prefix;
+        Some(Header {
+            flag,
+            len: u32::from_be_bytes(length) as usize,
+        })
     }
 
-    /// Drops the next `len` bytes, which have arrived.
-    fn skip(&mut self, mut len: usize) {
-        self.buffered -= len;
-        while len > 0 {
-            let first = &mut self.chunks[0];
-            if first.len() > len {
-                first.advance(len);
+    /// Discards `n` bytes off the front; they are all here.
+    fn drop_front(&mut self, mut n: usize) {
+        self.len -= n;
+        while n > 0 {
+            let front = self.arrived.front_mut().expect("the bytes are here");
+            if n < front.len() {
+                front.advance(n);
                 return;
             }
-            len -= first.len();
-            self.chunks.pop_front();
+            n -= front.len();
+            self.arrived.pop_front();
         }
     }
 
-    /// Takes the next `len` bytes, which have arrived.
-    fn take(&mut self, len: usize) -> Bytes {
-        if len == 0 {
+    /// Takes `n` bytes off the front; they are all here.
+    fn split_front(&mut self, n: usize) -> Bytes {
+        let Some(front) = self.arrived.front_mut() else {
+            debug_assert_eq!(n, 0);
             return Bytes::new();
+        };
+        // Within the first arrival: a slice of it.
+        if n <= front.len() {
+            self.len -= n;
+            let body = front.split_to(n);
+            if front.is_empty() {
+                self.arrived.pop_front();
+            }
+            return body;
         }
-        self.buffered -= len;
-        let first = &mut self.chunks[0];
-        if first.len() > len {
-            return first.split_to(len);
-        }
-        if first.len() == len {
-            return self.chunks.pop_front().expect("checked: a first chunk");
-        }
-        let mut taken = BytesMut::with_capacity(len);
-        while taken.len() < len {
-            let first = &mut self.chunks[0];
-            let n = (len - taken.len()).min(first.len());
-            taken.extend_from_slice(&first[..n]);
-            if n == first.len() {
-                self.chunks.pop_front();
-            } else {
-                first.advance(n);
+        // Spread over several: copied together.
+        let mut body = BytesMut::with_capacity(n);
+        while body.len() < n {
+            let front = self.arrived.front_mut().expect("the bytes are here");
+            let take = front.len().min(n - body.len());
+            body.extend_from_slice(&front.split_to(take));
+            if front.is_empty() {
+                self.arrived.pop_front();
             }
         }
-        taken.freeze()
+        self.len -= n;
+        body.freeze()
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn framed(message: &[u8]) -> Bytes {
-        let mut out = BytesMut::new();
-        out.extend_from_slice(&message_prefix(message.len()).unwrap());
-        out.extend_from_slice(message);
-        out.freeze()
-    }
-
-    /// Writes its item's bytes, and fails on an empty item.
-    struct Raw;
-
-    impl Encoder for Raw {
-        type Item = Vec<u8>;
-        type Error = Status;
-
-        fn encode(&mut self, item: Vec<u8>, dst: &mut EncodeBuf<'_>) -> Result<(), Status> {
-            if item.is_empty() {
-                return Err(Status::internal("empty"));
-            }
-            bytes::BufMut::put_slice(dst, &item);
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn messages_of_a_stream_share_one_buffer() {
-        let mut buf = BytesMut::new();
-        let a = encode_message_in(&mut Raw, b"one".to_vec(), 1024, &mut buf).unwrap();
-        let b = encode_message_in(&mut Raw, b"two".to_vec(), 1024, &mut buf).unwrap();
-        assert_eq!((&a[..], &b[..]), (&b"one"[..], &b"two"[..]));
-        // `b` follows `a` in the same allocation.
-        assert_eq!(a.as_ptr().wrapping_add(a.len()), b.as_ptr());
-        assert!(buf.is_empty());
-        // A failure, or a message over the limit, leaves the buffer empty.
-        assert!(encode_message_in(&mut Raw, Vec::new(), 1024, &mut buf).is_err());
-        assert!(buf.is_empty());
-        let err = encode_message_in(&mut Raw, vec![1; 9], 8, &mut buf).unwrap_err();
-        assert_eq!(err.code(), Code::OutOfRange);
-        assert!(buf.is_empty());
-        let c = encode_message_in(&mut Raw, b"three".to_vec(), 1024, &mut buf).unwrap();
-        assert_eq!(&c[..], b"three");
-    }
-
-    #[test]
-    fn whole_message_in_one_chunk_is_not_copied() {
-        let chunk = framed(b"hello");
-        let mut d = MessageDeframer::new(1024);
-        d.push(chunk.clone());
-        let m = d.take_message().unwrap().unwrap();
-        assert_eq!(&m[..], b"hello");
-        // Same allocation: a slice of the pushed chunk.
-        assert_eq!(m.as_ptr(), chunk[PREFIX_LEN..].as_ptr());
-        assert_eq!(d.buffered(), 0);
-    }
-
-    #[test]
-    fn message_split_at_every_byte() {
-        let all = framed(b"split across chunks");
-        for cut in 1..all.len() {
-            let mut d = MessageDeframer::new(1024);
-            d.push(all.slice(..cut));
-            if cut < all.len() {
-                assert!(d.take_message().unwrap().is_none(), "cut {cut}");
-            }
-            d.push(all.slice(cut..));
-            assert_eq!(
-                &d.take_message().unwrap().unwrap()[..],
-                b"split across chunks"
-            );
-        }
-    }
-
-    #[test]
-    fn several_messages_in_one_chunk() {
-        let mut both = BytesMut::new();
-        both.extend_from_slice(&framed(b"a"));
-        both.extend_from_slice(&framed(b""));
-        both.extend_from_slice(&framed(b"ccc"));
-        let mut d = MessageDeframer::new(1024);
-        d.push(both.freeze());
-        assert_eq!(&d.take_message().unwrap().unwrap()[..], b"a");
-        assert_eq!(&d.take_message().unwrap().unwrap()[..], b"");
-        assert_eq!(&d.take_message().unwrap().unwrap()[..], b"ccc");
-        assert!(d.take_message().unwrap().is_none());
-    }
-
-    #[test]
-    fn oversize_fails_as_soon_as_prefix_arrives() {
-        let mut d = MessageDeframer::new(4);
-        d.push(Bytes::copy_from_slice(&message_prefix(5).unwrap()));
-        let err = d.take_message().unwrap_err();
-        assert_eq!(err.code(), Code::ResourceExhausted);
-    }
-
-    #[test]
-    fn compressed_flag_without_encoding_is_internal() {
-        let mut d = MessageDeframer::new(1024);
-        d.push(Bytes::from_static(&[1, 0, 0, 0, 1, 7]));
-        assert_eq!(d.take_message().unwrap_err().code(), Code::Internal);
-    }
-
-    #[test]
-    #[cfg(feature = "gzip")]
-    fn compressed_and_plain_messages_mix_once_an_encoding_is_set() {
-        let encoding = CompressionEncoding::Gzip;
-        let packed = super::super::compression::compress(encoding, b"packed").unwrap();
-        let mut all = BytesMut::new();
-        all.extend_from_slice(&[1]);
-        all.extend_from_slice(&(packed.len() as u32).to_be_bytes());
-        all.extend_from_slice(&packed);
-        all.extend_from_slice(&framed(b"plain"));
-        let mut d = MessageDeframer::new(1024);
-        d.set_encoding(Some(encoding));
-        d.push(all.freeze());
-        assert_eq!(&d.take_message().unwrap().unwrap()[..], b"packed");
-        assert_eq!(&d.take_message().unwrap().unwrap()[..], b"plain");
-        assert!(d.take_message().unwrap().is_none());
-    }
-
-    #[test]
-    #[cfg(feature = "gzip")]
-    fn decompressed_message_over_the_limit_is_resource_exhausted() {
-        let encoding = CompressionEncoding::Gzip;
-        let packed = super::super::compression::compress(encoding, &[0; 4096]).unwrap();
-        let mut chunk = Chunk::compressed(packed).unwrap();
-        let mut d = MessageDeframer::new(1024);
-        d.set_encoding(Some(encoding));
-        d.push(chunk.copy_to_bytes(chunk.remaining()));
-        assert_eq!(
-            d.take_message().unwrap_err().code(),
-            Code::ResourceExhausted
-        );
-    }
-
-    #[test]
-    fn unknown_flag_is_internal() {
-        let mut d = MessageDeframer::new(1024);
-        d.push(Bytes::from_static(&[9, 0, 0, 0, 0]));
-        assert_eq!(d.take_message().unwrap_err().code(), Code::Internal);
-    }
-
-    #[test]
-    fn chunk_writes_prefix_then_message() {
-        let mut c = Chunk::new(Bytes::from_static(b"xyz")).unwrap();
-        assert_eq!(c.remaining(), 8);
-        let mut out = Vec::new();
-        while c.has_remaining() {
-            let n = c.chunk().len().min(2);
-            out.extend_from_slice(&c.chunk()[..n]);
-            c.advance(n);
-        }
-        assert_eq!(out, [0, 0, 0, 0, 3, b'x', b'y', b'z']);
-        assert_eq!(Chunk::end().remaining(), 0);
-    }
-
-    #[test]
-    fn next_len_includes_prefix() {
-        let mut d = MessageDeframer::new(1024);
-        assert_eq!(d.next_len(), None);
-        d.push(framed(b"four"));
-        assert_eq!(d.next_len(), Some(PREFIX_LEN + 4));
-    }
-}
+mod tests;
