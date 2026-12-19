@@ -1,6 +1,6 @@
 ---
 name: server
-description: Configure and run a grpc-compio server: builder options, services, serving on every core, graceful shutdown, keep-alive, connection idle/age limits and resource limits. Use when building or tuning a server.
+description: Configure and run a grpc-compio server: builder options, services, serving on every core, graceful shutdown, keep-alive, connection idle/age limits, resource limits and overload protection (connection limits, per-connection concurrency limits, load shedding). Use when building or tuning a server.
 ---
 
 # Server
@@ -59,6 +59,10 @@ let router = Server::builder()
 | `max_connection_idle` | off | GOAWAY after this long with no open calls |
 | `max_connection_age` | off | GOAWAY once the connection is this old, ±10% jitter |
 | `max_connection_age_grace` | unlimited | After the age GOAWAY, how long calls get before the connection closes |
+| `max_connections` | no limit | Most connections each core serves; past it, new ones are closed at accept ([overload](#overload-protection)) |
+| `concurrency_limit_per_connection` | no limit | Most calls each connection runs; the rest wait, deadlines running |
+| `max_queued_calls_per_connection` | the limit | Most calls waiting on one connection; past it, calls are shed |
+| `load_shed` | off | `LoadShed`: shed calls past a core's running or waiting calls, with `RESOURCE_EXHAUSTED` |
 | `tcp_nodelay` | on | `TCP_NODELAY` on each connection, when the server binds its own listener (`serve`, `serve_per_core`); otherwise `ListenerOptions::tcp_nodelay` |
 | `tcp_keepalive` | off | TCP keep-alive (`TcpKeepalive`: idle, interval, retries) on each connection, likewise; otherwise `ListenerOptions::tcp_keepalive` |
 | `observer` | none | A `CallObserver` that sees every call start and end |
@@ -156,6 +160,48 @@ flowchart LR
 - **Idle** counts from the last call ending (or from the handshake). It closes connections clients forgot.
 - **Age** makes clients reconnect so load balancers can spread them again; the ±10% jitter keeps connections made together from going together. Grace (if set) then bounds the drain.
 - **TCP keep-alive** (`tcp_keepalive`, off by default as in tonic and gRPC C++) is the kernel's own probe: it finds a client that vanished, a killed node or a partition, on a connection that is idle, without HTTP/2 PINGs. `TcpKeepalive::new(Duration::from_secs(15)).interval(Duration::from_secs(15)).retries(9)` matches grpc-go's server. The simulator ignores it.
+
+## Overload protection
+
+Three limits keep a busy server serving what it has instead of taking on more. All are off by default, and all are per core: a core counts only its own connections and calls, so no count crosses cores.
+
+```rust
+use std::time::Duration;
+use grpc_compio::transport::{LoadShed, Server};
+
+Server::builder()
+    .max_connections(10_000)               // per core; more are closed at accept
+    .concurrency_limit_per_connection(64)  // more calls wait on the connection
+    .max_queued_calls_per_connection(64)   // more than that are shed
+    .load_shed(
+        LoadShed::new()
+            .max_calls(2_000)          // running on the core
+            .max_queued_calls(1_000)   // waiting on the core's connections
+            .retry_pushback(Duration::from_millis(100)),
+    );
+```
+
+```mermaid
+flowchart LR
+    c["new connection"] --> m{"core below max_connections?"}
+    m -->|no| x["closed at accept"]
+    m -->|yes| s["served"]
+    r["new call"] --> l{"connection below its limit?"}
+    l -->|yes| run{"core below max_calls?"}
+    l -->|no| q{"room in the connection's queue and the core's?"}
+    q -->|yes| w["waits; starts when a call ends, or its deadline ends it"]
+    q -->|no| shed["RESOURCE_EXHAUSTED"]
+    w --> run
+    run -->|yes| h["handler runs"]
+    run -->|no| shed
+```
+
+- **`max_connections`** is gRPC C++'s `GRPC_ARG_MAX_ALLOWED_INCOMING_CONNECTIONS`, per core. Past it a new connection is closed as soon as it is accepted, before TLS or HTTP/2, so its client fails fast (`UNAVAILABLE`) and can try another server. Every connection counts until it closes, draining ones too. With `serve_per_core` and `n` cores, up to `n` times as many are served. HTTP/2 listeners only.
+- **`concurrency_limit_per_connection`** is tonic's: calls past the limit wait on their connection, first in, first out, and start as calls end. A waiting call's deadline runs; one that passes ends `DEADLINE_EXCEEDED` without its handler running. Unlike `max_concurrent_streams`, which the client enforces, this is the server's own limit: waiting calls are streams the client has open. Calls routed to another core count on the connection they arrived on. HTTP/2 only.
+- **Shed calls** end `RESOURCE_EXHAUSTED` at once (Trailers-Only), before authorization or the handler run; observers see them start and end. That is what gRPC C++ answers when its resource quota runs out, and what gRPC's status codes give a server out of resources (tonic's `load_shed` answers `UNAVAILABLE`; gRPC C++ wins where they differ). `max_queued_calls_per_connection(0)` sheds at the limit instead of waiting, as tonic's `load_shed` in front of its concurrency limit does.
+- **Retries.** A shed call was seen by the server, so clients never retry it transparently. A retry or hedging policy that lists `RESOURCE_EXHAUSTED` does; `retry_pushback` adds gRFC A6's `grpc-retry-pushback-ms`, and grpc-compio clients (and other gRPC clients) then wait that long instead of their backoff, or for hedging, send the next attempt then.
+- **Graceful shutdown and keep-alive** go on as usual: waiting calls are accepted streams, so after GOAWAY they still run, in turn; keep-alive pings a connection whose calls wait like any other.
+- **Seeing it:** `CallObserver::on_overload` hears each refused connection, waiting call and shed call; `grpc-compio-otel` counts them (see [observability](../observability/SKILL.md)); channelz counts shed calls as failed.
 
 ## When a handler panics
 

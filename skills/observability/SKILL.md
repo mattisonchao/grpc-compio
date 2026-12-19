@@ -1,3 +1,5 @@
+
+`OtelObserver` also counts what [overload protection](../server/SKILL.md#overload-protection) did, outside A66, without attributes: `grpc_compio.server.connection.refused` (`{connection}`), `grpc_compio.server.call.queued` and `grpc_compio.server.call.shed` (`{call}`). A shed call is also an ordinary A66 call with `grpc.status` `RESOURCE_EXHAUSTED`.
 ---
 name: observability
 description: Watch grpc-compio services in production - OpenTelemetry metrics (gRFC A66) with grpc-compio-otel, live channel and server state with channelz and the admin services, binary logs (gRFC A16) and structured call logs with grpc-compio-logging, and backend load reports (ORCA) with grpc-compio-orca. Use when adding metrics, debugging endpoints, call logs or load reporting.
