@@ -34,4 +34,5 @@
 //! [server reflection]: https://github.com/grpc/grpc/blob/master/doc/server-reflection.md
 
 pub mod pb;
+#[cfg(feature = "server")]
 pub mod server;

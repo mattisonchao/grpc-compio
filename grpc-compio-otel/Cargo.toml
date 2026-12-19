@@ -12,7 +12,7 @@ keywords = ["grpc", "opentelemetry", "metrics", "compio"]
 categories.workspace = true
 
 [dependencies]
-grpc-compio = { version = "0.1.0", path = "../grpc-compio", default-features = false }
+grpc-compio = { version = "0.1.0", path = "../grpc-compio", default-features = false, features = ["client", "server"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 
 [dev-dependencies]

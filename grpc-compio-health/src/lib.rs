@@ -33,12 +33,17 @@
 
 use std::fmt;
 
+#[cfg(feature = "client")]
 pub mod client;
 pub mod pb;
+#[cfg(feature = "server")]
 pub mod server;
 
+#[cfg(feature = "client")]
 pub use pb::health_client::HealthClient;
+#[cfg(feature = "server")]
 pub use pb::health_server::{Health, HealthServer};
+#[cfg(feature = "server")]
 pub use server::{HealthReporter, HealthService, health_reporter};
 
 use pb::health_check_response::ServingStatus as Wire;
