@@ -67,6 +67,7 @@ impl Http2 {
         I: AsyncRead + AsyncWrite + Unpin + 'static,
     {
         let (io, last_read) = TrackedIo::new(io);
+        let has_read = io.has_read();
         let (send, mut connection) = h2::client::Builder::new()
             .initial_window_size(endpoint.stream_window())
             .initial_connection_window_size(endpoint.connection_window())
@@ -76,13 +77,20 @@ impl Http2 {
         let ping = connection.ping_pong();
         let ended = Rc::new(EndSignal::default());
         let noted = Rc::new(Noted::default());
+        // Set once the server has sent something: its preface (SETTINGS)
+        // comes first.
+        let spoke = Rc::new(EndSignal::default());
         let task = {
             let guard = Ended(ended.clone());
             let noted = noted.clone();
+            let spoke = spoke.clone();
             rt::spawn(async move {
                 let _ended = guard;
                 let result = poll_fn(|cx| {
                     let polled = Pin::new(&mut connection).poll(cx);
+                    if has_read.get() && !spoke.is_set() {
+                        spoke.set();
+                    }
                     let limit = connection.max_concurrent_send_streams();
                     noted
                         .limit
@@ -98,7 +106,7 @@ impl Http2 {
                 }
             })
         };
-        Ok(Rc::new(Http2 {
+        let http2 = Rc::new(Http2 {
             send,
             remote,
             ended,
@@ -110,7 +118,23 @@ impl Http2 {
             ping: RefCell::new(ping),
             ping_out: Cell::new(false),
             task: RefCell::new(Some(task)),
-        }))
+        });
+        // As gRPC, the connection is up only once the server has spoken: one
+        // that closes before (not an HTTP/2 server, or one shedding load) is
+        // a failed dial, which backs off. The dial's timeout bounds the wait.
+        poll_fn(|cx| {
+            if spoke.poll_set(cx).is_ready() {
+                return Poll::Ready(Ok(()));
+            }
+            if http2.ended.poll_set(cx).is_ready() {
+                return Poll::Ready(Err(connection_error(
+                    "the connection closed before the server's HTTP/2 preface".into(),
+                )));
+            }
+            Poll::Pending
+        })
+        .await?;
+        Ok(http2)
     }
 
     /// The status of a call h2 failed with `error`.

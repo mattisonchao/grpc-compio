@@ -14,6 +14,8 @@ use crate::rt;
 pub(crate) struct TrackedIo<I> {
     io: I,
     last_read: Rc<Cell<Instant>>,
+    /// Set once anything has been read.
+    has_read: Rc<Cell<bool>>,
 }
 
 impl<I> TrackedIo<I> {
@@ -23,9 +25,15 @@ impl<I> TrackedIo<I> {
             TrackedIo {
                 io,
                 last_read: last_read.clone(),
+                has_read: Rc::default(),
             },
             last_read,
         )
+    }
+
+    /// Set once anything has been read: the peer has spoken.
+    pub(crate) fn has_read(&self) -> Rc<Cell<bool>> {
+        self.has_read.clone()
     }
 }
 
@@ -39,6 +47,7 @@ impl<I: AsyncRead + Unpin> AsyncRead for TrackedIo<I> {
         ready!(Pin::new(&mut self.io).poll_read(cx, buf))?;
         if buf.filled().len() > before {
             self.last_read.set(rt::now());
+            self.has_read.set(true);
         }
         Poll::Ready(Ok(()))
     }
