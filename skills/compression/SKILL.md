@@ -1,0 +1,90 @@
+---
+name: compression
+description: Compress gRPC messages with gzip, deflate or zstd, and how client and server negotiate it. Use when turning on message compression for a grpc-compio server or client.
+---
+
+# Compression
+
+Each algorithm is an opt-in cargo feature named after it:
+
+| Feature | `CompressionEncoding` variant | Wire name | Level |
+|---|---|---|---|
+| `gzip` | `Gzip` (RFC 1952) | `gzip` | 6 |
+| `deflate` | `Deflate` (zlib format, RFC 1950) | `deflate` | 6 |
+| `zstd` | `Zstd` (RFC 8878) | `zstd` | zstd's default |
+
+```toml
+grpc-compio = { version = "0.1", features = ["gzip", "zstd"] }
+```
+
+A variant of `grpc_compio::codec::CompressionEncoding` exists only when its feature is on. Without any of them, every message travels as `identity`.
+
+## Turning it on
+
+Compression is off unless both sides enable it. Generated servers and clients have the same two methods:
+
+| Method | On a server | On a client |
+|---|---|---|
+| `accept_compressed(enc)` | Decompress requests sent in `enc` | Advertise `enc` and decompress responses in it |
+| `send_compressed(enc)` | Compress responses in `enc` when the client accepts it | Compress every request in `enc` |
+
+```rust
+use grpc_compio::codec::CompressionEncoding;
+
+// Server
+let svc = GreeterServer::new(MyGreeter::default())
+    .accept_compressed(CompressionEncoding::Gzip)
+    .send_compressed(CompressionEncoding::Gzip);
+Server::builder().add_service(svc).serve(addr).await?;
+
+// Client
+let client = GreeterClient::connect("http://[::1]:50051")
+    .await?
+    .send_compressed(CompressionEncoding::Gzip)
+    .accept_compressed(CompressionEncoding::Gzip);
+```
+
+Call `accept_compressed` / `send_compressed` more than once to enable several encodings on a server, or to accept several on a client. A client sends with one encoding: the last `send_compressed` wins. The hand-written `grpc_compio::client::Grpc` and `grpc_compio::server::Grpc` have the same methods.
+
+## Negotiation
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Server
+    C->>S: HEADERS grpc-encoding gzip, grpc-accept-encoding gzip,identity
+    C->>S: request messages, compressed flag set
+    Note over S: gzip not accepted means UNIMPLEMENTED plus the accepted list
+    S->>C: HEADERS grpc-encoding gzip, grpc-accept-encoding gzip,identity
+    S->>C: response messages, compressed flag set
+    S->>C: trailers grpc-status 0
+```
+
+- The client names its request encoding in `grpc-encoding` and lists what it accepts, in the order enabled, then `identity`, in `grpc-accept-encoding`.
+- The server answers with the first encoding in the client's list that it has enabled with `send_compressed`. If there is none, responses go uncompressed.
+- A request in an encoding the server doesn't accept fails with `UNIMPLEMENTED`; the status metadata carries `grpc-accept-encoding` with what the server does accept (`identity` when nothing).
+- The client refuses a response in an encoding it didn't accept, with `UNIMPLEMENTED`.
+
+Compression is per message: each message carries its own compressed flag, so a stream may mix compressed and plain messages.
+
+## Limits and errors
+
+| Case | Status |
+|---|---|
+| Decompressed message larger than `max_decoding_message_size` (default 4 MiB) | `RESOURCE_EXHAUSTED`, checked while inflating, so a small "bomb" can't allocate the full size |
+| Corrupt compressed data | `INTERNAL` |
+| Compressed flag set but no `grpc-encoding` | `INTERNAL` |
+
+## Sending one response plain
+
+A handler can skip compression for its single reply (unary and client-streaming methods):
+
+```rust
+let mut reply = Response::new(HelloReply { message });
+reply.disable_compression();
+Ok(reply)
+```
+
+Messages of a server stream follow the server's setting.
+
+API: [`CompressionEncoding`](https://docs.rs/grpc-compio/latest/grpc_compio/codec/enum.CompressionEncoding.html).
