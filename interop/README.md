@@ -56,7 +56,7 @@ The C++ binaries run from the Docker image through wrapper scripts in
 
 They live in `interop/compio`, with code generated from the vendored protos
 by grpc-compio-build. Build them with
-`cargo build --release -p grpc-compio-interop`; the scripts find them at
+`just interop-build`; the scripts find them at
 `target/release/interop-client` and `interop-server`, or wherever
 `COMPIO_INTEROP_CLIENT` and `COMPIO_INTEROP_SERVER` point. They take the same
 flags as the official ones (`--server_host`, `--server_port`, `--test_case`,
@@ -67,8 +67,8 @@ the soak flags; `--port`), and the server also `--max_concurrent_streams`.
 scripts/interop/run.sh -s localhost:10000 --compio-server -- interop/.cache/bin/go-interop-client
 # Our client against a running server:
 scripts/interop/run.sh -s localhost:10000 --compio-client
-# Everything, with grpc-compio as the `compio` implementation:
-scripts/interop/validate.sh
+# Everything, with grpc-compio as the `compio` implementation (builds it first):
+just interop
 ```
 
 ### h2spec
@@ -129,6 +129,10 @@ What the official sides lack at these versions:
 grpc-compio's client and server (`interop/compio`, generated from the
 vendored protos) run every 0.1 case except `per_rpc_creds`.
 
+The tables below are from the 2026-12-18 run, before trailing metadata and
+compression landed. Since then `custom_metadata` and the four compression
+cases pass in both directions; rerun `just interop` for current numbers.
+
 Official clients against grpc-compio's server:
 
 | Client | Passed | Failed |
@@ -154,20 +158,15 @@ Passing in both directions with every implementation: `empty_unary`,
 `cancel_after_first_response`, `timeout_on_sleeping_server`, `rpc_soak` and
 `channel_soak` (where the official side runs them).
 
-Open 0.1 failures:
+Open failures:
 
-- `custom_metadata`: grpc-compio can't yet send trailing metadata with a
-  successful call (server), or read the trailers of a successful unary call
-  (client). Initial metadata and streaming trailers work.
 - `max_concurrent_streams_connection_scaling`: with the server limited to two
   streams per connection, the C++ client's third call waits instead of
   opening a second connection; grpc-compio's client doesn't run the case yet.
 - `cacheable_unary`: needs GET requests through a caching proxy; no client
   here runs it.
 
-The compression (0.2) and ORCA (0.4) cases fail because grpc-compio doesn't
-have those features yet; the server answers a message flagged as compressed
-with `INVALID_ARGUMENT`, as the spec requires of a server without compression.
+The ORCA cases fail because grpc-compio doesn't send backend metrics yet.
 
 ### h2spec
 
