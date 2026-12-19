@@ -242,6 +242,11 @@ impl Fake {
         }
     }
 
+    /// The address it listens on.
+    pub(crate) fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
     pub(crate) fn client(&self) -> XdsClient {
         let bootstrap = Bootstrap::from_json(&format!(
             r#"{{

@@ -32,6 +32,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+rcgen.workspace = true
 
 [build-dependencies]
 grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }

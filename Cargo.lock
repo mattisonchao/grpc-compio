@@ -1036,6 +1036,7 @@ dependencies = [
  "prost",
  "prost-build",
  "prost-types",
+ "rcgen",
  "regex",
  "serde_json",
  "thiserror",

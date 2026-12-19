@@ -41,11 +41,13 @@ impl KeyMaterial {
         self
     }
 
-    pub(crate) fn identity_ref(&self) -> Option<&Identity> {
+    /// The identity, if any.
+    pub fn identity_ref(&self) -> Option<&Identity> {
         self.identity.as_ref()
     }
 
-    pub(crate) fn roots_ref(&self) -> Option<&Certificate> {
+    /// The CA certificates, if any.
+    pub fn roots_ref(&self) -> Option<&Certificate> {
         self.roots.as_ref()
     }
 
