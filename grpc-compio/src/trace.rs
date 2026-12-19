@@ -8,7 +8,9 @@ use std::net::SocketAddr;
 use std::time::Instant;
 
 use tracing::Span;
-use tracing::field::{Empty, display};
+use tracing::field::Empty;
+#[cfg(feature = "client")]
+use tracing::field::display;
 
 use crate::service::CallType;
 use crate::{Status, rt};
@@ -58,6 +60,7 @@ impl CallTrace {
     /// another core names that core's span (its connection's) as `parent`;
     /// otherwise the span's parent is the current span. Its duration counts
     /// from `arrived`, when the request head arrived (as the deadline).
+    #[cfg(feature = "server")]
     pub(crate) fn server(
         path: &str,
         peer: Option<SocketAddr>,
@@ -88,6 +91,7 @@ impl CallTrace {
 
     /// The span of a client call to `path`. Its target and peer are
     /// recorded once the call's stream is open.
+    #[cfg(feature = "client")]
     pub(crate) fn client(path: &str, call_type: CallType) -> Self {
         let span = tracing::info_span!(
             "grpc.client",
@@ -107,6 +111,7 @@ impl CallTrace {
     }
 
     /// Records where a client call went.
+    #[cfg(feature = "client")]
     pub(crate) fn connected(&self, target: Option<&http::Uri>, peer: Option<SocketAddr>) {
         if self.started.is_none() {
             return;
@@ -158,6 +163,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "server")]
     #[test]
     fn disabled_spans_cost_no_clock_read() {
         // No subscriber: the span is disabled and nothing is recorded.
