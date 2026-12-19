@@ -110,6 +110,12 @@ struct Cluster {
 
 impl Cluster {
     fn start(n: u32) -> Cluster {
+        Cluster::start_with(n, 0)
+    }
+
+    /// Starts `n` cores, each with `early` datagrams already queued on its
+    /// socket when it starts serving.
+    fn start_with(n: u32, early: usize) -> Cluster {
         let pki = certs::Pki::new();
         let group = CoreGroup::new(n);
         let stop = Arc::new(AtomicBool::new(false));
@@ -123,6 +129,11 @@ impl Cluster {
                     .spawn(move || {
                         rt::block_on(async move {
                             let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+                            let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+                            for i in 0..early {
+                                let to = socket.local_addr().unwrap();
+                                sender.send_to(&[i as u8; 1200], to).unwrap();
+                            }
                             tx.send((core, socket.local_addr().unwrap())).unwrap();
                             let mut server = Server::builder()
                                 .tls_config(server_tls)
@@ -259,6 +270,35 @@ fn http3_streams_cross_the_hop_both_ways() {
         assert_eq!(reply.value, 64 * 65 / 2);
         assert_eq!(reply.pad.len(), 1 << 20);
         c.inner().close();
+    });
+    cluster.stop();
+}
+
+/// Datagrams that reach a core's socket before it serves (a client retrying
+/// a restarting server) don't take the core down. On macOS and FreeBSD such
+/// datagrams carry no control messages, and compio-io panics reading them
+/// unless the server drops them first. Linux attaches control messages on
+/// read, so this passes there either way.
+#[test]
+fn http3_serves_after_datagrams_queued_before_start() {
+    let n = 2;
+    let cluster = Cluster::start_with(n, 4);
+    let placement = HashPlacement::new(n);
+    rt::block_on(async {
+        for accepting in 0..n {
+            let c = cluster.client(accepting);
+            let key = key_on(&placement, accepting);
+            let reply = c
+                .unary(
+                    keyed(Msg::default(), key),
+                    "/test.Shard/Where",
+                    Codec::default(),
+                )
+                .await
+                .unwrap();
+            assert_from(&reply.into_inner().text, accepting);
+            c.inner().close();
+        }
     });
     cluster.stop();
 }

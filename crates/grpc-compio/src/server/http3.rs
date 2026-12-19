@@ -2,6 +2,12 @@
 //! connections, and their request streams.
 
 mod stream;
+#[cfg(unix)]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "freebsd")),
+    allow(dead_code)
+)]
+mod udp;
 
 use std::future::{Future, poll_fn};
 
@@ -176,6 +182,11 @@ async fn run(
     config: Rc<Config>,
 ) -> Result<(), Error> {
     socket.set_nonblocking(true)?;
+    // Where the kernel attaches control messages on arrival, a datagram
+    // queued before compio-quic turns them on panics the core that reads
+    // it. See `udp`.
+    #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+    udp::prime(&socket)?;
     let socket = compio::net::UdpSocket::from_std(socket)?;
     let endpoint = Endpoint::new(socket, EndpointConfig::default(), Some(quic), None)?;
     let local = endpoint.local_addr()?;
