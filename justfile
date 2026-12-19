@@ -103,6 +103,29 @@ sim-replay seed *args:
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 
+# The public API snapshots: cargo-public-api and the nightly whose rustdoc JSON
+# it reads. The Public API workflow reads both from here, so local snapshots
+# match CI.
+api_tool := "0.53.0"
+api_nightly := "nightly-2026-12-01"
+
+# Regenerate the public API snapshots in api/, one file per published crate
+# (CONTRIBUTING.md says how to install the pinned tool and nightly).
+api-snapshot:
+    @cargo public-api --version | grep -qx "cargo-public-api {{api_tool}}" \
+        || { echo "api-snapshot needs cargo-public-api {{api_tool}}: cargo install cargo-public-api --version {{api_tool}} --locked"; exit 1; }
+    mkdir -p api
+    for crate in {{published}}; do \
+        cargo +{{api_nightly}} public-api -p "$crate" --all-features -ss --color never > "api/$crate.txt"; \
+    done
+
+# Fail when a published crate's public API differs from its snapshot in api/.
+api-check: api-snapshot
+    @if ! git diff --quiet -- api/ || [ -n "$(git ls-files --others --exclude-standard -- api/)" ]; then \
+        git --no-pager diff -- api/; git ls-files --others --exclude-standard -- api/; \
+        echo "The public API changed: run 'just api-snapshot' and commit api/."; exit 1; \
+    fi
+
 # Everything a change must pass before it lands.
 check: fmt-check lint test features-check sim-lint sim-test doc
 

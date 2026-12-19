@@ -1,0 +1,322 @@
+pub mod grpc_compio_orca
+pub mod grpc_compio_orca::client
+#[non_exhaustive] pub enum grpc_compio_orca::client::LoadReportError
+pub grpc_compio_orca::client::LoadReportError::Base64
+pub grpc_compio_orca::client::LoadReportError::Decode(prost::error::DecodeError)
+impl core::convert::From<prost::error::DecodeError> for grpc_compio_orca::LoadReportError
+pub fn grpc_compio_orca::LoadReportError::from(prost::error::DecodeError) -> Self
+impl core::error::Error for grpc_compio_orca::LoadReportError
+pub fn grpc_compio_orca::LoadReportError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for grpc_compio_orca::LoadReportError
+pub fn grpc_compio_orca::LoadReportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio_orca::LoadReportError
+pub fn grpc_compio_orca::LoadReportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_orca::client::OobListener
+impl core::fmt::Debug for grpc_compio_orca::client::OobListener
+pub fn grpc_compio_orca::client::OobListener::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for grpc_compio_orca::client::OobListener
+pub fn grpc_compio_orca::client::OobListener::drop(&mut self)
+pub struct grpc_compio_orca::client::OobWatcher<T>
+impl<T: grpc_compio::client::GrpcService> grpc_compio_orca::client::OobWatcher<T>
+pub fn grpc_compio_orca::client::OobWatcher<T>::from_client(grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>) -> Self
+pub fn grpc_compio_orca::client::OobWatcher<T>::new(T) -> Self
+pub fn grpc_compio_orca::client::OobWatcher<T>::register(&self, core::time::Duration, impl core::ops::function::Fn(&grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport) + 'static) -> grpc_compio_orca::client::OobListener
+impl<T> core::fmt::Debug for grpc_compio_orca::client::OobWatcher<T>
+pub fn grpc_compio_orca::client::OobWatcher<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T> core::ops::drop::Drop for grpc_compio_orca::client::OobWatcher<T>
+pub fn grpc_compio_orca::client::OobWatcher<T>::drop(&mut self)
+pub struct grpc_compio_orca::client::PerCallLoadReports<S>
+impl<S> grpc_compio_orca::client::PerCallLoadReports<S>
+pub fn grpc_compio_orca::client::PerCallLoadReports<S>::inner(&self) -> &S
+pub fn grpc_compio_orca::client::PerCallLoadReports<S>::new(S, impl core::ops::function::Fn(&grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport) + 'static) -> Self
+impl<S: core::clone::Clone> core::clone::Clone for grpc_compio_orca::client::PerCallLoadReports<S>
+pub fn grpc_compio_orca::client::PerCallLoadReports<S>::clone(&self) -> Self
+impl<S: core::fmt::Debug> core::fmt::Debug for grpc_compio_orca::client::PerCallLoadReports<S>
+pub fn grpc_compio_orca::client::PerCallLoadReports<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio_orca::client::PerCallLoadReports<S>
+pub async fn grpc_compio_orca::client::PerCallLoadReports<S>::call(&self, &str, grpc_compio::request::Request<()>, usize) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
+pub const grpc_compio_orca::client::LOAD_REPORT_TRAILER: &str
+pub fn grpc_compio_orca::client::load_report(&grpc_compio::metadata::map::MetadataMap) -> core::result::Result<core::option::Option<grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport>, grpc_compio_orca::LoadReportError>
+pub fn grpc_compio_orca::client::on_load_report(&grpc_compio::client::call::ClientStream, impl core::ops::function::FnOnce(&grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport) + 'static)
+pub mod grpc_compio_orca::pb
+pub mod grpc_compio_orca::pb::xds
+pub mod grpc_compio_orca::pb::xds::data
+pub mod grpc_compio_orca::pb::xds::data::orca
+pub mod grpc_compio_orca::pb::xds::data::orca::v3
+pub struct grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::application_utilization: f64
+pub grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::cpu_utilization: f64
+pub grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::eps: f64
+pub grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::mem_utilization: f64
+pub grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::named_metrics: std::collections::hash::map::HashMap<alloc::string::String, f64>
+pub grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::request_cost: std::collections::hash::map::HashMap<alloc::string::String, f64>
+pub grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::rps: u64
+pub grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::rps_fractional: f64
+pub grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::utilization: std::collections::hash::map::HashMap<alloc::string::String, f64>
+impl core::clone::Clone for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::default() -> Self
+impl core::fmt::Debug for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+impl prost::message::Message for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::clear(&mut self)
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::encoded_len(&self) -> usize
+pub mod grpc_compio_orca::pb::xds::service
+pub mod grpc_compio_orca::pb::xds::service::orca
+pub mod grpc_compio_orca::pb::xds::service::orca::v3
+pub mod grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client
+pub struct grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>
+impl grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::Channel>
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl<T: grpc_compio::client::GrpcService> grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::new(T) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::stream_core_metrics(&self, impl grpc_compio::request::IntoRequest<grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio::codec::streaming::Streaming<grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport>>, grpc_compio::status::Status>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::with_interceptor<F>(T, F) -> grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::clone::Clone> core::clone::Clone for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::clone(&self) -> Self
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub mod grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server
+pub struct grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+impl<T> grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::new(T) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService> grpc_compio::server::Service for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+pub const grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::NAME: &'static str
+pub const grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::SERVICE_NAME: &str
+pub trait grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService: 'static
+pub type grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService::StreamCoreMetricsStream: futures_core::stream::Stream<Itemgrpc_compio::codec::write::ResponseItem<grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport>> + 'static
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService::stream_core_metrics(&self, grpc_compio::request::Request<grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest>) -> core::result::Result<grpc_compio::response::Response<Self::StreamCoreMetricsStream>, grpc_compio::status::Status>
+impl grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService for grpc_compio_orca::OrcaService
+pub type grpc_compio_orca::OrcaService::StreamCoreMetricsStream = grpc_compio_orca::ReportStream
+pub async fn grpc_compio_orca::OrcaService::stream_core_metrics(&self, grpc_compio::request::Request<grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_orca::ReportStream>, grpc_compio::status::Status>
+pub struct grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::report_interval: core::option::Option<prost_types::protobuf::Duration>
+pub grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::request_cost_names: alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+impl core::cmp::PartialEq for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+impl prost::message::Message for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::clear(&mut self)
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_orca::pb::OpenRcaServiceClient<T>
+impl grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::Channel>
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl<T: grpc_compio::client::GrpcService> grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::new(T) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::stream_core_metrics(&self, impl grpc_compio::request::IntoRequest<grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio::codec::streaming::Streaming<grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport>>, grpc_compio::status::Status>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::with_interceptor<F>(T, F) -> grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::clone::Clone> core::clone::Clone for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::clone(&self) -> Self
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_orca::pb::OpenRcaServiceServer<T>
+impl<T> grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::new(T) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService> grpc_compio::server::Service for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
+pub const grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::NAME: &'static str
+pub struct grpc_compio_orca::pb::OrcaLoadReport
+pub grpc_compio_orca::pb::OrcaLoadReport::application_utilization: f64
+pub grpc_compio_orca::pb::OrcaLoadReport::cpu_utilization: f64
+pub grpc_compio_orca::pb::OrcaLoadReport::eps: f64
+pub grpc_compio_orca::pb::OrcaLoadReport::mem_utilization: f64
+pub grpc_compio_orca::pb::OrcaLoadReport::named_metrics: std::collections::hash::map::HashMap<alloc::string::String, f64>
+pub grpc_compio_orca::pb::OrcaLoadReport::request_cost: std::collections::hash::map::HashMap<alloc::string::String, f64>
+pub grpc_compio_orca::pb::OrcaLoadReport::rps: u64
+pub grpc_compio_orca::pb::OrcaLoadReport::rps_fractional: f64
+pub grpc_compio_orca::pb::OrcaLoadReport::utilization: std::collections::hash::map::HashMap<alloc::string::String, f64>
+impl core::clone::Clone for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::default() -> Self
+impl core::fmt::Debug for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+impl prost::message::Message for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::clear(&mut self)
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::encoded_len(&self) -> usize
+pub struct grpc_compio_orca::pb::OrcaLoadReportRequest
+pub grpc_compio_orca::pb::OrcaLoadReportRequest::report_interval: core::option::Option<prost_types::protobuf::Duration>
+pub grpc_compio_orca::pb::OrcaLoadReportRequest::request_cost_names: alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+impl core::cmp::PartialEq for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+impl prost::message::Message for grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::clear(&mut self)
+pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::encoded_len(&self) -> usize
+pub const grpc_compio_orca::pb::FILE_DESCRIPTOR_SET: &[u8]
+pub trait grpc_compio_orca::pb::OpenRcaService: 'static
+pub type grpc_compio_orca::pb::OpenRcaService::StreamCoreMetricsStream: futures_core::stream::Stream<Itemgrpc_compio::codec::write::ResponseItem<grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport>> + 'static
+pub async fn grpc_compio_orca::pb::OpenRcaService::stream_core_metrics(&self, grpc_compio::request::Request<grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest>) -> core::result::Result<grpc_compio::response::Response<Self::StreamCoreMetricsStream>, grpc_compio::status::Status>
+impl grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService for grpc_compio_orca::OrcaService
+pub type grpc_compio_orca::OrcaService::StreamCoreMetricsStream = grpc_compio_orca::ReportStream
+pub async fn grpc_compio_orca::OrcaService::stream_core_metrics(&self, grpc_compio::request::Request<grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_orca::ReportStream>, grpc_compio::status::Status>
+#[non_exhaustive] pub enum grpc_compio_orca::LoadReportError
+pub grpc_compio_orca::LoadReportError::Base64
+pub grpc_compio_orca::LoadReportError::Decode(prost::error::DecodeError)
+impl core::convert::From<prost::error::DecodeError> for grpc_compio_orca::LoadReportError
+pub fn grpc_compio_orca::LoadReportError::from(prost::error::DecodeError) -> Self
+impl core::error::Error for grpc_compio_orca::LoadReportError
+pub fn grpc_compio_orca::LoadReportError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for grpc_compio_orca::LoadReportError
+pub fn grpc_compio_orca::LoadReportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio_orca::LoadReportError
+pub fn grpc_compio_orca::LoadReportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_orca::BackendMetrics<S>
+impl<S> grpc_compio_orca::BackendMetrics<S>
+pub fn grpc_compio_orca::BackendMetrics<S>::inner(&self) -> &S
+pub fn grpc_compio_orca::BackendMetrics<S>::new(S) -> Self
+pub fn grpc_compio_orca::BackendMetrics<S>::with_server_metrics(self, &grpc_compio_orca::ServerMetricRecorder) -> Self
+impl<S: core::clone::Clone> core::clone::Clone for grpc_compio_orca::BackendMetrics<S>
+pub fn grpc_compio_orca::BackendMetrics<S>::clone(&self) -> Self
+impl<S: core::fmt::Debug> core::fmt::Debug for grpc_compio_orca::BackendMetrics<S>
+pub fn grpc_compio_orca::BackendMetrics<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<S: grpc_compio::server::NamedService> grpc_compio::server::NamedService for grpc_compio_orca::BackendMetrics<S>
+pub const grpc_compio_orca::BackendMetrics<S>::NAME: &'static str
+impl<S: grpc_compio::server::Service> grpc_compio::server::Service for grpc_compio_orca::BackendMetrics<S>
+pub async fn grpc_compio_orca::BackendMetrics<S>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_orca::BackendMetrics<S>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub struct grpc_compio_orca::CallMetricRecorder
+impl grpc_compio_orca::CallMetricRecorder
+pub fn grpc_compio_orca::CallMetricRecorder::from_request<T>(&grpc_compio::request::Request<T>) -> core::option::Option<&grpc_compio_orca::CallMetricRecorder>
+pub fn grpc_compio_orca::CallMetricRecorder::new() -> Self
+pub fn grpc_compio_orca::CallMetricRecorder::record_application_utilization(&self, f64) -> &Self
+pub fn grpc_compio_orca::CallMetricRecorder::record_cpu_utilization(&self, f64) -> &Self
+pub fn grpc_compio_orca::CallMetricRecorder::record_eps(&self, f64) -> &Self
+pub fn grpc_compio_orca::CallMetricRecorder::record_memory_utilization(&self, f64) -> &Self
+pub fn grpc_compio_orca::CallMetricRecorder::record_named_metric(&self, impl core::convert::Into<alloc::string::String>, f64) -> &Self
+pub fn grpc_compio_orca::CallMetricRecorder::record_qps(&self, f64) -> &Self
+pub fn grpc_compio_orca::CallMetricRecorder::record_request_cost(&self, impl core::convert::Into<alloc::string::String>, f64) -> &Self
+pub fn grpc_compio_orca::CallMetricRecorder::record_utilization(&self, impl core::convert::Into<alloc::string::String>, f64) -> &Self
+pub fn grpc_compio_orca::CallMetricRecorder::report(&self) -> grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+impl core::clone::Clone for grpc_compio_orca::CallMetricRecorder
+pub fn grpc_compio_orca::CallMetricRecorder::clone(&self) -> Self
+impl core::default::Default for grpc_compio_orca::CallMetricRecorder
+pub fn grpc_compio_orca::CallMetricRecorder::default() -> Self
+impl core::fmt::Debug for grpc_compio_orca::CallMetricRecorder
+pub fn grpc_compio_orca::CallMetricRecorder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_orca::OrcaLoadReport
+pub grpc_compio_orca::OrcaLoadReport::application_utilization: f64
+pub grpc_compio_orca::OrcaLoadReport::cpu_utilization: f64
+pub grpc_compio_orca::OrcaLoadReport::eps: f64
+pub grpc_compio_orca::OrcaLoadReport::mem_utilization: f64
+pub grpc_compio_orca::OrcaLoadReport::named_metrics: std::collections::hash::map::HashMap<alloc::string::String, f64>
+pub grpc_compio_orca::OrcaLoadReport::request_cost: std::collections::hash::map::HashMap<alloc::string::String, f64>
+pub grpc_compio_orca::OrcaLoadReport::rps: u64
+pub grpc_compio_orca::OrcaLoadReport::rps_fractional: f64
+pub grpc_compio_orca::OrcaLoadReport::utilization: std::collections::hash::map::HashMap<alloc::string::String, f64>
+impl core::clone::Clone for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::default() -> Self
+impl core::fmt::Debug for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+impl prost::message::Message for grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::clear(&mut self)
+pub fn grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport::encoded_len(&self) -> usize
+pub struct grpc_compio_orca::OrcaService
+impl grpc_compio_orca::OrcaService
+pub fn grpc_compio_orca::OrcaService::into_server(self) -> grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<Self>
+pub fn grpc_compio_orca::OrcaService::min_report_interval(self, core::time::Duration) -> Self
+pub fn grpc_compio_orca::OrcaService::new(&grpc_compio_orca::ServerMetricRecorder) -> Self
+impl core::clone::Clone for grpc_compio_orca::OrcaService
+pub fn grpc_compio_orca::OrcaService::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_orca::OrcaService
+pub fn grpc_compio_orca::OrcaService::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService for grpc_compio_orca::OrcaService
+pub type grpc_compio_orca::OrcaService::StreamCoreMetricsStream = grpc_compio_orca::ReportStream
+pub async fn grpc_compio_orca::OrcaService::stream_core_metrics(&self, grpc_compio::request::Request<grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_orca::ReportStream>, grpc_compio::status::Status>
+pub struct grpc_compio_orca::ReportStream
+impl grpc_compio_orca::ReportStream
+pub fn grpc_compio_orca::ReportStream::interval(&self) -> core::time::Duration
+impl core::fmt::Debug for grpc_compio_orca::ReportStream
+pub fn grpc_compio_orca::ReportStream::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl futures_core::stream::Stream for grpc_compio_orca::ReportStream
+pub type grpc_compio_orca::ReportStream::Item = core::result::Result<grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport, grpc_compio::status::Status>
+pub fn grpc_compio_orca::ReportStream::poll_next(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::option::Option<Self::Item>>
+pub struct grpc_compio_orca::ServerMetricRecorder
+impl grpc_compio_orca::ServerMetricRecorder
+pub fn grpc_compio_orca::ServerMetricRecorder::clear_application_utilization(&self)
+pub fn grpc_compio_orca::ServerMetricRecorder::clear_cpu_utilization(&self)
+pub fn grpc_compio_orca::ServerMetricRecorder::clear_eps(&self)
+pub fn grpc_compio_orca::ServerMetricRecorder::clear_memory_utilization(&self)
+pub fn grpc_compio_orca::ServerMetricRecorder::clear_named_utilization(&self, &str)
+pub fn grpc_compio_orca::ServerMetricRecorder::clear_qps(&self)
+pub fn grpc_compio_orca::ServerMetricRecorder::new() -> Self
+pub fn grpc_compio_orca::ServerMetricRecorder::report(&self) -> grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport
+pub fn grpc_compio_orca::ServerMetricRecorder::set_all_named_utilization(&self, impl core::iter::traits::collect::IntoIterator<Item = (alloc::string::String, f64)>)
+pub fn grpc_compio_orca::ServerMetricRecorder::set_application_utilization(&self, f64)
+pub fn grpc_compio_orca::ServerMetricRecorder::set_cpu_utilization(&self, f64)
+pub fn grpc_compio_orca::ServerMetricRecorder::set_eps(&self, f64)
+pub fn grpc_compio_orca::ServerMetricRecorder::set_memory_utilization(&self, f64)
+pub fn grpc_compio_orca::ServerMetricRecorder::set_named_utilization(&self, impl core::convert::Into<alloc::string::String>, f64)
+pub fn grpc_compio_orca::ServerMetricRecorder::set_qps(&self, f64)
+impl core::clone::Clone for grpc_compio_orca::ServerMetricRecorder
+pub fn grpc_compio_orca::ServerMetricRecorder::clone(&self) -> Self
+impl core::default::Default for grpc_compio_orca::ServerMetricRecorder
+pub fn grpc_compio_orca::ServerMetricRecorder::default() -> Self
+impl core::fmt::Debug for grpc_compio_orca::ServerMetricRecorder
+pub fn grpc_compio_orca::ServerMetricRecorder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub const grpc_compio_orca::DEFAULT_MIN_REPORT_INTERVAL: core::time::Duration
+pub const grpc_compio_orca::LOAD_REPORT_TRAILER: &str
+pub fn grpc_compio_orca::load_report(&grpc_compio::metadata::map::MetadataMap) -> core::result::Result<core::option::Option<grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport>, grpc_compio_orca::LoadReportError>

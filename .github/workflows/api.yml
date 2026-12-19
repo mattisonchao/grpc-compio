@@ -1,0 +1,43 @@
+name: Public API
+
+# Fails when a published crate's public API differs from its snapshot in api/,
+# so every API change shows up in the pull request's diff. Not yet a required
+# check; CONTRIBUTING.md describes the flow.
+on:
+  pull_request:
+  push:
+    branches: [main, "release/**"]
+
+concurrency:
+  group: api-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  public-api:
+    name: public API snapshot
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      # The justfile pins the nightly and the cargo-public-api version
+      # (cargo-public-api 0.53 reads the rustdoc JSON of nightly-2025-11-22
+      # and later), so CI and `just api-snapshot` produce the same files.
+      - name: Read the pinned versions
+        run: |
+          echo "API_NIGHTLY=$(just --evaluate api_nightly)" >> "$GITHUB_ENV"
+          echo "API_TOOL=$(just --evaluate api_tool)" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.API_NIGHTLY }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-public-api@${{ env.API_TOOL }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: api
+      - run: just api-check

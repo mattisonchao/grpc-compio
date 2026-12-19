@@ -1,0 +1,996 @@
+pub mod grpc_compio_channelz
+pub use grpc_compio_channelz::Channelz
+pub mod grpc_compio_channelz::admin
+pub struct grpc_compio_channelz::admin::AdminServices
+impl grpc_compio_channelz::admin::AdminServices
+pub fn grpc_compio_channelz::admin::AdminServices::add_to(self, grpc_compio::server::builder::Server) -> grpc_compio::server::builder::Router
+pub fn grpc_compio_channelz::admin::AdminServices::names(&self) -> alloc::vec::Vec<&'static str>
+pub fn grpc_compio_channelz::admin::AdminServices::new(&grpc_compio::channelz::Channelz) -> Self
+pub fn grpc_compio_channelz::admin::AdminServices::with<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
+impl core::fmt::Debug for grpc_compio_channelz::admin::AdminServices
+pub fn grpc_compio_channelz::admin::AdminServices::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn grpc_compio_channelz::admin::add_admin_services(grpc_compio::server::builder::Server, &grpc_compio::channelz::Channelz) -> grpc_compio::server::builder::Router
+pub mod grpc_compio_channelz::pb
+pub mod grpc_compio_channelz::pb::address
+pub enum grpc_compio_channelz::pb::address::Address
+pub grpc_compio_channelz::pb::address::Address::OtherAddress(grpc_compio_channelz::pb::address::OtherAddress)
+pub grpc_compio_channelz::pb::address::Address::TcpipAddress(grpc_compio_channelz::pb::address::TcpIpAddress)
+pub grpc_compio_channelz::pb::address::Address::UdsAddress(grpc_compio_channelz::pb::address::UdsAddress)
+impl grpc_compio_channelz::pb::address::Address
+pub fn grpc_compio_channelz::pb::address::Address::encode(&self, &mut impl bytes::buf::buf_mut::BufMut)
+pub fn grpc_compio_channelz::pb::address::Address::encoded_len(&self) -> usize
+pub fn grpc_compio_channelz::pb::address::Address::merge(&mut core::option::Option<grpc_compio_channelz::pb::address::Address>, u32, prost::encoding::wire_type::WireType, &mut impl bytes::buf::buf_impl::Buf, prost::encoding::DecodeContext) -> core::result::Result<(), prost::error::DecodeError>
+impl core::clone::Clone for grpc_compio_channelz::pb::address::Address
+pub fn grpc_compio_channelz::pb::address::Address::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::address::Address
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::address::Address
+pub fn grpc_compio_channelz::pb::address::Address::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_channelz::pb::address::Address
+pub fn grpc_compio_channelz::pb::address::Address::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::address::Address
+pub fn grpc_compio_channelz::pb::address::Address::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::address::Address
+pub struct grpc_compio_channelz::pb::address::OtherAddress
+pub grpc_compio_channelz::pb::address::OtherAddress::name: alloc::string::String
+pub grpc_compio_channelz::pb::address::OtherAddress::value: core::option::Option<prost_types::protobuf::Any>
+impl core::clone::Clone for grpc_compio_channelz::pb::address::OtherAddress
+pub fn grpc_compio_channelz::pb::address::OtherAddress::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::address::OtherAddress
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::address::OtherAddress
+pub fn grpc_compio_channelz::pb::address::OtherAddress::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::address::OtherAddress
+pub fn grpc_compio_channelz::pb::address::OtherAddress::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::address::OtherAddress
+pub fn grpc_compio_channelz::pb::address::OtherAddress::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::address::OtherAddress
+pub fn grpc_compio_channelz::pb::address::OtherAddress::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::address::OtherAddress
+impl prost::message::Message for grpc_compio_channelz::pb::address::OtherAddress
+pub fn grpc_compio_channelz::pb::address::OtherAddress::clear(&mut self)
+pub fn grpc_compio_channelz::pb::address::OtherAddress::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::address::TcpIpAddress
+pub grpc_compio_channelz::pb::address::TcpIpAddress::ip_address: alloc::vec::Vec<u8>
+pub grpc_compio_channelz::pb::address::TcpIpAddress::port: i32
+impl core::clone::Clone for grpc_compio_channelz::pb::address::TcpIpAddress
+pub fn grpc_compio_channelz::pb::address::TcpIpAddress::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::address::TcpIpAddress
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::address::TcpIpAddress
+pub fn grpc_compio_channelz::pb::address::TcpIpAddress::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::address::TcpIpAddress
+pub fn grpc_compio_channelz::pb::address::TcpIpAddress::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::address::TcpIpAddress
+pub fn grpc_compio_channelz::pb::address::TcpIpAddress::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::address::TcpIpAddress
+pub fn grpc_compio_channelz::pb::address::TcpIpAddress::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::address::TcpIpAddress
+impl prost::message::Message for grpc_compio_channelz::pb::address::TcpIpAddress
+pub fn grpc_compio_channelz::pb::address::TcpIpAddress::clear(&mut self)
+pub fn grpc_compio_channelz::pb::address::TcpIpAddress::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::address::UdsAddress
+pub grpc_compio_channelz::pb::address::UdsAddress::filename: alloc::string::String
+impl core::clone::Clone for grpc_compio_channelz::pb::address::UdsAddress
+pub fn grpc_compio_channelz::pb::address::UdsAddress::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::address::UdsAddress
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::address::UdsAddress
+pub fn grpc_compio_channelz::pb::address::UdsAddress::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::address::UdsAddress
+pub fn grpc_compio_channelz::pb::address::UdsAddress::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::address::UdsAddress
+pub fn grpc_compio_channelz::pb::address::UdsAddress::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::address::UdsAddress
+pub fn grpc_compio_channelz::pb::address::UdsAddress::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::address::UdsAddress
+impl prost::message::Message for grpc_compio_channelz::pb::address::UdsAddress
+pub fn grpc_compio_channelz::pb::address::UdsAddress::clear(&mut self)
+pub fn grpc_compio_channelz::pb::address::UdsAddress::encoded_len(&self) -> usize
+pub mod grpc_compio_channelz::pb::channel_connectivity_state
+#[repr(i32)] pub enum grpc_compio_channelz::pb::channel_connectivity_state::State
+pub grpc_compio_channelz::pb::channel_connectivity_state::State::Connecting = 2
+pub grpc_compio_channelz::pb::channel_connectivity_state::State::Idle = 1
+pub grpc_compio_channelz::pb::channel_connectivity_state::State::Ready = 3
+pub grpc_compio_channelz::pb::channel_connectivity_state::State::Shutdown = 5
+pub grpc_compio_channelz::pb::channel_connectivity_state::State::TransientFailure = 4
+pub grpc_compio_channelz::pb::channel_connectivity_state::State::Unknown = 0
+impl grpc_compio_channelz::pb::channel_connectivity_state::State
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::as_str_name(&self) -> &'static str
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::from_str_name(&str) -> core::option::Option<Self>
+impl grpc_compio_channelz::pb::channel_connectivity_state::State
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::from_i32(i32) -> core::option::Option<grpc_compio_channelz::pb::channel_connectivity_state::State>
+pub const fn grpc_compio_channelz::pb::channel_connectivity_state::State::is_valid(i32) -> bool
+impl core::clone::Clone for grpc_compio_channelz::pb::channel_connectivity_state::State
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::channel_connectivity_state::State
+impl core::cmp::Ord for grpc_compio_channelz::pb::channel_connectivity_state::State
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::channel_connectivity_state::State
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio_channelz::pb::channel_connectivity_state::State
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<grpc_compio_channelz::pb::channel_connectivity_state::State> for i32
+pub fn i32::from(grpc_compio_channelz::pb::channel_connectivity_state::State) -> i32
+impl core::convert::TryFrom<i32> for grpc_compio_channelz::pb::channel_connectivity_state::State
+pub type grpc_compio_channelz::pb::channel_connectivity_state::State::Error = prost::error::UnknownEnumValue
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::try_from(i32) -> core::result::Result<grpc_compio_channelz::pb::channel_connectivity_state::State, prost::error::UnknownEnumValue>
+impl core::default::Default for grpc_compio_channelz::pb::channel_connectivity_state::State
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::default() -> grpc_compio_channelz::pb::channel_connectivity_state::State
+impl core::fmt::Debug for grpc_compio_channelz::pb::channel_connectivity_state::State
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::channel_connectivity_state::State
+pub fn grpc_compio_channelz::pb::channel_connectivity_state::State::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::channel_connectivity_state::State
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::channel_connectivity_state::State
+pub mod grpc_compio_channelz::pb::channel_trace_event
+pub enum grpc_compio_channelz::pb::channel_trace_event::ChildRef
+pub grpc_compio_channelz::pb::channel_trace_event::ChildRef::ChannelRef(grpc_compio_channelz::pb::ChannelRef)
+pub grpc_compio_channelz::pb::channel_trace_event::ChildRef::SubchannelRef(grpc_compio_channelz::pb::SubchannelRef)
+impl grpc_compio_channelz::pb::channel_trace_event::ChildRef
+pub fn grpc_compio_channelz::pb::channel_trace_event::ChildRef::encode(&self, &mut impl bytes::buf::buf_mut::BufMut)
+pub fn grpc_compio_channelz::pb::channel_trace_event::ChildRef::encoded_len(&self) -> usize
+pub fn grpc_compio_channelz::pb::channel_trace_event::ChildRef::merge(&mut core::option::Option<grpc_compio_channelz::pb::channel_trace_event::ChildRef>, u32, prost::encoding::wire_type::WireType, &mut impl bytes::buf::buf_impl::Buf, prost::encoding::DecodeContext) -> core::result::Result<(), prost::error::DecodeError>
+impl core::clone::Clone for grpc_compio_channelz::pb::channel_trace_event::ChildRef
+pub fn grpc_compio_channelz::pb::channel_trace_event::ChildRef::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::channel_trace_event::ChildRef
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::channel_trace_event::ChildRef
+pub fn grpc_compio_channelz::pb::channel_trace_event::ChildRef::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_channelz::pb::channel_trace_event::ChildRef
+pub fn grpc_compio_channelz::pb::channel_trace_event::ChildRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::channel_trace_event::ChildRef
+pub fn grpc_compio_channelz::pb::channel_trace_event::ChildRef::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::channel_trace_event::ChildRef
+#[repr(i32)] pub enum grpc_compio_channelz::pb::channel_trace_event::Severity
+pub grpc_compio_channelz::pb::channel_trace_event::Severity::CtError = 3
+pub grpc_compio_channelz::pb::channel_trace_event::Severity::CtInfo = 1
+pub grpc_compio_channelz::pb::channel_trace_event::Severity::CtUnknown = 0
+pub grpc_compio_channelz::pb::channel_trace_event::Severity::CtWarning = 2
+impl grpc_compio_channelz::pb::channel_trace_event::Severity
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::as_str_name(&self) -> &'static str
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::from_str_name(&str) -> core::option::Option<Self>
+impl grpc_compio_channelz::pb::channel_trace_event::Severity
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::from_i32(i32) -> core::option::Option<grpc_compio_channelz::pb::channel_trace_event::Severity>
+pub const fn grpc_compio_channelz::pb::channel_trace_event::Severity::is_valid(i32) -> bool
+impl core::clone::Clone for grpc_compio_channelz::pb::channel_trace_event::Severity
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::channel_trace_event::Severity
+impl core::cmp::Ord for grpc_compio_channelz::pb::channel_trace_event::Severity
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::channel_trace_event::Severity
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio_channelz::pb::channel_trace_event::Severity
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<grpc_compio_channelz::pb::channel_trace_event::Severity> for i32
+pub fn i32::from(grpc_compio_channelz::pb::channel_trace_event::Severity) -> i32
+impl core::convert::TryFrom<i32> for grpc_compio_channelz::pb::channel_trace_event::Severity
+pub type grpc_compio_channelz::pb::channel_trace_event::Severity::Error = prost::error::UnknownEnumValue
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::try_from(i32) -> core::result::Result<grpc_compio_channelz::pb::channel_trace_event::Severity, prost::error::UnknownEnumValue>
+impl core::default::Default for grpc_compio_channelz::pb::channel_trace_event::Severity
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::default() -> grpc_compio_channelz::pb::channel_trace_event::Severity
+impl core::fmt::Debug for grpc_compio_channelz::pb::channel_trace_event::Severity
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::channel_trace_event::Severity
+pub fn grpc_compio_channelz::pb::channel_trace_event::Severity::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::channel_trace_event::Severity
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::channel_trace_event::Severity
+pub mod grpc_compio_channelz::pb::channelz_client
+pub struct grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>
+impl grpc_compio_channelz::pb::channelz_client::ChannelzClient<grpc_compio::client::Channel>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl<T: grpc_compio::client::GrpcService> grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_channel(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetChannelRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetChannelResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_server(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetServerRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServerResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_server_sockets(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetServerSocketsRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServerSocketsResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_servers(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetServersRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServersResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_socket(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetSocketRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetSocketResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_subchannel(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetSubchannelRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetSubchannelResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_top_channels(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetTopChannelsRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetTopChannelsResponse>, grpc_compio::status::Status>
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::new(T) -> Self
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::with_interceptor<F>(T, F) -> grpc_compio_channelz::pb::channelz_client::ChannelzClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::clone::Clone> core::clone::Clone for grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::clone(&self) -> Self
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub mod grpc_compio_channelz::pb::channelz_server
+pub struct grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+impl<T> grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::new(T) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_channelz::pb::channelz_server::Channelz> grpc_compio::server::Service for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+pub async fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+pub const grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::NAME: &'static str
+pub const grpc_compio_channelz::pb::channelz_server::SERVICE_NAME: &str
+pub trait grpc_compio_channelz::pb::channelz_server::Channelz: 'static
+pub async fn grpc_compio_channelz::pb::channelz_server::Channelz::get_channel(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetChannelRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetChannelResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_server::Channelz::get_server(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetServerRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServerResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_server::Channelz::get_server_sockets(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetServerSocketsRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServerSocketsResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_server::Channelz::get_servers(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetServersRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServersResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_server::Channelz::get_socket(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetSocketRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetSocketResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_server::Channelz::get_subchannel(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetSubchannelRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetSubchannelResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_server::Channelz::get_top_channels(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetTopChannelsRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetTopChannelsResponse>, grpc_compio::status::Status>
+impl grpc_compio_channelz::pb::channelz_server::Channelz for grpc_compio_channelz::ChannelzService
+pub async fn grpc_compio_channelz::ChannelzService::get_channel(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetChannelRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetChannelResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_server(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetServerRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServerResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_server_sockets(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetServerSocketsRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServerSocketsResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_servers(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetServersRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServersResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_socket(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetSocketRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetSocketResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_subchannel(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetSubchannelRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetSubchannelResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_top_channels(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetTopChannelsRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetTopChannelsResponse>, grpc_compio::status::Status>
+pub mod grpc_compio_channelz::pb::security
+pub mod grpc_compio_channelz::pb::security::tls
+pub enum grpc_compio_channelz::pb::security::tls::CipherSuite
+pub grpc_compio_channelz::pb::security::tls::CipherSuite::OtherName(alloc::string::String)
+pub grpc_compio_channelz::pb::security::tls::CipherSuite::StandardName(alloc::string::String)
+impl grpc_compio_channelz::pb::security::tls::CipherSuite
+pub fn grpc_compio_channelz::pb::security::tls::CipherSuite::encode(&self, &mut impl bytes::buf::buf_mut::BufMut)
+pub fn grpc_compio_channelz::pb::security::tls::CipherSuite::encoded_len(&self) -> usize
+pub fn grpc_compio_channelz::pb::security::tls::CipherSuite::merge(&mut core::option::Option<grpc_compio_channelz::pb::security::tls::CipherSuite>, u32, prost::encoding::wire_type::WireType, &mut impl bytes::buf::buf_impl::Buf, prost::encoding::DecodeContext) -> core::result::Result<(), prost::error::DecodeError>
+impl core::clone::Clone for grpc_compio_channelz::pb::security::tls::CipherSuite
+pub fn grpc_compio_channelz::pb::security::tls::CipherSuite::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::security::tls::CipherSuite
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::security::tls::CipherSuite
+pub fn grpc_compio_channelz::pb::security::tls::CipherSuite::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_channelz::pb::security::tls::CipherSuite
+pub fn grpc_compio_channelz::pb::security::tls::CipherSuite::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::security::tls::CipherSuite
+pub fn grpc_compio_channelz::pb::security::tls::CipherSuite::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::security::tls::CipherSuite
+pub enum grpc_compio_channelz::pb::security::Model
+pub grpc_compio_channelz::pb::security::Model::Other(grpc_compio_channelz::pb::security::OtherSecurity)
+pub grpc_compio_channelz::pb::security::Model::Tls(grpc_compio_channelz::pb::security::Tls)
+impl grpc_compio_channelz::pb::security::Model
+pub fn grpc_compio_channelz::pb::security::Model::encode(&self, &mut impl bytes::buf::buf_mut::BufMut)
+pub fn grpc_compio_channelz::pb::security::Model::encoded_len(&self) -> usize
+pub fn grpc_compio_channelz::pb::security::Model::merge(&mut core::option::Option<grpc_compio_channelz::pb::security::Model>, u32, prost::encoding::wire_type::WireType, &mut impl bytes::buf::buf_impl::Buf, prost::encoding::DecodeContext) -> core::result::Result<(), prost::error::DecodeError>
+impl core::clone::Clone for grpc_compio_channelz::pb::security::Model
+pub fn grpc_compio_channelz::pb::security::Model::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::security::Model
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::security::Model
+pub fn grpc_compio_channelz::pb::security::Model::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_channelz::pb::security::Model
+pub fn grpc_compio_channelz::pb::security::Model::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::security::Model
+pub fn grpc_compio_channelz::pb::security::Model::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::security::Model
+pub struct grpc_compio_channelz::pb::security::OtherSecurity
+pub grpc_compio_channelz::pb::security::OtherSecurity::name: alloc::string::String
+pub grpc_compio_channelz::pb::security::OtherSecurity::value: core::option::Option<prost_types::protobuf::Any>
+impl core::clone::Clone for grpc_compio_channelz::pb::security::OtherSecurity
+pub fn grpc_compio_channelz::pb::security::OtherSecurity::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::security::OtherSecurity
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::security::OtherSecurity
+pub fn grpc_compio_channelz::pb::security::OtherSecurity::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::security::OtherSecurity
+pub fn grpc_compio_channelz::pb::security::OtherSecurity::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::security::OtherSecurity
+pub fn grpc_compio_channelz::pb::security::OtherSecurity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::security::OtherSecurity
+pub fn grpc_compio_channelz::pb::security::OtherSecurity::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::security::OtherSecurity
+impl prost::message::Message for grpc_compio_channelz::pb::security::OtherSecurity
+pub fn grpc_compio_channelz::pb::security::OtherSecurity::clear(&mut self)
+pub fn grpc_compio_channelz::pb::security::OtherSecurity::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::security::Tls
+pub grpc_compio_channelz::pb::security::Tls::cipher_suite: core::option::Option<grpc_compio_channelz::pb::security::tls::CipherSuite>
+pub grpc_compio_channelz::pb::security::Tls::local_certificate: alloc::vec::Vec<u8>
+pub grpc_compio_channelz::pb::security::Tls::remote_certificate: alloc::vec::Vec<u8>
+impl core::clone::Clone for grpc_compio_channelz::pb::security::Tls
+pub fn grpc_compio_channelz::pb::security::Tls::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::security::Tls
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::security::Tls
+pub fn grpc_compio_channelz::pb::security::Tls::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::security::Tls
+pub fn grpc_compio_channelz::pb::security::Tls::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::security::Tls
+pub fn grpc_compio_channelz::pb::security::Tls::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::security::Tls
+pub fn grpc_compio_channelz::pb::security::Tls::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::security::Tls
+impl prost::message::Message for grpc_compio_channelz::pb::security::Tls
+pub fn grpc_compio_channelz::pb::security::Tls::clear(&mut self)
+pub fn grpc_compio_channelz::pb::security::Tls::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::Address
+pub grpc_compio_channelz::pb::Address::address: core::option::Option<grpc_compio_channelz::pb::address::Address>
+impl core::clone::Clone for grpc_compio_channelz::pb::Address
+pub fn grpc_compio_channelz::pb::Address::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::Address
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::Address
+pub fn grpc_compio_channelz::pb::Address::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::Address
+pub fn grpc_compio_channelz::pb::Address::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::Address
+pub fn grpc_compio_channelz::pb::Address::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::Address
+pub fn grpc_compio_channelz::pb::Address::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::Address
+impl prost::message::Message for grpc_compio_channelz::pb::Address
+pub fn grpc_compio_channelz::pb::Address::clear(&mut self)
+pub fn grpc_compio_channelz::pb::Address::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::Channel
+pub grpc_compio_channelz::pb::Channel::channel_ref: alloc::vec::Vec<grpc_compio_channelz::pb::ChannelRef>
+pub grpc_compio_channelz::pb::Channel::data: core::option::Option<grpc_compio_channelz::pb::ChannelData>
+pub grpc_compio_channelz::pb::Channel::ref: core::option::Option<grpc_compio_channelz::pb::ChannelRef>
+pub grpc_compio_channelz::pb::Channel::socket_ref: alloc::vec::Vec<grpc_compio_channelz::pb::SocketRef>
+pub grpc_compio_channelz::pb::Channel::subchannel_ref: alloc::vec::Vec<grpc_compio_channelz::pb::SubchannelRef>
+impl core::clone::Clone for grpc_compio_channelz::pb::Channel
+pub fn grpc_compio_channelz::pb::Channel::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::Channel
+pub fn grpc_compio_channelz::pb::Channel::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::Channel
+pub fn grpc_compio_channelz::pb::Channel::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::Channel
+pub fn grpc_compio_channelz::pb::Channel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::Channel
+impl prost::message::Message for grpc_compio_channelz::pb::Channel
+pub fn grpc_compio_channelz::pb::Channel::clear(&mut self)
+pub fn grpc_compio_channelz::pb::Channel::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::ChannelConnectivityState
+pub grpc_compio_channelz::pb::ChannelConnectivityState::state: i32
+impl grpc_compio_channelz::pb::ChannelConnectivityState
+pub fn grpc_compio_channelz::pb::ChannelConnectivityState::set_state(&mut self, grpc_compio_channelz::pb::channel_connectivity_state::State)
+pub fn grpc_compio_channelz::pb::ChannelConnectivityState::state(&self) -> grpc_compio_channelz::pb::channel_connectivity_state::State
+impl core::clone::Clone for grpc_compio_channelz::pb::ChannelConnectivityState
+pub fn grpc_compio_channelz::pb::ChannelConnectivityState::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::ChannelConnectivityState
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::ChannelConnectivityState
+pub fn grpc_compio_channelz::pb::ChannelConnectivityState::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::ChannelConnectivityState
+pub fn grpc_compio_channelz::pb::ChannelConnectivityState::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::ChannelConnectivityState
+pub fn grpc_compio_channelz::pb::ChannelConnectivityState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::ChannelConnectivityState
+pub fn grpc_compio_channelz::pb::ChannelConnectivityState::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::ChannelConnectivityState
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::ChannelConnectivityState
+impl prost::message::Message for grpc_compio_channelz::pb::ChannelConnectivityState
+pub fn grpc_compio_channelz::pb::ChannelConnectivityState::clear(&mut self)
+pub fn grpc_compio_channelz::pb::ChannelConnectivityState::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::ChannelData
+pub grpc_compio_channelz::pb::ChannelData::calls_failed: i64
+pub grpc_compio_channelz::pb::ChannelData::calls_started: i64
+pub grpc_compio_channelz::pb::ChannelData::calls_succeeded: i64
+pub grpc_compio_channelz::pb::ChannelData::last_call_started_timestamp: core::option::Option<prost_types::protobuf::Timestamp>
+pub grpc_compio_channelz::pb::ChannelData::max_connections_per_subchannel: u32
+pub grpc_compio_channelz::pb::ChannelData::state: core::option::Option<grpc_compio_channelz::pb::ChannelConnectivityState>
+pub grpc_compio_channelz::pb::ChannelData::target: alloc::string::String
+pub grpc_compio_channelz::pb::ChannelData::trace: core::option::Option<grpc_compio_channelz::pb::ChannelTrace>
+impl core::clone::Clone for grpc_compio_channelz::pb::ChannelData
+pub fn grpc_compio_channelz::pb::ChannelData::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::ChannelData
+pub fn grpc_compio_channelz::pb::ChannelData::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::ChannelData
+pub fn grpc_compio_channelz::pb::ChannelData::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::ChannelData
+pub fn grpc_compio_channelz::pb::ChannelData::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::ChannelData
+impl prost::message::Message for grpc_compio_channelz::pb::ChannelData
+pub fn grpc_compio_channelz::pb::ChannelData::clear(&mut self)
+pub fn grpc_compio_channelz::pb::ChannelData::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::ChannelRef
+pub grpc_compio_channelz::pb::ChannelRef::channel_id: i64
+pub grpc_compio_channelz::pb::ChannelRef::name: alloc::string::String
+impl core::clone::Clone for grpc_compio_channelz::pb::ChannelRef
+pub fn grpc_compio_channelz::pb::ChannelRef::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::ChannelRef
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::ChannelRef
+pub fn grpc_compio_channelz::pb::ChannelRef::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::ChannelRef
+pub fn grpc_compio_channelz::pb::ChannelRef::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::ChannelRef
+pub fn grpc_compio_channelz::pb::ChannelRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::ChannelRef
+pub fn grpc_compio_channelz::pb::ChannelRef::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::ChannelRef
+impl prost::message::Message for grpc_compio_channelz::pb::ChannelRef
+pub fn grpc_compio_channelz::pb::ChannelRef::clear(&mut self)
+pub fn grpc_compio_channelz::pb::ChannelRef::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::ChannelTrace
+pub grpc_compio_channelz::pb::ChannelTrace::creation_timestamp: core::option::Option<prost_types::protobuf::Timestamp>
+pub grpc_compio_channelz::pb::ChannelTrace::events: alloc::vec::Vec<grpc_compio_channelz::pb::ChannelTraceEvent>
+pub grpc_compio_channelz::pb::ChannelTrace::num_events_logged: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::ChannelTrace
+pub fn grpc_compio_channelz::pb::ChannelTrace::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::ChannelTrace
+pub fn grpc_compio_channelz::pb::ChannelTrace::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::ChannelTrace
+pub fn grpc_compio_channelz::pb::ChannelTrace::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::ChannelTrace
+pub fn grpc_compio_channelz::pb::ChannelTrace::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::ChannelTrace
+impl prost::message::Message for grpc_compio_channelz::pb::ChannelTrace
+pub fn grpc_compio_channelz::pb::ChannelTrace::clear(&mut self)
+pub fn grpc_compio_channelz::pb::ChannelTrace::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::ChannelTraceEvent
+pub grpc_compio_channelz::pb::ChannelTraceEvent::child_ref: core::option::Option<grpc_compio_channelz::pb::channel_trace_event::ChildRef>
+pub grpc_compio_channelz::pb::ChannelTraceEvent::description: alloc::string::String
+pub grpc_compio_channelz::pb::ChannelTraceEvent::severity: i32
+pub grpc_compio_channelz::pb::ChannelTraceEvent::timestamp: core::option::Option<prost_types::protobuf::Timestamp>
+impl grpc_compio_channelz::pb::ChannelTraceEvent
+pub fn grpc_compio_channelz::pb::ChannelTraceEvent::set_severity(&mut self, grpc_compio_channelz::pb::channel_trace_event::Severity)
+pub fn grpc_compio_channelz::pb::ChannelTraceEvent::severity(&self) -> grpc_compio_channelz::pb::channel_trace_event::Severity
+impl core::clone::Clone for grpc_compio_channelz::pb::ChannelTraceEvent
+pub fn grpc_compio_channelz::pb::ChannelTraceEvent::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::ChannelTraceEvent
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::ChannelTraceEvent
+pub fn grpc_compio_channelz::pb::ChannelTraceEvent::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::ChannelTraceEvent
+pub fn grpc_compio_channelz::pb::ChannelTraceEvent::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::ChannelTraceEvent
+pub fn grpc_compio_channelz::pb::ChannelTraceEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::ChannelTraceEvent
+pub fn grpc_compio_channelz::pb::ChannelTraceEvent::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::ChannelTraceEvent
+impl prost::message::Message for grpc_compio_channelz::pb::ChannelTraceEvent
+pub fn grpc_compio_channelz::pb::ChannelTraceEvent::clear(&mut self)
+pub fn grpc_compio_channelz::pb::ChannelTraceEvent::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetChannelRequest
+pub grpc_compio_channelz::pb::GetChannelRequest::channel_id: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::GetChannelRequest
+pub fn grpc_compio_channelz::pb::GetChannelRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::GetChannelRequest
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetChannelRequest
+pub fn grpc_compio_channelz::pb::GetChannelRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetChannelRequest
+pub fn grpc_compio_channelz::pb::GetChannelRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetChannelRequest
+pub fn grpc_compio_channelz::pb::GetChannelRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::GetChannelRequest
+pub fn grpc_compio_channelz::pb::GetChannelRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::GetChannelRequest
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetChannelRequest
+impl prost::message::Message for grpc_compio_channelz::pb::GetChannelRequest
+pub fn grpc_compio_channelz::pb::GetChannelRequest::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetChannelRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetChannelResponse
+pub grpc_compio_channelz::pb::GetChannelResponse::channel: core::option::Option<grpc_compio_channelz::pb::Channel>
+impl core::clone::Clone for grpc_compio_channelz::pb::GetChannelResponse
+pub fn grpc_compio_channelz::pb::GetChannelResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetChannelResponse
+pub fn grpc_compio_channelz::pb::GetChannelResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetChannelResponse
+pub fn grpc_compio_channelz::pb::GetChannelResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetChannelResponse
+pub fn grpc_compio_channelz::pb::GetChannelResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetChannelResponse
+impl prost::message::Message for grpc_compio_channelz::pb::GetChannelResponse
+pub fn grpc_compio_channelz::pb::GetChannelResponse::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetChannelResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetServerRequest
+pub grpc_compio_channelz::pb::GetServerRequest::server_id: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::GetServerRequest
+pub fn grpc_compio_channelz::pb::GetServerRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::GetServerRequest
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetServerRequest
+pub fn grpc_compio_channelz::pb::GetServerRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetServerRequest
+pub fn grpc_compio_channelz::pb::GetServerRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetServerRequest
+pub fn grpc_compio_channelz::pb::GetServerRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::GetServerRequest
+pub fn grpc_compio_channelz::pb::GetServerRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::GetServerRequest
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetServerRequest
+impl prost::message::Message for grpc_compio_channelz::pb::GetServerRequest
+pub fn grpc_compio_channelz::pb::GetServerRequest::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetServerRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetServerResponse
+pub grpc_compio_channelz::pb::GetServerResponse::server: core::option::Option<grpc_compio_channelz::pb::Server>
+impl core::clone::Clone for grpc_compio_channelz::pb::GetServerResponse
+pub fn grpc_compio_channelz::pb::GetServerResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetServerResponse
+pub fn grpc_compio_channelz::pb::GetServerResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetServerResponse
+pub fn grpc_compio_channelz::pb::GetServerResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetServerResponse
+pub fn grpc_compio_channelz::pb::GetServerResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetServerResponse
+impl prost::message::Message for grpc_compio_channelz::pb::GetServerResponse
+pub fn grpc_compio_channelz::pb::GetServerResponse::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetServerResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetServerSocketsRequest
+pub grpc_compio_channelz::pb::GetServerSocketsRequest::max_results: i64
+pub grpc_compio_channelz::pb::GetServerSocketsRequest::server_id: i64
+pub grpc_compio_channelz::pb::GetServerSocketsRequest::start_socket_id: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::GetServerSocketsRequest
+pub fn grpc_compio_channelz::pb::GetServerSocketsRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::GetServerSocketsRequest
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetServerSocketsRequest
+pub fn grpc_compio_channelz::pb::GetServerSocketsRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetServerSocketsRequest
+pub fn grpc_compio_channelz::pb::GetServerSocketsRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetServerSocketsRequest
+pub fn grpc_compio_channelz::pb::GetServerSocketsRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::GetServerSocketsRequest
+pub fn grpc_compio_channelz::pb::GetServerSocketsRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::GetServerSocketsRequest
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetServerSocketsRequest
+impl prost::message::Message for grpc_compio_channelz::pb::GetServerSocketsRequest
+pub fn grpc_compio_channelz::pb::GetServerSocketsRequest::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetServerSocketsRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetServerSocketsResponse
+pub grpc_compio_channelz::pb::GetServerSocketsResponse::end: bool
+pub grpc_compio_channelz::pb::GetServerSocketsResponse::socket_ref: alloc::vec::Vec<grpc_compio_channelz::pb::SocketRef>
+impl core::clone::Clone for grpc_compio_channelz::pb::GetServerSocketsResponse
+pub fn grpc_compio_channelz::pb::GetServerSocketsResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetServerSocketsResponse
+pub fn grpc_compio_channelz::pb::GetServerSocketsResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetServerSocketsResponse
+pub fn grpc_compio_channelz::pb::GetServerSocketsResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetServerSocketsResponse
+pub fn grpc_compio_channelz::pb::GetServerSocketsResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetServerSocketsResponse
+impl prost::message::Message for grpc_compio_channelz::pb::GetServerSocketsResponse
+pub fn grpc_compio_channelz::pb::GetServerSocketsResponse::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetServerSocketsResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetServersRequest
+pub grpc_compio_channelz::pb::GetServersRequest::max_results: i64
+pub grpc_compio_channelz::pb::GetServersRequest::start_server_id: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::GetServersRequest
+pub fn grpc_compio_channelz::pb::GetServersRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::GetServersRequest
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetServersRequest
+pub fn grpc_compio_channelz::pb::GetServersRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetServersRequest
+pub fn grpc_compio_channelz::pb::GetServersRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetServersRequest
+pub fn grpc_compio_channelz::pb::GetServersRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::GetServersRequest
+pub fn grpc_compio_channelz::pb::GetServersRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::GetServersRequest
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetServersRequest
+impl prost::message::Message for grpc_compio_channelz::pb::GetServersRequest
+pub fn grpc_compio_channelz::pb::GetServersRequest::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetServersRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetServersResponse
+pub grpc_compio_channelz::pb::GetServersResponse::end: bool
+pub grpc_compio_channelz::pb::GetServersResponse::server: alloc::vec::Vec<grpc_compio_channelz::pb::Server>
+impl core::clone::Clone for grpc_compio_channelz::pb::GetServersResponse
+pub fn grpc_compio_channelz::pb::GetServersResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetServersResponse
+pub fn grpc_compio_channelz::pb::GetServersResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetServersResponse
+pub fn grpc_compio_channelz::pb::GetServersResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetServersResponse
+pub fn grpc_compio_channelz::pb::GetServersResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetServersResponse
+impl prost::message::Message for grpc_compio_channelz::pb::GetServersResponse
+pub fn grpc_compio_channelz::pb::GetServersResponse::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetServersResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetSocketRequest
+pub grpc_compio_channelz::pb::GetSocketRequest::socket_id: i64
+pub grpc_compio_channelz::pb::GetSocketRequest::summary: bool
+impl core::clone::Clone for grpc_compio_channelz::pb::GetSocketRequest
+pub fn grpc_compio_channelz::pb::GetSocketRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::GetSocketRequest
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetSocketRequest
+pub fn grpc_compio_channelz::pb::GetSocketRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetSocketRequest
+pub fn grpc_compio_channelz::pb::GetSocketRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetSocketRequest
+pub fn grpc_compio_channelz::pb::GetSocketRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::GetSocketRequest
+pub fn grpc_compio_channelz::pb::GetSocketRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::GetSocketRequest
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetSocketRequest
+impl prost::message::Message for grpc_compio_channelz::pb::GetSocketRequest
+pub fn grpc_compio_channelz::pb::GetSocketRequest::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetSocketRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetSocketResponse
+pub grpc_compio_channelz::pb::GetSocketResponse::socket: core::option::Option<grpc_compio_channelz::pb::Socket>
+impl core::clone::Clone for grpc_compio_channelz::pb::GetSocketResponse
+pub fn grpc_compio_channelz::pb::GetSocketResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetSocketResponse
+pub fn grpc_compio_channelz::pb::GetSocketResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetSocketResponse
+pub fn grpc_compio_channelz::pb::GetSocketResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetSocketResponse
+pub fn grpc_compio_channelz::pb::GetSocketResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetSocketResponse
+impl prost::message::Message for grpc_compio_channelz::pb::GetSocketResponse
+pub fn grpc_compio_channelz::pb::GetSocketResponse::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetSocketResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetSubchannelRequest
+pub grpc_compio_channelz::pb::GetSubchannelRequest::subchannel_id: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::GetSubchannelRequest
+pub fn grpc_compio_channelz::pb::GetSubchannelRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::GetSubchannelRequest
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetSubchannelRequest
+pub fn grpc_compio_channelz::pb::GetSubchannelRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetSubchannelRequest
+pub fn grpc_compio_channelz::pb::GetSubchannelRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetSubchannelRequest
+pub fn grpc_compio_channelz::pb::GetSubchannelRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::GetSubchannelRequest
+pub fn grpc_compio_channelz::pb::GetSubchannelRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::GetSubchannelRequest
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetSubchannelRequest
+impl prost::message::Message for grpc_compio_channelz::pb::GetSubchannelRequest
+pub fn grpc_compio_channelz::pb::GetSubchannelRequest::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetSubchannelRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetSubchannelResponse
+pub grpc_compio_channelz::pb::GetSubchannelResponse::subchannel: core::option::Option<grpc_compio_channelz::pb::Subchannel>
+impl core::clone::Clone for grpc_compio_channelz::pb::GetSubchannelResponse
+pub fn grpc_compio_channelz::pb::GetSubchannelResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetSubchannelResponse
+pub fn grpc_compio_channelz::pb::GetSubchannelResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetSubchannelResponse
+pub fn grpc_compio_channelz::pb::GetSubchannelResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetSubchannelResponse
+pub fn grpc_compio_channelz::pb::GetSubchannelResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetSubchannelResponse
+impl prost::message::Message for grpc_compio_channelz::pb::GetSubchannelResponse
+pub fn grpc_compio_channelz::pb::GetSubchannelResponse::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetSubchannelResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetTopChannelsRequest
+pub grpc_compio_channelz::pb::GetTopChannelsRequest::max_results: i64
+pub grpc_compio_channelz::pb::GetTopChannelsRequest::start_channel_id: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::GetTopChannelsRequest
+pub fn grpc_compio_channelz::pb::GetTopChannelsRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::GetTopChannelsRequest
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetTopChannelsRequest
+pub fn grpc_compio_channelz::pb::GetTopChannelsRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetTopChannelsRequest
+pub fn grpc_compio_channelz::pb::GetTopChannelsRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetTopChannelsRequest
+pub fn grpc_compio_channelz::pb::GetTopChannelsRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::GetTopChannelsRequest
+pub fn grpc_compio_channelz::pb::GetTopChannelsRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::GetTopChannelsRequest
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetTopChannelsRequest
+impl prost::message::Message for grpc_compio_channelz::pb::GetTopChannelsRequest
+pub fn grpc_compio_channelz::pb::GetTopChannelsRequest::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetTopChannelsRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::GetTopChannelsResponse
+pub grpc_compio_channelz::pb::GetTopChannelsResponse::channel: alloc::vec::Vec<grpc_compio_channelz::pb::Channel>
+pub grpc_compio_channelz::pb::GetTopChannelsResponse::end: bool
+impl core::clone::Clone for grpc_compio_channelz::pb::GetTopChannelsResponse
+pub fn grpc_compio_channelz::pb::GetTopChannelsResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::GetTopChannelsResponse
+pub fn grpc_compio_channelz::pb::GetTopChannelsResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::GetTopChannelsResponse
+pub fn grpc_compio_channelz::pb::GetTopChannelsResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::GetTopChannelsResponse
+pub fn grpc_compio_channelz::pb::GetTopChannelsResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::GetTopChannelsResponse
+impl prost::message::Message for grpc_compio_channelz::pb::GetTopChannelsResponse
+pub fn grpc_compio_channelz::pb::GetTopChannelsResponse::clear(&mut self)
+pub fn grpc_compio_channelz::pb::GetTopChannelsResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::Security
+pub grpc_compio_channelz::pb::Security::model: core::option::Option<grpc_compio_channelz::pb::security::Model>
+impl core::clone::Clone for grpc_compio_channelz::pb::Security
+pub fn grpc_compio_channelz::pb::Security::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::Security
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::Security
+pub fn grpc_compio_channelz::pb::Security::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::Security
+pub fn grpc_compio_channelz::pb::Security::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::Security
+pub fn grpc_compio_channelz::pb::Security::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::Security
+pub fn grpc_compio_channelz::pb::Security::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::Security
+impl prost::message::Message for grpc_compio_channelz::pb::Security
+pub fn grpc_compio_channelz::pb::Security::clear(&mut self)
+pub fn grpc_compio_channelz::pb::Security::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::Server
+pub grpc_compio_channelz::pb::Server::data: core::option::Option<grpc_compio_channelz::pb::ServerData>
+pub grpc_compio_channelz::pb::Server::listen_socket: alloc::vec::Vec<grpc_compio_channelz::pb::SocketRef>
+pub grpc_compio_channelz::pb::Server::ref: core::option::Option<grpc_compio_channelz::pb::ServerRef>
+impl core::clone::Clone for grpc_compio_channelz::pb::Server
+pub fn grpc_compio_channelz::pb::Server::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::Server
+pub fn grpc_compio_channelz::pb::Server::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::Server
+pub fn grpc_compio_channelz::pb::Server::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::Server
+pub fn grpc_compio_channelz::pb::Server::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::Server
+impl prost::message::Message for grpc_compio_channelz::pb::Server
+pub fn grpc_compio_channelz::pb::Server::clear(&mut self)
+pub fn grpc_compio_channelz::pb::Server::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::ServerData
+pub grpc_compio_channelz::pb::ServerData::calls_failed: i64
+pub grpc_compio_channelz::pb::ServerData::calls_started: i64
+pub grpc_compio_channelz::pb::ServerData::calls_succeeded: i64
+pub grpc_compio_channelz::pb::ServerData::last_call_started_timestamp: core::option::Option<prost_types::protobuf::Timestamp>
+pub grpc_compio_channelz::pb::ServerData::trace: core::option::Option<grpc_compio_channelz::pb::ChannelTrace>
+impl core::clone::Clone for grpc_compio_channelz::pb::ServerData
+pub fn grpc_compio_channelz::pb::ServerData::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::ServerData
+pub fn grpc_compio_channelz::pb::ServerData::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::ServerData
+pub fn grpc_compio_channelz::pb::ServerData::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::ServerData
+pub fn grpc_compio_channelz::pb::ServerData::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::ServerData
+impl prost::message::Message for grpc_compio_channelz::pb::ServerData
+pub fn grpc_compio_channelz::pb::ServerData::clear(&mut self)
+pub fn grpc_compio_channelz::pb::ServerData::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::ServerRef
+pub grpc_compio_channelz::pb::ServerRef::name: alloc::string::String
+pub grpc_compio_channelz::pb::ServerRef::server_id: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::ServerRef
+pub fn grpc_compio_channelz::pb::ServerRef::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::ServerRef
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::ServerRef
+pub fn grpc_compio_channelz::pb::ServerRef::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::ServerRef
+pub fn grpc_compio_channelz::pb::ServerRef::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::ServerRef
+pub fn grpc_compio_channelz::pb::ServerRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::ServerRef
+pub fn grpc_compio_channelz::pb::ServerRef::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::ServerRef
+impl prost::message::Message for grpc_compio_channelz::pb::ServerRef
+pub fn grpc_compio_channelz::pb::ServerRef::clear(&mut self)
+pub fn grpc_compio_channelz::pb::ServerRef::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::Socket
+pub grpc_compio_channelz::pb::Socket::data: core::option::Option<grpc_compio_channelz::pb::SocketData>
+pub grpc_compio_channelz::pb::Socket::local: core::option::Option<grpc_compio_channelz::pb::Address>
+pub grpc_compio_channelz::pb::Socket::ref: core::option::Option<grpc_compio_channelz::pb::SocketRef>
+pub grpc_compio_channelz::pb::Socket::remote: core::option::Option<grpc_compio_channelz::pb::Address>
+pub grpc_compio_channelz::pb::Socket::remote_name: alloc::string::String
+pub grpc_compio_channelz::pb::Socket::security: core::option::Option<grpc_compio_channelz::pb::Security>
+impl core::clone::Clone for grpc_compio_channelz::pb::Socket
+pub fn grpc_compio_channelz::pb::Socket::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::Socket
+pub fn grpc_compio_channelz::pb::Socket::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::Socket
+pub fn grpc_compio_channelz::pb::Socket::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::Socket
+pub fn grpc_compio_channelz::pb::Socket::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::Socket
+impl prost::message::Message for grpc_compio_channelz::pb::Socket
+pub fn grpc_compio_channelz::pb::Socket::clear(&mut self)
+pub fn grpc_compio_channelz::pb::Socket::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::SocketData
+pub grpc_compio_channelz::pb::SocketData::keep_alives_sent: i64
+pub grpc_compio_channelz::pb::SocketData::last_local_stream_created_timestamp: core::option::Option<prost_types::protobuf::Timestamp>
+pub grpc_compio_channelz::pb::SocketData::last_message_received_timestamp: core::option::Option<prost_types::protobuf::Timestamp>
+pub grpc_compio_channelz::pb::SocketData::last_message_sent_timestamp: core::option::Option<prost_types::protobuf::Timestamp>
+pub grpc_compio_channelz::pb::SocketData::last_remote_stream_created_timestamp: core::option::Option<prost_types::protobuf::Timestamp>
+pub grpc_compio_channelz::pb::SocketData::local_flow_control_window: core::option::Option<i64>
+pub grpc_compio_channelz::pb::SocketData::messages_received: i64
+pub grpc_compio_channelz::pb::SocketData::messages_sent: i64
+pub grpc_compio_channelz::pb::SocketData::option: alloc::vec::Vec<grpc_compio_channelz::pb::SocketOption>
+pub grpc_compio_channelz::pb::SocketData::peer_max_concurrent_streams: u32
+pub grpc_compio_channelz::pb::SocketData::received_goaway_error: core::option::Option<u32>
+pub grpc_compio_channelz::pb::SocketData::remote_flow_control_window: core::option::Option<i64>
+pub grpc_compio_channelz::pb::SocketData::streams_failed: i64
+pub grpc_compio_channelz::pb::SocketData::streams_started: i64
+pub grpc_compio_channelz::pb::SocketData::streams_succeeded: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::SocketData
+pub fn grpc_compio_channelz::pb::SocketData::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::SocketData
+pub fn grpc_compio_channelz::pb::SocketData::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::SocketData
+pub fn grpc_compio_channelz::pb::SocketData::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::SocketData
+pub fn grpc_compio_channelz::pb::SocketData::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::SocketData
+impl prost::message::Message for grpc_compio_channelz::pb::SocketData
+pub fn grpc_compio_channelz::pb::SocketData::clear(&mut self)
+pub fn grpc_compio_channelz::pb::SocketData::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::SocketOption
+pub grpc_compio_channelz::pb::SocketOption::additional: core::option::Option<prost_types::protobuf::Any>
+pub grpc_compio_channelz::pb::SocketOption::name: alloc::string::String
+pub grpc_compio_channelz::pb::SocketOption::value: alloc::string::String
+impl core::clone::Clone for grpc_compio_channelz::pb::SocketOption
+pub fn grpc_compio_channelz::pb::SocketOption::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::SocketOption
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::SocketOption
+pub fn grpc_compio_channelz::pb::SocketOption::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::SocketOption
+pub fn grpc_compio_channelz::pb::SocketOption::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::SocketOption
+pub fn grpc_compio_channelz::pb::SocketOption::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::SocketOption
+pub fn grpc_compio_channelz::pb::SocketOption::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::SocketOption
+impl prost::message::Message for grpc_compio_channelz::pb::SocketOption
+pub fn grpc_compio_channelz::pb::SocketOption::clear(&mut self)
+pub fn grpc_compio_channelz::pb::SocketOption::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::SocketOptionLinger
+pub grpc_compio_channelz::pb::SocketOptionLinger::active: bool
+pub grpc_compio_channelz::pb::SocketOptionLinger::duration: core::option::Option<prost_types::protobuf::Duration>
+impl core::clone::Clone for grpc_compio_channelz::pb::SocketOptionLinger
+pub fn grpc_compio_channelz::pb::SocketOptionLinger::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::SocketOptionLinger
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::SocketOptionLinger
+pub fn grpc_compio_channelz::pb::SocketOptionLinger::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::SocketOptionLinger
+pub fn grpc_compio_channelz::pb::SocketOptionLinger::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::SocketOptionLinger
+pub fn grpc_compio_channelz::pb::SocketOptionLinger::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::SocketOptionLinger
+pub fn grpc_compio_channelz::pb::SocketOptionLinger::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::SocketOptionLinger
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::SocketOptionLinger
+impl prost::message::Message for grpc_compio_channelz::pb::SocketOptionLinger
+pub fn grpc_compio_channelz::pb::SocketOptionLinger::clear(&mut self)
+pub fn grpc_compio_channelz::pb::SocketOptionLinger::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::SocketOptionTcpInfo
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_advmss: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_ato: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_backoff: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_ca_state: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_fackets: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_last_ack_recv: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_last_ack_sent: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_last_data_recv: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_last_data_sent: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_lost: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_options: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_pmtu: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_probes: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_rcv_mss: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_rcv_ssthresh: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_rcv_wscale: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_reordering: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_retrans: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_retransmits: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_rto: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_rtt: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_rttvar: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_sacked: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_snd_cwnd: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_snd_mss: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_snd_ssthresh: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_snd_wscale: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_state: u32
+pub grpc_compio_channelz::pb::SocketOptionTcpInfo::tcpi_unacked: u32
+impl core::clone::Clone for grpc_compio_channelz::pb::SocketOptionTcpInfo
+pub fn grpc_compio_channelz::pb::SocketOptionTcpInfo::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::SocketOptionTcpInfo
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::SocketOptionTcpInfo
+pub fn grpc_compio_channelz::pb::SocketOptionTcpInfo::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::SocketOptionTcpInfo
+pub fn grpc_compio_channelz::pb::SocketOptionTcpInfo::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::SocketOptionTcpInfo
+pub fn grpc_compio_channelz::pb::SocketOptionTcpInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::SocketOptionTcpInfo
+pub fn grpc_compio_channelz::pb::SocketOptionTcpInfo::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::SocketOptionTcpInfo
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::SocketOptionTcpInfo
+impl prost::message::Message for grpc_compio_channelz::pb::SocketOptionTcpInfo
+pub fn grpc_compio_channelz::pb::SocketOptionTcpInfo::clear(&mut self)
+pub fn grpc_compio_channelz::pb::SocketOptionTcpInfo::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::SocketOptionTimeout
+pub grpc_compio_channelz::pb::SocketOptionTimeout::duration: core::option::Option<prost_types::protobuf::Duration>
+impl core::clone::Clone for grpc_compio_channelz::pb::SocketOptionTimeout
+pub fn grpc_compio_channelz::pb::SocketOptionTimeout::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::SocketOptionTimeout
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::SocketOptionTimeout
+pub fn grpc_compio_channelz::pb::SocketOptionTimeout::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::SocketOptionTimeout
+pub fn grpc_compio_channelz::pb::SocketOptionTimeout::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::SocketOptionTimeout
+pub fn grpc_compio_channelz::pb::SocketOptionTimeout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::SocketOptionTimeout
+pub fn grpc_compio_channelz::pb::SocketOptionTimeout::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_channelz::pb::SocketOptionTimeout
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::SocketOptionTimeout
+impl prost::message::Message for grpc_compio_channelz::pb::SocketOptionTimeout
+pub fn grpc_compio_channelz::pb::SocketOptionTimeout::clear(&mut self)
+pub fn grpc_compio_channelz::pb::SocketOptionTimeout::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::SocketRef
+pub grpc_compio_channelz::pb::SocketRef::name: alloc::string::String
+pub grpc_compio_channelz::pb::SocketRef::socket_id: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::SocketRef
+pub fn grpc_compio_channelz::pb::SocketRef::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::SocketRef
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::SocketRef
+pub fn grpc_compio_channelz::pb::SocketRef::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::SocketRef
+pub fn grpc_compio_channelz::pb::SocketRef::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::SocketRef
+pub fn grpc_compio_channelz::pb::SocketRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::SocketRef
+pub fn grpc_compio_channelz::pb::SocketRef::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::SocketRef
+impl prost::message::Message for grpc_compio_channelz::pb::SocketRef
+pub fn grpc_compio_channelz::pb::SocketRef::clear(&mut self)
+pub fn grpc_compio_channelz::pb::SocketRef::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::Subchannel
+pub grpc_compio_channelz::pb::Subchannel::channel_ref: alloc::vec::Vec<grpc_compio_channelz::pb::ChannelRef>
+pub grpc_compio_channelz::pb::Subchannel::data: core::option::Option<grpc_compio_channelz::pb::ChannelData>
+pub grpc_compio_channelz::pb::Subchannel::ref: core::option::Option<grpc_compio_channelz::pb::SubchannelRef>
+pub grpc_compio_channelz::pb::Subchannel::socket_ref: alloc::vec::Vec<grpc_compio_channelz::pb::SocketRef>
+pub grpc_compio_channelz::pb::Subchannel::subchannel_ref: alloc::vec::Vec<grpc_compio_channelz::pb::SubchannelRef>
+impl core::clone::Clone for grpc_compio_channelz::pb::Subchannel
+pub fn grpc_compio_channelz::pb::Subchannel::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::Subchannel
+pub fn grpc_compio_channelz::pb::Subchannel::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::Subchannel
+pub fn grpc_compio_channelz::pb::Subchannel::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::Subchannel
+pub fn grpc_compio_channelz::pb::Subchannel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::Subchannel
+impl prost::message::Message for grpc_compio_channelz::pb::Subchannel
+pub fn grpc_compio_channelz::pb::Subchannel::clear(&mut self)
+pub fn grpc_compio_channelz::pb::Subchannel::encoded_len(&self) -> usize
+pub struct grpc_compio_channelz::pb::SubchannelRef
+pub grpc_compio_channelz::pb::SubchannelRef::name: alloc::string::String
+pub grpc_compio_channelz::pb::SubchannelRef::subchannel_id: i64
+impl core::clone::Clone for grpc_compio_channelz::pb::SubchannelRef
+pub fn grpc_compio_channelz::pb::SubchannelRef::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_channelz::pb::SubchannelRef
+impl core::cmp::PartialEq for grpc_compio_channelz::pb::SubchannelRef
+pub fn grpc_compio_channelz::pb::SubchannelRef::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_channelz::pb::SubchannelRef
+pub fn grpc_compio_channelz::pb::SubchannelRef::default() -> Self
+impl core::fmt::Debug for grpc_compio_channelz::pb::SubchannelRef
+pub fn grpc_compio_channelz::pb::SubchannelRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_channelz::pb::SubchannelRef
+pub fn grpc_compio_channelz::pb::SubchannelRef::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_channelz::pb::SubchannelRef
+impl prost::message::Message for grpc_compio_channelz::pb::SubchannelRef
+pub fn grpc_compio_channelz::pb::SubchannelRef::clear(&mut self)
+pub fn grpc_compio_channelz::pb::SubchannelRef::encoded_len(&self) -> usize
+pub const grpc_compio_channelz::pb::FILE_DESCRIPTOR_SET: &[u8]
+pub struct grpc_compio_channelz::ChannelzClient<T>
+impl grpc_compio_channelz::pb::channelz_client::ChannelzClient<grpc_compio::client::Channel>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl<T: grpc_compio::client::GrpcService> grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_channel(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetChannelRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetChannelResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_server(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetServerRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServerResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_server_sockets(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetServerSocketsRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServerSocketsResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_servers(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetServersRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServersResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_socket(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetSocketRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetSocketResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_subchannel(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetSubchannelRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetSubchannelResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::get_top_channels(&self, impl grpc_compio::request::IntoRequest<grpc_compio_channelz::pb::GetTopChannelsRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetTopChannelsResponse>, grpc_compio::status::Status>
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::new(T) -> Self
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::with_interceptor<F>(T, F) -> grpc_compio_channelz::pb::channelz_client::ChannelzClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::clone::Clone> core::clone::Clone for grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::clone(&self) -> Self
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>
+pub fn grpc_compio_channelz::pb::channelz_client::ChannelzClient<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_channelz::ChannelzServer<T>
+impl<T> grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::new(T) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_channelz::pb::channelz_server::Channelz> grpc_compio::server::Service for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+pub async fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
+pub const grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::NAME: &'static str
+pub struct grpc_compio_channelz::ChannelzService
+impl grpc_compio_channelz::ChannelzService
+pub fn grpc_compio_channelz::ChannelzService::new(grpc_compio::channelz::Channelz) -> Self
+impl core::clone::Clone for grpc_compio_channelz::ChannelzService
+pub fn grpc_compio_channelz::ChannelzService::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_channelz::ChannelzService
+pub fn grpc_compio_channelz::ChannelzService::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio_channelz::pb::channelz_server::Channelz for grpc_compio_channelz::ChannelzService
+pub async fn grpc_compio_channelz::ChannelzService::get_channel(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetChannelRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetChannelResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_server(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetServerRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServerResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_server_sockets(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetServerSocketsRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServerSocketsResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_servers(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetServersRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetServersResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_socket(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetSocketRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetSocketResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_subchannel(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetSubchannelRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetSubchannelResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_channelz::ChannelzService::get_top_channels(&self, grpc_compio::request::Request<grpc_compio_channelz::pb::GetTopChannelsRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_channelz::pb::GetTopChannelsResponse>, grpc_compio::status::Status>
