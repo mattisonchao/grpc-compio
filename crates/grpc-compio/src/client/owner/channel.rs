@@ -127,6 +127,9 @@ pub(crate) struct ChannelOwner {
     /// again after `Close`.
     active: bool,
     resolver_started: bool,
+    /// A call asked to connect before the policy had endpoints: it waits
+    /// for the policy to leave idle, so the first update makes it.
+    wants_connection: bool,
     /// The latest resolver result, handed to the policy when it becomes
     /// active.
     latest: Option<Result<ResolverUpdate, Status>>,
@@ -163,6 +166,7 @@ impl ChannelOwner {
             picker: fixed_picker(&Connectivity::Idle),
             active: false,
             resolver_started: false,
+            wants_connection: false,
             latest: None,
             rng,
             out: Output::default(),
@@ -234,12 +238,14 @@ impl ChannelOwner {
                     self.resolver_started = true;
                     out.push(Action::StartResolver);
                 }
+                self.wants_connection = true;
                 if !self.active {
                     self.active = true;
                     if let Some(update) = self.latest.clone() {
                         self.apply(update, now, out);
                     }
                 } else if matches!(self.state, Connectivity::Idle) {
+                    self.wants_connection = false;
                     self.lb.exit_idle(now, &mut self.out);
                     self.drain(out);
                 }
@@ -297,6 +303,7 @@ impl ChannelOwner {
             }
             Event::Close => {
                 self.active = false;
+                self.wants_connection = false;
                 for id in std::mem::take(&mut self.subchannels).into_keys() {
                     out.push(Action::CloseSubchannel { id });
                 }
@@ -414,6 +421,14 @@ impl ChannelOwner {
             &mut self.out,
         );
         self.drain(out);
+        // A call waits on the idle picker it saw before this update. If the
+        // policy kept that same picker (a lazy one), nothing wakes the call:
+        // leave idle for it now.
+        let unchanged = Rc::ptr_eq(&self.picker, &fixed_picker(&Connectivity::Idle));
+        if std::mem::take(&mut self.wants_connection) && unchanged {
+            self.lb.exit_idle(now, &mut self.out);
+            self.drain(out);
+        }
         for id in removed {
             if let Some(sub) = self.subchannels.remove(&id) {
                 self.by_target.remove(&sub.target);

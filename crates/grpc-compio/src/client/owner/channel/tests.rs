@@ -584,3 +584,21 @@ fn resolver_errors_and_empty_lists_are_transient_failures() {
         assert_eq!(h.state(), Idle, "{policy:?}");
     }
 }
+
+#[test]
+fn a_call_before_the_first_update_wakes_a_policy_that_stays_idle() {
+    use crate::client::balance::policies::{EndpointShardingConfig, Registry as Policies};
+    let pick_first = Policies::default()
+        .parse_json(r#"[{"pick_first": {}}]"#)
+        .unwrap();
+    // Lazy children: idle until asked.
+    let lazy = Policy::from_config(Rc::new(EndpointShardingConfig::new(pick_first, true)));
+    let mut h = H::new(lazy);
+    assert_eq!(h.ev(Event::ExitIdle), ["start resolver"]);
+    let out = h.resolved(&[1, 2]);
+    assert!(out.contains(&"connect 1".to_owned()), "{out:?}");
+    assert!(out.contains(&"connect 2".to_owned()), "{out:?}");
+    // With no call waiting, a new endpoint's lazy child stays idle.
+    let out = h.resolved(&[1, 2, 3]);
+    assert!(!out.contains(&"connect 3".to_owned()), "{out:?}");
+}
