@@ -169,7 +169,7 @@ The interface stays crate-private until a second network transport exists, so it
 
 Among other gRPC implementations only grpc-dotnet speaks gRPC over HTTP/3 (G2). grpc-go, grpc-java (except through Cronet on Android) and gRPC C++ do not. So the first users are our own client and server. That covers a Rust client talking to a grpc-compio server, and grpc-compio servers talking to each other (for example, replication).
 
-- **One server, both transports.** A server can listen on TCP (h2) and on UDP (HTTP/3) on the same port number. The same services and the same per-core model serve both. Go, Java, C++ and tonic clients keep using h2 with no change.
+- **One server, both transports.** A server can listen on TCP (h2) and on UDP (HTTP/3) on the same port number (milestone 15). HTTP/3 always needs a TLS config, even when h2 runs in plain text. The same services and the same per-core model serve both. Go, Java, C++ and tonic clients keep using h2 with no change.
 - **How a client finds out:**
   - explicitly, with `Endpoint::http3(true)`, when the server is known to support it,
   - automatically: the server adds `alt-svc: h3=":<port>"` to its h2 responses, the standard way HTTP advertises HTTP/3. The client caches it per server (for the `ma` lifetime it gives) and moves new calls to HTTP/3.
@@ -547,7 +547,24 @@ Each forked file starts with a line naming its source and version (for example, 
 
 Then **0.1.0** goes to crates.io.
 
-### 0.2.0 and later
+### 0.2.0: core routing, HTTP/3 and platform basics
+
+11. **Health and reflection.** `grpc-compio-health` (`Check`, `Watch`, client-side health checks), the reflection service (v1 and v1alpha), with interop against C++, Go and Rust.
+12. **Compression.** gzip, deflate and zstd behind features, `send_compressed`/`accept_compressed`, and the four compression interop cases.
+13. **More transports through the boundary.** Unix domain sockets and the in-process transport. This proves the transport boundary (section 5) with a second and third implementation before HTTP/3 needs it.
+14. **HTTP/3 transport** (`http3` feature, experimental). gRFC G2 on `compio-quic` and its `h3` support: server and client, one QUIC endpoint per core on a reuse-port UDP socket. TLS is required: `http3(true)` without a TLS config is refused by the builder with a clear error, because QUIC always encrypts.
+15. **h2 and HTTP/3 together.** One server serves both at the same time on the same port number (TCP and UDP), with the same router and service instances on each core:
+    - `alt-svc` on h2 responses, and client discovery, caching and fallback to h2 with backoff,
+    - one shutdown signal drains both transports,
+    - deadlines, interceptors, observers and flow-control rules are the same on both, checked by running the whole call suite on each transport.
+
+    Tests: our client against our server over each transport and with both enabled; a fallback test with UDP blocked; grpc-dotnet in the HTTP/3 interop matrix.
+16. **Core routing, server side, and tap.** `CoreGroup`, `Placement` (hash, buckets, custom), `route_by` with redirect and bounce (section 9), on both transports.
+17. **Core routing, client side.** Per-core ports, the `Placement` service, `CoreAwareChannel`, golden `key → core` vectors.
+
+Then **0.2.0** goes to crates.io.
+
+### After 0.2
 
 The goal is a full-featured gRPC implementation. [FEATURES.md](FEATURES.md) lists every component of gRPC C++ core (the reference), cross-checked with grpc-go, grpc-rust and tonic, and gives each one a phase:
 
