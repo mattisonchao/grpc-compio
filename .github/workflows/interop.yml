@@ -3,16 +3,22 @@ name: Interop
 # Cross-implementation interop matrix: the official C++, Go and Rust (tonic
 # and grpc crate) interop clients run against each other's servers through
 # scripts/interop/validate.sh, and grpc-compio's own interop client and
-# server (interop/compio) run against all of them in both directions.
+# server (interop/compio) run against all of them in both directions. With
+# phase 0.2, health and reflection run against grpc-go and gRPC C++, and
+# gRPC over HTTP/3 against grpc-dotnet.
 # Manual runs only for now.
 on:
   workflow_dispatch:
     inputs:
       phase:
         description: Release phases whose cases run (run.sh --phase)
-        default: "0.1"
+        default: "0.1,0.2"
       cpp:
         description: Include gRPC C++ (a long Bazel build when not cached)
+        type: boolean
+        default: true
+      dotnet:
+        description: Include grpc-dotnet for the HTTP/3 interop (phase 0.2)
         type: boolean
         default: true
 
@@ -39,7 +45,7 @@ jobs:
           build-args: |
             GRPC_CPP_VERSION=${{ env.GRPC_CPP_VERSION }}
             BAZELISK_VERSION=${{ env.BAZELISK_VERSION }}
-          tags: grpc-compio-interop-cpp:${{ env.GRPC_CPP_VERSION }}
+          tags: grpc-compio-interop-cpp:${{ env.GRPC_CPP_VERSION }}-cli
           outputs: type=docker,dest=${{ runner.temp }}/cpp-image.tar
           cache-from: type=gha,scope=interop-cpp-${{ env.GRPC_CPP_VERSION }}
           cache-to: type=gha,mode=max,scope=interop-cpp-${{ env.GRPC_CPP_VERSION }}
@@ -91,6 +97,9 @@ jobs:
         run: |
           docker load -i "${{ runner.temp }}/cpp-image.tar"
           scripts/interop/build-cpp.sh
+      - name: Build grpc-dotnet interop (HTTP/3)
+        if: ${{ inputs.dotnet }}
+        run: scripts/interop/build-dotnet.sh
 
       - name: Run the matrix
         run: |

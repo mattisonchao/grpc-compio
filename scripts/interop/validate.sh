@@ -11,7 +11,8 @@
 #                          (default: every one whose binaries are built)
 #       --clients LIST     clients only (overrides --impls for clients)
 #       --servers LIST     servers only (overrides --impls for servers)
-#   -p, --phase LIST       passed to run.sh (default 0.1)
+#   -p, --phase LIST       passed to run.sh (default 0.1,0.2: every shipped
+#                          phase; 0.2 also runs introspect.sh and http3.sh)
 #   -t, --timeout SECONDS  per-case timeout, passed to run.sh (default 120)
 #       --base-port PORT   first server port (default 10100)
 #   -r, --report FILE      also write a Markdown summary table to FILE
@@ -37,13 +38,16 @@ declare -A UNSUPPORTED=(
 # Cases a server cannot serve at its pinned version. None of the official
 # servers fills in the peer socket address (fill_peer_socket_address), which
 # max_concurrent_streams_connection_scaling checks; grpc-compio's server must.
-# Only the C++ server compresses responses on request and rejects a
-# mis-flagged compressed stream message (the Go server checks unary only),
-# and the grpc-rust servers send no ORCA load reports.
+# Only the C++ server takes gzip requests and checks expect_compressed: the
+# Go and grpc-rust servers answer a gzip request UNIMPLEMENTED ("decompressor
+# is not installed") and accept an uncompressed message marked
+# expect_compressed, where the case wants INVALID_ARGUMENT (gRPC C++'s client
+# logs "probe failed" against them and passes without the compressed
+# calls). The grpc-rust servers send no ORCA load reports.
 declare -A SERVER_UNSUPPORTED=(
-  [go]="max_concurrent_streams_connection_scaling,server_compressed_unary,client_compressed_streaming,server_compressed_streaming"
-  [rust-tonic]="max_concurrent_streams_connection_scaling,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
-  [rust-grpc]="max_concurrent_streams_connection_scaling,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
+  [go]="max_concurrent_streams_connection_scaling,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming"
+  [rust-tonic]="max_concurrent_streams_connection_scaling,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
+  [rust-grpc]="max_concurrent_streams_connection_scaling,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
   [cpp]="max_concurrent_streams_connection_scaling"
   [compio]=""
 )
@@ -88,7 +92,7 @@ built() {
   [[ -x "${client}" && -x "${server}" ]]
 }
 
-impls_csv="" clients_csv="" servers_csv="" phase=0.1 timeout_s=120 port=10100 report=""
+impls_csv="" clients_csv="" servers_csv="" phase=0.1,0.2 timeout_s=120 port=10100 report=""
 while (($#)); do
   case "$1" in
     -i|--impls) impls_csv="$2"; shift 2 ;;
@@ -174,21 +178,22 @@ for s in "${servers[@]}"; do
   stop_server
 done
 
-# Health and reflection (0.2) run outside the case matrix: the official
-# interop clients have no such cases.
+# Health and reflection, and HTTP/3 (0.2), run outside the case matrix: the
+# official interop clients have no health or reflection cases, and only
+# grpc-dotnet speaks gRPC over HTTP/3.
 if [[ ",${phase}," == *",0.2,"* ]]; then
   echo
-  "$(dirname "$0")/introspect.sh" --base-port $((port + 10))   # HTTP/3 with grpc-dotnet, when its image is built (build-dotnet.sh).
+  "$(dirname "$0")/introspect.sh" --base-port $((port + 10)) | tee "${logs}/introspect.txt"
+  ((PIPESTATUS[0])) && failed_pairs+=("health-and-reflection")
+  echo
+  # HTTP/3 with grpc-dotnet, when its image is built (build-dotnet.sh).
   if [[ -x "${INTEROP_BIN}/dotnet-interop-client" ]]; then
-    echo
     "$(dirname "$0")/http3.sh" --base-port $((port + 20)) -t "${timeout_s}" | tee "${logs}/http3.txt"
     ((PIPESTATUS[0])) && failed_pairs+=("http3-dotnet")
+    echo
   else
     log "skipping the HTTP/3 interop: run build-dotnet.sh"
   fi
-| tee "${logs}/introspect.txt"
-  ((PIPESTATUS[0])) && failed_pairs+=("health-and-reflection")
-  echo
 fi
 
 table="$(printf '| Client | Server | Result | Failed cases |\n| --- | --- | --- | --- |\n'; printf '%s\n' "${rows[@]}")"
