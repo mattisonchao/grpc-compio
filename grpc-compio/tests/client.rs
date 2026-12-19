@@ -257,6 +257,57 @@ fn deadline_exceeded_drops_server_handler() {
 }
 
 #[test]
+fn cancellation_handle_cancels_the_call() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let dropped = svc.dropped.clone();
+        let server = start(svc, Server::builder()).await;
+        let c = client(server.addr);
+        let mut req = Request::new(num(0));
+        let handle = req.cancellation_handle();
+        let canceller = rt::spawn(async move {
+            rt::sleep(Duration::from_millis(50)).await;
+            handle.cancel();
+        });
+        let start = rt::now();
+        let err = c
+            .unary(req, "/test.Svc/Sleep", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Cancelled, "{err:?}");
+        assert!(rt::now() - start < Duration::from_secs(5));
+        canceller.await.unwrap();
+        for _ in 0..100 {
+            if dropped.get() {
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            dropped.get(),
+            "the stream is reset, so the server handler is dropped"
+        );
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_call_cancelled_before_it_starts_fails_at_once() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let mut req = Request::new(num(1));
+        req.cancellation_handle().cancel();
+        let err = c
+            .unary(req, "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Cancelled, "{err:?}");
+        server.shutdown().await;
+    });
+}
+
+#[test]
 fn endpoint_timeout_is_the_default_deadline() {
     rt::test(|| async {
         let server = start(Svc::default(), Server::builder()).await;
