@@ -173,3 +173,7 @@ publish:
 # deep simulator run (1024 seeds) runs in CI on every push to main or a release
 # branch, and the release workflow publishes only a commit whose CI passed.
 release-check: check interop publish-check
+
+# Check that relative links in the Markdown files point at files that exist.
+doc-links:
+    python3 scripts/doc-links.py

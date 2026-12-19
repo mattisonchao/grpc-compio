@@ -1,34 +1,71 @@
 name: CI
 
+# Pull requests run a fast set on Linux; a pull request that changes only
+# documentation runs only the docs check. Pushes to main and release branches
+# run everything: macOS, arm64, and 1024 simulator seeds per test. A release
+# publishes only a commit whose push CI passed.
+#
+# Branch protection requires one check, `ci-result`, which passes when every
+# job passed or was skipped on purpose.
 on:
-  # Every pull request runs CI, docs-only ones too: main requires these checks.
   pull_request:
-  # Every push to main or a release branch (release/0.4, ...) runs CI,
-  # docs-only ones too: a release publishes only a commit whose CI passed.
   push:
     branches: [main, "release/**"]
 
-# A newer push to the same branch replaces a run still in progress.
+# A newer push to a pull request replaces its run in progress. Runs on main and
+# release branches are never cancelled: each commit there needs its own result.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
-
 # Every step runs a recipe of the root justfile, so CI and a local
 # `just check` do the same thing.
 jobs:
+  # Decides whether the code jobs run: on pushes always; on a pull request
+  # unless every changed file is documentation (*.md, assets/, LICENSE).
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+      - id: diff
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The checkout is the merge commit; its first parent is the base.
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          echo "${changed}"
+          code=$(echo "${changed}" | grep -Ev '(\.md$|^assets/|^LICENSE$)' | grep -q . && echo true || echo false)
+          echo "code=${code}" | tee -a "$GITHUB_OUTPUT"
+
+  docs:
+    name: docs links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/doc-links.py
+
   check:
     name: check (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # Linux on x86_64 and arm64, and macOS.
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        # Pull requests: Linux x86_64. Pushes: also arm64 and macOS.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -51,6 +88,8 @@ jobs:
 
   features:
     name: client only, server only
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,6 +104,8 @@ jobs:
 
   msrv:
     name: msrv (1.88)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,13 +116,30 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: just check-default
 
+  polling:
+    name: compio polling driver
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+      - run: just test-polling
+
   sim:
     name: deterministic runtime, 64 seeds (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        # Pull requests: Linux x86_64. Pushes: also arm64.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","ubuntu-24.04-arm"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -97,8 +155,7 @@ jobs:
       - run: just sim-test 64
 
   # The release-depth simulator run: 1024 seeds per test, in 8 shards of 128,
-  # on every push to main or a release branch. A release publishes only a
-  # commit whose CI passed.
+  # on pushes only. The nightly workflow runs 10,000.
   sim-deep:
     name: deterministic runtime, seeds ${{ matrix.first }}+128
     if: github.event_name == 'push'
@@ -118,14 +175,22 @@ jobs:
           shared-key: sim
       - run: just sim-shard ${{ matrix.first }} 128
 
-  polling:
-    name: compio polling driver
+  # The one required check. A job skipped on purpose (a docs-only pull
+  # request, the push-only jobs) counts as passed; a failed or cancelled
+  # one fails this check.
+  ci-result:
+    name: ci-result
+    if: always()
+    needs: [changes, docs, check, features, msrv, polling, sim, sim-deep]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.40.0
-      - uses: Swatinem/rust-cache@v2
-      - run: just test-polling
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: ${RESULTS}"
+          for result in ${RESULTS}; do
+            case "${result}" in
+              success|skipped) ;;
+              *) echo "a job ended '${result}'" >&2; exit 1 ;;
+            esac
+          done
