@@ -457,6 +457,7 @@ pub(crate) struct ConnectInfo {
 impl ConnectInfo {
     /// Whether the peer is on this machine: a Unix socket or in-process
     /// connection (no addresses), or loopback TCP.
+    #[cfg(feature = "server")]
     pub(crate) fn is_local(&self) -> bool {
         match self.remote {
             None => true,
