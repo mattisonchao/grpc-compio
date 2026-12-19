@@ -8,6 +8,17 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# The tonic baseline: the same workloads on tonic and tokio. Off by
+# default, so the workspace doesn't build tonic.
+tonic = [
+    "dep:tokio",
+    "dep:tonic",
+    "dep:tonic-prost",
+    "dep:protoc-bin-vendored",
+    "dep:tonic-prost-build",
+]
+
 [[bin]]
 name = "compio-server"
 path = "src/bin/compio_server.rs"
@@ -16,6 +27,16 @@ path = "src/bin/compio_server.rs"
 name = "compio-client"
 path = "src/bin/compio_client.rs"
 
+[[bin]]
+name = "tonic-server"
+path = "src/bin/tonic_server.rs"
+required-features = ["tonic"]
+
+[[bin]]
+name = "tonic-client"
+path = "src/bin/tonic_client.rs"
+required-features = ["tonic"]
+
 [dependencies]
 compio = { workspace = true }
 futures-channel = "0.3"
@@ -23,9 +44,14 @@ futures-util = { version = "0.3", default-features = false, features = ["std", "
 grpc-compio = { path = "../grpc-compio" }
 hdrhistogram = { version = "7", default-features = false }
 prost.workspace = true
+tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "net", "time"] }
+tonic = { version = "0.14", optional = true }
+tonic-prost = { version = "0.14", optional = true }
 
 [build-dependencies]
 grpc-compio-build = { path = "../grpc-compio-build" }
+protoc-bin-vendored = { version = "3", optional = true }
+tonic-prost-build = { version = "0.14", optional = true }
 
 [lints]
 workspace = true
