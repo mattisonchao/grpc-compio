@@ -4,9 +4,17 @@
 //! ```text
 //! interop-client --server_host=localhost --server_port=10000 --test_case=large_unary
 //! ```
+//!
+//! The lb_* cases take every server in `--server_addresses` instead:
+//!
+//! ```text
+//! interop-client --server_addresses=localhost:10001,localhost:10002 --test_case=lb_round_robin
+//! ```
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::pin::pin;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -15,7 +23,7 @@ use futures_channel::mpsc;
 use futures_util::future::{Either, select};
 use futures_util::stream;
 use grpc_compio::client::service_config::ServiceConfig;
-use grpc_compio::client::{Channel, Endpoint, GrpcService};
+use grpc_compio::client::{Channel, Endpoint, GrpcService, Policy, StaticResolver};
 use grpc_compio::codec::CompressionEncoding;
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
 use grpc_compio::transport::{Certificate, ClientTlsConfig};
@@ -579,9 +587,116 @@ impl Wrap {
 
 async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
     let tls = flags.bool("use_tls", false);
+// Load balancing across several servers. Not in gRPC's interop test
+// descriptions, which run against one server: these take every server's
+// address in --server_addresses (host:port, comma-separated, any of them
+// may be down) and check which server answered each call by the address
+// the call's connection went to.
+
+/// The addresses of --server_addresses.
+fn lb_addresses(flags: &Flags) -> Result<Vec<SocketAddr>, String> {
+    let list = flags.str("server_addresses", "");
+    let mut out = Vec::new();
+    for item in list.split(',').filter(|s| !s.is_empty()) {
+        let addr = item
+            .to_socket_addrs()
+            .map_err(|e| format!("bad --server_addresses entry {item}: {e}"))?
+            .next()
+            .ok_or_else(|| format!("{item} has no address"))?;
+        out.push(addr);
+    }
+    ensure!(!out.is_empty(), "--server_addresses is empty");
+    Ok(out)
+}
+
+/// Which server answered `n` empty unary calls, as a count per address.
+async fn lb_spread(
+    c: &TestServiceClient<Channel>,
+    n: usize,
+) -> Result<BTreeMap<SocketAddr, usize>, String> {
+    let mut counts = BTreeMap::new();
+    for _ in 0..n {
+        let mut request = Request::new(simple(1, 1));
+        request.set_wait_for_ready(true);
+        let response = c.unary_call(request).await.map_err(err)?;
+        let addr = response
+            .remote_addr()
+            .ok_or("the response has no remote address")?;
+        *counts.entry(addr).or_default() += 1;
+    }
+    Ok(counts)
+}
+
+/// lb_pick_first: every call goes to the first address that is up.
+/// lb_round_robin and lb_service_config (round_robin chosen by a service
+/// config's loadBalancingConfig): after every server is ready, calls take
+/// the servers that are up in turn, exactly evenly.
+async fn lb_case(flags: &Flags, case: &str) -> CaseResult {
+    let addrs = lb_addresses(flags)?;
+    let policy = match case {
+        "lb_pick_first" => Policy::PickFirst,
+        "lb_round_robin" => Policy::RoundRobin,
+        _ => {
+            let config = ServiceConfig::parse(r#"{"loadBalancingConfig": [{"round_robin": {}}]}"#)
+                .map_err(|e| e.to_string())?;
+            Policy::from_service_config(&config).map_err(|e| e.to_string())?
+        }
+    };
+    let live: Vec<SocketAddr> = addrs
+        .iter()
+        .copied()
+        .filter(|a| std::net::TcpStream::connect_timeout(a, Duration::from_secs(1)).is_ok())
+        .collect();
+    ensure!(!live.is_empty(), "no server in --server_addresses is up");
+    let channel = Channel::balance_with(
+        Endpoint::from_static("http://lb-interop"),
+        StaticResolver::new(addrs.clone()),
+        policy,
+    );
+    let c = TestServiceClient::new(channel);
+    if case == "lb_pick_first" {
+        let counts = lb_spread(&c, 20).await?;
+        ensure!(
+            counts.keys().eq([&live[0]]),
+            "pick_first spread calls as {counts:?}, not all to {}",
+            live[0]
+        );
+        return Ok(());
+    }
+    // Until every live server has answered: all are connected.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let seen = lb_spread(&c, live.len()).await?;
+        if seen.len() == live.len() {
+            break;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "only {seen:?} answered of {live:?}"
+        );
+        compio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let rounds = 10;
+    let counts = lb_spread(&c, rounds * live.len()).await?;
+    ensure!(
+        counts.len() == live.len() && counts.values().all(|&n| n == rounds),
+        "round_robin spread {} calls as {counts:?} over {live:?}",
+        rounds * live.len()
+    );
+    Ok(())
+}
+
+async fn run(flags: &Flags) -> CaseResult {
+    let case = flags.str("test_case", "large_unary");
+    if matches!(
+        case,
+        "lb_pick_first" | "lb_round_robin" | "lb_service_config"
+    ) {
+        return lb_case(flags, case).await;
+    }
+    let tls = flags.bool("use_tls", false);
     let host = flags.str("server_host", "localhost");
     let port: u16 = flags.num("server_port", 10000)?;
-    let case = flags.str("test_case", "large_unary");
     let host = if host.contains(':') {
         format!("[{host}]")
     } else {
