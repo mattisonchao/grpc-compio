@@ -329,10 +329,30 @@ impl ClientStream {
     /// The one message of a response that isn't a stream: a response with
     /// none, or more than one, fails `Internal`.
     pub(crate) async fn single_message(&self) -> Result<Bytes, Status> {
+        self.single_message_with(Ok).await
+    }
+
+    /// As [`single_message`](Self::single_message), with `decode` run on the
+    /// message as soon as it arrives: one that fails to decode fails the
+    /// call at once and resets the stream (RST_STREAM with CANCEL), as
+    /// grpc-go's and tonic's clients do, without waiting for the end of
+    /// the response. The caller gets the decode error even if the response
+    /// had already ended with OK.
+    pub(crate) async fn single_message_with<T>(
+        &self,
+        decode: impl FnOnce(Bytes) -> Result<T, Status>,
+    ) -> Result<T, Status> {
         let Some(message) = self.message().await? else {
             return Err(Status::internal(
                 "received no response message for a call that expects one",
             ));
+        };
+        let message = match decode(message) {
+            Ok(message) => message,
+            Err(status) => {
+                self.call.borrow_mut().abort(status.clone(), Reset::Cancel);
+                return Err(status);
+            }
         };
         if self.message().await?.is_some() {
             let status = Status::internal(

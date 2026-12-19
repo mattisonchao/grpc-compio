@@ -199,8 +199,11 @@ impl<C: Codec> Grpc<C> {
 
     /// The handler's request for a call with one request message.
     async fn single_request(&mut self, call: &mut Call) -> Result<Request<C::Decode>, Status> {
-        let bytes = call.requests.single().await?;
-        let message = decode_message(&mut self.codec.decoder(), bytes)?;
+        let decoder = &mut self.codec.decoder();
+        let message = call
+            .requests
+            .single_with(|bytes| decode_message(decoder, bytes))
+            .await?;
         Ok(to_request(call, message))
     }
 

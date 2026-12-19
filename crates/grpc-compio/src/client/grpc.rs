@@ -163,8 +163,10 @@ impl<T: GrpcService> Grpc<T> {
             let _ = self.sender().send(&stream, bytes).await;
             stream.close_send();
             let headers = self.headers(&stream).await?;
-            let bytes = stream.single_message().await?;
-            let message = decode_message(&mut codec.decoder(), bytes)?;
+            let decoder = &mut codec.decoder();
+            let message = stream
+                .single_message_with(|bytes| decode_message(decoder, bytes))
+                .await?;
             Ok(single_response(headers, message, &stream))
         }
         .instrument(span)
@@ -192,8 +194,10 @@ impl<T: GrpcService> Grpc<T> {
                 .await?;
             send_all(&stream, messages, &mut codec, self.sender()).await;
             let headers = self.headers(&stream).await?;
-            let bytes = stream.single_message().await?;
-            let message = decode_message(&mut codec.decoder(), bytes)?;
+            let decoder = &mut codec.decoder();
+            let message = stream
+                .single_message_with(|bytes| decode_message(decoder, bytes))
+                .await?;
             Ok(single_response(headers, message, &stream))
         }
         .instrument(span)
