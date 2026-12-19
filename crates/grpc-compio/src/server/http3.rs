@@ -231,7 +231,7 @@ async fn start_request(
     let window = shared.config.initial_stream_window_size as usize;
     let mut stream = H3ServerStream::new(send, recv, window, gone);
     let (head, ()) = request.into_parts();
-    let Some((head, content_type, deadline)) = prepare(
+    let Some((mut head, content_type, deadline)) = prepare(
         head,
         &mut stream,
         shared.info,
@@ -240,6 +240,13 @@ async fn start_request(
     ) else {
         return;
     };
+    if !shared
+        .routes
+        .core
+        .admit(&mut head, &mut stream, &content_type)
+    {
+        return;
+    }
     // HTTP/3 calls run on the core whose connection they came on: they are
     // not handed to another core (their streams are not `Send`).
     start_call(

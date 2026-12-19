@@ -276,6 +276,37 @@ impl Server {
         self.core.set_route(placement, key);
         self
     }
+
+    /// Accepts or refuses each new call before anything is spent on it.
+    ///
+    /// `tap` gets the method path and the request metadata as soon as the
+    /// request head has passed the protocol checks, on the core that
+    /// accepted the stream, and before the call is handed to its owner core
+    /// (see [`route_by`](Self::route_by)), a call task is started, the
+    /// observer sees it, or any of its body is read. Returning `Err(status)`
+    /// answers the call with `status` at once, in a single header block.
+    /// A refused call costs one call of `tap` and one response head: use it
+    /// to shed load or turn away unwanted callers cheaply, for example by a
+    /// header, a quota or the method.
+    ///
+    /// The tap works with or without a core group, on every transport.
+    ///
+    /// ```
+    /// use grpc_compio::Status;
+    /// use grpc_compio::transport::Server;
+    ///
+    /// let server = Server::builder().tap(|_method, metadata| {
+    ///     if metadata.contains_key("x-tenant") {
+    ///         Ok(())
+    ///     } else {
+    ///         Err(Status::permission_denied("no tenant"))
+    ///     }
+    /// });
+    /// ```
+    pub fn tap(mut self, tap: impl Fn(&str, &MetadataMap) -> Result<(), Status> + 'static) -> Self {
+        self.core.set_tap(tap);
+        self
+    }
 }
 
 /// The calls a service gets, boxed so services of different types can share

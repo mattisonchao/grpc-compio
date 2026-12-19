@@ -502,10 +502,14 @@ fn serve_request<G: 'static>(
 ) {
     let (head, body) = request.into_parts();
     let mut stream = H2ServerStream::new(body, respond);
-    let Some((head, content_type, deadline)) = prepare(head, &mut stream, info, peer_certs, config)
+    let Some((mut head, content_type, deadline)) =
+        prepare(head, &mut stream, info, peer_certs, config)
     else {
         return;
     };
+    if !routes.core.admit(&mut head, &mut stream, &content_type) {
+        return;
+    }
     match routes.core.dispatch(head, stream, &content_type, deadline) {
         Dispatched::Here(head, stream) => {
             start_call(head, stream, content_type, deadline, routes, None, open);

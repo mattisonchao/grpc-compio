@@ -42,6 +42,9 @@ const MAX_HANDOFFS: u32 = 4;
 /// Computes a call's route key from its method path and request metadata.
 type KeyFn = dyn Fn(&str, &MetadataMap) -> Option<u64>;
 
+/// Accepts or refuses a new call by its method path and request metadata.
+type TapFn = dyn Fn(&str, &MetadataMap) -> Result<(), Status>;
+
 /// A server's core routing: the group and core it serves on, and how it
 /// finds each call's owner. Empty (every call runs where it arrives) unless
 /// the builder set it.
@@ -49,6 +52,7 @@ type KeyFn = dyn Fn(&str, &MetadataMap) -> Option<u64>;
 pub(crate) struct CoreRouting {
     core: Option<(CoreGroup, CoreId)>,
     route: Option<Rc<RouteBy>>,
+    tap: Option<Rc<TapFn>>,
 }
 
 struct RouteBy {
@@ -62,6 +66,7 @@ impl fmt::Debug for CoreRouting {
             .field("core", &self.core.as_ref().map(|(_, me)| *me))
             .field("cores", &self.core.as_ref().map(|(group, _)| group.len()))
             .field("route_by", &self.route.is_some())
+            .field("tap", &self.tap.is_some())
             .finish()
     }
 }
@@ -93,6 +98,36 @@ impl CoreRouting {
             placement: Arc::new(placement),
             key: Box::new(key),
         }));
+    }
+
+    pub(crate) fn set_tap(
+        &mut self,
+        tap: impl Fn(&str, &MetadataMap) -> Result<(), Status> + 'static,
+    ) {
+        self.tap = Some(Rc::new(tap));
+    }
+
+    /// Runs the tap on a new call, before anything else is spent on it.
+    /// False when the tap refused the call; it is answered already.
+    pub(crate) fn admit<S: ServerStream>(
+        &self,
+        head: &mut Parts,
+        stream: &mut S,
+        content_type: &HeaderValue,
+    ) -> bool {
+        let Some(tap) = &self.tap else {
+            return true;
+        };
+        let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
+        let verdict = tap(head.uri.path(), &metadata);
+        head.headers = metadata.into_headers();
+        match verdict {
+            Ok(()) => true,
+            Err(status) => {
+                refuse(stream, content_type, &status);
+                false
+            }
+        }
     }
 
     /// Checks the settings before serving.
@@ -287,15 +322,20 @@ pub(crate) struct Moving {
 impl Parcel {
     fn refuse(&mut self, status: Status) {
         if let Some(mut moving) = self.0.take() {
-            let answer = trailers_only(
-                StatusCode::OK,
-                moving.content_type.clone(),
-                &mut HeaderMap::new(),
-                &status,
-            );
-            let _ = moving.stream.send_headers(answer, true);
+            refuse(&mut moving.stream, &moving.content_type, &status);
         }
     }
+}
+
+/// Answers a call that will not run with `status`, in one header block.
+fn refuse<S: ServerStream>(stream: &mut S, content_type: &HeaderValue, status: &Status) {
+    let answer = trailers_only(
+        StatusCode::OK,
+        content_type.clone(),
+        &mut HeaderMap::new(),
+        status,
+    );
+    let _ = stream.send_headers(answer, true);
 }
 
 impl Drop for Parcel {
