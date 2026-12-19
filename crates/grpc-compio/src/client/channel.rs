@@ -22,17 +22,17 @@ use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 
 use super::attempts::Policy as AttemptPolicy;
 use super::balance::policies::Registry;
-use super::balance::policies::{CallTracker, LoadReport, PickArgs, RequestHash, orca};
+use super::balance::policies::{
+    CallTracker, Connectivity, LoadReport, PickArgs, RequestHash, orca,
+};
 use super::balance::{Backend, PickInfo, Picker, Policy, SubchannelId, Target};
 use super::call::{
     CallOptions, ClientStream, HeadersHook, Reopen, RetryOptions, deadline_exceeded,
 };
-use super::config_selector::{
-    CallFilter, ConfigSelector, FilterRequest, start_filters,
-};
+use super::config_selector::{CallFilter, ConfigSelector, FilterRequest, start_filters};
 use super::endpoint::Endpoint;
 use super::idle::{ActiveCall, Activity, IdleAction, IdleTimer};
-use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, Watch};
+use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch};
 use super::owner::queue::Queue;
 use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT, ReplayBuffer};
 use super::resolver::{NameResolver, ResolverUpdate};
@@ -409,7 +409,12 @@ impl ChannelShared {
         };
         let mut chosen = bounded(deadline, cancel, work).await?;
         tally.picked(&chosen.subchannel, chosen.socket.clone());
-        let (uri, headers) = head_of(&chosen.subchannel.endpoint, target.path, metadata, timeout_header)?;
+        let (uri, headers) = head_of(
+            &chosen.subchannel.endpoint,
+            target.path,
+            metadata,
+            timeout_header,
+        )?;
         let mut tried = false;
         loop {
             let opened = chosen
@@ -817,7 +822,7 @@ async fn run(
                 idle_sleep = None;
                 if idle.on_timer(rt::now(), &activity) == IdleAction::EnterIdle {
                     tracing::debug!("no calls for the idle timeout; the channel goes idle");
-                    owner.handle(Event::EnterIdle, &mut actions);
+                    owner.handle(Event::EnterIdle, rt::now(), &mut actions);
                 }
             }
             let fired = timer
@@ -870,16 +875,17 @@ async fn run(
                     }
                     Action::RequestResolution => resolve_now.push(()),
                     Action::CreateSubchannel { id, target } => {
-                        let (mut endpoint, address) = source.endpoint_of(&target);
+                        let (mut endpoint, addresses) = source.endpoint_of(&target);
                         if !owner.checks_health() {
                             endpoint = endpoint.without_health_check();
                         }
                         let sub = node.as_ref().map(|node| {
-                            let name = address
+                            let name = addresses
+                                .first()
                                 .map_or_else(|| endpoint.uri().to_string(), |a| a.to_string());
                             node.subchannel(name)
                         });
-                        let handle = SubchannelHandle::new(endpoint, address, sub);
+                        let handle = SubchannelHandle::new(endpoint, addresses, sub);
                         let task = rt::spawn(subchannel::run(id, handle.clone(), reports.clone()));
                         subchannels.insert(id, (handle, task));
                     }
@@ -980,20 +986,27 @@ async fn resolve<R: NameResolver>(
 
 /// A channel's state, as channelz reports it.
 fn connectivity(view: View<'_>) -> ConnectivityState {
-    match view {
-        View::Idle => ConnectivityState::Idle,
-        View::Connecting => ConnectivityState::Connecting,
-        View::Failed(_) => ConnectivityState::TransientFailure,
-        View::Ready(_) => ConnectivityState::Ready,
+    match view.state {
+        Connectivity::Idle => ConnectivityState::Idle,
+        Connectivity::Connecting => ConnectivityState::Connecting,
+        Connectivity::TransientFailure(_) => ConnectivityState::TransientFailure,
+        Connectivity::Ready => ConnectivityState::Ready,
     }
 }
 
 /// Adds a resolver result to the channel's trace.
-fn trace_resolution(node: &ChannelNode, update: &Result<Vec<Target>, Status>) {
+fn trace_resolution(node: &ChannelNode, update: &Result<ResolverUpdate, Status>) {
     match update {
-        Ok(targets) => node.trace(
+        Ok(update) => node.trace(
             Severity::Info,
-            format!("Resolution returned {} addresses", targets.len()),
+            format!(
+                "Resolution returned {} addresses",
+                update
+                    .endpoints
+                    .iter()
+                    .map(|e| e.addresses.len())
+                    .sum::<usize>()
+            ),
         ),
         Err(status) => node.trace(
             Severity::Warning,

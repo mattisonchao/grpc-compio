@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use common::script::*;
 use common::*;
-use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::lb::RequestHash;
+use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{
     Backend, CallConfig, CallFilter, Channel, ClientCallFilter, ConfigSelector, Endpoint,
     FilterRequest, FilterStart, Grpc as Client, PickInfo, Picker, Policy, StaticResolver,

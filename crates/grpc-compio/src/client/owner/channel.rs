@@ -22,13 +22,15 @@ use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
 use crate::Status;
+use crate::client::ConnectivityState;
 use crate::client::balance::policies::Registry;
 use crate::client::balance::policies::{
     CallTracker, Connectivity, Endpoint, EndpointPicker, GracefulSwitch, LbConfig, LoadBalancer,
     LoadReport, Output, PickArgs, PickResult, Rng, Update, fixed_picker,
 };
 use crate::client::balance::{Policy, SubchannelId, SubchannelState, Target};
-use crate::client::resolver::{ConfigSelector, ResolvedEndpoint, ResolverUpdate};
+use crate::client::config_selector::ConfigSelector;
+use crate::client::resolver::{ResolvedEndpoint, ResolverUpdate};
 use crate::client::service_config::ServiceConfig;
 
 /// What happened, as the channel's driver saw it.
@@ -572,6 +574,16 @@ impl<H> Snapshot<H> {
 
     /// The resolver's config selector, for the call path to consult.
     #[allow(dead_code)]
+    /// The channel's connectivity state, as this snapshot shows it.
+    pub(crate) fn connectivity(&self) -> ConnectivityState {
+        match &self.state {
+            Connectivity::Idle => ConnectivityState::Idle,
+            Connectivity::Connecting => ConnectivityState::Connecting,
+            Connectivity::Ready => ConnectivityState::Ready,
+            Connectivity::TransientFailure(_) => ConnectivityState::TransientFailure,
+        }
+    }
+
     pub(crate) fn config_selector(&self) -> Option<&Rc<dyn ConfigSelector>> {
         self.config_selector.as_ref()
     }

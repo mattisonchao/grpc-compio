@@ -503,13 +503,12 @@ fn publishing_wakes_queued_calls_once() {
 impl H {
     /// The connectivity state a snapshot of the current view shows.
     fn state(&self) -> ConnectivityState {
-        let snapshot: Snapshot<SubchannelId> = match self.owner.view() {
-            View::Idle => Snapshot::Idle,
-            View::Connecting => Snapshot::Connecting,
-            View::Ready(ids) => Snapshot::Ready(ids.into()),
-            View::Failed(status) => Snapshot::Failed(status.clone()),
-        };
-        snapshot.connectivity()
+        match self.owner.view().state {
+            Connectivity::Idle => ConnectivityState::Idle,
+            Connectivity::Connecting => ConnectivityState::Connecting,
+            Connectivity::Ready => ConnectivityState::Ready,
+            Connectivity::TransientFailure(_) => ConnectivityState::TransientFailure,
+        }
     }
 }
 
@@ -570,12 +569,9 @@ fn resolver_errors_and_empty_lists_are_transient_failures() {
         h.ev(Event::Resolved(Err(Status::unavailable("no such host"))));
         assert_eq!(h.state(), TransientFailure, "{policy:?}");
         h.resolved(&[1]);
-        // round_robin stays failing until a connection is ready.
-        let connecting = match policy {
-            Policy::RoundRobin => TransientFailure,
-            _ => Connecting,
-        };
-        assert_eq!(h.state(), connecting, "{policy:?}");
+        // A new list brings fresh subchannels, which connect: round_robin
+        // adds up their states, as gRPC's does, and is connecting too.
+        assert_eq!(h.state(), Connecting, "{policy:?}");
         h.sub(1, SubchannelState::Ready);
         assert_eq!(h.state(), Ready, "{policy:?}");
         h.ev(Event::Resolved(Err(Status::unavailable("no such host"))));

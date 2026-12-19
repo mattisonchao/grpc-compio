@@ -45,10 +45,7 @@ impl Dialed {
 /// Dials `endpoint`, at the first of `addresses` that answers when a
 /// resolver found some, and starts HTTP/2 (or HTTP/3, when the endpoint asks for it) on the connection,
 /// in a connection span of its own.
-pub(crate) async fn dial(
-    endpoint: &Endpoint,
-    addresses: &[SocketAddr],
-) -> Result<Dialed, Status> {
+pub(crate) async fn dial(endpoint: &Endpoint, addresses: &[SocketAddr]) -> Result<Dialed, Status> {
     let span = tracing::debug_span!(
         "grpc.client.connection",
         target = %endpoint.uri(),
