@@ -139,7 +139,12 @@ fn metrics_count_and_time_every_call() {
         // Cut short by the deadline, and still counted once.
         let sleep = &stats["/test.Svc/Sleep"];
         assert_eq!(sleep.by_code[&Code::DeadlineExceeded], 1);
-        assert!(sleep.slowest >= Duration::from_millis(50), "{sleep:?}");
+        // It waited about the server's 50 ms cap. The deadline counts from
+        // when the request arrived, a little before the layer's clock
+        // starts, so the time measured can be just under 50 ms; a fast call
+        // takes far less than 25.
+        assert!(sleep.slowest >= Duration::from_millis(25), "{sleep:?}");
+        assert!(sleep.slowest < Duration::from_secs(5), "{sleep:?}");
         stop.fire();
         serving.await.unwrap();
     });
