@@ -72,6 +72,13 @@ impl fmt::Debug for CoreRouting {
     }
 }
 
+/// The other core that owns a call's route key.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Owner {
+    key: u64,
+    core: CoreId,
+}
+
 /// Where a new call goes.
 pub(crate) enum Dispatched<S> {
     /// It runs on this core.
@@ -166,18 +173,41 @@ impl CoreRouting {
         content_type: &HeaderValue,
         deadline: Option<Instant>,
     ) -> Dispatched<S> {
-        let (Some(route), Some((group, me))) = (&self.route, &self.core) else {
-            return Dispatched::Here(head, stream);
-        };
+        match self.owner_elsewhere(&mut head) {
+            None => Dispatched::Here(head, stream),
+            Some(owner) => {
+                Dispatched::Moved(self.hand_off(head, stream, content_type, deadline, owner))
+            }
+        }
+    }
+
+    /// The call's key and the other core that owns it, when it should run
+    /// elsewhere; `None` to run it here (no key, no owner, or this core).
+    pub(crate) fn owner_elsewhere(&self, head: &mut Parts) -> Option<Owner> {
+        let (route, (_, me)) = (self.route.as_ref()?, self.core.as_ref()?);
         let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
         let key = (route.key)(head.uri.path(), &metadata);
         head.headers = metadata.into_headers();
-        let Some(key) = key else {
-            return Dispatched::Here(head, stream);
-        };
-        let owner = match route.placement.core_of(key) {
-            Some(owner) if owner != *me => owner,
-            _ => return Dispatched::Here(head, stream),
+        let key = key?;
+        match route.placement.core_of(key) {
+            Some(core) if core != *me => Some(Owner { key, core }),
+            _ => None,
+        }
+    }
+
+    /// Hands a call to `owner`, found by [`owner_elsewhere`](Self::owner_elsewhere).
+    /// Ready when the call has ended there.
+    pub(crate) fn hand_off<S: ServerStream + Send>(
+        &self,
+        head: Parts,
+        stream: S,
+        content_type: &HeaderValue,
+        deadline: Option<Instant>,
+        Owner { key, core: owner }: Owner,
+    ) -> Ended {
+        let (route, (group, me)) = match (&self.route, &self.core) {
+            (Some(route), Some(core)) => (route, core),
+            _ => unreachable!("an owner is found only with core routing"),
         };
         let (ended, call_ended) = ended();
         let stamp = service::stamp(group.len(), route.placement.version());
@@ -196,7 +226,7 @@ impl CoreRouting {
             span: tracing::Span::current(),
         }));
         forward(group, owner, parcel);
-        Dispatched::Moved(ended)
+        ended
     }
 
     /// A call handed to this core, or handed back to it. Returns it to run
