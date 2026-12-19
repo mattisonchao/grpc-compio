@@ -60,6 +60,10 @@ Defaults: 1 MiB per stream and 16 MiB per connection, so about 15 streams can be
 
 HTTP/2 comes from the `h2` crate, over TCP, TLS (rustls), Unix domain sockets, or an in-process pipe. All transport code sits behind one internal interface, so further transports can be added without changing the layers above. HTTP/3 over QUIC (gRFC G2) is available behind the experimental `http3` feature.
 
+## State ownership
+
+Every piece of connection and core state has one owner. Its logic is a state machine with no I/O: events and the current time go in, actions come out, and a thin task per owner carries them out. Other tasks reach an owner through a small command queue on the same core, or read an immutable snapshot it publishes, so hot paths never wait on it. Cores talk to each other only through their inboxes.
+
 ## Testing
 
 Every test runs twice:
