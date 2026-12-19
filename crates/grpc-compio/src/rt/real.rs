@@ -336,7 +336,13 @@ pub async fn lookup_host(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
 /// anything that must be unpredictable.
 ///
 /// xorshift64* per thread, seeded from the process's random hasher keys.
+/// Inside a compio-sim run it is the run's generator, so each draw is in the
+/// run's trace.
 pub fn random_u64() -> u64 {
+    #[cfg(compio_sim)]
+    if compio_sim::is_simulation() {
+        return compio_sim::rand::u64();
+    }
     thread_local! {
         static STATE: Cell<u64> = Cell::new(seed());
     }
