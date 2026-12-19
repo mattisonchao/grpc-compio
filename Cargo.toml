@@ -44,7 +44,7 @@ libc = "0.2"
 opentelemetry = { version = "0.33", default-features = false }
 opentelemetry_sdk = { version = "0.33", default-features = false }
 percent-encoding = "2"
-prettyplease = "0.2.35"
+prettyplease = "0.3.0"
 proc-macro2 = "1.0.95"
 prost = "0.14"
 prost-build = "0.14"
