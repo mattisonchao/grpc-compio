@@ -1,0 +1,214 @@
+//! The resolver against a fake management server, with its update driven
+//! through the xDS policies as a channel would. Runs on compio and under the
+//! deterministic runtime.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use grpc_compio::client::lb::{
+    Connectivity, Endpoint, LoadBalancer, Output, PickArgs, PickResult, PickerUpdate, Update,
+};
+use grpc_compio::metadata::MetadataMap;
+use grpc_compio::rt;
+
+use super::*;
+use crate::lb::{ClusterSelection, LoadStore, registry};
+use crate::resource::ResourceType;
+use crate::testing::*;
+
+const L: ResourceType = ResourceType::Listener;
+const R: ResourceType = ResourceType::RouteConfiguration;
+const C: ResourceType = ResourceType::Cluster;
+const E: ResourceType = ResourceType::ClusterLoadAssignment;
+
+#[test]
+fn targets() {
+    rt::test(|| async {
+        let fake = Fake::start().await;
+        let client = fake.client();
+        assert!(XdsResolver::new(&client, "dns:///x").is_err());
+        assert!(XdsResolver::new(&client, "xds:///").is_err());
+        let e = XdsResolver::new(&client, "xds://nope/svc").unwrap_err();
+        assert!(e.to_string().contains("not in the bootstrap"), "{e}");
+        XdsResolver::new(&client, "xds:///svc").unwrap();
+        XdsResolver::new(&client, "xds://known/svc").unwrap();
+        drop(client);
+        fake.shutdown().await;
+    });
+}
+
+/// The policy a channel builds from an update, and its endpoints.
+struct Channelish {
+    lb: Box<dyn LoadBalancer>,
+    state: Option<PickerUpdate>,
+    endpoints: Vec<Endpoint>,
+}
+
+impl Channelish {
+    fn new(update: &ResolverUpdate) -> Self {
+        let registry = registry(Rc::new(LoadStore::default()));
+        let config = registry
+            .parse_json(
+                &serde_json::from_str::<serde_json::Value>(update.service_config.as_ref().unwrap())
+                    .unwrap()["loadBalancingConfig"]
+                    .to_string(),
+            )
+            .unwrap();
+        let endpoints: Vec<Endpoint> = update
+            .endpoints
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut e = Endpoint::new(i as u64, r.addresses[0].to_string());
+                e.addresses = r.addresses.clone().into();
+                e.weight = r.weight;
+                e.path = r.path.clone();
+                e.attributes = r.attributes.clone();
+                e
+            })
+            .collect();
+        let mut lb = config.build(1);
+        let mut out = Output::default();
+        lb.update(
+            Update {
+                endpoints: Ok(endpoints.clone()),
+                config,
+            },
+            std::time::Instant::now(),
+            &mut out,
+        )
+        .unwrap();
+        let mut c = Channelish {
+            lb,
+            state: out.state,
+            endpoints,
+        };
+        let ids: Vec<u64> = c.endpoints.iter().map(|e| e.id).collect();
+        for id in ids {
+            let mut out = Output::default();
+            c.lb.endpoint_state(
+                id,
+                &Connectivity::Ready,
+                std::time::Instant::now(),
+                &mut out,
+            );
+            if out.state.is_some() {
+                c.state = out.state;
+            }
+        }
+        c
+    }
+
+    /// The address a call to `path` goes to, routed by `selector`.
+    fn call(&self, selector: &XdsConfigSelector, path: &str) -> Result<String, String> {
+        let md = MetadataMap::new();
+        let route = selector
+            .routes
+            .route(path, &md, 0, &mut || 0)
+            .map_err(|s| s.message().to_owned())?;
+        let mut ext = http::Extensions::new();
+        ext.insert(ClusterSelection(Arc::from(&*route.child)));
+        match self
+            .state
+            .as_ref()
+            .unwrap()
+            .picker
+            .pick(&PickArgs::new(path, &md, &ext))
+        {
+            PickResult::Ready(p) => {
+                Ok(self.endpoints[p.endpoint as usize].addresses[0].to_string())
+            }
+            PickResult::Fail(s) => Err(s.message().to_owned()),
+            other => Err(format!("{other:?}")),
+        }
+    }
+}
+
+fn selector(r: &XdsResolver) -> XdsConfigSelector {
+    XdsConfigSelector {
+        routes: r.routes.clone().expect("an update"),
+    }
+}
+
+#[test]
+fn listener_to_picks() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        store.set(L, "svc", listener("svc", "rc"));
+        store.set(
+            R,
+            "rc",
+            route_config("rc", &[("/a/", "c1"), ("/gone/", "missing"), ("/", "c2")]),
+        );
+        store.set(C, "c1", cluster("c1"));
+        store.set(C, "c2", cluster("c2"));
+        store.set(E, "c1", endpoints("c1", &["10.0.0.1:80"]));
+        store.set(E, "c2", endpoints("c2", &["10.0.0.2:80", "10.0.0.3:80"]));
+        let fake = Fake::serving(store.clone()).await;
+        let client = fake.client();
+        let mut resolver = XdsResolver::new(&client, "xds:///svc").unwrap();
+        let update = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+
+        let mut paths: Vec<Vec<String>> = update
+            .endpoints
+            .iter()
+            .map(|e| e.path.iter().map(|p| p.to_string()).collect())
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec![
+                vec!["cluster:c1", "c1[child0]"],
+                vec!["cluster:c2", "c2[child0]"],
+                vec!["cluster:c2", "c2[child0]"],
+            ]
+        );
+        assert!(
+            update
+                .endpoints
+                .iter()
+                .all(|e| e.attributes.get::<Locality>().is_some())
+        );
+        let sc: serde_json::Value =
+            serde_json::from_str(update.service_config.as_ref().unwrap()).unwrap();
+        let children =
+            &sc["loadBalancingConfig"][0]["xds_cluster_manager_experimental"]["children"];
+        assert!(
+            children["cluster:missing"]["childPolicy"][0]["cds_experimental"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("does not exist")
+        );
+
+        let ch = Channelish::new(&update);
+        let sel = selector(&resolver);
+        assert_eq!(ch.call(&sel, "/a/M").unwrap(), "10.0.0.1:80");
+        let b = ch.call(&sel, "/b/M").unwrap();
+        assert!(b == "10.0.0.2:80" || b == "10.0.0.3:80", "{b}");
+        let e = ch.call(&sel, "/gone/M").unwrap_err();
+        assert!(
+            e.contains("cluster missing") && e.contains("does not exist"),
+            "{e}"
+        );
+
+        // An endpoint change reaches the next update.
+        store.set(E, "c1", endpoints("c1", &["10.0.0.9:80"]));
+        let update = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+        let ch = Channelish::new(&update);
+        assert_eq!(
+            ch.call(&selector(&resolver), "/a/M").unwrap(),
+            "10.0.0.9:80"
+        );
+
+        // A missing listener fails resolution.
+        store.remove(L, "svc");
+        let err = rt::timeout(WAIT, resolver.next())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(err.message().contains("listener does not exist"), "{err:?}");
+
+        drop((resolver, client));
+        fake.shutdown().await;
+    });
+}

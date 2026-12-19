@@ -7,6 +7,7 @@
 //! - [`routing`]: routing calls by a configuration (the config selector).
 //! - [`csds`]: the client status discovery service (gRFC A40).
 //! - [`lb`]: the xDS load-balancing policies.
+//! - [`resolver`]: the `xds:` name resolver.
 //! - [`resource`]: LDS, RDS, CDS and EDS resources, validated into our own
 //!   types.
 //!
@@ -19,6 +20,7 @@ pub mod cluster_tree;
 pub mod config;
 pub mod csds;
 pub mod lb;
+pub mod resolver;
 pub mod resource;
 pub mod routing;
 
