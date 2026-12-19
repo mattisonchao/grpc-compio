@@ -1,0 +1,759 @@
+//! grpc-compio's client against its server: every call kind, metadata,
+//! deadlines, cancellation, wait-for-ready and reconnects. Runs on compio
+//! and under the deterministic runtime.
+
+use crate::common;
+
+use std::cell::Cell;
+use std::net::SocketAddr;
+use std::rc::Rc;
+use std::time::Duration;
+
+use common::*;
+use futures_util::StreamExt;
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client, GrpcService};
+use grpc_compio::codec::{ProstCodec, Streaming};
+use grpc_compio::metadata::MetadataValue;
+use grpc_compio::rt;
+use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::{Code, Request, Response, Status};
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct Num {
+    #[prost(int64, tag = "1")]
+    value: i64,
+}
+
+fn num(value: i64) -> Num {
+    Num { value }
+}
+
+type Codec = ProstCodec<Num, Num>;
+
+#[derive(Clone, Default)]
+struct Svc {
+    dropped: Rc<Cell<bool>>,
+}
+
+struct Guard(Rc<Cell<bool>>);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.0.set(true);
+    }
+}
+
+impl NamedService for Svc {
+    const NAME: &'static str = "test.Svc";
+}
+
+impl Service for Svc {
+    async fn call(&self, call: Call) -> Status {
+        let mut grpc = Grpc::new(Codec::default());
+        match call.method() {
+            "/test.Svc/Echo" => {
+                grpc.unary(call, |req| async move {
+                    let tag = req.metadata().get("x-tag").cloned();
+                    let mut resp = Response::new(req.into_inner());
+                    if let Some(tag) = tag {
+                        resp.metadata_mut().insert("x-tag", tag);
+                    }
+                    Ok(resp)
+                })
+                .await
+            }
+            "/test.Svc/Details" => {
+                // Fails with the bytes of the request's `x-blob-bin` as the
+                // status details, and echoes them in the trailers.
+                grpc.unary(call, |req| async move {
+                    let blob = req
+                        .metadata()
+                        .get_bin("x-blob-bin")
+                        .map(|v| v.to_bytes().unwrap())
+                        .unwrap_or_default();
+                    let mut s = Status::with_details(
+                        Code::FailedPrecondition,
+                        "see the details",
+                        blob.clone(),
+                    );
+                    s.metadata_mut()
+                        .insert_bin("x-blob-bin", MetadataValue::from_bytes(&blob));
+                    Err::<Response<Num>, _>(s)
+                })
+                .await
+            }
+            "/test.Svc/Fail" => {
+                grpc.unary(call, |_req| async {
+                    let mut s = Status::invalid_argument("bad value");
+                    s.metadata_mut()
+                        .insert("x-why", MetadataValue::from_static("because"));
+                    Err::<Response<Num>, _>(s)
+                })
+                .await
+            }
+            "/test.Svc/Sum" => {
+                grpc.client_streaming(call, |req| async move {
+                    let mut s: Streaming<Num> = req.into_inner();
+                    let mut sum = 0;
+                    while let Some(n) = s.message().await? {
+                        sum += n.value;
+                    }
+                    Ok(Response::new(num(sum)))
+                })
+                .await
+            }
+            "/test.Svc/Count" => {
+                grpc.server_streaming(call, |req| async move {
+                    let n = req.into_inner().value;
+                    let mut items: Vec<Result<Num, Status>> =
+                        (0..n.abs()).map(|i| Ok(num(i))).collect();
+                    if n < 0 {
+                        items.push(Err(Status::aborted("stopped")));
+                    }
+                    Ok(Response::new(futures_util::stream::iter(items)))
+                })
+                .await
+            }
+            "/test.Svc/Double" => {
+                grpc.streaming(call, |req| async move {
+                    let s = req.into_inner();
+                    Ok(Response::new(s.map(|n| n.map(|n| num(n.value * 2)))))
+                })
+                .await
+            }
+            "/test.Svc/Sleep" => {
+                let guard = Guard(self.dropped.clone());
+                grpc.unary(call, |_req| async move {
+                    let _guard = guard;
+                    rt::sleep(Duration::from_secs(3600)).await;
+                    Ok(Response::new(num(0)))
+                })
+                .await
+            }
+            "/test.Svc/Forever" => {
+                let guard = Guard(self.dropped.clone());
+                grpc.server_streaming(call, |_req| async move {
+                    let stream = futures_util::stream::unfold((0, guard), |(i, g)| async move {
+                        rt::sleep(Duration::from_millis(10)).await;
+                        Some((Ok(num(i)), (i + 1, g)))
+                    });
+                    Ok(Response::new(Box::pin(stream)))
+                })
+                .await
+            }
+            _ => Status::unimplemented("no such method"),
+        }
+    }
+}
+
+fn client(addr: SocketAddr) -> Client<Channel> {
+    let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+    Client::new(endpoint.connect_lazy())
+}
+
+#[test]
+fn unary_with_metadata_both_ways() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let mut req = Request::new(num(7));
+        req.metadata_mut()
+            .insert("x-tag", MetadataValue::from_static("abc"));
+        let resp = c
+            .unary(req, "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(resp.metadata().get("x-tag").unwrap(), "abc");
+        assert_eq!(resp.into_inner().value, 7);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn error_status_with_metadata() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let err = c
+            .unary(Request::new(num(1)), "/test.Svc/Fail", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+        assert_eq!(err.message(), "bad value");
+        assert_eq!(err.metadata().get("x-why").unwrap(), "because");
+        let err = c
+            .unary(Request::new(num(1)), "/test.Svc/Nope", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unimplemented);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn client_streaming() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let input = futures_util::stream::iter((1..=10).map(num));
+        let resp = c
+            .client_streaming(Request::new(input), "/test.Svc/Sum", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(resp.into_inner().value, 55);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn server_streaming_with_trailing_error() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let resp = c
+            .server_streaming(Request::new(num(4)), "/test.Svc/Count", Codec::default())
+            .await
+            .unwrap();
+        let got: Vec<i64> = resp.into_inner().map(|n| n.unwrap().value).collect().await;
+        assert_eq!(got, [0, 1, 2, 3]);
+        let resp = c
+            .server_streaming(Request::new(num(-2)), "/test.Svc/Count", Codec::default())
+            .await
+            .unwrap();
+        let mut s = resp.into_inner();
+        assert_eq!(s.message().await.unwrap().unwrap().value, 0);
+        assert_eq!(s.message().await.unwrap().unwrap().value, 1);
+        assert_eq!(s.message().await.unwrap_err().code(), Code::Aborted);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn bidirectional_streaming() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let input = futures_util::stream::iter((1..=50).map(num));
+        let resp = c
+            .streaming(Request::new(input), "/test.Svc/Double", Codec::default())
+            .await
+            .unwrap();
+        let mut s = resp.into_inner();
+        let mut got = Vec::new();
+        while let Some(n) = s.message().await.unwrap() {
+            got.push(n.value);
+        }
+        assert_eq!(got, (1..=50).map(|i| i * 2).collect::<Vec<_>>());
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn every_call_kind_names_the_server() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let unary = c
+            .unary(Request::new(num(7)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(unary.remote_addr(), Some(server.addr));
+        #[cfg(feature = "tls")]
+        assert!(
+            unary.peer_certs().is_none(),
+            "plaintext has no certificates"
+        );
+        let input = futures_util::stream::iter((1..=3).map(num));
+        let sum = c
+            .client_streaming(Request::new(input), "/test.Svc/Sum", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(sum.remote_addr(), Some(server.addr));
+        let count = c
+            .server_streaming(Request::new(num(2)), "/test.Svc/Count", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(count.remote_addr(), Some(server.addr));
+        let input = futures_util::stream::iter((1..=3).map(num));
+        let double = c
+            .streaming(Request::new(input), "/test.Svc/Double", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(double.remote_addr(), Some(server.addr));
+        // A wrapper around the channel sees it on the call itself.
+        let stream = GrpcService::call(
+            &client_channel(server.addr),
+            "/test.Svc/Echo",
+            Request::new(()),
+            usize::MAX,
+        )
+        .await
+        .unwrap();
+        assert_eq!(stream.remote_addr(), Some(server.addr));
+        drop((count, double, stream));
+        // A response made by hand has none.
+        assert_eq!(Response::new(()).remote_addr(), None);
+        server.shutdown().await;
+    });
+}
+
+fn client_channel(addr: SocketAddr) -> Channel {
+    Endpoint::from_shared(format!("http://{addr}"))
+        .unwrap()
+        .connect_lazy()
+}
+
+#[test]
+fn binary_metadata_and_status_details_cross_the_wire() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        // Bytes that aren't text, as a google.rpc.Status would be.
+        let blob: Vec<u8> = (0..=255u8).rev().chain([0, 0, 10, 13]).collect();
+        let mut req = Request::new(num(1));
+        req.metadata_mut()
+            .insert_bin("x-blob-bin", MetadataValue::from_bytes(&blob));
+        let err = c
+            .unary(req, "/test.Svc/Details", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::FailedPrecondition);
+        assert_eq!(err.message(), "see the details");
+        assert_eq!(err.details(), &blob[..], "grpc-status-details-bin");
+        let echoed = err.metadata().get_bin("x-blob-bin").unwrap();
+        assert_eq!(echoed.to_bytes().unwrap(), &blob[..], "binary trailers");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn closing_the_channel_cancels_its_calls() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let dropped = svc.dropped.clone();
+        let server = start(svc, Server::builder()).await;
+        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .connect_lazy();
+        let c = Client::new(channel.clone());
+        let call = rt::spawn(async move {
+            c.unary(Request::new(num(0)), "/test.Svc/Sleep", Codec::default())
+                .await
+        });
+        rt::sleep(Duration::from_millis(100)).await;
+        channel.close();
+        let err = call.await.unwrap().unwrap_err();
+        assert_eq!(err.code(), Code::Cancelled, "{err:?}");
+        // The server sees the call go away.
+        for _ in 0..100 {
+            if dropped.get() {
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(dropped.get(), "the handler was dropped");
+        // The channel dials again for the next call.
+        let c = Client::new(channel.clone());
+        let resp = c
+            .unary(Request::new(num(5)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(resp.into_inner().value, 5);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn deadline_exceeded_drops_server_handler() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let dropped = svc.dropped.clone();
+        let server = start(svc, Server::builder()).await;
+        let c = client(server.addr);
+        let mut req = Request::new(num(0));
+        req.set_timeout(Duration::from_millis(50));
+        let start = rt::now();
+        let err = c
+            .unary(req, "/test.Svc/Sleep", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::DeadlineExceeded);
+        assert!(rt::now() - start < Duration::from_secs(5));
+        for _ in 0..100 {
+            if dropped.get() {
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(dropped.get(), "the server handler is dropped too");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn cancellation_handle_cancels_the_call() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let dropped = svc.dropped.clone();
+        let server = start(svc, Server::builder()).await;
+        let c = client(server.addr);
+        let mut req = Request::new(num(0));
+        let handle = req.cancellation_handle();
+        let canceller = rt::spawn(async move {
+            rt::sleep(Duration::from_millis(50)).await;
+            handle.cancel();
+        });
+        let start = rt::now();
+        let err = c
+            .unary(req, "/test.Svc/Sleep", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Cancelled, "{err:?}");
+        assert!(rt::now() - start < Duration::from_secs(5));
+        canceller.await.unwrap();
+        for _ in 0..100 {
+            if dropped.get() {
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            dropped.get(),
+            "the stream is reset, so the server handler is dropped"
+        );
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_call_cancelled_before_it_starts_fails_at_once() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let mut req = Request::new(num(1));
+        req.cancellation_handle().cancel();
+        let err = c
+            .unary(req, "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Cancelled, "{err:?}");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn endpoint_timeout_is_the_default_deadline() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .timeout(Duration::from_millis(40));
+        let c = Client::new(endpoint.connect_lazy());
+        let err = c
+            .unary(Request::new(num(0)), "/test.Svc/Sleep", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::DeadlineExceeded);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn dropping_response_stream_cancels_the_call() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let dropped = svc.dropped.clone();
+        let server = start(svc, Server::builder()).await;
+        let c = client(server.addr);
+        let resp = c
+            .server_streaming(Request::new(num(0)), "/test.Svc/Forever", Codec::default())
+            .await
+            .unwrap();
+        let mut s = resp.into_inner();
+        assert_eq!(s.message().await.unwrap().unwrap().value, 0);
+        drop(s);
+        for _ in 0..100 {
+            if dropped.get() {
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(dropped.get(), "dropping the response resets the call");
+        server.shutdown().await;
+    });
+}
+
+async fn free_addr() -> SocketAddr {
+    let l = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+        .await
+        .unwrap();
+    l.local_addr().unwrap()
+}
+
+/// How many times a channel made by `endpoint` dials, in `window` after it
+/// is asked to connect, to a listener that drops every connection at once.
+async fn dials_in(endpoint: impl Fn(SocketAddr) -> Endpoint, window: Duration) -> usize {
+    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dials = Rc::new(Cell::new(0));
+    let accepting = {
+        let dials = dials.clone();
+        rt::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                dials.set(dials.get() + 1);
+                drop(stream);
+            }
+        })
+    };
+    let channel = endpoint(addr).connect_lazy();
+    channel.state(true);
+    rt::sleep(window).await;
+    let n = dials.get();
+    drop(channel);
+    drop(accepting);
+    n
+}
+
+#[test]
+fn failed_dials_back_off() {
+    rt::test(|| async {
+        let plain = |addr| Endpoint::from_shared(format!("http://{addr}")).unwrap();
+        // gRPC's default: the first retry waits 1 s ± 20 %.
+        let n = dials_in(plain, Duration::from_millis(700)).await;
+        assert_eq!(n, 1, "no retry before the first backoff ends");
+        // 50 ms, then 100 ms each: dials at about 0, 50, 150, 250, ...
+        let fast = |addr| {
+            plain(addr).connect_backoff(Duration::from_millis(50), 2.0, Duration::from_millis(100))
+        };
+        let n = dials_in(fast, Duration::from_millis(700)).await;
+        assert!((4..=12).contains(&n), "{n} dials");
+    });
+}
+
+#[test]
+fn no_server_is_unavailable() {
+    rt::test(|| async {
+        let addr = free_addr().await;
+        let c = client(addr);
+        let err = c
+            .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        // In backoff now: fails fast with the same code.
+        let err = c
+            .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+    });
+}
+
+#[test]
+fn wait_for_ready_waits_for_the_server() {
+    rt::test(|| async {
+        let addr = free_addr().await;
+        let c = client(addr);
+        // With a deadline and no server: DeadlineExceeded, not Unavailable.
+        let mut req = Request::new(num(1));
+        req.set_wait_for_ready(true);
+        req.set_timeout(Duration::from_millis(300));
+        let err = c
+            .unary(req, "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::DeadlineExceeded);
+        // A server that starts later is reached.
+        let starter = rt::spawn(async move {
+            rt::sleep(Duration::from_millis(200)).await;
+            let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+            let mut server = Server::builder();
+            let stop = Trigger::default();
+            let serving = rt::spawn(
+                server
+                    .add_service(Svc::default())
+                    .serve_with_listener(listener, stop.clone().wait()),
+            );
+            (stop, serving)
+        });
+        let mut req = Request::new(num(5));
+        req.set_wait_for_ready(true);
+        req.set_timeout(Duration::from_secs(30));
+        let resp = c
+            .unary(req, "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(resp.into_inner().value, 5);
+        let (stop, serving) = starter.await.unwrap();
+        c.inner().close();
+        stop.fire();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn reconnects_after_the_server_restarts() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let addr = server.addr;
+        let c = client(addr);
+        let r = c
+            .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+            .await;
+        assert_eq!(r.unwrap().into_inner().value, 1);
+        c.inner().close();
+        server.shutdown().await;
+        // A new server on the same port.
+        let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+        let stop = Trigger::default();
+        let mut builder = Server::builder();
+        let serving = rt::spawn(
+            builder
+                .add_service(Svc::default())
+                .serve_with_listener(listener, stop.clone().wait()),
+        );
+        let r = c
+            .unary(Request::new(num(2)), "/test.Svc/Echo", Codec::default())
+            .await;
+        assert_eq!(r.unwrap().into_inner().value, 2);
+        c.inner().close();
+        stop.fire();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn many_concurrent_calls_on_one_channel() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let mut calls = Vec::new();
+        for i in 0..100 {
+            let c = c.clone();
+            calls.push(rt::spawn(async move {
+                c.unary(Request::new(num(i)), "/test.Svc/Echo", Codec::default())
+                    .await
+                    .unwrap()
+                    .into_inner()
+                    .value
+            }));
+        }
+        for (i, call) in calls.into_iter().enumerate() {
+            assert_eq!(call.await.unwrap(), i as i64);
+        }
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn connect_reports_failure() {
+    rt::test(|| async {
+        let addr = free_addr().await;
+        let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+        assert!(endpoint.connect().await.is_err());
+        assert!(Endpoint::from_shared("http://").is_err());
+        assert!(Endpoint::from_shared("ftp://example.com:1").is_err());
+        // `https` needs the tls feature.
+        assert_eq!(
+            Endpoint::from_shared("https://example.com:1").is_ok(),
+            cfg!(feature = "tls")
+        );
+    });
+}
+
+/// A request stream fed after the call has started: messages are pushed by
+/// the test once `streaming()` has returned.
+#[derive(Clone, Default)]
+struct Feed(Rc<std::cell::RefCell<FeedState>>);
+
+/// Queued messages, whether the feed is closed, and the waiting reader.
+type FeedState = (
+    std::collections::VecDeque<Num>,
+    bool,
+    Option<std::task::Waker>,
+);
+
+impl Feed {
+    fn push(&self, n: Num) {
+        let mut s = self.0.borrow_mut();
+        s.0.push_back(n);
+        if let Some(w) = s.2.take() {
+            w.wake();
+        }
+    }
+
+    fn close(&self) {
+        let mut s = self.0.borrow_mut();
+        s.1 = true;
+        if let Some(w) = s.2.take() {
+            w.wake();
+        }
+    }
+
+    fn stream(&self) -> impl futures_util::Stream<Item = Num> + 'static {
+        let feed = self.clone();
+        futures_util::stream::poll_fn(move |cx| {
+            let mut s = feed.0.borrow_mut();
+            if let Some(n) = s.0.pop_front() {
+                return std::task::Poll::Ready(Some(n));
+            }
+            if s.1 {
+                return std::task::Poll::Ready(None);
+            }
+            s.2 = Some(cx.waker().clone());
+            std::task::Poll::Pending
+        })
+    }
+}
+
+#[test]
+fn bidi_call_returns_before_the_first_message() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let feed = Feed::default();
+        // Nothing has been sent yet: the call must still return, because the
+        // server sends its headers as soon as the handler returns.
+        let resp = c
+            .streaming(
+                Request::new(feed.stream()),
+                "/test.Svc/Double",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+        let mut s = resp.into_inner();
+        for i in 1..=5 {
+            feed.push(num(i));
+            assert_eq!(s.message().await.unwrap().unwrap().value, i * 2);
+        }
+        feed.close();
+        assert!(s.message().await.unwrap().is_none());
+        server.shutdown().await;
+    });
+}
+
+/// The simulator has no QUIC: an HTTP/3 endpoint fails its calls
+/// UNAVAILABLE instead of falling back to HTTP/2.
+#[cfg(all(feature = "http3", grpc_compio_sim))]
+#[test]
+fn http3_endpoint_is_unavailable_under_the_simulator() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .http3(true);
+        let c = Client::new(endpoint.connect_lazy());
+        let err = c
+            .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert!(err.message().contains("HTTP/3"), "{}", err.message());
+        server.shutdown().await;
+    });
+}

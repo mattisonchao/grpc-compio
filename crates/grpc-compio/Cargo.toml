@@ -79,13 +79,25 @@ workspace = true
 
 
 [[test]]
-name = "tls"
-required-features = ["tls"]
+name = "client"
+required-features = ["client", "server"]
 
 [[test]]
-name = "http3_server"
-required-features = ["http3"]
+name = "server"
+required-features = ["client", "server"]
 
 [[test]]
-name = "http3"
-required-features = ["http3"]
+name = "transport"
+required-features = ["client", "server"]
+
+[[test]]
+name = "end2end_cpp"
+required-features = ["client", "server"]
+
+[[test]]
+name = "send_backpressure"
+required-features = ["client", "server"]
+
+[[test]]
+name = "tracing"
+required-features = ["client", "server"]

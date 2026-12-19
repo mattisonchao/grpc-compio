@@ -1,0 +1,20 @@
+//! Transports and what rides on them: TCP, Unix sockets, in-process, TLS, compression and HTTP/3.
+//!
+//! One test binary per area: fewer binaries build and link faster. Each
+//! module was a test file of its own; they run on compio and under the
+//! deterministic runtime unless they say otherwise.
+
+#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+#[path = "../certs/mod.rs"]
+mod certs;
+#[path = "../common/mod.rs"]
+mod common;
+mod compression_client;
+mod compression_server;
+#[cfg(feature = "http3")]
+mod http3;
+#[cfg(feature = "http3")]
+mod http3_server;
+#[cfg(feature = "tls")]
+mod tls;
+mod transports;
