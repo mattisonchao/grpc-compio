@@ -6,7 +6,8 @@
 # Each case is a separate client run, `CLIENT CLIENT_ARGS --server_host=H
 # --server_port=P --test_case=CASE`, so every case gets its own pass/fail
 # line and its own timeout. All official clients (C++, Go, grpc-rust) accept
-# that flag form. Exit status is non-zero when any case fails.
+# that flag form; the ORCA cases also get the service config that selects
+# the client's test LB policy. Exit status is non-zero when any case fails.
 #
 # Options:
 #   -s, --server HOST:PORT   server to test against (default localhost:10000)
@@ -54,6 +55,14 @@ CASES_0_2=(
   client_compressed_streaming server_compressed_streaming
 )
 CASES_0_4=(orca_per_rpc orca_oob)
+# The ORCA cases read load reports through the client's test LB policy,
+# which is picked by service config, as gRPC's run_interop_tests.py does.
+ORCA_SERVICE_CONFIG='{"loadBalancingConfig":[{"test_backend_metrics_load_balancer":{}}]}'
+case_args() {
+  case "$1" in
+    orca_per_rpc|orca_oob) echo "--service_config_json=${ORCA_SERVICE_CONFIG}" ;;
+  esac
+}
 # Needs Google Cloud credentials: a separate job.
 CASES_0_7=(
   compute_engine_creds jwt_token_creds oauth2_auth_token
@@ -158,10 +167,11 @@ for c in "${cases[@]}"; do
   if [[ -n "${skip[$c]:-}" ]]; then
     printf '  SKIP   %s\n' "$c"; skipped=$((skipped + 1)); continue
   fi
+  mapfile -t extra < <(case_args "$c")
   start=$(date +%s%N)
   timeout --kill-after=10 "${timeout_s}" \
     "${client[@]}" --server_host="${host}" --server_port="${port}" --test_case="$c" \
-    >"${out}" 2>&1
+    "${extra[@]}" >"${out}" 2>&1
   rc=$?
   ms=$(( ($(date +%s%N) - start) / 1000000 ))
   secs="$((ms / 1000)).$(( (ms % 1000) / 100 ))"
