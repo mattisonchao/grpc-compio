@@ -48,11 +48,11 @@ use crate::{Request, Status};
 ///         next: ClientNext<'_>,
 ///     ) -> Result<ClientStream, Status> {
 ///         request.metadata_mut().insert("authorization", "Bearer t".parse().unwrap());
-///         let retry = request.metadata().clone();
-///         match next.run(path, request).await {
-///             Err(status) if status.code() == Code::Unavailable => {
-///                 next.run(path, Request::from_parts(retry, Default::default(), ())).await
-///             }
+///         // Kept for a second opening, with the call's options.
+///         let (metadata, extensions, ()) = request.into_parts();
+///         let again = Request::from_parts(metadata.clone(), extensions.clone(), ());
+///         match next.run(path, Request::from_parts(metadata, extensions, ())).await {
+///             Err(status) if status.code() == Code::Unavailable => next.run(path, again).await,
 ///             opened => opened,
 ///         }
 ///     }
