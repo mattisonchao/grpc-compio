@@ -18,6 +18,7 @@ mod core_aware;
 mod credentials;
 mod idle;
 mod keepalive;
+mod keepalive_pings;
 mod lb_api;
 mod lb_policies;
 mod proxy;
