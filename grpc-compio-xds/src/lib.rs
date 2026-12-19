@@ -20,6 +20,8 @@ pub mod bootstrap;
 pub mod client;
 pub mod cluster_tree;
 pub mod config;
+#[cfg(any(test, feature = "control-plane"))]
+pub mod control_plane;
 pub mod csds;
 pub mod lb;
 pub mod lrs;

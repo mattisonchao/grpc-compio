@@ -11,6 +11,11 @@ keywords = ["grpc", "xds", "envoy", "compio", "thread-per-core"]
 categories.workspace = true
 publish = false
 
+[features]
+# A small xDS management server (ADS over a store of resources, and JSON
+# scenarios), for tests and interop.
+control-plane = []
+
 [dependencies]
 base64.workspace = true
 bytes.workspace = true

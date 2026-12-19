@@ -3,7 +3,7 @@
 //! serving a store of resources by itself.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -19,6 +19,7 @@ use grpc_compio::{Code, Request, Response, Status};
 
 use crate::bootstrap::Bootstrap;
 use crate::client::XdsClient;
+pub(crate) use crate::control_plane::Store;
 use crate::pb::envoy::service::discovery::v3::aggregated_discovery_service_server::{
     AggregatedDiscoveryService, AggregatedDiscoveryServiceServer,
 };
@@ -152,104 +153,6 @@ pub(crate) struct FakeAds {
     store: Option<Rc<Store>>,
 }
 
-/// Resources a serving fake management server hands out, by type and name.
-/// Every change bumps the version and is pushed to every stream.
-#[derive(Default)]
-pub(crate) struct Store {
-    resources: RefCell<BTreeMap<ResourceType, BTreeMap<String, prost_types::Any>>>,
-    version: std::cell::Cell<u64>,
-    wakers: RefCell<Vec<Waker>>,
-}
-
-impl Store {
-    pub(crate) fn set(&self, ty: ResourceType, name: &str, any: prost_types::Any) {
-        self.resources
-            .borrow_mut()
-            .entry(ty)
-            .or_default()
-            .insert(name.to_owned(), any);
-        self.changed();
-    }
-
-    pub(crate) fn remove(&self, ty: ResourceType, name: &str) {
-        if let Some(m) = self.resources.borrow_mut().get_mut(&ty) {
-            m.remove(name);
-        }
-        self.changed();
-    }
-
-    fn changed(&self) {
-        self.version.set(self.version.get() + 1);
-        for w in self.wakers.borrow_mut().drain(..) {
-            w.wake();
-        }
-    }
-
-    fn response(&self, ty: ResourceType, names: &[String], nonce: u64) -> DiscoveryResponse {
-        let all = self.resources.borrow();
-        let resources = all
-            .get(&ty)
-            .map(|m| names.iter().filter_map(|n| m.get(n).cloned()).collect())
-            .unwrap_or_default();
-        DiscoveryResponse {
-            version_info: self.version.get().to_string(),
-            resources,
-            type_url: ty.type_url().into(),
-            nonce: nonce.to_string(),
-            ..Default::default()
-        }
-    }
-}
-
-/// Serves one stream from `store`: answers each change of subscription and
-/// pushes every change of the store.
-async fn serve(mut stream: AdsStream, store: Rc<Store>) {
-    let mut subscribed: BTreeMap<ResourceType, Vec<String>> = BTreeMap::new();
-    let mut seen_version = store.version.get();
-    let mut nonce = 0u64;
-    loop {
-        enum Ev {
-            Request(Box<DiscoveryRequest>),
-            Changed,
-            Ended,
-        }
-        let ev = poll_fn(|cx| {
-            match Pin::new(&mut stream.requests).poll_next(cx) {
-                Poll::Ready(Some(Ok(r))) => return Poll::Ready(Ev::Request(Box::new(r))),
-                Poll::Ready(_) => return Poll::Ready(Ev::Ended),
-                Poll::Pending => {}
-            }
-            if store.version.get() != seen_version {
-                return Poll::Ready(Ev::Changed);
-            }
-            store.wakers.borrow_mut().push(cx.waker().clone());
-            Poll::Pending
-        })
-        .await;
-        match ev {
-            Ev::Ended => return,
-            Ev::Request(r) => {
-                let Some(ty) = ResourceType::from_type_url(&r.type_url) else {
-                    continue;
-                };
-                let names = r.resource_names.clone();
-                if subscribed.get(&ty) != Some(&names) {
-                    subscribed.insert(ty, names.clone());
-                    nonce += 1;
-                    stream.responses.push(Ok(store.response(ty, &names, nonce)));
-                }
-            }
-            Ev::Changed => {
-                seen_version = store.version.get();
-                for (ty, names) in &subscribed {
-                    nonce += 1;
-                    stream.responses.push(Ok(store.response(*ty, names, nonce)));
-                }
-            }
-        }
-    }
-}
-
 impl AggregatedDiscoveryService for FakeAds {
     type StreamAggregatedResourcesStream = ResponseStream;
 
@@ -263,7 +166,18 @@ impl AggregatedDiscoveryService for FakeAds {
             responses: responses.clone(),
         };
         match &self.store {
-            Some(store) => rt::spawn(serve(stream, store.clone())).detach(),
+            Some(store) => {
+                let AdsStream {
+                    requests,
+                    responses,
+                } = stream;
+                rt::spawn(crate::control_plane::serve_stream(
+                    requests,
+                    move |r| responses.push(Ok(r)),
+                    store.clone(),
+                ))
+                .detach()
+            }
             None => self.streams.push(stream),
         }
         Ok(Response::new(ResponseStream(responses)))
