@@ -1,8 +1,8 @@
 name: CI
 
 on:
+  # Every pull request runs CI, docs-only ones too: main requires these checks.
   pull_request:
-    paths-ignore: ["**.md", "LICENSE"]
   # Every push to main or a release branch (release/0.4, ...) runs CI,
   # docs-only ones too: a release publishes only a commit whose CI passed.
   push:
