@@ -64,6 +64,30 @@ xds_bootstrap() {
 JSON
 }
 
+# Writes `xds-interop certs` into <dir>: a CA and a certificate it signed
+# (SANs spiffe://grpc-compio/interop and localhost).
+xds_certs() {
+  "${XDS_INTEROP}" certs --dir "$1" || die "cannot write certificates into $1"
+}
+
+# xds_bootstrap_certs <file> <port> <certs-dir>: xds_bootstrap's, plus a
+# file_watcher certificate provider instance "certs" over <certs-dir> (from
+# xds_certs), for listeners and clusters with TLS (gRFC A29).
+xds_bootstrap_certs() {
+  local file="$1" port="$2" dir="$3"
+  xds_bootstrap "${file}.base" "${port}"
+  sed '$d' "${file}.base" >"${file}"
+  rm -f "${file}.base"
+  cat >>"${file}" <<JSON
+  ,"certificate_providers": {"certs": {"plugin_name": "file_watcher", "config": {
+    "certificate_file": "${dir}/cert.pem",
+    "private_key_file": "${dir}/key.pem",
+    "ca_certificate_file": "${dir}/ca.pem",
+    "refresh_interval": "600s"}}}
+}
+JSON
+}
+
 # Stops everything xds_spawn started.
 xds_stop_all() {
   local pid

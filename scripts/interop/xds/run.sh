@@ -8,6 +8,8 @@
 #   go-to-go-round-robin       checks the control plane with Go alone
 #   go-to-compio-{round-robin,weighted,header-route,fault}
 #   compio-to-go-{round-robin,weighted,header-route,fault}
+#   go-to-go-tls, compio-to-go-tls   xDS credentials (gRFC A29): mTLS from the
+#                              cluster and the Go servers' listeners
 # Scenarios: round robin over 2 backends, weighted clusters 1:3, a route by
 # header, and fault injection (abort with UNAVAILABLE).
 #
@@ -26,7 +28,8 @@ while [[ $# -gt 0 ]]; do
 done
 ALL_CASES=(go-to-go-round-robin go-to-compio-round-robin go-to-compio-weighted
   go-to-compio-header-route go-to-compio-fault
-  compio-to-go-round-robin compio-to-go-weighted compio-to-go-header-route compio-to-go-fault)
+  compio-to-go-round-robin compio-to-go-weighted compio-to-go-header-route compio-to-go-fault
+  go-to-go-tls compio-to-go-tls)
 [[ ${#CASES[@]} -gt 0 ]] || CASES=("${ALL_CASES[@]}")
 
 GO_XDS_CLIENT="${INTEROP_BIN}/go-xds-client"
@@ -81,7 +84,11 @@ compio_backends() {
 # start_client <go|compio> [extra flags]: an xDS client on xds:///svc.
 start_client() {
   local kind="$1"; shift
-  xds_bootstrap "${WORK}/bootstrap.json" "${CP_PORT}"
+  if [[ -n "${CERTS:-}" ]]; then
+    xds_bootstrap_certs "${WORK}/bootstrap.json" "${CP_PORT}" "${CERTS}"
+  else
+    xds_bootstrap "${WORK}/bootstrap.json" "${CP_PORT}"
+  fi
   if [[ "${kind}" == go ]]; then
     GRPC_XDS_BOOTSTRAP="${WORK}/bootstrap.json" xds_spawn go-client "${GO_XDS_CLIENT}" \
       --server=xds:///svc --stats_port="${STATS}" --qps=100 --rpc=UnaryCall "$@"
@@ -144,6 +151,46 @@ run_case() {
       (( ${aborted:-0} > 0 && ${ok:-0} == 0 )) \
         || { echo "  want only UNAVAILABLE results, got:"; echo "${acc}" | sed 's/^/  /'; return 1; }
       ;;
+    tls)
+      # xDS credentials on both sides (gRFC A29): the client's cluster and
+      # the Go servers' listeners carry mTLS from the "certs" provider.
+      [[ "${backends}" == go ]] || die "the tls cases use go backends"
+      CERTS="${WORK}/certs"
+      xds_certs "${CERTS}"
+      local upstream='"tls": {"identity": "certs", "roots": "certs", "san": ["spiffe://grpc-compio/interop"]}'
+      local downstream='"routes": [{"prefix": "/", "non_forwarding": true}],
+        "tls": {"identity": "certs", "roots": "certs", "require_client_certificate": true}'
+      cat >"${WORK}/s.json" <<JSON
+{
+  "listeners": [{"name": "svc", "route_config": "rc"}],
+  "route_configs": [{"name": "rc", "virtual_hosts": [{"domains": ["*"], "routes": [{"prefix": "/", "cluster": "c"}]}]}],
+  "clusters": [{"name": "c", ${upstream}}],
+  "endpoints": [{"name": "c", "addresses": ["127.0.0.1:${B1}", "127.0.0.1:${B2}"]}],
+  "server_listeners": [{"address": "0.0.0.0:${B1}", ${downstream}},
+                       {"address": "0.0.0.0:${B2}", ${downstream}}]
+}
+JSON
+      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
+      xds_bootstrap_certs "${WORK}/bootstrap-servers.json" "${CP_PORT}" "${CERTS}"
+      local i b
+      for i in 1 2; do
+        b="B${i}"
+        GRPC_XDS_BOOTSTRAP="${WORK}/bootstrap-servers.json" xds_spawn "go-backend-${i}" \
+          "${GO_XDS_SERVER}" --port "${!b}" --maintenance_port $((STATS + i)) --secure_mode=true \
+          --server_id "go-${i}" --host_name_override "go-${i}"
+      done
+      xds_wait_port "${B1}"; xds_wait_port "${B2}"
+      start_client "${client}" --secure_mode=true
+      # The servers listen before their listener resource makes them
+      # serve: the first calls may fail, so look again a few times.
+      local try
+      for try in 1 2 3; do
+        out="$(peers)" || return 1
+        expect_spread "${out}" $((NUM_RPCS / 4)) go-1 go-2 >/dev/null && return 0
+        sleep 1
+      done
+      expect_spread "${out}" $((NUM_RPCS / 4)) go-1 go-2
+      ;;
     *) die "unknown case ${c}" ;;
   esac
 }
@@ -170,6 +217,7 @@ expect_spread() {
 pass=0 fail=0 pending=0 i=0
 for c in "${CASES[@]}"; do
   set_ports "$i"; i=$((i + 1))
+  CERTS=""
   run_case "${c}"; rc=$?
   xds_stop_all
   case "${rc}" in

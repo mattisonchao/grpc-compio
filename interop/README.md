@@ -236,6 +236,30 @@ grpc-go never sends loopback targets through a proxy, so its case dials a
 non-loopback address, and is skipped when the machine has none. Both pass
 (2026-12-19).
 
+## xDS (0.6)
+
+`just interop-xds` (`scripts/interop/xds/build.sh`, then `run-all.sh`) runs
+xDS clients and servers configured by grpc-compio's own control plane
+(`xds-interop control-plane`, serving a JSON scenario over ADS). The peers are
+grpc-go's xDS interop client and server (`go-xds-client`, `go-xds-server`)
+and ours (`xds-interop client`, `backend` and `xds-server`). Client-side cases
+(`run.sh`) are named `<client>-to-<backends>-<scenario>`; server-side ones
+(`run-server.sh`) put grpc-go's client in front of our xDS server.
+
+| Case | Checks |
+| --- | --- |
+| `go-to-go-round-robin` | the control plane, with Go alone |
+| `{go-to-compio,compio-to-go}-round-robin` | round robin over two backends |
+| `{go-to-compio,compio-to-go}-weighted` | weighted clusters 1:3 |
+| `{go-to-compio,compio-to-go}-header-route` | a route by header |
+| `{go-to-compio,compio-to-go}-fault` | fault injection aborts every call with `UNAVAILABLE` |
+| `go-to-go-tls`, `compio-to-go-tls` | xDS credentials (gRFC A29): the client's cluster and the Go servers' listeners (`--secure_mode`) take mTLS from the bootstrap's `certs` provider; the listeners require a client certificate |
+| `go-to-compio-server-inline`, `-rds` | our xDS server (gRFC A36) with inline routes, and over RDS |
+| `go-to-compio-server-rbac-allow`, `-deny` | RBAC from xDS (gRFC A41): an allowed method succeeds, a denied one fails with `PERMISSION_DENIED` |
+| `go-to-compio-server-tls` | our xDS server's mTLS from xDS credentials |
+
+All pass (2026-12-19).
+
 ## Results
 
 Run on linux/arm64 on 2026-12-18 with the pinned versions, phases 0.1, 0.2

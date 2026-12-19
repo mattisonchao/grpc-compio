@@ -38,7 +38,7 @@ done
 
 WORK="$(mktemp -d)"
 trap 'xds_stop_all; rm -rf "${WORK}"' EXIT
-"${XDS_INTEROP}" certs --dir "${WORK}/certs" || die "cannot write certificates"
+xds_certs "${WORK}/certs"
 NUM_RPCS=100
 UNARY='/grpc.testing.TestService/UnaryCall'
 
@@ -50,18 +50,8 @@ set_ports() {
 
 # The bootstrap of both sides: lib.sh's, plus the "certs" provider.
 bootstrap() {
-  local file="${WORK}/bootstrap.json"
-  xds_bootstrap "${file}.base" "${CP_PORT}"
-  sed '$d' "${file}.base" >"${file}"
-  cat >>"${file}" <<JSON
-  ,"certificate_providers": {"certs": {"plugin_name": "file_watcher", "config": {
-    "certificate_file": "${WORK}/certs/cert.pem",
-    "private_key_file": "${WORK}/certs/key.pem",
-    "ca_certificate_file": "${WORK}/certs/ca.pem",
-    "refresh_interval": "600s"}}}
-}
-JSON
-  BOOTSTRAP="${file}"
+  BOOTSTRAP="${WORK}/bootstrap.json"
+  xds_bootstrap_certs "${BOOTSTRAP}" "${CP_PORT}" "${WORK}/certs"
 }
 
 # scenario <server-listener-json> [cluster-extra] [more-top-level-json]:
