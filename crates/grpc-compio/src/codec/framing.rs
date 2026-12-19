@@ -180,6 +180,9 @@ pub struct MessageDeframer {
     encoding: Option<CompressionEncoding>,
     /// The last message taken had the compressed flag.
     last_compressed: bool,
+    /// The size on the wire (compressed, without its prefix) of the last
+    /// message taken.
+    last_wire_len: usize,
 }
 
 impl MessageDeframer {
@@ -191,6 +194,7 @@ impl MessageDeframer {
             max_len,
             encoding: None,
             last_compressed: false,
+            last_wire_len: 0,
         }
     }
 
@@ -276,10 +280,19 @@ impl MessageDeframer {
         self.drop_front(PREFIX_LEN);
         let body = self.split_front(len);
         self.last_compressed = encoding.is_some();
+        self.last_wire_len = len;
         match encoding {
             None => Ok(Some(body)),
             Some(encoding) => decompress(encoding, &body, self.max_len).map(Some),
         }
+    }
+
+    /// The size on the wire of the last message [`take_message`] returned:
+    /// as sent (compressed, if it was), without its 5-byte prefix.
+    ///
+    /// [`take_message`]: Self::take_message
+    pub(crate) fn last_wire_len(&self) -> usize {
+        self.last_wire_len
     }
 
     /// The header at the front, once all five bytes are here.

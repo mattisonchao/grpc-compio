@@ -214,6 +214,20 @@ mod compressed {
     }
 
     #[test]
+    fn remembers_each_messages_size_on_the_wire() {
+        let packed = compress(GZIP, &[7; 4000]).unwrap();
+        let mut stream = frame(1, &packed);
+        stream.extend(frame(0, b"plain"));
+        let mut deframer = MessageDeframer::new(8000);
+        deframer.set_encoding(Some(GZIP));
+        deframer.push(Bytes::from(stream));
+        assert_eq!(deframer.take_message().unwrap().unwrap().len(), 4000);
+        assert_eq!(deframer.last_wire_len(), packed.len());
+        assert_eq!(deframer.take_message().unwrap().unwrap().len(), 5);
+        assert_eq!(deframer.last_wire_len(), 5);
+    }
+
+    #[test]
     fn decompressing_past_the_limit() {
         let packed = compress(GZIP, &[0; 5000]).unwrap();
         assert!(packed.len() < 1000);
