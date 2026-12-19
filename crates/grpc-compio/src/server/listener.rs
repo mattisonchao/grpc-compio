@@ -72,7 +72,7 @@ enum Inner {
     #[cfg(unix)]
     Unix(super::unix::UnixListener),
     #[cfg(feature = "client")]
-    InProcess(super::in_process::InProcessListener),
+    InProcess(crate::transport::in_process::InProcessListener),
 }
 
 impl Listener {
@@ -148,7 +148,7 @@ impl Listener {
     /// ```
     #[cfg(feature = "client")]
     pub fn in_process() -> (Listener, Endpoint) {
-        let listener = super::in_process::InProcessListener::new();
+        let listener = crate::transport::in_process::InProcessListener::new();
         let endpoint = Endpoint::in_process(listener.id());
         let listener = Listener {
             inner: Inner::InProcess(listener),

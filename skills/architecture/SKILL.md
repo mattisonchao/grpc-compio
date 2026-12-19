@@ -119,8 +119,8 @@ Every piece of connection, core, channel and subchannel state has one owner. Its
 
 | Owner | State it holds |
 |---|---|
-| `transport/owner/connection.rs` | One server connection: handshaking, serving (keep-alive, idle and age limits), draining, closed |
-| `transport/owner/core.rs` | One server core: accepting (with backoff on accept errors), the connection registry, the shutdown |
+| `server/owner/connection.rs` | One server connection: handshaking, serving (keep-alive, idle and age limits), draining, closed |
+| `server/owner/core.rs` | One server core: accepting (with backoff on accept errors), the connection registry, the shutdown |
 | `client/owner/channel.rs` | One channel: resolver results, subchannels, load-balancing policy; publishes the picker snapshot |
 | `client/owner/subchannel.rs` | One address: dialing with backoff, keep-alive PINGs, GOAWAY drain, extra connections |
 
@@ -133,9 +133,9 @@ flowchart TB
   refl["grpc-compio-reflection"] --> gc
   otel["grpc-compio-otel (not published yet)"] --> gc
   subgraph gc["grpc-compio"]
-    transport --> server
-    transport --> service
-    transport --> routing
+    server --> transport
+    server --> service
+    server --> routing
     client --> transport
     server --> codec
     client --> codec
@@ -145,7 +145,7 @@ flowchart TB
   end
 ```
 
-`transport` holds `Server`, `Router` and `Listener` and drives connections; `server` holds the `Service` trait and the call engine; `client` holds `Channel`, `Endpoint` and balancing (it uses `transport` for TLS config and errors); `service` holds interceptors and call observers; `routing` is core routing; `codec` frames, compresses and encodes messages; `metadata` is `MetadataMap`. `rt` is the runtime seam (compio, or the deterministic simulator) and is not stable API. Health and reflection are built with `grpc-compio-build`. The API follows tonic's names, and differs where the per-core model needs it: no `Send` bounds, native `async fn` in service traits, serving per core, and interceptors and observers instead of tower layers.
+`server` holds the `Service` trait, the server builder, listeners, the connection drivers and the call engine; `transport` holds what both sides share (errors, TLS settings, I/O) and names the server at tonic's paths (`transport::Server`, `Router`, `Listener`); `client` holds `Channel`, `Endpoint` and balancing (it uses `transport` for TLS config and errors); `service` holds interceptors and call observers; `routing` is core routing; `codec` frames, compresses and encodes messages; `metadata` is `MetadataMap`. `rt` is the runtime seam (compio, or the deterministic simulator) and is not stable API. Health and reflection are built with `grpc-compio-build`. The API follows tonic's names, and differs where the per-core model needs it: no `Send` bounds, native `async fn` in service traits, serving per core, and interceptors and observers instead of tower layers.
 
 HTTP/2 comes from `h2`, over TCP, TLS (rustls), Unix domain sockets or an in-process pipe. HTTP/3 over QUIC (gRFC G2) is the opt-in `http3` feature: `Router::serve_http3` and `Endpoint::http3(true)`. Calls work on internal stream traits, so the layers above don't know which transport carries them.
 

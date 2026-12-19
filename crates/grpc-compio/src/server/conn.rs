@@ -15,7 +15,7 @@ pub(crate) enum Conn {
     #[cfg(unix)]
     Unix(rt::UnixStream),
     #[cfg(feature = "client")]
-    InProcess(super::in_process::DuplexStream),
+    InProcess(crate::transport::in_process::DuplexStream),
 }
 
 macro_rules! each {

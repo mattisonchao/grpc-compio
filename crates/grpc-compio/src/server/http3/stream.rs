@@ -20,8 +20,8 @@ use http::{HeaderMap, Response};
 
 use crate::codec::Chunk;
 use crate::rt;
-use crate::transport::shutdown::Watch;
-use crate::transport::stream::{ServerStream, StreamGone};
+use crate::server::shutdown::Watch;
+use crate::server::stream::{ServerStream, StreamGone};
 
 /// The sending half of a request stream.
 pub(super) type SendHalf = RequestStream<compio::quic::h3::SendStream<Chunk>, Chunk>;

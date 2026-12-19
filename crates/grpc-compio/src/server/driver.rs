@@ -15,20 +15,20 @@ use http::Request;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::Instrument;
 
+use super::builder::{Config, PeerCerts, Routes, prepare, start_call};
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
-use super::error::Error;
 use super::http2::H2ServerStream;
-use super::io::TrackedIo;
 use super::listener::Listener;
 use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits};
 use super::owner::core::{self as core, ConnId, CoreState};
-use super::server::{Config, PeerCerts, Routes, prepare, start_call};
 use super::shutdown::{Shutdown, Watch};
 use crate::codec::Chunk;
 use crate::request::ConnectInfo;
-use crate::routing::redirect::{Dispatched, Parcel};
 use crate::rt;
+use crate::server::redirect::{Dispatched, Parcel};
+use crate::transport::Error;
+use crate::transport::io::TrackedIo;
 
 /// What other tasks tell a core's driver.
 // Parcels are moved once through the queue; boxing them would cost an

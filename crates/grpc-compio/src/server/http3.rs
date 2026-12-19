@@ -1,6 +1,8 @@
 //! Serving calls over HTTP/3: a QUIC endpoint on the current core, its
 //! connections, and their request streams.
 
+mod stream;
+
 use std::future::{Future, poll_fn};
 
 use std::net::SocketAddr;
@@ -13,13 +15,13 @@ use compio::quic::crypto::rustls::QuicServerConfig;
 use compio::quic::h3::server::RequestResolver;
 use compio::quic::{Endpoint, EndpointConfig, Incoming, ServerConfig, TransportConfig, VarInt};
 
-use super::stream::H3ServerStream;
+use self::stream::H3ServerStream;
 use crate::codec::Chunk;
 use crate::request::ConnectInfo;
 use crate::rt;
+use crate::server::builder::{Config, PeerCerts, Router, Routes, prepare, start_call};
+use crate::server::shutdown::{Shutdown, Watch};
 use crate::transport::Error;
-use crate::transport::server::{Config, PeerCerts, Router, Routes, prepare, start_call};
-use crate::transport::shutdown::{Shutdown, Watch};
 
 /// HTTP/3's code for closing a connection without an error.
 const H3_NO_ERROR: u32 = 0x100;
@@ -104,7 +106,7 @@ fn quic_config(config: &Config) -> Result<ServerConfig, Error> {
         .tls
         .as_ref()
         .ok_or_else(|| Error::Tls("HTTP/3 needs a TLS config (Server::tls_config)".to_owned()))?;
-    let crypto = QuicServerConfig::try_from(tls.rustls_config(super::ALPN))
+    let crypto = QuicServerConfig::try_from(tls.rustls_config(crate::transport::http3::ALPN))
         .map_err(|e| Error::Tls(format!("HTTP/3 needs TLS 1.3: {e}")))?;
     let mut transport = TransportConfig::default();
     transport

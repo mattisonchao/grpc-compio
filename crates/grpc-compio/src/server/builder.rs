@@ -13,19 +13,19 @@ use std::time::{Duration, Instant};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use tracing::Instrument;
 
-use super::error::Error;
 use super::listener::{Listener, ListenerOptions};
 use super::stream::ServerStream;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
 use crate::metadata::MetadataMap;
 use crate::request::{CallArrived, ConnectInfo};
-use crate::routing::redirect::CoreRouting;
 use crate::routing::{CoreGroup, CoreId, Placement};
+use crate::server::redirect::CoreRouting;
 use crate::server::{
     Call, CallHandle, CallState, NamedService, Service, drive, head, trailers_only,
 };
 use crate::service::{CallObserver, CallType, Observer};
 use crate::trace::CallTrace;
+use crate::transport::Error;
 use crate::{Status, rt};
 
 /// How long a client has to start HTTP/2 on a new connection: grpc-go's
@@ -47,7 +47,7 @@ pub(super) struct Config {
     pub(super) max_connection_age: Option<Duration>,
     pub(super) max_connection_age_grace: Option<Duration>,
     #[cfg(feature = "tls")]
-    pub(super) tls: Option<super::tls::ServerTls>,
+    pub(super) tls: Option<crate::transport::tls::ServerTls>,
 }
 
 impl Default for Config {
@@ -192,7 +192,10 @@ impl Server {
     ///
     /// [`Error::Tls`] if the identity or the CA doesn't parse.
     #[cfg(feature = "tls")]
-    pub fn tls_config(mut self, config: super::tls::ServerTlsConfig) -> Result<Self, Error> {
+    pub fn tls_config(
+        mut self,
+        config: crate::transport::tls::ServerTlsConfig,
+    ) -> Result<Self, Error> {
         self.config.tls = Some(config.build()?);
         Ok(self)
     }
@@ -369,7 +372,7 @@ impl Router {
 
 /// The client's certificates of a TLS connection: never any without TLS.
 #[cfg(feature = "tls")]
-pub(super) type PeerCerts = super::tls::PeerCerts;
+pub(super) type PeerCerts = crate::transport::tls::PeerCerts;
 #[cfg(not(feature = "tls"))]
 pub(super) type PeerCerts = std::convert::Infallible;
 

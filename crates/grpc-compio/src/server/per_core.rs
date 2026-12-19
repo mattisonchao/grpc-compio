@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::thread;
 
-use super::{Error, Listener, Router};
+use super::builder::Router;
+use super::listener::Listener;
+use crate::transport::Error;
 
 /// Which core a factory is building for: `0..cores`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

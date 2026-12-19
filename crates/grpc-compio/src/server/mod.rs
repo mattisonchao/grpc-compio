@@ -6,9 +6,25 @@
 //! calling [`Grpc`]. Handlers run on the core that accepted the connection
 //! and need no `Send`.
 
+pub(crate) mod builder;
 mod call;
+mod commands;
+mod conn;
+mod driver;
 mod grpc;
 pub(crate) mod head;
+pub(crate) mod http2;
+#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+mod http3;
+pub(crate) mod listener;
+mod owner;
+#[cfg(not(grpc_compio_sim))]
+pub(crate) mod per_core;
+pub(crate) mod redirect;
+mod shutdown;
+pub(crate) mod stream;
+#[cfg(unix)]
+mod unix;
 
 use std::cell::RefCell;
 use std::future::{Future, poll_fn};
@@ -21,10 +37,10 @@ use http::{Extensions, HeaderMap, request};
 
 pub(crate) use self::call::{CallState, drive, trailers_only};
 pub use self::grpc::Grpc;
+use self::stream::ServerStream;
 use crate::Status;
 use crate::codec::CompressionEncoding;
 use crate::service::CallType;
-use crate::transport::stream::ServerStream;
 
 /// A service with a gRPC name, as generated code gives it: `package.Service`.
 ///

@@ -27,12 +27,12 @@ use bytes::Bytes;
 use http::request::Parts;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
-use super::group::CoreGroup;
-use super::placement::{CoreId, Placement};
 use crate::codec::Chunk;
 use crate::metadata::MetadataMap;
+use crate::routing::CoreGroup;
+use crate::routing::{CoreId, Placement};
+use crate::server::stream::{ServerStream, StreamGone};
 use crate::server::trailers_only;
-use crate::transport::stream::{ServerStream, StreamGone};
 use crate::{Status, rt};
 
 /// How many times one call may be handed to an owner before it fails with
@@ -390,7 +390,7 @@ mod tests {
     fn send_across_cores() {
         fn assert_send<T: Send>() {}
         assert_send::<Parcel>();
-        assert_send::<crate::transport::http2::H2ServerStream>();
+        assert_send::<crate::server::http2::H2ServerStream>();
         assert_send::<CallEnded>();
     }
 }

@@ -25,9 +25,9 @@ use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
 use crate::codec::{CompressionEncoding, MessageDeframer, Outbox};
+use crate::server::stream::ServerStream;
 use crate::service::ObservedCall;
 use crate::trace::CallTrace;
-use crate::transport::stream::ServerStream;
 use crate::{Code, Status};
 
 /// How a call ended.

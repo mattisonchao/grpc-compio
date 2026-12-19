@@ -5,6 +5,15 @@
 
 use grpc_compio::BoxError as _;
 use grpc_compio::CancellationHandle as _;
+use grpc_compio::Code as _;
+use grpc_compio::ConnectError as _;
+use grpc_compio::GrpcMethod as _;
+use grpc_compio::IntoRequest as _;
+use grpc_compio::IntoStreamingRequest as _;
+use grpc_compio::Request as _;
+use grpc_compio::Response as _;
+use grpc_compio::Status as _;
+use grpc_compio::TimeoutExpired as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Backend as _;
 #[cfg(feature = "client")]
@@ -18,19 +27,21 @@ use grpc_compio::client::DnsResolver as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Endpoint as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::GrpcService as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::Grpc as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::GrpcService as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ManualResolver as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::Picker as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::PickInfo as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::Picker as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Policy as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Resolver as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::StaticResolver as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::service_config::HedgingDecision as _;
 #[cfg(feature = "client")]
@@ -52,24 +63,19 @@ use grpc_compio::client::service_config::RetryThrottler as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::service_config::RetryThrottling as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::service_config::ServiceConfigError as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::service_config::ServiceConfig as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::StaticResolver as _;
+use grpc_compio::client::service_config::ServiceConfigError as _;
 use grpc_compio::codec::BufferSettings as _;
 use grpc_compio::codec::Codec as _;
 use grpc_compio::codec::CompressionEncoding as _;
 use grpc_compio::codec::DecodeBuf as _;
-use grpc_compio::codec::decode_message as _;
 use grpc_compio::codec::Decoder as _;
 use grpc_compio::codec::EnabledCompressionEncodings as _;
 use grpc_compio::codec::EncodeBuf as _;
-use grpc_compio::codec::encode_message as _;
 use grpc_compio::codec::Encoder as _;
 use grpc_compio::codec::MAX_SEND_MESSAGE_LEN as _;
 use grpc_compio::codec::MessageDeframer as _;
-use grpc_compio::codec::message_prefix as _;
 use grpc_compio::codec::PREFIX_LEN as _;
 #[cfg(feature = "prost")]
 use grpc_compio::codec::ProstCodec as _;
@@ -79,12 +85,10 @@ use grpc_compio::codec::ProstDecoder as _;
 use grpc_compio::codec::ProstEncoder as _;
 use grpc_compio::codec::SingleMessageCompressionOverride as _;
 use grpc_compio::codec::Streaming as _;
-use grpc_compio::Code as _;
-use grpc_compio::ConnectError as _;
-use grpc_compio::GrpcMethod as _;
+use grpc_compio::codec::decode_message as _;
+use grpc_compio::codec::encode_message as _;
+use grpc_compio::codec::message_prefix as _;
 use grpc_compio::include_proto as _;
-use grpc_compio::IntoRequest as _;
-use grpc_compio::IntoStreamingRequest as _;
 use grpc_compio::metadata::Ascii as _;
 use grpc_compio::metadata::AsciiMetadataKey as _;
 use grpc_compio::metadata::AsciiMetadataValue as _;
@@ -92,14 +96,10 @@ use grpc_compio::metadata::Binary as _;
 use grpc_compio::metadata::BinaryMetadataKey as _;
 use grpc_compio::metadata::BinaryMetadataValue as _;
 use grpc_compio::metadata::Entry as _;
-use grpc_compio::metadata::errors::InvalidMetadataKey as _;
-use grpc_compio::metadata::errors::InvalidMetadataValueBytes as _;
-use grpc_compio::metadata::errors::InvalidMetadataValue as _;
-use grpc_compio::metadata::errors::ToStrError as _;
-use grpc_compio::metadata::GetAll as _;
 use grpc_compio::metadata::GRPC_CONTENT_TYPE as _;
-use grpc_compio::metadata::IterMut as _;
+use grpc_compio::metadata::GetAll as _;
 use grpc_compio::metadata::Iter as _;
+use grpc_compio::metadata::IterMut as _;
 use grpc_compio::metadata::KeyAndMutValueRef as _;
 use grpc_compio::metadata::KeyAndValueRef as _;
 use grpc_compio::metadata::KeyRef as _;
@@ -113,10 +113,12 @@ use grpc_compio::metadata::ValueDrain as _;
 use grpc_compio::metadata::ValueIter as _;
 use grpc_compio::metadata::ValueRef as _;
 use grpc_compio::metadata::ValueRefMut as _;
-use grpc_compio::metadata::ValuesMut as _;
 use grpc_compio::metadata::Values as _;
-use grpc_compio::Request as _;
-use grpc_compio::Response as _;
+use grpc_compio::metadata::ValuesMut as _;
+use grpc_compio::metadata::errors::InvalidMetadataKey as _;
+use grpc_compio::metadata::errors::InvalidMetadataValue as _;
+use grpc_compio::metadata::errors::InvalidMetadataValueBytes as _;
+use grpc_compio::metadata::errors::ToStrError as _;
 use grpc_compio::routing::BucketPlacement as _;
 use grpc_compio::routing::BucketTable as _;
 use grpc_compio::routing::CoreGroup as _;
@@ -125,10 +127,10 @@ use grpc_compio::routing::CoreId as _;
 use grpc_compio::routing::HashPlacement as _;
 use grpc_compio::routing::Inbox as _;
 use grpc_compio::routing::Job as _;
-use grpc_compio::routing::jump_hash as _;
-use grpc_compio::routing::mix64 as _;
 use grpc_compio::routing::Placement as _;
 use grpc_compio::routing::SendError as _;
+use grpc_compio::routing::jump_hash as _;
+use grpc_compio::routing::mix64 as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Call as _;
 #[cfg(feature = "server")]
@@ -147,12 +149,10 @@ use grpc_compio::service::CallSpan as _;
 use grpc_compio::service::CallType as _;
 use grpc_compio::service::InterceptedService as _;
 use grpc_compio::service::Interceptor as _;
-use grpc_compio::Status as _;
-use grpc_compio::TimeoutExpired as _;
-#[cfg(feature = "tls")]
-use grpc_compio::transport::CertificateDer as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Certificate as _;
+#[cfg(feature = "tls")]
+use grpc_compio::transport::CertificateDer as _;
 #[cfg(all(feature = "client", feature = "tls"))]
 use grpc_compio::transport::ClientTlsConfig as _;
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
@@ -161,19 +161,19 @@ use grpc_compio::transport::Error as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Identity as _;
 #[cfg(feature = "server")]
-use grpc_compio::transport::ListenerOptions as _;
-#[cfg(feature = "server")]
 use grpc_compio::transport::Listener as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::ListenerOptions as _;
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 use grpc_compio::transport::PerCoreServer as _;
 #[cfg(feature = "server")]
 use grpc_compio::transport::Router as _;
-#[cfg(all(feature = "server", not(grpc_compio_sim)))]
-use grpc_compio::transport::serve_per_core as _;
 #[cfg(feature = "server")]
 use grpc_compio::transport::Server as _;
 #[cfg(all(feature = "server", feature = "tls"))]
 use grpc_compio::transport::ServerTlsConfig as _;
+#[cfg(all(feature = "server", not(grpc_compio_sim)))]
+use grpc_compio::transport::serve_per_core as _;
 
 // Used by the code grpc-compio-build generates (hidden from the docs, but
 // generated code names these paths).
