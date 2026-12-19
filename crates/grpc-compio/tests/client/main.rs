@@ -6,7 +6,9 @@
 
 mod balance;
 mod client;
+mod client_events;
 mod client_on_end;
+mod client_tap;
 #[path = "../common/mod.rs"]
 mod common;
 mod config_selector;

@@ -182,6 +182,34 @@ use grpc_compio::transport::ServerTlsConfig as _;
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 use grpc_compio::transport::serve_per_core as _;
 
+use grpc_compio::channelz::CallCounters as _;
+use grpc_compio::channelz::CallStats as _;
+use grpc_compio::channelz::ChannelInfo as _;
+use grpc_compio::channelz::ChannelNode as _;
+use grpc_compio::channelz::ChannelTrace as _;
+use grpc_compio::channelz::Channelz as _;
+use grpc_compio::channelz::ConnectivityState as _;
+use grpc_compio::channelz::DEFAULT_PAGE_SIZE as _;
+use grpc_compio::channelz::EntityRef as _;
+use grpc_compio::channelz::Page as _;
+use grpc_compio::channelz::Security as _;
+use grpc_compio::channelz::ServerInfo as _;
+use grpc_compio::channelz::ServerNode as _;
+use grpc_compio::channelz::Severity as _;
+use grpc_compio::channelz::SocketCounters as _;
+use grpc_compio::channelz::SocketInfo as _;
+use grpc_compio::channelz::SocketNode as _;
+use grpc_compio::channelz::SocketStats as _;
+use grpc_compio::channelz::TRACE_EVENTS as _;
+use grpc_compio::channelz::TraceChild as _;
+use grpc_compio::channelz::TraceEvent as _;
+#[cfg(feature = "client")]
+use grpc_compio::channelz::TrackedChannel as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::CallEvent as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::CallTap as _;
+
 // Used by the code grpc-compio-build generates (hidden from the docs, but
 // generated code names these paths).
 use grpc_compio::codegen::{BoxStream as _, Pin as _, Rc as _, Stream as _};

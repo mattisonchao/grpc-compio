@@ -10,6 +10,7 @@ mod common;
 mod connection_scaling;
 mod interceptor;
 mod observer;
+mod observer_events;
 mod per_core;
 mod redirect;
 mod restart;

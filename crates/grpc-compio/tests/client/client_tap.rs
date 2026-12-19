@@ -3,7 +3,7 @@
 //! response headers and trailers), then the end. Runs on compio and under
 //! the deterministic runtime.
 
-mod common;
+use crate::common;
 
 use std::cell::RefCell;
 use std::rc::Rc;
