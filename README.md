@@ -39,44 +39,85 @@ Platforms: Linux (x86_64 and arm64, io_uring with a polling fallback) and macOS 
 
 ### Features
 
-Grouped as in gRPC's own guides.
+Each row lists the gRFCs it implements.
 
-| Feature | Status |
-|---|---|
-| Unary, server, client and bidirectional streaming | Supported |
-| Code generation from `.proto` (`grpc-compio-build`, vendored `protoc`) | Supported |
-| Metadata, status codes and rich error details | Supported |
-| Deadlines and cancellation | Supported |
-| Wait-for-ready, connection backoff | Supported |
-| Keepalive, max connection idle and age | Supported |
-| Flow control (per-stream, released as the application reads; adaptive BDP windows) | Supported |
-| Graceful shutdown | Supported |
-| Message size limits | Supported |
-| Compression (gzip, deflate, zstd) | Supported |
-| Interceptors and call observers | Supported |
-| Authentication: TLS and mutual TLS (rustls), default trust roots (OS store, bundled Mozilla roots with `tls-webpki-roots`), TLS key logging | Supported |
-| Name resolution: static and DNS | Supported |
-| Custom name resolvers by scheme, HTTP CONNECT proxies | Supported |
-| Load balancing: pick_first and round_robin | Supported |
-| Health checking (`grpc-compio-health`), and client-side health checks (gRFC A17) | Supported |
-| Reflection (`grpc-compio-reflection`) | Supported |
-| Transports: TCP, Unix domain sockets, in-process | Supported |
-| HTTP/3 over QUIC (gRFC G2, `http3` feature), served next to HTTP/2 with alt-svc discovery and fallback to HTTP/2 | Supported |
-| Core routing (server), and tap: turn calls away before any work starts | Supported |
-| Client core routing (`CoreAwareChannel`) | Supported |
-| Service config, retry, hedging, retry throttling, channel idle | Supported |
-| Call, composite and local credentials, certificate reloading, authorization policy (static RBAC) | Supported |
-| Observability: OpenTelemetry metrics (gRFC A66, `grpc-compio-otel`), logging and binary logging (`grpc-compio-logging`), channelz and the admin service (`grpc-compio-channelz`), custom backend metrics (ORCA, `grpc-compio-orca`) | Supported |
-| Load balancing: a public policy API and registry; weighted round robin (ORCA), least request, ring hash, priority, weighted target, outlier detection, endpoint sharding, lazy and random subsetting | Supported |
-| Core-aware channel: placement discovery and refresh, groups of connections per core | Supported |
-| xDS (`grpc-compio-xds`): resolver and cluster policies, load reporting (LRS), CSDS, xDS credentials, xDS-configured servers with RBAC; RLS (`grpc-compio-rls`) and fault injection (`grpc-compio-fault`) | Supported |
-| Whole-call middleware: server and client layers (`Server::layer`, `Channel::layer`) and per-call message hooks (`CallHook`) | Supported |
-| Authority override per channel and per call; per-message write options (no compression, last message) | Supported |
-| HTTP/2 limits: metadata size (gRPC C++ soft/hard limits), HPACK table sizes, frame size | Supported |
-| TLS default trust roots (`GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, OS store, bundled `tls-webpki-roots`), TLS key logging | Supported |
-| Custom transports: client connectors and servers fed by any stream of connections or handed-over sockets (HTTP/2) | Supported |
-| Server overload protection: connection limit, per-connection call limit with a queue, load shedding (`RESOURCE_EXHAUSTED`) | Supported |
-| Server keep-alive enforcement (gRFC A8), on by default | Supported |
+| Feature | gRFC | Crate |
+|---|---|---|
+| Unary, client, server and bidirectional streaming | — | grpc-compio |
+| Code generation from `.proto` | — | grpc-compio-build |
+| Deadlines and cancellation | — | grpc-compio |
+| Metadata, status codes and rich error details | — | grpc-compio |
+| Compression (gzip, deflate, zstd) | — | grpc-compio |
+| Flow control, keepalive and connection management | [A8], [A9], [A105] | grpc-compio |
+| Retry and hedging | [A6] | grpc-compio |
+| Service config | [A21], [A24] | grpc-compio |
+| Name resolution and load balancing | [A1], [A42], [A48], [A50], [A56], [A58], [A62], [A68], [A76] | grpc-compio |
+| Health checking | [A17], [A90] | grpc-compio-health |
+| Reflection | [A15] | grpc-compio-reflection |
+| Interceptors and layers | — | grpc-compio |
+| TLS, credentials and authorization | [A54] | grpc-compio |
+| OpenTelemetry metrics | [A66] | grpc-compio-otel |
+| Channelz, admin services and binary logging | [A3], [A14], [A16], [A38] | grpc-compio-channelz, grpc-compio-logging |
+| Custom backend metrics (ORCA) | [A51] | grpc-compio-orca |
+| xDS, fault injection and RLS | [A27], [A28], [A29], [A30], [A31], [A32], [A33], [A36], [A37], [A39], [A40], [A41], [A44], [A46], [A47], [A52], [A53], [A55], [A60], [A63], [A64], [A71], [A74], [A75], [A82] | grpc-compio-xds, grpc-compio-fault, grpc-compio-rls |
+| HTTP/3 over QUIC | [G2] | grpc-compio |
+| Core routing (server and client) | — | grpc-compio |
+| Overload protection | — | grpc-compio |
+| Custom transports | — | grpc-compio |
+
+Every gRFC, with partial support noted: [compatibility](skills/reference/compatibility.md#grfcs).
+
+[A1]: https://github.com/grpc/proposal/blob/master/A1-http-connect-proxy-support.md
+[A3]: https://github.com/grpc/proposal/blob/master/A3-channel-tracing.md
+[A6]: https://github.com/grpc/proposal/blob/master/A6-client-retries.md
+[A8]: https://github.com/grpc/proposal/blob/master/A8-client-side-keepalive.md
+[A9]: https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md
+[A14]: https://github.com/grpc/proposal/blob/master/A14-channelz.md
+[A15]: https://github.com/grpc/proposal/blob/master/A15-promote-reflection.md
+[A16]: https://github.com/grpc/proposal/blob/master/A16-binary-logging.md
+[A17]: https://github.com/grpc/proposal/blob/master/A17-client-side-health-checking.md
+[A21]: https://github.com/grpc/proposal/blob/master/A21-service-config-error-handling.md
+[A24]: https://github.com/grpc/proposal/blob/master/A24-lb-policy-config.md
+[A27]: https://github.com/grpc/proposal/blob/master/A27-xds-global-load-balancing.md
+[A28]: https://github.com/grpc/proposal/blob/master/A28-xds-traffic-splitting-and-routing.md
+[A29]: https://github.com/grpc/proposal/blob/master/A29-xds-tls-security.md
+[A30]: https://github.com/grpc/proposal/blob/master/A30-xds-v3.md
+[A31]: https://github.com/grpc/proposal/blob/master/A31-xds-timeout-support-and-config-selector.md
+[A32]: https://github.com/grpc/proposal/blob/master/A32-xds-circuit-breaking.md
+[A33]: https://github.com/grpc/proposal/blob/master/A33-Fault-Injection.md
+[A36]: https://github.com/grpc/proposal/blob/master/A36-xds-for-servers.md
+[A37]: https://github.com/grpc/proposal/blob/master/A37-xds-aggregate-and-logical-dns-clusters.md
+[A38]: https://github.com/grpc/proposal/blob/master/A38-admin-interface-api.md
+[A39]: https://github.com/grpc/proposal/blob/master/A39-xds-http-filters.md
+[A40]: https://github.com/grpc/proposal/blob/master/A40-csds-support.md
+[A41]: https://github.com/grpc/proposal/blob/master/A41-xds-rbac.md
+[A42]: https://github.com/grpc/proposal/blob/master/A42-xds-ring-hash-lb-policy.md
+[A44]: https://github.com/grpc/proposal/blob/master/A44-xds-retry.md
+[A46]: https://github.com/grpc/proposal/blob/master/A46-xds-nack-semantics-improvement.md
+[A47]: https://github.com/grpc/proposal/blob/master/A47-xds-federation.md
+[A48]: https://github.com/grpc/proposal/blob/master/A48-xds-least-request-lb-policy.md
+[A50]: https://github.com/grpc/proposal/blob/master/A50-xds-outlier-detection.md
+[A51]: https://github.com/grpc/proposal/blob/master/A51-custom-backend-metrics.md
+[A52]: https://github.com/grpc/proposal/blob/master/A52-xds-custom-lb-policies.md
+[A53]: https://github.com/grpc/proposal/blob/master/A53-xds-ignore-resource-deletion.md
+[A54]: https://github.com/grpc/proposal/blob/master/A54-restrict-control-plane-status-codes.md
+[A55]: https://github.com/grpc/proposal/blob/master/A55-xds-stateful-session-affinity.md
+[A56]: https://github.com/grpc/proposal/blob/master/A56-priority-lb-policy.md
+[A58]: https://github.com/grpc/proposal/blob/master/A58-client-side-weighted-round-robin-lb-policy.md
+[A60]: https://github.com/grpc/proposal/blob/master/A60-xds-stateful-session-affinity-weighted-clusters.md
+[A62]: https://github.com/grpc/proposal/blob/master/A62-pick-first.md
+[A63]: https://github.com/grpc/proposal/blob/master/A63-xds-string-matcher-in-header-matching.md
+[A64]: https://github.com/grpc/proposal/blob/master/A64-lrs-custom-metrics.md
+[A66]: https://github.com/grpc/proposal/blob/master/A66-otel-stats.md
+[A68]: https://github.com/grpc/proposal/blob/master/A68-random-subsetting.md
+[A71]: https://github.com/grpc/proposal/blob/master/A71-xds-fallback.md
+[A74]: https://github.com/grpc/proposal/blob/master/A74-xds-config-tears.md
+[A75]: https://github.com/grpc/proposal/blob/master/A75-xds-aggregate-cluster-behavior-fixes.md
+[A76]: https://github.com/grpc/proposal/blob/master/A76-ring-hash-improvements.md
+[A82]: https://github.com/grpc/proposal/blob/master/A82-xds-system-root-certs.md
+[A90]: https://github.com/grpc/proposal/blob/master/A90-health-service-list-method.md
+[A105]: https://github.com/grpc/proposal/blob/master/A105-max_concurrent_streams-connection-scaling.md
+[G2]: https://github.com/grpc/proposal/blob/master/G2-http3-protocol.md
 
 ### Install
 
