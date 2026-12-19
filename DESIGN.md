@@ -575,6 +575,21 @@ The goal is a full-featured gRPC implementation. [FEATURES.md](FEATURES.md) list
 - 0.6: xDS (client, resolver, cluster policies, RLS, fault injection, LRS, CSDS, xDS credentials)
 - 0.7: Google Cloud and token credentials (ALTS, Google default, JWT, OAuth2, STS, C2P, CSM)
 
+
+### After 0.6: integration with Oxia
+
+Once 0.6 is done, grpc-compio is tested end to end against a real user: Oxia's Rust data server.
+
+- **Where:** a separate, fresh clone of oxia-db/oxia (for example `/workspaces/default/grpc-compio-oxia`), never the shared Oxia checkout or its worktrees.
+- **What:** in that clone, the data server's own gRPC layer (`crates/oxia-common/src/rpc/`) is replaced by grpc-compio through a local path dependency. That covers servers, clients, the connection pool, auth interceptors and metrics through `CallObserver`.
+- **Tests:**
+  - Oxia's own test suite passes on grpc-compio,
+  - a local cluster (coordinator and several data servers) serves the Go and Java Oxia clients over h2, and the Rust client,
+  - replication between data servers runs over grpc-compio, including over HTTP/3,
+  - shard routing uses core routing (`shard-id` metadata as the route key),
+  - the same scenarios run under the deterministic runtime.
+- **Output:** a report of what worked and what grpc-compio had to change. Changes to Oxia itself are proposed to the Oxia project separately, not pushed from this work.
+
 Windows support is added when compio's IOCP backend is covered by CI, no later than 0.3. Each phase gets its own milestone list when the previous one ships.
 
 ## 14. Releases
