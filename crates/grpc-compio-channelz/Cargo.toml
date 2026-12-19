@@ -31,6 +31,10 @@ http3 = ["tls", "grpc-compio/http3"]
 [dev-dependencies]
 rcgen.workspace = true
 
+# Under `--cfg compio_sim`, a test runs in a simulated multi-core process.
+[target.'cfg(compio_sim)'.dev-dependencies]
+compio-sim.workspace = true
+
 [[test]]
 name = "tls"
 required-features = ["tls"]

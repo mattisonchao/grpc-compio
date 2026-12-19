@@ -1163,6 +1163,7 @@ dependencies = [
 name = "grpc-compio-channelz"
 version = "0.7.0"
 dependencies = [
+ "compio-sim",
  "grpc-compio",
  "grpc-compio-build",
  "prost",

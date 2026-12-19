@@ -499,7 +499,7 @@ fn a_server_without_channelz_reports_nothing() {
 
 /// Every core of a per-core server reports its own server, and any core
 /// answers for all of them.
-#[cfg(not(grpc_compio_sim))]
+#[cfg(not(any(grpc_compio_sim, compio_sim)))]
 #[test]
 fn per_core_servers_answer_across_cores() {
     use grpc_compio::server::serve_per_core;
@@ -546,6 +546,80 @@ fn per_core_servers_answer_across_cores() {
     running.join().unwrap();
     let after = rt::block_on(channelz.servers(0, 0));
     assert!(after.items.is_empty(), "stopped cores leave nothing behind");
+}
+
+/// The test above on compio-sim: the per-core server and the client run in
+/// a simulated process with two cores.
+#[cfg(compio_sim)]
+#[test]
+fn per_core_servers_answer_across_cores() {
+    use std::cell::Cell;
+
+    use grpc_compio::server::PerCoreServer;
+
+    rt::test(|| async {
+        let done = Rc::new(Cell::new(false));
+        let body = RefCell::new(Some({
+            let done = done.clone();
+            async move {
+                let channelz = Channelz::new();
+                let cores = 2;
+                let factory_channelz = channelz.clone();
+                let running =
+                    PerCoreServer::start(cores, "127.0.0.1:0".parse().unwrap(), move |_core| {
+                        add_admin_services(Server::builder(), &factory_channelz)
+                    })
+                    .await
+                    .unwrap();
+                let target = format!(
+                    "http://{}",
+                    running.local_addr().expect("start binds a shared address")
+                );
+                let endpoint = Endpoint::from_shared(target.clone()).unwrap();
+                let client =
+                    ChannelzClient::new(channelz.track(target.clone(), endpoint.connect_lazy()));
+                let mut servers = Vec::new();
+                for _ in 0..200 {
+                    servers = client
+                        .get_servers(servers_from(0, 0))
+                        .await
+                        .unwrap()
+                        .into_inner()
+                        .server;
+                    if servers.len() == cores {
+                        break;
+                    }
+                    rt::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                assert_eq!(servers.len(), cores);
+                let top = client
+                    .get_top_channels(GetTopChannelsRequest::default())
+                    .await
+                    .unwrap()
+                    .into_inner();
+                assert_eq!(top.channel.len(), 1);
+                drop(client);
+                running.shutdown();
+                running.wait().await.unwrap();
+                let after = channelz.servers(0, 0).await;
+                assert!(after.items.is_empty(), "stopped cores leave nothing behind");
+                done.set(true);
+            }
+        }));
+        compio_sim::process::Builder::new("server")
+            .cores(2)
+            .spawn(move || {
+                let body = body.borrow_mut().take();
+                async move {
+                    if let Some(body) = body {
+                        body.await;
+                    }
+                }
+            });
+        while !done.get() {
+            rt::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    });
 }
 
 /// A channelz client on a channel that reports itself to `channelz`
