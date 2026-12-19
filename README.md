@@ -26,7 +26,7 @@ Thread-per-core services keep their state on each core and never share it across
 
 - **Every core serves its own connections.** All cores listen on the same port (`SO_REUSEPORT`); a connection and its calls stay on the core that accepted it.
 - **Handlers are plain `async fn` with no `Send` bound.** Per-core state lives in `Rc` and `RefCell`, without locks or atomics on the request path.
-- **Core routing.** A call can carry a key (a shard, a tenant). The server runs it on the core that owns the key, handing it over through that core's inbox, and the call follows the key if ownership moves. The client can route too (coming in the next release): it computes the owning core with the same placement and sends the call on a connection to that core, so the server never has to hand it over.
+- **Core routing.** A call can carry a key (a shard, a tenant). The server runs it on the core that owns the key, handing it over through that core's inbox, and the call follows the key if ownership moves. The client routes too: `CoreAwareChannel` learns the server's placement and sends each call on a connection to the owning core, so the server never has to hand it over.
 - **Flow control stays with the application.** Window capacity is released only when a handler takes a message, so one slow stream never stalls the others on its connection.
 
 More in [the architecture overview](skills/architecture/SKILL.md).
@@ -57,12 +57,12 @@ Grouped as in gRPC's own guides.
 | Authentication: TLS and mutual TLS (rustls) | Supported |
 | Name resolution: static and DNS | Supported |
 | Load balancing: pick_first and round_robin | Supported |
-| Health checking (`grpc-compio-health`) | Supported |
+| Health checking (`grpc-compio-health`), and client-side health checks (gRFC A17) | Supported |
 | Reflection (`grpc-compio-reflection`) | Supported |
 | Transports: TCP, Unix domain sockets, in-process | Supported |
-| HTTP/3 over QUIC (gRFC G2, `http3` feature) | Supported |
-| Core routing (server) | Supported |
-| Placement prediction (client core routing) | Planned |
+| HTTP/3 over QUIC (gRFC G2, `http3` feature), served next to HTTP/2 with alt-svc discovery and fallback to HTTP/2 | Supported |
+| Core routing (server), and tap: turn calls away before any work starts | Supported |
+| Client core routing (`CoreAwareChannel`) | Supported |
 | Service config, retry, hedging, retry throttling | Planned |
 | Call and composite credentials, authorization policy | Planned |
 | OpenTelemetry metrics, channelz, binary logging, custom backend metrics (ORCA) | Planned |
