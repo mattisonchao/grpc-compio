@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package orca.test;
+
+message EchoRequest {
+  string message = 1;
+}
+
+message EchoResponse {
+  string message = 1;
+}
+
+// What the integration tests serve behind the backend metrics wrapper.
+service Echo {
+  rpc Unary(EchoRequest) returns (EchoResponse);
+  rpc ServerStreaming(EchoRequest) returns (stream EchoResponse);
+}

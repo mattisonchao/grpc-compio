@@ -960,6 +960,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-orca"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+ "futures-util",
+ "grpc-compio",
+ "grpc-compio-build",
+ "prost",
+ "prost-types",
+ "protoc-bin-vendored",
+ "thiserror",
+]
+
+[[package]]
 name = "grpc-compio-otel"
 version = "0.3.0"
 dependencies = [

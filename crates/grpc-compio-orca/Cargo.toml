@@ -1,0 +1,28 @@
+[package]
+name = "grpc-compio-orca"
+description = "ORCA backend metrics (xds.data.orca.v3) for grpc-compio: per-call load reports in trailers and the out-of-band OpenRcaService"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "orca", "load-balancing", "compio", "metrics"]
+categories.workspace = true
+
+[dependencies]
+futures-core.workspace = true
+grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
+prost.workspace = true
+prost-types = "0.14"
+thiserror.workspace = true
+
+[build-dependencies]
+grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
+
+[dev-dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+protoc-bin-vendored = "3.2"
+
+[lints]
+workspace = true
