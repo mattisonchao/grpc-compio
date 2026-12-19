@@ -7,10 +7,14 @@ mod error;
 pub(crate) mod http2;
 pub(crate) mod io;
 mod listener;
+#[cfg(not(grpc_compio_sim))]
+mod per_core;
 mod server;
 mod shutdown;
 pub(crate) mod stream;
 
 pub use error::Error;
 pub use listener::{Listener, ListenerOptions};
+#[cfg(not(grpc_compio_sim))]
+pub use per_core::{CoreIndex, PerCoreServer, serve_per_core};
 pub use server::{Router, Server};
