@@ -472,3 +472,45 @@ fn shutdown_before_any_call() {
         server.shutdown().await;
     });
 }
+
+/// A connection the server drops is no close: its calls end UNAVAILABLE.
+#[test]
+fn a_connection_lost_from_the_server_is_unavailable() {
+    rt::test(|| async {
+        let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let drop_it = crate::common::Trigger::default();
+        rt::spawn({
+            let drop_it = drop_it.clone();
+            async move {
+                let (io, _) = listener.accept().await.unwrap();
+                let mut connection = h2::server::handshake(io).await.unwrap();
+                let (_request, mut respond) = connection.accept().await.unwrap().unwrap();
+                let head = http::Response::builder()
+                    .header("content-type", "application/grpc")
+                    .body(())
+                    .unwrap();
+                let _send = respond.send_response(head, false).unwrap();
+                // Drive the connection until told to drop it.
+                let wait = drop_it.wait();
+                let drive = async { while connection.accept().await.is_some() {} };
+                futures_util::future::select(std::pin::pin!(wait), std::pin::pin!(drive)).await;
+            }
+        })
+        .detach();
+        let channel = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connect_lazy();
+        let stream = open(&channel, "Hold").await;
+        stream.headers().await.unwrap();
+        let reading = spawn(async move { stream.message().await });
+        rt::sleep(Duration::from_millis(50)).await;
+        drop_it.fire();
+        match ended(&reading, "the read").await {
+            Err(status) => assert_eq!(status.code(), Code::Unavailable, "{status:?}"),
+            Ok(message) => panic!("read {message:?}, want UNAVAILABLE"),
+        }
+    });
+}
