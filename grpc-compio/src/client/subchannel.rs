@@ -12,7 +12,6 @@ use std::time::Instant;
 use super::balance::{SubchannelId, SubchannelState};
 use super::dial::dial;
 use super::endpoint::Endpoint;
-use super::owner::backoff::BackoffConfig;
 use super::owner::channel::Watch;
 use super::owner::queue::Queue;
 use super::owner::subchannel::{
@@ -115,7 +114,7 @@ fn config(endpoint: &Endpoint) -> SubchannelConfig {
             while_idle: k.while_idle,
         }),
         max_connections: endpoint.max_connections_value(),
-        backoff: BackoffConfig::default(),
+        backoff: endpoint.backoff_value(),
     }
 }
 

@@ -486,6 +486,48 @@ async fn free_addr() -> SocketAddr {
     l.local_addr().unwrap()
 }
 
+/// How many times a channel made by `endpoint` dials, in `window` after it
+/// is asked to connect, to a listener that drops every connection at once.
+async fn dials_in(endpoint: impl Fn(SocketAddr) -> Endpoint, window: Duration) -> usize {
+    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dials = Rc::new(Cell::new(0));
+    let accepting = {
+        let dials = dials.clone();
+        rt::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                dials.set(dials.get() + 1);
+                drop(stream);
+            }
+        })
+    };
+    let channel = endpoint(addr).connect_lazy();
+    channel.state(true);
+    rt::sleep(window).await;
+    let n = dials.get();
+    drop(channel);
+    drop(accepting);
+    n
+}
+
+#[test]
+fn failed_dials_back_off() {
+    rt::test(|| async {
+        let plain = |addr| Endpoint::from_shared(format!("http://{addr}")).unwrap();
+        // gRPC's default: the first retry waits 1 s ± 20 %.
+        let n = dials_in(plain, Duration::from_millis(700)).await;
+        assert_eq!(n, 1, "no retry before the first backoff ends");
+        // 50 ms, then 100 ms each: dials at about 0, 50, 150, 250, ...
+        let fast = |addr| {
+            plain(addr).connect_backoff(Duration::from_millis(50), 2.0, Duration::from_millis(100))
+        };
+        let n = dials_in(fast, Duration::from_millis(700)).await;
+        assert!((4..=12).contains(&n), "{n} dials");
+    });
+}
+
 #[test]
 fn no_server_is_unavailable() {
     rt::test(|| async {

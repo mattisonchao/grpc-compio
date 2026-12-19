@@ -225,7 +225,11 @@ fn unary_with_metadata_both_ways() {
             .await
             .unwrap();
         assert_eq!(resp.metadata().get("x-tag").unwrap(), "abc");
-        assert_eq!(resp.remote_addr(), Some(server.addr), "QUIC knows the server");
+        assert_eq!(
+            resp.remote_addr(),
+            Some(server.addr),
+            "QUIC knows the server"
+        );
         assert_eq!(resp.into_inner().value, 7);
         c.inner().close();
         server.shutdown().await;

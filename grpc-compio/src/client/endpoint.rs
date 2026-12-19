@@ -10,6 +10,7 @@ use bytes::Bytes;
 use http::{HeaderValue, Uri};
 
 use super::Channel;
+use super::owner::backoff::BackoffConfig;
 use crate::rt;
 use crate::transport::Error;
 
@@ -62,6 +63,7 @@ pub struct Endpoint {
     stream_window: u32,
     connection_window: u32,
     max_connections: usize,
+    backoff: BackoffConfig,
     user_agent: HeaderValue,
     #[cfg(feature = "tls")]
     tls: Option<crate::transport::tls::ClientTls>,
@@ -103,6 +105,7 @@ impl Endpoint {
             connection_window: 16 * 1024 * 1024,
             user_agent: default_user_agent(),
             max_connections: 1,
+            backoff: BackoffConfig::default(),
             #[cfg(feature = "tls")]
             tls: None,
             #[cfg(feature = "http3")]
@@ -171,6 +174,51 @@ impl Endpoint {
     /// (`http://localhost`).
     pub fn uri(&self) -> &Uri {
         &self.uri
+    }
+
+    /// How long to wait before dialing again after a dial fails, as gRPC's
+    /// connection backoff: `base_delay` after the first failure, then
+    /// `multiplier` times longer after each next one, up to `max_delay`.
+    /// Each wait is spread by ±20 % so that clients don't retry in step.
+    /// Default 1 s, 1.6 and 120 s. A dial that works starts over at
+    /// `base_delay`.
+    ///
+    /// A `base_delay` under 1 ms counts as 1 ms, a multiplier under 1 (or
+    /// not finite) as 1, and a `max_delay` under `base_delay` as
+    /// `base_delay`.
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use grpc_compio::client::Endpoint;
+    /// let endpoint = Endpoint::from_static("http://127.0.0.1:50051").connect_backoff(
+    ///     Duration::from_millis(100),
+    ///     2.0,
+    ///     Duration::from_secs(5),
+    /// );
+    /// ```
+    pub fn connect_backoff(
+        mut self,
+        base_delay: Duration,
+        multiplier: f64,
+        max_delay: Duration,
+    ) -> Self {
+        let multiplier = if multiplier.is_finite() {
+            multiplier.max(1.0)
+        } else {
+            1.0
+        };
+        let base_delay = base_delay.max(Duration::from_millis(1));
+        self.backoff = BackoffConfig {
+            initial: base_delay,
+            multiplier,
+            max: max_delay.max(base_delay),
+            ..BackoffConfig::default()
+        };
+        self
+    }
+
+    pub(crate) fn backoff_value(&self) -> BackoffConfig {
+        self.backoff
     }
 
     /// How long a dial may take. Default 20 s.
