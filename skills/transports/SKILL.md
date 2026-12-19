@@ -75,7 +75,7 @@ The endpoint can be configured like any other. Channels dial only from the threa
 HTTP/3 (gRFC G2) is supported with the opt-in `http3` feature, which also turns on `tls`.
 
 ```toml
-grpc-compio = { version = "0.1", features = ["http3"] }
+grpc-compio = { version = "0.2", features = ["http3"] }
 ```
 
 ```rust
