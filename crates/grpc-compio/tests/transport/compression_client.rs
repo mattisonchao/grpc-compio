@@ -839,3 +839,59 @@ fn interop_server_compressed_streaming() {
         server.shutdown().await;
     });
 }
+
+/// `data` compressed with `encoding` at its default level.
+fn packed(encoding: CompressionEncoding, data: &[u8]) -> Vec<u8> {
+    match encoding {
+        CompressionEncoding::Gzip => gzip(data),
+        CompressionEncoding::Deflate => {
+            let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            e.write_all(data).unwrap();
+            e.finish().unwrap()
+        }
+        CompressionEncoding::Zstd => zstd::bulk::compress(data, 0).unwrap(),
+        other => panic!("no encoding {other:?}"),
+    }
+}
+
+/// What a compressed request puts on the wire: each message compressed at
+/// the encoding's default level, after a prefix with the compressed flag.
+/// Holds whether the client compresses before or after a call's hooks.
+#[test]
+fn compressed_requests_are_byte_identical_on_the_wire() {
+    rt::test(|| async {
+        type Seen = Vec<Vec<(bool, Bytes)>>;
+        let seen: Rc<std::cell::RefCell<Seen>> = Rc::default();
+        let addr = {
+            let seen = seen.clone();
+            raw_server(move |_, messages| {
+                seen.borrow_mut().push(messages);
+                async { Reply::ok(vec![(false, msg("ok").encode_to_vec())]) }
+            })
+            .await
+        };
+        let text = "a message long enough to compress well, well, well";
+        for encoding in ENCODINGS {
+            let grpc = client(addr).send_compressed(encoding);
+            grpc.unary(Request::new(msg(text)), "/test.Zip/Echo", Codec::default())
+                .await
+                .unwrap();
+            let words = stream::iter(["one", "two", "three"].map(msg));
+            grpc.client_streaming(Request::new(words), "/test.Zip/Concat", Codec::default())
+                .await
+                .unwrap();
+            let want = |texts: &[&str]| -> Vec<(bool, Bytes)> {
+                texts
+                    .iter()
+                    .map(|t| (true, Bytes::from(packed(encoding, &msg(t).encode_to_vec()))))
+                    .collect()
+            };
+            let seen: Vec<_> = seen.borrow_mut().drain(..).collect();
+            assert_eq!(
+                seen,
+                vec![want(&[text]), want(&["one", "two", "three"])],
+                "{encoding}"
+            );
+        }
+    });
+}

@@ -403,3 +403,50 @@ fn compression_bomb_is_resource_exhausted() {
         server.shutdown().await;
     });
 }
+
+/// What a compressed response puts on the wire: each message compressed at
+/// the encoding's default level, after a prefix with the compressed flag.
+/// Holds whether the server compresses before or after a call's hooks.
+#[test]
+fn compressed_responses_are_byte_identical_on_the_wire() {
+    rt::test(|| async {
+        let server = start(Zip, Server::builder()).await;
+        let mut send = connect(server.addr).await;
+        let expect = |encoding: &str, words: &[&str]| -> Bytes {
+            let mut out = BytesMut::new();
+            for word in words {
+                out.put(framed_compressed(&compress(
+                    encoding,
+                    &msg(word).encode_to_vec(),
+                )));
+            }
+            out.freeze()
+        };
+        for encoding in ENCODINGS {
+            let accept = [("grpc-accept-encoding", encoding)];
+            let text = "a message long enough to compress well, well, well";
+            let answer = call(
+                &mut send,
+                request("/test.Zip/Echo", &accept),
+                framed_msg(&msg(text)),
+            )
+            .await;
+            assert_eq!(answer.code(), Code::Ok, "{encoding}");
+            assert_eq!(answer.data, expect(encoding, &[text]), "unary {encoding}");
+
+            let answer = call(
+                &mut send,
+                request("/test.Zip/Split", &accept),
+                framed_msg(&msg("one two three")),
+            )
+            .await;
+            assert_eq!(answer.code(), Code::Ok, "{encoding}");
+            assert_eq!(
+                answer.data,
+                expect(encoding, &["one", "two", "three"]),
+                "server streaming {encoding}"
+            );
+        }
+        server.shutdown().await;
+    });
+}
