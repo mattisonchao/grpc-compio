@@ -97,7 +97,9 @@ async fn worker(client: BenchClient<Channel>, options: Options, window: Window) 
 
 /// Runs the workers of one core on one channel.
 async fn core(core: usize, options: Options, window: Window) -> Recorder {
-    let endpoint = Endpoint::from_shared(format!("http://{}", options.addr)).expect("endpoint");
+    let endpoint = Endpoint::from_shared(format!("http://{}", options.addr))
+        .expect("endpoint")
+        .http2_adaptive_window(benches::adaptive_window());
     let channel = endpoint.connect().await.expect("connect");
     let client = BenchClient::new(channel);
     let workers: Vec<_> = (0..options.workers_on(core))

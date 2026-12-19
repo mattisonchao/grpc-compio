@@ -80,6 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         };
                         let served = Server::builder()
+                            .http2_adaptive_window(benches::adaptive_window())
                             .add_service(BenchServer::new(BenchService))
                             .serve_with_listener(listener, std::future::pending())
                             .await;

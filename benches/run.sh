@@ -15,6 +15,7 @@
 #   MEMORY_CAP_KB=2097152   address-space limit of each server (ulimit -v)
 #   PORT=50051       workloads use the ports after it, one each
 #   OUT=benches/RESULTS.md
+#   GRPC_COMPIO_ADAPTIVE_WINDOW=1   grpc-compio with adaptive HTTP/2 windows
 #
 # Each workload gets a fresh server, so the peak server memory (VmHWM) in
 # the table is that workload's. A server that dies, for example by running

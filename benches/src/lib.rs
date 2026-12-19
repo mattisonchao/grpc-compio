@@ -216,6 +216,13 @@ impl Recorder {
     }
 }
 
+/// Whether grpc-compio runs with adaptive HTTP/2 windows: the
+/// `GRPC_COMPIO_ADAPTIVE_WINDOW=1` environment variable, for comparing
+/// fixed and adaptive windows.
+pub fn adaptive_window() -> bool {
+    std::env::var("GRPC_COMPIO_ADAPTIVE_WINDOW").is_ok_and(|v| v == "1")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
