@@ -24,6 +24,7 @@ use compio::quic::{Endpoint, EndpointConfig, Incoming, ServerConfig, TransportCo
 use http::HeaderValue;
 
 use self::stream::H3ServerStream;
+use crate::channelz::SocketNode;
 use crate::codec::Chunk;
 use crate::request::ConnectInfo;
 use crate::rt;
@@ -72,7 +73,9 @@ impl Router {
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
         let quic = quic_config(&self.config)?;
-        let routes = Rc::new(self.routes);
+        let mut routes = self.routes;
+        routes.observer.serve(socket.local_addr().ok());
+        let routes = Rc::new(routes);
         // Takes the calls other cores hand to this one, until serving ends.
         let _handed = {
             let weak = Rc::downgrade(&routes);
@@ -284,6 +287,7 @@ async fn serve_connection(
         .peer_identity()
         .map(|certs| std::sync::Arc::new(*certs));
     let shared = Rc::new(Shared {
+        socket: routes.observer.open_socket(Some(local), Some(remote)),
         info: ConnectInfo {
             local: Some(local),
             remote: Some(remote),
@@ -380,6 +384,8 @@ impl Drop for CallOpen {
 struct Shared {
     info: ConnectInfo,
     peer_certs: Option<PeerCerts>,
+    /// The connection in channelz, when the server reports to it.
+    socket: Option<SocketNode>,
     routes: Rc<Routes>,
     config: Rc<Config>,
 }
@@ -437,7 +443,10 @@ async fn start_request(
         content_type,
         deadline,
         &shared.routes,
-        CallSource::default(),
+        CallSource {
+            parent: None,
+            socket: shared.socket.as_ref(),
+        },
         || (),
     );
 }
