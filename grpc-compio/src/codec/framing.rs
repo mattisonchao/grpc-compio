@@ -22,6 +22,7 @@ use std::io::IoSlice;
 
 use bytes::{Buf, Bytes, BytesMut};
 
+use super::compression::{CompressionEncoding, decompress};
 use super::{DecodeBuf, Decoder, EncodeBuf, Encoder};
 use crate::{Code, Status};
 
@@ -107,6 +108,14 @@ impl Chunk {
         })
     }
 
+    /// `message`, compressed with the call's encoding, after its prefix with
+    /// the compressed flag.
+    pub(crate) fn compressed(message: Bytes) -> Result<Self, Status> {
+        let mut chunk = Chunk::new(message)?;
+        chunk.prefix[0] = 1;
+        Ok(chunk)
+    }
+
     /// No bytes, to end a stream with no message.
     pub(crate) fn end() -> Self {
         Chunk {
@@ -158,6 +167,8 @@ pub struct MessageDeframer {
     buffered: usize,
     /// The longest message that it takes.
     max_len: usize,
+    /// The encoding of compressed messages: `None` refuses them.
+    encoding: Option<CompressionEncoding>,
 }
 
 impl MessageDeframer {
@@ -167,6 +178,7 @@ impl MessageDeframer {
             chunks: VecDeque::new(),
             buffered: 0,
             max_len,
+            encoding: None,
         }
     }
 
@@ -176,6 +188,13 @@ impl MessageDeframer {
             self.buffered += chunk.len();
             self.chunks.push_back(chunk);
         }
+    }
+
+    /// Sets the encoding of the messages with the compressed flag, from the
+    /// call's `grpc-encoding`. With none (the default), such a message fails
+    /// with `Internal`.
+    pub fn set_encoding(&mut self, encoding: Option<CompressionEncoding>) {
+        self.encoding = encoding;
     }
 
     /// Changes the longest message it takes.
@@ -202,12 +221,15 @@ impl MessageDeframer {
     /// - a message longer than the limit fails with `ResourceExhausted` as
     ///   soon as its prefix arrives,
     /// - a compressed message fails with `Internal` once it has arrived
-    ///   whole, because no compression is negotiated (compression arrives in
-    ///   0.2),
+    ///   whole when the call has no encoding (see [`set_encoding`]),
+    /// - a compressed message that doesn't decompress fails with `Internal`,
+    ///   and one that decompresses to more than the limit fails with
+    ///   `ResourceExhausted`, without decompressing past the limit,
     /// - an unknown flag fails with `Internal`.
     ///
-    /// After an error the stream is to be ended; the deframer is left as it
-    /// was.
+    /// After an error the stream is to be ended.
+    ///
+    /// [`set_encoding`]: MessageDeframer::set_encoding
     pub fn take_message(&mut self) -> Result<Option<Bytes>, Status> {
         let Some([format, a, b, c, d]) = self.prefix() else {
             return Ok(None);
@@ -225,23 +247,28 @@ impl MessageDeframer {
         if self.buffered < PREFIX_LEN + len {
             return Ok(None);
         }
-        match format {
-            0 => {}
-            1 => {
+        let encoding = match (format, self.encoding) {
+            (0, _) => None,
+            (1, Some(encoding)) => Some(encoding),
+            (1, None) => {
                 return Err(Status::new(
                     Code::Internal,
                     "compressed message on a call with no encoding",
                 ));
             }
-            format => {
+            (format, _) => {
                 return Err(Status::new(
                     Code::Internal,
                     format!("unknown message format {format}"),
                 ));
             }
-        }
+        };
         self.skip(PREFIX_LEN);
-        Ok(Some(self.take(len)))
+        let message = self.take(len);
+        match encoding {
+            None => Ok(Some(message)),
+            Some(encoding) => decompress(encoding, &message, self.max_len).map(Some),
+        }
     }
 
     /// The prefix of the next message, once it has arrived.
@@ -371,6 +398,39 @@ mod tests {
         let mut d = MessageDeframer::new(1024);
         d.push(Bytes::from_static(&[1, 0, 0, 0, 1, 7]));
         assert_eq!(d.take_message().unwrap_err().code(), Code::Internal);
+    }
+
+    #[test]
+    #[cfg(feature = "gzip")]
+    fn compressed_and_plain_messages_mix_once_an_encoding_is_set() {
+        let encoding = CompressionEncoding::Gzip;
+        let packed = super::super::compression::compress(encoding, b"packed").unwrap();
+        let mut all = BytesMut::new();
+        all.extend_from_slice(&[1]);
+        all.extend_from_slice(&(packed.len() as u32).to_be_bytes());
+        all.extend_from_slice(&packed);
+        all.extend_from_slice(&framed(b"plain"));
+        let mut d = MessageDeframer::new(1024);
+        d.set_encoding(Some(encoding));
+        d.push(all.freeze());
+        assert_eq!(&d.take_message().unwrap().unwrap()[..], b"packed");
+        assert_eq!(&d.take_message().unwrap().unwrap()[..], b"plain");
+        assert!(d.take_message().unwrap().is_none());
+    }
+
+    #[test]
+    #[cfg(feature = "gzip")]
+    fn decompressed_message_over_the_limit_is_resource_exhausted() {
+        let encoding = CompressionEncoding::Gzip;
+        let packed = super::super::compression::compress(encoding, &[0; 4096]).unwrap();
+        let mut chunk = Chunk::compressed(packed).unwrap();
+        let mut d = MessageDeframer::new(1024);
+        d.set_encoding(Some(encoding));
+        d.push(chunk.copy_to_bytes(chunk.remaining()));
+        assert_eq!(
+            d.take_message().unwrap_err().code(),
+            Code::ResourceExhausted
+        );
     }
 
     #[test]

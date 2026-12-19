@@ -16,6 +16,7 @@ base64 = "0.22"
 bytes = "1"
 compio = { version = "0.19.2", default-features = false, features = ["runtime", "net", "time"] }
 compio-io = { version = "0.10.1", features = ["compat"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-core = "0.3"
 futures-io = "0.3"
 h2 = "0.4.21"
@@ -29,6 +30,7 @@ tokio = { version = "1", default-features = false }
 thiserror = "2"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tracing = "0.1"
+zstd = { version = "0.13", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

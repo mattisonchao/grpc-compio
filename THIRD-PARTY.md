@@ -24,7 +24,7 @@ Source: https://github.com/grpc/grpc-rust (tonic 0.14.11)
 - `grpc-compio-build/src/client.rs` (from tonic-build `src/client.rs`)
 - `grpc-compio-build/src/builder.rs` (from tonic-prost-build `src/lib.rs`)
 - `grpc-compio-build/src/builder/tests.rs` (from tonic-prost-build `src/tests.rs`)
-- `grpc-compio/src/codec/{mod,buffer}.rs` (from `src/codec/`)
+- `grpc-compio/src/codec/{mod,buffer,compression}.rs` (from `src/codec/`)
 - `grpc-compio/src/codec/prost.rs` (from tonic-prost 0.14.11 `src/codec.rs`)
 
 ### Adapted from tonic-health 0.14.11

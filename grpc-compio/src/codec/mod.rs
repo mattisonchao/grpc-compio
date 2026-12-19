@@ -30,6 +30,8 @@
 // Forked from tonic: `EncodeBuf` implements `bytes::BufMut`, an `unsafe` trait.
 #[allow(unsafe_code)]
 mod buffer;
+#[allow(dead_code)] // The server and the client use it from the next commits.
+pub(crate) mod compression;
 #[allow(dead_code)] // Includes client-side helpers.
 mod framing;
 #[cfg(feature = "prost")]
@@ -39,6 +41,9 @@ use crate::Status;
 use std::io;
 
 pub use self::buffer::{DecodeBuf, EncodeBuf};
+pub use self::compression::{
+    CompressionEncoding, EnabledCompressionEncodings, SingleMessageCompressionOverride,
+};
 pub(crate) use self::streaming::MessageSource;
 pub use self::streaming::Streaming;
 

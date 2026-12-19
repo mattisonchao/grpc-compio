@@ -20,10 +20,15 @@ polling = ["compio/polling"]
 prost = ["dep:prost"]
 # TLS on rustls (ring provider), with ALPN `h2`.
 tls = ["dep:rustls", "dep:tokio-rustls"]
+# Message compression (grpc-encoding), as tonic's features of the same names.
+gzip = ["dep:flate2"]
+deflate = ["dep:flate2"]
+zstd = ["dep:zstd"]
 
 [dependencies]
 base64.workspace = true
 bytes.workspace = true
+flate2 = { workspace = true, optional = true }
 futures-core.workspace = true
 h2.workspace = true
 http.workspace = true
@@ -35,6 +40,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls = { workspace = true, optional = true }
 tracing.workspace = true
+zstd = { workspace = true, optional = true }
 
 # The real runtime. Builds with `--cfg grpc_compio_sim` use the deterministic
 # runtime instead (src/rt/sim).
