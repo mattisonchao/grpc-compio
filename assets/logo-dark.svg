@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="grpc-compio">
+  <defs>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F4F5F7"/>
+      <stop offset="1" stop-color="#C9CDD3"/>
+    </linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#BFC4CB"/>
+      <stop offset="1" stop-color="#8E949C"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#E6E8EB" stroke-width="3" stroke-linejoin="round">
+    <polygon points="60,12 104,36 60,60 16,36" fill="url(#top)"/>
+    <polygon points="16,36 60,60 60,108 16,84" fill="url(#left)"/>
+    <polygon points="104,36 60,60 60,108 104,84" fill="#111111"/>
+  </g>
+  <g stroke="#111111" stroke-width="3" stroke-linecap="round">
+    <line x1="38" y1="24" x2="82" y2="48"/>
+    <line x1="82" y1="24" x2="38" y2="48"/>
+  </g>
+  
+</svg>

@@ -1,4 +1,11 @@
-# grpc-compio
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" width="120" alt="grpc-compio logo">
+  </picture>
+</p>
+
+<h1 align="center">grpc-compio</h1>
 
 A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux): handlers run on the core that accepted the call with no `Send` bound, over HTTP/2 ([`h2`]), with experimental HTTP/3. Its API is similar to [tonic]'s and changes where the per-core model needs it.
 
