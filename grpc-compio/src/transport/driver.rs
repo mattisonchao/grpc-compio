@@ -13,6 +13,7 @@ use h2::RecvStream;
 use h2::server::SendResponse;
 use http::Request;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tracing::Instrument;
 
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
@@ -105,6 +106,11 @@ pub(super) async fn run_core(
                         state.handle(core::Event::Accepted, now, &mut actions);
                         if let Some(core::Action::Spawn(id)) = actions.last().copied() {
                             actions.pop();
+                            let span = tracing::debug_span!(
+                                "grpc.server.connection",
+                                peer = info.remote.map(display),
+                                local = info.local.map(display),
+                            );
                             let task = connection_task(
                                 stream,
                                 info,
@@ -113,7 +119,7 @@ pub(super) async fn run_core(
                                 goaway.watch(),
                                 EndedGuard(id, commands.sender()),
                             );
-                            rt::spawn(task).detach();
+                            rt::spawn(task.instrument(span)).detach();
                         }
                     }
                     Err(error) => {
@@ -238,20 +244,27 @@ async fn connection_task(
     ended: EndedGuard,
 ) {
     let _ended = ended;
+    tracing::debug!("connection accepted");
     #[cfg(feature = "tls")]
     if let Some(tls) = config.tls.clone() {
         let handshake = rt::timeout(tls.timeout(), tls.accept(stream));
         let (io, certs) = match goaway.until(handshake).await {
-            None => return,
-            Some(Ok(Ok(accepted))) => accepted,
+            None => {
+                tracing::debug!(reason = "the server is shutting down", "connection closed");
+                return;
+            }
+            Some(Ok(Ok(accepted))) => {
+                tracing::debug!("TLS handshake done");
+                accepted
+            }
             Some(Ok(Err(error))) => {
                 // A scanner or a broken client: not the server's problem,
                 // so not a warning.
-                tracing::debug!(remote = ?info.remote, %error, "TLS handshake failed");
+                tracing::debug!(%error, "TLS handshake failed");
                 return;
             }
             Some(Err(_)) => {
-                tracing::debug!(remote = ?info.remote, "no TLS handshake in time");
+                tracing::debug!("no TLS handshake in time");
                 return;
             }
         };
@@ -337,7 +350,7 @@ async fn run_connection<I>(
             }
             match actions.drain(..).next() {
                 Some(conn::Action::Close(reason)) => {
-                    tracing::debug!(remote = ?info.remote, %reason, "closing connection");
+                    tracing::debug!(%reason, "connection closed");
                     Poll::Ready(None)
                 }
                 _ => Poll::Pending,
@@ -349,10 +362,11 @@ async fn run_connection<I>(
         None => return,
         Some(Ok(connection)) => connection,
         Some(Err(error)) => {
-            tracing::debug!(remote = ?info.remote, %error, "HTTP/2 handshake failed");
+            tracing::debug!(%error, "HTTP/2 handshake failed");
             return;
         }
     };
+    tracing::debug!("HTTP/2 handshake done");
     state.handle(conn::Event::Handshaken, rt::now(), &mut actions);
 
     let keepalive = limits.keepalive.is_some();
@@ -427,11 +441,12 @@ async fn run_connection<I>(
                     }
                 }
                 Poll::Ready(Some(Err(error))) => {
-                    tracing::debug!(remote = ?info.remote, %error, "connection failed");
+                    tracing::debug!(reason = %error, "connection closed");
                     state.handle(conn::Event::Ended, now, &mut actions);
                     return Poll::Ready(());
                 }
                 Poll::Ready(None) => {
+                    tracing::debug!(reason = "the client closed it", "connection closed");
                     state.handle(conn::Event::Ended, now, &mut actions);
                     return Poll::Ready(());
                 }
@@ -448,13 +463,13 @@ async fn run_connection<I>(
                         }
                     }
                     conn::Action::GoAway(reason) => {
-                        tracing::debug!(remote = ?info.remote, ?reason, "draining connection");
+                        tracing::debug!(?reason, "sending GOAWAY");
                         connection.graceful_shutdown();
                         // h2 sends the GOAWAY when polled.
                         progressed = true;
                     }
                     conn::Action::Close(reason) => {
-                        tracing::debug!(remote = ?info.remote, %reason, "closing connection");
+                        tracing::debug!(%reason, "connection closed");
                         return Poll::Ready(());
                     }
                 }
