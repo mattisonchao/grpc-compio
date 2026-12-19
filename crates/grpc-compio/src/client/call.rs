@@ -20,7 +20,8 @@ use http::{HeaderMap, Request, StatusCode};
 use super::tap::CallTap;
 use super::transport::{CallStream, OpenFuture, Reset};
 use crate::channelz::SocketCounters;
-use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox};
+use crate::codec::compression::compress;
+use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox, ToSend};
 use crate::metadata::MetadataMap;
 use crate::request::CancellationHandle;
 use crate::trace::CallTrace;
@@ -210,14 +211,14 @@ impl ClientStream {
 
     /// Sends one request message (without its prefix).
     pub async fn send_message(&self, message: Bytes) -> Result<(), Status> {
-        self.queue_message(message, false, None).await?;
+        self.queue_message(ToSend::Plain(message)).await?;
         self.flush().await
     }
 
     /// Sends one request message that is already compressed with the call's
     /// `grpc-encoding`.
     pub async fn send_compressed_message(&self, message: Bytes) -> Result<(), Status> {
-        self.queue_message(message, true, None).await?;
+        self.queue_message(ToSend::Compressed(message)).await?;
         self.flush().await
     }
 
@@ -227,25 +228,28 @@ impl ClientStream {
     /// gRPC C++'s `WriteLast`. Like [`send_message`](Self::send_message)
     /// then [`close_send`](Self::close_send) otherwise.
     pub async fn send_last_message(&self, message: Bytes) -> Result<(), Status> {
-        let queued = self.queue_message(message, false, None).await;
+        let queued = self.queue_message(ToSend::Plain(message)).await;
         self.close_send();
         queued
     }
 
-    /// Queues a message; it goes out with the next flush or `close_send`,
-    /// or once the queue fills. `plain` is a compressed message's bytes
-    /// before compression, for the taps.
-    pub(crate) async fn queue_message(
-        &self,
-        message: Bytes,
-        compressed: bool,
-        plain: Option<&Bytes>,
-    ) -> Result<(), Status> {
+    /// Queues a message, compressing it first when it asks to be; it goes
+    /// out with the next flush or `close_send`, or once the queue fills.
+    pub(crate) async fn queue_message(&self, message: ToSend) -> Result<(), Status> {
         let full = {
             let mut call = self.call.borrow_mut();
             if call.sending != Sending::Open {
                 return Err(call.send_error());
             }
+            // `plain` is the message before compression, for the taps.
+            let (message, compressed, plain) = match message {
+                ToSend::Plain(message) => (message, false, None),
+                ToSend::Compress(plain, encoding) => match compress(encoding, &plain) {
+                    Ok(packed) => (packed, true, Some(plain)),
+                    Err(status) => return Err(call.abort(status, Reset::Cancel)),
+                },
+                ToSend::Compressed(message) => (message, true, None),
+            };
             if let Some(max) = call.max_request_len
                 && message.len() > max
             {
@@ -257,7 +261,7 @@ impl ClientStream {
             }
             let seen = match compressed {
                 false => Some(&message),
-                true => plain,
+                true => plain.as_ref(),
             };
             if let Some(seen) = seen {
                 call.tap(|tap| tap.on_message_sent(seen));

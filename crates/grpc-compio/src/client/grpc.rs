@@ -12,10 +12,10 @@ use http::Extensions;
 use tracing::{Instrument, Span};
 
 use super::{ClientStream, GrpcService, ResponseSource};
-use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER, compress};
+use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER};
 use crate::codec::{
     Codec, CompressionEncoding, DEFAULT_MAX_RECV_MESSAGE_SIZE, DEFAULT_MAX_SEND_MESSAGE_SIZE,
-    EnabledCompressionEncodings, Outgoing, Streaming, WriteOptions, decode_message,
+    EnabledCompressionEncodings, Outgoing, Streaming, ToSend, WriteOptions, decode_message,
     encode_message_in,
 };
 use crate::metadata::MetadataMap;
@@ -320,15 +320,15 @@ struct Sender {
 }
 
 impl Sender {
-    /// `message` encoded, and compressed when the call has an encoding and
-    /// `options` don't turn compression off.
+    /// `message` encoded, to be compressed as it is queued when the call has
+    /// an encoding and `options` don't turn compression off.
     fn encode<E>(
         &self,
         encoder: &mut E,
         message: E::Item,
         options: WriteOptions,
         buf: &mut BytesMut,
-    ) -> Result<Encoded, Status>
+    ) -> Result<ToSend, Status>
     where
         E: crate::codec::Encoder<Error = Status>,
     {
@@ -341,27 +341,16 @@ impl Sender {
                 self.limit
             )));
         }
-        let compressed = match self.encoding {
-            Some(encoding) if !options.no_compression() => Some(compress(encoding, &bytes)?),
-            _ => None,
-        };
-        Ok(Encoded {
-            plain: bytes,
-            compressed,
+        Ok(match self.encoding {
+            Some(encoding) if !options.no_compression() => ToSend::Compress(bytes, encoding),
+            _ => ToSend::Plain(bytes),
         })
     }
 
     /// Queues a message from `encode` on `stream`; it goes out with the
     /// next flush or `close_send`, or once the queue fills.
-    async fn send(&self, stream: &ClientStream, message: Encoded) -> Result<(), Status> {
-        match message.compressed {
-            None => stream.queue_message(message.plain, false, None).await,
-            Some(compressed) => {
-                stream
-                    .queue_message(compressed, true, Some(&message.plain))
-                    .await
-            }
-        }
+    async fn send(&self, stream: &ClientStream, message: ToSend) -> Result<(), Status> {
+        stream.queue_message(message).await
     }
 }
 
@@ -376,13 +365,6 @@ fn extensions_of(stream: &ClientStream) -> Extensions {
         extensions.insert(crate::response::ServerCerts(certs));
     }
     extensions
-}
-
-/// An encoded request message: its plain bytes, and the same compressed
-/// when the call compresses.
-struct Encoded {
-    plain: bytes::Bytes,
-    compressed: Option<bytes::Bytes>,
 }
 
 /// The response of a call whose response isn't a stream: its trailers, without
