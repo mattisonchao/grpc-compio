@@ -126,10 +126,10 @@ pub(super) async fn run_core(
                             actions.pop();
                             // Dropping the stream closes it.
                             tracing::debug!(
-                                peer = info.remote.map(display),
+                                peer = accepted.info.remote.map(display),
                                 "connection refused: the core serves its most connections",
                             );
-                            let peer = info.remote;
+                            let peer = accepted.info.remote;
                             let event = OverloadEvent::ConnectionRefused { peer };
                             routes.observer.overload(event);
                         } else if let Some(core::Action::Spawn(id)) = actions.last().copied() {
