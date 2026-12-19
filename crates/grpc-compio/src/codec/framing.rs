@@ -178,6 +178,8 @@ pub struct MessageDeframer {
     max_len: usize,
     /// How compressed messages are compressed; `None` refuses them.
     encoding: Option<CompressionEncoding>,
+    /// The last message taken had the compressed flag.
+    last_compressed: bool,
 }
 
 impl MessageDeframer {
@@ -188,6 +190,7 @@ impl MessageDeframer {
             len: 0,
             max_len,
             encoding: None,
+            last_compressed: false,
         }
     }
 
@@ -215,6 +218,11 @@ impl MessageDeframer {
     /// The bytes that arrived and were not taken.
     pub fn buffered(&self) -> usize {
         self.len
+    }
+
+    /// Whether the last message taken arrived compressed (its flag was 1).
+    pub fn last_was_compressed(&self) -> bool {
+        self.last_compressed
     }
 
     /// The length of the next message, prefix included, once the prefix is
@@ -267,6 +275,7 @@ impl MessageDeframer {
         };
         self.drop_front(PREFIX_LEN);
         let body = self.split_front(len);
+        self.last_compressed = encoding.is_some();
         match encoding {
             None => Ok(Some(body)),
             Some(encoding) => decompress(encoding, &body, self.max_len).map(Some),

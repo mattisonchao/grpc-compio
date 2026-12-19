@@ -222,6 +222,11 @@ impl<S: ServerStream> CallState<S> {
         self.inbound.deframer.buffered()
     }
 
+    /// The last request message taken arrived compressed.
+    pub(crate) fn last_compressed(&self) -> bool {
+        self.inbound.deframer.last_was_compressed()
+    }
+
     /// The request ended and every message of it was taken.
     pub(crate) fn is_end_stream(&self) -> bool {
         self.inbound.ended && self.inbound.deframer.buffered() == 0

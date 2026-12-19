@@ -149,6 +149,37 @@ impl Service for Zip {
                 })
                 .await
             }
+            // Raw: answers with each request message's compressed flag.
+            "/test.Zip/Flags" => {
+                let mut call = call;
+                let encoding = match call.headers().get("grpc-encoding").map(|v| v.as_bytes()) {
+                    Some(b"gzip") => Some(CompressionEncoding::Gzip),
+                    Some(b"deflate") => Some(CompressionEncoding::Deflate),
+                    Some(b"zstd") => Some(CompressionEncoding::Zstd),
+                    _ => None,
+                };
+                call.requests.set_encoding(encoding);
+                let mut flags = String::new();
+                loop {
+                    match call.requests.next().await {
+                        Ok(Some(_)) => flags.push(if call.requests.last_message_compressed() {
+                            '1'
+                        } else {
+                            '0'
+                        }),
+                        Ok(None) => break,
+                        Err(status) => return status,
+                    }
+                }
+                match call
+                    .responses
+                    .send(msg(&flags).encode_to_vec().into())
+                    .await
+                {
+                    Ok(()) => Status::ok(""),
+                    Err(status) => status,
+                }
+            }
             "/test.Zip/Strict" => {
                 Grpc::new(ProstCodec::<Msg, Msg>::default())
                     .unary(
@@ -249,6 +280,32 @@ fn request_stream_mixes_compressed_and_plain_messages() {
             let answer = call(&mut send, req, body.freeze()).await;
             assert_eq!(answer.code(), Code::Ok, "{encoding}");
             assert_eq!(answer.decoded::<Msg>(), vec![msg("one two three")]);
+        }
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_handler_sees_which_request_messages_were_compressed() {
+    rt::test(|| async {
+        let server = start(Zip, Server::builder()).await;
+        let mut send = connect(server.addr).await;
+        for encoding in ENCODINGS {
+            let mut body = BytesMut::new();
+            body.put(framed_compressed(&compress(
+                encoding,
+                &msg("a").encode_to_vec(),
+            )));
+            body.put(framed_msg(&msg("b")));
+            body.put(framed_msg(&msg("c")));
+            body.put(framed_compressed(&compress(
+                encoding,
+                &msg("d").encode_to_vec(),
+            )));
+            let req = request("/test.Zip/Flags", &[("grpc-encoding", encoding)]);
+            let answer = call(&mut send, req, body.freeze()).await;
+            assert_eq!(answer.code(), Code::Ok, "{encoding}");
+            assert_eq!(answer.decoded::<Msg>(), vec![msg("1001")], "{encoding}");
         }
         server.shutdown().await;
     });

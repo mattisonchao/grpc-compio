@@ -178,6 +178,7 @@ pub(crate) trait CallHandle {
     fn set_initial_metadata(&self, metadata: HeaderMap);
     fn set_max_message_len(&self, len: usize);
     fn set_encoding(&self, encoding: Option<CompressionEncoding>);
+    fn last_compressed(&self) -> bool;
 }
 
 impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
@@ -222,6 +223,10 @@ impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
 
     fn set_encoding(&self, encoding: Option<CompressionEncoding>) {
         self.borrow_mut().set_encoding(encoding);
+    }
+
+    fn last_compressed(&self) -> bool {
+        self.borrow().last_compressed()
     }
 }
 
@@ -277,6 +282,15 @@ impl Requests {
     /// messages are taken either way.
     pub fn set_encoding(&mut self, encoding: Option<CompressionEncoding>) {
         self.call.set_encoding(encoding);
+    }
+
+    /// Whether the last message [`next`](Requests::next) (or
+    /// [`single`](Requests::single)) gave arrived compressed, with the
+    /// compressed flag set, before it was decompressed. For servers that
+    /// must check how a client sent a message, as gRPC's compression
+    /// interop cases do.
+    pub fn last_message_compressed(&self) -> bool {
+        self.call.last_compressed()
     }
 }
 

@@ -204,9 +204,13 @@ mod compressed {
         let mut deframer = MessageDeframer::new(64);
         deframer.set_encoding(Some(GZIP));
         deframer.push(Bytes::from(stream));
+        assert!(!deframer.last_was_compressed());
         assert_eq!(&deframer.take_message().unwrap().unwrap()[..], b"squeezed");
+        assert!(deframer.last_was_compressed());
         assert_eq!(&deframer.take_message().unwrap().unwrap()[..], b"plain");
+        assert!(!deframer.last_was_compressed());
         assert_eq!(deframer.take_message().unwrap(), None);
+        assert!(!deframer.last_was_compressed());
     }
 
     #[test]
