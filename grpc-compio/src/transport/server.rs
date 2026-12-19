@@ -43,7 +43,10 @@ use super::listener::{Listener, ListenerOptions};
 use super::shutdown::{Closing, Waiter};
 use super::stream::ServerStream;
 use crate::codec::{Chunk, DEFAULT_MAX_RECV_MESSAGE_SIZE};
+use crate::metadata::MetadataMap;
 use crate::request::ConnectInfo;
+use crate::routing::redirect::{CoreRouting, Dispatched, Parcel};
+use crate::routing::{CoreGroup, CoreId, Placement};
 use crate::server::{
     Call, CallHandle, CallState, NamedService, Service, drive, head, trailers_only,
 };
@@ -116,6 +119,7 @@ impl Default for Config {
 pub struct Server {
     config: Config,
     observer: Observer,
+    core: CoreRouting,
 }
 
 impl Server {
@@ -230,10 +234,72 @@ impl Server {
             config: self.config.clone(),
             routes: Routes {
                 observer: self.observer.clone(),
+                core: self.core.clone(),
                 ..Routes::default()
             },
         }
         .add_service(service)
+    }
+}
+
+/// Core routing: see [`routing`](crate::routing).
+impl Server {
+    /// Serves as core `me` of `group`.
+    ///
+    /// Other cores of the group can then hand this server calls whose key
+    /// it owns (see [`route_by`](Self::route_by)), through core `me`'s
+    /// inbox. While it serves, the server drains that inbox itself, unless
+    /// the application took it with
+    /// [`CoreGroup::take_inbox`](crate::routing::CoreGroup::take_inbox)
+    /// first; then the application must drain it on this server's thread.
+    ///
+    /// # Panics
+    ///
+    /// If `me` is not a core of `group`.
+    pub fn core_group(mut self, group: &CoreGroup, me: CoreId) -> Self {
+        self.core.set_core(group, me);
+        self
+    }
+
+    /// Runs each call on the core that owns its route key.
+    ///
+    /// For each new call, `key` gets the method path
+    /// (`/package.Service/Method`) and the request metadata, and returns the
+    /// call's route key, or `None` to run the call where it arrived. The key
+    /// must come from the headers: the body isn't read yet.
+    ///
+    /// When `placement` names another core of the
+    /// [`core_group`](Self::core_group) as the key's owner, the call is
+    /// handed, unread, to that core, which runs it through its own services
+    /// and observer, with the same deadline. The connection stays on this
+    /// core, which passes the call's frames on. A call whose owner core has
+    /// stopped serving fails with `Unavailable`; one whose owner hasn't
+    /// started yet waits in its inbox.
+    ///
+    /// ```
+    /// use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
+    /// use grpc_compio::transport::Server;
+    ///
+    /// let group = CoreGroup::new(4);
+    /// let me = CoreId::new(0); // the core this server runs on
+    /// let server = Server::builder()
+    ///     .core_group(&group, me)
+    ///     .route_by(HashPlacement::new(group.len()), |_method, metadata| {
+    ///         metadata.get("shard-id")?.to_str().ok()?.parse().ok()
+    ///     });
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Serving panics if the server has no
+    /// [`core_group`](Self::core_group).
+    pub fn route_by(
+        mut self,
+        placement: impl Placement,
+        key: impl Fn(&str, &MetadataMap) -> Option<u64> + 'static,
+    ) -> Self {
+        self.core.set_route(placement, key);
+        self
     }
 }
 
@@ -258,6 +324,7 @@ impl<S: Service> DynService for S {
 struct Routes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
     observer: Observer,
+    core: CoreRouting,
 }
 
 impl Routes {
@@ -324,6 +391,9 @@ impl Router {
         let closing = Rc::<Closing>::default();
         let routes = Rc::new(self.routes);
         let config = Rc::new(self.config);
+        routes.core.check();
+        // Takes calls other cores hand to this one, until serving ends.
+        let _handed = routes.core.serve(receive_handed(&routes));
         let accepted = {
             let accept_waiter = Closing::waiter(&closing);
             let mut signal = pin!(signal);
@@ -743,38 +813,87 @@ fn serve_request(
     }
     #[cfg(not(feature = "tls"))]
     let _ = peer_certs;
+    let timeout = match (start.timeout, config.timeout) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    let deadline = timeout.map(|timeout| rt::now() + timeout);
+    let (head, stream) = match routes
+        .core
+        .dispatch(head, stream, &start.content_type, deadline)
+    {
+        Dispatched::Here(head, stream) => (head, stream),
+        Dispatched::Moved(ended) => {
+            // The call runs on its owner core, but its stream is open on
+            // this connection until it ends there.
+            let open = CallGuard::new(calls);
+            rt::spawn(async move {
+                ended.await;
+                drop(open);
+            })
+            .detach();
+            return;
+        }
+    };
+    start_call(head, stream, start.content_type, deadline, routes, || {
+        CallGuard::new(calls)
+    });
+}
+
+/// Takes the calls other cores hand to this server's core.
+fn receive_handed(routes: &Rc<Routes>) -> impl Fn(Parcel) + 'static {
+    let routes = Rc::downgrade(routes);
+    move |parcel| {
+        // Once the server is gone, dropping the parcel answers the call.
+        let Some(routes) = routes.upgrade() else {
+            return;
+        };
+        if let Some(call) = routes.core.receive(parcel) {
+            let ended = call.ended;
+            start_call(
+                call.head,
+                call.stream,
+                call.content_type,
+                call.deadline,
+                &routes,
+                || ended,
+            );
+        }
+    }
+}
+
+/// Starts a call whose head was checked: on a task of its own, or answered
+/// at once when no service serves it. `open` marks the call open until it
+/// ends.
+fn start_call<S: ServerStream, G: 'static>(
+    mut head: http::request::Parts,
+    mut stream: S,
+    content_type: HeaderValue,
+    deadline: Option<Instant>,
+    routes: &Rc<Routes>,
+    open: impl FnOnce() -> G,
+) {
     let service = routes.route(head.uri.path()).cloned();
     let call_type = service.as_ref().and_then(|s| s.call_type(head.uri.path()));
     let observed = routes.observer.start(&mut head, call_type);
     let Some(service) = service else {
         let status =
             Status::unimplemented(format!("unknown service {}", service_name(head.uri.path())));
-        let answer = trailers_only(
-            StatusCode::OK,
-            start.content_type,
-            &mut HeaderMap::new(),
-            &status,
-        );
+        let answer = trailers_only(StatusCode::OK, content_type, &mut HeaderMap::new(), &status);
         let _ = stream.send_headers(answer, true);
         if let Some(observed) = observed {
             observed.end(&status);
         }
         return;
     };
-    let timeout = match (start.timeout, config.timeout) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    };
-    let deadline = timeout.map(|timeout| rt::now() + timeout);
-    let guard = CallGuard::new(calls);
     rt::spawn(run_call(
         service,
         head,
         observed,
         deadline,
-        start.content_type,
+        content_type,
         stream,
-        guard,
+        open(),
     ))
     .detach();
 }
@@ -787,14 +906,15 @@ fn service_name(path: &str) -> &str {
 }
 
 /// Runs one call until it ends.
-async fn run_call<S: ServerStream>(
+async fn run_call<S: ServerStream, G>(
     service: Rc<dyn DynService>,
     head: http::request::Parts,
     observed: Option<ObservedCall>,
     deadline: Option<std::time::Instant>,
     content_type: HeaderValue,
     stream: S,
-    _open: CallGuard,
+    // Marks the call open on its connection until it ends.
+    _open: G,
 ) {
     let state = Rc::new(RefCell::new(CallState::new(
         stream,

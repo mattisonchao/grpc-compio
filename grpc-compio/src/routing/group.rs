@@ -169,6 +169,12 @@ impl CoreGroup {
         }
     }
 
+    /// Identifies the group: the same for every clone, different from any
+    /// other group alive at the same time.
+    pub(crate) fn id(&self) -> usize {
+        Arc::as_ptr(&self.inner) as usize
+    }
+
     fn check(&self, id: CoreId) {
         assert!(
             id.get() < self.len(),
