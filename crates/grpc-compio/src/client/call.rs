@@ -96,6 +96,39 @@ enum Receiving {
 /// A hook run at the end of the call.
 type Hook = Box<dyn FnOnce(&Status)>;
 
+/// Something that happened on a call, as [`ClientStream::on_event`] reports
+/// it: its messages and its attempts, for metrics (gRFC A66).
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum CallEvent<'a> {
+    /// A request message of `size` bytes on the wire went to the transport:
+    /// compressed, if the call compresses, without its 5-byte prefix.
+    MessageSent {
+        /// Its size on the wire.
+        size: usize,
+    },
+    /// A response message of `size` bytes on the wire arrived: as the server
+    /// sent it (compressed, if it was), without its 5-byte prefix.
+    MessageReceived {
+        /// Its size on the wire.
+        size: usize,
+    },
+    /// An attempt ended with `status`, and the call goes on with another:
+    /// a retry, a hedged attempt, or a transparent retry of a stream the
+    /// server refused unprocessed (gRFC A6). A hedged attempt cancelled
+    /// because another won ends with `CANCELLED`. A new attempt that takes
+    /// over sending replays the request messages, each reported as sent
+    /// anew.
+    AttemptEnded {
+        /// How the attempt ended.
+        status: &'a Status,
+        /// Whether the call goes on with a transparent retry of it.
+        transparent_retry: bool,
+    },
+}
+
+type EventHook = Box<dyn Fn(&CallEvent<'_>)>;
+
 struct Call {
     stream: Box<dyn CallStream>,
     outbox: Outbox,
@@ -107,6 +140,7 @@ struct Call {
     /// The call's final status, once known.
     status: Option<Status>,
     hooks: Vec<Hook>,
+    events: Vec<EventHook>,
     cancel: Option<CancellationHandle>,
     /// Its attempts, until it commits to one.
     retrying: Option<Retrying>,
@@ -138,6 +172,7 @@ impl ClientStream {
                 trailers: None,
                 status: None,
                 hooks: Vec::new(),
+                events: Vec::new(),
                 cancel: options.cancel,
                 retrying,
                 throttle,
@@ -200,7 +235,9 @@ impl ClientStream {
                 return Err(call.send_error());
             }
             if to_primary {
+                let size = message.len();
                 call.outbox.push(message, compressed)?;
+                call.emit(&CallEvent::MessageSent { size });
             }
             call.outbox.is_full()
         };
@@ -292,6 +329,17 @@ impl ClientStream {
             Some(status) => on_end(status),
             None => call.hooks.push(Box::new(on_end)),
         }
+    }
+
+    /// Calls `on_event` with what happens on the call from now on: each
+    /// message sent and received, with its size on the wire, and the end of
+    /// each attempt but the last (whose end is the call's: see
+    /// [`on_end`](Self::on_end)). For metrics, such as gRFC A66's.
+    ///
+    /// It runs inline, while the call is busy: it should only record, and
+    /// must not use this stream.
+    pub fn on_event(&self, on_event: impl Fn(&CallEvent<'_>) + 'static) {
+        self.call.borrow_mut().events.push(Box::new(on_event));
     }
 
     /// The address of the server the call went to, when its connection has
@@ -429,6 +477,13 @@ impl Call {
             self.stream.reset(Reset::NoError);
             self.sending = Sending::Gone;
             self.outbox.clear();
+        }
+    }
+
+    /// Tells the event hooks about `event`.
+    fn emit(&self, event: &CallEvent<'_>) {
+        for hook in &self.events {
+            hook(event);
         }
     }
 
@@ -592,6 +647,8 @@ impl Call {
                     let early = self.released_early.min(used);
                     self.released_early -= early;
                     self.stream.release_capacity(used - early);
+                    let size = self.deframer.last_wire_len();
+                    self.emit(&CallEvent::MessageReceived { size });
                     return Poll::Ready(Ok(Some(message)));
                 }
                 Ok(None) => {}

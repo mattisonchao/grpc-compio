@@ -63,7 +63,13 @@ pub(crate) struct Failure {
 pub(crate) enum Action {
     /// Start attempt `attempt`, replaying the buffered request. It carries
     /// `grpc-previous-rpc-attempts: previous` when `previous` is above zero.
-    Start { attempt: u32, previous: u32 },
+    /// `transparent`: it is a transparent retry of an attempt the server
+    /// refused unprocessed.
+    Start {
+        attempt: u32,
+        previous: u32,
+        transparent: bool,
+    },
     /// Cancel attempt `attempt`, which is still in flight.
     Cancel { attempt: u32 },
     /// The call is committed to `attempt`: its response is the call's, and
@@ -81,12 +87,14 @@ impl PartialEq for Action {
                 Self::Start {
                     attempt: a,
                     previous: p,
+                    transparent: t,
                 },
                 Self::Start {
                     attempt: b,
                     previous: q,
+                    transparent: u,
                 },
-            ) => a == b && p == q,
+            ) => a == b && p == q && t == u,
             (Self::Cancel { attempt: a }, Self::Cancel { attempt: b })
             | (Self::Commit { attempt: a }, Self::Commit { attempt: b }) => a == b,
             (Self::Fail(a), Self::Fail(b)) => a.code() == b.code() && a.message() == b.message(),
@@ -344,7 +352,11 @@ impl Attempts {
             self.counted += 1;
         }
         self.attempts.push(Phase::InFlight);
-        Action::Start { attempt, previous }
+        Action::Start {
+            attempt,
+            previous,
+            transparent: !counted,
+        }
     }
 
     fn commit(&mut self, attempt: u32) -> Vec<Action> {

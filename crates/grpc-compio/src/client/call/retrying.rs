@@ -24,7 +24,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, Request, Uri};
 
-use super::{Call, Reopen, Sending};
+use super::{Call, CallEvent, Reopen, Sending};
 use crate::client::attempts::{Action, Attempts, Ctx, Failure, Policy, Reached};
 use crate::client::replay::ReplayBuffer;
 use crate::client::service_config::RetryThrottler;
@@ -83,7 +83,8 @@ impl Retrying {
             first.as_slice(),
             [Action::Start {
                 attempt: 0,
-                previous: 0
+                previous: 0,
+                transparent: false
             }]
         ));
         Retrying {
@@ -291,12 +292,14 @@ impl Call {
                 }
                 Err(status) => {
                     retrying.others.remove(i);
+                    let ended = status.clone();
                     let failure = Failure {
                         status,
                         reached: Reached::Server,
                     };
                     let actions =
                         retrying.decide(|a, ctx| a.on_failed(attempt, failure, rt::now(), ctx));
+                    self.attempt_ended(&ended, &actions);
                     return Some(self.apply_polled(actions, None));
                 }
             }
@@ -371,7 +374,9 @@ impl Call {
                 retrying.others.remove(i);
             }
         }
+        let ended = failure.status.clone();
         let actions = retrying.decide(|a, ctx| a.on_failed(attempt, failure, rt::now(), ctx));
+        self.attempt_ended(&ended, &actions);
         if let (None, Some(head)) = (index, head)
             && actions.iter().any(|a| matches!(a, Action::Fail(_)))
         {
@@ -381,6 +386,28 @@ impl Call {
             return Poll::Ready(Polled::Head(head));
         }
         self.apply_polled(actions, None)
+    }
+
+    /// Reports the end of an attempt the call goes on from, given what the
+    /// owner decided after it. An attempt the call fails with ends with the
+    /// call, which reports it.
+    fn attempt_ended(&self, status: &Status, actions: &[Action]) {
+        if actions.iter().any(|a| matches!(a, Action::Fail(_))) {
+            return;
+        }
+        let transparent_retry = actions.iter().any(|a| {
+            matches!(
+                a,
+                Action::Start {
+                    transparent: true,
+                    ..
+                }
+            )
+        });
+        self.emit(&CallEvent::AttemptEnded {
+            status,
+            transparent_retry,
+        });
     }
 
     /// Carries out `actions`. With `head`, the attempt that gave it is the
@@ -403,7 +430,9 @@ impl Call {
                 return;
             };
             match action {
-                Action::Start { attempt, previous } => {
+                Action::Start {
+                    attempt, previous, ..
+                } => {
                     tracing::debug!(attempt, "starting another attempt");
                     let opening = retrying.open(previous);
                     retrying.others.push((attempt, Other::Opening(opening)));
@@ -418,6 +447,10 @@ impl Call {
                     {
                         stream.reset(Reset::Cancel);
                     }
+                    self.emit(&CallEvent::AttemptEnded {
+                        status: &Status::cancelled("another attempt won"),
+                        transparent_retry: false,
+                    });
                 }
                 Action::Commit { attempt } => self.commit(attempt),
                 Action::Fail(status) => {
@@ -469,10 +502,16 @@ impl Call {
         };
         let closed = retrying.buffer.is_closed();
         self.outbox.clear();
+        let mut sizes = Vec::new();
         for (message, compressed) in retrying.buffer.messages() {
             if self.outbox.push(message.clone(), *compressed).is_err() {
                 break;
             }
+            sizes.push(message.len());
+        }
+        // Sent anew on this attempt.
+        for size in sizes {
+            self.emit(&CallEvent::MessageSent { size });
         }
         if closed {
             self.sending = Sending::Open;

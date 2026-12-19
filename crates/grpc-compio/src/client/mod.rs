@@ -39,8 +39,8 @@ use std::future::Future;
 use std::rc::Rc;
 
 pub use self::balance::{Backend, PickInfo, Picker, Policy};
-pub use self::call::ClientStream;
 pub(crate) use self::call::ResponseSource;
+pub use self::call::{CallEvent, ClientStream};
 use self::channel::ChannelShared;
 pub use self::config_selector::{
     CallConfig, CallFilter, ClientCallFilter, ConfigSelector, FilterRequest, FilterStart,

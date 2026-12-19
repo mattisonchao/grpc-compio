@@ -109,7 +109,20 @@ fn pushback(code: Code, value: &'static str) -> Failure {
 }
 
 fn start(attempt: u32, previous: u32) -> Action {
-    Action::Start { attempt, previous }
+    Action::Start {
+        attempt,
+        previous,
+        transparent: false,
+    }
+}
+
+/// A transparent retry.
+fn again(attempt: u32, previous: u32) -> Action {
+    Action::Start {
+        attempt,
+        previous,
+        transparent: true,
+    }
 }
 
 fn fail_code(actions: &[Action]) -> Option<Code> {
@@ -248,7 +261,7 @@ fn an_unprocessed_attempt_is_retried_once_transparently() {
             t0,
             ctx()
         ),
-        [start(1, 0)]
+        [again(1, 0)]
     );
     // Once per call.
     let out = a.on_failed(
@@ -277,7 +290,7 @@ fn a_transparent_retry_does_not_use_up_an_attempt() {
             t1,
             ctx()
         ),
-        [start(2, 1)]
+        [again(2, 1)]
     );
     let out = a.on_failed(2, failed(Code::Unavailable), t1, ctx());
     assert_eq!(fail_code(&out), Some(Code::Unavailable), "maxAttempts 2");
