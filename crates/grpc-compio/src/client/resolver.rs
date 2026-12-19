@@ -13,12 +13,13 @@ use super::lb::Attributes;
 use crate::transport::Error;
 use crate::{Status, rt};
 
-/// How often [`DnsResolver`] looks its name up again: gRPC's 30 s.
-const DEFAULT_REFRESH: Duration = Duration::from_secs(30);
+/// The shortest time between two lookups the channel asks for, as gRPC
+/// C++'s `GRPC_ARG_DNS_MIN_TIME_BETWEEN_RESOLUTIONS_MS` and grpc-go's
+/// DNS resolver: 30 s, so a flapping server can't drive DNS harder.
+const DEFAULT_MIN_TIME_BETWEEN_RESOLUTIONS: Duration = Duration::from_secs(30);
 
-/// The shortest time between two lookups when the channel asks for one
-/// after a connection failed, so a flapping server can't flood DNS.
-const MIN_RERESOLVE: Duration = Duration::from_secs(1);
+/// The first wait after a failed lookup; it doubles with each failure.
+const FIRST_RETRY: Duration = Duration::from_secs(1);
 
 /// The longest wait after failed lookups.
 const MAX_RETRY: Duration = Duration::from_secs(30);
@@ -77,8 +78,13 @@ impl Resolver for StaticResolver {
     }
 }
 
-/// Looks a host name up in DNS, again every 30 s and soon after a
-/// connection fails.
+/// Looks a host name up in DNS: once when the channel starts, then again
+/// when the channel asks (a connection failed, or a server sent GOAWAY),
+/// at most once every 30 s, as gRPC C++ and grpc-go do. A failed lookup is
+/// retried on its own, after 1 s, doubling up to 30 s.
+///
+/// It doesn't poll: [`refresh_interval`](DnsResolver::refresh_interval)
+/// turns periodic lookups on.
 ///
 /// ```
 /// # use grpc_compio::client::DnsResolver;
@@ -88,13 +94,23 @@ impl Resolver for StaticResolver {
 pub struct DnsResolver {
     host: String,
     port: u16,
-    refresh: Duration,
-    /// When the next lookup is due; `None` for now.
-    due: Option<Instant>,
+    refresh: Option<Duration>,
+    min_between: Duration,
+    /// When the next lookup is due.
+    due: Due,
     /// When the last lookup finished.
     last: Option<Instant>,
     /// Lookups that failed in a row.
     failures: u32,
+}
+
+/// When [`DnsResolver`] looks its name up next.
+#[derive(Debug, Clone, Copy)]
+enum Due {
+    Now,
+    At(Instant),
+    /// When the channel asks.
+    WhenAsked,
 }
 
 impl DnsResolver {
@@ -103,23 +119,35 @@ impl DnsResolver {
         DnsResolver {
             host: host.into(),
             port,
-            refresh: DEFAULT_REFRESH,
-            due: None,
+            refresh: None,
+            min_between: DEFAULT_MIN_TIME_BETWEEN_RESOLUTIONS,
+            due: Due::Now,
             last: None,
             failures: 0,
         }
     }
 
-    /// How often to look the name up again. Default 30 s.
-    pub fn refresh_interval(mut self, interval: Duration) -> Self {
-        self.refresh = interval;
+    /// Looks the name up again every `interval` after a lookup that
+    /// worked, besides when the channel asks. Default `None`: only when
+    /// the channel asks, as gRPC C++ and grpc-go.
+    pub fn refresh_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
+        self.refresh = interval.into();
+        self
+    }
+
+    /// The shortest time from one lookup to the next the channel asks for.
+    /// Default 30 s, as gRPC C++'s
+    /// `GRPC_ARG_DNS_MIN_TIME_BETWEEN_RESOLUTIONS_MS`. Retries after a
+    /// failed lookup follow their own backoff.
+    pub fn min_time_between_resolutions(mut self, min: Duration) -> Self {
+        self.min_between = min;
         self
     }
 
     /// The wait before retrying after `failures` failed lookups in a row:
     /// 1 s, doubling up to 30 s.
     fn retry_after(failures: u32) -> Duration {
-        MIN_RERESOLVE
+        FIRST_RETRY
             .saturating_mul(1 << failures.saturating_sub(1).min(5))
             .min(MAX_RETRY)
     }
@@ -127,8 +155,11 @@ impl DnsResolver {
 
 impl Resolver for DnsResolver {
     async fn next(&mut self) -> Result<Vec<SocketAddr>, Error> {
-        if let Some(due) = self.due {
-            rt::sleep_until(due).await;
+        match self.due {
+            Due::Now => {}
+            Due::At(due) => rt::sleep_until(due).await,
+            // Dropped when the channel asks; `resolve_now` sets a time.
+            Due::WhenAsked => std::future::pending().await,
         }
         let host = self.host.trim_start_matches('[').trim_end_matches(']');
         let result = rt::lookup_host(host, self.port).await;
@@ -137,12 +168,15 @@ impl Resolver for DnsResolver {
         match result {
             Ok(addresses) => {
                 self.failures = 0;
-                self.due = Some(now + self.refresh);
+                self.due = match self.refresh {
+                    Some(refresh) => Due::At(now + refresh),
+                    None => Due::WhenAsked,
+                };
                 Ok(addresses)
             }
             Err(e) => {
                 self.failures = self.failures.saturating_add(1);
-                self.due = Some(now + Self::retry_after(self.failures));
+                self.due = Due::At(now + Self::retry_after(self.failures));
                 Err(Error::Io(e))
             }
         }
@@ -151,13 +185,14 @@ impl Resolver for DnsResolver {
     fn resolve_now(&mut self) {
         let now = rt::now();
         let earliest = match self.last {
-            Some(last) => (last + MIN_RERESOLVE).max(now),
+            Some(last) => (last + self.min_between).max(now),
             None => now,
         };
-        self.due = Some(match self.due {
-            Some(due) => due.min(earliest),
-            None => earliest,
-        });
+        self.due = match self.due {
+            Due::Now => Due::Now,
+            Due::At(due) => Due::At(due.min(earliest)),
+            Due::WhenAsked => Due::At(earliest),
+        };
     }
 }
 

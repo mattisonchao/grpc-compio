@@ -595,7 +595,9 @@ mod sim {
         rt::test(|| async {
             let [b1, b2, b3] = [backend(1).await, backend(2).await, backend(3).await];
             register_host("backends", ips(&[&b1, &b2]));
-            let resolver = DnsResolver::new("backends", 50051);
+            // Polling is opt-in.
+            let resolver =
+                DnsResolver::new("backends", 50051).refresh_interval(Duration::from_secs(30));
             let channel = Channel::balance_with(template(), resolver, Policy::RoundRobin);
             let c = Client::new(channel.clone());
             until_all_answer(&c, &[1, 2]).await;
@@ -605,6 +607,27 @@ mod sim {
             assert_eq!(spread(&c, 10).await, BTreeMap::from([(2, 5), (3, 5)]));
             channel.close();
             for b in [b1, b2, b3] {
+                b.shutdown().await;
+            }
+        });
+    }
+
+    #[test]
+    fn dns_is_not_polled_by_default() {
+        rt::test(|| async {
+            let [b1, b2] = [backend(1).await, backend(2).await];
+            register_host("backends", ips(&[&b1]));
+            let resolver = DnsResolver::new("backends", 50051);
+            let channel = Channel::balance_with(template(), resolver, Policy::RoundRobin);
+            let c = Client::new(channel.clone());
+            assert_eq!(who(&c).await.unwrap(), 1);
+            // The name changes, but nothing fails: no lookup, as gRPC C++
+            // and grpc-go don't poll either.
+            register_host("backends", ips(&[&b2]));
+            rt::sleep(Duration::from_secs(5 * 60)).await;
+            assert_eq!(spread(&c, 4).await, BTreeMap::from([(1, 4)]));
+            channel.close();
+            for b in [b1, b2] {
                 b.shutdown().await;
             }
         });
@@ -622,8 +645,9 @@ mod sim {
             // The server moves: its old address goes down.
             register_host("backends", ips(&[&b2]));
             b1.shutdown().await;
-            // Well before the 30 s refresh.
-            rt::sleep(Duration::from_secs(3)).await;
+            // The lookup the failure asks for comes 30 s after the first
+            // one, as gRPC C++ and grpc-go space them.
+            rt::sleep(Duration::from_secs(31)).await;
             assert_eq!(who(&c).await.unwrap(), 2);
             channel.close();
             b2.shutdown().await;

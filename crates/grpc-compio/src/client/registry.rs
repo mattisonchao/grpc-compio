@@ -15,7 +15,6 @@ use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::rc::Rc;
-use std::time::Duration;
 
 use super::resolver::{DnsResolver, Resolver, StaticResolver};
 use crate::transport::Error;
@@ -163,7 +162,7 @@ pub trait ResolverBuilder: 'static {
 ///
 /// | Target | Resolves to |
 /// | --- | --- |
-/// | `dns:[//authority/]host[:port]` | the host's addresses, looked up again every 30 s and after failures |
+/// | `dns:[//authority/]host[:port]` | the host's addresses, looked up again when a connection fails, at most once every 30 s |
 /// | `ipv4:addr[:port][,addr[:port],...]` | those addresses |
 /// | `ipv6:addr` or `ipv6:[addr]:port`, comma separated | those addresses |
 /// | `unix:path`, `unix:///absolute/path` | that Unix domain socket |
@@ -417,10 +416,6 @@ impl ResolverBuilder for Unix {
     }
 }
 
-/// Effectively never: a passthrough name is looked up again only after a
-/// connection fails.
-const ONCE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
-
 /// `passthrough:///host:port`: the address as given. A name is looked up
 /// when the channel starts and not refreshed.
 struct Passthrough;
@@ -435,7 +430,7 @@ impl ResolverBuilder for Passthrough {
             host_port(target.endpoint()).ok_or_else(|| invalid(target, "not host[:port]"))?;
         let resolver = match host.parse::<IpAddr>() {
             Ok(ip) => BoxResolver::new(StaticResolver::new([SocketAddr::new(ip, port)])),
-            Err(_) => BoxResolver::new(DnsResolver::new(host, port).refresh_interval(ONCE)),
+            Err(_) => BoxResolver::new(DnsResolver::new(host, port)),
         };
         Ok(Resolution::Resolver(resolver))
     }

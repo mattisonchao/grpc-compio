@@ -89,7 +89,7 @@ impl Picker for ByShard {
 let policy = Policy::custom(ByShard);
 ```
 
-Resolvers: `StaticResolver` yields its list once. `ManualResolver` is fed by hand: keep a clone, then `update(addresses)` or `fail(message)`; tests use it to move a channel through every state. `DnsResolver` looks up again every 30 s (`refresh_interval`), soon after a connection fails (at most once a second), and retries failures after 1 s doubling to 30 s. Implement `Resolver` (`async fn next`, cancel safe, and optional `resolve_now`) for a registry such as Kubernetes or Consul. An error or an empty list fails calls with `Unavailable` until a list arrives.
+Resolvers: `StaticResolver` yields its list once. `ManualResolver` is fed by hand: keep a clone, then `update(addresses)` or `fail(message)`; tests use it to move a channel through every state. `DnsResolver` looks the name up when the channel starts, then again when the channel asks (a connection failed or a server sent GOAWAY), at most once every 30 s (`min_time_between_resolutions`), as gRPC C++ and grpc-go; it retries failed lookups after 1 s, doubling to 30 s, and polls only if `refresh_interval` is set. Implement `Resolver` (`async fn next`, cancel safe, and optional `resolve_now`) for a registry such as Kubernetes or Consul. An error or an empty list fails calls with `Unavailable` until a list arrives.
 
 ## How a call finds a connection
 
