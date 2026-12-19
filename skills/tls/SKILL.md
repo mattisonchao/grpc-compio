@@ -17,8 +17,8 @@ The types live in `grpc_compio::transport`:
 |---|---|
 | `Certificate` | One or more PEM certificates: a chain, or a set of CA roots |
 | `Identity` | A PEM certificate chain (leaf first) and its private key (PKCS#8, PKCS#1 or SEC1) |
-| `ServerTlsConfig` | The server's identity, and optionally a client CA for mutual TLS |
-| `ClientTlsConfig` | The CAs the client trusts, the server name, and optionally a client identity |
+| `ServerTlsConfig` | The server's identity, and optionally a client CA for mutual TLS; or a rustls `ServerConfig` of your own (`from_rustls`) |
+| `ClientTlsConfig` | The CAs the client trusts, the server name, and optionally a client identity; or a rustls `ClientConfig` of your own (`from_rustls`) |
 | `CertificateDer` | One DER certificate, as handlers get the client's chain |
 
 ## The handshake
@@ -35,7 +35,7 @@ sequenceDiagram
     C->>S: HTTP/2 preface, then gRPC calls
 ```
 
-Both sides offer only ALPN `h2` and refuse a peer that doesn't select it, as grpc-go does. HTTP/3 uses the same configs with ALPN `h3` instead (see [transports](../transports/SKILL.md)).
+Both sides offer ALPN `h2` (only `h2`, unless a [rustls config of your own](#a-rustls-config-of-your-own) lists more) and refuse a peer that doesn't select it, as grpc-go does. HTTP/3 uses the same configs with ALPN `h3` instead (see [transports](../transports/SKILL.md)).
 
 ## Server
 
@@ -105,6 +105,38 @@ let client = GreeterClient::new(channel);
 - `domain_name` is checked against the server's certificate and sent as SNI. Default: the endpoint's host.
 - An `https` endpoint needs `tls_config`; without one, calls fail `UNAVAILABLE`. An `http` endpoint with `tls_config` also uses TLS. With TLS the default port is 443.
 - A failed handshake (untrusted CA, wrong name, no `h2`) fails calls with `UNAVAILABLE` ("authentication handshake failed").
+
+## A rustls config of your own
+
+When the settings above can't say what you need (a TLS version range, cipher suites picked by ID, a certificate resolver that loads the key pair on each handshake, your own verifier, a client that skips verification in tests), build the rustls config yourself and hand it over. Use the rustls grpc-compio re-exports, so the versions match:
+
+```rust
+use std::sync::Arc;
+use grpc_compio::transport::rustls;
+use grpc_compio::transport::{ClientTlsConfig, ServerTlsConfig};
+
+#[allow(deprecated)] // ring, the provider grpc-compio uses
+let provider = Arc::new(rustls::crypto::ring::default_provider());
+
+// Server: TLS 1.3 only, mutual TLS, the key pair from a resolver.
+let server = rustls::ServerConfig::builder_with_provider(provider.clone())
+    .with_protocol_versions(&[&rustls::version::TLS13])?
+    .with_client_cert_verifier(client_verifier)
+    .with_cert_resolver(Arc::new(my_resolver)); // impl rustls::server::ResolvesServerCert
+let tls = ServerTlsConfig::from_rustls(Arc::new(server));
+
+// Client: its own roots and client certificate.
+let client = rustls::ClientConfig::builder_with_provider(provider)
+    .with_protocol_versions(&[&rustls::version::TLS12, &rustls::version::TLS13])?
+    .with_root_certificates(roots)
+    .with_client_auth_cert(chain, key)?;
+let tls = ClientTlsConfig::from_rustls(Arc::new(client)).domain_name("example.com");
+```
+
+- grpc-compio uses a copy of the config with only its ALPN list changed: `h2` (`h3` for HTTP/3) first, then the protocols the config already had. Everything else (versions, suites, resolver, verifiers, session settings) is yours. The handshake must still settle on `h2`/`h3`, or the peer is refused.
+- `peer_certs()` on both sides, `auth_info()` (TLS, privacy and integrity) and call credentials that need a secure channel work as with the other settings.
+- On the server, `timeout` still applies. `from_rustls` replaces `identity`, `client_ca_root`, `client_auth_optional` and `certificate_provider`; on the client, `ca_certificate`, `identity`, `certificate_provider` and `server_name_check`. Setting both kinds makes `tls_config` fail. `domain_name` is still the SNI and the name your verifier checks.
+- A resolver is called on every handshake, so it can re-read the key pair from disk each time: new connections pick up rotated certificates, and open ones keep theirs.
 
 ## Testing
 
