@@ -127,6 +127,9 @@ pub(crate) struct ChannelShared {
     /// The channel in channelz, once started, when its endpoint reports to
     /// channelz.
     channelz: RefCell<Option<Rc<ChannelNode>>>,
+    /// How many times `close` ran: a call queued for a pick when it runs
+    /// ends CANCELLED. Written only by `close`.
+    closes: Cell<u64>,
 }
 
 impl ChannelShared {
@@ -157,6 +160,7 @@ impl ChannelShared {
             buffers: BufferPool::new(channel_buffer),
             per_call_buffer,
             channelz: RefCell::new(None),
+            closes: Cell::new(0),
         })
     }
 
@@ -391,7 +395,12 @@ impl ChannelShared {
         wait_for_ready: bool,
     ) -> Result<Picked, Status> {
         self.start();
+        let closes = self.closes.get();
         loop {
+            // `close` ends the calls waiting here.
+            if self.closes.get() != closes {
+                return Err(Status::cancelled("the channel was closed"));
+            }
             let (snapshot, version) = self.board.current();
             let picked = snapshot.pick(wait_for_ready, |ready| match call {
                 Some(call) => self.picker.pick(call, ready),
@@ -408,7 +417,23 @@ impl ChannelShared {
                             // The call stays with the subchannel the picker
                             // chose while it opens another connection, so
                             // the picker isn't asked twice for one call.
-                            PickConn::Wait(conns) => subchannel.conns.changed(conns).await,
+                            PickConn::Wait(conns) => {
+                                // The board changes too when the channel
+                                // closes.
+                                poll_fn(|cx| {
+                                    let board = self.board.poll_changed(cx, version);
+                                    let mine = subchannel.conns.poll_changed(cx, conns);
+                                    if board.is_ready() || mine.is_ready() {
+                                        Poll::Ready(())
+                                    } else {
+                                        Poll::Pending
+                                    }
+                                })
+                                .await;
+                                if self.closes.get() != closes {
+                                    return Err(Status::cancelled("the channel was closed"));
+                                }
+                            }
                             PickConn::None(conns) => {
                                 // Its connections went away since the
                                 // snapshot.
@@ -485,6 +510,7 @@ impl ChannelShared {
         if self.driver.borrow().is_none() {
             return;
         }
+        self.closes.set(self.closes.get() + 1);
         self.commands.push(Command::Close);
         // So that a call made right after this doesn't pick a connection
         // that is about to close: the driver publishes the same once it has
