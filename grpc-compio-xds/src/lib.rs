@@ -2,6 +2,7 @@
 //!
 //! - [`bootstrap`]: the bootstrap configuration (gRFC A27, A47).
 //! - [`client`]: the xDS client, which watches resources over ADS.
+//! - [`config`]: a channel's complete xDS configuration, kept up to date.
 //! - [`resource`]: LDS, RDS, CDS and EDS resources, validated into our own
 //!   types.
 //!
@@ -10,6 +11,7 @@
 
 pub mod bootstrap;
 pub mod client;
+pub mod config;
 pub mod resource;
 
 mod pb;

@@ -1,0 +1,788 @@
+//! Which resources a channel's xDS configuration needs, and when it is
+//! complete: the listener, its route configuration, the virtual host for
+//! the channel's authority, every cluster its routes name (with the
+//! clusters of aggregate clusters, recursively) and their endpoints.
+//!
+//! A sans-IO state machine. Its driver watches the resources it asks for,
+//! feeds it what the watches report, and publishes each configuration it
+//! returns. A configuration is returned only once every resource it needs
+//! has an answer (data, an error or "does not exist"), so a channel never
+//! sees a configuration torn between versions of its resources.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use crate::resource::cluster::ClusterKind;
+use crate::resource::listener::RouteSource;
+use crate::resource::route::{ClusterTarget, RouteAction};
+use crate::resource::{Cluster, ClusterLoadAssignment, Listener, ResourceType, RouteConfiguration};
+
+/// How deep aggregate clusters may nest.
+const MAX_AGGREGATE_DEPTH: usize = 16;
+
+/// A complete xDS configuration for one channel.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct XdsConfig {
+    /// The listener.
+    pub listener: Rc<Listener>,
+    /// Its route configuration (inline or from RDS).
+    pub route_config: Rc<RouteConfiguration>,
+    /// The index of the virtual host chosen for the channel's authority in
+    /// [`route_config`](Self::route_config).
+    pub virtual_host: usize,
+    /// Every cluster the routes need, with the clusters under aggregate
+    /// clusters, by name. A cluster that failed carries its error.
+    pub clusters: BTreeMap<String, Result<ClusterConfig, String>>,
+}
+
+impl XdsConfig {
+    /// The chosen virtual host.
+    pub fn virtual_host(&self) -> &crate::resource::route::VirtualHost {
+        &self.route_config.virtual_hosts[self.virtual_host]
+    }
+}
+
+/// A cluster and what is under it.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct ClusterConfig {
+    /// The cluster resource.
+    pub cluster: Rc<Cluster>,
+    /// Its endpoints, or the leaf clusters of an aggregate cluster.
+    pub children: ClusterChildren,
+}
+
+/// What is under a cluster.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum ClusterChildren {
+    /// An EDS cluster's endpoints, or why there are none.
+    Endpoints(Result<Rc<ClusterLoadAssignment>, String>),
+    /// A LOGICAL_DNS cluster: the channel resolves the host itself.
+    Dns {
+        /// The host name.
+        host: String,
+        /// The port.
+        port: u16,
+    },
+    /// An aggregate cluster: its leaf (EDS or DNS) clusters in priority
+    /// order, each listed once.
+    Aggregate(Vec<String>),
+}
+
+/// What a watch said about a resource.
+#[derive(Debug, Clone)]
+pub(crate) enum Answer<T> {
+    Data(Rc<T>),
+    /// An error with no data to fall back on.
+    Error(String),
+    DoesNotExist,
+}
+
+impl<T> Answer<T> {
+    fn result(&self, what: &str) -> Result<Rc<T>, String> {
+        match self {
+            Answer::Data(d) => Ok(d.clone()),
+            Answer::Error(e) => Err(e.clone()),
+            Answer::DoesNotExist => Err(format!("{what} does not exist")),
+        }
+    }
+}
+
+/// A watch the driver should start or stop.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct WatchKey {
+    pub(crate) ty: ResourceType,
+    pub(crate) name: String,
+}
+
+/// What the state machine wants after an input.
+#[derive(Debug, Default)]
+pub(crate) struct Changes {
+    pub(crate) watch: Vec<WatchKey>,
+    pub(crate) unwatch: Vec<WatchKey>,
+    /// A new configuration, or a channel-wide error, to publish.
+    pub(crate) config: Option<Result<Rc<XdsConfig>, String>>,
+}
+
+/// The dependency state of one channel.
+pub(crate) struct Dependencies {
+    listener_name: String,
+    authority: String,
+    listener: Option<Answer<Listener>>,
+    routes: BTreeMap<String, Answer<RouteConfiguration>>,
+    clusters: BTreeMap<String, Answer<Cluster>>,
+    endpoints: BTreeMap<String, Answer<ClusterLoadAssignment>>,
+    watching: BTreeSet<WatchKey>,
+    published: Option<Result<Rc<XdsConfig>, String>>,
+}
+
+impl Dependencies {
+    /// The dependencies of a channel whose listener is `listener_name` and
+    /// whose authority (for virtual host matching) is `authority`.
+    pub(crate) fn new(listener_name: &str, authority: &str) -> Self {
+        Dependencies {
+            listener_name: listener_name.to_owned(),
+            authority: authority.to_owned(),
+            listener: None,
+            routes: BTreeMap::new(),
+            clusters: BTreeMap::new(),
+            endpoints: BTreeMap::new(),
+            watching: BTreeSet::new(),
+            published: None,
+        }
+    }
+
+    /// The first changes: the listener watch.
+    pub(crate) fn start(&mut self) -> Changes {
+        self.recompute()
+    }
+
+    pub(crate) fn on_listener(&mut self, name: &str, a: Answer<Listener>) -> Changes {
+        if name == self.listener_name {
+            self.listener = Some(a);
+        }
+        self.recompute()
+    }
+
+    pub(crate) fn on_route(&mut self, name: &str, a: Answer<RouteConfiguration>) -> Changes {
+        self.routes.insert(name.to_owned(), a);
+        self.recompute()
+    }
+
+    pub(crate) fn on_cluster(&mut self, name: &str, a: Answer<Cluster>) -> Changes {
+        self.clusters.insert(name.to_owned(), a);
+        self.recompute()
+    }
+
+    pub(crate) fn on_endpoints(&mut self, name: &str, a: Answer<ClusterLoadAssignment>) -> Changes {
+        self.endpoints.insert(name.to_owned(), a);
+        self.recompute()
+    }
+
+    /// Walks from the listener down, collecting the watches needed and the
+    /// configuration if everything has an answer.
+    fn recompute(&mut self) -> Changes {
+        let mut want = BTreeSet::new();
+        let config = self.walk(&mut want);
+
+        let mut changes = Changes::default();
+        for k in want.difference(&self.watching) {
+            changes.watch.push(k.clone());
+        }
+        for k in self.watching.difference(&want) {
+            changes.unwatch.push(k.clone());
+            // Forget answers for resources no longer watched, so a later
+            // watch starts fresh.
+            match k.ty {
+                ResourceType::RouteConfiguration => {
+                    self.routes.remove(&k.name);
+                }
+                ResourceType::Cluster => {
+                    self.clusters.remove(&k.name);
+                }
+                ResourceType::ClusterLoadAssignment => {
+                    self.endpoints.remove(&k.name);
+                }
+                _ => {}
+            }
+        }
+        self.watching = want;
+
+        if let Some(config) = config
+            && self.published.as_ref() != Some(&config)
+        {
+            self.published = Some(config.clone());
+            changes.config = Some(config);
+        }
+        changes
+    }
+
+    /// `None` while something is still unanswered.
+    fn walk(&self, want: &mut BTreeSet<WatchKey>) -> Option<Result<Rc<XdsConfig>, String>> {
+        want.insert(WatchKey {
+            ty: ResourceType::Listener,
+            name: self.listener_name.clone(),
+        });
+        let listener = match self.listener.as_ref()?.result("listener") {
+            Ok(l) => l,
+            Err(e) => return Some(Err(format!("{:?}: {e}", self.listener_name))),
+        };
+        let route_config = match &listener.http_connection_manager.route_config {
+            RouteSource::Inline(rc) => Rc::new(rc.clone()),
+            RouteSource::Rds(name) => {
+                want.insert(WatchKey {
+                    ty: ResourceType::RouteConfiguration,
+                    name: name.clone(),
+                });
+                match self.routes.get(name)?.result("route configuration") {
+                    Ok(rc) => rc,
+                    Err(e) => return Some(Err(format!("{name:?}: {e}"))),
+                }
+            }
+        };
+        let Some(vh_index) = route_config
+            .find_virtual_host(&self.authority)
+            .and_then(|vh| {
+                route_config
+                    .virtual_hosts
+                    .iter()
+                    .position(|v| std::ptr::eq(v, vh))
+            })
+        else {
+            return Some(Err(format!(
+                "no virtual host in {:?} matches {:?}",
+                route_config.name, self.authority
+            )));
+        };
+
+        // The clusters the virtual host's routes name.
+        let mut roots = BTreeSet::new();
+        for route in &route_config.virtual_hosts[vh_index].routes {
+            if let RouteAction::Forward(f) = &route.action {
+                match &f.clusters {
+                    ClusterTarget::Cluster(c) => {
+                        roots.insert(c.clone());
+                    }
+                    ClusterTarget::Weighted(ws) => {
+                        roots.extend(ws.iter().map(|w| w.name.clone()));
+                    }
+                    // Clusters a plugin (RLS) picks are not known ahead.
+                    ClusterTarget::Plugin(_) => {}
+                }
+            }
+        }
+
+        let mut clusters = BTreeMap::new();
+        let mut complete = true;
+        for root in &roots {
+            complete &= self.walk_cluster(
+                root,
+                0,
+                &mut Vec::new(),
+                &mut BTreeSet::new(),
+                want,
+                &mut clusters,
+            );
+        }
+        if !complete {
+            return None;
+        }
+        Some(Ok(Rc::new(XdsConfig {
+            listener,
+            route_config,
+            virtual_host: vh_index,
+            clusters,
+        })))
+    }
+
+    /// Adds `name` and what is under it to `out`. Returns false while some
+    /// of it is unanswered.
+    fn walk_cluster(
+        &self,
+        name: &str,
+        depth: usize,
+        stack: &mut Vec<String>,
+        cyclic: &mut BTreeSet<String>,
+        want: &mut BTreeSet<WatchKey>,
+        out: &mut BTreeMap<String, Result<ClusterConfig, String>>,
+    ) -> bool {
+        if out.contains_key(name) {
+            return true;
+        }
+        want.insert(WatchKey {
+            ty: ResourceType::Cluster,
+            name: name.to_owned(),
+        });
+        let Some(answer) = self.clusters.get(name) else {
+            return false;
+        };
+        let cluster = match answer.result("cluster") {
+            Ok(c) => c,
+            Err(e) => {
+                out.insert(name.to_owned(), Err(e));
+                return true;
+            }
+        };
+        match &cluster.kind {
+            ClusterKind::Eds { service_name } => {
+                let eds_name = service_name.clone().unwrap_or_else(|| name.to_owned());
+                want.insert(WatchKey {
+                    ty: ResourceType::ClusterLoadAssignment,
+                    name: eds_name.clone(),
+                });
+                let Some(answer) = self.endpoints.get(&eds_name) else {
+                    return false;
+                };
+                out.insert(
+                    name.to_owned(),
+                    Ok(ClusterConfig {
+                        cluster,
+                        children: ClusterChildren::Endpoints(answer.result("endpoints")),
+                    }),
+                );
+                true
+            }
+            ClusterKind::LogicalDns { host, port } => {
+                out.insert(
+                    name.to_owned(),
+                    Ok(ClusterConfig {
+                        children: ClusterChildren::Dns {
+                            host: host.clone(),
+                            port: *port,
+                        },
+                        cluster,
+                    }),
+                );
+                true
+            }
+            ClusterKind::Aggregate { clusters: children } => {
+                if depth >= MAX_AGGREGATE_DEPTH {
+                    out.insert(
+                        name.to_owned(),
+                        Err(format!(
+                            "aggregate clusters nest more than {MAX_AGGREGATE_DEPTH} deep"
+                        )),
+                    );
+                    return true;
+                }
+                if let Some(pos) = stack.iter().position(|s| s == name) {
+                    // The cluster that starts the cycle fails when its own
+                    // walk ends.
+                    cyclic.insert(stack[pos].clone());
+                    return true;
+                }
+                stack.push(name.to_owned());
+                let mut complete = true;
+                for child in children {
+                    complete &= self.walk_cluster(child, depth + 1, stack, cyclic, want, out);
+                }
+                stack.pop();
+                if !complete {
+                    return false;
+                }
+                if cyclic.remove(name) {
+                    out.insert(name.to_owned(), Err("aggregate cluster cycle".to_owned()));
+                    return true;
+                }
+                // The leaves, in priority order, each once.
+                let mut leaves = Vec::new();
+                let mut seen = BTreeSet::new();
+                collect_leaves(children, out, &mut leaves, &mut seen);
+                let children = if leaves.is_empty() {
+                    Err(format!(
+                        "aggregate cluster {name:?} has no usable leaf cluster"
+                    ))
+                } else {
+                    Ok(ClusterChildren::Aggregate(leaves))
+                };
+                out.insert(
+                    name.to_owned(),
+                    children.map(|children| ClusterConfig { cluster, children }),
+                );
+                true
+            }
+        }
+    }
+}
+
+fn collect_leaves(
+    children: &[String],
+    out: &BTreeMap<String, Result<ClusterConfig, String>>,
+    leaves: &mut Vec<String>,
+    seen: &mut BTreeSet<String>,
+) {
+    for child in children {
+        match out.get(child) {
+            Some(Ok(ClusterConfig {
+                children: ClusterChildren::Aggregate(grand),
+                ..
+            })) => {
+                for g in grand {
+                    if seen.insert(g.clone()) {
+                        leaves.push(g.clone());
+                    }
+                }
+            }
+            Some(Ok(_)) if seen.insert(child.clone()) => leaves.push(child.clone()),
+            // Failed children are left out.
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::resource::cluster::{ClusterKind, LbPolicy};
+    use crate::resource::endpoint::ClusterLoadAssignment;
+    use crate::resource::listener::{HttpConnectionManager, HttpFilter, HttpFilterConfig};
+    use crate::resource::matcher::HeaderMatcher;
+    use crate::resource::route::{
+        ForwardAction, PathMatch, Route, RouteMatch, VirtualHost, WeightedCluster,
+    };
+
+    pub(crate) fn listener(name: &str, route: RouteSource) -> Rc<Listener> {
+        Rc::new(Listener {
+            name: name.into(),
+            http_connection_manager: HttpConnectionManager {
+                route_config: route,
+                http_filters: vec![HttpFilter {
+                    name: "router".into(),
+                    config: HttpFilterConfig::Router,
+                }],
+                max_stream_duration: None,
+            },
+        })
+    }
+
+    pub(crate) fn forward(clusters: ClusterTarget) -> RouteAction {
+        RouteAction::Forward(ForwardAction {
+            clusters,
+            max_stream_duration: None,
+            grpc_timeout_header_max: None,
+            retry_policy: None,
+            hash_policies: vec![],
+        })
+    }
+
+    pub(crate) fn prefix_route(prefix: &str, action: RouteAction) -> Route {
+        Route {
+            matcher: RouteMatch {
+                path: PathMatch::Prefix(prefix.into()),
+                case_sensitive: true,
+                headers: Vec::<HeaderMatcher>::new(),
+                fraction_per_million: None,
+            },
+            action,
+        }
+    }
+
+    pub(crate) fn route_config(
+        name: &str,
+        vhosts: Vec<(&[&str], Vec<Route>)>,
+    ) -> Rc<RouteConfiguration> {
+        Rc::new(RouteConfiguration {
+            name: name.into(),
+            virtual_hosts: vhosts
+                .into_iter()
+                .enumerate()
+                .map(|(i, (domains, routes))| VirtualHost {
+                    name: format!("vh{i}"),
+                    domains: domains.iter().map(|d| d.to_string()).collect(),
+                    routes,
+                    retry_policy: None,
+                })
+                .collect(),
+            cluster_specifier_plugins: BTreeMap::new(),
+        })
+    }
+
+    pub(crate) fn cluster(name: &str, kind: ClusterKind) -> Rc<Cluster> {
+        Rc::new(Cluster {
+            name: name.into(),
+            kind,
+            lb_policy: LbPolicy::RoundRobin,
+            max_concurrent_requests: 1024,
+            outlier_detection: None,
+            upstream_tls: None,
+            lrs_to_self: false,
+        })
+    }
+
+    pub(crate) fn eds(name: &str) -> Rc<Cluster> {
+        cluster(name, ClusterKind::Eds { service_name: None })
+    }
+
+    pub(crate) fn cla(name: &str) -> Rc<ClusterLoadAssignment> {
+        Rc::new(ClusterLoadAssignment {
+            cluster_name: name.into(),
+            priorities: vec![],
+            drop_overloads: vec![],
+        })
+    }
+
+    fn key(ty: ResourceType, name: &str) -> WatchKey {
+        WatchKey {
+            ty,
+            name: name.into(),
+        }
+    }
+
+    const L: ResourceType = ResourceType::Listener;
+    const R: ResourceType = ResourceType::RouteConfiguration;
+    const C: ResourceType = ResourceType::Cluster;
+    const E: ResourceType = ResourceType::ClusterLoadAssignment;
+
+    #[test]
+    fn full_chain() {
+        let mut d = Dependencies::new("lis", "svc.example.com");
+        let ch = d.start();
+        assert_eq!(ch.watch, vec![key(L, "lis")]);
+        assert!(ch.config.is_none());
+
+        let ch = d.on_listener(
+            "lis",
+            Answer::Data(listener("lis", RouteSource::Rds("rc".into()))),
+        );
+        assert_eq!(ch.watch, vec![key(R, "rc")]);
+        assert!(ch.config.is_none());
+
+        let rc = route_config(
+            "rc",
+            vec![
+                (
+                    &["other.com"],
+                    vec![prefix_route(
+                        "/",
+                        forward(ClusterTarget::Cluster("x".into())),
+                    )],
+                ),
+                (
+                    &["*.example.com"],
+                    vec![
+                        prefix_route("/a", forward(ClusterTarget::Cluster("c1".into()))),
+                        prefix_route(
+                            "/",
+                            forward(ClusterTarget::Weighted(vec![
+                                WeightedCluster {
+                                    name: "c1".into(),
+                                    weight: 1,
+                                },
+                                WeightedCluster {
+                                    name: "c2".into(),
+                                    weight: 3,
+                                },
+                            ])),
+                        ),
+                    ],
+                ),
+            ],
+        );
+        let ch = d.on_route("rc", Answer::Data(rc));
+        assert_eq!(ch.watch, vec![key(C, "c1"), key(C, "c2")]);
+
+        let ch = d.on_cluster("c1", Answer::Data(eds("c1")));
+        assert_eq!(ch.watch, vec![key(E, "c1")]);
+        let ch = d.on_cluster(
+            "c2",
+            Answer::Data(cluster(
+                "c2",
+                ClusterKind::Eds {
+                    service_name: Some("svc2".into()),
+                },
+            )),
+        );
+        assert_eq!(ch.watch, vec![key(E, "svc2")]);
+        let ch = d.on_endpoints("c1", Answer::Data(cla("c1")));
+        assert!(ch.config.is_none());
+        let ch = d.on_endpoints("svc2", Answer::DoesNotExist);
+        let config = ch.config.unwrap().unwrap();
+        assert_eq!(config.virtual_host().name, "vh1");
+        assert_eq!(config.clusters.len(), 2);
+        assert!(matches!(
+            &config.clusters["c1"],
+            Ok(ClusterConfig {
+                children: ClusterChildren::Endpoints(Ok(_)),
+                ..
+            })
+        ));
+        assert!(matches!(
+            &config.clusters["c2"],
+            Ok(ClusterConfig { children: ClusterChildren::Endpoints(Err(e)), .. }) if e.contains("does not exist")
+        ));
+
+        // The same answer again publishes nothing.
+        let ch = d.on_endpoints("c1", Answer::Data(cla("c1")));
+        assert!(ch.config.is_none() && ch.watch.is_empty() && ch.unwatch.is_empty());
+
+        // The route stops naming c2: its watches go.
+        let rc = route_config(
+            "rc",
+            vec![(
+                &["*"],
+                vec![prefix_route(
+                    "/",
+                    forward(ClusterTarget::Cluster("c1".into())),
+                )],
+            )],
+        );
+        let ch = d.on_route("rc", Answer::Data(rc));
+        assert_eq!(ch.unwatch, vec![key(C, "c2"), key(E, "svc2")]);
+        let config = ch.config.unwrap().unwrap();
+        assert_eq!(config.clusters.keys().collect::<Vec<_>>(), vec!["c1"]);
+    }
+
+    #[test]
+    fn inline_routes_and_channel_errors() {
+        let mut d = Dependencies::new("lis", "a.com");
+        d.start();
+        let rc = route_config("inline", vec![(&["b.com"], vec![])]);
+        let ch = d.on_listener(
+            "lis",
+            Answer::Data(listener("lis", RouteSource::Inline((*rc).clone()))),
+        );
+        assert!(ch.watch.is_empty());
+        assert!(ch.config.unwrap().unwrap_err().contains("no virtual host"));
+
+        let ch = d.on_listener("lis", Answer::DoesNotExist);
+        assert!(
+            ch.config
+                .unwrap()
+                .unwrap_err()
+                .contains("listener does not exist")
+        );
+
+        let ch = d.on_listener(
+            "lis",
+            Answer::Data(listener("lis", RouteSource::Rds("rc".into()))),
+        );
+        assert!(ch.config.is_none());
+        let ch = d.on_route("rc", Answer::Error("bad route".into()));
+        assert!(ch.config.unwrap().unwrap_err().contains("bad route"));
+
+        // Switching to another RDS name drops the old watch.
+        let ch = d.on_listener(
+            "lis",
+            Answer::Data(listener("lis", RouteSource::Rds("rc2".into()))),
+        );
+        assert_eq!(ch.watch, vec![key(R, "rc2")]);
+        assert_eq!(ch.unwatch, vec![key(R, "rc")]);
+
+        // A virtual host without routes needs no clusters.
+        let ch = d.on_route(
+            "rc2",
+            Answer::Data(route_config("rc2", vec![(&["*"], vec![])])),
+        );
+        assert!(ch.config.unwrap().unwrap().clusters.is_empty());
+    }
+
+    #[test]
+    fn aggregate_clusters() {
+        let mut d = Dependencies::new("lis", "a.com");
+        d.start();
+        d.on_listener(
+            "lis",
+            Answer::Data(listener("lis", RouteSource::Rds("rc".into()))),
+        );
+        d.on_route(
+            "rc",
+            Answer::Data(route_config(
+                "rc",
+                vec![(
+                    &["*"],
+                    vec![prefix_route(
+                        "/",
+                        forward(ClusterTarget::Cluster("agg".into())),
+                    )],
+                )],
+            )),
+        );
+        let agg = |name: &str, children: &[&str]| {
+            cluster(
+                name,
+                ClusterKind::Aggregate {
+                    clusters: children.iter().map(|s| s.to_string()).collect(),
+                },
+            )
+        };
+        let ch = d.on_cluster("agg", Answer::Data(agg("agg", &["inner", "dns", "e1"])));
+        assert_eq!(ch.watch, vec![key(C, "dns"), key(C, "e1"), key(C, "inner")]);
+        d.on_cluster("inner", Answer::Data(agg("inner", &["e1", "e2"])));
+        d.on_cluster(
+            "dns",
+            Answer::Data(cluster(
+                "dns",
+                ClusterKind::LogicalDns {
+                    host: "h".into(),
+                    port: 1,
+                },
+            )),
+        );
+        d.on_cluster("e1", Answer::Data(eds("e1")));
+        let ch = d.on_cluster("e2", Answer::Error("bad".into()));
+        assert!(ch.config.is_none());
+        let ch = d.on_endpoints("e1", Answer::Data(cla("e1")));
+        let config = ch.config.unwrap().unwrap();
+        match &config.clusters["agg"] {
+            Ok(ClusterConfig {
+                children: ClusterChildren::Aggregate(leaves),
+                ..
+            }) => assert_eq!(leaves, &["e1", "dns"]),
+            other => panic!("{other:?}"),
+        }
+        assert!(config.clusters["e2"].is_err());
+        assert!(matches!(
+            &config.clusters["dns"],
+            Ok(ClusterConfig {
+                children: ClusterChildren::Dns { .. },
+                ..
+            })
+        ));
+
+        // A cycle fails only the clusters in it.
+        let ch = d.on_cluster("inner", Answer::Data(agg("inner", &["agg"])));
+        let config = ch.config.unwrap().unwrap();
+        assert_eq!(
+            config.clusters["agg"].as_ref().unwrap_err(),
+            "aggregate cluster cycle"
+        );
+        assert!(
+            config.clusters["inner"]
+                .as_ref()
+                .unwrap_err()
+                .contains("no usable leaf")
+        );
+    }
+
+    #[test]
+    fn deep_aggregates_are_cut() {
+        let mut d = Dependencies::new("lis", "a.com");
+        d.start();
+        d.on_listener(
+            "lis",
+            Answer::Data(listener("lis", RouteSource::Rds("rc".into()))),
+        );
+        d.on_route(
+            "rc",
+            Answer::Data(route_config(
+                "rc",
+                vec![(
+                    &["*"],
+                    vec![prefix_route(
+                        "/",
+                        forward(ClusterTarget::Cluster("a0".into())),
+                    )],
+                )],
+            )),
+        );
+        let mut last = None;
+        for i in 0..=MAX_AGGREGATE_DEPTH {
+            let ch = d.on_cluster(
+                &format!("a{i}"),
+                Answer::Data(cluster(
+                    &format!("a{i}"),
+                    ClusterKind::Aggregate {
+                        clusters: vec![format!("a{}", i + 1)],
+                    },
+                )),
+            );
+            last = ch.config;
+        }
+        let config = last.unwrap().unwrap();
+        let deepest = format!("a{MAX_AGGREGATE_DEPTH}");
+        assert!(
+            config.clusters[&deepest]
+                .as_ref()
+                .unwrap_err()
+                .contains("nest more than")
+        );
+        assert!(
+            config.clusters["a0"]
+                .as_ref()
+                .unwrap_err()
+                .contains("no usable leaf")
+        );
+    }
+}
