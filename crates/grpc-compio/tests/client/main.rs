@@ -17,6 +17,7 @@ mod core_aware;
 mod credentials;
 mod idle;
 mod keepalive;
+mod keepalive_pings;
 mod proxy;
 mod resolver;
 mod retry;
