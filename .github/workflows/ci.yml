@@ -3,10 +3,10 @@ name: CI
 on:
   pull_request:
     paths-ignore: ["**.md", "LICENSE"]
-  # Every push to main runs CI, docs-only ones too: a release publishes only a
-  # commit whose CI passed.
+  # Every push to main or a release branch (release/0.4, ...) runs CI,
+  # docs-only ones too: a release publishes only a commit whose CI passed.
   push:
-    branches: [main]
+    branches: [main, "release/**"]
 
 # A newer push to the same branch replaces a run still in progress.
 concurrency:
@@ -97,7 +97,8 @@ jobs:
       - run: just sim-test 64
 
   # The release-depth simulator run: 1024 seeds per test, in 8 shards of 128,
-  # on every push to main. A release publishes only a commit whose CI passed.
+  # on every push to main or a release branch. A release publishes only a
+  # commit whose CI passed.
   sim-deep:
     name: deterministic runtime, seeds ${{ matrix.first }}+128
     if: github.event_name == 'push'
