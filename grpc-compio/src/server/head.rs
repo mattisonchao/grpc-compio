@@ -158,7 +158,7 @@ fn response_content_type(subtype: &[u8]) -> HeaderValue {
 /// reads it: what follows `application/grpc+` or `application/grpc;`, and
 /// nothing for `application/grpc` alone. None for a content type that isn't
 /// gRPC's.
-fn content_subtype(content_type: &[u8]) -> Option<&[u8]> {
+pub(crate) fn content_subtype(content_type: &[u8]) -> Option<&[u8]> {
     match content_type.strip_prefix(b"application/grpc")? {
         [] => Some(b""),
         [b'+' | b';', subtype @ ..] => Some(subtype),
@@ -171,7 +171,7 @@ fn content_subtype(content_type: &[u8]) -> Option<&[u8]> {
 /// `/`, padded when its length is a multiple of four and unpadded otherwise.
 /// As Go's decoder does, it ignores the bits of the last character past the
 /// last byte.
-fn is_valid_bin_value(value: &[u8]) -> bool {
+pub(crate) fn is_valid_bin_value(value: &[u8]) -> bool {
     fn is_digit(byte: &u8) -> bool {
         byte.is_ascii_alphanumeric() || *byte == b'+' || *byte == b'/'
     }

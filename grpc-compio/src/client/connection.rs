@@ -1,0 +1,527 @@
+// Copyright 2026 The Oxia Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Adapted from Oxia crates/oxia-common/src/rpc/connection.rs (at f07ffb00) for
+// grpc-compio.
+
+//! One HTTP/2 connection to a server, dialed lazily and again after it
+//! ends, with gRPC's connection backoff and HTTP/2 keep-alive.
+
+use std::cell::{Cell, RefCell};
+use std::future::{Future, poll_fn};
+use std::io;
+use std::pin::{Pin, pin};
+use std::rc::{Rc, Weak};
+use std::task::{Context, Poll, Waker, ready};
+use std::time::{Duration, Instant};
+
+use h2::client::SendRequest;
+use h2::{Ping, PingPong};
+use http::header::{CONTENT_TYPE, TE, USER_AGENT};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Uri};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+use super::endpoint::Endpoint;
+use super::stream::{ClientStream, reason_code};
+use crate::codec::Chunk;
+use crate::timeout::encode_timeout;
+use crate::{Code, Status, rt};
+
+/// gRPC's connection backoff: <https://github.com/grpc/grpc/blob/master/doc/connection-backoff.md>.
+const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+const MULTIPLIER: f64 = 1.6;
+const JITTER: f64 = 0.2;
+const MAX_BACKOFF: Duration = Duration::from_secs(120);
+
+const GRPC_TIMEOUT: HeaderName = HeaderName::from_static("grpc-timeout");
+const USER_AGENT_VALUE: &str = concat!("grpc-compio/", env!("CARGO_PKG_VERSION"));
+
+/// A lazily dialed, redialed connection to one endpoint, on one core.
+pub(crate) struct Connection {
+    endpoint: Endpoint,
+    transport: RefCell<Transport>,
+    /// The next backoff delay, after a failed dial.
+    backoff: Cell<Duration>,
+}
+
+enum Transport {
+    /// No connection: the next call dials.
+    Idle,
+    /// Being dialed, for every call that waits.
+    Connecting(Rc<Dial>),
+    /// Dialed: calls go on it until it ends.
+    Ready(Rc<Http2>),
+    /// The last dial failed: calls fail fast with its status until `until`,
+    /// unless they wait for ready.
+    Failed { until: Instant, status: Status },
+}
+
+impl Connection {
+    pub(crate) fn new(endpoint: Endpoint) -> Rc<Self> {
+        Rc::new(Connection {
+            endpoint,
+            transport: RefCell::new(Transport::Idle),
+            backoff: Cell::new(INITIAL_BACKOFF),
+        })
+    }
+
+    /// Dials now if there is no connection.
+    pub(crate) async fn open_transport(self: &Rc<Self>) -> Result<(), Status> {
+        self.transport(false).await.map(drop)
+    }
+
+    pub(crate) fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
+    /// Whether the connection is up right now.
+    pub(crate) fn is_ready(&self) -> bool {
+        matches!(&*self.transport.borrow(), Transport::Ready(h) if !h.ended.get())
+    }
+
+    /// Opens a call to `path` with `metadata`, as grpc-go's `NewStream`.
+    pub(crate) async fn open(
+        self: &Rc<Self>,
+        path: &str,
+        metadata: HeaderMap,
+        deadline: Option<Instant>,
+        wait_for_ready: bool,
+        max_message_len: usize,
+    ) -> Result<ClientStream, Status> {
+        let uri = Uri::builder()
+            .scheme(self.endpoint.uri().scheme_str().unwrap_or("http"))
+            .authority(
+                self.endpoint
+                    .uri()
+                    .authority()
+                    .cloned()
+                    .ok_or_else(|| Status::internal("the endpoint has no authority"))?,
+            )
+            .path_and_query(path)
+            .build()
+            .map_err(|_| Status::internal(format!("malformed method name {path:?}")))?;
+        let opened = async {
+            let http2 = self.transport(wait_for_ready).await?;
+            let timeout = deadline.map(|d| d.saturating_duration_since(rt::now()));
+            let head = request_head(uri, metadata, timeout, self.endpoint.user_agent_value());
+            http2.open(head, deadline, max_message_len).await
+        };
+        match deadline {
+            Some(deadline) => rt::timeout_at(deadline, opened)
+                .await
+                .unwrap_or_else(|_| Err(super::stream::deadline_exceeded())),
+            None => opened.await,
+        }
+    }
+
+    /// The HTTP/2 connection, dialed if there is none: once for every call
+    /// that waits.
+    async fn transport(self: &Rc<Self>, wait_for_ready: bool) -> Result<Rc<Http2>, Status> {
+        enum Next {
+            Ready(Rc<Http2>),
+            Wait(Rc<Dial>),
+            Backoff(Instant, Status),
+        }
+        loop {
+            let next = {
+                let mut transport = self.transport.borrow_mut();
+                match &*transport {
+                    Transport::Ready(http2) if !http2.ended.get() => Next::Ready(http2.clone()),
+                    Transport::Connecting(dial) => Next::Wait(dial.clone()),
+                    Transport::Failed { until, status } if rt::now() < *until => {
+                        Next::Backoff(*until, status.clone())
+                    }
+                    _ => {
+                        let dial = Rc::new(Dial::default());
+                        *transport = Transport::Connecting(dial.clone());
+                        rt::spawn(dial_task(
+                            Rc::downgrade(self),
+                            self.endpoint.clone(),
+                            dial.clone(),
+                        ))
+                        .detach();
+                        Next::Wait(dial)
+                    }
+                }
+            };
+            match next {
+                Next::Ready(http2) => return Ok(http2),
+                Next::Backoff(_, status) if !wait_for_ready => return Err(status),
+                Next::Backoff(until, _) => rt::sleep_until(until).await,
+                Next::Wait(dial) => match poll_fn(|cx| dial.poll_result(cx)).await {
+                    Ok(http2) => return Ok(http2),
+                    Err(status) if !wait_for_ready => return Err(status),
+                    Err(_) => {}
+                },
+            }
+        }
+    }
+
+    /// Records the result of a dial.
+    fn dialed(&self, dial: &Rc<Dial>, result: &Result<Rc<Http2>, Status>) {
+        let mut transport = self.transport.borrow_mut();
+        if !matches!(&*transport, Transport::Connecting(own) if Rc::ptr_eq(own, dial)) {
+            return;
+        }
+        *transport = match result {
+            Ok(http2) => {
+                self.backoff.set(INITIAL_BACKOFF);
+                Transport::Ready(http2.clone())
+            }
+            Err(status) => {
+                let delay = self.backoff.get();
+                let next = delay.mul_f64(MULTIPLIER).min(MAX_BACKOFF);
+                self.backoff.set(next);
+                Transport::Failed {
+                    until: rt::now() + jittered(delay),
+                    status: status.clone(),
+                }
+            }
+        };
+    }
+
+    /// Closes the connection: calls on it fail with `Cancelled`.
+    pub(crate) fn close(&self) {
+        if let Transport::Ready(http2) = self.transport.replace(Transport::Idle) {
+            http2.close();
+        }
+    }
+}
+
+/// `delay` with gRPC's ±20% jitter.
+fn jittered(delay: Duration) -> Duration {
+    let unit = (rt::random_u64() >> 11) as f64 / (1u64 << 53) as f64; // [0, 1)
+    delay.mul_f64(1.0 + JITTER * (unit * 2.0 - 1.0))
+}
+
+#[derive(Default)]
+struct Dial {
+    result: RefCell<Option<Result<Rc<Http2>, Status>>>,
+    waiters: RefCell<Vec<Waker>>,
+}
+
+impl Dial {
+    fn poll_result(&self, cx: &mut Context<'_>) -> Poll<Result<Rc<Http2>, Status>> {
+        if let Some(result) = &*self.result.borrow() {
+            return Poll::Ready(result.clone());
+        }
+        let mut waiters = self.waiters.borrow_mut();
+        if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
+            waiters.push(cx.waker().clone());
+        }
+        Poll::Pending
+    }
+
+    fn complete(&self, result: Result<Rc<Http2>, Status>) {
+        *self.result.borrow_mut() = Some(result);
+        for waker in self.waiters.take() {
+            waker.wake();
+        }
+    }
+}
+
+async fn dial_task(connection: Weak<Connection>, endpoint: Endpoint, dial: Rc<Dial>) {
+    let result = match rt::timeout(endpoint.connect_timeout_value(), connect(&endpoint)).await {
+        Ok(result) => result.map(Rc::new),
+        Err(_) => Err(unavailable(format!("dial {}: i/o timeout", endpoint.uri()))),
+    };
+    if let Some(connection) = connection.upgrade() {
+        connection.dialed(&dial, &result);
+    }
+    dial.complete(result);
+}
+
+fn unavailable(message: String) -> Status {
+    Status::unavailable(format!("connection error: desc = \"transport: {message}\""))
+}
+
+/// Dials the endpoint and starts HTTP/2 on the connection.
+async fn connect(endpoint: &Endpoint) -> Result<Http2, Status> {
+    let addrs = endpoint
+        .resolve()
+        .await
+        .map_err(|e| unavailable(format!("resolve {}: {e}", endpoint.uri())))?;
+    let mut last: Option<io::Error> = None;
+    for addr in addrs {
+        match rt::TcpStream::connect(addr).await {
+            Ok(stream) => return handshake(stream, endpoint).await,
+            Err(e) => last = Some(e),
+        }
+    }
+    let error = last.unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no addresses"));
+    Err(unavailable(format!("dial {}: {error}", endpoint.uri())))
+}
+
+async fn handshake<I>(io: I, endpoint: &Endpoint) -> Result<Http2, Status>
+where
+    I: AsyncRead + AsyncWrite + Unpin + 'static,
+{
+    let last_read = Rc::new(Cell::new(rt::now()));
+    let io = ClientIo {
+        io,
+        last_read: last_read.clone(),
+    };
+    let mut builder = h2::client::Builder::new();
+    builder
+        .initial_window_size(endpoint.stream_window())
+        .initial_connection_window_size(endpoint.connection_window());
+    let (send_request, mut connection) = builder
+        .handshake::<_, Chunk>(io)
+        .await
+        .map_err(|e| unavailable(format!("http2 handshake: {e}")))?;
+    let ended = Rc::new(Cell::new(false));
+    let active = Rc::new(Cell::new(0usize));
+    let ping_pong = connection.ping_pong();
+    let driver = rt::spawn(drive(
+        connection,
+        ping_pong,
+        last_read,
+        active.clone(),
+        endpoint.keep_alive(),
+        Ended(ended.clone()),
+    ));
+    Ok(Http2 {
+        send_request,
+        ended,
+        active,
+        closing: Cell::new(false),
+        driver: RefCell::new(Some(driver)),
+    })
+}
+
+/// An HTTP/2 connection to the server, and the task that drives it.
+pub(crate) struct Http2 {
+    send_request: SendRequest<Chunk>,
+    /// The connection has ended: the next call dials another.
+    ended: Rc<Cell<bool>>,
+    /// Calls open on it, for keep-alive.
+    active: Rc<Cell<usize>>,
+    closing: Cell<bool>,
+    driver: RefCell<Option<rt::JoinHandle<()>>>,
+}
+
+impl Http2 {
+    async fn open(
+        self: Rc<Self>,
+        head: Request<()>,
+        deadline: Option<Instant>,
+        max_message_len: usize,
+    ) -> Result<ClientStream, Status> {
+        let sent = async {
+            let mut send_request = self.send_request.clone().ready().await?;
+            send_request.send_request(head, false)
+        };
+        let (response, send) = sent.await.map_err(|e| self.status_of(&e, false))?;
+        Ok(ClientStream::new(
+            self,
+            deadline,
+            response,
+            send,
+            max_message_len,
+        ))
+    }
+
+    pub(crate) fn call_started(&self) {
+        self.active.set(self.active.get() + 1);
+    }
+
+    pub(crate) fn call_ended(&self) {
+        self.active.set(self.active.get().saturating_sub(1));
+    }
+
+    fn close(&self) {
+        self.closing.set(true);
+        drop(self.driver.take());
+    }
+
+    /// The status of a call h2 failed with `error`, as grpc-go gives it.
+    /// `expired` tells whether the call's deadline had passed.
+    pub(crate) fn status_of(&self, error: &h2::Error, expired: bool) -> Status {
+        if self.closing.get() {
+            return Status::cancelled("grpc: the client connection is closing");
+        }
+        match error.reason() {
+            Some(reason) if error.is_reset() && error.is_remote() => {
+                let code = match reason_code(reason) {
+                    Code::Cancelled if expired => Code::DeadlineExceeded,
+                    code => code,
+                };
+                Status::new(
+                    code,
+                    format!("stream terminated by RST_STREAM with error code: {reason:?}"),
+                )
+            }
+            _ if error.is_io() || error.is_go_away() => unavailable(format!("{error}")),
+            _ => Status::internal(error.to_string()),
+        }
+    }
+}
+
+/// Marks a connection ended once its driver ends or is dropped.
+struct Ended(Rc<Cell<bool>>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.set(true);
+    }
+}
+
+/// Keep-alive settings: ping after `interval` without reads, fail after
+/// `timeout` more without one, only while calls are open unless
+/// `while_idle`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KeepAlive {
+    pub(crate) interval: Duration,
+    pub(crate) timeout: Duration,
+    pub(crate) while_idle: bool,
+}
+
+async fn drive<I>(
+    connection: h2::client::Connection<ClientIo<I>, Chunk>,
+    ping_pong: Option<PingPong>,
+    last_read: Rc<Cell<Instant>>,
+    active: Rc<Cell<usize>>,
+    keep_alive: Option<KeepAlive>,
+    _ended: Ended,
+) where
+    I: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut connection = pin!(connection);
+    let mut pinger: Pin<Box<dyn Future<Output = ()>>> = match (keep_alive, ping_pong) {
+        (Some(keep_alive), Some(ping_pong)) => {
+            Box::pin(keepalive(ping_pong, last_read, active, keep_alive))
+        }
+        _ => Box::pin(std::future::pending()),
+    };
+    let failed = poll_fn(|cx| {
+        if let Poll::Ready(ended) = connection.as_mut().poll(cx) {
+            return Poll::Ready(ended.err().map(|e| e.to_string()));
+        }
+        pinger
+            .as_mut()
+            .poll(cx)
+            .map(|()| Some("keepalive ping failed to receive ACK within timeout".to_owned()))
+    })
+    .await;
+    if let Some(error) = failed {
+        tracing::debug!(%error, "client connection failed");
+    }
+}
+
+/// Pings the server once nothing has been read for the interval, and ends
+/// (failing the connection) when nothing is read within the timeout after.
+async fn keepalive(
+    mut ping_pong: PingPong,
+    last_read: Rc<Cell<Instant>>,
+    active: Rc<Cell<usize>>,
+    k: KeepAlive,
+) {
+    loop {
+        let idle_until = last_read.get() + k.interval;
+        if rt::now() < idle_until {
+            rt::sleep_until(idle_until).await;
+            continue;
+        }
+        if !k.while_idle && active.get() == 0 {
+            rt::sleep(k.interval).await;
+            continue;
+        }
+        let _ = ping_pong.send_ping(Ping::opaque());
+        let sent = rt::now();
+        loop {
+            let quiet_until = last_read.get().max(sent) + k.timeout;
+            if rt::now() >= quiet_until {
+                return;
+            }
+            let mut expiry = pin!(rt::sleep_until(quiet_until));
+            let ponged = poll_fn(|cx| match ping_pong.poll_pong(cx) {
+                Poll::Ready(_) => Poll::Ready(true),
+                Poll::Pending => expiry.as_mut().poll(cx).map(|()| false),
+            });
+            if ponged.await {
+                break;
+            }
+        }
+    }
+}
+
+/// The I/O of a client connection, noting when it last read, for keep-alive.
+struct ClientIo<I> {
+    io: I,
+    last_read: Rc<Cell<Instant>>,
+}
+
+impl<I: AsyncRead + Unpin> AsyncRead for ClientIo<I> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        ready!(Pin::new(&mut self.io).poll_read(cx, buf))?;
+        if buf.filled().len() > before {
+            self.last_read.set(rt::now());
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl<I: AsyncWrite + Unpin> AsyncWrite for ClientIo<I> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+/// The request headers of a call, as grpc-go writes them.
+fn request_head(
+    uri: Uri,
+    metadata: HeaderMap,
+    timeout: Option<Duration>,
+    user_agent: HeaderValue,
+) -> Request<()> {
+    let mut head = Request::new(());
+    *head.method_mut() = Method::POST;
+    *head.uri_mut() = uri;
+    *head.headers_mut() = metadata;
+    let headers = head.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/grpc"));
+    headers.insert(TE, HeaderValue::from_static("trailers"));
+    headers.insert(USER_AGENT, user_agent);
+    match timeout {
+        Some(timeout) => {
+            let value = HeaderValue::try_from(encode_timeout(timeout)).expect("digits and a unit");
+            headers.insert(GRPC_TIMEOUT, value);
+        }
+        None => {
+            headers.remove(GRPC_TIMEOUT);
+        }
+    }
+    head
+}
+
+pub(crate) fn default_user_agent() -> HeaderValue {
+    HeaderValue::from_static(USER_AGENT_VALUE)
+}

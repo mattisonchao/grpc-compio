@@ -1,0 +1,220 @@
+//! `Endpoint`: where and how to connect, as tonic's.
+
+use std::io;
+use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
+
+use bytes::Bytes;
+use http::{HeaderValue, Uri};
+
+use super::Channel;
+use super::connection::{KeepAlive, default_user_agent};
+use crate::rt;
+use crate::transport::Error;
+
+/// How long a dial may take: gRPC's minimum connect timeout.
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A server to connect to, and the connection's settings.
+///
+/// ```
+/// # use std::time::Duration;
+/// # use grpc_compio::client::Endpoint;
+/// let endpoint = Endpoint::from_static("http://127.0.0.1:50051")
+///     .connect_timeout(Duration::from_secs(5))
+///     .timeout(Duration::from_secs(10));
+/// ```
+#[derive(Debug, Clone)]
+pub struct Endpoint {
+    uri: Uri,
+    connect_timeout: Duration,
+    timeout: Option<Duration>,
+    keep_alive_interval: Option<Duration>,
+    keep_alive_timeout: Duration,
+    keep_alive_while_idle: bool,
+    stream_window: u32,
+    connection_window: u32,
+    user_agent: HeaderValue,
+}
+
+impl Endpoint {
+    fn new(uri: Uri) -> Result<Self, Error> {
+        if uri.authority().is_none() {
+            return Err(Error::InvalidUri(format!("{uri}: no host")));
+        }
+        match uri.scheme_str() {
+            Some("http") | None => {}
+            Some(other) => {
+                return Err(Error::InvalidUri(format!(
+                    "{uri}: scheme {other} is not supported yet"
+                )));
+            }
+        }
+        Ok(Endpoint {
+            uri,
+            connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+            timeout: None,
+            keep_alive_interval: None,
+            keep_alive_timeout: Duration::from_secs(20),
+            keep_alive_while_idle: false,
+            stream_window: 1024 * 1024,
+            connection_window: 16 * 1024 * 1024,
+            user_agent: default_user_agent(),
+        })
+    }
+
+    /// An endpoint from a static string such as `http://host:port`.
+    ///
+    /// # Panics
+    ///
+    /// If the string isn't a valid endpoint URI.
+    pub fn from_static(s: &'static str) -> Self {
+        Self::new(Uri::from_static(s)).expect("a valid endpoint URI")
+    }
+
+    /// An endpoint from a string such as `http://host:port`.
+    pub fn from_shared(s: impl Into<Bytes>) -> Result<Self, Error> {
+        let uri = Uri::from_maybe_shared(s.into()).map_err(|e| Error::InvalidUri(e.to_string()))?;
+        Self::new(uri)
+    }
+
+    /// The URI of the server.
+    pub fn uri(&self) -> &Uri {
+        &self.uri
+    }
+
+    /// How long a dial may take. Default 20 s.
+    pub fn connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
+    }
+
+    /// A default deadline for every call, as tonic's. A shorter
+    /// `Request::set_timeout` wins.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Sends an HTTP/2 PING after `interval` without reading anything.
+    /// Default off.
+    pub fn http2_keep_alive_interval(mut self, interval: Duration) -> Self {
+        self.keep_alive_interval = Some(interval);
+        self
+    }
+
+    /// How long to wait for a PING's answer before closing the connection.
+    /// Default 20 s.
+    pub fn keep_alive_timeout(mut self, timeout: Duration) -> Self {
+        self.keep_alive_timeout = timeout;
+        self
+    }
+
+    /// Also send keep-alive PINGs while no call is open. Default off.
+    pub fn keep_alive_while_idle(mut self, enabled: bool) -> Self {
+        self.keep_alive_while_idle = enabled;
+        self
+    }
+
+    /// The HTTP/2 window of each stream. Default 1 MiB.
+    pub fn initial_stream_window_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        if let Some(size) = size.into() {
+            self.stream_window = size;
+        }
+        self
+    }
+
+    /// The HTTP/2 window of the connection. Default 16 MiB.
+    pub fn initial_connection_window_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        if let Some(size) = size.into() {
+            self.connection_window = size;
+        }
+        self
+    }
+
+    /// A user agent, sent before grpc-compio's own.
+    pub fn user_agent(mut self, user_agent: impl AsRef<str>) -> Result<Self, Error> {
+        let value = format!(
+            "{} {}",
+            user_agent.as_ref(),
+            default_user_agent().to_str().unwrap_or_default()
+        );
+        self.user_agent =
+            HeaderValue::try_from(value).map_err(|e| Error::InvalidUri(e.to_string()))?;
+        Ok(self)
+    }
+
+    /// Connects now, returning a channel once the connection is up.
+    pub async fn connect(&self) -> Result<Channel, Error> {
+        let channel = self.connect_lazy();
+        channel.ready().await.map_err(Error::Connect)?;
+        Ok(channel)
+    }
+
+    /// A channel that connects when the first call needs it.
+    pub fn connect_lazy(&self) -> Channel {
+        Channel::new(self.clone())
+    }
+
+    pub(crate) async fn resolve(&self) -> io::Result<Vec<SocketAddr>> {
+        let host = self.uri.host().unwrap_or_default();
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let port = self.uri.port_u16().unwrap_or(80);
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            return Ok(vec![SocketAddr::new(ip, port)]);
+        }
+        rt::lookup_host(host, port).await
+    }
+
+    pub(crate) fn connect_timeout_value(&self) -> Duration {
+        self.connect_timeout
+    }
+
+    pub(crate) fn timeout_value(&self) -> Option<Duration> {
+        self.timeout
+    }
+
+    pub(crate) fn keep_alive(&self) -> Option<KeepAlive> {
+        self.keep_alive_interval.map(|interval| KeepAlive {
+            interval,
+            timeout: self.keep_alive_timeout,
+            while_idle: self.keep_alive_while_idle,
+        })
+    }
+
+    pub(crate) fn stream_window(&self) -> u32 {
+        self.stream_window
+    }
+
+    pub(crate) fn connection_window(&self) -> u32 {
+        self.connection_window
+    }
+
+    pub(crate) fn user_agent_value(&self) -> HeaderValue {
+        self.user_agent.clone()
+    }
+}
+
+impl TryFrom<&'static str> for Endpoint {
+    type Error = Error;
+
+    fn try_from(s: &'static str) -> Result<Self, Error> {
+        Self::from_shared(s)
+    }
+}
+
+impl TryFrom<String> for Endpoint {
+    type Error = Error;
+
+    fn try_from(s: String) -> Result<Self, Error> {
+        Self::from_shared(s)
+    }
+}
+
+impl TryFrom<Uri> for Endpoint {
+    type Error = Error;
+
+    fn try_from(uri: Uri) -> Result<Self, Error> {
+        Self::new(uri)
+    }
+}

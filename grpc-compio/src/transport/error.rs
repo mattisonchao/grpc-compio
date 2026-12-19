@@ -19,6 +19,12 @@ pub enum Error {
     /// Accepting connections failed in a way that doesn't clear up.
     #[error("failed to accept connections: {0}")]
     Accept(#[source] io::Error),
+    /// An endpoint URI that can't be used.
+    #[error("invalid endpoint: {0}")]
+    InvalidUri(String),
+    /// Connecting to a server failed.
+    #[error("failed to connect: {0}")]
+    Connect(#[source] crate::Status),
     /// Another I/O failure.
     #[error(transparent)]
     Io(#[from] io::Error),

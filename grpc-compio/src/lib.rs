@@ -22,6 +22,7 @@
 #[allow(dead_code)] // Includes client-side helpers.
 pub mod metadata;
 
+pub mod client;
 pub mod codec;
 #[doc(hidden)]
 pub mod rt;
