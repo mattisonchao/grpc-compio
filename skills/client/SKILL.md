@@ -157,6 +157,20 @@ let reply = client.say_hello(request).await;
 - The deadline is the shorter of `Request::set_timeout` and `Endpoint::timeout` (for a balanced list, the first endpoint's). It covers waiting for a connection too, so a wait-for-ready call ends with `DeadlineExceeded`, not forever.
 - Without wait-for-ready, a call fails fast while the channel is in `TransientFailure`.
 
+## Which server answered
+
+A response names the server that answered it, as grpc-go's `grpc.Peer` call option does:
+
+```rust
+let response = client.say_hello(HelloRequest { name: "x".into() }).await?;
+let address = response.remote_addr();  // Option<SocketAddr>: TCP and QUIC only
+let chain = response.peer_certs();     // Option<Arc<Vec<CertificateDer>>>: over TLS, leaf first
+```
+
+- `remote_addr()` is `None` on Unix sockets and in-process connections. After a transparent retry, it is the server of the retry.
+- `peer_certs()` (`tls` feature) is the certificate chain the server presented, from the TLS session on HTTP/2 or the QUIC connection on HTTP/3; `None` on plaintext.
+- On a streaming call, `ClientStream` has the same `remote_addr()` and `peer_certs()`.
+
 ## See also
 
 - [server](../server/SKILL.md): keep-alive, GOAWAY and limits on the other end.

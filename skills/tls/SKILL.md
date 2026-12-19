@@ -81,7 +81,7 @@ async fn say_hello(&self, request: Request<HelloRequest>) -> Result<Response<Hel
 }
 ```
 
-`peer_certs()` is `None` on plaintext connections, on the client side, and when the client sent no certificate. The raw `grpc_compio::server::Call` has the same `peer_certs()`.
+`peer_certs()` is `None` on plaintext connections and when the client sent no certificate. The raw `grpc_compio::server::Call` has the same `peer_certs()`. On the client, `Response::peer_certs()` (and `ClientStream::peer_certs()`) gives the chain the server presented: see the [client skill](../client/SKILL.md#which-server-answered).
 
 ## Client
 
