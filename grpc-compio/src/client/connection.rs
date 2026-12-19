@@ -21,6 +21,7 @@
 use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};
 use std::io;
+use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::rc::{Rc, Weak};
 use std::task::{Context, Poll, Waker, ready};
@@ -50,6 +51,9 @@ const USER_AGENT_VALUE: &str = concat!("grpc-compio/", env!("CARGO_PKG_VERSION")
 /// A lazily dialed, redialed connection to one endpoint, on one core.
 pub(crate) struct Connection {
     endpoint: Endpoint,
+    /// The address to dial, when a resolver found it; otherwise the
+    /// endpoint's host is looked up on each dial.
+    address: Option<SocketAddr>,
     transport: RefCell<Transport>,
     /// The next backoff delay, after a failed dial.
     backoff: Cell<Duration>,
@@ -69,8 +73,15 @@ enum Transport {
 
 impl Connection {
     pub(crate) fn new(endpoint: Endpoint) -> Rc<Self> {
+        Self::with_address(endpoint, None)
+    }
+
+    /// A connection that dials `address`, or else the endpoint's host, with
+    /// the settings and authority of `endpoint`.
+    pub(crate) fn with_address(endpoint: Endpoint, address: Option<SocketAddr>) -> Rc<Self> {
         Rc::new(Connection {
             endpoint,
+            address,
             transport: RefCell::new(Transport::Idle),
             backoff: Cell::new(INITIAL_BACKOFF),
         })
@@ -85,9 +96,25 @@ impl Connection {
         &self.endpoint
     }
 
+    /// The HTTP/2 connection, dialed now if there is none. Fails at once
+    /// while backing off after a failed dial.
+    #[allow(dead_code)] // Used by balanced channels.
+    pub(crate) async fn connect(self: &Rc<Self>) -> Result<Rc<Http2>, Status> {
+        self.transport(false).await
+    }
+
+    /// Until when the connection backs off after a failed dial.
+    #[allow(dead_code)] // Used by balanced channels.
+    pub(crate) fn backoff_until(&self) -> Option<Instant> {
+        match &*self.transport.borrow() {
+            Transport::Failed { until, .. } if rt::now() < *until => Some(*until),
+            _ => None,
+        }
+    }
+
     /// Whether the connection is up right now.
     pub(crate) fn is_ready(&self) -> bool {
-        matches!(&*self.transport.borrow(), Transport::Ready(h) if !h.ended.get())
+        matches!(&*self.transport.borrow(), Transport::Ready(h) if !h.ended.is_set())
     }
 
     /// Opens a call to `path` with `metadata`, as grpc-go's `NewStream`.
@@ -137,7 +164,7 @@ impl Connection {
             let next = {
                 let mut transport = self.transport.borrow_mut();
                 match &*transport {
-                    Transport::Ready(http2) if !http2.ended.get() => Next::Ready(http2.clone()),
+                    Transport::Ready(http2) if !http2.ended.is_set() => Next::Ready(http2.clone()),
                     Transport::Connecting(dial) => Next::Wait(dial.clone()),
                     Transport::Failed { until, status } if rt::now() < *until => {
                         Next::Backoff(*until, status.clone())
@@ -148,6 +175,7 @@ impl Connection {
                         rt::spawn(dial_task(
                             Rc::downgrade(self),
                             self.endpoint.clone(),
+                            self.address,
                             dial.clone(),
                         ))
                         .detach();
@@ -231,8 +259,14 @@ impl Dial {
     }
 }
 
-async fn dial_task(connection: Weak<Connection>, endpoint: Endpoint, dial: Rc<Dial>) {
-    let result = match rt::timeout(endpoint.connect_timeout_value(), connect(&endpoint)).await {
+async fn dial_task(
+    connection: Weak<Connection>,
+    endpoint: Endpoint,
+    address: Option<SocketAddr>,
+    dial: Rc<Dial>,
+) {
+    let dialing = connect(&endpoint, address);
+    let result = match rt::timeout(endpoint.connect_timeout_value(), dialing).await {
         Ok(result) => result.map(Rc::new),
         Err(_) => Err(unavailable(format!("dial {}: i/o timeout", endpoint.uri()))),
     };
@@ -246,22 +280,23 @@ fn unavailable(message: String) -> Status {
     Status::unavailable(format!("connection error: desc = \"transport: {message}\""))
 }
 
-/// Dials the endpoint and starts HTTP/2 on the connection.
-async fn connect(endpoint: &Endpoint) -> Result<Http2, Status> {
-    match endpoint.target() {
-        Target::Tcp => {}
+/// Dials `address`, or else the endpoint's target, and starts HTTP/2 on the
+/// connection.
+async fn connect(endpoint: &Endpoint, address: Option<SocketAddr>) -> Result<Http2, Status> {
+    let addrs = match (address, endpoint.target()) {
+        (Some(address), _) => vec![address],
         #[cfg(unix)]
-        Target::Unix(path) => {
+        (None, Target::Unix(path)) => {
             let stream = rt::UnixStream::connect(path)
                 .await
                 .map_err(|e| unavailable(format!("dial unix:{}: {e}", path.display())))?;
             return handshake(stream, endpoint).await;
         }
-    }
-    let addrs = endpoint
-        .resolve()
-        .await
-        .map_err(|e| unavailable(format!("resolve {}: {e}", endpoint.uri())))?;
+        (None, Target::Tcp) => endpoint
+            .resolve()
+            .await
+            .map_err(|e| unavailable(format!("resolve {}: {e}", endpoint.uri())))?,
+    };
     let mut last: Option<io::Error> = None;
     for addr in addrs {
         match rt::TcpStream::connect(addr).await {
@@ -290,7 +325,7 @@ where
         .handshake::<_, Chunk>(io)
         .await
         .map_err(|e| unavailable(format!("http2 handshake: {e}")))?;
-    let ended = Rc::new(Cell::new(false));
+    let ended = Rc::new(EndSignal::default());
     let active = Rc::new(Cell::new(0usize));
     let ping_pong = connection.ping_pong();
     let driver = rt::spawn(drive(
@@ -314,7 +349,7 @@ where
 pub(crate) struct Http2 {
     send_request: SendRequest<Chunk>,
     /// The connection has ended: the next call dials another.
-    ended: Rc<Cell<bool>>,
+    ended: Rc<EndSignal>,
     /// Calls open on it, for keep-alive.
     active: Rc<Cell<usize>>,
     closing: Cell<bool>,
@@ -340,6 +375,12 @@ impl Http2 {
             send,
             max_message_len,
         ))
+    }
+
+    /// Waits until the connection has ended.
+    #[allow(dead_code)] // Used by balanced channels.
+    pub(crate) async fn ended(&self) {
+        poll_fn(|cx| self.ended.poll_set(cx)).await
     }
 
     pub(crate) fn call_started(&self) {
@@ -378,12 +419,39 @@ impl Http2 {
     }
 }
 
+/// Set once a connection has ended, waking whoever waits for that.
+#[derive(Default)]
+struct EndSignal {
+    set: Cell<bool>,
+    waiters: RefCell<Vec<Waker>>,
+}
+
+impl EndSignal {
+    fn is_set(&self) -> bool {
+        self.set.get()
+    }
+
+    fn poll_set(&self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.set.get() {
+            return Poll::Ready(());
+        }
+        let mut waiters = self.waiters.borrow_mut();
+        if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
+            waiters.push(cx.waker().clone());
+        }
+        Poll::Pending
+    }
+}
+
 /// Marks a connection ended once its driver ends or is dropped.
-struct Ended(Rc<Cell<bool>>);
+struct Ended(Rc<EndSignal>);
 
 impl Drop for Ended {
     fn drop(&mut self) {
-        self.0.set(true);
+        self.0.set.set(true);
+        for waker in self.0.waiters.take() {
+            waker.wake();
+        }
     }
 }
 
