@@ -2,7 +2,8 @@ name: Release
 
 # Publishes the crates to crates.io when a version tag such as v0.1.0 is
 # pushed. Crates go out in dependency order; cargo waits for each one to
-# reach the index before publishing the next.
+# reach the index before publishing the next. Tests are not rerun here: a
+# tag is pushed only on a commit that passed CI and the release checks.
 
 on:
   push:
@@ -31,9 +32,6 @@ jobs:
             echo "tag ${GITHUB_REF_NAME} does not match version ${version}" >&2
             exit 1
           fi
-
-      - name: Test
-        run: cargo test --workspace --all-features
 
       - name: Publish
         env:
