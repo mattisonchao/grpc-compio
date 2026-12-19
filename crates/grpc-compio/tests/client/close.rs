@@ -1,12 +1,13 @@
 //! Closing a channel with calls in flight ends each of them promptly with
-//! CANCELLED, whichever way it waits: for its response, or to send.
+//! CANCELLED, whichever way it waits: for its response, to send, or for a
+//! connection or a pick.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use grpc_compio::client::{Channel, ClientStream, Endpoint, GrpcService};
+use grpc_compio::client::{Channel, ClientStream, Endpoint, GrpcService, ManualResolver, Policy};
 use grpc_compio::server::Call;
 use grpc_compio::transport::Server;
 use grpc_compio::{Code, Request, Status, rt};
@@ -184,6 +185,77 @@ fn bidi_stream_waiting_both_ways() {
         channel.close();
         assert_cancelled(ended(&reading, "the read").await, "bidi read");
         assert_cancelled(ended(&sending, "the send").await, "bidi send");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn call_waiting_for_a_connection() {
+    rt::test(|| async {
+        // Nothing listens there; the call waits for ready.
+        let channel = Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
+        let result = spawn({
+            let channel = channel.clone();
+            async move {
+                let mut request = Request::new(());
+                request.set_wait_for_ready(true);
+                channel.call(&path("Hold"), request, 1024).await.map(|_| ())
+            }
+        });
+        rt::sleep(Duration::from_millis(100)).await;
+        assert!(result.borrow().is_none(), "the call should be waiting");
+        channel.close();
+        assert_cancelled(
+            ended(&result, "the queued call").await,
+            "waiting for a connection",
+        );
+    });
+}
+
+#[test]
+fn call_waiting_for_a_pick() {
+    rt::test(|| async {
+        // The resolver never answers: the call waits for addresses.
+        let resolver = ManualResolver::new();
+        let channel = Channel::balance_with(
+            Endpoint::from_static("http://test"),
+            resolver.clone(),
+            Policy::RoundRobin,
+        );
+        let result = spawn({
+            let channel = channel.clone();
+            async move {
+                channel
+                    .call(&path("Hold"), Request::new(()), 1024)
+                    .await
+                    .map(|_| ())
+            }
+        });
+        rt::sleep(Duration::from_millis(100)).await;
+        assert!(result.borrow().is_none(), "the call should be waiting");
+        channel.close();
+        assert_cancelled(
+            ended(&result, "the queued call").await,
+            "waiting for a pick",
+        );
+    });
+}
+
+#[test]
+fn a_closed_channel_calls_again() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = holding(&seen).await;
+        let channel = channel(&server);
+        let stream = open(&channel, "Hold").await;
+        running(&seen, 1).await;
+        let result = spawn(async move { stream.headers().await.map(|_| ()) });
+        channel.close();
+        assert_cancelled(ended(&result, "the response head").await, "unary");
+        // The next call dials again.
+        let stream = open(&channel, "Head").await;
+        stream.headers().await.unwrap();
+        channel.close();
         server.shutdown().await;
     });
 }
