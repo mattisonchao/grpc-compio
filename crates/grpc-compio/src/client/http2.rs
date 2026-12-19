@@ -332,12 +332,14 @@ impl ClientTransport for Http2 {
     fn open(self: Rc<Self>, head: Request<()>) -> OpenFuture {
         Box::pin(async move {
             let mut send = self.send.clone();
-            poll_fn(|cx| send.poll_ready(cx))
-                .await
-                .map_err(|e| self.status_of(&e, false))?;
-            let (response, stream) = send
-                .send_request(head, false)
-                .map_err(|e| self.status_of(&e, false))?;
+            // A connection that can't open a stream takes no new calls: the
+            // call, which never went out, is tried once more on another.
+            let failed = |e: h2::Error| {
+                self.going_away.set(true);
+                self.status_of(&e, false)
+            };
+            poll_fn(|cx| send.poll_ready(cx)).await.map_err(failed)?;
+            let (response, stream) = send.send_request(head, false).map_err(failed)?;
             Ok(Box::new(H2Call::new(self, response, stream)) as Box<dyn CallStream>)
         })
     }
