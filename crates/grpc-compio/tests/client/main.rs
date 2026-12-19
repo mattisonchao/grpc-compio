@@ -21,6 +21,7 @@ mod decode_errors;
 mod idle;
 mod keepalive;
 mod keepalive_pings;
+mod layers;
 mod lb_api;
 mod lb_policies;
 mod method_path;

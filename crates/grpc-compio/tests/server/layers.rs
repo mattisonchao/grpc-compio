@@ -642,3 +642,44 @@ fn router_layers_wrap_the_fallback_and_layered_wraps_one_service() {
         server.shutdown().await;
     });
 }
+
+/// An interceptor as a server layer checks every call of the router.
+#[test]
+fn an_interceptor_as_a_layer_checks_every_service() {
+    fn check(request: Request<()>) -> Result<Request<()>, Status> {
+        match request.metadata().get("authorization") {
+            Some(_) => Ok(request),
+            None => Err(Status::unauthenticated("no token")),
+        }
+    }
+    struct Other;
+    impl NamedService for Other {
+        const NAME: &'static str = "test.Other";
+    }
+    impl Service for Other {
+        fn call<'a>(&'a self, _call: Call) -> impl Future<Output = Status> + 'a {
+            std::future::ready(Status::ok(""))
+        }
+    }
+    rt::test(|| async {
+        let router = Server::builder()
+            .layer(grpc_compio::service::Intercept(check))
+            .add_service(Svc(Log::default()))
+            .add_service(Other);
+        let server = serve(router).await;
+        let c = client(server.addr);
+        for path in ["/test.Svc/Echo", "/test.Other/M"] {
+            let err = c
+                .unary(Request::new(msg("hi")), path, Codec::default())
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::Unauthenticated, "{path}");
+        }
+        let mut req = Request::new(msg("hi"));
+        req.metadata_mut()
+            .insert("authorization", "Bearer t".parse().unwrap());
+        let reply = c.unary(req, "/test.Svc/Echo", Codec::default()).await;
+        assert_eq!(reply.unwrap().into_inner().text, "hi");
+        server.shutdown().await;
+    });
+}

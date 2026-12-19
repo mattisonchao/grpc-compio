@@ -963,3 +963,58 @@ fn shutdown_cancels_calls_on_every_port_for_good() {
             .expect("the server stops");
     });
 }
+
+/// Counts the calls it opens and, with a hook, the responses they read.
+#[derive(Default)]
+struct Counting {
+    opened: std::rc::Rc<std::cell::Cell<u32>>,
+    read: std::rc::Rc<std::cell::Cell<u32>>,
+}
+
+struct CountReads(std::rc::Rc<std::cell::Cell<u32>>);
+
+impl grpc_compio::service::CallHook for CountReads {
+    fn on_response(&self, message: bytes::Bytes) -> Result<bytes::Bytes, Status> {
+        self.0.set(self.0.get() + 1);
+        Ok(message)
+    }
+}
+
+impl grpc_compio::service::ClientLayer for Counting {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        next: grpc_compio::service::ClientNext<'_>,
+    ) -> Result<grpc_compio::client::ClientStream, Status> {
+        self.opened.set(self.opened.get() + 1);
+        let stream = next.run(path, request).await?;
+        stream.hook(CountReads(self.read.clone()));
+        Ok(stream)
+    }
+}
+
+/// A layered core-aware channel runs its layers once per call, on the
+/// calling core, and the calls still go straight to their owner core.
+#[test]
+fn layers_wrap_core_aware_calls() {
+    rt::test(|| async {
+        let n = 3;
+        let cluster = Cluster::hashed(n).await;
+        let counting = Counting::default();
+        let (opened, read) = (counting.opened.clone(), counting.read.clone());
+        let channel = cluster.channel().layer(counting);
+        channel.ready().await.unwrap();
+        let client = Client::new(channel.clone());
+        let placement = HashPlacement::new(n);
+        for key in 0..16 {
+            assert_from(&where_is(&client, key).await, placement.core(key));
+        }
+        assert_eq!(opened.get(), 16);
+        assert_eq!(read.get(), 16);
+        assert_eq!(cluster.hops(), 0, "every call arrived on its owner");
+        drop(client);
+        drop(channel);
+        cluster.stop().await;
+    });
+}
