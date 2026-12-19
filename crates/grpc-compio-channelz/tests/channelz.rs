@@ -728,3 +728,59 @@ fn a_server_counts_the_keepalives_it_sends() {
         server.shutdown().await;
     });
 }
+
+/// Another admin service joins channelz on the same server.
+#[test]
+fn admin_services_take_extra_services() {
+    use grpc_compio::server::{Call, NamedService, Service};
+    use grpc_compio::{Response, Status};
+    use grpc_compio_channelz::admin::AdminServices;
+
+    struct Extra;
+
+    impl NamedService for Extra {
+        const NAME: &'static str = "test.Extra";
+    }
+
+    impl Service for Extra {
+        async fn call(&self, call: Call) -> Status {
+            grpc_compio::server::Grpc::new(grpc_compio::codec::ProstCodec::<
+                GetServersRequest,
+                GetServersRequest,
+            >::default())
+            .unary(
+                call,
+                |req| async move { Ok(Response::new(req.into_inner())) },
+            )
+            .await
+        }
+    }
+
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let admin = AdminServices::new(&channelz).with(Extra);
+        assert_eq!(admin.names(), ["grpc.channelz.v1.Channelz", "test.Extra"]);
+        let server = start(admin.add_to(Server::builder())).await;
+        let channel = Endpoint::from_shared(server.target())
+            .unwrap()
+            .connect_lazy();
+        let grpc = grpc_compio::client::Grpc::new(channel.clone());
+        let echoed = grpc
+            .unary(
+                Request::new(servers_from(7, 0)),
+                "/test.Extra/Echo",
+                grpc_compio::codec::ProstCodec::<GetServersRequest, GetServersRequest>::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(echoed.into_inner().start_server_id, 7);
+        // Channelz is served and counts the extra service's call too.
+        let servers = ChannelzClient::new(channel)
+            .get_servers(servers_from(0, 0))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(servers.server[0].data.as_ref().unwrap().calls_succeeded, 1);
+        server.shutdown().await;
+    });
+}
