@@ -214,9 +214,10 @@ async fn start_tls(
     }
 }
 
-/// Waits up to a second for `flag`.
+/// Waits up to five seconds for `flag`: a loaded machine can take more than
+/// one to see a reset and drop the handler.
 async fn eventually(flag: &Cell<bool>) -> bool {
-    for _ in 0..100 {
+    for _ in 0..500 {
         if flag.get() {
             return true;
         }
