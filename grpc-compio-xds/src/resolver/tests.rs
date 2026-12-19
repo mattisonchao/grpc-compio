@@ -307,3 +307,154 @@ fn logical_dns_clusters_resolve_again_on_request() {
         fake.shutdown().await;
     });
 }
+
+/// Routes `/rls/` to the RLS plugin "rls" and everything else to `c1`.
+fn rls_route_config() -> prost_types::Any {
+    use crate::pb::envoy::config::core::v3 as core_pb;
+    use crate::pb::envoy::config::route::v3 as r;
+    let route = |prefix: &str, spec: r::route_action::ClusterSpecifier| r::Route {
+        r#match: Some(r::RouteMatch {
+            path_specifier: Some(r::route_match::PathSpecifier::Prefix(prefix.into())),
+            ..Default::default()
+        }),
+        action: Some(r::route::Action::Route(r::RouteAction {
+            cluster_specifier: Some(spec),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let rc = r::RouteConfiguration {
+        name: "rc".into(),
+        virtual_hosts: vec![r::VirtualHost {
+            name: "vh".into(),
+            domains: vec!["*".into()],
+            routes: vec![
+                route(
+                    "/rls/",
+                    r::route_action::ClusterSpecifier::ClusterSpecifierPlugin("rls".into()),
+                ),
+                route("/", r::route_action::ClusterSpecifier::Cluster("c1".into())),
+            ],
+            ..Default::default()
+        }],
+        cluster_specifier_plugins: vec![r::ClusterSpecifierPlugin {
+            extension: Some(core_pb::TypedExtensionConfig {
+                name: "rls".into(),
+                typed_config: Some(prost_types::Any {
+                    type_url: "type.googleapis.com/grpc.lookup.v1.RouteLookupClusterSpecifier"
+                        .into(),
+                    value: super::rls::tests::spec_bytes("rls.example.com:443"),
+                }),
+            }),
+            is_optional: false,
+        }],
+        ..Default::default()
+    };
+    crate::resource::testutil::any("envoy.config.route.v3.RouteConfiguration", &rc)
+}
+
+fn rls_child(u: &ResolverUpdate) -> serde_json::Value {
+    let sc: serde_json::Value = serde_json::from_str(u.service_config.as_ref().unwrap()).unwrap();
+    sc["loadBalancingConfig"][0]["xds_cluster_manager_experimental"]["children"]
+        ["cluster_specifier_plugin:rls"]["childPolicy"][0]["rls_experimental"]
+        .clone()
+}
+
+#[test]
+fn rls_targets_subscribed_at_call_time() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        store.set(L, "svc", listener("svc", "rc"));
+        store.set(R, "rc", rls_route_config());
+        store.set(C, "c1", cluster("c1"));
+        store.set(E, "c1", endpoints("c1", &["10.0.0.1:80"]));
+        store.set(C, "target-a", cluster("target-a"));
+        store.set(
+            E,
+            "target-a",
+            endpoints("target-a", &["10.0.7.1:80", "10.0.7.2:80"]),
+        );
+        let fake = Fake::serving(store.clone()).await;
+        let client = fake.client();
+        let mut resolver = XdsResolver::new(&client, "xds:///svc").unwrap();
+        let update = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+        assert_eq!(
+            children_of(&update),
+            ["cluster:c1", "cluster_specifier_plugin:rls"]
+        );
+        let rls = rls_child(&update);
+        assert_eq!(
+            rls["routeLookupConfig"]["lookupService"],
+            "rls.example.com:443"
+        );
+        assert_eq!(rls["childPolicyConfigTargetFieldName"], "cluster");
+        assert_eq!(
+            rls["childPolicy"],
+            serde_json::json!([{"cds_experimental": {"trees": {}}}])
+        );
+
+        // RLS returns target-a: the policy subscribes it, and the next
+        // update carries its tree and endpoints under the plugin.
+        let dynamic = resolver.dynamic_clusters();
+        let sub = dynamic.subscribe("target-a");
+        let update = loop {
+            let u = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+            if !rls_child(&u)["childPolicy"][0]["cds_experimental"]["trees"]["target-a"].is_null() {
+                break u;
+            }
+        };
+        let tree = &rls_child(&update)["childPolicy"][0]["cds_experimental"]["trees"]["target-a"];
+        assert!(
+            tree["childPolicy"][0]["priority_experimental"].is_object(),
+            "{tree}"
+        );
+        let mut under: Vec<Vec<String>> = update
+            .endpoints
+            .iter()
+            .filter(|e| &*e.path[0] == "cluster_specifier_plugin:rls")
+            .map(|e| e.path.iter().map(|p| p.to_string()).collect())
+            .collect();
+        under.sort();
+        assert_eq!(
+            under,
+            vec![
+                vec![
+                    "cluster_specifier_plugin:rls",
+                    "target-a",
+                    "target-a[child0]"
+                ],
+                vec![
+                    "cluster_specifier_plugin:rls",
+                    "target-a",
+                    "target-a[child0]"
+                ],
+            ]
+        );
+
+        // The cds child a target gets (RLS fills in "cluster") runs the
+        // tree: built through the xDS registry, it takes the endpoints.
+        let mut cds = rls_child(&update)["childPolicy"][0].clone();
+        cds["cds_experimental"]["cluster"] = serde_json::json!("target-a");
+        crate::lb::registry(Rc::new(LoadStore::default()))
+            .parse(&serde_json::json!([cds]))
+            .unwrap();
+
+        // Unsubscribed: gone from the next update.
+        drop(sub);
+        let update = loop {
+            let u = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+            if rls_child(&u)["childPolicy"][0]["cds_experimental"]["trees"]["target-a"].is_null() {
+                break u;
+            }
+        };
+        assert!(
+            update
+                .endpoints
+                .iter()
+                .all(|e| &*e.path[0] != "cluster_specifier_plugin:rls")
+        );
+
+        drop((resolver, client));
+        fake.shutdown().await;
+    });
+}

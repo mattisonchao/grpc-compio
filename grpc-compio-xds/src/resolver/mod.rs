@@ -33,7 +33,7 @@ use crate::client::XdsClient;
 use crate::cluster_tree::PriorityNamer;
 use crate::config::{ClusterChildren, ConfigWatcher, XdsConfig};
 use crate::lb::EndpointHealth;
-use crate::routing::{CLUSTER_PREFIX, ChildToken, Released, RouteTable};
+use crate::routing::{CLUSTER_PREFIX, ChildToken, PLUGIN_PREFIX, Released, RouteTable};
 
 /// A target that is not an `xds:` URI, or whose authority the bootstrap
 /// does not know.
@@ -43,6 +43,8 @@ pub struct TargetError {
     target: String,
     reason: String,
 }
+
+mod rls;
 
 /// Resolved LOGICAL_DNS clusters, by cluster.
 type DnsAnswers = BTreeMap<String, Vec<SocketAddr>>;
@@ -82,6 +84,13 @@ pub struct XdsConfigSelector {
 impl ConfigSelector for XdsConfigSelector {}
 
 impl XdsResolver {
+    /// The handle the RLS policy subscribes its targets with (gRFC A74).
+    /// Subscribed clusters' trees and endpoints appear in the next updates,
+    /// under the RLS plugin's cluster manager child.
+    pub fn dynamic_clusters(&self) -> crate::config::DynamicClusters {
+        self.watcher.dynamic_clusters()
+    }
+
     /// A resolver for `target` (`xds:///service` or
     /// `xds://authority/service`) on `client`.
     pub fn new(client: &XdsClient, target: &str) -> Result<Self, TargetError> {
@@ -127,35 +136,29 @@ impl XdsResolver {
         let routes = RouteTable::new(config.clone());
         let current = routes.children();
         for child in &current {
-            let Some(cluster) = child.strip_prefix(CLUSTER_PREFIX) else {
-                continue;
-            };
-            let namer = self.namers.entry(cluster.to_owned()).or_default();
-            let mut endpoints = Vec::new();
-            let cds = match namer.build(&config, cluster, dns) {
-                Ok(tree) => {
-                    for e in &tree.endpoints {
-                        let mut path: Vec<Rc<str>> = vec![child.clone()];
-                        path.extend(e.path.iter().cloned());
-                        endpoints.push(
-                            ResolvedEndpoint::new(e.addresses.iter().copied())
-                                .with_weight(e.weight)
-                                .with_path(path)
-                                .with_attribute(Locality::new(e.locality.0.clone(), e.locality.1))
-                                .with_attribute(EndpointHealth(e.health)),
-                        );
+            let entry = if let Some(cluster) = child.strip_prefix(CLUSTER_PREFIX) {
+                let namer = self.namers.entry(cluster.to_owned()).or_default();
+                let mut endpoints = Vec::new();
+                let cds = match namer.build(&config, cluster, dns) {
+                    Ok(tree) => {
+                        endpoints = endpoints_of(&tree, std::slice::from_ref(child));
+                        json!({"cluster": cluster, "childPolicy": [tree.to_json()]})
                     }
-                    json!({"cluster": cluster, "childPolicy": [tree.to_json()]})
-                }
-                Err(e) => json!({"cluster": cluster, "error": e}),
-            };
-            self.cache.insert(
-                child.clone(),
+                    Err(e) => json!({"cluster": cluster, "error": e}),
+                };
                 (
                     json!({"childPolicy": [{"cds_experimental": cds}]}),
                     endpoints,
-                ),
-            );
+                )
+            } else if let Some(plugin) = child.strip_prefix(PLUGIN_PREFIX) {
+                match self.plugin_child(&config, child, plugin, dns) {
+                    Some(entry) => entry,
+                    None => continue,
+                }
+            } else {
+                continue;
+            };
+            self.cache.insert(child.clone(), entry);
         }
 
         // The previous table goes now; children it routed to that calls
@@ -176,11 +179,12 @@ impl XdsResolver {
         }
         self.tracked = tracked;
         self.cache.retain(|c, _| self.tracked.contains_key(c));
-        let clusters: Vec<String> = self
+        let mut clusters: Vec<String> = self
             .tracked
             .keys()
             .filter_map(|c| c.strip_prefix(CLUSTER_PREFIX).map(str::to_owned))
             .collect();
+        clusters.extend(config.dynamic_clusters.iter().cloned());
         // Clusters gone for good start over if they come back.
         self.namers.retain(|c, _| clusters.contains(c));
 
@@ -197,6 +201,73 @@ impl XdsResolver {
             .with_service_config(service_config.to_string())
             .with_config_selector(Rc::new(XdsConfigSelector { routes }))
     }
+
+    /// The cluster manager entry of an RLS cluster specifier plugin (gRFC
+    /// A37): `rls_experimental` with a `cds_experimental` child template that
+    /// carries the trees of the clusters subscribed at call time (gRFC A74),
+    /// and their endpoints under `<plugin child>/<cluster>`. `None` when the
+    /// plugin's config can't be used (calls routed to it then fail).
+    fn plugin_child(
+        &mut self,
+        config: &Rc<XdsConfig>,
+        child: &Rc<str>,
+        plugin: &str,
+        dns: &BTreeMap<String, Vec<SocketAddr>>,
+    ) -> Option<(Value, Vec<ResolvedEndpoint>)> {
+        let spec = config.route_config.cluster_specifier_plugins.get(plugin)?;
+        let route_lookup_config = match rls::route_lookup_config_json(&spec.config) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(plugin, error = %e, "unusable RLS plugin config");
+                return None;
+            }
+        };
+        let mut trees = serde_json::Map::new();
+        let mut endpoints = Vec::new();
+        for name in &config.dynamic_clusters {
+            if !config.clusters.contains_key(name) {
+                // Not answered yet: its cds child waits.
+                continue;
+            }
+            let namer = self.namers.entry(name.clone()).or_default();
+            let tree = match namer.build(config, name, dns) {
+                Ok(tree) => {
+                    endpoints.extend(endpoints_of(
+                        &tree,
+                        &[child.clone(), Rc::from(name.as_str())],
+                    ));
+                    json!({"childPolicy": [tree.to_json()]})
+                }
+                Err(e) => json!({"error": e}),
+            };
+            trees.insert(name.clone(), tree);
+        }
+        let rls = json!({"rls_experimental": {
+            "routeLookupConfig": route_lookup_config,
+            "childPolicy": [{"cds_experimental": {"trees": trees}}],
+            "childPolicyConfigTargetFieldName": "cluster",
+        }});
+        Some((json!({"childPolicy": [rls]}), endpoints))
+    }
+}
+
+/// The endpoints of a cluster tree, under `prefix`.
+fn endpoints_of(
+    tree: &crate::cluster_tree::ClusterTree,
+    prefix: &[Rc<str>],
+) -> Vec<ResolvedEndpoint> {
+    tree.endpoints
+        .iter()
+        .map(|e| {
+            let mut path: Vec<Rc<str>> = prefix.to_vec();
+            path.extend(e.path.iter().cloned());
+            ResolvedEndpoint::new(e.addresses.iter().copied())
+                .with_weight(e.weight)
+                .with_path(path)
+                .with_attribute(Locality::new(e.locality.0.clone(), e.locality.1))
+                .with_attribute(EndpointHealth(e.health))
+        })
+        .collect()
 }
 
 /// Resolves the LOGICAL_DNS clusters of `config`.
