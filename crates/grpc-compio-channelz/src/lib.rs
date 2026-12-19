@@ -34,6 +34,9 @@
 //!
 //! [channelz]: https://github.com/grpc/proposal/blob/master/A14-channelz.md
 
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 pub mod admin;
 pub mod pb;
 mod service;

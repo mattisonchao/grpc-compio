@@ -5,6 +5,9 @@
 //! the configured key builders) are looked up, the answer is cached, and
 //! the call goes to a channel to the target.
 
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 mod cache;
 mod channel;
 mod config;

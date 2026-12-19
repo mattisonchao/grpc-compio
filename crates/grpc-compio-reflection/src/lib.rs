@@ -33,6 +33,9 @@
 //!
 //! [server reflection]: https://github.com/grpc/grpc/blob/master/doc/server-reflection.md
 
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 pub mod pb;
 #[cfg(feature = "server")]
 pub mod server;

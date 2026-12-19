@@ -10,6 +10,10 @@ repository.workspace = true
 keywords = ["grpc", "xds", "envoy", "compio", "thread-per-core"]
 categories.workspace = true
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 # A small xDS management server (ADS over a store of resources, and JSON
 # scenarios), for tests and interop.

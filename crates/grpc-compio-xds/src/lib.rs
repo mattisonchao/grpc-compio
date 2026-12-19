@@ -16,6 +16,9 @@
 //! The client runs on one core and is `!Send`, like the rest of
 //! grpc-compio's per-core types.
 
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 pub mod bootstrap;
 pub(crate) mod certs;
 pub mod client;

@@ -51,6 +51,9 @@
 //! [A51]: https://github.com/grpc/proposal/blob/master/A51-custom-backend-metrics.md
 //! [A64]: https://github.com/grpc/proposal/blob/master/A64-lrs-custom-metrics.md
 
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 pub mod client;
 pub mod pb;
 mod report;

@@ -10,6 +10,10 @@ repository.workspace = true
 keywords = ["grpc", "orca", "load-balancing", "compio", "metrics"]
 categories.workspace = true
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 futures-core.workspace = true
 grpc-compio = { workspace = true, features = ["default"] }

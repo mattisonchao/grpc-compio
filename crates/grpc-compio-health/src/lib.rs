@@ -31,6 +31,9 @@
 //!
 //! [gRPC health checking protocol]: https://github.com/grpc/grpc/blob/master/doc/health-checking.md
 
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 use std::fmt;
 
 #[cfg(feature = "client")]

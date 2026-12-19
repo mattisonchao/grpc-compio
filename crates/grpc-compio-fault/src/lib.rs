@@ -14,6 +14,9 @@
 //!   call: it waits out the delay (within the call's deadline), then
 //!   fails the call or starts it.
 
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 mod config;
 
 use std::cell::Cell;
