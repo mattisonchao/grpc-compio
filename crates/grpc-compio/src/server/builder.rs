@@ -27,7 +27,7 @@ use crate::server::{
     trailers_only,
 };
 use crate::service::{
-    CallObserver, Layer, Next, Observer, OverloadEvent, ServerLayers, panic_message,
+    CallObserver, CallType, Layer, Next, Observer, OverloadEvent, ServerLayers, panic_message,
 };
 use crate::trace::CallTrace;
 use crate::transport::Error;
@@ -1031,9 +1031,6 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         .get::<CallArrived>()
         .map(|arrived| arrived.0);
     let mut trace = CallTrace::server(path, peer, call_type, from.parent, arrived);
-    if let Some(call_type) = call_type {
-        head.extensions.insert(call_type);
-    }
     let observed = routes
         .observer
         .start(&mut head, call_type, deadline, from.socket);
@@ -1049,16 +1046,12 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
             let span = trace.span().clone();
             state.trace(trace);
             let panics = (routes.handler_panics, routes.panicked.clone());
-            let layers = routes.layers.get().cloned();
-            let task = run_call(
+            let route = Route {
                 service,
-                layers,
-                head,
-                state,
-                deadline,
-                panics,
-                (open, running),
-            );
+                layers: routes.layers.get().cloned(),
+                call_type,
+            };
+            let task = run_call(route, head, state, deadline, panics, (open, running));
             rt::spawn(task.instrument(span)).detach();
         }
         None => {
@@ -1087,12 +1080,18 @@ fn split_path(path: &str) -> Option<(&str, &str)> {
     path.strip_prefix('/')?.rsplit_once('/')
 }
 
+/// Where a call goes: its service, the layers before it, and its kind.
+struct Route {
+    service: Rc<dyn DynService>,
+    layers: Option<Rc<[Rc<dyn crate::service::DynLayer>]>>,
+    call_type: Option<CallType>,
+}
+
 /// One call, from the handler's start to the status going out. `_open`
 /// lives as long as the call. A handler that panics ends the call
 /// `Unknown`; then `panics` says what becomes of the panic.
 async fn run_call<S: ServerStream, G>(
-    service: Rc<dyn DynService>,
-    layers: Option<Rc<[Rc<dyn crate::service::DynLayer>]>>,
+    route: Route,
     head: http::request::Parts,
     state: CallState<S>,
     deadline: Option<Instant>,
@@ -1101,7 +1100,17 @@ async fn run_call<S: ServerStream, G>(
 ) {
     let method = head.uri.clone();
     let state = Rc::new(RefCell::new(state));
-    let call = Call::new(head, deadline, state.clone() as Rc<dyn CallHandle>);
+    let Route {
+        service,
+        layers,
+        call_type,
+    } = route;
+    let call = Call::new(
+        head,
+        deadline,
+        call_type,
+        state.clone() as Rc<dyn CallHandle>,
+    );
     // Made on the first poll, so a panic while making it is caught too.
     let handler = async move {
         match &layers {

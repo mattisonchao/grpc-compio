@@ -83,6 +83,7 @@ pub trait Service: 'static {
 pub struct Call {
     head: request::Parts,
     deadline: Option<Instant>,
+    call_type: Option<CallType>,
     /// The request messages.
     pub requests: Requests,
     /// The response messages.
@@ -102,11 +103,13 @@ impl Call {
     pub(crate) fn new(
         head: request::Parts,
         deadline: Option<Instant>,
+        call_type: Option<CallType>,
         state: Rc<dyn CallHandle>,
     ) -> Self {
         Call {
             head,
             deadline,
+            call_type,
             requests: Requests {
                 call: state.clone(),
             },
@@ -161,7 +164,7 @@ impl Call {
     /// The kind of method called, when the service knows it (generated
     /// services do; see [`Service::call_type`]).
     pub fn call_type(&self) -> Option<CallType> {
-        self.head.extensions.get::<CallType>().copied()
+        self.call_type
     }
 
     /// Has `hook` see this call's messages, response headers and end from
