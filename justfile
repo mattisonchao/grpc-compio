@@ -132,6 +132,12 @@ interop-obs *args: interop-build
 bench *args:
     benches/run.sh {{args}}
 
+# Run gRPC's benchmark scenarios with C++'s qps driver: grpc-compio's and
+# C++'s workers as servers and clients (builds the worker first).
+bench-qps *args:
+    cargo build --release -p benches --bin qps-worker
+    benches/qps/run.sh {{args}}
+
 # Check that every published crate packages and builds.
 publish-check:
     cargo publish --dry-run --workspace

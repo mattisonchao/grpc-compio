@@ -1,0 +1,64 @@
+{
+  "scenarios": [
+    {
+      "name": "unary_ping_pong",
+      "warmup_seconds": 2, "benchmark_seconds": 5, "num_servers": 1, "num_clients": 1,
+      "server_config": {"server_type": "ASYNC_SERVER", "async_server_threads": 1},
+      "client_config": {"client_type": "ASYNC_CLIENT", "async_client_threads": 1,
+        "client_channels": 1, "outstanding_rpcs_per_channel": 1, "rpc_type": "UNARY",
+        "load_params": {"closed_loop": {}},
+        "payload_config": {"simple_params": {"req_size": 0, "resp_size": 0}},
+        "histogram_params": {"resolution": 0.01, "max_possible": 60000000000}}
+    },
+    {
+      "name": "unary_qps",
+      "warmup_seconds": 2, "benchmark_seconds": 5, "num_servers": 1, "num_clients": 1,
+      "server_config": {"server_type": "ASYNC_SERVER", "async_server_threads": 4},
+      "client_config": {"client_type": "ASYNC_CLIENT", "async_client_threads": 4,
+        "client_channels": 16, "outstanding_rpcs_per_channel": 16, "rpc_type": "UNARY",
+        "load_params": {"closed_loop": {}},
+        "payload_config": {"simple_params": {"req_size": 0, "resp_size": 0}},
+        "histogram_params": {"resolution": 0.01, "max_possible": 60000000000}}
+    },
+    {
+      "name": "streaming_ping_pong",
+      "warmup_seconds": 2, "benchmark_seconds": 5, "num_servers": 1, "num_clients": 1,
+      "server_config": {"server_type": "ASYNC_SERVER", "async_server_threads": 1},
+      "client_config": {"client_type": "ASYNC_CLIENT", "async_client_threads": 1,
+        "client_channels": 1, "outstanding_rpcs_per_channel": 1, "rpc_type": "STREAMING",
+        "load_params": {"closed_loop": {}},
+        "payload_config": {"simple_params": {"req_size": 0, "resp_size": 0}},
+        "histogram_params": {"resolution": 0.01, "max_possible": 60000000000}}
+    },
+    {
+      "name": "streaming_qps",
+      "warmup_seconds": 2, "benchmark_seconds": 5, "num_servers": 1, "num_clients": 1,
+      "server_config": {"server_type": "ASYNC_SERVER", "async_server_threads": 4},
+      "client_config": {"client_type": "ASYNC_CLIENT", "async_client_threads": 4,
+        "client_channels": 16, "outstanding_rpcs_per_channel": 16, "rpc_type": "STREAMING",
+        "load_params": {"closed_loop": {}},
+        "payload_config": {"simple_params": {"req_size": 0, "resp_size": 0}},
+        "histogram_params": {"resolution": 0.01, "max_possible": 60000000000}}
+    },
+    {
+      "name": "unary_qps_1KiB",
+      "warmup_seconds": 2, "benchmark_seconds": 5, "num_servers": 1, "num_clients": 1,
+      "server_config": {"server_type": "ASYNC_SERVER", "async_server_threads": 4},
+      "client_config": {"client_type": "ASYNC_CLIENT", "async_client_threads": 4,
+        "client_channels": 16, "outstanding_rpcs_per_channel": 16, "rpc_type": "UNARY",
+        "load_params": {"closed_loop": {}},
+        "payload_config": {"simple_params": {"req_size": 1024, "resp_size": 1024}},
+        "histogram_params": {"resolution": 0.01, "max_possible": 60000000000}}
+    },
+    {
+      "name": "streaming_qps_64KiB",
+      "warmup_seconds": 2, "benchmark_seconds": 5, "num_servers": 1, "num_clients": 1,
+      "server_config": {"server_type": "ASYNC_SERVER", "async_server_threads": 4},
+      "client_config": {"client_type": "ASYNC_CLIENT", "async_client_threads": 4,
+        "client_channels": 4, "outstanding_rpcs_per_channel": 4, "rpc_type": "STREAMING",
+        "load_params": {"closed_loop": {}},
+        "payload_config": {"simple_params": {"req_size": 65536, "resp_size": 65536}},
+        "histogram_params": {"resolution": 0.01, "max_possible": 60000000000}}
+    }
+  ]
+}
