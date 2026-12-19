@@ -32,6 +32,8 @@ const MS: Duration = Duration::from_millis(1);
 struct Attempt {
     /// Its `grpc-previous-rpc-attempts`.
     previous: Option<String>,
+    /// Its `grpc-timeout`.
+    timeout: Option<String>,
     /// The request messages it read.
     messages: Vec<Bytes>,
     /// Whether its handler ran to the end (else it was cancelled).
@@ -79,6 +81,10 @@ async fn handle(
             previous: call
                 .headers()
                 .get("grpc-previous-rpc-attempts")
+                .map(|v| v.to_str().unwrap().to_owned()),
+            timeout: call
+                .headers()
+                .get("grpc-timeout")
                 .map(|v| v.to_str().unwrap().to_owned()),
             ..Attempt::default()
         });
@@ -193,6 +199,48 @@ fn retries_until_an_attempt_succeeds() {
             attempts
                 .iter()
                 .all(|a| a.messages.len() == 1 && a.messages[0] == attempts[0].messages[0])
+        );
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+/// Each attempt sends the time left until the call's deadline as it opens,
+/// so a retry after a pushback sends less.
+#[test]
+fn each_attempt_sends_the_time_left() {
+    use crate::timeout::timeout_of;
+    rt::test(|| async {
+        let (server, attempts) = serve(|n| {
+            if n == 0 {
+                Answer::Pushback("500")
+            } else {
+                Answer::Ok
+            }
+        })
+        .await;
+        let channel = with_config(&server, RETRY, None);
+        let mut request = Request::new(Blob { data: vec![7] });
+        request.set_timeout(Duration::from_secs(10));
+        let reply = Client::new(channel.clone())
+            .unary(request, &path("Call"), ProstCodec::<Blob, Blob>::default())
+            .await
+            .unwrap();
+        assert_eq!(reply.into_inner().data, [1]);
+        let sent: Vec<Duration> = attempts
+            .borrow()
+            .iter()
+            .map(|a| timeout_of(a.timeout.as_deref().expect("grpc-timeout")))
+            .collect();
+        assert_eq!(sent.len(), 2);
+        let second = Duration::from_secs(10) - 500 * MS;
+        assert!(
+            sent[0] <= Duration::from_secs(10) && sent[0] > second,
+            "{sent:?}"
+        );
+        assert!(
+            sent[1] <= second && sent[1] > Duration::from_secs(5),
+            "{sent:?}"
         );
         drop(channel);
         server.shutdown().await;

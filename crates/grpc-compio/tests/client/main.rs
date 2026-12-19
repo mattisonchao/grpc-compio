@@ -24,3 +24,4 @@ mod proxy;
 mod resolver;
 mod retry;
 mod targets;
+mod timeout;

@@ -283,7 +283,7 @@ impl ChannelShared {
             self.start();
             // Waking the channel starts its resolver.
             self.commands.push(Command::ExitIdle);
-            let (deadline, _) = deadline_of(&metadata, self.default_timeout);
+            let deadline = deadline_of(&metadata, self.default_timeout);
             let closes = self.closes.get();
             let resolved = async {
                 loop {
@@ -311,7 +311,7 @@ impl ChannelShared {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let (deadline, timeout_header) = deadline_of(&metadata, default_timeout);
+        let deadline = deadline_of(&metadata, default_timeout);
         let wait_for_ready = asked_to_wait || config.wait_for_ready == Some(true);
         let max_response = config
             .max_response_message_bytes
@@ -362,14 +362,7 @@ impl ChannelShared {
             wait_for_ready,
         };
         let opened = self
-            .open(
-                &target,
-                metadata,
-                deadline,
-                cancel.as_ref(),
-                timeout_header,
-                &mut tally,
-            )
+            .open(&target, metadata, deadline, cancel.as_ref(), &mut tally)
             .await;
         let (stream, uri, headers, chosen) = match opened {
             Ok(opened) => opened,
@@ -387,6 +380,7 @@ impl ChannelShared {
             wait_for_ready,
             extensions: extensions.clone(),
             filters: filters.clone(),
+            deadline,
         });
         let on_headers = filters.clone().map(|filters| -> HeadersHook {
             Box::new(move |headers: &mut MetadataMap| filters.response_headers(headers))
@@ -439,7 +433,6 @@ impl ChannelShared {
         metadata: MetadataMap,
         deadline: Option<Instant>,
         cancel: Option<&CancellationHandle>,
-        timeout_header: Option<Duration>,
         tally: &mut CallTally,
     ) -> Result<(Box<dyn CallStream>, Uri, HeaderMap, Chosen), Status> {
         let work = async {
@@ -452,18 +445,12 @@ impl ChannelShared {
             Some(added) => with_pick_metadata(metadata, added),
             None => metadata,
         };
-        let (uri, headers) = head_of(
-            &chosen.subchannel.endpoint,
-            target.path,
-            metadata,
-            timeout_header,
-        )?;
+        let (uri, headers) = head_of(&chosen.subchannel.endpoint, target.path, metadata)?;
         let mut tried = false;
         loop {
-            let opened = chosen
-                .transport
-                .clone()
-                .open(request_head(uri.clone(), headers.clone()));
+            let mut head = request_head(uri.clone(), headers.clone());
+            send_time_left(head.headers_mut(), deadline);
+            let opened = chosen.transport.clone().open(head);
             match bounded(deadline, cancel, opened).await {
                 Ok(stream) => return Ok((stream, uri, headers, chosen)),
                 // The server is closing the connection (GOAWAY): the stream
@@ -696,6 +683,9 @@ struct Retry {
     /// The call's extensions, which each attempt's pick sees too.
     extensions: http::Extensions,
     filters: Option<Filters>,
+    /// The call's deadline, which each attempt's `grpc-timeout` counts
+    /// down to.
+    deadline: Option<Instant>,
 }
 
 impl Reopen for Retry {
@@ -712,6 +702,7 @@ impl Reopen for Retry {
         let path = self.path.clone();
         let wait_for_ready = self.wait_for_ready;
         let extensions = self.extensions.clone();
+        let deadline = self.deadline;
         Box::pin(async move {
             let metadata = MetadataMap::from_headers(head.headers().clone());
             let info = PickInfo::new(&path, &metadata, &extensions);
@@ -720,6 +711,7 @@ impl Reopen for Retry {
                 let metadata = MetadataMap::from_headers(std::mem::take(head.headers_mut()));
                 *head.headers_mut() = with_pick_metadata(metadata, added).into_headers();
             }
+            send_time_left(head.headers_mut(), deadline);
             chosen.transport.open(head).await
         })
     }
@@ -800,22 +792,30 @@ async fn bounded<T>(
 }
 
 /// The call's deadline: from `grpc-timeout` in its metadata (written by
-/// `Request::set_timeout`), or the endpoint's default, whichever is sooner;
-/// and the `grpc-timeout` to send when the default is the sooner one.
-fn deadline_of(
-    metadata: &MetadataMap,
-    default: Option<Duration>,
-) -> (Option<Instant>, Option<Duration>) {
+/// `Request::set_timeout`), or the endpoint's default, whichever is sooner.
+fn deadline_of(metadata: &MetadataMap, default: Option<Duration>) -> Option<Instant> {
     let requested = metadata
         .get("grpc-timeout")
         .and_then(|v| crate::timeout::decode_timeout(v.as_encoded_bytes()));
-    let (timeout, header) = match (requested, default) {
-        (Some(asked), Some(default)) if default < asked => (Some(default), Some(default)),
-        (Some(asked), _) => (Some(asked), None),
-        (None, Some(default)) => (Some(default), Some(default)),
-        (None, None) => (None, None),
+    let timeout = match (requested, default) {
+        (Some(asked), Some(default)) => Some(asked.min(default)),
+        (asked, default) => asked.or(default),
     };
-    (timeout.map(|t| rt::now() + t), header)
+    timeout.map(|t| rt::now() + t)
+}
+
+/// Sets a stream's `grpc-timeout` to the time left until the call's
+/// `deadline` as the stream opens, so the server's deadline is never later
+/// than the client's: the time spent connecting, picking and on earlier
+/// attempts is gone. As grpc-go and gRPC C++ send it.
+fn send_time_left(headers: &mut HeaderMap, deadline: Option<Instant>) {
+    let Some(deadline) = deadline else {
+        return;
+    };
+    let left = deadline.saturating_duration_since(rt::now());
+    if let Ok(value) = HeaderValue::try_from(crate::timeout::encode_timeout(left)) {
+        headers.insert("grpc-timeout", value);
+    }
 }
 
 /// The request's URI and headers, for a call to `path` on `endpoint`.
@@ -837,7 +837,6 @@ pub(super) fn head_of(
     endpoint: &Endpoint,
     path: &str,
     metadata: MetadataMap,
-    timeout: Option<Duration>,
 ) -> Result<(Uri, HeaderMap), Status> {
     let mut uri = endpoint.uri().clone().into_parts();
     uri.scheme = Some(if endpoint.is_tls() {
@@ -865,11 +864,6 @@ pub(super) fn head_of(
         None => ours,
     };
     headers.insert(header::USER_AGENT, agent);
-    if let Some(timeout) = timeout
-        && let Ok(value) = HeaderValue::try_from(crate::timeout::encode_timeout(timeout))
-    {
-        headers.insert("grpc-timeout", value);
-    }
     Ok((uri, headers))
 }
 
