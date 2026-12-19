@@ -26,6 +26,7 @@ fn main() -> std::io::Result<()> {
         "envoy/extensions/filters/http/rbac/v3/rbac.proto",
         "envoy/extensions/filters/http/stateful_session/v3/stateful_session.proto",
         "envoy/extensions/http/stateful_session/cookie/v3/cookie.proto",
+        "grpc/lookup/v1/rls_config.proto",
         "google/rpc/status.proto",
     ];
     // The protos' comments are not valid rustdoc (some would even run as
