@@ -51,3 +51,7 @@ required-features = ["client", "server"]
 [[test]]
 name = "server"
 required-features = ["client", "server"]
+
+[[test]]
+name = "layers"
+required-features = ["client", "server"]
