@@ -162,11 +162,23 @@ impl TestService for Interop {
     ) -> Result<Response<Self::FullDuplexCallStream>, Status> {
         let peer = request.remote_addr();
         let metadata = request.metadata().clone();
+        let mut requests = request.into_inner();
+        // Read the first request before answering: if it asks for a status,
+        // the call fails before any response headers are sent, so the client
+        // sees the error on the call itself.
+        let first = requests.message().await?;
+        let mut pending = VecDeque::new();
+        if let Some(req) = &first {
+            if let Some(status) = requested_status(req.response_status.as_ref(), &metadata) {
+                return Err(status);
+            }
+            pending.extend(req.response_parameters.iter().cloned());
+        }
         let state = Duplex {
-            requests: request.into_inner(),
-            pending: VecDeque::new(),
+            requests,
+            pending,
             metadata: metadata.clone(),
-            done: false,
+            done: first.is_none(),
         };
         // Answers each request as it arrives, so ping-pong works.
         let responses = stream::unfold(state, move |mut s| async move {
