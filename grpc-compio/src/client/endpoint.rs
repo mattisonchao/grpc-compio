@@ -53,6 +53,8 @@ pub struct Endpoint {
     user_agent: HeaderValue,
     #[cfg(feature = "tls")]
     tls: Option<crate::transport::tls::ClientTls>,
+    #[cfg(feature = "http3")]
+    http3: bool,
 }
 
 impl Endpoint {
@@ -91,6 +93,8 @@ impl Endpoint {
             max_connections: 1,
             #[cfg(feature = "tls")]
             tls: None,
+            #[cfg(feature = "http3")]
+            http3: false,
         }
     }
 
@@ -267,6 +271,26 @@ impl Endpoint {
             return true;
         }
         self.uri.scheme_str() == Some("https")
+    }
+
+    /// Makes calls over HTTP/3 (QUIC) instead of HTTP/2. Experimental.
+    ///
+    /// HTTP/3 runs over TLS only: set the client's TLS with
+    /// [`tls_config`](Self::tls_config), as for HTTP/2 over TLS; the server
+    /// must select `h3` with ALPN. Requests go with the `https` scheme. The
+    /// windows apply to QUIC, and QUIC pings keep the connection alive:
+    /// every keep-alive interval, or every 15 s without one, since QUIC
+    /// closes a connection that is quiet for 30 s.
+    #[cfg(feature = "http3")]
+    pub fn http3(mut self, enabled: bool) -> Self {
+        self.http3 = enabled;
+        self
+    }
+
+    /// Whether calls go over HTTP/3.
+    #[cfg(feature = "http3")]
+    pub(crate) fn is_http3(&self) -> bool {
+        self.http3
     }
 
     /// Connects now, returning a channel once the connection is up.

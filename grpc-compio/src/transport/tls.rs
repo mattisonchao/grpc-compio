@@ -389,6 +389,22 @@ impl fmt::Debug for ClientTls {
     }
 }
 
+#[cfg(feature = "http3")]
+impl ClientTls {
+    /// The rustls configuration, for QUIC, with ALPN `protocol` instead of
+    /// `h2`.
+    pub(crate) fn rustls_config(&self, protocol: &[u8]) -> ClientConfig {
+        let mut config = ClientConfig::clone(self.connector.config());
+        config.alpn_protocols = vec![protocol.to_vec()];
+        config
+    }
+
+    /// The name the server's certificate must have.
+    pub(crate) fn server_name(&self) -> &ServerName<'static> {
+        &self.server_name
+    }
+}
+
 impl ClientTls {
     /// Runs the client's side of the handshake on `io`. Fails if the server
     /// didn't select HTTP/2 with ALPN, as grpc-go does.

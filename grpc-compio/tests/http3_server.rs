@@ -73,7 +73,8 @@ struct Running {
 }
 
 async fn start() -> (Running, rustls::ClientConfig) {
-    let (server_tls, client_tls) = certs::pair();
+    let pki = certs::Pki::new();
+    let (server_tls, client_tls) = (pki.rustls_server(), pki.rustls_client());
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let addr = socket.local_addr().unwrap();
     let stop = Trigger::default();

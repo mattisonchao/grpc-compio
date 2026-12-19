@@ -79,3 +79,7 @@ required-features = ["tls"]
 [[test]]
 name = "http3_server"
 required-features = ["http3"]
+
+[[test]]
+name = "http3"
+required-features = ["http3"]

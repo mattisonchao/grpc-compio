@@ -11,6 +11,8 @@ mod connection;
 mod endpoint;
 mod grpc;
 mod http2;
+#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+mod http3;
 mod resolver;
 pub mod service_config;
 mod stream;

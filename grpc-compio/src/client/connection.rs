@@ -397,6 +397,13 @@ async fn connect(
     endpoint: &Endpoint,
     address: Option<SocketAddr>,
 ) -> Result<Rc<dyn ClientTransport>, Status> {
+    #[cfg(feature = "http3")]
+    if endpoint.is_http3() {
+        #[cfg(not(grpc_compio_sim))]
+        return super::http3::connect(endpoint, address).await;
+        #[cfg(grpc_compio_sim)]
+        return Err(unavailable("HTTP/3 is not simulated".to_owned()));
+    }
     let addrs = match (address, endpoint.target()) {
         (Some(address), _) => vec![address],
         #[cfg(unix)]
