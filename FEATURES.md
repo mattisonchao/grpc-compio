@@ -29,7 +29,7 @@ Phases: **0.1** fundamentals · **0.2** core routing and platform basics · **0.
 | HTTP CONNECT proxy | `handshaker` | `internal/proxyattributes` | `name_resolution/proxy_resolver.rs` / – | 0.3 |
 | Compression (gzip, deflate, zstd) | `lib/compression` | `encoding/gzip` | `codec/compression` / yes | 0.2 |
 | Chaotic-good transport (experimental, C++ only) | `ext/transport/chaotic_good` | – | – / – | R |
-| HTTP/3 over QUIC (`compio-quic`) | – | – | – / – | 0.2 (experimental `http3` feature; not yet in gRPC's official spec) |
+| HTTP/3 over QUIC (`compio-quic`) | – | – | – / – | 0.2 (experimental `http3` feature; gRFC G2, implemented only by grpc-dotnet; grpc-java via Cronet on Android; Rust: the experimental `tonic-h3`) |
 | Mitigation engine | `mitigation_engine` | – | – / – | R (purpose to be checked) |
 
 ## API and extension points

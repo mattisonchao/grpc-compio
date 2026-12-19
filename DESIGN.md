@@ -153,11 +153,11 @@ Above this line, the code doesn't know which transport it runs on: `Streaming`, 
 - cancellation and deadlines: they map to stream resets on both,
 - core routing (section 9): only the way a connection reaches a core differs. With QUIC, a core can be chosen through the connection ID.
 
-The interface stays crate-private until a second network transport exists, so its shape can still change. gRPC over HTTP/3 is not yet part of gRPC's official protocol spec, so it ships in 0.2 behind an experimental `http3` feature (on `compio-quic` with its `h3` support). It keeps the gRPC format: the same headers, 5-byte-prefixed messages and trailers, carried by HTTP/3 instead of HTTP/2. Servers keep serving h2 for every other client.
+The interface stays crate-private until a second network transport exists, so its shape can still change. gRPC over HTTP/3 is specified by gRFC G2 ("gRPC over HTTP/3", status Implemented), but only grpc-dotnet implements it so far. So it ships in 0.2 behind an experimental `http3` feature (on `compio-quic` with its `h3` support). It keeps the gRPC format: the same headers, 5-byte-prefixed messages and trailers, carried by HTTP/3 instead of HTTP/2. Servers keep serving h2 for every other client.
 
 ### HTTP/3 between grpc-compio peers (0.2, experimental)
 
-Other gRPC implementations don't speak gRPC over HTTP/3 yet, so the first users are our own client and server. That covers a Rust client talking to a grpc-compio server, and grpc-compio servers talking to each other (for example, replication).
+Among other gRPC implementations only grpc-dotnet speaks gRPC over HTTP/3 (G2). grpc-go, grpc-java (except through Cronet on Android) and gRPC C++ do not. So the first users are our own client and server. That covers a Rust client talking to a grpc-compio server, and grpc-compio servers talking to each other (for example, replication).
 
 - **One server, both transports.** A server can listen on TCP (h2) and on UDP (HTTP/3) on the same port number. The same services and the same per-core model serve both. Go, Java, C++ and tonic clients keep using h2 with no change.
 - **How a client finds out:**
@@ -165,7 +165,7 @@ Other gRPC implementations don't speak gRPC over HTTP/3 yet, so the first users 
   - automatically: the server adds `alt-svc: h3=":<port>"` to its h2 responses, the standard way HTTP advertises HTTP/3. The client caches it per server (for the `ma` lifetime it gives) and moves new calls to HTTP/3.
 - **Fallback:** if UDP is blocked or the QUIC handshake fails, the client keeps using h2 and tries HTTP/3 again later with backoff. A call never fails just because QUIC is unavailable. Calls that are already running stay on their connection.
 - **Per core:** each core runs its own QUIC endpoint on the shared UDP port (reuse-port), and later core routing can steer by QUIC connection ID.
-- **Tested** with our client against our server across the whole in-process and deterministic suites, plus a fallback test with UDP blocked. Once grpc-dotnet or another implementation's gRPC-over-HTTP/3 is stable, we add it to the interop matrix.
+- **Tested** with our client against our server across the whole in-process and deterministic suites, plus a fallback test with UDP blocked. grpc-dotnet joins the interop matrix for HTTP/3 (it implements G2), and others are added when they support it.
 
 ## 6. Server
 
