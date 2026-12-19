@@ -743,6 +743,172 @@ pub(crate) mod tests {
         );
     }
 
+    /// A dependency state at a route config that sends `/a` to `c1` and
+    /// everything else to `c2`, with both clusters still unanswered.
+    fn two_clusters() -> Dependencies {
+        let mut d = Dependencies::new("lis", "a.com");
+        d.start();
+        d.on_listener(
+            "lis",
+            Answer::Data(listener("lis", RouteSource::Rds("rc".into()))),
+        );
+        d.on_route(
+            "rc",
+            Answer::Data(route_config(
+                "rc",
+                vec![(
+                    &["*"],
+                    vec![
+                        prefix_route("/a", forward(ClusterTarget::Cluster("c1".into()))),
+                        prefix_route("/", forward(ClusterTarget::Cluster("c2".into()))),
+                    ],
+                )],
+            )),
+        );
+        d
+    }
+
+    fn with_service(name: &str, service: &str) -> Rc<Cluster> {
+        cluster(
+            name,
+            ClusterKind::Eds {
+                service_name: Some(service.into()),
+            },
+        )
+    }
+
+    #[test]
+    fn clusters_sharing_an_eds_service_watch_it_once() {
+        let mut d = two_clusters();
+        let ch = d.on_cluster("c1", Answer::Data(with_service("c1", "shared")));
+        assert_eq!(ch.watch, vec![key(E, "shared")]);
+        let ch = d.on_cluster("c2", Answer::Data(with_service("c2", "shared")));
+        assert!(ch.watch.is_empty());
+        let ch = d.on_endpoints("shared", Answer::Data(cla("shared")));
+        let config = ch.config.unwrap().unwrap();
+        for c in ["c1", "c2"] {
+            assert!(matches!(
+                &config.clusters[c],
+                Ok(ClusterConfig {
+                    children: ClusterChildren::Endpoints(Ok(_)),
+                    ..
+                })
+            ));
+        }
+        // One cluster moves away: the shared watch stays for the other.
+        let ch = d.on_cluster("c1", Answer::Data(with_service("c1", "own")));
+        assert_eq!(ch.watch, vec![key(E, "own")]);
+        assert!(ch.unwatch.is_empty());
+        assert!(ch.config.is_none(), "waits for the new endpoints");
+    }
+
+    #[test]
+    fn a_cluster_changing_type_changes_its_watches() {
+        let mut d = two_clusters();
+        d.on_cluster("c1", Answer::Data(eds("c1")));
+        d.on_cluster("c2", Answer::Data(eds("c2")));
+        d.on_endpoints("c1", Answer::Data(cla("c1")));
+        assert!(
+            d.on_endpoints("c2", Answer::Data(cla("c2")))
+                .config
+                .is_some()
+        );
+
+        // EDS to LOGICAL_DNS: no more endpoint watch, complete at once.
+        let dns = cluster(
+            "c1",
+            ClusterKind::LogicalDns {
+                host: "h".into(),
+                port: 1,
+            },
+        );
+        let ch = d.on_cluster("c1", Answer::Data(dns));
+        assert_eq!(ch.unwatch, vec![key(E, "c1")]);
+        let config = ch.config.unwrap().unwrap();
+        assert!(matches!(
+            &config.clusters["c1"],
+            Ok(ClusterConfig {
+                children: ClusterChildren::Dns { .. },
+                ..
+            })
+        ));
+
+        // LOGICAL_DNS to aggregate over a new cluster: waits for it.
+        let agg = cluster(
+            "c1",
+            ClusterKind::Aggregate {
+                clusters: vec!["c3".into()],
+            },
+        );
+        let ch = d.on_cluster("c1", Answer::Data(agg));
+        assert_eq!(ch.watch, vec![key(C, "c3")]);
+        assert!(ch.config.is_none());
+        let ch = d.on_cluster("c3", Answer::Data(eds("c3")));
+        assert_eq!(ch.watch, vec![key(E, "c3")]);
+        let ch = d.on_endpoints("c3", Answer::Data(cla("c3")));
+        assert!(ch.config.unwrap().unwrap().clusters.contains_key("c3"));
+    }
+
+    #[test]
+    fn a_cluster_routed_to_again_waits_for_a_fresh_answer() {
+        let mut d = two_clusters();
+        d.on_cluster("c1", Answer::Data(eds("c1")));
+        d.on_cluster("c2", Answer::Data(eds("c2")));
+        d.on_endpoints("c1", Answer::Data(cla("c1")));
+        d.on_endpoints("c2", Answer::Data(cla("c2")));
+        let only_c1 = route_config(
+            "rc",
+            vec![(
+                &["*"],
+                vec![prefix_route(
+                    "/",
+                    forward(ClusterTarget::Cluster("c1".into())),
+                )],
+            )],
+        );
+        let ch = d.on_route("rc", Answer::Data(only_c1));
+        assert_eq!(ch.unwatch, vec![key(C, "c2"), key(E, "c2")]);
+        // Back: the old answers are gone, so nothing is published until
+        // the new watches answer (no stale data).
+        let rc = route_config(
+            "rc",
+            vec![(
+                &["*"],
+                vec![
+                    prefix_route("/a", forward(ClusterTarget::Cluster("c1".into()))),
+                    prefix_route("/", forward(ClusterTarget::Cluster("c2".into()))),
+                ],
+            )],
+        );
+        let ch = d.on_route("rc", Answer::Data(rc));
+        assert_eq!(ch.watch, vec![key(C, "c2")]);
+        assert!(ch.config.is_none());
+    }
+
+    #[test]
+    fn missing_endpoints_fail_only_their_cluster() {
+        let mut d = two_clusters();
+        d.on_cluster("c1", Answer::Data(eds("c1")));
+        d.on_cluster("c2", Answer::Data(eds("c2")));
+        d.on_endpoints("c1", Answer::Error("rejected: bad weights".into()));
+        let config = d
+            .on_endpoints("c2", Answer::Data(cla("c2")))
+            .config
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            &config.clusters["c1"],
+            Ok(ClusterConfig { children: ClusterChildren::Endpoints(Err(e)), .. }) if e.contains("bad weights")
+        ));
+        let err = crate::cluster_tree::PriorityNamer::default()
+            .build(&config, "c1", &BTreeMap::new())
+            .unwrap_err();
+        assert!(
+            err.contains("c1: endpoints: rejected: bad weights"),
+            "{err}"
+        );
+    }
+
     #[test]
     fn deep_aggregates_are_cut() {
         let mut d = Dependencies::new("lis", "a.com");

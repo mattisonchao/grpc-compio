@@ -159,3 +159,29 @@ fn missing_resources_complete_with_errors() {
         fake.shutdown().await;
     });
 }
+
+#[test]
+fn errors_after_data_keep_the_data() {
+    use crate::client::{WatchUpdate, XdsError};
+    use crate::resource::Listener;
+    let err = || WatchUpdate::<Listener>::Error(XdsError(Rc::from("stream failed")));
+    let mut had = false;
+    // An error with no data yet is an answer: the listener is unusable.
+    assert!(matches!(answer(err(), &mut had), Some(Answer::Error(e)) if e == "stream failed"));
+    let l = crate::config::dependencies::tests::listener(
+        "l",
+        crate::resource::listener::RouteSource::Rds("r".into()),
+    );
+    assert!(matches!(
+        answer(WatchUpdate::Resource(l), &mut had),
+        Some(Answer::Data(_))
+    ));
+    // Once there is data, errors are ambient: the data stays in use.
+    assert!(answer(err(), &mut had).is_none());
+    // Deleted: errors count again.
+    assert!(matches!(
+        answer(WatchUpdate::<Listener>::DoesNotExist, &mut had),
+        Some(Answer::DoesNotExist)
+    ));
+    assert!(matches!(answer(err(), &mut had), Some(Answer::Error(_))));
+}

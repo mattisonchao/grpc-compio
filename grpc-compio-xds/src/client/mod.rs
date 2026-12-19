@@ -66,7 +66,7 @@ const CLIENT_FEATURES: [&str; 2] = [
 /// valid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
-pub struct XdsError(Rc<str>);
+pub struct XdsError(pub(crate) Rc<str>);
 
 impl XdsError {
     /// The message.
