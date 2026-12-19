@@ -26,6 +26,8 @@ mod http2;
 #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
 mod http3;
 mod owner;
+#[allow(dead_code)] // Used by calls once retries are wired in.
+mod replay;
 mod resolver;
 pub mod service_config;
 mod subchannel;
