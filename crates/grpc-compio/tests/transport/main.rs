@@ -5,13 +5,14 @@
 //! deterministic runtime unless they say otherwise.
 
 mod adaptive_window;
-#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+#[cfg(feature = "tls")]
 #[path = "../certs/mod.rs"]
 mod certs;
 #[path = "../common/mod.rs"]
 mod common;
 mod compression_client;
 mod compression_server;
+mod custom;
 mod h2_limits;
 #[cfg(feature = "http3")]
 mod http3;
