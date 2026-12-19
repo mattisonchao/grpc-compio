@@ -1,48 +1,49 @@
 ---
 name: testing
-description: Test grpc-compio services under the deterministic simulator (seeds, replay, network faults), run the cross-implementation interop matrix, and run the benchmarks. Use when writing tests for a grpc-compio service or validating grpc-compio itself.
+description: Test grpc-compio services on compio-sim (seeds, replay, network faults and crashes), run the cross-implementation interop matrix, and run the benchmarks. Use when writing tests for a grpc-compio service or validating grpc-compio itself.
 ---
 
 # Testing
 
-## The deterministic simulator
+## Simulated runs on compio-sim
 
-Build with `--cfg grpc_compio_sim` and grpc-compio swaps compio for a deterministic runtime: one thread, a seeded scheduler, virtual time and an in-memory network. The same code and tests run under both.
+Build with `--cfg compio_sim` and every test runs on [compio-sim](https://github.com/mattisonchao/compio-sim), which simulates compio itself: one thread, a seeded scheduler, virtual time, and simulated machines with their own network stack and disk. grpc-compio's code is the same in both builds. Only sockets and files made through compio are simulated.
 
 ```mermaid
 flowchart LR
     seed["seed"] --> sched["scheduler: which ready task runs next"]
-    seed --> net["network: latency, partial reads"]
-    seed --> rand["rt random choices"]
+    seed --> net["network: latency, short reads"]
+    seed --> rand["random draws, TLS and QUIC included"]
     clock["virtual clock: jumps to the next timer"] --> run
     sched --> run["one interleaving, same every time"]
     net --> run
     rand --> run
-    run -->|fails| report["prints: replay with GRPC_COMPIO_SIM_SEED=N"]
-    report --> replay["GRPC_COMPIO_SIM_SEED=N reruns exactly that run"]
+    run -->|fails| report["prints: replay with COMPIO_SIM_SEED=N"]
+    report --> replay["COMPIO_SIM_SEED=N reruns exactly that run"]
 ```
 
-A seed decides every scheduling and network choice, so a seed is one interleaving: rerunning it reproduces a failure exactly. Long sleeps cost no wall time. If the main task can't progress and no timer is pending, the run panics with "simulation stalled", which catches deadlocks and lost wakeups.
+A seed decides every scheduling, network and random choice, so rerunning a seed reproduces a failure exactly. Long sleeps cost no wall time. A run fails when nothing can make progress (a deadlock or a lost wakeup), when tasks keep waking each other without time moving, and when a test is still running after an hour of virtual time.
 
 | Variable | Effect | Default |
 |---|---|---|
-| `GRPC_COMPIO_SIM_SEEDS` | How many seeds each `rt::test` runs | 64 |
-| `GRPC_COMPIO_SIM_FIRST_SEED` | The first seed | 0 |
-| `GRPC_COMPIO_SIM_SEED` | Run this one seed only (replay) | unset |
+| `COMPIO_SIM_SEEDS` | How many seeds each `rt::test` runs | 4 (`just sim-test` passes 64) |
+| `COMPIO_SIM_FIRST_SEED` | The first seed | 0 |
+| `COMPIO_SIM_SEED` | Run this one seed only (replay) | unset |
+| `COMPIO_SIM_CHECK_DETERMINISM` | Run each seed twice and fail where the runs differ | off (`just sim-test` sets it) |
 
 From the repository root:
 
 ```sh
-just sim-test            # every test, 64 seeds each
-just sim-test 1000       # 1000 seeds
+just sim-test                  # every test, 64 seeds each, each seed twice
+just sim-test 1000             # 1000 seeds
 just sim-replay 10 keepalive   # seed 10, tests matching "keepalive"
 ```
 
-The recipes set `RUSTFLAGS="--cfg grpc_compio_sim"` and build into `target/sim`, so simulator builds don't evict normal ones.
+The recipes set `RUSTFLAGS` and `RUSTDOCFLAGS` to `--cfg compio_sim` and build into `target/sim`, so simulated builds don't evict normal ones.
 
 ## Testing your own service
 
-`grpc_compio::rt` is the runtime seam: `spawn`, `sleep`, `timeout`, `now`, `TcpStream`, and `rt::test`. It is hidden from the docs and not part of the stable API yet, but it is what makes a test run on both runtimes.
+`grpc_compio::rt` is the runtime seam: `spawn`, `sleep`, `timeout`, `now`, `TcpStream`, and `rt::test`. It is hidden from the docs and not part of the stable API yet, but it is what makes a test run on both.
 
 ```rust
 use grpc_compio::rt;
@@ -50,7 +51,7 @@ use grpc_compio::server::{Listener, ListenerOptions, Server};
 
 #[test]
 fn says_hello() {
-    // On compio: runs once. Under the simulator: once per seed.
+    // On compio: runs once. On compio-sim: once per seed.
     rt::test(|| async {
         let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
             .await
@@ -66,13 +67,15 @@ fn says_hello() {
 }
 ```
 
-Run it with `RUSTFLAGS="--cfg grpc_compio_sim" cargo test`. Tips:
+Run it with `RUSTFLAGS="--cfg compio_sim" cargo test`. Your crate must use the compio that compio-sim pins (grpc-compio's workspace does), and should declare the cfg with `[lints.rust] unexpected_cfgs = { level = "warn", check-cfg = ["cfg(compio_sim)"] }`. Tips:
 
-- Code under test should use `grpc_compio::rt` for tasks and time, not compio directly: compio isn't running under the simulator.
-- Simulator-only tests go behind `#[cfg(grpc_compio_sim)]`; declare the cfg with `[lints.rust] unexpected_cfgs = { level = "warn", check-cfg = ["cfg(grpc_compio_sim)"] }`.
-- `rt::sim::run(seed, Config::default(), fut)` runs one seed directly; `Config` sets latency (default 50 µs to 2 ms), `max_read_chunk` (16 KiB), `socket_buffer` (256 KiB) and `time_limit` (1 h virtual).
-- Faults: `rt::sim::spawn_on_host(ip, fut)` puts tasks on a simulated host; `rt::sim::net::partition(a, b)`, `heal(a, b)` and `reset_host(ip)` break the network; `register_host(name, ips)` answers DNS.
-- TCP, Unix sockets, the in-process transport and TLS all run under the simulator. HTTP/3 does not: calls on an HTTP/3 endpoint fail `UNAVAILABLE`.
+- Make sockets and files through compio or `grpc_compio::rt`. `std::net`, `socket2` and `std::fs` reach the real machine; under the cfg, `Listener::bind` skips `ListenerOptions::configure`, and an HTTP/3 server takes a compio socket through `serve_http3_with_compio_socket` (or binds its own with `serve_http3_with_shutdown`) rather than a std one through `serve_http3_with_socket`. Files that belong to the host (certificates, bootstrap files, key and binary logs) go through `rt::on_the_real_disk`, which runs them outside the simulation.
+- compio-sim runs no OS threads. Run per-core work on the cores of a simulated process (`compio_sim::process::Builder::new(name).cores(n)` and `process::spawn_on_core`). Run a thread that must stay through `compio_sim::outside_simulation`, and join it there. For per-core servers, call `PerCoreServer::start` (not `serve_per_core`) inside such a process, and `wait` (not `join`).
+- compio buffers writes: flush after writing to an `rt::TcpStream` by hand, as h2 does.
+- Machines: `compio_sim::process::spawn(name, main)` starts a process on a machine of its own. Read its address with `process.machine().ip()`; its name resolves in DNS. `compio_sim::net::add_host` and `remove_host` change DNS answers.
+- Faults: `compio_sim::net::partition(a, b)`, `heal`, `reset` and `add_latency` act on machines; `process::kill` and `restart`, and `machine::kill` and `reboot`, crash and restart them.
+- `rt::test` uses compio-sim's default settings (and an hour's limit of virtual time). For others (a connect timeout, the base latency, the largest read, a longer limit), implement `compio_sim::runner::Test` and pass its `Builder` the knobs, as `crates/grpc-compio/tests/common/mod.rs` (`test_with`) does.
+- TCP, Unix sockets, the in-process transport, TLS and HTTP/3 all run on compio-sim. `rt::test` seeds `fastrand`, which h3 uses, from the run.
 
 ## Interop
 
