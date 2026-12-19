@@ -4,11 +4,26 @@
 //! core. Handlers are plain `async fn` with no `Send` bound and run on the
 //! core that accepted the call. The protocol comes from [`h2`], and the API is
 //! similar to [tonic]'s, changed where the per-core model needs it. See
-//! the README.
+//! the README, and the guides in the repository's `skills/` folder.
 //!
-//! ```
-//! // See the README for an overview and the examples.
-//! assert_eq!(2 + 2, 4);
+//! # Cargo features
+//!
+//! | Feature | Default | Enables |
+//! |---|---|---|
+//! | `client` | yes | [`client`]: channels, endpoints, load balancing, generated clients |
+//! | `server` | yes | [`server`] and the server side of [`transport`]: the builder, listeners, serving on every core |
+//! | `prost` | yes | The protobuf codec, on prost |
+//! | `io-uring`, `polling` | yes | compio's drivers: io_uring on Linux, with polling where io_uring is unavailable |
+//! | `tls` | no | TLS and mutual TLS on rustls, with ALPN `h2` |
+//! | `gzip`, `deflate`, `zstd` | no | Message compression |
+//! | `http3` | no | gRPC over HTTP/3 (QUIC), with the TLS of `tls` |
+//!
+//! With only `client`, no server code is built, and with only `server`, no
+//! client code; status, metadata, codecs, [`Request`] and [`Response`] build
+//! with either:
+//!
+//! ```toml
+//! grpc-compio = { version = "0.1", default-features = false, features = ["server", "prost", "io-uring", "polling"] }
 //! ```
 //!
 //! # Tracing
