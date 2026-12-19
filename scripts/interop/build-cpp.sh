@@ -7,6 +7,9 @@
 # $INTEROP_CACHE/bin/cpp-interop-client and cpp-interop-server, so run.sh can
 # use them like any other client binary (they run with --network host;
 # INTEROP_CONTAINER_NAME, when set, names the container).
+#
+# CPP_BAZEL_FLAGS adds Bazel flags to the build, for example
+# CPP_BAZEL_FLAGS="--jobs=4 --local_resources=memory=8192" on a shared machine.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
@@ -18,6 +21,7 @@ if [[ "${1:-}" == "--rebuild" ]] || ! docker image inspect "${IMAGE}" >/dev/null
   DOCKER_BUILDKIT=1 docker build \
     --build-arg "GRPC_CPP_VERSION=${GRPC_CPP_VERSION}" \
     --build-arg "BAZELISK_VERSION=${BAZELISK_VERSION}" \
+    --build-arg "BAZEL_FLAGS=${CPP_BAZEL_FLAGS:-}" \
     -t "${IMAGE}" "${INTEROP_DIR}/cpp"
 else
   log "reusing existing image ${IMAGE}"

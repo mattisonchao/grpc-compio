@@ -14,6 +14,8 @@ FROM ubuntu:24.04 AS build
 
 ARG GRPC_CPP_VERSION
 ARG BAZELISK_VERSION
+# Extra Bazel flags, such as `--jobs=4` on a shared or small machine.
+ARG BAZEL_FLAGS=""
 ARG TARGETARCH
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -34,7 +36,7 @@ WORKDIR /src/grpc
 # change reuses the compiled actions. The binaries are copied out of the
 # mount before the step ends.
 RUN --mount=type=cache,target=/root/.cache/bazel \
-    bazel build -c opt \
+    bazel build -c opt ${BAZEL_FLAGS} \
       //test/cpp/interop:interop_client \
       //test/cpp/interop:interop_server \
       //test/cpp/util:grpc_cli \
