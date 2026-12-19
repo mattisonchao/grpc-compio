@@ -93,6 +93,9 @@ pub struct RouteResult {
     /// The HTTP filters the call runs through before the router, by
     /// instance name, with their config after the route's overrides.
     pub filters: Vec<(Rc<str>, HttpFilterConfig)>,
+    /// Holds the cluster for the call; the call keeps it until it ends.
+    /// `None` only for children the table does not know.
+    pub cluster_ref: Option<ClusterRef>,
 }
 
 /// The routes of one configuration, ready to route calls.
@@ -100,6 +103,59 @@ pub struct RouteResult {
 pub struct RouteTable {
     config: Rc<XdsConfig>,
     default_timeout: Option<Duration>,
+    /// A token per cluster manager child; each routed call holds one.
+    tokens: std::collections::BTreeMap<Rc<str>, Rc<ChildToken>>,
+}
+
+/// Wakes the resolver when a retained child's last call ends.
+#[derive(Debug, Default)]
+pub(crate) struct Released {
+    pub(crate) fired: std::cell::Cell<bool>,
+    pub(crate) waker: std::cell::RefCell<Option<std::task::Waker>>,
+}
+
+impl Released {
+    fn fire(&self) {
+        self.fired.set(true);
+        if let Some(w) = self.waker.borrow_mut().take() {
+            w.wake();
+        }
+    }
+}
+
+/// Held by the route table and by the calls routed to one child. When a
+/// child leaves the routes, the resolver keeps it while calls still hold
+/// its token (gRFC A28), and is told when the last one ends.
+#[derive(Debug)]
+pub(crate) struct ChildToken {
+    pub(crate) child: Rc<str>,
+    pub(crate) retained_by: std::cell::RefCell<Option<Rc<Released>>>,
+}
+
+impl Drop for ChildToken {
+    fn drop(&mut self) {
+        if let Some(r) = self.retained_by.borrow_mut().take() {
+            r.fire();
+        }
+    }
+}
+
+/// Keeps the cluster a call was routed to alive in the channel's cluster
+/// manager until the call ends. Calls hold it for their lifetime.
+#[derive(Debug, Clone)]
+pub struct ClusterRef(Rc<ChildToken>);
+
+impl ClusterRef {
+    /// The cluster manager child it holds.
+    pub fn child(&self) -> &str {
+        &self.0.child
+    }
+}
+
+impl PartialEq for ClusterRef {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl RouteTable {
@@ -110,10 +166,28 @@ impl RouteTable {
             .http_connection_manager
             .max_stream_duration
             .filter(|d| !d.is_zero());
-        RouteTable {
+        let mut table = RouteTable {
             config,
             default_timeout,
-        }
+            tokens: std::collections::BTreeMap::new(),
+        };
+        table.tokens = table
+            .children()
+            .into_iter()
+            .map(|c| {
+                let token = Rc::new(ChildToken {
+                    child: c.clone(),
+                    retained_by: std::cell::RefCell::new(None),
+                });
+                (c, token)
+            })
+            .collect();
+        table
+    }
+
+    /// The token of each child, for the resolver.
+    pub(crate) fn tokens(&self) -> impl Iterator<Item = &Rc<ChildToken>> {
+        self.tokens.values()
     }
 
     /// The configuration.
@@ -260,11 +334,12 @@ impl RouteTable {
             }
         }
         Ok(RouteResult {
-            child,
             timeout,
             retry_policy: action.retry_policy.clone(),
             hash: hash.unwrap_or_else(&mut *random),
             filters,
+            cluster_ref: self.tokens.get(&child).cloned().map(ClusterRef),
+            child,
         })
     }
 }

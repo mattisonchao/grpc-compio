@@ -212,3 +212,60 @@ fn listener_to_picks() {
         fake.shutdown().await;
     });
 }
+
+fn children_of(u: &ResolverUpdate) -> Vec<String> {
+    let sc: serde_json::Value = serde_json::from_str(u.service_config.as_ref().unwrap()).unwrap();
+    let mut c: Vec<String> =
+        sc["loadBalancingConfig"][0]["xds_cluster_manager_experimental"]["children"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+    c.sort();
+    c
+}
+
+#[test]
+fn clusters_stay_while_calls_use_them() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        store.set(L, "svc", listener("svc", "rc"));
+        store.set(R, "rc", route_config("rc", &[("/a/", "c1"), ("/", "c2")]));
+        store.set(C, "c1", cluster("c1"));
+        store.set(C, "c2", cluster("c2"));
+        store.set(E, "c1", endpoints("c1", &["10.0.0.1:80"]));
+        store.set(E, "c2", endpoints("c2", &["10.0.0.2:80"]));
+        let fake = Fake::serving(store.clone()).await;
+        let client = fake.client();
+        let mut resolver = XdsResolver::new(&client, "xds:///svc").unwrap();
+        let update = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+        assert_eq!(children_of(&update), ["cluster:c1", "cluster:c2"]);
+
+        // A call routed to c2 is in flight; the channel moves on from the
+        // update that routed it.
+        let md = MetadataMap::new();
+        let call = selector(&resolver)
+            .routes
+            .route("/b/M", &md, 0, &mut || 0)
+            .unwrap();
+        assert_eq!(call.cluster_ref.as_ref().unwrap().child(), "cluster:c2");
+        drop(update);
+
+        // c2 leaves the routes but stays for the call.
+        store.set(R, "rc", route_config("rc", &[("/", "c1")]));
+        let update = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+        assert_eq!(children_of(&update), ["cluster:c1", "cluster:c2"]);
+        assert_eq!(update.endpoints.len(), 2);
+        drop(update);
+
+        // The call ends: the resolver publishes without c2.
+        drop(call);
+        let update = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+        assert_eq!(children_of(&update), ["cluster:c1"]);
+        assert_eq!(update.endpoints.len(), 1);
+
+        drop((resolver, client));
+        fake.shutdown().await;
+    });
+}

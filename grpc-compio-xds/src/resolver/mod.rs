@@ -18,8 +18,10 @@
 //! [gRFC A28]: https://github.com/grpc/proposal/blob/master/A28-xds-traffic-splitting-and-routing.md
 
 use std::collections::BTreeMap;
+use std::future::poll_fn;
 use std::net::SocketAddr;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use std::task::Poll;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::Locality;
@@ -31,7 +33,7 @@ use crate::client::XdsClient;
 use crate::cluster_tree::PriorityNamer;
 use crate::config::{ClusterChildren, ConfigWatcher, XdsConfig};
 use crate::lb::EndpointHealth;
-use crate::routing::{CLUSTER_PREFIX, RouteTable};
+use crate::routing::{CLUSTER_PREFIX, ChildToken, Released, RouteTable};
 
 /// A target that is not an `xds:` URI, or whose authority the bootstrap
 /// does not know.
@@ -42,12 +44,23 @@ pub struct TargetError {
     reason: String,
 }
 
+/// Resolved LOGICAL_DNS clusters, by cluster.
+type DnsAnswers = BTreeMap<String, Vec<SocketAddr>>;
+
 /// The resolver of one `xds:` channel.
 pub struct XdsResolver {
     watcher: ConfigWatcher,
     namers: BTreeMap<String, PriorityNamer>,
     /// The routes of the last update.
     pub(crate) routes: Option<RouteTable>,
+    /// The config and DNS answers of the last update.
+    last: Option<(Rc<XdsConfig>, DnsAnswers)>,
+    /// Each child's last service config entry and endpoints.
+    cache: BTreeMap<Rc<str>, (Value, Vec<ResolvedEndpoint>)>,
+    /// The children in use: routed to now, or held by calls.
+    tracked: BTreeMap<Rc<str>, Weak<ChildToken>>,
+    /// Fired when the last call of a retained child ends.
+    released: Rc<Released>,
 }
 
 impl std::fmt::Debug for XdsResolver {
@@ -92,24 +105,30 @@ impl XdsResolver {
             watcher: ConfigWatcher::new(client, &listener, service),
             namers: BTreeMap::new(),
             routes: None,
+            last: None,
+            cache: BTreeMap::new(),
+            tracked: BTreeMap::new(),
+            released: Rc::new(Released::default()),
         })
     }
 
     /// The channel update for `config`, with LOGICAL_DNS clusters resolved
-    /// to `dns`.
+    /// to `dns`. Clusters no longer routed to stay while calls routed to
+    /// them still run (gRFC A28).
     pub(crate) fn update_for(
         &mut self,
         config: Rc<XdsConfig>,
         dns: &BTreeMap<String, Vec<SocketAddr>>,
     ) -> ResolverUpdate {
+        self.last = Some((config.clone(), dns.clone()));
         let routes = RouteTable::new(config.clone());
-        let mut endpoints = Vec::new();
-        let mut children = serde_json::Map::new();
-        for child in routes.children() {
+        let current = routes.children();
+        for child in &current {
             let Some(cluster) = child.strip_prefix(CLUSTER_PREFIX) else {
                 continue;
             };
             let namer = self.namers.entry(cluster.to_owned()).or_default();
+            let mut endpoints = Vec::new();
             let cds = match namer.build(&config, cluster, dns) {
                 Ok(tree) => {
                     for e in &tree.endpoints {
@@ -127,22 +146,50 @@ impl XdsResolver {
                 }
                 Err(e) => json!({"cluster": cluster, "error": e}),
             };
-            children.insert(
-                child.to_string(),
-                json!({"childPolicy": [{"cds_experimental": cds}]}),
+            self.cache.insert(
+                child.clone(),
+                (
+                    json!({"childPolicy": [{"cds_experimental": cds}]}),
+                    endpoints,
+                ),
             );
         }
-        // Clusters no longer routed to start over if they come back.
-        let used: Vec<String> = routes
-            .children()
-            .iter()
+
+        // The previous table goes now; children it routed to that calls
+        // still hold stay, and wake the resolver when their last call ends.
+        self.routes = Some(routes.clone());
+        let mut tracked: BTreeMap<Rc<str>, Weak<ChildToken>> = routes
+            .tokens()
+            .map(|t| (t.child.clone(), Rc::downgrade(t)))
+            .collect();
+        for (child, weak) in std::mem::take(&mut self.tracked) {
+            if tracked.contains_key(&child) {
+                continue;
+            }
+            if let Some(token) = weak.upgrade() {
+                *token.retained_by.borrow_mut() = Some(self.released.clone());
+                tracked.insert(child, weak);
+            }
+        }
+        self.tracked = tracked;
+        self.cache.retain(|c, _| self.tracked.contains_key(c));
+        let clusters: Vec<String> = self
+            .tracked
+            .keys()
             .filter_map(|c| c.strip_prefix(CLUSTER_PREFIX).map(str::to_owned))
             .collect();
-        self.namers.retain(|c, _| used.contains(c));
+        // Clusters gone for good start over if they come back.
+        self.namers.retain(|c, _| clusters.contains(c));
+
+        let mut endpoints = Vec::new();
+        let mut children = serde_json::Map::new();
+        for (child, (json, eps)) in &self.cache {
+            children.insert(child.to_string(), json.clone());
+            endpoints.extend(eps.iter().cloned());
+        }
         let service_config: Value = json!({
             "loadBalancingConfig": [{"xds_cluster_manager_experimental": {"children": children}}]
         });
-        self.routes = Some(routes.clone());
         ResolverUpdate::new(endpoints)
             .with_service_config(service_config.to_string())
             .with_config_selector(Rc::new(XdsConfigSelector { routes }))
@@ -165,15 +212,35 @@ async fn resolve_dns(config: &XdsConfig) -> BTreeMap<String, Vec<SocketAddr>> {
     out
 }
 
+enum Next {
+    Config(Result<Rc<XdsConfig>, crate::config::ConfigError>),
+    Released,
+}
+
 impl NameResolver for XdsResolver {
     async fn next(&mut self) -> Result<ResolverUpdate, Status> {
-        let config = self
-            .watcher
-            .next()
-            .await
-            .map_err(|e| Status::unavailable(e.to_string()))?;
-        let dns = resolve_dns(&config).await;
-        Ok(self.update_for(config, &dns))
+        let next = poll_fn(|cx| {
+            if let Poll::Ready(c) = self.watcher.poll_next(cx) {
+                return Poll::Ready(Next::Config(c));
+            }
+            if self.released.fired.replace(false) && self.last.is_some() {
+                return Poll::Ready(Next::Released);
+            }
+            *self.released.waker.borrow_mut() = Some(cx.waker().clone());
+            Poll::Pending
+        })
+        .await;
+        match next {
+            Next::Config(c) => {
+                let config = c.map_err(|e| Status::unavailable(e.to_string()))?;
+                let dns = resolve_dns(&config).await;
+                Ok(self.update_for(config, &dns))
+            }
+            Next::Released => {
+                let (config, dns) = self.last.clone().expect("checked");
+                Ok(self.update_for(config, &dns))
+            }
+        }
     }
 }
 
