@@ -520,6 +520,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for TlsIo<S> {
 pub struct ClientTlsConfig {
     domain_name: Option<String>,
     cas: Vec<Certificate>,
+    native_roots: bool,
     identity: Option<Identity>,
     provider: Option<Provider>,
     name_check: Option<NameCheck>,
@@ -672,6 +673,17 @@ impl ClientTlsConfig {
         self
     }
 
+    /// Also trusts the operating system's CA certificates (its trust store,
+    /// as gRPC's system root certificates are). They are loaded once per
+    /// process, the first time a config needs them.
+    ///
+    /// Building the config fails with [`Error::Tls`] if the trust store
+    /// can't be read, or has no certificates and no other CA is given.
+    pub fn native_roots(mut self, enabled: bool) -> Self {
+        self.native_roots = enabled;
+        self
+    }
+
     /// Takes CA certificates to trust (on top of
     /// [`ca_certificate`](Self::ca_certificate)'s) and the client's identity
     /// from `provider`, whose material can change at runtime: certificate
@@ -747,6 +759,12 @@ impl ClientTlsConfig {
         let mut roots = RootCertStore::empty();
         for ca in self.cas.iter().chain(more_roots) {
             roots.roots.extend(ca.roots()?.roots);
+        }
+        if self.native_roots {
+            for cert in native_roots()? {
+                // Certificates rustls can't use are skipped, as the OS would.
+                let _ = roots.add(cert.clone());
+            }
         }
         if roots.is_empty() {
             return Err(tls_error("a client needs a CA certificate"));
@@ -872,6 +890,25 @@ fn security_of(session: &rustls::CommonState) -> crate::channelz::Security {
         .and_then(|chain| chain.first())
         .map(|cert| cert.as_ref().to_vec());
     crate::channelz::Security::tls(cipher_suite, None, remote)
+}
+
+/// The operating system's CA certificates, loaded on first use and kept
+/// for the life of the process.
+fn native_roots() -> Result<&'static [CertificateDer<'static>], Error> {
+    static ROOTS: std::sync::OnceLock<Result<Vec<CertificateDer<'static>>, String>> =
+        std::sync::OnceLock::new();
+    let loaded = ROOTS.get_or_init(|| {
+        let found = rustls_native_certs::load_native_certs();
+        if found.certs.is_empty() {
+            let why = found
+                .errors
+                .first()
+                .map_or_else(|| "it is empty".to_owned(), ToString::to_string);
+            return Err(format!("cannot load the OS trust store: {why}"));
+        }
+        Ok(found.certs)
+    });
+    loaded.as_deref().map_err(tls_error)
 }
 
 #[cfg(test)]
