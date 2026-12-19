@@ -23,7 +23,7 @@ use super::listener::Listener;
 use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits};
 use super::owner::core::{self as core, ConnId, CoreState};
 use super::shutdown::{Shutdown, Watch};
-use crate::channelz::SocketNode;
+use crate::channelz::{Security, SocketNode};
 use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
@@ -283,9 +283,10 @@ async fn connection_task(
                 return;
             }
         };
-        return run_connection(io, info, certs, routes, config, goaway).await;
+        let security = Some(io.security());
+        return run_connection(io, info, certs, security, routes, config, goaway).await;
     }
-    run_connection(stream, info, None, routes, config, goaway).await;
+    run_connection(stream, info, None, None, routes, config, goaway).await;
 }
 
 /// Tells a connection one of its calls ended.
@@ -342,6 +343,7 @@ async fn run_connection<I>(
     io: I,
     info: ConnectInfo,
     peer_certs: Option<PeerCerts>,
+    security: Option<Security>,
     routes: Rc<Routes>,
     config: Rc<Config>,
     goaway: Watch,
@@ -405,6 +407,9 @@ async fn run_connection<I>(
     tracing::debug!("HTTP/2 handshake done");
     state.handle(conn::Event::Handshaken, rt::now(), &mut actions);
     let socket = routes.observer.open_socket(info.local, info.remote);
+    if let (Some(socket), Some(security)) = (&socket, security) {
+        socket.set_security(security);
+    }
     let peer = Peer {
         info,
         certs: peer_certs.as_ref(),

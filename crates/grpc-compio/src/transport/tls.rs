@@ -669,3 +669,36 @@ impl ClientTls {
         Ok((TlsIo { inner: stream }, certs))
     }
 }
+
+impl<I> TlsIo<tokio_rustls::server::TlsStream<I>> {
+    /// The session, for channelz.
+    pub(crate) fn security(&self) -> crate::channelz::Security {
+        security_of(self.inner.get_ref().1)
+    }
+}
+
+impl<I> TlsIo<tokio_rustls::client::TlsStream<I>> {
+    /// The session, for channelz.
+    pub(crate) fn security(&self) -> crate::channelz::Security {
+        security_of(self.inner.get_ref().1)
+    }
+}
+
+/// A TLS session as channelz reports it: the cipher suite and the peer's
+/// leaf certificate.
+fn security_of(session: &rustls::CommonState) -> crate::channelz::Security {
+    let cipher_suite = session
+        .negotiated_cipher_suite()
+        .map(|suite| {
+            let suite = suite.suite();
+            suite
+                .as_str()
+                .map_or_else(|| format!("{suite:?}"), str::to_owned)
+        })
+        .unwrap_or_default();
+    let remote = session
+        .peer_certificates()
+        .and_then(|chain| chain.first())
+        .map(|cert| cert.as_ref().to_vec());
+    crate::channelz::Security::tls(cipher_suite, None, remote)
+}
