@@ -512,6 +512,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-reflection"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+ "futures-util",
+ "grpc-compio",
+ "grpc-compio-build",
+ "grpc-compio-health",
+ "prost",
+ "prost-types",
+]
+
+[[package]]
 name = "grpc-compio-sim"
 version = "0.1.0"
 

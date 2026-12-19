@@ -1,0 +1,27 @@
+[package]
+name = "grpc-compio-reflection"
+description = "The gRPC server reflection service (v1 and v1alpha) for grpc-compio"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "reflection", "compio", "thread-per-core"]
+categories.workspace = true
+
+[dependencies]
+futures-core.workspace = true
+grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
+prost.workspace = true
+prost-types = "0.14"
+
+[build-dependencies]
+grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
+
+[dev-dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+grpc-compio-health = { version = "0.1.0", path = "../grpc-compio-health" }
+
+[lints]
+workspace = true

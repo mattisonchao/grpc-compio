@@ -32,6 +32,12 @@ Source: https://github.com/grpc/grpc-rust (tonic 0.14.11)
 - `grpc-compio-health/src/lib.rs` (from `src/lib.rs`)
 - `grpc-compio-health/src/server.rs` (from `src/server.rs`, with its tests)
 
+### Adapted from tonic-reflection 0.14.11
+
+- `grpc-compio-reflection/src/lib.rs` (from `src/lib.rs`)
+- `grpc-compio-reflection/src/server/mod.rs` (from `src/server/mod.rs`)
+- `grpc-compio-reflection/src/server/version.rs` (from `src/server/v1.rs` and `src/server/v1alpha.rs`)
+
 ### License
 
 ```
@@ -95,6 +101,8 @@ Source: https://github.com/grpc/grpc-proto at `a0515b76877ff1298b0f430198043705a
 Copyright The gRPC Authors. Licensed under the Apache License, Version 2.0, the same license as this repository (see `LICENSE`). Copied unchanged, with their license headers:
 
 - `grpc-compio-health/proto/grpc/health/v1/health.proto`
+- `grpc-compio-reflection/proto/grpc/reflection/v1/reflection.proto`
+- `grpc-compio-reflection/proto/grpc/reflection/v1alpha/reflection.proto`
 
 ## Oxia (Apache-2.0)
 
