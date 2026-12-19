@@ -210,6 +210,32 @@ macro_rules! constructors {
     };
 }
 
+/// The number in a `grpc-status` value, read as gRPC C++ was seen to read
+/// it: decimal digits after an optional `+` or `-`, any number of leading
+/// zeros, spaces or tabs around them, and a value from 0 up to (not
+/// including) `i32::MAX`. `None` for anything else, a negative number
+/// included (`-0` is 0).
+fn status_number(raw: &[u8]) -> Option<i32> {
+    let blank = |b: &u8| *b == b' ' || *b == b'\t';
+    let start = raw.iter().position(|b| !blank(b))?;
+    let end = raw.iter().rposition(|b| !blank(b))? + 1;
+    let (negative, digits) = match &raw[start..end] {
+        [b'+', digits @ ..] => (false, digits),
+        [b'-', digits @ ..] => (true, digits),
+        digits => (false, digits),
+    };
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut number: i32 = 0;
+    for digit in digits {
+        number = number
+            .checked_mul(10)?
+            .checked_add(i32::from(digit - b'0'))?;
+    }
+    (number < i32::MAX && (!negative || number == 0)).then_some(number)
+}
+
 impl Status {
     #[doc(hidden)]
     pub const GRPC_STATUS: HeaderName = HeaderName::from_static("grpc-status");
@@ -342,17 +368,28 @@ impl Status {
     /// kept as they are. Headers other than the three status headers become
     /// the status's metadata.
     ///
-    /// A `grpc-status` that is a number but no code gRPC defines reads as
-    /// `Unknown`; one that isn't a number at all as `Internal`, as gRPC C++
-    /// reads them.
+    /// `grpc-status` is read as gRPC C++ reads it: a decimal number, with
+    /// an optional sign, leading zeros and spaces or tabs around it. A number
+    /// from 0 to 16 is that code, a larger one up to 2147483646 `Unknown`.
+    /// Anything else (not a number, negative, or too big) reads as
+    /// `Internal`, with a message of its own in place of the peer's
+    /// `grpc-message`, and no details.
     pub fn from_header_map(header_map: &HeaderMap) -> Option<Status> {
         let raw = header_map.get(Self::GRPC_STATUS)?.as_bytes();
-        let mut code = if !raw.is_empty() && raw.iter().all(u8::is_ascii_digit) {
-            Code::from_bytes(raw)
-        } else {
-            tracing::debug!(value = ?raw, "grpc-status is not a number");
-            Code::Internal
+        let Some(number) = status_number(raw) else {
+            tracing::debug!(value = ?raw, "grpc-status is not a valid number");
+            let message = format!(
+                "the response's grpc-status {:?} is not a valid status code",
+                String::from_utf8_lossy(raw)
+            );
+            return Some(Status::with_details_and_metadata(
+                Code::Internal,
+                message,
+                Bytes::new(),
+                MetadataMap::from_headers(Self::without_status_headers(header_map)),
+            ));
         };
+        let mut code = Code::from_i32(number);
 
         let message = match header_map.get(Self::GRPC_MESSAGE) {
             None => String::new(),
@@ -378,6 +415,16 @@ impl Status {
             },
         };
 
+        Some(Status::with_details_and_metadata(
+            code,
+            message,
+            details,
+            MetadataMap::from_headers(Self::without_status_headers(header_map)),
+        ))
+    }
+
+    /// A status's headers other than the three status headers.
+    fn without_status_headers(header_map: &HeaderMap) -> HeaderMap {
         let mut rest = header_map.clone();
         for name in [
             Self::GRPC_STATUS,
@@ -386,13 +433,7 @@ impl Status {
         ] {
             rest.remove(name);
         }
-
-        Some(Status::with_details_and_metadata(
-            code,
-            message,
-            details,
-            MetadataMap::from_headers(rest),
-        ))
+        rest
     }
 
     /// The status code.
@@ -674,6 +715,48 @@ mod tests {
         }
         for bad in ["", "17", "07", "+1", " 1", "1 ", "x", "123"] {
             assert_eq!(Code::from_bytes(bad.as_bytes()), Code::Unknown, "{bad:?}");
+        }
+    }
+
+    /// The values gRPC C++ 1.86.1 was seen to take or refuse as a
+    /// `grpc-status`.
+    #[test]
+    fn status_numbers_read_as_grpc_cpp_reads_them() {
+        let taken = [
+            ("0", 0),
+            ("1", 1),
+            ("16", 16),
+            ("17", 17),
+            ("01", 1),
+            ("007", 7),
+            ("0000000000000000000005", 5),
+            ("+1", 1),
+            ("-0", 0),
+            ("-00", 0),
+            (" 1", 1),
+            ("1 ", 1),
+            ("\t1\t", 1),
+            ("2147483646", 2_147_483_646),
+        ];
+        for (raw, number) in taken {
+            assert_eq!(status_number(raw.as_bytes()), Some(number), "{raw:?}");
+        }
+        let refused = [
+            "",
+            " ",
+            "abc",
+            "1a",
+            "1 2",
+            "+",
+            "-",
+            "+-1",
+            "-1",
+            "2147483647",
+            "2147483648",
+            "4294967297",
+        ];
+        for raw in refused {
+            assert_eq!(status_number(raw.as_bytes()), None, "{raw:?}");
         }
     }
 
