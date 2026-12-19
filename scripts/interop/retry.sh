@@ -28,6 +28,12 @@ SCENARIOS=(
   "hedging_delay|pass|10|succeed-on-retry-attempt-1,sleep-30|hedge:2:0.5s"
   # A fatal failure ends the call: another hedge would have succeeded.
   "hedging_fatal|fail|10|succeed-on-retry-attempt-1,error-code-3|hedge:3:10s"
+  # Retry throttling: a budget of 10 tokens allows the retry after one
+  # failure (9 > 10/2), so the call succeeds; this is the control for the next.
+  "retry_throttle_allows|pass|10|succeed-on-retry-attempt-1,error-code-14|throttle:3:10"
+  # A budget of 2: one failure leaves 1 token, at most 2/2, so the retry
+  # that would have succeeded is never sent.
+  "retry_throttled|fail|10|succeed-on-retry-attempt-1,error-code-14|throttle:3:2"
 )
 
 # Scenarios a client can't run, with the reason.
@@ -47,9 +53,12 @@ service_config() { # policy
   local kind attempts delay
   IFS=: read -r kind attempts delay <<<"$1"
   local name='"name": [{"service": "grpc.testing.TestService"}]'
+  local retry="\"retryPolicy\": {\"maxAttempts\": ${attempts}, \"initialBackoff\": \"0.1s\", \"maxBackoff\": \"0.5s\", \"backoffMultiplier\": 2, \"retryableStatusCodes\": [\"UNAVAILABLE\"]}"
   case "${kind}" in
     retry)
-      echo "{\"methodConfig\": [{${name}, \"retryPolicy\": {\"maxAttempts\": ${attempts}, \"initialBackoff\": \"0.1s\", \"maxBackoff\": \"0.5s\", \"backoffMultiplier\": 2, \"retryableStatusCodes\": [\"UNAVAILABLE\"]}}]}" ;;
+      echo "{\"methodConfig\": [{${name}, ${retry}}]}" ;;
+    throttle) # throttle:<attempts>:<maxTokens>
+      echo "{\"methodConfig\": [{${name}, ${retry}}], \"retryThrottling\": {\"maxTokens\": ${delay}, \"tokenRatio\": 0.1}}" ;;
     hedge)
       echo "{\"methodConfig\": [{${name}, \"hedgingPolicy\": {\"maxAttempts\": ${attempts}, \"hedgingDelay\": \"${delay}\", \"nonFatalStatusCodes\": [\"UNAVAILABLE\"]}}]}" ;;
   esac
