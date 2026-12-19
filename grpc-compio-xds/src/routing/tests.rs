@@ -309,3 +309,34 @@ fn hash_policies() {
     );
     assert_eq!(route_hash(vec![header("missing", true), channel], 7), 42);
 }
+
+#[test]
+fn service_config() {
+    let t = table(
+        vec![
+            prefix_route("/a", to("c1")),
+            prefix_route("/b", forward(ClusterTarget::Plugin("rls".into()))),
+            prefix_route(
+                "/",
+                forward(ClusterTarget::Weighted(vec![
+                    WeightedCluster {
+                        name: "c1".into(),
+                        weight: 1,
+                    },
+                    WeightedCluster {
+                        name: "c2".into(),
+                        weight: 1,
+                    },
+                ])),
+            ),
+        ],
+        None,
+    );
+    assert_eq!(
+        t.service_config_json(),
+        serde_json::json!({"loadBalancingConfig": [{"xds_cluster_manager_experimental": {"children": {
+            "cluster:c1": {"childPolicy": [{"cds_experimental": {"cluster": "c1"}}]},
+            "cluster:c2": {"childPolicy": [{"cds_experimental": {"cluster": "c2"}}]},
+        }}}]})
+    );
+}

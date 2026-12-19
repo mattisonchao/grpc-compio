@@ -141,6 +141,25 @@ impl RouteTable {
         out
     }
 
+    /// The channel's service config: `xds_cluster_manager_experimental` with
+    /// a `cds_experimental` child per cluster the routes name. Cluster
+    /// specifier plugin children are added by the plugin's own policy (RLS)
+    /// and are left out here.
+    pub fn service_config_json(&self) -> serde_json::Value {
+        let mut children = serde_json::Map::new();
+        for child in self.children() {
+            if let Some(cluster) = child.strip_prefix(CLUSTER_PREFIX) {
+                children.insert(
+                    child.to_string(),
+                    serde_json::json!({"childPolicy": [{"cds_experimental": {"cluster": cluster}}]}),
+                );
+            }
+        }
+        serde_json::json!({
+            "loadBalancingConfig": [{"xds_cluster_manager_experimental": {"children": children}}]
+        })
+    }
+
     /// Routes a call to `path` (`/package.Service/Method`). `random` gives
     /// random numbers (for runtime fractions, weighted clusters and calls
     /// without a hash); `channel_id` identifies the channel for hash
