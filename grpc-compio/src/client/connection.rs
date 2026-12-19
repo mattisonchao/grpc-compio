@@ -57,6 +57,13 @@ pub(crate) struct Connection {
     transport: RefCell<Transport>,
     /// The next backoff delay, after a failed dial.
     backoff: Cell<Duration>,
+    /// Connections opened beside the first when every one was at the
+    /// server's stream limit, up to `Endpoint::max_connections` in all.
+    extra: RefCell<Vec<Rc<Http2>>>,
+    /// The dial of an extra connection, while one is in progress.
+    extra_dial: RefCell<Option<Rc<Dial>>>,
+    /// After a failed extra dial, no other until then.
+    extra_backoff_until: Cell<Option<Instant>>,
 }
 
 enum Transport {
@@ -84,6 +91,9 @@ impl Connection {
             address,
             transport: RefCell::new(Transport::Idle),
             backoff: Cell::new(INITIAL_BACKOFF),
+            extra: RefCell::new(Vec::new()),
+            extra_dial: RefCell::new(None),
+            extra_backoff_until: Cell::new(None),
         })
     }
 
@@ -141,7 +151,7 @@ impl Connection {
             .build()
             .map_err(|_| Status::internal(format!("malformed method name {path:?}")))?;
         let opened = async {
-            let http2 = self.transport(wait_for_ready).await?;
+            let http2 = self.pick(wait_for_ready).await?;
             let timeout = deadline.map(|d| d.saturating_duration_since(rt::now()));
             let head = request_head(uri, metadata, timeout, self.endpoint.user_agent_value());
             http2.open(head, deadline, max_message_len).await
@@ -151,6 +161,72 @@ impl Connection {
                 .await
                 .unwrap_or_else(|_| Err(super::stream::deadline_exceeded())),
             None => opened.await,
+        }
+    }
+
+    /// The connection for a new call: the first with a stream to spare, or
+    /// an extra one dialed when all are at the server's limit, or else the
+    /// least busy, where the call waits for a stream (gRFC A105).
+    async fn pick(self: &Rc<Self>, wait_for_ready: bool) -> Result<Rc<Http2>, Status> {
+        let first = self.transport(wait_for_ready).await?;
+        let max = self.endpoint.max_connections_value();
+        if max <= 1 || first.has_room() {
+            return Ok(first);
+        }
+        loop {
+            let dial = {
+                let mut extra = self.extra.borrow_mut();
+                extra.retain(|http2| !http2.ended.is_set());
+                if let Some(http2) = extra.iter().find(|http2| http2.has_room()) {
+                    return Ok(http2.clone());
+                }
+                let backing_off = self
+                    .extra_backoff_until
+                    .get()
+                    .is_some_and(|t| rt::now() < t);
+                if 1 + extra.len() >= max || backing_off {
+                    let least = extra
+                        .iter()
+                        .min_by_key(|http2| http2.load())
+                        .filter(|http2| http2.load() < first.load());
+                    return Ok(least.unwrap_or(&first).clone());
+                }
+                let mut extra_dial = self.extra_dial.borrow_mut();
+                extra_dial
+                    .get_or_insert_with(|| {
+                        let dial = Rc::new(Dial::default());
+                        rt::spawn(extra_dial_task(
+                            Rc::downgrade(self),
+                            self.endpoint.clone(),
+                            self.address,
+                            dial.clone(),
+                        ))
+                        .detach();
+                        dial
+                    })
+                    .clone()
+            };
+            // The dialed connection joins `extra`; a failed dial leaves the
+            // call on the connections there are.
+            let _ = poll_fn(|cx| dial.poll_result(cx)).await;
+            if first.ended.is_set() {
+                return self.transport(wait_for_ready).await;
+            }
+        }
+    }
+
+    /// Records the result of an extra dial.
+    fn dialed_extra(&self, result: &Result<Rc<Http2>, Status>) {
+        self.extra_dial.borrow_mut().take();
+        match result {
+            Ok(http2) => {
+                self.extra_backoff_until.set(None);
+                self.extra.borrow_mut().push(http2.clone());
+            }
+            Err(_) => {
+                let until = rt::now() + jittered(INITIAL_BACKOFF);
+                self.extra_backoff_until.set(Some(until));
+            }
         }
     }
 
@@ -223,6 +299,9 @@ impl Connection {
 
     /// Closes the connection: calls on it fail with `Cancelled`.
     pub(crate) fn close(&self) {
+        for http2 in self.extra.take() {
+            http2.close();
+        }
         if let Transport::Ready(http2) = self.transport.replace(Transport::Idle) {
             http2.close();
         }
@@ -267,15 +346,34 @@ async fn dial_task(
     address: Option<SocketAddr>,
     dial: Rc<Dial>,
 ) {
-    let dialing = connect(&endpoint, address);
-    let result = match rt::timeout(endpoint.connect_timeout_value(), dialing).await {
-        Ok(result) => result.map(Rc::new),
-        Err(_) => Err(unavailable(format!("dial {}: i/o timeout", endpoint.uri()))),
-    };
+    let result = dial_once(&endpoint, address).await;
     if let Some(connection) = connection.upgrade() {
         connection.dialed(&dial, &result);
     }
     dial.complete(result);
+}
+
+/// Dials an extra connection for `connection`.
+async fn extra_dial_task(
+    connection: Weak<Connection>,
+    endpoint: Endpoint,
+    address: Option<SocketAddr>,
+    dial: Rc<Dial>,
+) {
+    let result = dial_once(&endpoint, address).await;
+    if let Some(connection) = connection.upgrade() {
+        connection.dialed_extra(&result);
+    }
+    dial.complete(result);
+}
+
+/// Dials `address`, or the endpoint's host, within the connect timeout.
+async fn dial_once(endpoint: &Endpoint, address: Option<SocketAddr>) -> Result<Rc<Http2>, Status> {
+    let dialing = connect(endpoint, address);
+    match rt::timeout(endpoint.connect_timeout_value(), dialing).await {
+        Ok(result) => result.map(Rc::new),
+        Err(_) => Err(unavailable(format!("dial {}: i/o timeout", endpoint.uri()))),
+    }
 }
 
 fn unavailable(message: String) -> Status {
@@ -365,6 +463,7 @@ where
         send_request,
         ended,
         active,
+        opening: Cell::new(0),
         closing: Cell::new(false),
         driver: RefCell::new(Some(driver)),
     })
@@ -377,6 +476,8 @@ pub(crate) struct Http2 {
     ended: Rc<EndSignal>,
     /// Calls open on it, for keep-alive.
     active: Rc<Cell<usize>>,
+    /// Calls being opened on it, not yet counted in `active`.
+    opening: Cell<usize>,
     closing: Cell<bool>,
     driver: RefCell<Option<rt::JoinHandle<()>>>,
 }
@@ -388,11 +489,14 @@ impl Http2 {
         deadline: Option<Instant>,
         max_message_len: usize,
     ) -> Result<ClientStream, Status> {
+        self.opening.set(self.opening.get() + 1);
+        let opening = Opening(&self.opening);
         let sent = async {
             let mut send_request = self.send_request.clone().ready().await?;
             send_request.send_request(head, false)
         };
         let (response, send) = sent.await.map_err(|e| self.status_of(&e, false))?;
+        drop(opening);
         Ok(ClientStream::new(
             self,
             deadline,
@@ -400,6 +504,17 @@ impl Http2 {
             send,
             max_message_len,
         ))
+    }
+
+    /// Calls open or being opened on it.
+    fn load(&self) -> usize {
+        self.active.get() + self.opening.get()
+    }
+
+    /// Whether a new call would stay under the server's
+    /// `SETTINGS_MAX_CONCURRENT_STREAMS` (unlimited until its settings come).
+    fn has_room(&self) -> bool {
+        !self.ended.is_set() && self.load() < self.send_request.current_max_send_streams()
     }
 
     /// Waits until the connection has ended.
@@ -444,6 +559,15 @@ impl Http2 {
 }
 
 /// Set once a connection has ended, waking whoever waits for that.
+/// Counts a call as being opened while it lives.
+struct Opening<'a>(&'a Cell<usize>);
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - 1);
+    }
+}
+
 #[derive(Default)]
 struct EndSignal {
     set: Cell<bool>,

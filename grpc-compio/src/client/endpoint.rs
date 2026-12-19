@@ -47,6 +47,7 @@ pub struct Endpoint {
     keep_alive_while_idle: bool,
     stream_window: u32,
     connection_window: u32,
+    max_connections: usize,
     user_agent: HeaderValue,
     #[cfg(feature = "tls")]
     tls: Option<crate::transport::tls::ClientTls>,
@@ -85,6 +86,7 @@ impl Endpoint {
             stream_window: 1024 * 1024,
             connection_window: 16 * 1024 * 1024,
             user_agent: default_user_agent(),
+            max_connections: 1,
             #[cfg(feature = "tls")]
             tls: None,
         }
@@ -180,6 +182,26 @@ impl Endpoint {
         self.keep_alive_while_idle = enabled;
         self
     }
+
+    /// How many HTTP/2 connections a channel may open to one address when
+    /// the server limits the streams of each, as `maxConnectionsPerSubchannel`
+    /// does in gRPC's connection scaling (gRFC A105). Default 1; at most
+    /// [`MAX_CONNECTIONS`](Self::MAX_CONNECTIONS), and 0 counts as 1.
+    ///
+    /// A call goes on the first connection with a stream to spare under the
+    /// server's `SETTINGS_MAX_CONCURRENT_STREAMS`. When every one is at its
+    /// limit, the channel opens another, up to this many; past that, or if
+    /// the dial fails, the call waits on the least busy connection for a
+    /// stream to end. Extra connections live on the channel's core, like the
+    /// first one, and close when the channel does. In a balanced channel the
+    /// limit applies to each address.
+    pub fn max_connections(mut self, max: usize) -> Self {
+        self.max_connections = max.clamp(1, Self::MAX_CONNECTIONS);
+        self
+    }
+
+    /// The most connections [`max_connections`](Self::max_connections) allows.
+    pub const MAX_CONNECTIONS: usize = 10;
 
     /// The HTTP/2 window of each stream. Default 1 MiB.
     pub fn initial_stream_window_size(mut self, size: impl Into<Option<u32>>) -> Self {
@@ -281,6 +303,10 @@ impl Endpoint {
             timeout: self.keep_alive_timeout,
             while_idle: self.keep_alive_while_idle,
         })
+    }
+
+    pub(crate) fn max_connections_value(&self) -> usize {
+        self.max_connections
     }
 
     pub(crate) fn stream_window(&self) -> u32 {
