@@ -22,6 +22,7 @@ mod http3_discovery;
 mod http3_routing;
 #[cfg(feature = "http3")]
 mod http3_server;
+mod tcp_options;
 #[cfg(feature = "tls")]
 mod tls;
 #[cfg(feature = "tls")]
