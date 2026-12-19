@@ -59,6 +59,7 @@ fn config(clusters: Vec<(String, Result<ClusterConfig, String>)>) -> XdsConfig {
         route_config: route_config("rc", vec![(&["*"], vec![])]),
         virtual_host: 0,
         clusters: clusters.into_iter().collect(),
+        dynamic_clusters: Default::default(),
     }
 }
 

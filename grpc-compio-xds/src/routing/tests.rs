@@ -16,6 +16,7 @@ fn table(routes: Vec<Route>, default_timeout: Option<Duration>) -> RouteTable {
         route_config: rc,
         virtual_host: 0,
         clusters: BTreeMap::new(),
+        dynamic_clusters: Default::default(),
     }))
 }
 

@@ -34,6 +34,9 @@ pub struct XdsConfig {
     /// Every cluster the routes need, with the clusters under aggregate
     /// clusters, by name. A cluster that failed carries its error.
     pub clusters: BTreeMap<String, Result<ClusterConfig, String>>,
+    /// The clusters subscribed at call time (by RLS). Those with every
+    /// answer in are in [`clusters`](Self::clusters) too.
+    pub dynamic_clusters: BTreeSet<String>,
 }
 
 impl XdsConfig {
@@ -116,6 +119,8 @@ pub(crate) struct Dependencies {
     endpoints: BTreeMap<String, Answer<ClusterLoadAssignment>>,
     watching: BTreeSet<WatchKey>,
     published: Option<Result<Rc<XdsConfig>, String>>,
+    /// Clusters subscribed at call time.
+    dynamic: BTreeSet<String>,
 }
 
 impl Dependencies {
@@ -131,6 +136,7 @@ impl Dependencies {
             endpoints: BTreeMap::new(),
             watching: BTreeSet::new(),
             published: None,
+            dynamic: BTreeSet::new(),
         }
     }
 
@@ -269,12 +275,35 @@ impl Dependencies {
         if !complete {
             return None;
         }
+        // Clusters subscribed at call time (RLS targets, gRFC A74) are
+        // watched too, but don't hold the configuration back: each joins it
+        // once everything under it has an answer.
+        for name in &self.dynamic {
+            let mut with = clusters.clone();
+            if self.walk_cluster(
+                name,
+                0,
+                &mut Vec::new(),
+                &mut BTreeSet::new(),
+                want,
+                &mut with,
+            ) {
+                clusters = with;
+            }
+        }
         Some(Ok(Rc::new(XdsConfig {
             listener,
             route_config,
             virtual_host: vh_index,
             clusters,
+            dynamic_clusters: self.dynamic.clone(),
         })))
+    }
+
+    /// The clusters subscribed at call time changed.
+    pub(crate) fn set_dynamic(&mut self, names: BTreeSet<String>) -> Changes {
+        self.dynamic = names;
+        self.recompute()
     }
 
     /// Adds `name` and what is under it to `out`. Returns false while some
@@ -906,6 +935,58 @@ pub(crate) mod tests {
         assert!(
             err.contains("c1: endpoints: rejected: bad weights"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn dynamic_clusters_join_without_holding_the_config_back() {
+        let mut d = two_clusters();
+        d.on_cluster("c1", Answer::Data(eds("c1")));
+        d.on_cluster("c2", Answer::Data(eds("c2")));
+        d.on_endpoints("c1", Answer::Data(cla("c1")));
+        assert!(
+            d.on_endpoints("c2", Answer::Data(cla("c2")))
+                .config
+                .is_some()
+        );
+
+        // An RLS target is subscribed: watched, but the configuration is
+        // published at once, without it.
+        let ch = d.set_dynamic(["rls-target".to_owned()].into());
+        assert_eq!(ch.watch, vec![key(C, "rls-target")]);
+        let config = ch.config.unwrap().unwrap();
+        assert!(config.dynamic_clusters.contains("rls-target"));
+        assert!(!config.clusters.contains_key("rls-target"));
+
+        // Once its cluster and endpoints answer, it is in.
+        let ch = d.on_cluster("rls-target", Answer::Data(eds("rls-target")));
+        assert_eq!(ch.watch, vec![key(E, "rls-target")]);
+        assert!(
+            ch.config.is_none(),
+            "nothing new until the endpoints answer"
+        );
+        let ch = d.on_endpoints("rls-target", Answer::Data(cla("rls-target")));
+        assert!(
+            ch.config
+                .unwrap()
+                .unwrap()
+                .clusters
+                .contains_key("rls-target")
+        );
+
+        // A cluster both routed to and subscribed stays watched when the
+        // subscription goes.
+        d.set_dynamic(["rls-target".to_owned(), "c1".to_owned()].into());
+        let ch = d.set_dynamic(["c1".to_owned()].into());
+        assert_eq!(ch.unwatch, vec![key(C, "rls-target"), key(E, "rls-target")]);
+        let ch = d.set_dynamic(BTreeSet::new());
+        assert!(ch.unwatch.is_empty());
+        assert!(
+            !ch.config
+                .unwrap()
+                .unwrap()
+                .clusters
+                .contains_key("rls-target")
         );
     }
 

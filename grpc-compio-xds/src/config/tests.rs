@@ -185,3 +185,56 @@ fn errors_after_data_keep_the_data() {
     ));
     assert!(matches!(answer(err(), &mut had), Some(Answer::Error(_))));
 }
+
+#[test]
+fn clusters_subscribed_at_call_time() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        store.set(L, "svc", listener("svc", "rc"));
+        store.set(R, "rc", route_config("rc", &[("/", "c1")]));
+        store.set(C, "c1", cluster("c1"));
+        store.set(E, "c1", endpoints("c1", &["10.0.0.1:80"]));
+        store.set(C, "target", cluster("target"));
+        store.set(E, "target", endpoints("target", &["10.0.9.1:80"]));
+        let fake = Fake::serving(store.clone()).await;
+        let client = fake.client();
+        let mut w = ConfigWatcher::new(&client, "svc", "svc");
+        assert!(!next(&mut w).await.unwrap().clusters.contains_key("target"));
+
+        let dynamic = w.dynamic_clusters();
+        let sub = dynamic.subscribe("target");
+        let again = dynamic.subscribe("target");
+        assert_eq!(sub.cluster(), "target");
+        let config = loop {
+            let c = next(&mut w).await.unwrap();
+            if c.clusters.contains_key("target") {
+                break c;
+            }
+        };
+        assert_eq!(addresses(&config, "target"), ["10.0.9.1:80"]);
+
+        // One of two subscriptions goes: still subscribed.
+        drop(sub);
+        store.set(E, "target", endpoints("target", &["10.0.9.2:80"]));
+        let config = loop {
+            let c = next(&mut w).await.unwrap();
+            if addresses(&c, "target") == ["10.0.9.2:80"] {
+                break c;
+            }
+        };
+        assert!(config.dynamic_clusters.contains("target"));
+
+        // The last one goes: unsubscribed.
+        drop(again);
+        let config = loop {
+            let c = next(&mut w).await.unwrap();
+            if !c.clusters.contains_key("target") {
+                break c;
+            }
+        };
+        assert!(config.dynamic_clusters.is_empty());
+
+        drop((w, client));
+        fake.shutdown().await;
+    });
+}
