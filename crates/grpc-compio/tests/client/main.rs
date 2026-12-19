@@ -21,6 +21,7 @@ mod keepalive;
 mod keepalive_pings;
 mod lb_api;
 mod lb_policies;
+mod method_path;
 mod proxy;
 mod resolver;
 mod retry;
