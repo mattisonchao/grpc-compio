@@ -32,7 +32,9 @@
 #   Their paths come from COMPIO_INTEROP_CLIENT and COMPIO_INTEROP_SERVER
 #   (default: target/release/interop-client and interop-server). The server is
 #   started as `COMPIO_INTEROP_SERVER --port=PORT --max_concurrent_streams=2`
-#   (the limit max_concurrent_streams_connection_scaling needs).
+#   (the limit max_concurrent_streams_connection_scaling needs). Cases that hold
+#   more streams on one connection, such as orca_oob, fail under that limit;
+#   validate.sh runs them on a server without it.
 #
 # Example:
 #   scripts/interop/run.sh -s localhost:10000 -- interop/.cache/bin/go-interop-client

@@ -207,7 +207,12 @@ What the official sides lack at these versions:
 ### grpc-compio
 
 grpc-compio's client and server (`interop/compio`, generated from the
-vendored protos) run every 0.1 case except `per_rpc_creds`.
+vendored protos) run every 0.1 case except `per_rpc_creds`, and the 0.2
+compression cases. `validate.sh` starts grpc-compio's server twice: with
+`--max_concurrent_streams=2` for `max_concurrent_streams_connection_scaling`
+alone, and without a limit for the rest (`orca_oob` keeps three streams open
+on one connection). The server checks `expect_compressed` against the call's
+`grpc-encoding`, not each message's flag, which its handlers don't see.
 
 The tables below are from the 2026-12-18 run, before trailing metadata and
 compression landed. Since then `custom_metadata` and the four compression

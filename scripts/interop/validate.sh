@@ -78,13 +78,13 @@ client_cmd() {
     *) die "unknown implementation: $1" ;;
   esac
 }
-server_cmd() { # impl port
+server_cmd() { # impl port [extra server flags]
   case "$1" in
     go) echo "${INTEROP_BIN}/go-interop-server --port=$2" ;;
     rust-tonic) echo "${INTEROP_BIN}/rust-interop-server --port=$2 --codec=prost" ;;
     rust-grpc) echo "${INTEROP_BIN}/rust-interop-server --port=$2 --codec=protobuf" ;;
     cpp) echo "${INTEROP_BIN}/cpp-interop-server --port=$2" ;;
-    compio) echo "${COMPIO_INTEROP_SERVER} --port=$2 --max_concurrent_streams=2" ;;
+    compio) echo "${COMPIO_INTEROP_SERVER} --port=$2 ${3:-}" ;;
     *) die "unknown implementation: $1" ;;
   esac
 }
@@ -123,8 +123,14 @@ IFS=, read -r -a servers <<<"${servers_csv:-${impls_csv}}"
 for i in "${clients[@]}" "${servers[@]}"; do built "$i" || die "${i} is not built"; done
 
 server_pid=""
+scaling_pid=""
 container=""
 stop_server() {
+  if [[ -n "${scaling_pid}" ]]; then
+    kill "${scaling_pid}" 2>/dev/null
+    wait "${scaling_pid}" 2>/dev/null
+    scaling_pid=""
+  fi
   if [[ -n "${server_pid}" ]]; then
     kill "${server_pid}" 2>/dev/null
     wait "${server_pid}" 2>/dev/null
@@ -137,14 +143,34 @@ stop_server() {
 }
 trap stop_server EXIT
 
-wait_port() { # port seconds
-  local deadline=$((SECONDS + $2))
+wait_port() { # port seconds [pid]
+  local deadline=$((SECONDS + $2)) pid="${3:-${server_pid}}"
   while ((SECONDS < deadline)); do
     (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0
-    kill -0 "${server_pid}" 2>/dev/null || return 1
+    kill -0 "${pid}" 2>/dev/null || return 1
     sleep 0.2
   done
   return 1
+}
+
+# max_concurrent_streams_connection_scaling needs a server that allows two
+# streams per connection; other cases hold more streams than that at once
+# (orca_oob keeps its stream, its out-of-band report stream and a unary call
+# open). So grpc-compio's server runs without the limit, and a second one
+# with it serves that case alone.
+SCALING_CASE=max_concurrent_streams_connection_scaling
+wants_scaling() {
+  [[ ",${phase}," == *",0.1,"* || ",${phase}," == *",all,"* ]]
+}
+
+# Sums the summary lines of a log written by one or more run.sh runs, less
+# `moved` skips (cases skipped in one run because another ran them).
+sum_summaries() { # log moved
+  sed -n 's/^== .* -> [^ ]*: //p' "$1" | awk -F', ' -v moved="${2:-0}" '
+    { for (i = 1; i <= NF; i++) { n = $i; sub(/ .*/, "", n); k = $i; sub(/^[0-9]+ /, "", k)
+        if (!(k in sum)) order[++keys] = k; sum[k] += n } }
+    END { sum["skipped"] -= moved
+      for (i = 1; i <= keys; i++) if (sum[order[i]] || i <= 2) printf "%s%d %s", (i > 1 ? ", " : ""), sum[order[i]], order[i]; print "" }'
 }
 
 logs="${INTEROP_CACHE}/logs"
@@ -164,15 +190,38 @@ for s in "${servers[@]}"; do
     for c in "${clients[@]}"; do rows+=("| ${c} | ${s} | server did not start | |"); failed_pairs+=("${c}>${s}"); done
     continue
   fi
+  scaling_port=$((port + 500))
+  if [[ "$s" == compio ]] && wants_scaling; then
+    # shellcheck disable=SC2046
+    $(server_cmd compio "${scaling_port}" --max_concurrent_streams=2) >"${logs}/server-compio-scaling.log" 2>&1 &
+    scaling_pid=$!
+    if ! wait_port "${scaling_port}" 60 "${scaling_pid}"; then
+      log "the compio scaling server did not start; see ${logs}/server-compio-scaling.log"
+      kill "${scaling_pid}" 2>/dev/null
+      scaling_pid=""
+    fi
+  fi
   for c in "${clients[@]}"; do
     pair="${c}>${s}"
     skip="${UNSUPPORTED[$c]},${SERVER_UNSUPPORTED[$s]},${NEEDS_CREDS}"
+    scaling=0
+    if [[ -n "${scaling_pid}" && ",${UNSUPPORTED[$c]}," != *",${SCALING_CASE},"* ]]; then
+      scaling=1
+      skip+=",${SCALING_CASE}"
+    fi
     # shellcheck disable=SC2046
     "$(dirname "$0")/run.sh" -s "localhost:${port}" -p "${phase}" -t "${timeout_s}" \
       -n "${c} client" -x "${skip}" -k "${KNOWN_FAIL[$pair]:-}" \
       -- $(client_cmd "$c") | tee "${logs}/${c}-to-${s}.txt"
     rc=${PIPESTATUS[0]}
-    summary="$(sed -n 's/^== .* -> [^ ]*: //p' "${logs}/${c}-to-${s}.txt" | tail -n 1)"
+    if ((scaling)); then
+      # shellcheck disable=SC2046
+      "$(dirname "$0")/run.sh" -s "localhost:${scaling_port}" -c "${SCALING_CASE}" -t "${timeout_s}" \
+        -n "${c} client (2 streams)" -k "${KNOWN_FAIL[$pair]:-}" \
+        -- $(client_cmd "$c") | tee -a "${logs}/${c}-to-${s}.txt"
+      ((PIPESTATUS[0])) && rc=1
+    fi
+    summary="$(sum_summaries "${logs}/${c}-to-${s}.txt" "${scaling}")"
     failed_cases="$(awk '$1 == "FAIL" {print $2}' "${logs}/${c}-to-${s}.txt" | paste -sd' ' -)"
     ((rc)) && failed_pairs+=("${pair}")
     rows+=("| ${c} | ${s} | ${summary} | ${failed_cases} |")
