@@ -3,7 +3,7 @@ resolver = "3"
 members = ["benches", "crates/grpc-compio", "crates/grpc-compio-build", "crates/grpc-compio-channelz", "crates/grpc-compio-health", "crates/grpc-compio-logging", "crates/grpc-compio-orca", "crates/grpc-compio-otel", "crates/grpc-compio-reflection", "crates/grpc-compio-sim", "interop/compio", "skills/client-metrics", "skills/getting-started", "skills/streaming", "tests/codegen"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -17,12 +17,12 @@ categories = ["network-programming", "asynchronous"]
 
 # The workspace's own crates. grpc-compio and its companions have no
 # default features here: each member names the ones it needs.
-grpc-compio = { version = "0.4.1", path = "crates/grpc-compio", default-features = false }
-grpc-compio-build = { version = "0.4.1", path = "crates/grpc-compio-build" }
-grpc-compio-health = { version = "0.4.1", path = "crates/grpc-compio-health", default-features = false }
-grpc-compio-orca = { version = "0.4.1", path = "crates/grpc-compio-orca" }
-grpc-compio-otel = { version = "0.4.1", path = "crates/grpc-compio-otel" }
-grpc-compio-reflection = { version = "0.4.1", path = "crates/grpc-compio-reflection", default-features = false }
+grpc-compio = { version = "0.4.2", path = "crates/grpc-compio", default-features = false }
+grpc-compio-build = { version = "0.4.2", path = "crates/grpc-compio-build" }
+grpc-compio-health = { version = "0.4.2", path = "crates/grpc-compio-health", default-features = false }
+grpc-compio-orca = { version = "0.4.2", path = "crates/grpc-compio-orca" }
+grpc-compio-otel = { version = "0.4.2", path = "crates/grpc-compio-otel" }
+grpc-compio-reflection = { version = "0.4.2", path = "crates/grpc-compio-reflection", default-features = false }
 
 base64 = "0.22"
 bytes = "1"
