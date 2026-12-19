@@ -12,7 +12,8 @@
 //! Within h2's API:
 //!
 //! - The bytes counted are the connection's (every frame, read off the
-//!   socket), not only DATA payloads: h2 doesn't report what it reads.
+//!   socket), not only DATA payloads: h2 doesn't report what it reads. A
+//!   sample starts only when a read brings more than a few control frames.
 //! - Stream windows start at 64 KiB and grow through a new
 //!   `SETTINGS_INITIAL_WINDOW_SIZE`, one change at a time (h2 takes the next
 //!   only once the peer acknowledged the last).
@@ -28,6 +29,11 @@ use std::time::Instant;
 
 /// The window adaptive connections start with: HTTP/2's default.
 pub(crate) const INITIAL_WINDOW: u32 = 65_535;
+
+/// The fewest new bytes that start a sample: more than a few control
+/// frames (a PING ACK is 17 bytes), so that the ACK of one BDP ping doesn't
+/// start the next. gRPC starts on DATA frames, which h2 doesn't report.
+const MIN_START: u64 = 256;
 
 /// The largest window the estimator sets.
 pub(crate) const MAX_WINDOW: u32 = 16 * 1024 * 1024;
@@ -101,7 +107,7 @@ impl Bdp {
             self.sample += new;
             return false;
         }
-        if self.window >= MAX_WINDOW || !can_ping {
+        if self.window >= MAX_WINDOW || !can_ping || new < MIN_START {
             return false;
         }
         self.pinged_at = Some(now);
@@ -166,9 +172,9 @@ mod tests {
         bytes: u64,
         rtt: u64,
     ) -> Option<u32> {
-        *total += 1;
+        *total += MIN_START;
         assert!(bdp.on_read(*total, *now, true), "a ping starts the round");
-        *total += bytes - 1;
+        *total += bytes - MIN_START;
         assert!(!bdp.on_read(*total, *now, true), "one ping at a time");
         *now += Duration::from_millis(rtt);
         bdp.on_pong(*now)
@@ -231,11 +237,15 @@ mod tests {
     fn waits_while_another_ping_is_out_and_ignores_stray_pongs() {
         let mut bdp = Bdp::new(INITIAL_WINDOW);
         let now = Instant::now();
-        assert!(!bdp.on_read(10, now, false));
+        assert!(!bdp.on_read(1000, now, false));
         assert!(!bdp.pinging());
         assert_eq!(bdp.on_pong(now), None, "no BDP ping out");
-        assert!(bdp.on_read(20, now, true));
+        assert!(
+            !bdp.on_read(1017, now, true),
+            "a PING ACK alone starts nothing"
+        );
+        assert!(bdp.on_read(2000, now, true));
         assert!(bdp.pinging());
-        assert!(!bdp.on_read(20, now, true), "nothing new");
+        assert!(!bdp.on_read(2000, now, true), "nothing new");
     }
 }
