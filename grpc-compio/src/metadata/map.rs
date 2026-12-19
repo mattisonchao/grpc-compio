@@ -1609,7 +1609,9 @@ impl<'a, VE: ValueEncoding> VacantEntry<'a, VE> {
     /// assert_eq!(map.get("x-hello").unwrap(), "world");
     /// ```
     pub fn insert(self, value: MetadataValue<VE>) -> &'a mut MetadataValue<VE> {
-        MetadataValue::unchecked_from_mut_header_value_ref(self.inner.insert(value.inner))
+        MetadataValue::unchecked_from_mut_header_value_ref(
+            self.inner.insert(value.into_header_value()),
+        )
     }
 
     /// Insert the value into the entry.
@@ -1632,7 +1634,7 @@ impl<'a, VE: ValueEncoding> VacantEntry<'a, VE> {
     /// ```
     pub fn insert_entry(self, value: MetadataValue<VE>) -> OccupiedEntry<'a, Ascii> {
         OccupiedEntry {
-            inner: self.inner.insert_entry(value.inner),
+            inner: self.inner.insert_entry(value.into_header_value()),
             phantom: PhantomData,
         }
     }
@@ -1757,7 +1759,7 @@ impl<'a, VE: ValueEncoding> OccupiedEntry<'a, VE> {
     /// assert_eq!("earth", map.get("host").unwrap());
     /// ```
     pub fn insert(&mut self, value: MetadataValue<VE>) -> MetadataValue<VE> {
-        let header_value = self.inner.insert(value.inner);
+        let header_value = self.inner.insert(value.into_header_value());
         MetadataValue::unchecked_from_header_value(header_value)
     }
 
@@ -1785,7 +1787,7 @@ impl<'a, VE: ValueEncoding> OccupiedEntry<'a, VE> {
     /// ```
     pub fn insert_mult(&mut self, value: MetadataValue<VE>) -> ValueDrain<'_, VE> {
         ValueDrain {
-            inner: self.inner.insert_mult(value.inner),
+            inner: self.inner.insert_mult(value.into_header_value()),
             phantom: PhantomData,
         }
     }
@@ -1812,7 +1814,7 @@ impl<'a, VE: ValueEncoding> OccupiedEntry<'a, VE> {
     /// assert_eq!("earth", *i.next().unwrap());
     /// ```
     pub fn append(&mut self, value: MetadataValue<VE>) {
-        self.inner.append(value.inner)
+        self.inner.append(value.into_header_value())
     }
 
     /// Remove the entry from the map.
@@ -2074,14 +2076,14 @@ mod into_metadata_key {
             val: MetadataValue<VE>,
         ) -> Option<MetadataValue<VE>> {
             map.headers
-                .insert(self.inner, val.inner)
+                .insert(self.inner, val.into_header_value())
                 .map(MetadataValue::unchecked_from_header_value)
         }
 
         #[doc(hidden)]
         #[inline]
         fn append(self, map: &mut MetadataMap, val: MetadataValue<VE>) -> bool {
-            map.headers.append(self.inner, val.inner)
+            map.headers.append(self.inner, val.into_header_value())
         }
     }
 
@@ -2096,13 +2098,13 @@ mod into_metadata_key {
             val: MetadataValue<VE>,
         ) -> Option<MetadataValue<VE>> {
             map.headers
-                .insert(&self.inner, val.inner)
+                .insert(&self.inner, val.into_header_value())
                 .map(MetadataValue::unchecked_from_header_value)
         }
         #[doc(hidden)]
         #[inline]
         fn append(self, map: &mut MetadataMap, val: MetadataValue<VE>) -> bool {
-            map.headers.append(&self.inner, val.inner)
+            map.headers.append(&self.inner, val.into_header_value())
         }
     }
 
@@ -2120,7 +2122,7 @@ mod into_metadata_key {
             let key = MetadataKey::<VE>::from_static(self);
 
             map.headers
-                .insert(key.inner, val.inner)
+                .insert(key.inner, val.into_header_value())
                 .map(MetadataValue::unchecked_from_header_value)
         }
         #[doc(hidden)]
@@ -2129,7 +2131,7 @@ mod into_metadata_key {
             // Perform name validation
             let key = MetadataKey::<VE>::from_static(self);
 
-            map.headers.append(key.inner, val.inner)
+            map.headers.append(key.inner, val.into_header_value())
         }
     }
 

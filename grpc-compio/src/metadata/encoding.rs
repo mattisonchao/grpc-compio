@@ -1,238 +1,228 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic 0.14.11 src/metadata/encoding.rs for grpc-compio.
+//! The two flavours of gRPC metadata.
+//!
+//! gRPC carries custom metadata in HTTP/2 headers. Entries whose name ends
+//! in `-bin` hold arbitrary bytes that travel base64-encoded; every other
+//! entry holds printable text that travels unchanged. The marker types here
+//! select which of the two rules a key or value follows.
 
-use base64::Engine as _;
-use bytes::Bytes;
-use http::header::HeaderValue;
 use std::error::Error;
 use std::fmt;
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 
-/// A possible error when converting a `MetadataValue` from a string or byte
-/// slice.
-#[derive(Debug, Hash)]
-pub struct InvalidMetadataValue {
-    _priv: (),
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use bytes::Bytes;
+use http::HeaderValue;
+
+/// Suffix that marks a metadata name as carrying binary data.
+const BINARY_NAME_SUFFIX: &str = "-bin";
+
+mod sealed {
+    pub trait Sealed {}
 }
 
-mod value_encoding {
-    use super::InvalidMetadataValueBytes;
-    use bytes::Bytes;
-    use http::header::HeaderValue;
-    use std::fmt;
-
-    pub trait Sealed {
-        #[doc(hidden)]
-        fn is_empty(value: &[u8]) -> bool;
-
-        #[doc(hidden)]
-        fn from_bytes(value: &[u8]) -> Result<HeaderValue, InvalidMetadataValueBytes>;
-
-        #[doc(hidden)]
-        fn from_shared(value: Bytes) -> Result<HeaderValue, InvalidMetadataValueBytes>;
-
-        #[doc(hidden)]
-        fn from_static(value: &'static str) -> HeaderValue;
-
-        #[doc(hidden)]
-        fn decode(value: &[u8]) -> Result<Bytes, InvalidMetadataValueBytes>;
-
-        #[doc(hidden)]
-        fn equals(a: &HeaderValue, b: &[u8]) -> bool;
-
-        #[doc(hidden)]
-        fn values_equal(a: &HeaderValue, b: &HeaderValue) -> bool;
-
-        #[doc(hidden)]
-        fn fmt(value: &HeaderValue, f: &mut fmt::Formatter<'_>) -> fmt::Result;
-    }
-}
-
-pub trait ValueEncoding: Clone + Eq + PartialEq + Hash + self::value_encoding::Sealed {
-    /// Returns true if the provided key is valid for this ValueEncoding type.
-    /// For example, `Ascii::is_valid_key("a") == true`,
-    /// `Ascii::is_valid_key("a-bin") == false`.
+/// The rules for one flavour of metadata. Only [`Ascii`] and [`Binary`]
+/// implement it.
+pub trait ValueEncoding: Clone + Eq + Hash + sealed::Sealed {
+    /// Reports whether `key` names an entry of this flavour.
     fn is_valid_key(key: &str) -> bool;
+
+    /// Turns caller-supplied bytes into the header value sent on the wire.
+    #[doc(hidden)]
+    fn wire_from_slice(raw: &[u8]) -> Result<HeaderValue, InvalidMetadataValueBytes>;
+
+    /// Like [`wire_from_slice`](Self::wire_from_slice), reusing `raw` when
+    /// it can be stored as is.
+    #[doc(hidden)]
+    fn wire_from_bytes(raw: Bytes) -> Result<HeaderValue, InvalidMetadataValueBytes>;
+
+    /// Wraps text that is already in wire form. Panics if it is not valid.
+    #[doc(hidden)]
+    fn wire_from_static(wire: &'static str) -> HeaderValue;
+
+    /// Recovers the caller-level bytes from the wire form.
+    #[doc(hidden)]
+    fn unwire(wire: &[u8]) -> Result<Bytes, InvalidMetadataValueBytes>;
+
+    /// Reports whether the wire form stands for an empty value.
+    #[doc(hidden)]
+    fn wire_is_empty(wire: &[u8]) -> bool;
+
+    /// Compares two wire forms by the value they stand for.
+    #[doc(hidden)]
+    fn wire_eq(left: &[u8], right: &[u8]) -> bool;
+
+    /// Compares a wire form with caller-level bytes.
+    #[doc(hidden)]
+    fn wire_eq_raw(wire: &[u8], raw: &[u8]) -> bool;
+
+    /// Feeds the value a wire form stands for into `state`, consistently
+    /// with [`wire_eq`](Self::wire_eq).
+    #[doc(hidden)]
+    fn wire_hash<H: Hasher>(wire: &[u8], state: &mut H);
+
+    /// Writes a human-readable form of `value`.
+    #[doc(hidden)]
+    fn wire_debug(value: &HeaderValue, f: &mut fmt::Formatter<'_>) -> fmt::Result;
 }
 
-/// gRPC metadata values can be either ASCII strings or binary. Note that only
-/// visible ASCII characters (32-127) are permitted.
-/// This type should never be instantiated -- in fact, it's impossible
-/// to, because there's no variants to instantiate. Instead, it's just used as
-/// a type parameter for [`MetadataKey`] and [`MetadataValue`].
-///
-/// [`MetadataKey`]: struct.MetadataKey.html
-/// [`MetadataValue`]: struct.MetadataValue.html
+/// Marker for text metadata: values are visible ASCII and are sent as they
+/// are; names must not end in `-bin`.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-#[non_exhaustive]
 pub enum Ascii {}
 
-/// gRPC metadata values can be either ASCII strings or binary.
-/// This type should never be instantiated -- in fact, it's impossible
-/// to, because there's no variants to instantiate. Instead, it's just used as
-/// a type parameter for [`MetadataKey`] and [`MetadataValue`].
-///
-/// [`MetadataKey`]: struct.MetadataKey.html
-/// [`MetadataValue`]: struct.MetadataValue.html
+/// Marker for binary metadata: values are arbitrary bytes, sent
+/// base64-encoded; names must end in `-bin`.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-#[non_exhaustive]
 pub enum Binary {}
 
-// ===== impl ValueEncoding =====
+impl sealed::Sealed for Ascii {}
 
-impl self::value_encoding::Sealed for Ascii {
-    fn is_empty(value: &[u8]) -> bool {
-        value.is_empty()
+impl ValueEncoding for Ascii {
+    fn is_valid_key(key: &str) -> bool {
+        !key.ends_with(BINARY_NAME_SUFFIX)
     }
 
-    fn from_bytes(value: &[u8]) -> Result<HeaderValue, InvalidMetadataValueBytes> {
-        HeaderValue::from_bytes(value).map_err(|_| InvalidMetadataValueBytes::new())
+    fn wire_from_slice(raw: &[u8]) -> Result<HeaderValue, InvalidMetadataValueBytes> {
+        HeaderValue::from_bytes(raw).map_err(|_| InvalidMetadataValueBytes::new())
     }
 
-    fn from_shared(value: Bytes) -> Result<HeaderValue, InvalidMetadataValueBytes> {
-        HeaderValue::from_maybe_shared(value).map_err(|_| InvalidMetadataValueBytes::new())
+    fn wire_from_bytes(raw: Bytes) -> Result<HeaderValue, InvalidMetadataValueBytes> {
+        HeaderValue::from_maybe_shared(raw).map_err(|_| InvalidMetadataValueBytes::new())
     }
 
-    fn from_static(value: &'static str) -> HeaderValue {
-        HeaderValue::from_static(value)
+    fn wire_from_static(wire: &'static str) -> HeaderValue {
+        HeaderValue::from_static(wire)
     }
 
-    fn decode(value: &[u8]) -> Result<Bytes, InvalidMetadataValueBytes> {
-        Ok(Bytes::copy_from_slice(value))
+    fn unwire(wire: &[u8]) -> Result<Bytes, InvalidMetadataValueBytes> {
+        Ok(Bytes::copy_from_slice(wire))
     }
 
-    fn equals(a: &HeaderValue, b: &[u8]) -> bool {
-        a.as_bytes() == b
+    fn wire_is_empty(wire: &[u8]) -> bool {
+        wire.is_empty()
     }
 
-    fn values_equal(a: &HeaderValue, b: &HeaderValue) -> bool {
-        a == b
+    fn wire_eq(left: &[u8], right: &[u8]) -> bool {
+        left == right
     }
 
-    fn fmt(value: &HeaderValue, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn wire_eq_raw(wire: &[u8], raw: &[u8]) -> bool {
+        wire == raw
+    }
+
+    fn wire_hash<H: Hasher>(wire: &[u8], state: &mut H) {
+        wire.hash(state);
+    }
+
+    fn wire_debug(value: &HeaderValue, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(value, f)
     }
 }
 
-impl ValueEncoding for Ascii {
-    fn is_valid_key(key: &str) -> bool {
-        !Binary::is_valid_key(key)
-    }
+/// Strips the optional `=` padding so padded and unpadded input decode alike.
+fn without_padding(wire: &[u8]) -> &[u8] {
+    let end = wire
+        .iter()
+        .rposition(|&b| b != b'=')
+        .map_or(0, |last| last + 1);
+    &wire[..end]
 }
 
-impl self::value_encoding::Sealed for Binary {
-    fn is_empty(value: &[u8]) -> bool {
-        for c in value {
-            if *c != b'=' {
-                return false;
-            }
-        }
-        true
+impl sealed::Sealed for Binary {}
+
+impl ValueEncoding for Binary {
+    fn is_valid_key(key: &str) -> bool {
+        key.ends_with(BINARY_NAME_SUFFIX)
     }
 
-    fn from_bytes(value: &[u8]) -> Result<HeaderValue, InvalidMetadataValueBytes> {
-        let encoded_value: String = crate::util::base64::STANDARD_NO_PAD.encode(value);
-        HeaderValue::from_maybe_shared(Bytes::from(encoded_value))
+    fn wire_from_slice(raw: &[u8]) -> Result<HeaderValue, InvalidMetadataValueBytes> {
+        // Senders emit unpadded base64; its alphabet is always a legal header value.
+        let text = STANDARD_NO_PAD.encode(raw);
+        HeaderValue::from_maybe_shared(Bytes::from(text))
             .map_err(|_| InvalidMetadataValueBytes::new())
     }
 
-    fn from_shared(value: Bytes) -> Result<HeaderValue, InvalidMetadataValueBytes> {
-        Self::from_bytes(value.as_ref())
+    fn wire_from_bytes(raw: Bytes) -> Result<HeaderValue, InvalidMetadataValueBytes> {
+        Self::wire_from_slice(&raw)
     }
 
-    fn from_static(value: &'static str) -> HeaderValue {
-        if crate::util::base64::STANDARD.decode(value).is_err() {
-            panic!("Invalid base64 passed to from_static: {value}");
+    fn wire_from_static(wire: &'static str) -> HeaderValue {
+        if Self::unwire(wire.as_bytes()).is_err() {
+            panic!("binary metadata value {wire:?} is not base64");
         }
-        unsafe {
-            // Because this is valid base64 this must be a valid HTTP header value,
-            // no need to check again by calling from_shared.
-            HeaderValue::from_maybe_shared_unchecked(Bytes::from_static(value.as_ref()))
-        }
+        HeaderValue::from_static(wire)
     }
 
-    fn decode(value: &[u8]) -> Result<Bytes, InvalidMetadataValueBytes> {
-        crate::util::base64::STANDARD
-            .decode(value)
-            .map(|bytes_vec| bytes_vec.into())
+    fn unwire(wire: &[u8]) -> Result<Bytes, InvalidMetadataValueBytes> {
+        STANDARD_NO_PAD
+            .decode(without_padding(wire))
+            .map(Bytes::from)
             .map_err(|_| InvalidMetadataValueBytes::new())
     }
 
-    fn equals(a: &HeaderValue, b: &[u8]) -> bool {
-        if let Ok(decoded) = crate::util::base64::STANDARD.decode(a.as_bytes()) {
-            decoded == b
-        } else {
-            a.as_bytes() == b
-        }
+    fn wire_is_empty(wire: &[u8]) -> bool {
+        without_padding(wire).is_empty()
     }
 
-    fn values_equal(a: &HeaderValue, b: &HeaderValue) -> bool {
-        match (Self::decode(a.as_bytes()), Self::decode(b.as_bytes())) {
-            (Ok(a), Ok(b)) => a == b,
+    fn wire_eq(left: &[u8], right: &[u8]) -> bool {
+        // Undecodable values all compare equal to each other and to nothing else.
+        match (Self::unwire(left), Self::unwire(right)) {
+            (Ok(l), Ok(r)) => l == r,
             (Err(_), Err(_)) => true,
             _ => false,
         }
     }
 
-    fn fmt(value: &HeaderValue, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Ok(decoded) = Self::decode(value.as_bytes()) {
-            write!(f, "{decoded:?}")
-        } else {
-            write!(f, "b[invalid]{value:?}")
+    fn wire_eq_raw(wire: &[u8], raw: &[u8]) -> bool {
+        Self::unwire(wire).is_ok_and(|decoded| decoded == raw)
+    }
+
+    fn wire_hash<H: Hasher>(wire: &[u8], state: &mut H) {
+        match Self::unwire(wire) {
+            Ok(decoded) => {
+                state.write_u8(1);
+                decoded.hash(state);
+            }
+            Err(_) => state.write_u8(0),
+        }
+    }
+
+    fn wire_debug(value: &HeaderValue, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if value.is_sensitive() {
+            return f.write_str("Sensitive");
+        }
+        match Self::unwire(value.as_bytes()) {
+            Ok(decoded) => fmt::Debug::fmt(&decoded, f),
+            Err(_) => fmt::Debug::fmt(value, f),
         }
     }
 }
 
-impl ValueEncoding for Binary {
-    fn is_valid_key(key: &str) -> bool {
-        key.ends_with("-bin")
-    }
+/// The text given for a metadata value is not allowed in a header.
+#[derive(Debug, Hash)]
+pub struct InvalidMetadataValue {
+    _private: (),
 }
-
-// ===== impl InvalidMetadataValue =====
 
 impl InvalidMetadataValue {
     pub(crate) fn new() -> Self {
-        InvalidMetadataValue { _priv: () }
+        InvalidMetadataValue { _private: () }
     }
 }
 
 impl fmt::Display for InvalidMetadataValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("failed to parse metadata value")
+        f.write_str("invalid gRPC metadata value")
     }
 }
 
 impl Error for InvalidMetadataValue {}
 
-/// A possible error when converting a `MetadataValue` from a string or byte
-/// slice.
+/// The bytes given for a metadata value cannot be used: they are not
+/// allowed in a header, or they are not valid base64.
 #[derive(Debug, Hash)]
 pub struct InvalidMetadataValueBytes(InvalidMetadataValue);
-
-// ===== impl InvalidMetadataValueBytes =====
 
 impl InvalidMetadataValueBytes {
     pub(crate) fn new() -> Self {
@@ -242,8 +232,54 @@ impl InvalidMetadataValueBytes {
 
 impl fmt::Display for InvalidMetadataValueBytes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        fmt::Display::fmt(&self.0, f)
     }
 }
 
 impl Error for InvalidMetadataValueBytes {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_split_by_the_bin_suffix() {
+        for name in ["user-agent", "x-trace", "bin", "x-binary"] {
+            assert!(Ascii::is_valid_key(name), "{name}");
+            assert!(!Binary::is_valid_key(name), "{name}");
+        }
+        for name in ["x-trace-bin", "-bin", "a-b-bin"] {
+            assert!(!Ascii::is_valid_key(name), "{name}");
+            assert!(Binary::is_valid_key(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn binary_round_trips_through_unpadded_base64() {
+        let wire = Binary::wire_from_slice(&[0, 1, 2, 0xfe, 0xff]).unwrap();
+        assert_eq!(wire.as_bytes(), b"AAEC/v8");
+        assert_eq!(
+            &Binary::unwire(wire.as_bytes()).unwrap()[..],
+            &[0, 1, 2, 0xfe, 0xff]
+        );
+    }
+
+    #[test]
+    fn binary_decoding_accepts_padding() {
+        assert_eq!(&Binary::unwire(b"eHk=").unwrap()[..], b"xy");
+        assert_eq!(&Binary::unwire(b"eHk").unwrap()[..], b"xy");
+        assert!(Binary::unwire(b"e!k").is_err());
+    }
+
+    #[test]
+    fn ascii_rejects_control_bytes() {
+        assert!(Ascii::wire_from_slice(b"line\nbreak").is_err());
+        assert!(Ascii::wire_from_slice(b"fine text").is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "not base64")]
+    fn binary_static_value_must_decode() {
+        Binary::wire_from_static("**");
+    }
+}
