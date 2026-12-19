@@ -7,6 +7,11 @@
 //! `SETTINGS_MAX_CONCURRENT_STREAMS` (gRFC A105), up to
 //! `Endpoint::max_connections`.
 //!
+//! A core-aware channel's subchannels run as a connection group
+//! ([`GroupConfig`]): calls go on the least loaded connection, another opens
+//! once every one is busy (3/4 of its stream limit), and extra ones close
+//! after a while with no streams.
+//!
 //! Its driver feeds it [`Event`]s with the current time and carries out the
 //! [`Action`]s it returns, and wakes it with [`Event::Tick`] at
 //! [`Subchannel::poll_timeout`]. It never reads the clock or does I/O, so
@@ -41,6 +46,40 @@ pub(crate) struct SubchannelConfig {
     /// The most connections open at once (at least 1).
     pub(crate) max_connections: usize,
     pub(crate) backoff: BackoffConfig,
+    /// Run the connections as a group.
+    pub(crate) group: Option<GroupConfig>,
+}
+
+/// A connection group: calls take the least loaded connection
+/// ([`choose_least`]), another is dialed once every one is
+/// [busy](busy_at) rather than full, and every connection but the oldest
+/// closes after `idle_timeout` with no streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GroupConfig {
+    pub(crate) idle_timeout: Duration,
+}
+
+impl Default for GroupConfig {
+    fn default() -> Self {
+        GroupConfig {
+            idle_timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+/// The stream limit a group assumes of a server that sets none.
+const UNSET_STREAM_LIMIT: u32 = 100;
+
+/// How many open streams make a connection of a group busy: 3/4 of its
+/// stream `limit` (of 100 when the server sets none), at least 1.
+pub(crate) fn busy_at(limit: u32) -> u32 {
+    let limit = if limit == u32::MAX {
+        UNSET_STREAM_LIMIT
+    } else {
+        limit
+    };
+    let busy = (u64::from(limit) * 3).div_ceil(4).max(1);
+    u32::try_from(busy).unwrap_or(u32::MAX)
 }
 
 /// What happened, as the driver saw it.
@@ -116,6 +155,9 @@ pub(crate) struct Choice {
     /// the call waits there for a stream, and should send
     /// [`Event::StreamWanted`].
     pub(crate) spare: bool,
+    /// Whether the subchannel should grow: every connection is full, or in
+    /// a group, busy. The call still goes there if it has a stream to spare.
+    pub(crate) busy: bool,
 }
 
 /// Chooses a connection for a call from the `(open streams, limit)` of each
@@ -125,7 +167,11 @@ pub(crate) fn choose(loads: impl IntoIterator<Item = (u32, u32)>) -> Option<Choi
     let mut least: Option<(usize, u32)> = None;
     for (index, (open, limit)) in loads.into_iter().enumerate() {
         if open < limit {
-            return Some(Choice { index, spare: true });
+            return Some(Choice {
+                index,
+                spare: true,
+                busy: false,
+            });
         }
         if least.is_none_or(|(_, fewest)| open < fewest) {
             least = Some((index, open));
@@ -134,6 +180,33 @@ pub(crate) fn choose(loads: impl IntoIterator<Item = (u32, u32)>) -> Option<Choi
     least.map(|(index, _)| Choice {
         index,
         spare: false,
+        busy: true,
+    })
+}
+
+/// Chooses a connection of a group for a call from the `(open streams,
+/// limit)` of each usable one: the one with the fewest open streams among
+/// those with a stream to spare, or else among all. Ties go in turn: `turn`
+/// counts the calls so far. `None` when there is none.
+pub(crate) fn choose_least(
+    loads: impl IntoIterator<Item = (u32, u32)>,
+    turn: usize,
+) -> Option<Choice> {
+    let loads: Vec<(u32, u32)> = loads.into_iter().collect();
+    let spare = loads.iter().any(|(open, limit)| open < limit);
+    let candidates = || {
+        loads
+            .iter()
+            .enumerate()
+            .filter(move |(_, (open, limit))| !spare || open < limit)
+    };
+    let fewest = candidates().map(|(_, (open, _))| *open).min()?;
+    let least = || candidates().filter(move |(_, (open, _))| *open == fewest);
+    let (index, (open, limit)) = least().nth(turn % least().count())?;
+    Some(Choice {
+        index,
+        spare,
+        busy: *open >= busy_at(*limit),
     })
 }
 
@@ -161,6 +234,17 @@ struct Up {
     /// ends.
     draining: bool,
     ping: Ping,
+    /// Since when no stream has been open (when `streams` is 0).
+    idle_since: Instant,
+}
+
+impl Up {
+    fn set_streams(&mut self, streams: u32, now: Instant) {
+        if streams == 0 && self.streams != 0 {
+            self.idle_since = now;
+        }
+        self.streams = streams;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,7 +353,34 @@ impl Subchannel {
         });
         conns
             .chain(self.failure.as_ref().map(|(until, _)| *until))
+            .chain(self.idle_extras().map(|(_, at)| at))
             .min()
+    }
+
+    /// The extra connections of a group with no stream open, and when each
+    /// closes for idling. The oldest usable connection always stays.
+    fn idle_extras(&self) -> impl Iterator<Item = (ConnId, Instant)> + '_ {
+        let timeout = self.config.group.map(|g| g.idle_timeout);
+        self.conns
+            .iter()
+            .filter_map(|c| match &c.phase {
+                Phase::Up(up) if !up.draining => Some((c.id, up)),
+                _ => None,
+            })
+            .skip(1)
+            .filter_map(move |(id, up)| {
+                let timeout = timeout?;
+                (up.streams == 0).then_some((id, up.idle_since + timeout))
+            })
+    }
+
+    /// The open streams at which a connection counts as full, for growing.
+    fn full_at(&self, limit: u32) -> u32 {
+        if self.config.group.is_some() {
+            busy_at(limit)
+        } else {
+            limit
+        }
     }
 
     /// Handles `event` at `now`, pushing what to do onto `out`.
@@ -293,19 +404,19 @@ impl Subchannel {
             #[cfg(test)]
             Event::StreamOpened { conn } => {
                 if let Some(up) = self.up_mut(conn) {
-                    up.streams = up.streams.saturating_add(1);
+                    up.set_streams(up.streams.saturating_add(1), now);
                 }
             }
             #[cfg(test)]
             Event::StreamClosed { conn } => {
                 if let Some(up) = self.up_mut(conn) {
-                    up.streams = up.streams.saturating_sub(1);
+                    up.set_streams(up.streams.saturating_sub(1), now);
                 }
                 self.close_if_drained(conn, out);
             }
             Event::Load { conn, streams } => {
                 if let Some(up) = self.up_mut(conn) {
-                    up.streams = streams;
+                    up.set_streams(streams, now);
                 }
                 self.close_if_drained(conn, out);
             }
@@ -375,7 +486,7 @@ impl Subchannel {
                 // One dial at a time.
                 Phase::Dialing { .. } => return,
                 Phase::Up(up) if !up.draining => {
-                    if up.streams < up.limit {
+                    if up.streams < self.full_at(up.limit) {
                         return;
                     }
                     usable += 1;
@@ -429,6 +540,7 @@ impl Subchannel {
             limit: u32::MAX,
             draining: false,
             ping,
+            idle_since: now,
         });
         self.backoff.reset();
         self.failure = None;
@@ -564,6 +676,18 @@ impl Subchannel {
                 Phase::Dialing { .. } => {}
             }
             i += 1;
+        }
+        let idle: Vec<ConnId> = self
+            .idle_extras()
+            .filter(|(_, at)| *at <= now)
+            .map(|(conn, _)| conn)
+            .collect();
+        for conn in idle {
+            self.remove(conn);
+            out.push(Action::Close {
+                conn,
+                status: Status::unavailable("the connection was idle"),
+            });
         }
     }
 

@@ -2,6 +2,7 @@
 //! (`owner::subchannel`), dials, watches its connections, and publishes the
 //! ones calls may use.
 
+use std::cell::Cell;
 use std::future::{Future, poll_fn};
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -16,7 +17,8 @@ use super::health_check::{self, HealthCheck};
 use super::owner::channel::Watch;
 use super::owner::queue::Queue;
 use super::owner::subchannel::{
-    Action, ConnId, Event, KeepAliveConfig, Subchannel, SubchannelConfig, choose,
+    Action, ConnId, Event, GroupConfig, KeepAliveConfig, Subchannel, SubchannelConfig, choose,
+    choose_least,
 };
 use super::transport::ClientTransport;
 use crate::channelz::{ChannelNode, ConnectivityState, Severity, SocketCounters, SocketNode};
@@ -72,6 +74,8 @@ pub(crate) struct SubchannelHandle {
     pub(crate) commands: Queue<Command>,
     /// The subchannel in channelz, when the channel reports to it.
     pub(crate) channelz: Option<ChannelNode>,
+    /// Calls picked so far, for ties in a connection group.
+    turn: Cell<usize>,
 }
 
 impl SubchannelHandle {
@@ -90,12 +94,14 @@ impl SubchannelHandle {
                 growing: false,
             }),
             commands: Queue::default(),
+            turn: Cell::new(0),
         })
     }
 
-    /// A connection for a new call: the first with a stream to spare. When
-    /// every one is full, the call waits for another connection if one may
-    /// come, and otherwise goes on the least busy.
+    /// A connection for a new call: the first with a stream to spare (in a
+    /// connection group, the least loaded, asking for another connection
+    /// when it is busy). When every one is full, the call waits for another
+    /// connection if one may come, and otherwise goes on the least busy.
     pub(crate) fn pick(&self) -> PickConn {
         let (conns, version) = self.conns.current();
         // A connection that takes no new calls (GOAWAY, or making way for
@@ -113,12 +119,21 @@ impl SubchannelHandle {
             };
             (open, limit)
         });
-        let Some(choice) = choose(loads) else {
+        let choice = if self.endpoint.connection_group_value() {
+            let turn = self.turn.get();
+            self.turn.set(turn.wrapping_add(1));
+            choose_least(loads, turn)
+        } else {
+            choose(loads)
+        };
+        let Some(choice) = choice else {
             return PickConn::None(version);
         };
-        if !choice.spare && conns.growing {
+        if choice.busy && conns.growing {
             self.commands.push(Command::StreamWanted);
-            return PickConn::Wait(version);
+            if !choice.spare {
+                return PickConn::Wait(version);
+            }
         }
         PickConn::Go(
             conns.open[choice.index].clone(),
@@ -138,6 +153,7 @@ fn config(endpoint: &Endpoint) -> SubchannelConfig {
         }),
         max_connections: endpoint.max_connections_value(),
         backoff: endpoint.backoff_value(),
+        group: endpoint.connection_group_value().then(GroupConfig::default),
     }
 }
 

@@ -434,6 +434,11 @@ impl Drop for H2Call {
     fn drop(&mut self) {
         let calls = &self.http2.calls;
         calls.set(calls.get().saturating_sub(1));
+        if calls.get() == 0 {
+            // The subchannel's driver sees the connection idle: a
+            // connection group closes idle extras.
+            self.http2.ended.nudge();
+        }
     }
 }
 

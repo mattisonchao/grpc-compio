@@ -65,6 +65,8 @@ pub struct Endpoint {
     connection_window: u32,
     adaptive_window: bool,
     max_connections: usize,
+    /// Run connections as a group (core-aware channels).
+    connection_group: bool,
     /// The service whose health each connection checks (gRFC A17).
     health_check_service: Option<std::sync::Arc<str>>,
     proxy: super::proxy::ProxySetting,
@@ -138,6 +140,7 @@ impl Endpoint {
             adaptive_window: false,
             user_agent: default_user_agent(),
             max_connections: 1,
+            connection_group: false,
             health_check_service: None,
             proxy: super::proxy::ProxySetting::Env,
             backoff: BackoffConfig::default(),
@@ -749,6 +752,18 @@ impl Endpoint {
             timeout: self.keep_alive_timeout,
             while_idle: self.keep_alive_while_idle,
         })
+    }
+
+    /// Runs each subchannel's connections as a group (least loaded first,
+    /// growing when busy, extras closing when idle): for a core-aware
+    /// channel's core ports.
+    pub(crate) fn connection_group(mut self, on: bool) -> Self {
+        self.connection_group = on;
+        self
+    }
+
+    pub(crate) fn connection_group_value(&self) -> bool {
+        self.connection_group
     }
 
     pub(crate) fn max_connections_value(&self) -> usize {
