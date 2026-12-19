@@ -6,6 +6,13 @@
 //! - `backend --port P --hostname H`: a plain grpc-compio TestService that
 //!   answers EmptyCall and UnaryCall with its hostname (in the response and
 //!   a `hostname` header), as the xDS interop clients count backends by.
+//! - `xds-server --port P --hostname H [--xds-creds]`: the same TestService
+//!   behind an xDS-enabled server (gRFC A36): its listener comes from the
+//!   management server of the `GRPC_XDS_BOOTSTRAP` bootstrap; `--xds-creds`
+//!   takes TLS from the filter chains (gRFC A29). Serving changes go to stderr.
+//! - `certs --dir D`: a CA (`ca.pem`) and a certificate it signed
+//!   (`cert.pem`, `key.pem`; SANs `spiffe://grpc-compio/interop` and
+//!   `localhost`), for the TLS cases.
 //! - `stats --server HOST:PORT --num-rpcs N [--timeout-sec T]`: asks an xDS
 //!   interop client's LoadBalancerStatsService for the peers of its next N
 //!   calls, and prints `peer count` lines; with `--accumulated`, prints
@@ -119,6 +126,47 @@ async fn backend(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
+async fn xds_server(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
+    use grpc_compio::transport::{Listener, ListenerOptions};
+    use grpc_compio_xds::bootstrap::Bootstrap;
+    use grpc_compio_xds::client::XdsClient;
+    use grpc_compio_xds::server::XdsServer;
+    let addr: SocketAddr = format!("0.0.0.0:{}", need(a, "port")).parse()?;
+    let hostname = need(a, "hostname").to_owned();
+    let client = XdsClient::new(Bootstrap::from_env()?);
+    let xds = XdsServer::new(client)
+        .xds_credentials(a.contains_key("xds-creds"))
+        .on_serving_status(|name, status| eprintln!("serving status of {name}: {status:?}"));
+    let mut server = xds.configure(Server::builder());
+    let router = server.add_service(TestServiceServer::new(Backend { hostname }));
+    let listener = Listener::bind(addr, ListenerOptions::new()).await?;
+    xds.serve_with_listener(router, listener, std::future::pending())
+        .await?;
+    Ok(())
+}
+
+fn certs(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
+    use rcgen::{
+        BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair, SanType,
+    };
+    let dir = std::path::Path::new(need(a, "dir"));
+    std::fs::create_dir_all(dir)?;
+    let mut ca = CertificateParams::new(Vec::<String>::new())?;
+    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca.distinguished_name
+        .push(DnType::CommonName, "grpc-compio interop CA");
+    let ca = CertifiedIssuer::self_signed(ca, KeyPair::generate()?)?;
+    let mut leaf = CertificateParams::new(vec!["localhost".to_owned()])?;
+    leaf.subject_alt_names
+        .push(SanType::URI("spiffe://grpc-compio/interop".try_into()?));
+    let key = KeyPair::generate()?;
+    let cert = leaf.signed_by(&key, &ca)?;
+    std::fs::write(dir.join("ca.pem"), ca.pem())?;
+    std::fs::write(dir.join("cert.pem"), cert.pem())?;
+    std::fs::write(dir.join("key.pem"), key.serialize_pem())?;
+    Ok(())
+}
+
 async fn stats(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
     let endpoint = Endpoint::from_shared(format!("http://{}", need(a, "server")))?;
     let client = LoadBalancerStatsServiceClient::new(endpoint.connect_lazy());
@@ -161,8 +209,12 @@ async fn main() {
         "backend" => backend(&a).await,
         "stats" => stats(&a).await,
         "client" => client::run(&a).await,
+        "xds-server" => xds_server(&a).await,
+        "certs" => certs(&a),
         other => {
-            eprintln!("usage: xds-interop control-plane|backend|stats|client ... (got {other:?})");
+            eprintln!(
+                "usage: xds-interop control-plane|backend|xds-server|stats|client|certs ... (got {other:?})"
+            );
             std::process::exit(2);
         }
     };

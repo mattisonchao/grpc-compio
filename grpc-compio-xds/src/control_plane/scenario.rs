@@ -51,12 +51,12 @@ use crate::pb::envoy::config::cluster::v3 as cluster_pb;
 use crate::pb::envoy::config::core::v3 as core_pb;
 use crate::pb::envoy::config::endpoint::v3 as endpoint_pb;
 use crate::pb::envoy::config::listener::v3 as listener_pb;
+use crate::pb::envoy::config::rbac::v3 as rbac_pb;
 use crate::pb::envoy::config::route::v3 as route_pb;
 use crate::pb::envoy::extensions::filters::common::fault::v3 as common_fault_pb;
 use crate::pb::envoy::extensions::filters::http::fault::v3 as fault_pb;
-use crate::pb::envoy::extensions::filters::network::http_connection_manager::v3 as hcm_pb;
-use crate::pb::envoy::config::rbac::v3 as rbac_pb;
 use crate::pb::envoy::extensions::filters::http::rbac::v3 as rbac_filter_pb;
+use crate::pb::envoy::extensions::filters::network::http_connection_manager::v3 as hcm_pb;
 use crate::pb::envoy::extensions::transport_sockets::tls::v3 as tls_pb;
 use crate::pb::envoy::r#type::matcher::v3 as matcher_pb;
 use crate::pb::envoy::r#type::v3 as type_pb;
@@ -245,7 +245,9 @@ fn route(v: &Value) -> Result<route_pb::Route, ScenarioError> {
     if v.get("non_forwarding").and_then(Value::as_bool) == Some(true) {
         return Ok(route_pb::Route {
             r#match,
-            action: Some(route_pb::route::Action::NonForwardingAction(Default::default())),
+            action: Some(route_pb::route::Action::NonForwardingAction(
+                Default::default(),
+            )),
             typed_per_filter_config,
             ..Default::default()
         });
@@ -265,7 +267,9 @@ fn route(v: &Value) -> Result<route_pb::Route, ScenarioError> {
             ..Default::default()
         })
     } else {
-        return Err(err("a route needs cluster, weighted_clusters or non_forwarding"));
+        return Err(err(
+            "a route needs cluster, weighted_clusters or non_forwarding",
+        ));
     };
     Ok(route_pb::Route {
         r#match: Some(route_pb::RouteMatch {
@@ -427,9 +431,10 @@ fn cluster(v: &Value) -> Result<(String, prost_types::Any), ScenarioError> {
             common_tls_context: Some(common_tls(t)),
             ..Default::default()
         };
-        c.transport_socket = Some(tls_socket(
-            any("envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext", &ctx),
-        ));
+        c.transport_socket = Some(tls_socket(any(
+            "envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext",
+            &ctx,
+        )));
     }
     if v.get("lrs").and_then(Value::as_bool) == Some(true) {
         c.lrs_server = Some(core_pb::ConfigSource {
@@ -551,10 +556,7 @@ fn common_tls(v: &Value) -> tls_pb::CommonTlsContext {
         tls_pb::common_tls_context::ValidationContextType::ValidationContext(vc)
     });
     tls_pb::CommonTlsContext {
-        tls_certificate_provider_instance: v
-            .get("identity")
-            .and_then(Value::as_str)
-            .map(instance),
+        tls_certificate_provider_instance: v.get("identity").and_then(Value::as_str).map(instance),
         validation_context_type: roots,
         ..Default::default()
     }
@@ -572,12 +574,18 @@ fn rbac(v: &Value) -> Result<hcm_pb::HttpFilter, ScenarioError> {
         .iter()
         .filter_map(Value::as_str)
         .map(|p| rbac_pb::Permission {
-            rule: Some(rbac_pb::permission::Rule::UrlPath(matcher_pb::PathMatcher {
-                rule: Some(matcher_pb::path_matcher::Rule::Path(matcher_pb::StringMatcher {
-                    ignore_case: false,
-                    match_pattern: Some(matcher_pb::string_matcher::MatchPattern::Exact(p.into())),
-                })),
-            })),
+            rule: Some(rbac_pb::permission::Rule::UrlPath(
+                matcher_pb::PathMatcher {
+                    rule: Some(matcher_pb::path_matcher::Rule::Path(
+                        matcher_pb::StringMatcher {
+                            ignore_case: false,
+                            match_pattern: Some(matcher_pb::string_matcher::MatchPattern::Exact(
+                                p.into(),
+                            )),
+                        },
+                    )),
+                },
+            )),
         })
         .collect();
     let rules = rbac_pb::Rbac {
@@ -659,9 +667,10 @@ fn server_listener(v: &Value) -> Result<(String, prost_types::Any), ScenarioErro
             ),
             ..Default::default()
         };
-        tls_socket(
-            any("envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext", &ctx),
-        )
+        tls_socket(any(
+            "envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext",
+            &ctx,
+        ))
     });
     let l = listener_pb::Listener {
         name: name.clone(),
@@ -811,7 +820,9 @@ mod server_tests {
                 servers.push(l.clone());
             }
             if *ty == ResourceType::Cluster {
-                let c = r.downcast_ref::<crate::resource::cluster::Cluster>().unwrap();
+                let c = r
+                    .downcast_ref::<crate::resource::cluster::Cluster>()
+                    .unwrap();
                 assert!(c.upstream_tls.is_some());
             }
         }

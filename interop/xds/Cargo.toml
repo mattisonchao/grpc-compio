@@ -17,6 +17,7 @@ compio = { workspace = true, features = ["macros"] }
 grpc-compio = { path = "../../grpc-compio" }
 grpc-compio-xds = { path = "../../grpc-compio-xds", features = ["control-plane"] }
 prost.workspace = true
+rcgen.workspace = true
 
 [build-dependencies]
 grpc-compio-build = { path = "../../grpc-compio-build" }

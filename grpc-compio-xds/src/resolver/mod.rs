@@ -34,8 +34,8 @@ use crate::cluster_tree::PriorityNamer;
 use crate::config::{ClusterChildren, ConfigWatcher, XdsConfig};
 use crate::lb::EndpointHealth;
 use crate::resource::cluster::UpstreamTls;
-use grpc_compio::transport::TransportSecurity;
 use crate::routing::{CLUSTER_PREFIX, ChildToken, PLUGIN_PREFIX, Released, RouteTable};
+use grpc_compio::transport::TransportSecurity;
 
 /// A target that is not an `xds:` URI, or whose authority the bootstrap
 /// does not know.
