@@ -914,6 +914,7 @@ dependencies = [
  "grpc-compio-build",
  "prost",
  "prost-types",
+ "rcgen",
 ]
 
 [[package]]

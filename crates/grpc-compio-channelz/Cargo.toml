@@ -20,5 +20,16 @@ prost-types = "0.14"
 [build-dependencies]
 grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
 
+[features]
+# Runs the TLS tests (channelz reports each connection's TLS session).
+tls = ["grpc-compio/tls"]
+
+[dev-dependencies]
+rcgen.workspace = true
+
+[[test]]
+name = "tls"
+required-features = ["tls"]
+
 [lints]
 workspace = true
