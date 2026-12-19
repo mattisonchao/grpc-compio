@@ -546,3 +546,117 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod more_tests {
+    use grpc_compio::client::lb::{Attributes, Endpoint};
+
+    use super::super::testing::{Harness, S, endpoint_under};
+    use super::*;
+
+    fn in_locality(id: EndpointId) -> Endpoint {
+        let mut e = endpoint_under(id, &[]);
+        e.attributes = Attributes::new().with(Locality::new("l", 1));
+        e
+    }
+
+    fn config(max: u64) -> String {
+        format!(
+            r#"[{{"xds_cluster_impl_experimental": {{"cluster": "c", "maxConcurrentRequests": {max},
+                "lrsLoadReportingServer": {{}}, "childPolicy": [{{"round_robin": {{}}}}]}}}}]"#
+        )
+    }
+
+    fn pick(h: &Harness) -> PickResult {
+        h.pick_with(&http::Extensions::new())
+    }
+
+    fn ready(h: &Harness) -> Picked {
+        match pick(h) {
+            PickResult::Ready(p) => p,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_limit_is_shared_by_a_clusters_priorities() {
+        // Two priorities of one cluster: two policy instances, one count.
+        let loads = Rc::new(LoadStore::default());
+        let mut p0 = Harness::with_loads(&config(2), loads.clone());
+        let mut p1 = Harness::with_loads(&config(2), loads);
+        p0.update(vec![in_locality(1)]).unwrap();
+        p1.update(vec![in_locality(2)]).unwrap();
+        p0.ready([1]);
+        p1.ready([2]);
+        let a = ready(&p0);
+        let b = ready(&p1);
+        assert!(matches!(pick(&p0), PickResult::Fail(_)));
+        assert!(matches!(pick(&p1), PickResult::Fail(_)));
+        drop(a);
+        let c = ready(&p1);
+        // Two circuit-breaker drops were counted for the cluster.
+        assert_eq!(p0.loads.take()[0].uncategorized_drops, 2);
+        drop((b, c));
+    }
+
+    #[test]
+    fn cancelled_calls_free_their_slot() {
+        let mut h = Harness::new(&config(1));
+        h.update(vec![in_locality(1)]).unwrap();
+        h.ready([1]);
+        let p = ready(&h);
+        assert!(matches!(pick(&h), PickResult::Fail(_)));
+        // The call ends without an outcome (cancelled): the slot is free.
+        drop(p);
+        let p = ready(&h);
+        let s = h.loads.take();
+        let l = &s[0].localities["l"];
+        assert_eq!(
+            (l.succeeded, l.errored, l.in_progress, l.issued),
+            (0, 0, 1, 2)
+        );
+        drop(p);
+    }
+
+    #[test]
+    fn queued_picks_count_nothing() {
+        let mut h = Harness::new(&config(1));
+        h.update(vec![in_locality(1)]).unwrap();
+        assert!(!matches!(h.state(), S::Ready));
+        assert!(!matches!(
+            pick(&h),
+            PickResult::Ready(_) | PickResult::Fail(_)
+        ));
+        assert!(h.loads.take().is_empty());
+    }
+
+    #[test]
+    fn a_new_limit_applies_to_calls_in_flight() {
+        let mut h = Harness::new(&config(3));
+        h.update(vec![in_locality(1)]).unwrap();
+        h.ready([1]);
+        let calls: Vec<_> = (0..3).map(|_| ready(&h)).collect();
+        // Lower the limit: the three calls in flight count against it.
+        h.reconfigure(&config(2), vec![in_locality(1)]).unwrap();
+        assert!(matches!(pick(&h), PickResult::Fail(_)));
+        drop(calls);
+        ready(&h).tracker.finish(true);
+    }
+
+    #[test]
+    fn drops_apply_before_the_child_is_ready() {
+        let mut h = Harness::new(
+            r#"[{"xds_cluster_impl_experimental": {"cluster": "c",
+                "dropCategories": [{"category": "all", "requestsPerMillion": 1000000}],
+                "childPolicy": [{"round_robin": {}}]}}]"#,
+        );
+        h.update(vec![in_locality(1)]).unwrap();
+        match pick(&h) {
+            PickResult::Fail(s) => {
+                assert_eq!(s.code(), grpc_compio::Code::Unavailable);
+                assert!(s.message().ends_with(": all"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

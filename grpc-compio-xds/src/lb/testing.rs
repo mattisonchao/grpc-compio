@@ -40,7 +40,11 @@ pub(crate) fn endpoint_under(id: EndpointId, path: &[&str]) -> Endpoint {
 
 impl Harness {
     pub(crate) fn new(json: &str) -> Self {
-        let loads = Rc::new(LoadStore::default());
+        Self::with_loads(json, Rc::new(LoadStore::default()))
+    }
+
+    /// A harness whose policy counts load in `loads` (shared with others).
+    pub(crate) fn with_loads(json: &str, loads: Rc<LoadStore>) -> Self {
         let registry = registry(loads.clone());
         let config = registry.parse_json(json).expect("a valid config");
         let lb = config.build(7);
