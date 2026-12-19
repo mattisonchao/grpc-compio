@@ -108,6 +108,7 @@ fn ranges_of_addresses() {
 fn header_matchers() {
     let call = Call::new()
         .header("x-n", "42")
+        .header("te", "trailers")
         .header("x-tag", "a")
         .header("x-tag", "b");
     let cases = [
@@ -138,6 +139,9 @@ fn header_matchers() {
         (HeaderMatch::present("x-missing", true).invert(true), true),
         (HeaderMatch::present("x-n", true).invert(true), false),
         (HeaderMatch::range("x-missing", 0, 9).invert(true), false),
+        // `te` is the transport's: never seen (gRFC A41).
+        (HeaderMatch::present("te", true), false),
+        (HeaderMatch::present("te", false), true),
         // The pseudo-headers are the request's.
         (
             HeaderMatch::value(":path", StringMatch::exact("/pkg.Svc/Get")),

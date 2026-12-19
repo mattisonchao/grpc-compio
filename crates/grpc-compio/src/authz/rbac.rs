@@ -422,6 +422,8 @@ impl Facts<'_> {
         match name {
             ":path" => return Some(self.path.to_owned()),
             ":method" => return Some(self.method.to_owned()),
+            // A transport header, not the application's: as if absent (gRFC A41).
+            "te" => return None,
             ":authority" | "host" => {
                 if let Some(authority) = self.authority {
                     return Some(authority.to_owned());
