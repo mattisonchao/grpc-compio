@@ -4,8 +4,12 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Wake};
+use std::time::Duration;
+
+use std::collections::BTreeSet;
 
 use super::*;
+use crate::metadata::MetadataMap;
 
 fn addr(n: u8) -> Target {
     Target::Address(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, n)), 1))
@@ -28,18 +32,20 @@ fn show(action: &Action) -> String {
 
 struct H {
     owner: ChannelOwner,
+    now: Instant,
 }
 
 impl H {
     fn new(policy: Policy) -> Self {
         H {
-            owner: ChannelOwner::new(policy),
+            owner: ChannelOwner::new(policy, 1),
+            now: Instant::now(),
         }
     }
 
     fn ev(&mut self, event: Event) -> Vec<String> {
         let mut out = Vec::new();
-        self.owner.handle(event, &mut out);
+        self.owner.handle(event, self.now, &mut out);
         out.iter().map(show).collect()
     }
 
@@ -55,11 +61,11 @@ impl H {
     }
 
     fn view(&self) -> String {
-        match self.owner.view() {
-            View::Idle => "idle".into(),
-            View::Connecting => "connecting".into(),
-            View::Ready(ids) => format!("ready {ids:?}"),
-            View::Failed(status) => format!("failed: {}", status.message()),
+        match self.owner.view().state {
+            Connectivity::Idle => "idle".into(),
+            Connectivity::Connecting => "connecting".into(),
+            Connectivity::Ready => format!("ready {:?}", self.owner.ready_ids()),
+            Connectivity::TransientFailure(status) => format!("failed: {}", status.message()),
         }
     }
 }
@@ -115,7 +121,9 @@ fn a_fixed_list_has_no_resolver() {
         owner: ChannelOwner::with_targets(
             Policy::RoundRobin,
             vec![Target::Endpoint(0), Target::Endpoint(1)],
+            1,
         ),
+        now: Instant::now(),
     };
     assert_eq!(
         h.ev(Event::ExitIdle),
@@ -280,35 +288,175 @@ fn updates_after_close_wait_for_the_next_call() {
     assert_eq!(out[0], "create 2 10.0.0.2");
 }
 
+#[test]
+fn a_configured_policy_runs_over_the_subchannels() {
+    let policy = Policy::from_json(r#"[{"ring_hash_experimental": {}}]"#).unwrap();
+    let mut h = H::new(policy);
+    h.ev(Event::ExitIdle);
+    // ring_hash connects lazily: nothing until a pick asks.
+    assert_eq!(
+        h.resolved(&[1, 2]),
+        ["create 1 10.0.0.1", "create 2 10.0.0.2", "publish"]
+    );
+    assert_eq!(h.view(), "idle");
+    assert_eq!(h.ev(Event::Connect { id: 2 }), ["connect 2"]);
+    assert!(h.ev(Event::Connect { id: 9 }).is_empty(), "unknown");
+    h.sub(2, SubchannelState::Connecting);
+    assert_eq!(h.sub(2, SubchannelState::Ready), ["publish"]);
+    assert_eq!(h.view(), "ready [2]");
+}
+
+#[test]
+fn the_policy_timer_and_load_reports_reach_the_policy() {
+    let policy = Policy::from_json(
+        r#"[{"weighted_round_robin": {"blackoutPeriod": "0s", "weightUpdatePeriod": "1s"}}]"#,
+    )
+    .unwrap();
+    let mut h = H::new(policy);
+    assert_eq!(h.owner.poll_timeout(), None, "inactive");
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    assert_eq!(h.owner.poll_timeout(), None, "nothing ready");
+    h.sub(1, SubchannelState::Ready);
+    h.sub(2, SubchannelState::Ready);
+    let due = h.owner.poll_timeout().expect("the weight update");
+    assert_eq!(due, h.now + Duration::from_secs(1));
+    let report = |qps| LoadReport {
+        qps,
+        cpu_utilization: 1.0,
+        ..LoadReport::default()
+    };
+    assert!(
+        h.ev(Event::LoadReport {
+            id: 1,
+            report: report(100.0)
+        })
+        .is_empty()
+    );
+    h.ev(Event::LoadReport {
+        id: 2,
+        report: report(300.0),
+    });
+    assert!(h.ev(Event::Timer).is_empty(), "not due yet");
+    h.now = due;
+    assert_eq!(h.ev(Event::Timer), ["publish"]);
+    // Picks follow the weights: 1 in 4 to subchannel 1.
+    let (snapshot, _) = {
+        let board: Board<u8> = Watch::new(Snapshot::idle());
+        let handles = [(1, 1u8), (2, 2u8)].into_iter().collect();
+        board.publish(Snapshot::new(
+            h.owner.view(),
+            handles,
+            Box::new([]),
+            Box::new([]),
+        ));
+        board.current()
+    };
+    let md = MetadataMap::new();
+    let mut ones = 0;
+    for _ in 0..400 {
+        match snapshot.pick(&args(&md), false, None) {
+            Pick::Go { handle: 1, .. } => ones += 1,
+            Pick::Go { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!((99..=101).contains(&ones), "{ones}");
+}
+
 // Snapshots.
+
+fn args(metadata: &MetadataMap) -> PickArgs<'_> {
+    PickArgs {
+        metadata,
+        hash: None,
+    }
+}
+
+/// A ready snapshot over handles `ids`, round_robin-style.
+fn ready_snapshot(ids: &[u8]) -> Snapshot<u8> {
+    let mut owner = ChannelOwner::new(Policy::RoundRobin, 1);
+    let now = Instant::now();
+    let mut out = Vec::new();
+    owner.handle(Event::ExitIdle, now, &mut out);
+    let targets = ids.iter().map(|n| addr(*n)).collect();
+    owner.handle(Event::Resolved(Ok(targets)), now, &mut out);
+    for id in 1..=ids.len() as u64 {
+        let state = SubchannelState::Ready;
+        owner.handle(Event::Subchannel { id, state }, now, &mut out);
+    }
+    let handles = (1..).zip(ids.iter().copied()).collect();
+    let ready: Vec<u8> = owner
+        .ready_ids()
+        .iter()
+        .map(|id| ids[*id as usize - 1])
+        .collect();
+    Snapshot::new(
+        owner.view(),
+        handles,
+        owner.ready_ids().into(),
+        ready.into(),
+    )
+}
 
 #[test]
 fn a_snapshot_tells_calls_what_to_do() {
-    let idle: Snapshot<u8> = Snapshot::Idle;
+    let md = MetadataMap::new();
+    let idle: Snapshot<u8> = Snapshot::idle();
     assert!(matches!(
-        idle.pick(false, |_| 0),
-        Pick::Queue { exit_idle: true }
+        idle.pick(&args(&md), false, None),
+        Pick::Queue {
+            exit_idle: true,
+            connect: None
+        }
     ));
-    let connecting: Snapshot<u8> = Snapshot::Connecting;
+    let mut owner = ChannelOwner::new(Policy::PickFirst, 1);
+    let now = Instant::now();
+    let mut out = Vec::new();
+    owner.handle(Event::ExitIdle, now, &mut out);
+    owner.handle(Event::Resolved(Ok(vec![addr(1)])), now, &mut out);
+    let connecting: Snapshot<u8> =
+        Snapshot::new(owner.view(), BTreeMap::new(), Box::new([]), Box::new([]));
     assert!(matches!(
-        connecting.pick(false, |_| 0),
-        Pick::Queue { exit_idle: false }
+        connecting.pick(&args(&md), false, None),
+        Pick::Queue {
+            exit_idle: false,
+            connect: None
+        }
     ));
-    let failed: Snapshot<u8> = Snapshot::Failed(Status::unavailable("down"));
+    let state = SubchannelState::TransientFailure(Status::unavailable("down"));
+    owner.handle(Event::Subchannel { id: 1, state }, now, &mut out);
+    let failed: Snapshot<u8> =
+        Snapshot::new(owner.view(), BTreeMap::new(), Box::new([]), Box::new([]));
     assert!(matches!(
-        failed.pick(true, |_| 0),
-        Pick::Queue { exit_idle: false }
+        failed.pick(&args(&md), true, None),
+        Pick::Queue {
+            exit_idle: false,
+            ..
+        }
     ));
-    match failed.pick(false, |_| 0) {
+    match failed.pick(&args(&md), false, None) {
         Pick::Fail(status) => assert_eq!(status.message(), "down"),
         other => panic!("{other:?}"),
     }
-    let ready = Snapshot::Ready(vec![10u8, 20, 30].into());
+    let ready = ready_snapshot(&[10, 20, 30]);
     assert!(ready.is_ready() && !failed.is_ready());
-    assert!(matches!(ready.pick(false, |_| 1), Pick::Go(20)));
+    let picked: BTreeSet<u8> = (0..3)
+        .map(|_| match ready.pick(&args(&md), false, None) {
+            Pick::Go { handle, .. } => *handle,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(picked.len(), 3, "in turn");
+    // A custom picker chooses among the ready handles; its index wraps.
+    let second = |ready: &[u8]| ready.len() + 1;
     assert!(matches!(
-        ready.pick(false, |ready| ready.len() + 2),
-        Pick::Go(30)
+        ready.pick(&args(&md), false, Some(&second)),
+        Pick::Go {
+            handle: 20,
+            id: 2,
+            ..
+        }
     ));
 }
 
@@ -322,9 +470,9 @@ impl Wake for Count {
 
 #[test]
 fn publishing_wakes_queued_calls_once() {
-    let board: Board<u8> = Watch::new(Snapshot::Idle);
+    let board: Board<u8> = Watch::new(Snapshot::idle());
     let (first, version) = board.current();
-    assert!(matches!(*first, Snapshot::Idle));
+    assert!(!first.is_ready());
 
     let count = Arc::new(Count(AtomicUsize::new(0)));
     let waker = Waker::from(count.clone());
@@ -336,15 +484,18 @@ fn publishing_wakes_queued_calls_once() {
         "registered once"
     );
 
-    board.publish(Snapshot::Ready(vec![7].into()));
+    board.publish(ready_snapshot(&[7]));
     assert_eq!(count.0.load(Ordering::SeqCst), 1);
     assert!(waiting.as_mut().poll(&mut cx).is_ready());
 
     let (now, newer) = board.current();
     assert_eq!(newer, version + 1);
-    assert!(matches!(now.pick(false, |_| 0), Pick::Go(7)));
+    assert!(matches!(
+        now.pick(&args(&MetadataMap::new()), false, None),
+        Pick::Go { handle: 7, .. }
+    ));
     // The snapshot a reader holds stays as it was.
-    board.publish(Snapshot::Connecting);
+    board.publish(Snapshot::idle());
     assert!(now.is_ready());
 }
 

@@ -71,15 +71,17 @@
 //! until it is ready again ("sticky" failure, as gRPC's pick_first does), and
 //! reconnect it when its backoff ends.
 
-// Not wired into the channel yet.
-#![allow(dead_code)]
-
 mod children;
+// Building blocks with no registry name, as in gRPC: tested here, and used
+// by the xDS cluster policies to come.
+#[cfg_attr(not(test), allow(dead_code))]
 mod endpoint_sharding;
 mod endpoints;
 mod graceful_switch;
+#[cfg_attr(not(test), allow(dead_code))]
 mod lazy;
 mod least_request;
+pub(crate) mod orca;
 mod outlier_detection;
 mod pick_first;
 mod priority;
@@ -99,6 +101,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::Instant;
 
+pub(crate) use self::graceful_switch::GracefulSwitch;
 pub(crate) use self::registry::{LbConfig, PolicyBuilder, Registry};
 use crate::Status;
 use crate::metadata::MetadataMap;

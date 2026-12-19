@@ -98,7 +98,7 @@ enum Receiving {
 }
 
 /// A hook run at the end of the call.
-type Hook = Box<dyn FnOnce(&Status)>;
+type Hook = Box<dyn FnOnce(&Status, Option<&MetadataMap>)>;
 
 /// Something that happened on a call, as [`ClientStream::on_event`] reports
 /// it: its messages and its attempts, for metrics (gRFC A66).
@@ -348,9 +348,18 @@ impl ClientStream {
     /// Hooks run in the order they were set; one set after the end runs at
     /// once.
     pub fn on_end(&self, on_end: impl FnOnce(&Status) + 'static) {
+        self.on_end_with_trailers(move |status, _| on_end(status));
+    }
+
+    /// As [`on_end`](Self::on_end), with the trailers if the response had
+    /// any.
+    pub(crate) fn on_end_with_trailers(
+        &self,
+        on_end: impl FnOnce(&Status, Option<&MetadataMap>) + 'static,
+    ) {
         let mut call = self.call.borrow_mut();
         match &call.status {
-            Some(status) => on_end(status),
+            Some(status) => on_end(status, call.trailers.as_ref()),
             None => call.hooks.push(Box::new(on_end)),
         }
     }
@@ -545,7 +554,7 @@ impl Call {
             trace.end(&status);
         }
         for hook in std::mem::take(&mut self.hooks) {
-            hook(&status);
+            hook(&status, self.trailers.as_ref());
         }
         status
     }

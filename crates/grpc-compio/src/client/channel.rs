@@ -21,6 +21,7 @@ use http::uri::{PathAndQuery, Scheme};
 use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 
 use super::attempts::Policy as AttemptPolicy;
+use super::balance::policies::{CallTracker, LoadReport, PickArgs, orca};
 use super::balance::{Backend, PickInfo, Picker, Policy, SubchannelId, Target};
 use super::call::{
     CallOptions, ClientStream, HeadersHook, Reopen, RetryOptions, deadline_exceeded,
@@ -30,7 +31,7 @@ use super::config_selector::{
 };
 use super::endpoint::Endpoint;
 use super::idle::{ActiveCall, Activity, IdleAction, IdleTimer};
-use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch};
+use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, Watch};
 use super::owner::queue::Queue;
 use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT, ReplayBuffer};
 use super::resolver::Resolver;
@@ -48,6 +49,10 @@ enum Command {
     /// A call is waiting, and the snapshot says the channel is idle.
     ExitIdle,
     Resolved(Result<Vec<Target>, Status>),
+    /// A pick asked to connect this subchannel.
+    Connect(SubchannelId),
+    /// A call on this subchannel ended with an ORCA load report.
+    LoadReport(SubchannelId, LoadReport),
     Close,
 }
 
@@ -96,6 +101,17 @@ impl Source {
 /// A timer armed for a deadline.
 type Sleep = Pin<Box<dyn Future<Output = ()>>>;
 
+/// A pick's outcome for one call: the subchannel and connection it goes
+/// on, and the tracker to finish when it ends.
+struct Chosen {
+    subchannel: Rc<SubchannelHandle>,
+    transport: Rc<dyn ClientTransport>,
+    id: SubchannelId,
+    tracker: CallTracker,
+    /// The connection's channelz counters, when the channel reports.
+    socket: Option<Rc<SocketCounters>>,
+}
+
 type ResolverTask =
     Box<dyn FnOnce(Rc<Queue<Command>>, Rc<Queue<()>>) -> Pin<Box<dyn Future<Output = ()>>>>;
 
@@ -104,7 +120,8 @@ type ResolverTask =
 pub(crate) struct ChannelShared {
     source: Rc<Source>,
     policy: Policy,
-    picker: Rc<dyn Picker>,
+    /// A custom picker, choosing among the ready subchannels.
+    custom: Option<Rc<dyn Picker>>,
     board: Rc<Board<Backend>>,
     commands: Rc<Queue<Command>>,
     /// The driver: started by the first call, and dropped (stopping it, and
@@ -144,9 +161,9 @@ impl ChannelShared {
         );
         Rc::new(ChannelShared {
             source: Rc::new(source),
-            picker: policy.build().1,
+            custom: policy.config().1,
             policy,
-            board: Rc::new(Watch::new(Snapshot::Idle)),
+            board: Rc::new(Watch::new(Snapshot::idle())),
             commands: Rc::new(Queue::default()),
             driver: RefCell::new(None),
             resolver: RefCell::new(resolver),
@@ -191,8 +208,9 @@ impl ChannelShared {
             Source::List(endpoints) => ChannelOwner::with_targets(
                 self.policy.clone(),
                 (0..endpoints.len()).map(Target::Endpoint).collect(),
+                rt::random_u64(),
             ),
-            Source::Resolver(_) => ChannelOwner::new(self.policy.clone()),
+            Source::Resolver(_) => ChannelOwner::new(self.policy.clone(), rt::random_u64()),
         };
         *driver = Some(rt::spawn(run(
             owner,
@@ -290,7 +308,7 @@ impl ChannelShared {
                 &mut tally,
             )
             .await;
-        let (stream, uri, headers) = match opened {
+        let (stream, uri, headers, chosen) = match opened {
             Ok(opened) => opened,
             Err(status) => {
                 if let Some(filters) = &filters {
@@ -336,6 +354,16 @@ impl ChannelShared {
         if tally.channel.is_some() {
             stream.on_end(move |status| tally.end(status.code() == Code::Ok));
         }
+        // The call's outcome goes to the policy's counters, and a load
+        // report in its trailers to the policy.
+        let (id, tracker) = (chosen.id, chosen.tracker);
+        let commands = self.commands.clone();
+        stream.on_end_with_trailers(move |status, trailers| {
+            tracker.finish(status.code() == Code::Ok);
+            if let Some(report) = trailers.and_then(orca::from_trailers) {
+                commands.push(Command::LoadReport(id, report));
+            }
+        });
         // The call counts as activity until it ends.
         stream.on_end(move |_| drop::<ActiveCall>(active));
         Ok(stream)
@@ -351,32 +379,34 @@ impl ChannelShared {
         cancel: Option<&CancellationHandle>,
         timeout_header: Option<Duration>,
         tally: &mut CallTally,
-    ) -> Result<(Box<dyn CallStream>, Uri, HeaderMap), Status> {
+    ) -> Result<(Box<dyn CallStream>, Uri, HeaderMap, Chosen), Status> {
         let work = async {
             let info = target.info(&metadata);
             self.pick(Some(&info), target.wait_for_ready).await
         };
-        let (subchannel, mut transport, socket) = bounded(deadline, cancel, work).await?;
-        tally.picked(&subchannel, socket);
-        let (uri, headers) = head_of(&subchannel.endpoint, target.path, metadata, timeout_header)?;
+        let mut chosen = bounded(deadline, cancel, work).await?;
+        tally.picked(&chosen.subchannel, chosen.socket.clone());
+        let (uri, headers) = head_of(&chosen.subchannel.endpoint, target.path, metadata, timeout_header)?;
         let mut tried = false;
         loop {
-            let opened = transport
+            let opened = chosen
+                .transport
                 .clone()
                 .open(request_head(uri.clone(), headers.clone()));
             match bounded(deadline, cancel, opened).await {
-                Ok(stream) => return Ok((stream, uri, headers)),
+                Ok(stream) => return Ok((stream, uri, headers, chosen)),
                 // The server is closing the connection (GOAWAY): the stream
                 // never went out, so try once more on another.
-                Err(status) if !tried && transport.is_ended() => {
+                Err(status) if !tried && chosen.transport.is_ended() => {
                     tracing::debug!(%status, "the connection went away; picking again");
                     tried = true;
                     let metadata = MetadataMap::from_headers(headers.clone());
                     let info = target.info(&metadata);
                     let repick = self.pick(Some(&info), target.wait_for_ready);
-                    let (picked, again, socket) = bounded(deadline, cancel, repick).await?;
-                    tally.picked(&picked, socket);
-                    transport = again;
+                    // The first pick's call never happened: its tracker
+                    // drops without an outcome.
+                    chosen = bounded(deadline, cancel, repick).await?;
+                    tally.picked(&chosen.subchannel, chosen.socket.clone());
                 }
                 Err(status) => return Err(status),
             }
@@ -389,21 +419,37 @@ impl ChannelShared {
         &self,
         call: Option<&PickInfo<'_>>,
         wait_for_ready: bool,
-    ) -> Result<Picked, Status> {
+    ) -> Result<Chosen, Status> {
         self.start();
+        let no_metadata = MetadataMap::new();
+        let args = PickArgs {
+            metadata: call.map_or(&no_metadata, |c| c.metadata()),
+            hash: call.and_then(PickInfo::request_hash),
+        };
+        let custom = match (call, &self.custom) {
+            (Some(call), Some(picker)) => Some(move |ready: &[Backend]| picker.pick(call, ready)),
+            _ => None,
+        };
+        let custom = custom.as_ref().map(|f| f as &dyn Fn(&[Backend]) -> usize);
         loop {
             let (snapshot, version) = self.board.current();
-            let picked = snapshot.pick(wait_for_ready, |ready| match call {
-                Some(call) => self.picker.pick(call, ready),
-                None => 0,
-            });
-            match picked {
-                Pick::Go(backend) => {
-                    let subchannel = backend.subchannel.clone();
+            match snapshot.pick(&args, wait_for_ready, custom) {
+                Pick::Go {
+                    id,
+                    handle,
+                    tracker,
+                } => {
+                    let subchannel = handle.subchannel.clone();
                     let conns = loop {
                         match subchannel.pick() {
                             PickConn::Go(transport, socket) => {
-                                return Ok((subchannel, transport, socket));
+                                return Ok(Chosen {
+                                    subchannel,
+                                    transport,
+                                    socket,
+                                    id,
+                                    tracker,
+                                });
                             }
                             // The call stays with the subchannel the picker
                             // chose while it opens another connection, so
@@ -428,9 +474,12 @@ impl ChannelShared {
                     })
                     .await;
                 }
-                Pick::Queue { exit_idle } => {
+                Pick::Queue { exit_idle, connect } => {
                     if exit_idle {
                         self.commands.push(Command::ExitIdle);
+                    }
+                    if let Some(id) = connect {
+                        self.commands.push(Command::Connect(id));
                     }
                     self.board.changed(version).await;
                 }
@@ -489,7 +538,7 @@ impl ChannelShared {
         // So that a call made right after this doesn't pick a connection
         // that is about to close: the driver publishes the same once it has
         // closed them.
-        self.board.publish(Snapshot::Idle);
+        self.board.publish(Snapshot::idle());
     }
 }
 
@@ -509,14 +558,6 @@ impl fmt::Debug for ChannelShared {
             .finish()
     }
 }
-
-/// A picked subchannel, a connection of it, and that connection's
-/// channelz counters.
-type Picked = (
-    Rc<SubchannelHandle>,
-    Rc<dyn ClientTransport>,
-    Option<Rc<SocketCounters>>,
-);
 
 /// Opens another attempt of a call (a retry, a hedged attempt, or a refused
 /// stream again), on a connection picked anew.
@@ -547,8 +588,8 @@ impl Reopen for Retry {
         Box::pin(async move {
             let metadata = MetadataMap::from_headers(head.headers().clone());
             let info = PickInfo::with_config(&path, &metadata, &attributes, request_hash);
-            let (_, transport, _) = channel.pick(Some(&info), wait_for_ready).await?;
-            transport.open(head).await
+            let chosen = channel.pick(Some(&info), wait_for_ready).await?;
+            chosen.transport.open(head).await
         })
     }
 }
@@ -727,6 +768,8 @@ async fn run(
     let mut actions = Vec::new();
     let mut idle = IdleTimer::new(idle_timeout, rt::now());
     let mut idle_sleep: Option<(Instant, Sleep)> = None;
+    // The policy's next deadline, and its sleep.
+    let mut timer: Option<(Instant, Sleep)> = None;
     poll_fn(|cx| {
         loop {
             let _ = commands.poll_drain(cx, &mut taken);
@@ -746,15 +789,25 @@ async fn run(
                     owner.handle(Event::EnterIdle, &mut actions);
                 }
             }
-            if taken.is_empty() && reported.is_empty() && actions.is_empty() {
+            let fired = timer
+                .as_mut()
+                .is_some_and(|(_, sleep)| sleep.as_mut().poll(cx).is_ready());
+            if fired {
+                timer = None;
+            }
+            if taken.is_empty() && reported.is_empty() && actions.is_empty() && !fired {
                 return Poll::<()>::Pending;
             }
+            let now = rt::now();
             for report in reported.drain(..) {
                 let event = match report {
                     Report::State(id, state) => Event::Subchannel { id, state },
                     Report::Conns(id) => Event::SubchannelConns { id },
                 };
-                owner.handle(event, &mut actions);
+                owner.handle(event, now, &mut actions);
+            }
+            if fired {
+                owner.handle(Event::Timer, now, &mut actions);
             }
             for command in taken.drain(..) {
                 let event = match command {
@@ -770,9 +823,11 @@ async fn run(
                         }
                         Event::Resolved(update)
                     }
+                    Command::Connect(id) => Event::Connect { id },
+                    Command::LoadReport(id, report) => Event::LoadReport { id, report },
                     Command::Close => Event::Close,
                 };
-                owner.handle(event, &mut actions);
+                owner.handle(event, now, &mut actions);
             }
             for action in actions.drain(..) {
                 match action {
@@ -825,6 +880,12 @@ async fn run(
                     }
                 }
             }
+            // Sleep until the policy's next deadline.
+            match (owner.poll_timeout(), &timer) {
+                (Some(at), Some((armed, _))) if *armed == at => {}
+                (Some(at), _) => timer = Some((at, Box::pin(rt::sleep_until(at)))),
+                (None, _) => timer = None,
+            }
         }
     })
     .await;
@@ -836,29 +897,25 @@ fn snapshot(
     owner: &ChannelOwner,
     subchannels: &BTreeMap<SubchannelId, (Rc<SubchannelHandle>, rt::JoinHandle<()>)>,
 ) -> Snapshot<Backend> {
-    match owner.view() {
-        View::Idle => Snapshot::Idle,
-        View::Connecting => Snapshot::Connecting,
-        View::Failed(status) => Snapshot::Failed(status.clone()),
-        View::Ready(ids) => {
-            let ready: Box<[Backend]> = ids
-                .iter()
-                .filter_map(|id| subchannels.get(id))
-                .map(|(handle, _)| {
-                    Backend::new(
-                        handle.endpoint.uri().clone(),
-                        handle.address,
-                        handle.clone(),
-                    )
-                })
-                .collect();
-            if ready.is_empty() {
-                Snapshot::Connecting
-            } else {
-                Snapshot::Ready(ready)
-            }
-        }
-    }
+    let backend = |id: &SubchannelId| {
+        subchannels.get(id).map(|(handle, _)| {
+            Backend::new(
+                handle.endpoint.uri().clone(),
+                handle.address,
+                handle.clone(),
+            )
+        })
+    };
+    let handles = subchannels
+        .keys()
+        .filter_map(|id| Some((*id, backend(id)?)))
+        .collect();
+    let (ready_ids, ready): (Vec<SubchannelId>, Vec<Backend>) = owner
+        .ready_ids()
+        .iter()
+        .filter_map(|id| Some((*id, backend(id)?)))
+        .unzip();
+    Snapshot::new(owner.view(), handles, ready_ids.into(), ready.into())
 }
 
 /// Runs the resolver, handing each result to the channel, and asks it to

@@ -2,23 +2,31 @@
 //! load-balancing policy, as a sans-IO state machine; and the picker
 //! snapshot it publishes for calls.
 //!
-//! The policy is driven only from here. It asks for subchannels and
-//! publishes its state through [`Controller`], which this owner turns into
-//! [`Action`]s for its driver. Calls never touch the owner: they read the
-//! latest [`Snapshot`] from a [`Board`] and pick synchronously, and only
-//! wait (on the board) when the snapshot says to queue.
+//! The owner keeps one subchannel per address the resolver returns, named
+//! by a [`SubchannelId`] that stays while the address does, and runs the
+//! policy ([`LoadBalancer`]) over them: the policy knows each subchannel as
+//! an endpoint of that id. What the policy asks (connect, re-resolve,
+//! publish a picker) becomes [`Action`]s for the driver. The policy sits in
+//! a [`GracefulSwitch`], so a change of policy keeps calls flowing.
+//!
+//! Calls never touch the owner: they read the latest [`Snapshot`] from a
+//! [`Board`] and pick synchronously, and only wait (on the board) when the
+//! snapshot says to queue. What calls tell the owner (a pick that asks to
+//! connect, a load report in a call's trailers) comes back as [`Event`]s.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::poll_fn;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
+use std::time::Instant;
 
 use crate::Status;
-use crate::client::ConnectivityState;
-use crate::client::balance::{
-    Controller, LbPolicy, LbState, Policy, SubchannelId, SubchannelState, Target,
+use crate::client::balance::policies::{
+    CallTracker, Connectivity, Endpoint, EndpointPicker, GracefulSwitch, LbConfig, LoadBalancer,
+    LoadReport, Output, PickArgs, PickResult, Rng, Update, fixed_picker,
 };
+use crate::client::balance::{Policy, SubchannelId, SubchannelState, Target};
 
 /// What happened, as the channel's driver saw it.
 #[derive(Debug, Clone)]
@@ -35,6 +43,15 @@ pub(crate) enum Event {
     },
     /// The connections a subchannel takes calls on changed.
     SubchannelConns { id: SubchannelId },
+    /// A pick asked to connect this subchannel (ring_hash does).
+    Connect { id: SubchannelId },
+    /// A call on this subchannel ended with an ORCA load report.
+    LoadReport {
+        id: SubchannelId,
+        report: LoadReport,
+    },
+    /// The time [`ChannelOwner::poll_timeout`] gave has come.
+    Timer,
     /// `Channel::close`: close every connection, failing their calls, and
     /// start over on the next call. The resolver keeps running.
     Close,
@@ -56,7 +73,7 @@ pub(crate) enum Action {
     CreateSubchannel { id: SubchannelId, target: Target },
     /// Start connecting a subchannel.
     ConnectSubchannel { id: SubchannelId },
-    /// The policy dropped a subchannel: it takes no new calls, and closes
+    /// The address went away: the subchannel takes no new calls, and closes
     /// once the calls on it end.
     RemoveSubchannel { id: SubchannelId },
     /// Close a subchannel now, failing its calls (`Channel::close`).
@@ -65,24 +82,29 @@ pub(crate) enum Action {
     Publish,
 }
 
-/// What calls see, by subchannel id; the driver turns it into a
-/// [`Snapshot`] of connection handles.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum View<'a> {
-    Idle,
-    Connecting,
-    Ready(&'a [SubchannelId]),
-    Failed(&'a Status),
+/// What calls should see: the policy's state and picker.
+#[derive(Clone, Copy)]
+pub(crate) struct View<'a> {
+    pub(crate) state: &'a Connectivity,
+    pub(crate) picker: &'a Rc<dyn EndpointPicker>,
+}
+
+struct Sub {
+    target: Target,
+    state: SubchannelState,
 }
 
 /// The state machine of one channel.
 pub(crate) struct ChannelOwner {
     kind: Policy,
-    policy: Box<dyn LbPolicy>,
-    subchannels: BTreeMap<SubchannelId, SubchannelState>,
+    config: Rc<dyn LbConfig>,
+    lb: GracefulSwitch,
+    subchannels: BTreeMap<SubchannelId, Sub>,
+    by_target: HashMap<Target, SubchannelId>,
     last_id: SubchannelId,
     /// What the policy last published.
-    lb: LbState,
+    state: Connectivity,
+    picker: Rc<dyn EndpointPicker>,
     /// The policy has the latest addresses: false until the first call, and
     /// again after `Close`.
     active: bool,
@@ -90,30 +112,47 @@ pub(crate) struct ChannelOwner {
     /// The latest resolver result, handed to the policy when it becomes
     /// active.
     latest: Option<Result<Vec<Target>, Status>>,
+    rng: Rng,
+    out: Output,
+}
+
+fn connectivity(state: &SubchannelState) -> Connectivity {
+    match state {
+        SubchannelState::Idle => Connectivity::Idle,
+        SubchannelState::Connecting => Connectivity::Connecting,
+        SubchannelState::Ready => Connectivity::Ready,
+        SubchannelState::TransientFailure(status) => Connectivity::TransientFailure(status.clone()),
+    }
 }
 
 impl ChannelOwner {
-    /// A channel whose addresses come from a resolver.
-    pub(crate) fn new(policy: Policy) -> Self {
-        let built = policy.build().0;
+    /// A channel whose addresses come from a resolver. `seed` seeds the
+    /// policy's random choices.
+    pub(crate) fn new(policy: Policy, seed: u64) -> Self {
+        let mut rng = Rng::new(seed);
         ChannelOwner {
+            config: policy.config().0,
             kind: policy,
-            policy: built,
+            lb: GracefulSwitch::new(rng.next_u64()),
             subchannels: BTreeMap::new(),
+            by_target: HashMap::new(),
             last_id: 0,
-            lb: LbState::Idle,
+            state: Connectivity::Idle,
+            picker: fixed_picker(&Connectivity::Idle),
             active: false,
             resolver_started: false,
             latest: None,
+            rng,
+            out: Output::default(),
         }
     }
 
     /// A channel to a fixed list of targets, with no resolver to start.
-    pub(crate) fn with_targets(policy: Policy, targets: Vec<Target>) -> Self {
+    pub(crate) fn with_targets(policy: Policy, targets: Vec<Target>, seed: u64) -> Self {
         ChannelOwner {
             latest: Some(Ok(targets)),
             resolver_started: true,
-            ..Self::new(policy)
+            ..Self::new(policy, seed)
         }
     }
 
@@ -124,22 +163,46 @@ impl ChannelOwner {
 
     /// What calls should see now.
     pub(crate) fn view(&self) -> View<'_> {
-        match &self.lb {
-            LbState::Idle => View::Idle,
-            LbState::Connecting => View::Connecting,
-            LbState::Ready(ids) => View::Ready(ids),
-            LbState::TransientFailure(status) => View::Failed(status),
+        View {
+            state: &self.state,
+            picker: &self.picker,
+        }
+    }
+
+    /// The subchannels a custom picker chooses among: those the policy's
+    /// picker takes in turn, or else every ready one.
+    pub(crate) fn ready_ids(&self) -> Vec<SubchannelId> {
+        if !self.state.is_ready() {
+            return Vec::new();
+        }
+        match self.picker.ready() {
+            Some(ids) => ids.to_vec(),
+            None => self
+                .subchannels
+                .iter()
+                .filter(|(_, s)| matches!(s.state, SubchannelState::Ready))
+                .map(|(id, _)| *id)
+                .collect(),
         }
     }
 
     /// The subchannels, with their last known state.
     #[cfg(test)]
     pub(crate) fn subchannels(&self) -> impl Iterator<Item = (SubchannelId, &SubchannelState)> {
-        self.subchannels.iter().map(|(id, state)| (*id, state))
+        self.subchannels.iter().map(|(id, s)| (*id, &s.state))
     }
 
-    /// Handles `event`, pushing what to do onto `out`.
-    pub(crate) fn handle(&mut self, event: Event, out: &mut Vec<Action>) {
+    /// When the policy next needs [`Event::Timer`].
+    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+        if self.active {
+            self.lb.poll_timeout()
+        } else {
+            None
+        }
+    }
+
+    /// Handles `event` at time `now`, pushing what to do onto `out`.
+    pub(crate) fn handle(&mut self, event: Event, now: Instant, out: &mut Vec<Action>) {
         match event {
             Event::ExitIdle => {
                 if !self.resolver_started {
@@ -149,67 +212,157 @@ impl ChannelOwner {
                 if !self.active {
                     self.active = true;
                     if let Some(update) = self.latest.clone() {
-                        // A list the policy can't use is published as a
-                        // failure by the policy itself.
-                        let _ = self.with_policy(out, |p, ctl| p.resolver_update(update, ctl));
+                        self.apply(update, now, out);
                     }
-                } else if matches!(self.lb, LbState::Idle) {
-                    self.with_policy(out, |p, ctl| p.exit_idle(ctl));
+                } else if matches!(self.state, Connectivity::Idle) {
+                    self.lb.exit_idle(now, &mut self.out);
+                    self.drain(out);
                 }
             }
             Event::Resolved(update) => {
                 self.latest = Some(update.clone());
                 if self.active {
-                    let _ = self.with_policy(out, |p, ctl| p.resolver_update(update, ctl));
+                    self.apply(update, now, out);
                 }
             }
             Event::Subchannel { id, state } => {
                 let Some(known) = self.subchannels.get_mut(&id) else {
                     return;
                 };
-                *known = state.clone();
-                self.with_policy(out, |p, ctl| p.subchannel_update(id, &state, ctl));
+                known.state = state.clone();
+                self.lb
+                    .endpoint_state(id, &connectivity(&state), now, &mut self.out);
+                self.drain(out);
             }
             Event::SubchannelConns { id } => {
-                if let LbState::Ready(ids) = &self.lb
-                    && ids.contains(&id)
-                {
+                if self.ready_ids().contains(&id) {
                     out.push(Action::Publish);
                 }
             }
             Event::EnterIdle => {
+                // Like Close, but no call is in progress: the subchannels
+                // drain rather than fail anything.
                 self.active = false;
                 for id in std::mem::take(&mut self.subchannels).into_keys() {
                     out.push(Action::RemoveSubchannel { id });
                 }
-                self.policy = self.kind.build().0;
-                self.lb = LbState::Idle;
+                self.by_target.clear();
+                self.lb = GracefulSwitch::new(self.rng.next_u64());
+                self.out = Output::default();
+                self.state = Connectivity::Idle;
+                self.picker = fixed_picker(&Connectivity::Idle);
                 out.push(Action::Publish);
+            }
+            Event::Connect { id } => {
+                if self.subchannels.contains_key(&id) {
+                    out.push(Action::ConnectSubchannel { id });
+                }
+            }
+            Event::LoadReport { id, report } => {
+                if self.active && self.subchannels.contains_key(&id) {
+                    self.lb.load_report(id, &report, now, &mut self.out);
+                    self.drain(out);
+                }
+            }
+            Event::Timer => {
+                if self.poll_timeout().is_some_and(|at| at <= now) {
+                    self.lb.timer(now, &mut self.out);
+                    self.drain(out);
+                }
             }
             Event::Close => {
                 self.active = false;
                 for id in std::mem::take(&mut self.subchannels).into_keys() {
                     out.push(Action::CloseSubchannel { id });
                 }
-                self.policy = self.kind.build().0;
-                self.lb = LbState::Idle;
+                self.by_target.clear();
+                self.lb = GracefulSwitch::new(self.rng.next_u64());
+                self.out = Output::default();
+                self.state = Connectivity::Idle;
+                self.picker = fixed_picker(&Connectivity::Idle);
                 out.push(Action::Publish);
             }
         }
     }
 
-    fn with_policy<T>(
-        &mut self,
-        out: &mut Vec<Action>,
-        f: impl FnOnce(&mut dyn LbPolicy, &mut dyn Controller) -> T,
-    ) -> T {
-        let mut ctl = Ctl {
-            subchannels: &mut self.subchannels,
-            last_id: &mut self.last_id,
-            lb: &mut self.lb,
-            out,
-        };
-        f(&mut *self.policy, &mut ctl)
+    /// Gives the policy a resolver result: subchannels for new addresses
+    /// first, then the update, then the removal of addresses that went.
+    fn apply(&mut self, update: Result<Vec<Target>, Status>, now: Instant, out: &mut Vec<Action>) {
+        let mut removed = Vec::new();
+        let endpoints = update.map(|targets| {
+            let mut keep = HashSet::new();
+            let mut endpoints = Vec::with_capacity(targets.len());
+            for target in targets {
+                let id = match self.by_target.get(&target) {
+                    Some(id) => *id,
+                    None => {
+                        self.last_id += 1;
+                        let id = self.last_id;
+                        self.by_target.insert(target.clone(), id);
+                        self.subchannels.insert(
+                            id,
+                            Sub {
+                                target: target.clone(),
+                                state: SubchannelState::Idle,
+                            },
+                        );
+                        out.push(Action::CreateSubchannel {
+                            id,
+                            target: target.clone(),
+                        });
+                        id
+                    }
+                };
+                if keep.insert(id) {
+                    endpoints.push(Endpoint::new(id, target.hash_key()));
+                }
+            }
+            removed = self
+                .subchannels
+                .keys()
+                .filter(|id| !keep.contains(id))
+                .copied()
+                .collect();
+            endpoints
+        });
+        // A list the policy can't use is published as a failure by the
+        // policy itself.
+        let _ = self.lb.update(
+            Update {
+                endpoints,
+                config: self.config.clone(),
+            },
+            now,
+            &mut self.out,
+        );
+        self.drain(out);
+        for id in removed {
+            if let Some(sub) = self.subchannels.remove(&id) {
+                self.by_target.remove(&sub.target);
+                out.push(Action::RemoveSubchannel { id });
+            }
+        }
+    }
+
+    /// Turns what the policy asked into actions.
+    fn drain(&mut self, out: &mut Vec<Action>) {
+        for id in self.out.connect.drain(..) {
+            if self.subchannels.contains_key(&id) {
+                out.push(Action::ConnectSubchannel { id });
+            }
+        }
+        if std::mem::take(&mut self.out.request_resolution) {
+            out.push(Action::RequestResolution);
+        }
+        if let Some(update) = self.out.state.take() {
+            // The same idle or connecting picker wakes nobody.
+            let same = Rc::ptr_eq(&update.picker, &self.picker);
+            self.state = update.state;
+            self.picker = update.picker;
+            if !same {
+                out.push(Action::Publish);
+            }
+        }
     }
 }
 
@@ -218,115 +371,124 @@ impl std::fmt::Debug for ChannelOwner {
         f.debug_struct("ChannelOwner")
             .field("policy", &self.kind)
             .field("subchannels", &self.subchannels.len())
-            .field("lb", &self.lb)
+            .field("state", &self.state)
             .field("active", &self.active)
             .finish()
     }
 }
 
-/// What the policy does to the channel, as actions.
-struct Ctl<'a> {
-    subchannels: &'a mut BTreeMap<SubchannelId, SubchannelState>,
-    last_id: &'a mut SubchannelId,
-    lb: &'a mut LbState,
-    out: &'a mut Vec<Action>,
-}
-
-impl Controller for Ctl<'_> {
-    fn new_subchannel(&mut self, target: &Target) -> SubchannelId {
-        *self.last_id += 1;
-        let id = *self.last_id;
-        self.subchannels.insert(id, SubchannelState::Idle);
-        self.out.push(Action::CreateSubchannel {
-            id,
-            target: target.clone(),
-        });
-        id
-    }
-
-    fn remove_subchannel(&mut self, id: SubchannelId) {
-        if self.subchannels.remove(&id).is_some() {
-            self.out.push(Action::RemoveSubchannel { id });
-        }
-    }
-
-    fn connect(&mut self, id: SubchannelId) {
-        if self.subchannels.contains_key(&id) {
-            self.out.push(Action::ConnectSubchannel { id });
-        }
-    }
-
-    fn update_state(&mut self, state: LbState) {
-        let state = match state {
-            LbState::Ready(mut ids) => {
-                ids.retain(|id| self.subchannels.contains_key(id));
-                if ids.is_empty() {
-                    LbState::Connecting
-                } else {
-                    LbState::Ready(ids)
-                }
-            }
-            other => other,
-        };
-        // A state calls already see wakes nobody. A failure is published
-        // again, as its status may differ.
-        let same = match (&*self.lb, &state) {
-            (LbState::Idle, LbState::Idle) | (LbState::Connecting, LbState::Connecting) => true,
-            (LbState::Ready(old), LbState::Ready(new)) => old == new,
-            _ => false,
-        };
-        *self.lb = state;
-        if !same {
-            self.out.push(Action::Publish);
-        }
-    }
-
-    fn request_resolution(&mut self) {
-        self.out.push(Action::RequestResolution);
-    }
-}
-
 /// An immutable picture of what calls may do, published by the channel's
-/// owner. `H` is a handle to a ready subchannel's connections.
-#[derive(Debug)]
-pub(crate) enum Snapshot<H> {
-    Idle,
-    Connecting,
-    Ready(Box<[H]>),
-    Failed(Status),
+/// owner: the policy's state and picker, and a handle (`H`) to each
+/// subchannel's connections.
+pub(crate) struct Snapshot<H> {
+    state: Connectivity,
+    picker: Rc<dyn EndpointPicker>,
+    handles: BTreeMap<SubchannelId, H>,
+    /// What a custom picker chooses among, and their ids.
+    ready: Box<[H]>,
+    ready_ids: Box<[SubchannelId]>,
 }
+
+impl<H> std::fmt::Debug for Snapshot<H> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Snapshot")
+            .field("state", &self.state)
+            .field("subchannels", &self.handles.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A custom picker over the ready handles: returns an index, which wraps.
+pub(crate) type Choose<'a, H> = &'a dyn Fn(&[H]) -> usize;
 
 /// The outcome of a pick.
 #[derive(Debug)]
 pub(crate) enum Pick<'a, H> {
-    /// Go on this subchannel.
-    Go(&'a H),
+    /// Go on this subchannel, and finish the tracker when the call ends.
+    Go {
+        id: SubchannelId,
+        handle: &'a H,
+        tracker: CallTracker,
+    },
     /// Wait for the next snapshot. With `exit_idle`, first tell the owner
-    /// ([`Event::ExitIdle`]).
-    Queue { exit_idle: bool },
+    /// ([`Event::ExitIdle`]); with `connect`, ask it to connect that
+    /// subchannel ([`Event::Connect`]).
+    Queue {
+        exit_idle: bool,
+        connect: Option<SubchannelId>,
+    },
     /// Fail the call.
     Fail(Status),
 }
 
 impl<H> Snapshot<H> {
-    /// Picks for a call. `choose` gets the ready handles (never empty) and
-    /// returns an index, which wraps around.
+    /// Idle: the first call wakes the owner.
+    pub(crate) fn idle() -> Self {
+        Snapshot {
+            state: Connectivity::Idle,
+            picker: fixed_picker(&Connectivity::Idle),
+            handles: BTreeMap::new(),
+            ready: Box::new([]),
+            ready_ids: Box::new([]),
+        }
+    }
+
+    pub(crate) fn new(
+        view: View<'_>,
+        handles: BTreeMap<SubchannelId, H>,
+        ready_ids: Box<[SubchannelId]>,
+        ready: Box<[H]>,
+    ) -> Self {
+        debug_assert_eq!(ready_ids.len(), ready.len());
+        Snapshot {
+            state: view.state.clone(),
+            picker: view.picker.clone(),
+            handles,
+            ready,
+            ready_ids,
+        }
+    }
+
+    /// Picks for `call`. With `custom`, a ready channel lets it choose
+    /// among the ready subchannels (never empty; the index wraps around).
     pub(crate) fn pick(
         &self,
+        call: &PickArgs<'_>,
         wait_for_ready: bool,
-        choose: impl FnOnce(&[H]) -> usize,
+        custom: Option<Choose<'_, H>>,
     ) -> Pick<'_, H> {
-        match self {
-            Snapshot::Ready(ready) => Pick::Go(&ready[choose(ready) % ready.len()]),
-            Snapshot::Idle => Pick::Queue { exit_idle: true },
-            Snapshot::Connecting => Pick::Queue { exit_idle: false },
-            Snapshot::Failed(_) if wait_for_ready => Pick::Queue { exit_idle: false },
-            Snapshot::Failed(status) => Pick::Fail(status.clone()),
+        if let Some(choose) = custom
+            && self.state.is_ready()
+            && !self.ready.is_empty()
+        {
+            let i = choose(&self.ready) % self.ready.len();
+            return Pick::Go {
+                id: self.ready_ids[i],
+                handle: &self.ready[i],
+                tracker: CallTracker::default(),
+            };
+        }
+        let queue = |exit_idle, connect| Pick::Queue { exit_idle, connect };
+        match self.picker.pick(call) {
+            PickResult::Ready(picked) => match self.handles.get(&picked.endpoint) {
+                Some(handle) => Pick::Go {
+                    id: picked.endpoint,
+                    handle,
+                    tracker: picked.tracker,
+                },
+                // Gone since: the owner publishes again.
+                None => queue(false, None),
+            },
+            PickResult::Queue => queue(false, None),
+            PickResult::Connect(id) => queue(false, Some(id)),
+            PickResult::ExitIdle => queue(true, None),
+            PickResult::Fail(_) if wait_for_ready => queue(false, None),
+            PickResult::Fail(status) => Pick::Fail(status),
         }
     }
 
     pub(crate) fn is_ready(&self) -> bool {
-        matches!(self, Snapshot::Ready(_))
+        self.state.is_ready()
     }
 
     /// The channel's connectivity state, as this snapshot shows it.
