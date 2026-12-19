@@ -2,9 +2,9 @@
 //!
 //! Everything above this line — calls, flow control, deadlines, routing —
 //! works on these traits and doesn't know which transport carries a call.
-//! HTTP/2 (h2) implements them in [`super::http2`]; HTTP/3 and the
-//! in-process transport follow in 0.2. The traits stay crate-private until a
-//! second network transport has shaped them.
+//! HTTP/2 (h2) implements them in [`super::http2`], for TCP, TLS, Unix sockets
+//! and the in-process transport alike, and HTTP/3 (h3) in
+//! `super::http3::stream`. The traits are crate-private.
 
 use std::task::{Context, Poll};
 
