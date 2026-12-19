@@ -354,6 +354,34 @@ fn bidirectional_streaming() {
     });
 }
 
+/// The request body's task queues the last message and the end of the
+/// request while the caller waits for a response message: the queued sends
+/// still go out.
+#[test]
+fn the_end_of_a_late_request_goes_out() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = server.client();
+        let input = futures_util::stream::once(async {
+            rt::sleep(Duration::from_millis(200)).await;
+            num(1)
+        });
+        let resp = c
+            .streaming(Request::new(input), "/test.Svc/Double", Codec::default())
+            .await
+            .unwrap();
+        let mut s = resp.into_inner();
+        let reply = rt::timeout(Duration::from_secs(5), s.message())
+            .await
+            .expect("the request's last message never went out")
+            .unwrap();
+        assert_eq!(reply.map(|n| n.value), Some(2));
+        assert!(s.message().await.unwrap().is_none());
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
 /// Each request goes out only after the answer to the one before: the
 /// server must send a response while its handler waits for the next
 /// request (found by grpc-dotnet's ping_pong interop case).

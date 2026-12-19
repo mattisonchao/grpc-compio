@@ -439,6 +439,9 @@ struct H3Call {
     held: usize,
     /// The task waiting for room under the window.
     reader: Option<Waker>,
+    /// The task reading the response, which also drives the sends: a send
+    /// queued from another task (the request body's) wakes it.
+    receiver: Option<Waker>,
 }
 
 impl H3Call {
@@ -472,6 +475,7 @@ impl H3Call {
             receiving: Receiving::Head(head),
             held: 0,
             reader: None,
+            receiver: None,
         }
     }
 
@@ -497,6 +501,16 @@ impl H3Call {
         }
     }
 
+    /// Drives the send in flight from the task reading the response, and
+    /// remembers that task for sends queued later.
+    fn drive_as_receiver(&mut self, cx: &mut Context<'_>) {
+        let _ = self.drive(cx);
+        match &self.receiver {
+            Some(waker) if waker.will_wake(cx.waker()) => {}
+            _ => self.receiver = Some(cx.waker().clone()),
+        }
+    }
+
     /// Runs `op` after the send in flight, if any.
     fn then<F, Fut>(&mut self, op: F)
     where
@@ -513,6 +527,9 @@ impl H3Call {
             })),
             Sending::Done => Sending::Done,
         };
+        if let Some(receiver) = self.receiver.take() {
+            receiver.wake();
+        }
     }
 
     /// No longer counts among the connection's live calls.
@@ -667,7 +684,7 @@ impl CallStream for H3Call {
         if let Some(closed) = self.closed_now(cx) {
             return Poll::Ready(Err(closed));
         }
-        let _ = self.drive(cx);
+        self.drive_as_receiver(cx);
         let Receiving::Head(op) = &mut self.receiving else {
             return Poll::Ready(Err(Status::cancelled("the call has ended")));
         };
@@ -704,7 +721,7 @@ impl CallStream for H3Call {
         if let Some(closed) = self.closed_now(cx) {
             return Poll::Ready(Some(Err(closed)));
         }
-        let _ = self.drive(cx);
+        self.drive_as_receiver(cx);
         let Receiving::Body(recv) = &mut self.receiving else {
             return Poll::Ready(None);
         };
@@ -727,7 +744,7 @@ impl CallStream for H3Call {
         if self.closed_now(cx).is_some() {
             return Poll::Ready(None);
         }
-        let _ = self.drive(cx);
+        self.drive_as_receiver(cx);
         let Receiving::Body(recv) = &mut self.receiving else {
             return Poll::Ready(None);
         };
