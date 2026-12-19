@@ -21,11 +21,15 @@ All versions are pinned in [versions.env](versions.env).
 | --- | --- |
 | `interop/proto/` | gRPC's interop protos, vendored ([proto/README.md](proto/README.md)) |
 | `interop/versions.env` | pinned versions of every implementation and of h2spec |
-| `interop/cpp/Dockerfile` | builds the gRPC C++ interop binaries with Bazel |
+| `interop/cpp/Dockerfile` | builds the gRPC C++ interop binaries and `grpc_cli` with Bazel |
+| `interop/dotnet/Dockerfile` | builds grpc-dotnet's interop client and server (Kestrel, MsQuic) for HTTP/3 |
+| `interop/go/introspect/` | our health and reflection peer, built against the pinned grpc-go |
 | `interop/rust/Cargo.lock` | lock file for the grpc-rust interop build (upstream has none) |
 | `interop/compio/` | grpc-compio's own interop client and server |
 | `interop/.cache/` | sources, binaries, logs (not in git; `INTEROP_CACHE` moves it) |
-| `scripts/interop/build-{go,rust,cpp}.sh` | build the official clients and servers |
+| `scripts/interop/build-{go,rust,cpp,dotnet}.sh` | build the official clients and servers |
+| `scripts/interop/introspect.sh` | health and reflection, both ways, with grpc-go and gRPC C++ |
+| `scripts/interop/http3.sh` | gRPC over HTTP/3, both ways, with grpc-dotnet |
 | `scripts/interop/run.sh` | run interop cases, grouped by release phase, with one client against one server |
 | `scripts/interop/validate.sh` | run every client against every server and print a table |
 | `scripts/interop/fetch-h2spec.sh` | fetch the pinned h2spec for HTTP/2 conformance of our server |
@@ -38,6 +42,7 @@ All versions are pinned in [versions.env](versions.env).
 scripts/interop/build-go.sh      # needs Go
 scripts/interop/build-rust.sh    # needs cargo, cmake and a C++ compiler
 scripts/interop/build-cpp.sh     # needs Docker; the first build takes a long time
+scripts/interop/build-dotnet.sh  # needs Docker; for the HTTP/3 interop
 
 # One client against one running server:
 interop/.cache/bin/go-interop-server --port=10000 &
@@ -87,7 +92,7 @@ with Go.
 | Phase | Cases |
 | --- | --- |
 | 0.1 | `empty_unary`, `cacheable_unary`, `large_unary`, `client_streaming`, `server_streaming`, `ping_pong`, `empty_stream`, `custom_metadata`, `status_code_and_message`, `special_status_message`, `unimplemented_method`, `unimplemented_service`, `cancel_after_begin`, `cancel_after_first_response`, `timeout_on_sleeping_server`, `rpc_soak`, `channel_soak`, `max_concurrent_streams_connection_scaling`, `per_rpc_creds` |
-| 0.2 | `client_compressed_unary`, `server_compressed_unary`, `client_compressed_streaming`, `server_compressed_streaming` |
+| 0.2 | `client_compressed_unary`, `server_compressed_unary`, `client_compressed_streaming`, `server_compressed_streaming`; with 0.2, `validate.sh` also runs `introspect.sh` (health `Check`, `Watch`, `List`, reflection v1 and v1alpha, client-side health checks) and `http3.sh` (the 0.1 cases over HTTP/3) |
 | 0.4 | `orca_per_rpc`, `orca_oob` |
 | 0.7 | `compute_engine_creds`, `jwt_token_creds`, `oauth2_auth_token`, `google_default_credentials`, `compute_engine_channel_credentials` (need Google Cloud credentials) |
 
