@@ -25,8 +25,10 @@ flowchart LR
     cl --> cc["call credentials,<br/>config selector, pick"]
     cc --> chk["server: header checks"]
     chk --> tap["tap"]
-    tap --> rt["core routing"]
-    rt --> ob["observer on_start"]
+    tap --> q["connection queue<br/>(wait or shed)"]
+    q --> rt["core routing"]
+    rt --> ls["core load shed"]
+    ls --> ob["observer on_start"]
     ob --> az["authorization policy"]
     az --> sl["server Layers"]
     sl --> si["server Interceptor<br/>(InterceptedService)"]
@@ -39,6 +41,7 @@ On the server:
 - The `tap` runs on the core that accepted the connection, before the call is handed to another core. The observer, the authorization policies, the layers and the handler run on the core that runs the call (see [core-routing](../core-routing/SKILL.md)).
 - The observer starts before the service is looked up, so it also sees calls to an unknown service (ending `Unimplemented`), calls the authorization policy denies, and calls a layer ends early. A request the header checks reject (wrong method or content-type, bad `grpc-timeout`) is answered before the observer sees it, and so is one the tap refuses.
 - Layers run in the order added: `Server::layer` layers first, then `Router::layer` layers, then a `Layered` service's own layer. Calls the tap, the header checks or the authorization policy refuse, and unknown methods, never reach a layer.
+- Overload protection acts before the layers. A call past `concurrency_limit_per_connection` waits on its connection, before core routing; it reaches the layers only once it runs, and one whose deadline passes while it waits never does. A shed call (the connection's queue or the core's `LoadShed` is full) ends `RESOURCE_EXHAUSTED` right away and never reaches a layer: the observer sees it start and end, and `CallObserver::on_overload` hears `CallShed`. So a layer can't count shed calls; an observer can.
 - A rejection by a layer or an interceptor ends the call without running the handler, as a Trailers-Only response. The observer sees that status.
 
 On the client:
@@ -49,6 +52,7 @@ Messages and compression:
 
 - A `CallHook` sees each message's plain serialized bytes: after decompression for messages that come in, before compression for messages that go out. Compression happens after the hooks, with the same bytes on the wire as without them.
 - On the server, the observer sees request messages as they arrived, before the hooks, and response messages as sent, after the hooks. On the client, taps and `on_event` see request messages after the hooks (as they go to the wire), and response messages before the hooks.
+- Write options don't change what hooks see. A message sent with `WriteOptions::with_no_compression()` passes the hooks as plain bytes like any other, and goes out uncompressed with the compressed flag off. A message sent `with_last_message()` passes the hooks, then ends the request (client) or the call (server), and `on_end` runs once.
 - Messages a caller compressed itself (`Responses::send_compressed`, `ClientStream::send_compressed_message`) skip the hooks, as they skip the observer and taps.
 - Hooks run in the order the layers attached them for requests (outer first), and in the opposite order for responses, response headers and the end.
 
