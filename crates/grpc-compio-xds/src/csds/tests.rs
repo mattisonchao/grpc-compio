@@ -202,6 +202,16 @@ fn csds_is_an_admin_service() {
                 .iter()
                 .any(|g| g.name == "good")
         );
+        // The same, through the client helper.
+        let entries = super::fetch_client_status(channel.clone()).await.unwrap();
+        let good_entry = entries.iter().find(|e| e.name == "good").unwrap();
+        assert_eq!(good_entry.status, "ACKED");
+        assert!(
+            good_entry
+                .type_url
+                .ends_with("envoy.config.listener.v3.Listener")
+        );
+        assert_eq!(good_entry.nack, None);
         let servers = ChannelzClient::new(channel)
             .get_servers(GetServersRequest {
                 start_server_id: 0,

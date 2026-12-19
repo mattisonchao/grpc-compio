@@ -21,6 +21,9 @@
 //!   `method status count` lines of every call so far.
 //! - `client --server xds:///S --stats_port P [--qps N] [--metadata M]`:
 //!   grpc-compio's xDS interop client (see `client.rs`).
+//! - `csds --server HOST:PORT`: asks the CSDS service there (any xDS
+//!   client's admin port) for its resources, and prints a
+//!   `type name status version` line for each.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -182,6 +185,20 @@ fn certs(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
+async fn csds(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
+    let endpoint = Endpoint::from_shared(format!("http://{}", need(a, "server")))?;
+    for e in grpc_compio_xds::csds::fetch_client_status(endpoint.connect_lazy()).await? {
+        let ty = e.type_url.rsplit('.').next().unwrap_or(&e.type_url);
+        let version = if e.version.is_empty() {
+            "-"
+        } else {
+            &e.version
+        };
+        println!("{ty} {} {} {version}", e.name, e.status);
+    }
+    Ok(())
+}
+
 async fn stats(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
     let endpoint = Endpoint::from_shared(format!("http://{}", need(a, "server")))?;
     let client = LoadBalancerStatsServiceClient::new(endpoint.connect_lazy());
@@ -223,12 +240,13 @@ async fn main() {
         "control-plane" => control_plane(&a).await,
         "backend" => backend(&a).await,
         "stats" => stats(&a).await,
+        "csds" => csds(&a).await,
         "client" => client::run(&a).await,
         "xds-server" => xds_server(&a).await,
         "certs" => certs(&a),
         other => {
             eprintln!(
-                "usage: xds-interop control-plane|backend|xds-server|stats|client|certs ... (got {other:?})"
+                "usage: xds-interop control-plane|backend|xds-server|stats|csds|client|certs ... (got {other:?})"
             );
             std::process::exit(2);
         }

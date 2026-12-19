@@ -12,6 +12,8 @@
 #                              cluster and the Go servers' listeners
 #   go-to-go-lrs, compio-to-go-lrs   load reports (LRS) to the control plane
 #                              add up to the calls made
+#   go-to-go-csds, compio-to-go-csds  the client's CSDS dump has every
+#                              resource it uses, ACKED
 # Scenarios: round robin over 2 backends, weighted clusters 1:3, a route by
 # header, and fault injection (abort with UNAVAILABLE).
 #
@@ -24,14 +26,14 @@ CASES=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base-port) BASE_PORT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) CASES+=("$1"); shift ;;
   esac
 done
 ALL_CASES=(go-to-go-round-robin go-to-compio-round-robin go-to-compio-weighted
   go-to-compio-header-route go-to-compio-fault
   compio-to-go-round-robin compio-to-go-weighted compio-to-go-header-route compio-to-go-fault
-  go-to-go-tls compio-to-go-tls go-to-go-lrs compio-to-go-lrs)
+  go-to-go-tls compio-to-go-tls go-to-go-lrs compio-to-go-lrs go-to-go-csds compio-to-go-csds)
 [[ ${#CASES[@]} -gt 0 ]] || CASES=("${ALL_CASES[@]}")
 
 GO_XDS_CLIENT="${INTEROP_BIN}/go-xds-client"
@@ -210,6 +212,22 @@ JSON
       failed="$(awk '$1 == "lrs" && $2 == "cluster=c" {sub("failed=", "", $4); n += $4} END {print n + 0}' "${log}")"
       (( ok >= NUM_RPCS && failed == 0 )) \
         || { echo "  LRS reported ${ok} succeeded and ${failed} failed calls, want >= ${NUM_RPCS} and 0"; grep '^lrs' "${log}" | tail -5 | sed 's/^/  /'; return 1; }
+      ;;
+    csds)
+      # CSDS (gRFC A40): the client's admin port dumps the resources it
+      # uses, each ACKED.
+      scenario "${WORK}/s.json" '[{"prefix": "/", "cluster": "c"}]' "${ONE_CLUSTER}"
+      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
+      start_backends; start_client "${client}"
+      out="$(peers)" || return 1
+      expect_spread "${out}" $((NUM_RPCS / 4)) "${h}-1" "${h}-2" || return 1
+      local dump want
+      dump="$("${XDS_INTEROP}" csds --server "127.0.0.1:${STATS}")" || return 1
+      for want in "Listener svc ACKED" "RouteConfiguration rc ACKED" "Cluster c ACKED" \
+        "ClusterLoadAssignment c ACKED"; do
+        awk '{print $1, $2, $3}' <<<"${dump}" | grep -qx "${want}" \
+          || { echo "  no \"${want}\" in the CSDS dump:"; echo "${dump}" | sed 's/^/  /'; return 1; }
+      done
       ;;
     *) die "unknown case ${c}" ;;
   esac

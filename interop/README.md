@@ -255,6 +255,7 @@ and ours (`xds-interop client`, `backend` and `xds-server`). Client-side cases
 | `{go-to-compio,compio-to-go}-fault` | fault injection aborts every call with `UNAVAILABLE` |
 | `go-to-go-tls`, `compio-to-go-tls` | xDS credentials (gRFC A29): the client's cluster and the Go servers' listeners (`--secure_mode`) take mTLS from the bootstrap's `certs` provider; the listeners require a client certificate |
 | `go-to-go-lrs`, `compio-to-go-lrs` | load reporting (LRS): cluster `c` reports its load to the control plane every second, and the reported successful calls add up to at least the calls made, with no failures |
+| `go-to-go-csds`, `compio-to-go-csds` | CSDS (gRFC A40): the client's admin port (its stats port) dumps the listener, route configuration, cluster and endpoints it uses, each `ACKED` (`xds-interop csds`) |
 | `go-to-compio-server-inline`, `-rds` | our xDS server (gRFC A36) with inline routes, and over RDS |
 | `go-to-compio-server-rbac-allow`, `-deny` | RBAC from xDS (gRFC A41): an allowed method succeeds, a denied one fails with `PERMISSION_DENIED` |
 | `go-to-compio-server-tls` | our xDS server's mTLS from xDS credentials |
