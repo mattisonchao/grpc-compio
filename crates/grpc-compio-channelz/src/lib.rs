@@ -29,8 +29,8 @@
 //! start id on, by ascending id, and `end` is set on the last one. An id
 //! that names nothing, or an entity of another kind, is `NOT_FOUND`.
 //!
-//! Channel traces, socket options, flow-control windows and security
-//! details are not reported yet.
+//! Socket options and flow-control windows are not reported; `summary` in
+//! `GetSocket` changes nothing, since nothing costly is reported.
 //!
 //! [channelz]: https://github.com/grpc/proposal/blob/master/A14-channelz.md
 

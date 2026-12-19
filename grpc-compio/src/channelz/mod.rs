@@ -4,8 +4,8 @@
 //!
 //! A [`Channelz`] is the registry. It gives every entity a stable id, never
 //! reused, and is `Send + Sync`, so one registry covers every core. Turn it
-//! on for a server with [`Server::channelz`], and for a client channel by
-//! wrapping it with [`Channelz::track`]:
+//! on for a server with [`Server::channelz`], and for a client channel with
+//! [`Endpoint::channelz`]:
 //!
 //! ```no_run
 //! use grpc_compio::channelz::Channelz;
@@ -14,11 +14,20 @@
 //!
 //! let channelz = Channelz::new();
 //! let server = Server::builder().channelz(&channelz);
-//! let channel = channelz.track(
-//!     "http://[::1]:50051",
-//!     Endpoint::from_static("http://[::1]:50051").connect_lazy(),
-//! );
+//! let channel = Endpoint::from_static("http://[::1]:50051")
+//!     .channelz(&channelz)
+//!     .connect_lazy();
 //! ```
+//!
+//! A server reports, on each core it serves on, its calls, its listening
+//! socket and each connection (HTTP/2 or HTTP/3). A channel reports its
+//! calls, state and trace from its first call on, a subchannel per address,
+//! and each connection: addresses, TLS session, streams, messages,
+//! keep-alives, the server's stream limit and its GOAWAY. Any other
+//! [`GrpcService`](crate::client::GrpcService) can count its calls through
+//! [`Channelz::track`] or [`TrackedChannel`]; custom transports and
+//! balancers register with [`Channelz::server`] and [`Channelz::channel`].
+//! Socket options and flow-control windows are not reported.
 //!
 //! Counting costs next to nothing, and nothing at all without channelz.
 //! Each core keeps the counters of its own entities in plain `Cell`s, with
@@ -28,6 +37,7 @@
 //! server, a channel, a connection) takes the registry's lock.
 //!
 //! [`Server::channelz`]: crate::transport::Server::channelz
+//! [`Endpoint::channelz`]: crate::client::Endpoint::channelz
 
 mod counters;
 mod node;

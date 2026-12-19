@@ -18,6 +18,6 @@ add_admin_services(Server::builder(), &channelz)
     .serve(addr)
     .await?;
 
-// Count a client channel's calls too:
-let channel = channelz.track("http://[::1]:50051", endpoint.connect_lazy());
+// Report a client channel, its subchannels and connections too:
+let channel = endpoint.channelz(&channelz).connect_lazy();
 ```
