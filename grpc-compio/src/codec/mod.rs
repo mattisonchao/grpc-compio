@@ -46,7 +46,7 @@ pub use self::compression::{
 pub(crate) use self::streaming::MessageSource;
 pub use self::streaming::Streaming;
 
-pub(crate) use self::framing::Chunk;
+pub(crate) use self::framing::{Chunk, encode_message_in};
 pub use self::framing::{
     MAX_SEND_MESSAGE_LEN, MessageDeframer, PREFIX_LEN, decode_message, encode_message,
     message_prefix,

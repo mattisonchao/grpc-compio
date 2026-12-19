@@ -50,7 +50,9 @@ pub fn message_prefix(len: usize) -> Result<[u8; PREFIX_LEN], Status> {
     Ok([0, a, b, c, d])
 }
 
-/// Encodes `item` with `encoder` into a message without its prefix.
+/// Encodes `item` with `encoder` into a message without its prefix, in a
+/// buffer sized to the message (for an encoder that reserves what it needs,
+/// as prost's does).
 ///
 /// Fails with `ResourceExhausted` when the encoded message is longer than
 /// `max_len`, as tonic does for `max_encoding_message_size`.
@@ -58,19 +60,42 @@ pub fn encode_message<E>(encoder: &mut E, item: E::Item, max_len: usize) -> Resu
 where
     E: Encoder<Error = Status>,
 {
-    let mut buf = BytesMut::with_capacity(encoder.buffer_settings().buffer_size);
-    encoder.encode(item, &mut EncodeBuf::new(&mut buf))?;
+    encode_message_in(encoder, item, max_len, &mut BytesMut::new())
+}
+
+/// As [`encode_message`], but in `buf`, a buffer kept for the messages of a
+/// stream: each message is split off it, so small messages share one
+/// allocation (of the encoder's buffer size) instead of one each. `buf`
+/// is left empty.
+pub(crate) fn encode_message_in<E>(
+    encoder: &mut E,
+    item: E::Item,
+    max_len: usize,
+    buf: &mut BytesMut,
+) -> Result<Bytes, Status>
+where
+    E: Encoder<Error = Status>,
+{
+    debug_assert!(buf.is_empty());
+    if buf.capacity() == 0 {
+        buf.reserve(encoder.buffer_settings().buffer_size);
+    }
+    if let Err(status) = encoder.encode(item, &mut EncodeBuf::new(buf)) {
+        buf.clear();
+        return Err(status);
+    }
     let limit = max_len.min(MAX_SEND_MESSAGE_LEN);
     if buf.len() > limit {
+        let len = buf.len();
+        buf.clear();
         return Err(Status::new(
             Code::OutOfRange,
             format!(
-                "Error, encoded message length too large: found {} bytes, the limit is: {limit} bytes",
-                buf.len()
+                "Error, encoded message length too large: found {len} bytes, the limit is: {limit} bytes"
             ),
         ));
     }
-    Ok(buf.freeze())
+    Ok(buf.split().freeze())
 }
 
 /// Decodes one message (without its prefix) with `decoder`.
@@ -340,6 +365,41 @@ mod tests {
         out.extend_from_slice(&message_prefix(message.len()).unwrap());
         out.extend_from_slice(message);
         out.freeze()
+    }
+
+    /// Writes its item's bytes, and fails on an empty item.
+    struct Raw;
+
+    impl Encoder for Raw {
+        type Item = Vec<u8>;
+        type Error = Status;
+
+        fn encode(&mut self, item: Vec<u8>, dst: &mut EncodeBuf<'_>) -> Result<(), Status> {
+            if item.is_empty() {
+                return Err(Status::internal("empty"));
+            }
+            bytes::BufMut::put_slice(dst, &item);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn messages_of_a_stream_share_one_buffer() {
+        let mut buf = BytesMut::new();
+        let a = encode_message_in(&mut Raw, b"one".to_vec(), 1024, &mut buf).unwrap();
+        let b = encode_message_in(&mut Raw, b"two".to_vec(), 1024, &mut buf).unwrap();
+        assert_eq!((&a[..], &b[..]), (&b"one"[..], &b"two"[..]));
+        // `b` follows `a` in the same allocation.
+        assert_eq!(a.as_ptr().wrapping_add(a.len()), b.as_ptr());
+        assert!(buf.is_empty());
+        // A failure, or a message over the limit, leaves the buffer empty.
+        assert!(encode_message_in(&mut Raw, Vec::new(), 1024, &mut buf).is_err());
+        assert!(buf.is_empty());
+        let err = encode_message_in(&mut Raw, vec![1; 9], 8, &mut buf).unwrap_err();
+        assert_eq!(err.code(), Code::OutOfRange);
+        assert!(buf.is_empty());
+        let c = encode_message_in(&mut Raw, b"three".to_vec(), 1024, &mut buf).unwrap();
+        assert_eq!(&c[..], b"three");
     }
 
     #[test]

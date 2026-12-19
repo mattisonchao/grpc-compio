@@ -4,6 +4,7 @@
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 
+use bytes::BytesMut;
 use futures_core::Stream;
 use http::{Extensions, HeaderMap};
 
@@ -11,7 +12,7 @@ use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER, compres
 use crate::codec::{
     Codec, CompressionEncoding, DEFAULT_MAX_RECV_MESSAGE_SIZE, DEFAULT_MAX_SEND_MESSAGE_SIZE,
     EnabledCompressionEncodings, SingleMessageCompressionOverride, Streaming, decode_message,
-    encode_message,
+    encode_message_in,
 };
 use crate::metadata::MetadataMap;
 use crate::response::take_trailers;
@@ -247,7 +248,10 @@ impl<C: Codec> Grpc<C> {
             .set_metadata(self.response_headers(metadata, encoding));
         let compress = encoding.filter(|_| !compression_disabled(&extensions));
         let mut encoder = self.codec.encoder();
-        if let Err(status) = self.send(call, &mut encoder, message, compress).await {
+        if let Err(status) = self
+            .send(call, &mut encoder, message, compress, &mut BytesMut::new())
+            .await
+        {
             return status;
         }
         ok_with(trailers)
@@ -275,6 +279,7 @@ impl<C: Codec> Grpc<C> {
         call.responses.send_headers();
         let mut stream = pin!(stream);
         let mut encoder = self.codec.encoder();
+        let mut buf = BytesMut::new();
         loop {
             let item = poll_fn(|cx| stream.as_mut().poll_next(cx)).await;
             let message = match item {
@@ -285,7 +290,10 @@ impl<C: Codec> Grpc<C> {
                 Some(Err(status)) => return status,
                 Some(Ok(message)) => message,
             };
-            if let Err(status) = self.send(call, &mut encoder, message, encoding).await {
+            if let Err(status) = self
+                .send(call, &mut encoder, message, encoding, &mut buf)
+                .await
+            {
                 return status;
             }
         }
@@ -298,8 +306,9 @@ impl<C: Codec> Grpc<C> {
         encoder: &mut C::Encoder,
         message: C::Encode,
         compress_with: Option<CompressionEncoding>,
+        buf: &mut BytesMut,
     ) -> Result<(), Status> {
-        let bytes = encode_message(encoder, message, self.max_encoding_message_size)?;
+        let bytes = encode_message_in(encoder, message, self.max_encoding_message_size, buf)?;
         match compress_with {
             None => call.responses.send(bytes).await,
             Some(encoding) => {

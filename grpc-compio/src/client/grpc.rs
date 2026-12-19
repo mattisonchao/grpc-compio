@@ -5,6 +5,7 @@ use std::future::poll_fn;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 
+use bytes::BytesMut;
 use futures_core::Stream;
 use http::Extensions;
 
@@ -12,7 +13,7 @@ use super::{ClientStream, GrpcService, ResponseSource};
 use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER, compress};
 use crate::codec::{
     Codec, CompressionEncoding, DEFAULT_MAX_RECV_MESSAGE_SIZE, DEFAULT_MAX_SEND_MESSAGE_SIZE,
-    EnabledCompressionEncodings, Streaming, decode_message, encode_message,
+    EnabledCompressionEncodings, Streaming, decode_message, encode_message_in,
 };
 use crate::metadata::MetadataMap;
 use crate::{Request, Response, Status, rt};
@@ -129,7 +130,9 @@ impl<T: GrpcService> Grpc<T> {
         mut codec: C,
     ) -> Result<Response<C::Decode>, Status> {
         let (stream, message) = self.open(path, request).await?;
-        let bytes = self.sender().encode(&mut codec.encoder(), message)?;
+        let bytes = self
+            .sender()
+            .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
         // A failed send means the call has ended; its status comes below.
         let _ = self.sender().send(&stream, bytes).await;
         stream.close_send();
@@ -169,7 +172,9 @@ impl<T: GrpcService> Grpc<T> {
         mut codec: C,
     ) -> Result<Response<Streaming<C::Decode>>, Status> {
         let (stream, message) = self.open(path, request).await?;
-        let bytes = self.sender().encode(&mut codec.encoder(), message)?;
+        let bytes = self
+            .sender()
+            .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
         let _ = self.sender().send(&stream, bytes).await;
         stream.close_send();
         let headers = self.headers(&stream).await?;
@@ -213,11 +218,16 @@ struct Sender {
 
 impl Sender {
     /// `message` encoded, and compressed when the call has an encoding.
-    fn encode<E>(&self, encoder: &mut E, message: E::Item) -> Result<bytes::Bytes, Status>
+    fn encode<E>(
+        &self,
+        encoder: &mut E,
+        message: E::Item,
+        buf: &mut BytesMut,
+    ) -> Result<bytes::Bytes, Status>
     where
         E: crate::codec::Encoder<Error = Status>,
     {
-        let bytes = encode_message(encoder, message, self.limit)?;
+        let bytes = encode_message_in(encoder, message, self.limit, buf)?;
         match self.encoding {
             None => Ok(bytes),
             Some(encoding) => compress(encoding, &bytes),
@@ -259,8 +269,9 @@ where
 {
     let mut messages = pin!(messages);
     let mut encoder = codec.encoder();
+    let mut buf = BytesMut::new();
     while let Some(message) = poll_fn(|cx| messages.as_mut().poll_next(cx)).await {
-        let Ok(bytes) = sender.encode(&mut encoder, message) else {
+        let Ok(bytes) = sender.encode(&mut encoder, message, &mut buf) else {
             break;
         };
         if sender.send(stream, bytes).await.is_err() {
