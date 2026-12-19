@@ -250,7 +250,6 @@ fn server(info: ServerInfo) -> pb::Server {
             calls_failed: count(info.calls.failed),
             last_call_started_timestamp: timestamp(info.calls.last_started),
             trace: Some(trace(&info.trace)),
-            ..Default::default()
         }),
         listen_socket: info.listen_sockets.into_iter().map(socket_ref).collect(),
     }
