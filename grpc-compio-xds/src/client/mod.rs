@@ -295,7 +295,7 @@ impl XdsClient {
     }
 }
 
-fn channel_for(server: &ServerConfig) -> Channel {
+pub(crate) fn channel_for(server: &ServerConfig) -> Channel {
     match server.channel_creds {
         ChannelCreds::Insecure => {
             let uri = server

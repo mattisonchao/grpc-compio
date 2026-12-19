@@ -21,7 +21,7 @@ mod cds;
 mod cluster_impl;
 mod cluster_manager;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 pub use cluster_impl::{ClusterStats, LoadStore, LocalityStats};
 

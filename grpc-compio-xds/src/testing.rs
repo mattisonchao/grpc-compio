@@ -282,6 +282,7 @@ impl AggregatedDiscoveryService for FakeAds {
 pub(crate) struct Fake {
     addr: SocketAddr,
     ads: FakeAds,
+    lrs: FakeLrs,
     stop: Rc<Queue<()>>,
     serving: rt::JoinHandle<Result<(), grpc_compio::transport::Error>>,
 }
@@ -313,12 +314,15 @@ impl Fake {
                 poll_fn(|cx| stop.poll_pop(cx)).await;
             }
         };
-        let router =
-            Server::builder().add_service(AggregatedDiscoveryServiceServer::new(ads.clone()));
+        let lrs = FakeLrs::default();
+        let router = Server::builder()
+            .add_service(AggregatedDiscoveryServiceServer::new(ads.clone()))
+            .add_service(LoadReportingServiceServer::new(lrs.clone()));
         let serving = rt::spawn(router.serve_with_listener(listener, signal));
         Fake {
             addr,
             ads,
+            lrs,
             stop,
             serving,
         }
@@ -444,4 +448,70 @@ pub(crate) fn endpoints(name: &str, addrs: &[&str]) -> prost_types::Any {
         "envoy.config.endpoint.v3.ClusterLoadAssignment",
         &cla(name, vec![locality("z", 0, 1, eps)]),
     )
+}
+
+use crate::pb::envoy::service::load_stats::v3::load_reporting_service_server::{
+    LoadReportingService, LoadReportingServiceServer,
+};
+use crate::pb::envoy::service::load_stats::v3::{LoadStatsRequest, LoadStatsResponse};
+
+/// One LRS stream as the fake server sees it.
+pub(crate) struct LrsStream {
+    requests: Streaming<LoadStatsRequest>,
+    responses: Rc<Queue<Result<LoadStatsResponse, Status>>>,
+}
+
+impl LrsStream {
+    pub(crate) async fn request(&mut self) -> LoadStatsRequest {
+        rt::timeout(WAIT, self.requests.message())
+            .await
+            .expect("an LRS request in time")
+            .expect("an OK stream")
+            .expect("a request")
+    }
+
+    pub(crate) fn respond(&self, r: LoadStatsResponse) {
+        self.responses.push(Ok(r));
+    }
+
+    pub(crate) fn fail(&self) {
+        self.responses
+            .push(Err(Status::new(Code::Unavailable, "LRS server restarting")));
+    }
+}
+
+pub(crate) struct LrsResponses(Rc<Queue<Result<LoadStatsResponse, Status>>>);
+
+impl Stream for LrsResponses {
+    type Item = Result<LoadStatsResponse, Status>;
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0.poll_pop(cx)
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct FakeLrs {
+    streams: Rc<Queue<LrsStream>>,
+}
+
+impl LoadReportingService for FakeLrs {
+    type StreamLoadStatsStream = LrsResponses;
+
+    async fn stream_load_stats(
+        &self,
+        request: Request<Streaming<LoadStatsRequest>>,
+    ) -> Result<Response<LrsResponses>, Status> {
+        let responses = Rc::new(Queue::default());
+        self.streams.push(LrsStream {
+            requests: request.into_inner(),
+            responses: responses.clone(),
+        });
+        Ok(Response::new(LrsResponses(responses)))
+    }
+}
+
+impl Fake {
+    pub(crate) async fn next_lrs_stream(&self) -> LrsStream {
+        self.lrs.streams.pop().await
+    }
 }
