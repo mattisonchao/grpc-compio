@@ -200,3 +200,78 @@ fn server_interceptor_is_cut_short_by_the_deadline() {
         server.shutdown().await;
     });
 }
+
+#[test]
+fn client_interceptor_adds_metadata() {
+    rt::test(|| async {
+        let server = start(
+            InterceptedService::new(Echo::default(), auth),
+            Server::builder(),
+        )
+        .await;
+        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .connect_lazy();
+        let sent = Rc::new(Cell::new(0));
+        let counter = sent.clone();
+        let c = Client::new(InterceptedService::new(
+            channel,
+            move |mut req: Request<()>| {
+                counter.set(counter.get() + 1);
+                req.metadata_mut()
+                    .insert("authorization", MetadataValue::from_static("Bearer alice"));
+                Ok(req)
+            },
+        ));
+        let resp = echo(&c, Request::new(num(3))).await.unwrap();
+        assert_eq!(resp.metadata().get("x-user").unwrap(), "alice");
+        assert_eq!(resp.into_inner().value, 3);
+        // Clones share the interceptor.
+        let c2 = c.clone();
+        echo(&c2, Request::new(num(4))).await.unwrap();
+        assert_eq!(sent.get(), 2);
+        c.inner().inner().close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn client_interceptor_rejects_locally() {
+    rt::test(|| async {
+        let svc = Echo::default();
+        let handled = svc.handled.clone();
+        let server = start(svc, Server::builder()).await;
+        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .connect_lazy();
+        let c = Client::new(InterceptedService::new(channel.clone(), |_req| {
+            Err(Status::failed_precondition("not logged in"))
+        }));
+        let err = echo(&c, Request::new(num(1))).await.unwrap_err();
+        assert_eq!(err.code(), Code::FailedPrecondition);
+        assert_eq!(err.message(), "not logged in");
+        assert_eq!(handled.get(), 0);
+        assert!(!channel.is_connected(), "nothing was sent");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn async_client_interceptor_waits() {
+    rt::test(|| async {
+        let server = start(Echo::default(), Server::builder()).await;
+        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .connect_lazy();
+        let c = Client::new(InterceptedService::new(channel, SlowCheck::default()));
+        let begin = rt::now();
+        let resp = echo(&c, with_token("anything")).await.unwrap();
+        assert!(rt::now() - begin >= Duration::from_millis(50));
+        assert_eq!(resp.metadata().get("x-user").unwrap(), "checked");
+        assert_eq!(c.inner().interceptor().calls.get(), 1);
+        let err = echo(&c, Request::new(num(1))).await.unwrap_err();
+        assert_eq!(err.code(), Code::PermissionDenied);
+        c.inner().inner().close();
+        server.shutdown().await;
+    });
+}

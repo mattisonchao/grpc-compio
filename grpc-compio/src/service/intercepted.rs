@@ -4,6 +4,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use super::Interceptor;
+use crate::client::{ClientStream, GrpcService};
 use crate::metadata::MetadataMap;
 use crate::server::{Call, NamedService, Service};
 use crate::{Request, Status};
@@ -32,7 +33,24 @@ use crate::{Request, Status};
 /// # is_service(service);
 /// ```
 ///
-/// The interceptor runs inside the call: the call's deadline and the
+/// On the client, wrap a channel, and make calls on it as on the channel.
+/// The interceptor sees each outgoing call before it is sent, and a
+/// rejection fails the call without sending it:
+///
+/// ```no_run
+/// # use grpc_compio::client::{Endpoint, Grpc};
+/// # use grpc_compio::service::InterceptedService;
+/// # use grpc_compio::metadata::MetadataValue;
+/// # use grpc_compio::{Request, Status};
+/// let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy();
+/// let token = MetadataValue::from_static("Bearer secret");
+/// let client = Grpc::new(InterceptedService::new(channel, move |mut req: Request<()>| {
+///     req.metadata_mut().insert("authorization", token.clone());
+///     Ok(req)
+/// }));
+/// ```
+///
+/// On the server, the interceptor runs inside the call: the call's deadline and the
 /// client's reset cut it short as they do the handler.
 pub struct InterceptedService<S, I> {
     inner: S,
@@ -94,5 +112,17 @@ impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
         let (metadata, extensions, ()) = request.into_parts();
         call.set_parts(metadata.into_headers(), extensions);
         self.inner.call(call).await
+    }
+}
+
+impl<S: GrpcService, I: Interceptor> GrpcService for InterceptedService<S, I> {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        let request = self.interceptor.call(request).await?;
+        self.inner.call(path, request, max_response_size).await
     }
 }
