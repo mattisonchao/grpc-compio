@@ -5,9 +5,11 @@
 //! the configured key builders) are looked up, the answer is cached, and
 //! the call goes to a channel to the target.
 
+mod cache;
 mod config;
 mod keys;
 pub mod pb;
+mod throttle;
 
 pub use config::{
     ConfigError, DEFAULT_LOOKUP_TIMEOUT, MAX_CACHE_SIZE_BYTES, MAX_MAX_AGE, RlsConfig, RouteLookup,
