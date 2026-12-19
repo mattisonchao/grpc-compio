@@ -63,10 +63,6 @@ impl Accepted {
     /// inherited through socket activation, or received from another
     /// process), served without boxing. Its addresses come with it; no TCP
     /// options are set on it.
-    ///
-    /// Not available under the deterministic simulator, which has no real
-    /// sockets.
-    #[cfg(not(grpc_compio_sim))]
     pub fn from_std(stream: std::net::TcpStream) -> io::Result<Self> {
         Ok(Self::from(rt::TcpStream::from_std(stream)?))
     }

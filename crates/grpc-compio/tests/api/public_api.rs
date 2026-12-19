@@ -229,7 +229,6 @@ use grpc_compio::server::HandOverError as _;
 use grpc_compio::server::serve_per_core_with as _;
 use grpc_compio::transport::AsyncRead as _;
 use grpc_compio::transport::AsyncWrite as _;
-#[cfg(not(grpc_compio_sim))]
 use grpc_compio::transport::CompioIo as _;
 use grpc_compio::transport::ReadBuf as _;
 

@@ -1,7 +1,7 @@
 //! The `:authority` a call carries: the target's by default, the channel's
 //! default ([`Endpoint::authority`]) in its place, and a call's own
 //! ([`Request::set_authority`]) over both; what the server's handler sees.
-//! Runs on compio and under the deterministic runtime.
+//! Runs on compio and on compio-sim.
 
 use crate::common;
 

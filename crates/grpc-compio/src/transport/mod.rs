@@ -20,7 +20,6 @@ pub(crate) mod tcp;
 #[cfg(feature = "tls")]
 pub(crate) mod tls;
 
-#[cfg(not(grpc_compio_sim))]
 pub use custom::CompioIo;
 pub use custom::{AsyncRead, AsyncWrite, ReadBuf};
 pub use error::Error;

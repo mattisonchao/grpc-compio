@@ -1,6 +1,6 @@
 //! Custom transports: client connectors, servers fed by a stream of
 //! connections or by an external acceptor, TLS over them, and their
-//! shutdown. Runs on compio and under the deterministic runtime, except
+//! shutdown. Runs on compio and on compio-sim, except
 //! where a test says otherwise.
 
 use crate::common;
@@ -496,7 +496,7 @@ fn http3_does_not_run_over_a_connector() {
 
 /// A connector made per core by `connector_with` serves channels on any
 /// thread; one given to `connector` stays on its own.
-#[cfg(not(grpc_compio_sim))]
+#[cfg(not(compio_sim))]
 #[test]
 fn connectors_made_per_core_work_on_any_thread() {
     rt::test(|| async {
@@ -535,8 +535,9 @@ fn connectors_made_per_core_work_on_any_thread() {
 
 /// A socket accepted outside grpc-compio is handed over with
 /// `Accepted::from_std`; the client dials with compio's own TCP stream
-/// through `CompioIo`.
-#[cfg(not(grpc_compio_sim))]
+/// through `CompioIo`. compio-only: std's listener and blocking connect are
+/// the kernel's sockets, which compio-sim reports as escapes.
+#[cfg(not(compio_sim))]
 #[test]
 fn std_sockets_and_compio_streams_carry_calls() {
     use grpc_compio::transport::CompioIo;
@@ -572,7 +573,7 @@ fn std_sockets_and_compio_streams_carry_calls() {
 
 /// Per-core serving on listeners the application makes: a Unix socket per
 /// core, each serving its own connections.
-#[cfg(all(unix, not(grpc_compio_sim)))]
+#[cfg(all(unix, not(compio_sim)))]
 #[test]
 fn serve_per_core_with_serves_each_cores_listener() {
     use grpc_compio::server::serve_per_core_with;

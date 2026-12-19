@@ -1,6 +1,6 @@
 //! Layers and call hooks around a generated server and a generated client:
 //! the hooks see each message as the generated code encodes it. Runs on
-//! compio and under the deterministic runtime.
+//! compio and on compio-sim.
 
 #[path = "../../../crates/grpc-compio/tests/common/mod.rs"]
 mod common;

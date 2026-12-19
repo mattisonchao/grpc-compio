@@ -8,11 +8,8 @@
 //! owned-buffer traits, such as `compio::net::TcpStream`, is wrapped in
 //! [`CompioIo`].
 
-#[cfg(not(grpc_compio_sim))]
 use std::io;
-#[cfg(not(grpc_compio_sim))]
 use std::pin::Pin;
-#[cfg(not(grpc_compio_sim))]
 use std::task::{Context, Poll, ready};
 
 pub use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -44,21 +41,16 @@ pub(crate) type BoxIo = Box<dyn Io>;
 /// # Ok(())
 /// # }
 /// ```
-///
-/// Not available under the deterministic simulator, which has no compio.
-#[cfg(not(grpc_compio_sim))]
 pub struct CompioIo<S: compio_io::util::Splittable> {
     stream: Pin<Box<compio_io::compat::AsyncStream<S>>>,
 }
 
-#[cfg(not(grpc_compio_sim))]
 impl<S: compio_io::util::Splittable> std::fmt::Debug for CompioIo<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CompioIo").finish_non_exhaustive()
     }
 }
 
-#[cfg(not(grpc_compio_sim))]
 impl<S> CompioIo<S>
 where
     S: compio_io::util::Splittable + 'static,
@@ -73,7 +65,6 @@ where
     }
 }
 
-#[cfg(not(grpc_compio_sim))]
 impl<S> AsyncRead for CompioIo<S>
 where
     S: compio_io::util::Splittable + 'static,
@@ -94,7 +85,6 @@ where
     }
 }
 
-#[cfg(not(grpc_compio_sim))]
 impl<S> AsyncWrite for CompioIo<S>
 where
     S: compio_io::util::Splittable + 'static,

@@ -1,7 +1,7 @@
 //! Per-message write options on the wire: a message sent uncompressed in a
 //! call that compresses, and a last message that ends the stream. A relay
 //! between client and server records the HTTP/2 frames each side sends.
-//! Runs on compio and under the deterministic runtime.
+//! Runs on compio and on compio-sim.
 
 #![cfg(feature = "gzip")]
 

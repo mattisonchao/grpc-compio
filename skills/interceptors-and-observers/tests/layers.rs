@@ -1,6 +1,6 @@
 //! The layer examples end to end: the metrics layer counts and times calls
 //! that end every way, and the auth layer sends its token and retries an
-//! opening that fails. Runs on compio and under the deterministic runtime.
+//! opening that fails. Runs on compio and on compio-sim.
 
 use std::cell::Cell;
 use std::future::poll_fn;

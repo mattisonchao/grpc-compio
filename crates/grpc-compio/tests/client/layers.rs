@@ -1,7 +1,7 @@
 //! Client layers and call hooks: their order, failing a call without
 //! sending it, retrying the opening, metadata, messages of every call kind
 //! (with compression too), and the end of the call on every path, exactly
-//! once. Runs on compio and under the deterministic runtime.
+//! once. Runs on compio and on compio-sim.
 
 use crate::common;
 
