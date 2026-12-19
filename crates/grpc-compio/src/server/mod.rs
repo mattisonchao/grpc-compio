@@ -23,6 +23,7 @@ pub(crate) mod load;
 mod owner;
 #[cfg(not(grpc_compio_sim))]
 pub(crate) mod per_core;
+mod ping_watch;
 pub(crate) mod redirect;
 // Moves a call's stream between cores for transports whose streams aren't
 // `Send` (HTTP/3).

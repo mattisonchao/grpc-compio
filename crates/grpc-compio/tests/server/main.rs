@@ -19,6 +19,7 @@ mod observer;
 mod observer_events;
 mod overload;
 mod per_core;
+mod ping_enforcement;
 mod redirect;
 mod restart;
 mod server_streaming;

@@ -17,6 +17,7 @@ fn limits() -> Limits {
         max_idle: None,
         max_age: None,
         age_grace: None,
+        ping_policy: None,
     }
 }
 
@@ -510,6 +511,7 @@ fn every_limit_at_once() {
         max_idle: Some(secs(25)),
         max_age: Some(secs(100)),
         age_grace: Some(secs(10)),
+        ping_policy: None,
     });
     // The client answers every ping a second later and runs one call from
     // 5 s to 50 s.
@@ -618,4 +620,118 @@ fn a_shutdown_drain_can_be_cut_short_by_a_requested_grace() {
         h.tick(secs(2)),
         [Action::Close(CloseReason::DrainGraceExpired)]
     );
+}
+
+// Ping enforcement.
+
+fn policy(min_time: u64, permit_without_stream: bool) -> Limits {
+    Limits {
+        ping_policy: Some(PingPolicy {
+            min_time: secs(min_time),
+            permit_without_stream,
+        }),
+        ..limits()
+    }
+}
+
+fn ping(h: &mut Harness, at: Duration, calls_open: bool) -> Vec<Action> {
+    h.advance(at);
+    h.event(Event::PingReceived { calls_open })
+}
+
+#[test]
+fn the_fourth_ping_too_soon_is_too_many() {
+    let mut h = Harness::serving(policy(300, false));
+    // The first ping is free; the next three come too soon.
+    for i in 0..3 {
+        assert_eq!(ping(&mut h, secs(i), true), [], "ping {}", i + 1);
+    }
+    assert_eq!(ping(&mut h, secs(3), true), [Action::TooManyPings]);
+    assert_eq!(h.state.phase(), Phase::Draining);
+    assert_eq!(h.state.drain_reason(), Some(DrainReason::TooManyPings));
+    // Closed if the client doesn't go.
+    assert_eq!(h.timeout(), Some(secs(4)));
+    assert_eq!(h.tick(secs(4)), [Action::Close(CloseReason::TooManyPings)]);
+    assert_eq!(h.state.phase(), Phase::Closed);
+}
+
+#[test]
+fn pings_min_time_apart_are_fine() {
+    let mut h = Harness::serving(policy(300, false));
+    for i in 0..10 {
+        assert_eq!(ping(&mut h, secs(300 * i), true), [], "ping {}", i + 1);
+    }
+    // Late strikes don't add up with pings well apart between them.
+    let mut h = Harness::serving(policy(300, false));
+    for (at, strike) in [(0, false), (1, true), (2, true), (302, false)] {
+        assert_eq!(
+            ping(&mut h, secs(at), true),
+            [],
+            "ping at {at}, strike {strike}"
+        );
+    }
+    assert_eq!(
+        h.state.ping_strikes, 2,
+        "strikes stay until the server sends"
+    );
+    assert_eq!(ping(&mut h, secs(303), true), [Action::TooManyPings]);
+}
+
+#[test]
+fn sending_headers_or_data_starts_afresh() {
+    let mut h = Harness::serving(policy(300, false));
+    for i in 0..3 {
+        assert_eq!(ping(&mut h, secs(i), true), []);
+    }
+    h.advance(secs(3));
+    assert_eq!(h.event(Event::ResponseSent), []);
+    // Free again, then three more strikes.
+    for i in 4..7 {
+        assert_eq!(ping(&mut h, secs(i), true), [], "ping at {i}");
+    }
+    assert_eq!(ping(&mut h, secs(7), true), [Action::TooManyPings]);
+}
+
+#[test]
+fn without_calls_pings_need_permission() {
+    // Not permitted: with no call open, even min_time apart is too soon.
+    let mut h = Harness::serving(policy(300, false));
+    for i in 0..3 {
+        assert_eq!(ping(&mut h, secs(400 * i), false), []);
+    }
+    assert_eq!(ping(&mut h, secs(1200), false), [Action::TooManyPings]);
+    // ...but once every two hours is fine.
+    let mut h = Harness::serving(policy(300, false));
+    let two_hours = IDLE_MIN_TIME.as_secs();
+    for i in 0..5 {
+        assert_eq!(ping(&mut h, secs(two_hours * i), false), []);
+    }
+    // Permitted: min_time apart is fine with no call open.
+    let mut h = Harness::serving(policy(300, true));
+    for i in 0..5 {
+        assert_eq!(ping(&mut h, secs(300 * i), false), []);
+    }
+}
+
+#[test]
+fn no_policy_lets_the_client_ping_at_will() {
+    let mut h = Harness::serving(limits());
+    for i in 0..100 {
+        assert_eq!(ping(&mut h, ms(i), false), []);
+    }
+}
+
+#[test]
+fn pings_count_while_draining_and_once_too_many() {
+    let mut h = Harness::serving(policy(300, false));
+    assert_eq!(
+        h.event(Event::ShutdownRequested),
+        [Action::GoAway(DrainReason::Shutdown)]
+    );
+    for i in 0..3 {
+        assert_eq!(ping(&mut h, secs(i), true), []);
+    }
+    assert_eq!(ping(&mut h, secs(3), true), [Action::TooManyPings]);
+    // Already going: more pings change nothing.
+    assert_eq!(ping(&mut h, secs(3), true), []);
 }
