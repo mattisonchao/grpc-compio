@@ -1,0 +1,198 @@
+//! The state of a server on one core, without any I/O.
+//!
+//! [`CoreState`] decides when to accept, keeps the registry of the
+//! connections it spawned, and runs the shutdown:
+//!
+//! 1. **Accepting**: every accepted connection is registered and spawned. An
+//!    accept that fails for a reason that clears up by itself pauses
+//!    accepting for a while (5 ms, doubling up to 1 s, as grpc-go does).
+//! 2. **Draining**: the shutdown was requested, or accepting failed for
+//!    good. Accepting stops, every connection is told to GOAWAY, and the
+//!    core waits for them to end.
+//! 3. **Done**: every connection ended; the server returns.
+//!
+//! Calls other cores hand over (inbox messages) are taken until the end.
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+/// The delay after the first of the accepts that fail in a row.
+pub(crate) const FIRST_ACCEPT_DELAY: Duration = Duration::from_millis(5);
+
+/// The longest delay after an accept that failed.
+pub(crate) const MAX_ACCEPT_DELAY: Duration = Duration::from_secs(1);
+
+/// Names one connection of the registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct ConnId(u64);
+
+/// Something that happened on the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Event {
+    /// The listener accepted a connection.
+    Accepted,
+    /// Accepting failed; `temporary` when it clears up by itself.
+    AcceptFailed { temporary: bool },
+    /// The shutdown signal fired.
+    ShutdownRequested,
+    /// A connection's task ended.
+    ConnectionEnded(ConnId),
+    /// Another core handed over a call (an inbox message).
+    Handed,
+    /// The deadline from [`CoreState::poll_timeout`] may have passed.
+    Timer,
+}
+
+/// What the driver has to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// Serve the connection just accepted, as `ConnId`.
+    Spawn(ConnId),
+    /// Drop the connection just accepted: the server is shutting down.
+    Reject,
+    /// Tell every registered connection to GOAWAY.
+    GoAwayAll,
+    /// Start the handed-over call.
+    StartHanded,
+    /// Answer the handed-over call as unavailable: this server is done.
+    RefuseHanded,
+    /// Every connection ended: the server returns.
+    Finish,
+}
+
+/// Where the server is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Accepting,
+    Draining,
+    Done,
+}
+
+/// One core's server state.
+#[derive(Debug)]
+pub(crate) struct CoreState {
+    phase: Phase,
+    connections: HashSet<ConnId>,
+    next_id: u64,
+    /// The delay after the last failed accept; zero after a success.
+    delay: Duration,
+    /// Accepting is paused until then.
+    paused_until: Option<Instant>,
+    /// Accepting failed for good.
+    failed: bool,
+}
+
+impl Default for CoreState {
+    fn default() -> Self {
+        CoreState::new()
+    }
+}
+
+impl CoreState {
+    pub(crate) fn new() -> Self {
+        CoreState {
+            phase: Phase::Accepting,
+            connections: HashSet::new(),
+            next_id: 0,
+            delay: Duration::ZERO,
+            paused_until: None,
+            failed: false,
+        }
+    }
+
+    pub(crate) fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// Whether the driver should be waiting on the listener now.
+    pub(crate) fn wants_accept(&self) -> bool {
+        self.phase == Phase::Accepting && self.paused_until.is_none()
+    }
+
+    /// The number of registered connections.
+    pub(crate) fn connections(&self) -> usize {
+        self.connections.len()
+    }
+
+    /// Whether accepting failed for good (the server returns an error).
+    pub(crate) fn failed(&self) -> bool {
+        self.failed
+    }
+
+    /// The earliest time something is due, if anything is.
+    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+        match self.phase {
+            Phase::Accepting => self.paused_until,
+            Phase::Draining | Phase::Done => None,
+        }
+    }
+
+    /// Feeds one event in, pushing what to do onto `out`.
+    pub(crate) fn handle(&mut self, event: Event, now: Instant, out: &mut Vec<Action>) {
+        match event {
+            Event::Accepted => {
+                if self.phase != Phase::Accepting {
+                    out.push(Action::Reject);
+                    return;
+                }
+                self.delay = Duration::ZERO;
+                let id = ConnId(self.next_id);
+                self.next_id += 1;
+                self.connections.insert(id);
+                out.push(Action::Spawn(id));
+            }
+            Event::AcceptFailed { temporary } => {
+                if self.phase != Phase::Accepting {
+                    return;
+                }
+                if !temporary {
+                    self.failed = true;
+                    return self.drain(out);
+                }
+                self.delay = if self.delay.is_zero() {
+                    FIRST_ACCEPT_DELAY
+                } else {
+                    (self.delay * 2).min(MAX_ACCEPT_DELAY)
+                };
+                self.paused_until = Some(now + self.delay);
+            }
+            Event::ShutdownRequested => self.drain(out),
+            Event::ConnectionEnded(id) => {
+                let known = self.connections.remove(&id);
+                debug_assert!(known, "{id:?} ended twice or was never spawned");
+                self.finish_if_empty(out);
+            }
+            Event::Handed => out.push(if self.phase == Phase::Done {
+                Action::RefuseHanded
+            } else {
+                Action::StartHanded
+            }),
+            Event::Timer => {}
+        }
+        if let Some(until) = self.paused_until
+            && now >= until
+        {
+            self.paused_until = None;
+        }
+    }
+
+    fn drain(&mut self, out: &mut Vec<Action>) {
+        if self.phase != Phase::Accepting {
+            return;
+        }
+        self.phase = Phase::Draining;
+        self.paused_until = None;
+        out.push(Action::GoAwayAll);
+        self.finish_if_empty(out);
+    }
+
+    fn finish_if_empty(&mut self, out: &mut Vec<Action>) {
+        if self.phase == Phase::Draining && self.connections.is_empty() {
+            self.phase = Phase::Done;
+            out.push(Action::Finish);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

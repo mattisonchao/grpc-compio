@@ -1,0 +1,187 @@
+use std::time::{Duration, Instant};
+
+use super::*;
+
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+struct Harness {
+    state: CoreState,
+    t0: Instant,
+    now: Instant,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let t0 = Instant::now();
+        Harness {
+            state: CoreState::new(),
+            t0,
+            now: t0,
+        }
+    }
+
+    fn event(&mut self, event: Event) -> Vec<Action> {
+        let mut out = Vec::new();
+        self.state.handle(event, self.now, &mut out);
+        out
+    }
+
+    fn tick(&mut self, offset: Duration) -> Vec<Action> {
+        self.now = self.t0 + offset;
+        self.event(Event::Timer)
+    }
+
+    fn accept(&mut self) -> ConnId {
+        match self.event(Event::Accepted)[..] {
+            [Action::Spawn(id)] => id,
+            ref other => panic!("accepted, got {other:?}"),
+        }
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        self.state.poll_timeout().map(|t| t - self.t0)
+    }
+}
+
+#[test]
+fn accepts_and_registers_connections() {
+    let mut h = Harness::new();
+    assert!(h.state.wants_accept());
+    let a = h.accept();
+    let b = h.accept();
+    assert_ne!(a, b);
+    assert_eq!(h.state.connections(), 2);
+    assert_eq!(h.event(Event::ConnectionEnded(a)), []);
+    assert_eq!(h.state.connections(), 1);
+    assert_eq!(h.state.phase(), Phase::Accepting);
+    assert_eq!(h.timeout(), None);
+}
+
+#[test]
+fn ids_are_never_reused() {
+    let mut h = Harness::new();
+    let mut seen = HashSet::new();
+    for _ in 0..1000 {
+        let id = h.accept();
+        assert!(seen.insert(id));
+        h.event(Event::ConnectionEnded(id));
+    }
+}
+
+#[test]
+fn temporary_accept_failures_back_off_and_double() {
+    let mut h = Harness::new();
+    let mut expected = ms(5);
+    let mut at = Duration::ZERO;
+    for _ in 0..12 {
+        assert_eq!(h.event(Event::AcceptFailed { temporary: true }), []);
+        assert!(!h.state.wants_accept());
+        assert_eq!(h.timeout(), Some(at + expected));
+        // Not before the delay.
+        assert_eq!(h.tick(at + expected - ms(1)), []);
+        assert!(!h.state.wants_accept());
+        at += expected;
+        assert_eq!(h.tick(at), []);
+        assert!(h.state.wants_accept());
+        assert_eq!(h.timeout(), None);
+        expected = (expected * 2).min(MAX_ACCEPT_DELAY);
+    }
+    // Capped at one second.
+    assert_eq!(expected, MAX_ACCEPT_DELAY);
+}
+
+#[test]
+fn a_successful_accept_resets_the_backoff() {
+    let mut h = Harness::new();
+    h.event(Event::AcceptFailed { temporary: true });
+    h.tick(ms(5));
+    h.event(Event::AcceptFailed { temporary: true });
+    assert_eq!(h.timeout(), Some(ms(15)));
+    h.tick(ms(15));
+    h.accept();
+    h.event(Event::AcceptFailed { temporary: true });
+    assert_eq!(h.timeout(), Some(ms(20)));
+}
+
+#[test]
+fn a_permanent_accept_failure_drains_and_fails() {
+    let mut h = Harness::new();
+    let a = h.accept();
+    assert_eq!(
+        h.event(Event::AcceptFailed { temporary: false }),
+        [Action::GoAwayAll]
+    );
+    assert!(h.state.failed());
+    assert!(!h.state.wants_accept());
+    assert_eq!(h.state.phase(), Phase::Draining);
+    assert_eq!(h.event(Event::ConnectionEnded(a)), [Action::Finish]);
+    assert_eq!(h.state.phase(), Phase::Done);
+}
+
+#[test]
+fn shutdown_without_connections_finishes_at_once() {
+    let mut h = Harness::new();
+    assert_eq!(
+        h.event(Event::ShutdownRequested),
+        [Action::GoAwayAll, Action::Finish]
+    );
+    assert_eq!(h.state.phase(), Phase::Done);
+    assert!(!h.state.failed());
+}
+
+#[test]
+fn shutdown_waits_for_every_connection() {
+    let mut h = Harness::new();
+    let ids: Vec<_> = (0..3).map(|_| h.accept()).collect();
+    assert_eq!(h.event(Event::ShutdownRequested), [Action::GoAwayAll]);
+    assert_eq!(h.event(Event::ShutdownRequested), []);
+    assert_eq!(h.event(Event::ConnectionEnded(ids[1])), []);
+    assert_eq!(h.event(Event::ConnectionEnded(ids[0])), []);
+    assert_eq!(h.state.phase(), Phase::Draining);
+    assert_eq!(h.event(Event::ConnectionEnded(ids[2])), [Action::Finish]);
+    assert_eq!(h.state.phase(), Phase::Done);
+}
+
+#[test]
+fn shutdown_cancels_a_backoff() {
+    let mut h = Harness::new();
+    h.event(Event::AcceptFailed { temporary: true });
+    assert!(h.timeout().is_some());
+    h.event(Event::ShutdownRequested);
+    assert_eq!(h.timeout(), None);
+    assert!(!h.state.wants_accept());
+}
+
+#[test]
+fn accepts_after_shutdown_are_rejected() {
+    let mut h = Harness::new();
+    let a = h.accept();
+    h.event(Event::ShutdownRequested);
+    assert_eq!(h.event(Event::Accepted), [Action::Reject]);
+    assert_eq!(h.state.connections(), 1);
+    assert_eq!(h.event(Event::AcceptFailed { temporary: false }), []);
+    assert!(!h.state.failed());
+    assert_eq!(h.event(Event::ConnectionEnded(a)), [Action::Finish]);
+}
+
+#[test]
+fn handed_calls_are_taken_until_done() {
+    let mut h = Harness::new();
+    assert_eq!(h.event(Event::Handed), [Action::StartHanded]);
+    let a = h.accept();
+    h.event(Event::ShutdownRequested);
+    assert_eq!(h.event(Event::Handed), [Action::StartHanded]);
+    h.event(Event::ConnectionEnded(a));
+    assert_eq!(h.event(Event::Handed), [Action::RefuseHanded]);
+}
+
+#[test]
+fn connections_ending_while_accepting_do_not_finish() {
+    let mut h = Harness::new();
+    let a = h.accept();
+    assert_eq!(h.event(Event::ConnectionEnded(a)), []);
+    assert_eq!(h.state.phase(), Phase::Accepting);
+    assert!(h.state.wants_accept());
+}
