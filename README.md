@@ -24,21 +24,6 @@ A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Han
 
 Thread-per-core services keep their state on each core and never share it across threads. Existing Rust gRPC stacks run on tokio, hyper and tower and require `Send` handlers, so they don't fit that model. grpc-compio is built for it, on compio and io_uring:
 
-```mermaid
-flowchart LR
-    C[Clients] --> L0 & L1 & L2
-    subgraph Core0[Core 0]
-        L0[Listener] --> H0[Connections and handlers]
-    end
-    subgraph Core1[Core 1]
-        L1[Listener] --> H1[Connections and handlers]
-    end
-    subgraph Core2[Core 2]
-        L2[Listener] --> H2[Connections and handlers]
-    end
-    H0 -. "call for a key owned by core 2" .-> H2
-```
-
 - **Every core serves its own connections.** All cores listen on the same port (`SO_REUSEPORT`); a connection and its calls stay on the core that accepted it.
 - **Handlers are plain `async fn` with no `Send` bound.** Per-core state lives in `Rc` and `RefCell`, without locks or atomics on the request path.
 - **Core routing.** A call can carry a key (a shard, a tenant). The server runs it on the core that owns the key, handing it over through that core's inbox, and the call follows the key if ownership moves.
