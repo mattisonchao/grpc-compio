@@ -1,22 +1,6 @@
-// Copyright 2026 The Oxia Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+//! The runtime on compio: tasks, time and TCP for the real world.
 
-// The TCP I/O shim is adapted from Oxia crates/oxia-common/src/rpc/tcp.rs (at
-// f07ffb00) for grpc-compio.
-
-//! The runtime on compio.
-
+use std::cell::Cell;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
@@ -25,36 +9,47 @@ use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
 
 use compio_io::compat::AsyncStream;
-use futures_io::AsyncBufRead;
+use futures_io::{AsyncBufRead, AsyncWrite as _};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::{Elapsed, JoinError};
 
-/// Runs `future` to completion on a new compio runtime on this thread.
-pub fn block_on<F: Future>(future: F) -> F::Output {
-    compio::runtime::Runtime::new()
-        .expect("failed to start a compio runtime")
-        .block_on(future)
-}
-
-/// Spawns `future` on the current core's runtime.
+/// Runs `future` on a fresh compio runtime on this thread, until it ends.
 ///
-/// Dropping the returned handle cancels the task, as compio does. Call
-/// [`JoinHandle::detach`] to let it run on its own.
-pub fn spawn<F: Future + 'static>(future: F) -> JoinHandle<F::Output> {
-    JoinHandle(Some(compio::runtime::spawn(future)))
+/// # Panics
+///
+/// If the runtime can't start (for example, no io_uring and no polling
+/// driver).
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    match compio::runtime::Runtime::new() {
+        Ok(runtime) => runtime.block_on(future),
+        Err(error) => panic!("cannot start a compio runtime: {error}"),
+    }
 }
 
-/// A handle to a spawned task. Dropping it cancels the task.
+/// Runs `future` as a task on this core.
+///
+/// The task is cancelled when the handle is dropped, unless it was
+/// [detached](JoinHandle::detach).
+pub fn spawn<F: Future + 'static>(future: F) -> JoinHandle<F::Output> {
+    JoinHandle {
+        task: Some(compio::runtime::spawn(future)),
+    }
+}
+
+/// Owns a spawned task: await it for its output, drop it to cancel it.
 #[derive(Debug)]
 #[must_use = "dropping a JoinHandle cancels the task; call detach() to keep it running"]
-pub struct JoinHandle<T>(Option<compio::runtime::JoinHandle<T>>);
+pub struct JoinHandle<T> {
+    /// `None` once the output was taken or the task detached.
+    task: Option<compio::runtime::JoinHandle<T>>,
+}
 
 impl<T> JoinHandle<T> {
-    /// Lets the task run to completion on its own.
+    /// Lets the task run on by itself; its output is dropped.
     pub fn detach(mut self) {
-        if let Some(handle) = self.0.take() {
-            handle.detach();
+        if let Some(task) = self.task.take() {
+            task.detach();
         }
     }
 }
@@ -63,130 +58,135 @@ impl<T> Future for JoinHandle<T> {
     type Output = Result<T, JoinError>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let handle = self.0.as_mut().expect("JoinHandle polled after completion");
-        let out = ready!(Pin::new(handle).poll(cx));
-        self.0 = None;
-        Poll::Ready(out.map_err(|e| match e {
+        let Some(task) = self.task.as_mut() else {
+            panic!("JoinHandle polled after it completed");
+        };
+        let output = ready!(Pin::new(task).poll(cx));
+        self.task = None;
+        Poll::Ready(output.map_err(|error| match error {
             compio::runtime::JoinError::Cancelled => JoinError::Cancelled,
+            // Anything else means the task did not finish normally.
             _ => JoinError::Panicked,
         }))
     }
 }
 
-/// The current time.
+/// The time now, on the monotonic clock.
 pub fn now() -> Instant {
     Instant::now()
 }
 
-/// Waits for `duration`.
+/// Completes after `duration`.
 pub async fn sleep(duration: Duration) {
     compio::time::sleep(duration).await;
 }
 
-/// Waits until `deadline`.
+/// Completes at `deadline` (at once if it has passed).
 pub async fn sleep_until(deadline: Instant) {
     compio::time::sleep_until(deadline).await;
 }
 
-/// Runs `future` for at most `duration`.
+/// `future`'s output, or [`Elapsed`] if `duration` passes first.
 pub async fn timeout<F: Future>(duration: Duration, future: F) -> Result<F::Output, Elapsed> {
-    compio::time::timeout(duration, future)
-        .await
-        .map_err(|_| Elapsed)
+    timeout_at(now() + duration, future).await
 }
 
-/// Runs `future` until `deadline` at most.
+/// `future`'s output, or [`Elapsed`] if `deadline` comes first.
 pub async fn timeout_at<F: Future>(deadline: Instant, future: F) -> Result<F::Output, Elapsed> {
-    compio::time::timeout_at(deadline, future)
-        .await
-        .map_err(|_| Elapsed)
+    match compio::time::timeout_at(deadline, future).await {
+        Ok(output) => Ok(output),
+        Err(_) => Err(Elapsed),
+    }
 }
 
-/// Lets other tasks run once.
+/// Gives the other ready tasks a turn before going on.
 pub async fn yield_now() {
-    let mut yielded = false;
-    std::future::poll_fn(|cx| {
-        if yielded {
-            Poll::Ready(())
-        } else {
-            yielded = true;
-            cx.waker().wake_by_ref();
-            Poll::Pending
-        }
-    })
-    .await;
+    YieldOnce(false).await;
 }
 
-/// A TCP listener on the current core.
-#[derive(Debug)]
-pub struct TcpListener {
-    inner: compio::net::TcpListener,
+/// Pending once (asking to be polled again), then ready.
+struct YieldOnce(bool);
+
+impl Future for YieldOnce {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if self.0 {
+            return Poll::Ready(());
+        }
+        self.0 = true;
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
 }
+
+/// A listening TCP socket on this core.
+#[derive(Debug)]
+pub struct TcpListener(compio::net::TcpListener);
 
 impl TcpListener {
-    /// Binds to `addr`.
+    /// Listens on `addr`.
     pub async fn bind(addr: SocketAddr) -> io::Result<Self> {
-        Ok(TcpListener {
-            inner: compio::net::TcpListener::bind(addr).await?,
-        })
+        compio::net::TcpListener::bind(addr).await.map(TcpListener)
     }
 
-    /// Wraps a listener that was bound elsewhere, for example with socket
-    /// options set through socket2.
+    /// Takes over a listener bound by other means (socket2, with options
+    /// such as `SO_REUSEPORT`).
     pub fn from_std(listener: std::net::TcpListener) -> io::Result<Self> {
-        Ok(TcpListener {
-            inner: compio::net::TcpListener::from_std(listener)?,
-        })
+        compio::net::TcpListener::from_std(listener).map(TcpListener)
     }
 
-    /// Accepts a connection.
+    /// Waits for the next connection.
     pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
-        let (stream, peer) = self.inner.accept().await?;
-        Ok((TcpStream::new(stream)?, peer))
+        let (socket, peer) = self.0.accept().await?;
+        Ok((TcpStream::wrap(socket)?, peer))
     }
 
-    /// The address this listener is bound to.
+    /// Where the listener listens.
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.inner.local_addr()
+        self.0.local_addr()
     }
 }
 
-/// A TCP connection with tokio's I/O traits, which h2 takes.
+/// A TCP connection, with the tokio I/O traits h2 works with.
 ///
-/// Reads come out of compio's buffered stream through a shim, so h2's buffer
-/// needs no zeroing.
+/// compio does completion-based I/O into buffers it owns; reads are handed
+/// over from its read buffer, so the caller's buffer is never zeroed first.
 #[derive(Debug)]
 pub struct TcpStream {
-    io: Pin<Box<AsyncStream<compio::net::TcpStream>>>,
+    stream: Pin<Box<AsyncStream<compio::net::TcpStream>>>,
     local: SocketAddr,
     peer: SocketAddr,
 }
 
 impl TcpStream {
-    fn new(stream: compio::net::TcpStream) -> io::Result<Self> {
-        let local = stream.local_addr()?;
-        let peer = stream.peer_addr()?;
-        // Without TCP_NODELAY a small message waits for the peer's delayed
-        // acknowledgement, about 40 ms. Like Go, ignore a failure here.
-        let _ = socket2::SockRef::from(&stream).set_tcp_nodelay(true);
+    fn wrap(socket: compio::net::TcpStream) -> io::Result<Self> {
+        let local = socket.local_addr()?;
+        let peer = socket.peer_addr()?;
+        // gRPC sends small frames it wants delivered now: without
+        // TCP_NODELAY they wait on delayed ACKs. Best effort.
+        if let Err(error) = socket2::SockRef::from(&socket).set_tcp_nodelay(true) {
+            tracing::debug!(%error, "cannot set TCP_NODELAY");
+        }
         Ok(TcpStream {
-            io: Box::pin(AsyncStream::new(stream)),
+            stream: Box::pin(AsyncStream::new(socket)),
             local,
             peer,
         })
     }
 
-    /// Connects to `addr`.
+    /// Opens a connection to `addr`.
     pub async fn connect(addr: SocketAddr) -> io::Result<Self> {
-        Self::new(compio::net::TcpStream::connect(addr).await?)
+        let socket = compio::net::TcpStream::connect(addr).await?;
+        TcpStream::wrap(socket)
     }
 
-    /// This end's address.
+    /// The address of this end.
     pub fn local_addr(&self) -> SocketAddr {
         self.local
     }
 
-    /// The other end's address.
+    /// The address of the other end.
     pub fn peer_addr(&self) -> SocketAddr {
         self.peer
     }
@@ -196,13 +196,13 @@ impl AsyncRead for TcpStream {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
+        out: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        let stream = &mut self.io;
-        let available = ready!(stream.as_mut().poll_fill_buf(cx))?;
-        let len = available.len().min(buf.remaining());
-        buf.put_slice(&available[..len]);
-        stream.as_mut().consume(len);
+        let buffered = ready!(self.stream.as_mut().poll_fill_buf(cx))?;
+        // Empty means end of stream, which an unchanged `out` reports.
+        let n = buffered.len().min(out.remaining());
+        out.put_slice(&buffered[..n]);
+        self.stream.as_mut().consume(n);
         Poll::Ready(Ok(()))
     }
 }
@@ -211,40 +211,75 @@ impl AsyncWrite for TcpStream {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: &[u8],
+        data: &[u8],
     ) -> Poll<io::Result<usize>> {
-        futures_io::AsyncWrite::poll_write(self.io.as_mut(), cx, buf)
+        self.stream.as_mut().poll_write(cx, data)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_io::AsyncWrite::poll_flush(self.io.as_mut(), cx)
+        self.stream.as_mut().poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_io::AsyncWrite::poll_close(self.io.as_mut(), cx)
+        self.stream.as_mut().poll_close(cx)
     }
 }
 
-/// Looks up `host`, returning its addresses with `port`. Runs `getaddrinfo`
-/// on compio's blocking pool, so the core isn't blocked.
+/// The addresses of `host`, each with `port`. The lookup (`getaddrinfo`)
+/// runs on compio's blocking pool, not on the core.
 pub async fn lookup_host(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
     use compio::net::ToSocketAddrsAsync;
-    Ok((host, port).to_socket_addrs_async().await?.collect())
+    let addrs = (host, port).to_socket_addrs_async().await?;
+    Ok(addrs.collect())
 }
 
-/// A random number, for jitter. Not for anything that needs to be secure.
+/// A pseudo-random number for jitter and load balancing; never for
+/// anything that must be unpredictable.
+///
+/// xorshift64* per thread, seeded from the process's random hasher keys.
 pub fn random_u64() -> u64 {
-    use std::cell::Cell;
-    use std::hash::{BuildHasher, RandomState};
     thread_local! {
-        static STATE: Cell<u64> = Cell::new(RandomState::new().hash_one(0u8));
+        static STATE: Cell<u64> = Cell::new(seed());
+    }
+    fn seed() -> u64 {
+        use std::hash::BuildHasher;
+        // Xorshift must not start at zero.
+        std::collections::hash_map::RandomState::new().hash_one(0x5eed_u32) | 1
     }
     STATE.with(|state| {
-        // SplitMix64.
-        let mut z = state.get().wrapping_add(0x9e37_79b9_7f4a_7c15);
-        state.set(z);
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
+        let mut x = state.get();
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        state.set(x);
+        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_numbers_vary() {
+        let draws: std::collections::HashSet<u64> = (0..1000).map(|_| random_u64()).collect();
+        assert_eq!(draws.len(), 1000);
+        // Both halves of the range show up.
+        assert!(draws.iter().any(|&x| x >> 63 == 1));
+        assert!(draws.iter().any(|&x| x >> 63 == 0));
+    }
+
+    #[test]
+    fn yield_now_returns() {
+        block_on(async {
+            yield_now().await;
+            let started = now();
+            sleep(Duration::from_millis(5)).await;
+            assert!(now() - started >= Duration::from_millis(5));
+            assert_eq!(
+                timeout(Duration::from_millis(1), sleep(Duration::from_secs(5))).await,
+                Err(Elapsed)
+            );
+        });
+    }
 }
