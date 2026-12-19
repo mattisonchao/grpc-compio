@@ -1,5 +1,5 @@
 //! One router serving h2 (TCP) and HTTP/3 (UDP) together on one port: the
-//! same service instances, and one shutdown that
+//! same service instances, `alt-svc` on h2 responses, and one shutdown that
 //! drains both. On compio only: the deterministic runtime has no UDP.
 
 #![cfg(not(grpc_compio_sim))]
@@ -123,6 +123,16 @@ fn both_transports_serve_one_router_on_one_port() {
         let over_h3 = count(&h3).await.unwrap();
         assert_eq!(over_h3.get_ref().value, 2, "the same service instance");
         assert_eq!(svc.calls.get(), 2);
+        // h2 responses point at HTTP/3 on the same port; HTTP/3 ones don't.
+        let alt_svc = over_h2
+            .metadata()
+            .get("alt-svc")
+            .map(|v| v.to_str().unwrap().to_owned());
+        assert_eq!(
+            alt_svc.as_deref(),
+            Some(format!("h3=\":{}\"; ma=86400", server.addr.port()).as_str())
+        );
+        assert!(over_h3.metadata().get("alt-svc").is_none());
         h2.inner().close();
         h3.inner().close();
         server.stop.fire();

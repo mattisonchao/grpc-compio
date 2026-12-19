@@ -46,6 +46,8 @@ pub(super) struct Config {
     pub(super) max_connection_idle: Option<Duration>,
     pub(super) max_connection_age: Option<Duration>,
     pub(super) max_connection_age_grace: Option<Duration>,
+    /// What h2 responses advertise in `alt-svc`: HTTP/3, when served too.
+    pub(super) alt_svc: Option<HeaderValue>,
     #[cfg(feature = "tls")]
     pub(super) tls: Option<crate::transport::tls::ServerTls>,
 }
@@ -66,6 +68,7 @@ impl Default for Config {
             max_connection_idle: None,
             max_connection_age: None,
             max_connection_age_grace: None,
+            alt_svc: None,
             #[cfg(feature = "tls")]
             tls: None,
         }

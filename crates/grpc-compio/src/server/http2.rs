@@ -5,7 +5,7 @@ use std::task::{Context, Poll, ready};
 use bytes::Bytes;
 use h2::server::SendResponse;
 use h2::{RecvStream, SendStream};
-use http::{HeaderMap, Response};
+use http::{HeaderMap, HeaderValue, Response};
 
 use super::stream::{ServerStream, StreamGone};
 use crate::codec::Chunk;
@@ -17,6 +17,8 @@ pub(crate) struct H2ServerStream {
     respond: Option<SendResponse<Chunk>>,
     /// After the response headers went out.
     sending: Option<SendStream<Chunk>>,
+    /// What the response headers advertise in `alt-svc`, if anything.
+    alt_svc: Option<HeaderValue>,
 }
 
 impl H2ServerStream {
@@ -25,7 +27,15 @@ impl H2ServerStream {
             body,
             respond: Some(respond),
             sending: None,
+            alt_svc: None,
         }
+    }
+
+    /// Has the response headers advertise `alt_svc` (another protocol the
+    /// server speaks, such as HTTP/3).
+    pub(crate) fn advertise(mut self, alt_svc: Option<HeaderValue>) -> Self {
+        self.alt_svc = alt_svc;
+        self
     }
 }
 
@@ -50,7 +60,12 @@ impl ServerStream for H2ServerStream {
         reset.map(drop)
     }
 
-    fn send_headers(&mut self, head: Response<()>, end: bool) -> Result<(), StreamGone> {
+    fn send_headers(&mut self, mut head: Response<()>, end: bool) -> Result<(), StreamGone> {
+        if let Some(alt_svc) = &self.alt_svc {
+            head.headers_mut()
+                .entry(http::header::ALT_SVC)
+                .or_insert_with(|| alt_svc.clone());
+        }
         let mut respond = self.respond.take().ok_or(StreamGone)?;
         let sending = respond.send_response(head, end).map_err(|_| StreamGone)?;
         if !end {

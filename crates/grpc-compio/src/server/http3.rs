@@ -15,6 +15,7 @@ use std::task::{Context, Poll, Waker};
 use compio::quic::crypto::rustls::QuicServerConfig;
 use compio::quic::h3::server::RequestResolver;
 use compio::quic::{Endpoint, EndpointConfig, Incoming, ServerConfig, TransportConfig, VarInt};
+use http::HeaderValue;
 
 use self::stream::H3ServerStream;
 use crate::codec::Chunk;
@@ -77,7 +78,8 @@ impl Router {
     }
 
     /// Serves h2 on TCP and HTTP/3 on UDP, both on `addr`'s port, with the
-    /// same services, on the current core, until the process ends.
+    /// same services, on the current core, until the process ends. h2
+    /// responses advertise HTTP/3 with `alt-svc`, so clients can move to it.
     ///
     /// HTTP/3 needs the server's
     /// [`tls_config`](crate::transport::Server::tls_config); h2 then runs
@@ -111,12 +113,15 @@ impl Router {
     /// connections, both tell clients to open no more calls (GOAWAY), and
     /// this returns once the calls in flight on either have ended.
     pub async fn serve_with_http3_listeners(
-        self,
+        mut self,
         listener: Listener,
         socket: std::net::UdpSocket,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
         let quic = quic_config(&self.config)?;
+        // h2 responses point clients at HTTP/3 on this port, for a day.
+        let port = socket.local_addr()?.port();
+        self.config.alt_svc = HeaderValue::from_str(&format!("h3=\":{port}\"; ma=86400")).ok();
         let (routes, config, _port) = self.ready(&listener);
         let stop = Shutdown::default();
         let fired = |watch: Watch| async move {

@@ -501,7 +501,7 @@ fn serve_request<G: 'static>(
     open: impl FnOnce() -> G,
 ) {
     let (head, body) = request.into_parts();
-    let mut stream = H2ServerStream::new(body, respond);
+    let mut stream = H2ServerStream::new(body, respond).advertise(config.alt_svc.clone());
     let Some((mut head, content_type, deadline)) =
         prepare(head, &mut stream, info, peer_certs, config)
     else {
