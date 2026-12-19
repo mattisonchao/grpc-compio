@@ -98,8 +98,10 @@ fn eds_cluster_tree() {
     assert_eq!(tree.endpoints.len(), 2);
     assert_eq!(tree.endpoints[0].weight, 6);
     assert_eq!(&*tree.endpoints[0].path[0], "c[child0]");
-    assert_eq!(&*tree.endpoints[0].path[1], locality_name(&loc("a")));
-    assert_eq!(&*tree.endpoints[1].path[1], locality_name(&loc("b")));
+    assert_eq!(tree.endpoints[0].path.len(), 1);
+    assert_eq!(*tree.endpoints[0].locality.0, locality_name(&loc("a")));
+    assert_eq!(tree.endpoints[0].locality.1, 2);
+    assert_eq!(*tree.endpoints[1].locality.0, locality_name(&loc("b")));
 
     let j = tree.to_json();
     let p = &j["priority_experimental"];

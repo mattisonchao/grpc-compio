@@ -55,8 +55,11 @@ pub struct TreeEndpoint {
     pub addresses: Vec<SocketAddr>,
     /// The locality weight times the endpoint weight (for ring hash).
     pub weight: u32,
-    /// The path: the priority child name, then the locality name.
+    /// The path: the priority child name. (wrr_locality adds the
+    /// locality from [`locality`](Self::locality).)
     pub path: Vec<Rc<str>>,
+    /// The locality name ([`locality_name`]) and weight.
+    pub locality: (Rc<str>, u32),
     /// Its health.
     pub health: HealthStatus,
     /// Its hostname from EDS, if any.
@@ -221,7 +224,8 @@ impl PriorityNamer {
                         tree.endpoints.push(TreeEndpoint {
                             addresses: e.addresses.clone(),
                             weight: weight.saturating_mul(e.weight),
-                            path: vec![child_name.clone(), loc_name.clone()],
+                            path: vec![child_name.clone()],
+                            locality: (loc_name.clone(), *weight),
                             health: e.health,
                             hostname: e.hostname.clone(),
                         });
