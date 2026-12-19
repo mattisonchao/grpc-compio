@@ -70,17 +70,24 @@ Grouped as in gRPC's own guides.
 | Load balancing: a public policy API and registry; weighted round robin (ORCA), least request, ring hash, priority, weighted target, outlier detection, endpoint sharding, lazy and random subsetting | Supported |
 | Core-aware channel: placement discovery and refresh, groups of connections per core | Supported |
 | xDS (`grpc-compio-xds`): resolver and cluster policies, load reporting (LRS), CSDS, xDS credentials, xDS-configured servers with RBAC; RLS (`grpc-compio-rls`) and fault injection (`grpc-compio-fault`) | Supported |
+| Whole-call middleware: server and client layers (`Server::layer`, `Channel::layer`) and per-call message hooks (`CallHook`) | Supported |
+| Authority override per channel and per call; per-message write options (no compression, last message) | Supported |
+| HTTP/2 limits: metadata size (gRPC C++ soft/hard limits), HPACK table sizes, frame size | Supported |
+| TLS default trust roots (`GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, OS store, bundled `tls-webpki-roots`), TLS key logging | Supported |
+| Custom transports: client connectors and servers fed by any stream of connections or handed-over sockets (HTTP/2) | Supported |
+| Server overload protection: connection limit, per-connection call limit with a queue, load shedding (`RESOURCE_EXHAUSTED`) | Supported |
+| Server keep-alive enforcement (gRFC A8), on by default | Supported |
 
 ### Install
 
 ```toml
 [dependencies]
-grpc-compio = "0.6"
+grpc-compio = "0.7"
 compio = { version = "0.19", features = ["macros"] }
 prost = "0.14"
 
 [build-dependencies]
-grpc-compio-build = "0.6"
+grpc-compio-build = "0.7"
 ```
 
 Optional features of `grpc-compio`: `tls` (rustls), `tls-webpki-roots` (bundled Mozilla roots; implies `tls`), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use. `client` and `server` are on by default; to build one side only, set `default-features = false` and list `client` or `server` with `prost`, `io-uring` and `polling`. See [cargo features](skills/reference/cargo-features.md).

@@ -24,7 +24,7 @@ With both `io-uring` and `polling` on Linux, compio uses io_uring and falls back
 
 ```toml
 # A server only, on io_uring with the polling fallback:
-grpc-compio = { version = "0.6", default-features = false, features = ["server", "prost", "io-uring", "polling"] }
+grpc-compio = { version = "0.7", default-features = false, features = ["server", "prost", "io-uring", "polling"] }
 ```
 
 Keep `prost` while generated code uses the default `ProstCodec` (`grpc-compio-build`'s `codec_path` swaps it), and at least one compio driver.
