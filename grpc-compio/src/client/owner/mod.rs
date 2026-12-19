@@ -8,3 +8,4 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 pub(crate) mod backoff;
+pub(crate) mod subchannel;

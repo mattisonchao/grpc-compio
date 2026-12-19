@@ -1,0 +1,606 @@
+//! Exact event sequences for the subchannel state machine, with fake time.
+
+use std::time::{Duration, Instant};
+
+use super::*;
+
+const MS: Duration = Duration::from_millis(1);
+const SEC: Duration = Duration::from_secs(1);
+
+/// A subchannel and a fake clock.
+struct H {
+    sc: Subchannel,
+    start: Instant,
+    now: Instant,
+}
+
+fn config() -> SubchannelConfig {
+    SubchannelConfig {
+        connect_timeout: 20 * SEC,
+        keep_alive: None,
+        max_connections: 1,
+        backoff: BackoffConfig {
+            jitter: 0.0,
+            ..BackoffConfig::default()
+        },
+    }
+}
+
+fn keep_alive(while_idle: bool) -> SubchannelConfig {
+    SubchannelConfig {
+        keep_alive: Some(KeepAliveConfig {
+            interval: 10 * SEC,
+            timeout: 5 * SEC,
+            while_idle,
+        }),
+        ..config()
+    }
+}
+
+fn scaling(max: usize) -> SubchannelConfig {
+    SubchannelConfig {
+        max_connections: max,
+        ..config()
+    }
+}
+
+fn show(action: &Action) -> String {
+    match action {
+        Action::Dial { conn } => format!("dial {conn}"),
+        Action::CancelDial { conn } => format!("cancel {conn}"),
+        Action::SendPing { conn } => format!("ping {conn}"),
+        Action::Close { conn, status } => {
+            format!("close {conn}: {:?} {}", status.code(), status.message())
+        }
+        Action::Publish => "publish".into(),
+        Action::State(state) => format!("state {}", show_state(state)),
+    }
+}
+
+fn show_state(state: &SubchannelState) -> String {
+    match state {
+        SubchannelState::Idle => "idle".into(),
+        SubchannelState::Connecting => "connecting".into(),
+        SubchannelState::Ready => "ready".into(),
+        SubchannelState::TransientFailure(status) => format!("failure: {}", status.message()),
+    }
+}
+
+impl H {
+    fn new(config: SubchannelConfig) -> Self {
+        let start = Instant::now();
+        H {
+            sc: Subchannel::new(config, 1),
+            start,
+            now: start,
+        }
+    }
+
+    fn ev(&mut self, event: Event) -> Vec<String> {
+        let mut out = Vec::new();
+        self.sc.handle(event, self.now, &mut out);
+        out.iter().map(show).collect()
+    }
+
+    /// Moves the clock on by `by` and ticks.
+    fn advance(&mut self, by: Duration) -> Vec<String> {
+        self.now += by;
+        self.ev(Event::Tick)
+    }
+
+    /// The next deadline, from the start.
+    fn timeout(&self) -> Option<Duration> {
+        self.sc.poll_timeout().map(|t| t - self.start)
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.now - self.start
+    }
+
+    fn done(&mut self, conn: ConnId) -> Vec<String> {
+        self.ev(Event::DialDone {
+            conn,
+            result: Ok(()),
+        })
+    }
+
+    fn fail(&mut self, conn: ConnId, why: &str) -> Vec<String> {
+        self.ev(Event::DialDone {
+            conn,
+            result: Err(Status::unavailable(why)),
+        })
+    }
+
+    fn open(&mut self, conn: ConnId) -> Vec<String> {
+        self.ev(Event::StreamOpened { conn })
+    }
+
+    fn end(&mut self, conn: ConnId) -> Vec<String> {
+        self.ev(Event::StreamClosed { conn })
+    }
+
+    fn limit(&mut self, conn: ConnId, limit: u32) -> Vec<String> {
+        self.ev(Event::StreamLimit {
+            conn,
+            limit: Some(limit),
+        })
+    }
+
+    /// Connects conn 1.
+    fn ready(config: SubchannelConfig) -> Self {
+        let mut h = H::new(config);
+        assert_eq!(h.ev(Event::Connect), ["dial 1", "state connecting"]);
+        assert_eq!(h.done(1), ["publish", "state ready"]);
+        h
+    }
+
+    fn usable(&self) -> Vec<ConnId> {
+        self.sc.usable().collect()
+    }
+}
+
+#[test]
+fn starts_idle_with_nothing_to_wait_for() {
+    let h = H::new(config());
+    assert!(matches!(h.sc.state(), SubchannelState::Idle));
+    assert_eq!(h.timeout(), None);
+    assert!(h.usable().is_empty());
+}
+
+#[test]
+fn connect_dials_once() {
+    let mut h = H::new(config());
+    assert_eq!(h.ev(Event::Connect), ["dial 1", "state connecting"]);
+    assert_eq!(h.timeout(), Some(20 * SEC), "the connect timeout");
+    assert!(h.ev(Event::Connect).is_empty(), "already dialing");
+    assert!(h.ev(Event::StreamWanted).is_empty(), "already dialing");
+    assert_eq!(h.done(1), ["publish", "state ready"]);
+    assert_eq!(h.usable(), [1]);
+    assert_eq!(h.sc.load(1), Some((0, u32::MAX)));
+    assert_eq!(h.timeout(), None);
+    assert!(h.ev(Event::Connect).is_empty(), "already up");
+}
+
+#[test]
+fn a_failed_dial_backs_off_then_goes_idle() {
+    let mut h = H::new(config());
+    h.ev(Event::Connect);
+    assert_eq!(h.fail(1, "refused"), ["state failure: refused"]);
+    assert_eq!(h.timeout(), Some(SEC));
+    assert!(h.ev(Event::Connect).is_empty(), "no dial during backoff");
+    assert!(h.advance(999 * MS).is_empty());
+    assert_eq!(h.advance(MS), ["state idle"]);
+    assert_eq!(h.timeout(), None);
+    assert_eq!(h.ev(Event::Connect), ["dial 2", "state connecting"]);
+}
+
+#[test]
+fn backoff_grows_with_each_failure_and_resets_on_success() {
+    let mut h = H::new(config());
+    let mut waits = Vec::new();
+    for conn in 1..=4 {
+        assert_eq!(
+            h.ev(Event::Connect),
+            [format!("dial {conn}"), "state connecting".into()]
+        );
+        h.fail(conn, "refused");
+        let until = h.timeout().unwrap();
+        waits.push(until - h.elapsed());
+        h.now = h.start + until;
+        assert_eq!(h.ev(Event::Tick), ["state idle"]);
+    }
+    assert_eq!(waits, [1000 * MS, 1600 * MS, 2560 * MS, 4096 * MS]);
+
+    h.ev(Event::Connect);
+    h.done(5);
+    assert_eq!(
+        h.ev(Event::Closed {
+            conn: 5,
+            status: Status::unavailable("reset")
+        }),
+        ["publish", "state idle"]
+    );
+    h.ev(Event::Connect);
+    h.fail(6, "refused");
+    assert_eq!(
+        h.timeout().unwrap() - h.elapsed(),
+        SEC,
+        "back to the first delay"
+    );
+}
+
+#[test]
+fn backoff_stops_growing_at_the_max() {
+    let mut h = H::new(config());
+    let mut last = Duration::ZERO;
+    for conn in 1..=15 {
+        h.ev(Event::Connect);
+        h.fail(conn, "refused");
+        let until = h.timeout().unwrap();
+        last = until - h.elapsed();
+        h.now = h.start + until;
+        h.ev(Event::Tick);
+    }
+    assert_eq!(last, 120 * SEC);
+}
+
+#[test]
+fn a_dial_that_takes_too_long_is_given_up() {
+    let mut h = H::new(config());
+    h.ev(Event::Connect);
+    assert!(h.advance(20 * SEC - MS).is_empty());
+    assert_eq!(
+        h.advance(MS),
+        [
+            "cancel 1",
+            "state failure: timed out connecting after 20000 ms"
+        ]
+    );
+    // It finishes after all: closed, not used.
+    assert_eq!(h.done(1), ["close 1: Cancelled the subchannel was closed"]);
+    assert!(h.usable().is_empty());
+}
+
+#[test]
+fn a_connection_that_ends_goes_idle_without_backoff() {
+    let mut h = H::ready(config());
+    let status = Status::unavailable("connection reset");
+    assert_eq!(
+        h.ev(Event::Closed { conn: 1, status }),
+        ["publish", "state idle"]
+    );
+    assert_eq!(h.timeout(), None);
+    assert_eq!(h.ev(Event::Connect), ["dial 2", "state connecting"]);
+}
+
+#[test]
+fn closed_while_dialing_counts_as_a_failed_dial() {
+    let mut h = H::new(config());
+    h.ev(Event::Connect);
+    let status = Status::unavailable("handshake failed");
+    assert_eq!(
+        h.ev(Event::Closed { conn: 1, status }),
+        ["state failure: handshake failed"]
+    );
+}
+
+#[test]
+fn events_for_unknown_connections_are_ignored() {
+    let mut h = H::ready(config());
+    assert!(h.open(9).is_empty());
+    assert!(h.end(9).is_empty());
+    assert!(h.ev(Event::PingAcked { conn: 9 }).is_empty());
+    assert!(
+        h.ev(Event::GoAway {
+            conn: 9,
+            too_many_pings: false
+        })
+        .is_empty()
+    );
+    let status = Status::unavailable("x");
+    assert!(h.ev(Event::Closed { conn: 9, status }).is_empty());
+    assert_eq!(h.usable(), [1]);
+}
+
+#[test]
+fn close_all_closes_and_cancels_everything() {
+    let mut h = H::ready(scaling(2));
+    h.limit(1, 1);
+    h.open(1);
+    assert_eq!(h.ev(Event::StreamWanted), ["dial 2"]);
+    let status = Status::cancelled("channel closed");
+    assert_eq!(
+        h.ev(Event::CloseAll { status }),
+        [
+            "close 1: Cancelled channel closed",
+            "cancel 2",
+            "publish",
+            "state idle"
+        ]
+    );
+    assert!(h.usable().is_empty());
+    assert_eq!(h.timeout(), None);
+    assert_eq!(h.ev(Event::Connect), ["dial 3", "state connecting"]);
+}
+
+#[test]
+fn close_all_while_backing_off_allows_an_immediate_dial() {
+    let mut h = H::new(config());
+    h.ev(Event::Connect);
+    h.fail(1, "refused");
+    let status = Status::cancelled("channel closed");
+    assert_eq!(h.ev(Event::CloseAll { status }), ["state idle"]);
+    assert_eq!(h.ev(Event::Connect), ["dial 2", "state connecting"]);
+}
+
+// Keep-alive.
+
+#[test]
+fn keep_alive_sleeps_while_no_call_is_open() {
+    let mut h = H::ready(keep_alive(false));
+    assert_eq!(h.timeout(), None);
+    assert!(h.advance(60 * SEC).is_empty());
+}
+
+#[test]
+fn keep_alive_pings_while_calls_are_open() {
+    let mut h = H::ready(keep_alive(false));
+    h.open(1);
+    assert_eq!(h.timeout(), Some(10 * SEC));
+    assert!(h.advance(10 * SEC - MS).is_empty());
+    assert_eq!(h.advance(MS), ["ping 1"]);
+    assert_eq!(h.timeout(), Some(15 * SEC), "the answer is due");
+    h.now += 2 * SEC;
+    assert!(h.ev(Event::PingAcked { conn: 1 }).is_empty());
+    assert_eq!(
+        h.timeout(),
+        Some(22 * SEC),
+        "the interval runs from the answer"
+    );
+    assert_eq!(h.advance(10 * SEC), ["ping 1"]);
+}
+
+#[test]
+fn an_unanswered_ping_closes_the_connection_with_the_keep_alive_reason() {
+    let mut h = H::ready(keep_alive(false));
+    h.open(1);
+    assert_eq!(h.advance(10 * SEC), ["ping 1"]);
+    assert!(h.advance(5 * SEC - MS).is_empty());
+    assert_eq!(
+        h.advance(MS),
+        [
+            "close 1: Unavailable keepalive ping not acknowledged within 5000 ms",
+            "publish",
+            "state idle"
+        ]
+    );
+    assert!(h.usable().is_empty());
+}
+
+#[test]
+fn keep_alive_goes_dormant_when_the_last_call_ends() {
+    let mut h = H::ready(keep_alive(false));
+    h.open(1);
+    h.end(1);
+    // Due at 10 s, but nothing is open then: no ping, and no timer after.
+    assert!(h.advance(10 * SEC).is_empty());
+    assert_eq!(h.timeout(), None);
+    // The next call starts it again.
+    h.now += 5 * SEC;
+    h.open(1);
+    assert_eq!(h.timeout(), Some(25 * SEC));
+}
+
+#[test]
+fn keep_alive_while_idle_pings_with_no_calls() {
+    let mut h = H::ready(keep_alive(true));
+    assert_eq!(h.timeout(), Some(10 * SEC));
+    assert_eq!(h.advance(10 * SEC), ["ping 1"]);
+    h.ev(Event::PingAcked { conn: 1 });
+    assert_eq!(h.advance(10 * SEC), ["ping 1"]);
+}
+
+#[test]
+fn a_late_ack_after_the_close_is_ignored() {
+    let mut h = H::ready(keep_alive(true));
+    h.advance(10 * SEC);
+    h.advance(5 * SEC);
+    assert!(h.ev(Event::PingAcked { conn: 1 }).is_empty());
+}
+
+#[test]
+fn too_many_pings_doubles_the_interval() {
+    let mut h = H::ready(keep_alive(true));
+    let goaway = Event::GoAway {
+        conn: 1,
+        too_many_pings: true,
+    };
+    assert_eq!(
+        h.ev(goaway),
+        [
+            "close 1: Unavailable the server closed the connection (GOAWAY)",
+            "publish",
+            "state idle"
+        ]
+    );
+    assert_eq!(h.sc.keep_alive_interval(), Some(20 * SEC));
+    h.ev(Event::Connect);
+    h.done(2);
+    assert_eq!(h.timeout(), Some(20 * SEC));
+}
+
+#[test]
+fn each_connection_keeps_its_own_ping() {
+    let mut h = H::ready(SubchannelConfig {
+        max_connections: 2,
+        ..keep_alive(false)
+    });
+    h.limit(1, 1);
+    h.open(1);
+    h.ev(Event::StreamWanted);
+    h.now += 3 * SEC;
+    h.done(2);
+    h.open(2);
+    assert_eq!(h.advance(7 * SEC), ["ping 1"]);
+    assert_eq!(h.advance(3 * SEC), ["ping 2"]);
+    h.ev(Event::PingAcked { conn: 2 });
+    assert_eq!(
+        h.advance(2 * SEC),
+        [
+            "close 1: Unavailable keepalive ping not acknowledged within 5000 ms",
+            "publish"
+        ]
+    );
+    assert_eq!(h.usable(), [2]);
+    assert!(matches!(h.sc.state(), SubchannelState::Ready));
+}
+
+// GOAWAY.
+
+#[test]
+fn goaway_drains_then_closes_when_the_last_stream_ends() {
+    let mut h = H::ready(config());
+    h.open(1);
+    h.open(1);
+    let goaway = Event::GoAway {
+        conn: 1,
+        too_many_pings: false,
+    };
+    assert_eq!(h.ev(goaway.clone()), ["publish", "state idle"]);
+    assert!(h.usable().is_empty(), "takes no new calls");
+    assert!(h.ev(goaway).is_empty(), "a second GOAWAY changes nothing");
+    assert!(h.end(1).is_empty());
+    assert_eq!(
+        h.end(1),
+        ["close 1: Unavailable the server closed the connection (GOAWAY)"]
+    );
+    assert_eq!(h.sc.keep_alive_interval(), None);
+}
+
+#[test]
+fn a_call_after_goaway_dials_a_new_connection_without_backoff() {
+    let mut h = H::ready(config());
+    h.open(1);
+    h.ev(Event::GoAway {
+        conn: 1,
+        too_many_pings: false,
+    });
+    assert_eq!(h.ev(Event::StreamWanted), ["dial 2", "state connecting"]);
+    assert_eq!(h.done(2), ["publish", "state ready"]);
+    assert_eq!(h.usable(), [2]);
+    assert!(h.end(1)[0].starts_with("close 1"));
+    assert!(matches!(h.sc.state(), SubchannelState::Ready));
+}
+
+#[test]
+fn goaway_on_one_of_two_connections_stays_ready() {
+    let mut h = H::ready(scaling(2));
+    h.limit(1, 1);
+    h.open(1);
+    h.ev(Event::StreamWanted);
+    h.done(2);
+    let goaway = Event::GoAway {
+        conn: 1,
+        too_many_pings: false,
+    };
+    assert_eq!(h.ev(goaway), ["publish"]);
+    assert_eq!(h.usable(), [2]);
+}
+
+// Connection scaling.
+
+#[test]
+fn the_server_limit_is_unknown_until_its_settings() {
+    let mut h = H::ready(scaling(3));
+    for _ in 0..100 {
+        h.open(1);
+    }
+    assert!(h.ev(Event::StreamWanted).is_empty(), "no limit yet");
+    assert_eq!(h.sc.load(1), Some((100, u32::MAX)));
+}
+
+#[test]
+fn a_full_connection_opens_another_up_to_the_max() {
+    let mut h = H::ready(scaling(3));
+    h.limit(1, 2);
+    h.open(1);
+    assert!(h.ev(Event::StreamWanted).is_empty(), "a stream to spare");
+    h.open(1);
+    assert_eq!(h.ev(Event::StreamWanted), ["dial 2"]);
+    assert!(h.ev(Event::StreamWanted).is_empty(), "one dial at a time");
+    assert_eq!(h.done(2), ["publish"]);
+    assert_eq!(h.usable(), [1, 2]);
+    h.limit(2, 2);
+    h.open(2);
+    h.open(2);
+    assert_eq!(h.ev(Event::StreamWanted), ["dial 3"]);
+    h.done(3);
+    h.limit(3, 2);
+    h.open(3);
+    h.open(3);
+    assert!(h.ev(Event::StreamWanted).is_empty(), "at max_connections");
+    assert_eq!(h.usable(), [1, 2, 3]);
+    // A stream ends: it has a spare again, and no dial is needed.
+    h.end(2);
+    assert!(h.ev(Event::StreamWanted).is_empty());
+}
+
+#[test]
+fn one_connection_by_default() {
+    let mut h = H::ready(config());
+    h.limit(1, 1);
+    h.open(1);
+    assert!(h.ev(Event::StreamWanted).is_empty());
+}
+
+#[test]
+fn a_failed_extra_dial_waits_before_the_next() {
+    let mut h = H::ready(scaling(2));
+    h.limit(1, 1);
+    h.open(1);
+    assert_eq!(h.ev(Event::StreamWanted), ["dial 2"]);
+    assert!(h.fail(2, "refused").is_empty(), "still ready on conn 1");
+    assert!(matches!(h.sc.state(), SubchannelState::Ready));
+    assert_eq!(h.timeout(), None, "nothing to wake for");
+    h.now += 999 * MS;
+    assert!(h.ev(Event::StreamWanted).is_empty());
+    h.now += MS;
+    assert_eq!(h.ev(Event::StreamWanted), ["dial 3"]);
+}
+
+#[test]
+fn an_extra_dial_that_fails_after_the_last_connection_ended_backs_off() {
+    let mut h = H::ready(scaling(2));
+    h.limit(1, 1);
+    h.open(1);
+    h.ev(Event::StreamWanted);
+    let status = Status::unavailable("reset");
+    assert_eq!(
+        h.ev(Event::Closed { conn: 1, status }),
+        ["publish", "state connecting"]
+    );
+    assert_eq!(h.fail(2, "refused"), ["state failure: refused"]);
+}
+
+#[test]
+fn deadlines_are_the_earliest_of_all() {
+    let mut h = H::ready(SubchannelConfig {
+        max_connections: 2,
+        ..keep_alive(true)
+    });
+    assert_eq!(h.timeout(), Some(10 * SEC));
+    h.limit(1, 1);
+    h.open(1);
+    h.now += 2 * SEC;
+    h.ev(Event::StreamWanted);
+    // The ping of conn 1 at 10 s comes before the dial deadline at 22 s.
+    assert_eq!(h.timeout(), Some(10 * SEC));
+    h.advance(8 * SEC);
+    assert_eq!(h.timeout(), Some(15 * SEC));
+}
+
+#[test]
+fn choose_takes_the_first_with_a_spare_stream() {
+    assert_eq!(choose([]), None);
+    assert_eq!(
+        choose([(1, 2), (0, 2)]),
+        Some(Choice {
+            index: 0,
+            spare: true
+        })
+    );
+    assert_eq!(
+        choose([(2, 2), (0, 2)]),
+        Some(Choice {
+            index: 1,
+            spare: true
+        })
+    );
+    assert_eq!(
+        choose([(3, 2), (2, 2), (2, 2)]),
+        Some(Choice {
+            index: 1,
+            spare: false
+        })
+    );
+}

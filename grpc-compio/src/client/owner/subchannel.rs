@@ -1,0 +1,568 @@
+//! The owner of one subchannel: the HTTP/2 connections a channel keeps to
+//! one address, as a sans-IO state machine.
+//!
+//! It dials when asked, backs off after a failed dial, keeps connections
+//! alive with PINGs, drains a connection the server sent GOAWAY on, and
+//! opens extra connections when every one is at the server's
+//! `SETTINGS_MAX_CONCURRENT_STREAMS` (gRFC A105), up to
+//! `Endpoint::max_connections`.
+//!
+//! Its driver feeds it [`Event`]s with the current time and carries out the
+//! [`Action`]s it returns, and wakes it with [`Event::Tick`] at
+//! [`Subchannel::poll_timeout`]. It never reads the clock or does I/O, so
+//! the tests below drive every case with fake time.
+
+use std::time::{Duration, Instant};
+
+use super::backoff::{Backoff, BackoffConfig};
+use crate::Status;
+use crate::client::balance::SubchannelState;
+
+/// Names a connection of one subchannel. Never reused.
+pub(crate) type ConnId = u64;
+
+/// HTTP/2 keep-alive (gRFC A8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct KeepAliveConfig {
+    /// A PING goes out this long after the last one was answered.
+    pub(crate) interval: Duration,
+    /// How long an answer may take before the connection is closed.
+    pub(crate) timeout: Duration,
+    /// Also ping while no call is open.
+    pub(crate) while_idle: bool,
+}
+
+/// How a subchannel connects.
+#[derive(Debug, Clone)]
+pub(crate) struct SubchannelConfig {
+    /// How long one dial may take.
+    pub(crate) connect_timeout: Duration,
+    pub(crate) keep_alive: Option<KeepAliveConfig>,
+    /// The most connections open at once (at least 1).
+    pub(crate) max_connections: usize,
+    pub(crate) backoff: BackoffConfig,
+}
+
+/// What happened, as the driver saw it.
+#[derive(Debug, Clone)]
+pub(crate) enum Event {
+    /// Leave idle: dial if nothing is up or being dialed.
+    Connect,
+    /// A call found every connection at its stream limit.
+    StreamWanted,
+    /// A dial ended: the connection is up (HTTP/2 handshake done), or failed.
+    DialDone {
+        conn: ConnId,
+        result: Result<(), Status>,
+    },
+    /// The server's `SETTINGS_MAX_CONCURRENT_STREAMS` on `conn`; `None` for
+    /// no limit.
+    StreamLimit { conn: ConnId, limit: Option<u32> },
+    /// A call opened a stream on `conn`.
+    StreamOpened { conn: ConnId },
+    /// A stream on `conn` ended.
+    StreamClosed { conn: ConnId },
+    /// The answer to the last PING on `conn` came.
+    PingAcked { conn: ConnId },
+    /// The server sent GOAWAY on `conn`: no new streams there. With
+    /// `too_many_pings` (ENHANCE_YOUR_CALM, "too_many_pings"), the
+    /// keep-alive interval doubles, as gRFC A8 asks.
+    GoAway { conn: ConnId, too_many_pings: bool },
+    /// `conn` ended on its own (the peer closed it, or it failed).
+    Closed { conn: ConnId, status: Status },
+    /// Close every connection: the channel was closed or dropped this
+    /// subchannel. Calls on them fail with `status`.
+    CloseAll { status: Status },
+    /// Time passed: deadlines up to `now` fire.
+    Tick,
+}
+
+/// What the driver must do.
+#[derive(Debug, Clone)]
+pub(crate) enum Action {
+    /// Dial a new connection.
+    Dial { conn: ConnId },
+    /// Give up a dial in progress.
+    CancelDial { conn: ConnId },
+    /// Send a PING on `conn`.
+    SendPing { conn: ConnId },
+    /// Close `conn`, failing the calls still on it with `status`.
+    Close { conn: ConnId, status: Status },
+    /// The set of connections that take new calls changed: publish a new
+    /// snapshot of them ([`Subchannel::usable`]).
+    Publish,
+    /// The subchannel's connectivity changed.
+    State(SubchannelState),
+}
+
+/// Where a call should go, from [`choose`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Choice {
+    /// The index of the connection.
+    pub(crate) index: usize,
+    /// Whether it has a stream to spare. If not, every connection is full:
+    /// the call waits there for a stream, and should send
+    /// [`Event::StreamWanted`].
+    pub(crate) spare: bool,
+}
+
+/// Chooses a connection for a call from the `(open streams, limit)` of each
+/// usable one: the first with a stream to spare, or else the least busy.
+/// `None` when there is none.
+pub(crate) fn choose(loads: impl IntoIterator<Item = (u32, u32)>) -> Option<Choice> {
+    let mut least: Option<(usize, u32)> = None;
+    for (index, (open, limit)) in loads.into_iter().enumerate() {
+        if open < limit {
+            return Some(Choice { index, spare: true });
+        }
+        if least.is_none_or(|(_, fewest)| open < fewest) {
+            least = Some((index, open));
+        }
+    }
+    least.map(|(index, _)| Choice {
+        index,
+        spare: false,
+    })
+}
+
+#[derive(Debug)]
+struct Conn {
+    id: ConnId,
+    phase: Phase,
+}
+
+#[derive(Debug)]
+enum Phase {
+    /// Being dialed; gives up at `deadline`.
+    Dialing {
+        deadline: Instant,
+    },
+    Up(Up),
+}
+
+#[derive(Debug)]
+struct Up {
+    streams: u32,
+    /// The server's stream limit; `u32::MAX` until it sets one.
+    limit: u32,
+    /// GOAWAY came: takes no new calls, and closes when its last stream
+    /// ends.
+    draining: bool,
+    ping: Ping,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ping {
+    /// No keep-alive.
+    Off,
+    /// Keep-alive is on, but nothing to keep alive: no calls, and not
+    /// `while_idle`. The next stream starts the timer.
+    Dormant,
+    /// The next PING goes out at this time.
+    Due(Instant),
+    /// A PING is out; its answer must come by this time.
+    Awaiting(Instant),
+}
+
+/// The state machine of one subchannel.
+#[derive(Debug)]
+pub(crate) struct Subchannel {
+    config: SubchannelConfig,
+    /// The keep-alive interval now: the configured one, doubled for every
+    /// "too many pings" GOAWAY.
+    keep_alive_interval: Option<Duration>,
+    conns: Vec<Conn>,
+    next_id: ConnId,
+    backoff: Backoff,
+    /// After a failed dial with nothing up: the subchannel is in transient
+    /// failure until this time, with this status.
+    failure: Option<(Instant, Status)>,
+    /// After a failed extra dial: no other extra dial before this time.
+    scale_after: Option<Instant>,
+    state: SubchannelState,
+    /// The usable set changed since the last `Publish`.
+    changed: bool,
+}
+
+impl Subchannel {
+    /// An idle subchannel. `seed` drives the backoff jitter.
+    pub(crate) fn new(mut config: SubchannelConfig, seed: u64) -> Self {
+        config.max_connections = config.max_connections.max(1);
+        Subchannel {
+            keep_alive_interval: config.keep_alive.map(|k| k.interval),
+            backoff: Backoff::new(config.backoff, seed),
+            config,
+            conns: Vec::new(),
+            next_id: 1,
+            failure: None,
+            scale_after: None,
+            state: SubchannelState::Idle,
+            changed: false,
+        }
+    }
+
+    /// The connectivity state.
+    pub(crate) fn state(&self) -> &SubchannelState {
+        &self.state
+    }
+
+    /// The connections that take new calls, oldest first.
+    pub(crate) fn usable(&self) -> impl Iterator<Item = ConnId> + '_ {
+        self.conns
+            .iter()
+            .filter(|c| matches!(&c.phase, Phase::Up(up) if !up.draining))
+            .map(|c| c.id)
+    }
+
+    /// The open streams and the stream limit of an open connection.
+    pub(crate) fn load(&self, conn: ConnId) -> Option<(u32, u32)> {
+        match &self.find(conn)?.phase {
+            Phase::Up(up) => Some((up.streams, up.limit)),
+            Phase::Dialing { .. } => None,
+        }
+    }
+
+    /// The keep-alive interval now.
+    pub(crate) fn keep_alive_interval(&self) -> Option<Duration> {
+        self.keep_alive_interval
+    }
+
+    /// When the driver must send [`Event::Tick`] next, if ever.
+    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+        let conns = self.conns.iter().filter_map(|c| match &c.phase {
+            Phase::Dialing { deadline } => Some(*deadline),
+            Phase::Up(up) => match up.ping {
+                Ping::Due(at) | Ping::Awaiting(at) => Some(at),
+                Ping::Off | Ping::Dormant => None,
+            },
+        });
+        conns
+            .chain(self.failure.as_ref().map(|(until, _)| *until))
+            .min()
+    }
+
+    /// Handles `event` at `now`, pushing what to do onto `out`.
+    pub(crate) fn handle(&mut self, event: Event, now: Instant, out: &mut Vec<Action>) {
+        match event {
+            Event::Connect => self.connect(now, out),
+            Event::StreamWanted => self.stream_wanted(now, out),
+            Event::DialDone { conn, result } => match result {
+                Ok(()) => self.dial_succeeded(conn, now, out),
+                Err(status) => {
+                    if self.remove_dialing(conn) {
+                        self.dial_failed(status, now);
+                    }
+                }
+            },
+            Event::StreamLimit { conn, limit } => {
+                if let Some(up) = self.up_mut(conn) {
+                    up.limit = limit.unwrap_or(u32::MAX);
+                }
+            }
+            Event::StreamOpened { conn } => {
+                let interval = self.keep_alive_interval;
+                if let Some(up) = self.up_mut(conn) {
+                    up.streams = up.streams.saturating_add(1);
+                    if let (Ping::Dormant, Some(interval)) = (up.ping, interval) {
+                        up.ping = Ping::Due(now + interval);
+                    }
+                }
+            }
+            Event::StreamClosed { conn } => {
+                let drained = match self.up_mut(conn) {
+                    Some(up) => {
+                        up.streams = up.streams.saturating_sub(1);
+                        up.draining && up.streams == 0
+                    }
+                    None => false,
+                };
+                if drained {
+                    self.remove(conn);
+                    out.push(Action::Close {
+                        conn,
+                        status: Status::unavailable("the server closed the connection (GOAWAY)"),
+                    });
+                }
+            }
+            Event::PingAcked { conn } => {
+                let interval = self.keep_alive_interval;
+                if let (Some(up), Some(interval)) = (self.up_mut(conn), interval)
+                    && let Ping::Awaiting(_) = up.ping
+                {
+                    up.ping = Ping::Due(now + interval);
+                }
+            }
+            Event::GoAway {
+                conn,
+                too_many_pings,
+            } => self.go_away(conn, too_many_pings, out),
+            Event::Closed { conn, status } => {
+                if self.remove_dialing(conn) {
+                    self.dial_failed(status, now);
+                } else if self.remove(conn) {
+                    // A connection that was up ends: back to idle, with no
+                    // backoff, as gRPC does.
+                }
+            }
+            Event::CloseAll { status } => self.close_all(status, out),
+            Event::Tick => self.tick(now, out),
+        }
+        self.settle(now, out);
+    }
+
+    fn connect(&mut self, now: Instant, out: &mut Vec<Action>) {
+        if self.conns.is_empty() && !self.in_backoff(now) {
+            self.dial(now, out);
+        }
+    }
+
+    fn stream_wanted(&mut self, now: Instant, out: &mut Vec<Action>) {
+        if self.conns.is_empty() {
+            return self.connect(now, out);
+        }
+        let mut usable = 0;
+        for conn in &self.conns {
+            match &conn.phase {
+                // One dial at a time.
+                Phase::Dialing { .. } => return,
+                Phase::Up(up) if !up.draining => {
+                    if up.streams < up.limit {
+                        return;
+                    }
+                    usable += 1;
+                }
+                Phase::Up(_) => {}
+            }
+        }
+        let open = self.conns.len();
+        let waited = self.scale_after.is_none_or(|after| now >= after);
+        if usable > 0 && open < self.config.max_connections && waited {
+            self.dial(now, out);
+        } else if usable == 0 && !self.in_backoff(now) {
+            // Only draining connections are left.
+            self.dial(now, out);
+        }
+    }
+
+    fn dial(&mut self, now: Instant, out: &mut Vec<Action>) {
+        let conn = self.next_id;
+        self.next_id += 1;
+        self.conns.push(Conn {
+            id: conn,
+            phase: Phase::Dialing {
+                deadline: now + self.config.connect_timeout,
+            },
+        });
+        out.push(Action::Dial { conn });
+    }
+
+    fn dial_succeeded(&mut self, conn: ConnId, now: Instant, out: &mut Vec<Action>) {
+        let ping = match (self.config.keep_alive, self.keep_alive_interval) {
+            (Some(k), Some(interval)) if k.while_idle => Ping::Due(now + interval),
+            (Some(_), _) => Ping::Dormant,
+            (None, _) => Ping::Off,
+        };
+        let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) else {
+            // Dialed after it was given up (closed, or timed out).
+            out.push(Action::Close {
+                conn,
+                status: Status::cancelled("the subchannel was closed"),
+            });
+            return;
+        };
+        if !matches!(c.phase, Phase::Dialing { .. }) {
+            return;
+        }
+        c.phase = Phase::Up(Up {
+            streams: 0,
+            limit: u32::MAX,
+            draining: false,
+            ping,
+        });
+        self.backoff.reset();
+        self.failure = None;
+        self.scale_after = None;
+        self.changed = true;
+    }
+
+    fn dial_failed(&mut self, status: Status, now: Instant) {
+        let delay = self.backoff.next_delay();
+        if self.usable().next().is_some() {
+            // An extra connection: keep using the ones that are up, and
+            // wait before trying another.
+            self.scale_after = Some(now + delay);
+        } else if self.conns.is_empty() {
+            self.failure = Some((now + delay, status));
+        }
+    }
+
+    fn go_away(&mut self, conn: ConnId, too_many_pings: bool, out: &mut Vec<Action>) {
+        if too_many_pings && let Some(interval) = &mut self.keep_alive_interval {
+            *interval = interval.saturating_mul(2);
+        }
+        let Some(up) = self.up_mut(conn) else { return };
+        if up.draining {
+            return;
+        }
+        up.draining = true;
+        up.ping = Ping::Off;
+        let idle = up.streams == 0;
+        self.changed = true;
+        if idle {
+            self.remove(conn);
+            out.push(Action::Close {
+                conn,
+                status: Status::unavailable("the server closed the connection (GOAWAY)"),
+            });
+        }
+    }
+
+    fn close_all(&mut self, status: Status, out: &mut Vec<Action>) {
+        for conn in self.conns.drain(..) {
+            match conn.phase {
+                Phase::Dialing { .. } => out.push(Action::CancelDial { conn: conn.id }),
+                Phase::Up(up) => {
+                    if !up.draining {
+                        self.changed = true;
+                    }
+                    out.push(Action::Close {
+                        conn: conn.id,
+                        status: status.clone(),
+                    });
+                }
+            }
+        }
+        self.failure = None;
+        self.scale_after = None;
+        self.backoff.reset();
+    }
+
+    fn tick(&mut self, now: Instant, out: &mut Vec<Action>) {
+        let timeout = self.config.connect_timeout;
+        let mut i = 0;
+        while i < self.conns.len() {
+            let conn = &mut self.conns[i];
+            let id = conn.id;
+            match &mut conn.phase {
+                Phase::Dialing { deadline } if *deadline <= now => {
+                    self.conns.remove(i);
+                    out.push(Action::CancelDial { conn: id });
+                    let status = Status::unavailable(format!(
+                        "timed out connecting after {} ms",
+                        timeout.as_millis()
+                    ));
+                    self.dial_failed(status, now);
+                    continue;
+                }
+                Phase::Up(up) => match up.ping {
+                    Ping::Due(at) if at <= now => {
+                        if up.streams > 0 || self.config.keep_alive.is_some_and(|k| k.while_idle) {
+                            let wait = self.config.keep_alive.map_or(Duration::ZERO, |k| k.timeout);
+                            up.ping = Ping::Awaiting(now + wait);
+                            out.push(Action::SendPing { conn: id });
+                        } else {
+                            up.ping = Ping::Dormant;
+                        }
+                    }
+                    Ping::Awaiting(at) if at <= now => {
+                        if !up.draining {
+                            self.changed = true;
+                        }
+                        self.conns.remove(i);
+                        let wait = self.config.keep_alive.map_or(Duration::ZERO, |k| k.timeout);
+                        out.push(Action::Close {
+                            conn: id,
+                            status: keep_alive_failed(wait),
+                        });
+                        continue;
+                    }
+                    _ => {}
+                },
+                Phase::Dialing { .. } => {}
+            }
+            i += 1;
+        }
+    }
+
+    /// Emits `Publish` and `State` for what changed.
+    fn settle(&mut self, now: Instant, out: &mut Vec<Action>) {
+        if self
+            .failure
+            .as_ref()
+            .is_some_and(|(until, _)| *until <= now)
+        {
+            self.failure = None;
+        }
+        if std::mem::take(&mut self.changed) {
+            out.push(Action::Publish);
+        }
+        let state = if self.usable().next().is_some() {
+            SubchannelState::Ready
+        } else if self
+            .conns
+            .iter()
+            .any(|c| matches!(c.phase, Phase::Dialing { .. }))
+        {
+            SubchannelState::Connecting
+        } else if let Some((_, status)) = &self.failure {
+            SubchannelState::TransientFailure(status.clone())
+        } else {
+            SubchannelState::Idle
+        };
+        if std::mem::discriminant(&state) != std::mem::discriminant(&self.state) {
+            self.state = state.clone();
+            out.push(Action::State(state));
+        }
+    }
+
+    fn in_backoff(&self, now: Instant) -> bool {
+        self.failure.as_ref().is_some_and(|(until, _)| now < *until)
+    }
+
+    fn find(&self, conn: ConnId) -> Option<&Conn> {
+        self.conns.iter().find(|c| c.id == conn)
+    }
+
+    fn up_mut(&mut self, conn: ConnId) -> Option<&mut Up> {
+        match &mut self.conns.iter_mut().find(|c| c.id == conn)?.phase {
+            Phase::Up(up) => Some(up),
+            Phase::Dialing { .. } => None,
+        }
+    }
+
+    /// Removes `conn` if it is being dialed.
+    fn remove_dialing(&mut self, conn: ConnId) -> bool {
+        match self.conns.iter().position(|c| c.id == conn) {
+            Some(i) if matches!(self.conns[i].phase, Phase::Dialing { .. }) => {
+                self.conns.remove(i);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Removes an open `conn`.
+    fn remove(&mut self, conn: ConnId) -> bool {
+        let Some(i) = self.conns.iter().position(|c| c.id == conn) else {
+            return false;
+        };
+        if let Phase::Up(up) = &self.conns[i].phase
+            && !up.draining
+        {
+            self.changed = true;
+        }
+        self.conns.remove(i);
+        true
+    }
+}
+
+/// The status of calls on a connection keep-alive closed.
+pub(crate) fn keep_alive_failed(timeout: Duration) -> Status {
+    Status::unavailable(format!(
+        "keepalive ping not acknowledged within {} ms",
+        timeout.as_millis()
+    ))
+}
+
+#[cfg(test)]
+mod tests;
