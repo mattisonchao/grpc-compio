@@ -1,5 +1,81 @@
 # Contributing to grpc-compio
 
+Thanks for helping. Issues and pull requests are welcome: bugs, gRPC features
+other implementations have and grpc-compio lacks, docs and examples. For a
+large change, open an issue first so we can agree on the shape.
+
+The development rules (code, style, per-core design, tests on both runtimes)
+are in [AGENTS.md](AGENTS.md), for people and coding agents alike. User guides
+and examples live in [skills/](skills/README.md). Security issues go through
+the private flow in [SECURITY.md](SECURITY.md), never a public issue.
+
+## Build and test
+
+You need stable Rust (1.88 or newer; `rust-toolchain.toml` picks stable) and
+[`just`](https://github.com/casey/just). Every task is a recipe; `just` lists
+them. The main ones:
+
+| Command | What it does |
+|---|---|
+| `just check` | What every change must pass: fmt, clippy, tests and docs on compio, the client-only and server-only builds, and clippy and tests on the deterministic simulator |
+| `just test [args]` | The tests on compio, all features |
+| `just sim-test [seeds]` | The tests on the deterministic simulator (64 seeds by default) |
+| `just sim-replay <seed> [filter]` | Replay one failing simulator seed exactly |
+| `just test-polling` | grpc-compio's tests on compio's polling driver alone (io_uring off) |
+| `just features-check` | Build, lint and test with only the client, then only the server |
+| `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
+
+Use the recipes rather than raw cargo commands: the simulator needs both
+`RUSTFLAGS` and `RUSTDOCFLAGS` set, which they do.
+
+Every feature is tested on both runtimes: on compio with real sockets, and on
+the simulator through `grpc_compio::rt::test`, which runs a test once on
+compio and once per simulator seed. A simulator failure prints its seed;
+`just sim-replay <seed> <test>` replays it exactly.
+
+The interop run needs Go, Docker (for gRPC C++), and cmake with a C++ compiler
+(for grpc-rust); [interop/README.md](interop/README.md) says how to build the
+peers and run single cases. Run it when you change anything on the wire.
+
+## Pull requests
+
+`main` is protected: nothing is pushed to it directly, every change lands
+through a pull request.
+
+1. Fork the repository (or branch, if you have write access) and make your
+   change on a branch.
+2. Run `just check`. If you changed the public API, update the snapshots (see
+   below).
+3. Open a pull request against `main` and fill in the checklist. Pull requests
+   run a fast CI set on Linux; the required check is `ci-result`, which passes
+   when every job passed. Fix failures by pushing to the same branch.
+4. Once CI is green and the change is reviewed, it is merged by rebase (with
+   auto-merge, `gh pr merge --auto --rebase`). Pushes to `main` then run the
+   full matrix: macOS, arm64, and 1024 simulator seeds per test.
+
+Keep a pull request to one topic: a fix, a feature, a refactor. Several small
+pull requests are easier to review than one large one.
+
+## Commits
+
+- Small commits, one logical change each. The message starts with the area
+  (`client: ...`, `server: ...`, `xds: ...`, `docs: ...`, `ci: ...`) and says
+  what changed; the body says why.
+- Sign off every commit (`git commit -s`), certifying the
+  [Developer Certificate of Origin](https://developercertificate.org/).
+- All code is your own: don't copy code, comments or tests from other gRPC
+  implementations. Specs, gRFCs and observed behaviour are fine (AGENTS.md has
+  the details).
+- Main always builds and passes every check.
+
+## Release notes
+
+There is no changelog file. Each release has its notes on
+[GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases),
+written from the release-note line in each pull request. A change that breaks
+anything also says what users should do, for the release's **Upgrading**
+section. [STABILITY.md](STABILITY.md) says what a release may break.
+
 ## Public API snapshots
 
 Every published crate has a snapshot of its public API in `api/<crate>.txt`,

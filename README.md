@@ -100,7 +100,7 @@ Next: [getting started](skills/getting-started/SKILL.md) builds a server and a c
 
 ### Contributing
 
-Issues and pull requests are welcome. Run `just check` before sending a change: it runs formatting, clippy, the tests on compio and on the deterministic simulator, and the docs build. The full development rules are in [AGENTS.md](AGENTS.md).
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers building, testing and the pull request flow; the development rules are in [AGENTS.md](AGENTS.md). [STABILITY.md](STABILITY.md) says what each release may break, and [SECURITY.md](SECURITY.md) how to report a vulnerability privately.
 
 ### License
 
