@@ -8,6 +8,8 @@
 //! PROTOCOL-HTTP2.md. gRPC C++, grpc-go and tonic were seen to give the same
 //! codes, except where a test says otherwise.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -234,3 +236,75 @@ fn an_unknown_or_unparseable_grpc_status_is_unknown() {
         c.inner().close();
     });
 }
+
+/// A stream reset before the response maps as PROTOCOL-HTTP2.md's table
+/// says. (REFUSED_STREAM is retried; see `client_events`.)
+#[test]
+fn a_reset_stream_maps_to_a_code() {
+    rt::test(|| async {
+        let c = client(serve().await);
+        let table = [
+            (h2::Reason::NO_ERROR, Code::Internal),
+            (h2::Reason::PROTOCOL_ERROR, Code::Internal),
+            (h2::Reason::INTERNAL_ERROR, Code::Internal),
+            // grpc-go was seen to give RESOURCE_EXHAUSTED.
+            (h2::Reason::FLOW_CONTROL_ERROR, Code::Internal),
+            (h2::Reason::CANCEL, Code::Cancelled),
+            (h2::Reason::ENHANCE_YOUR_CALM, Code::ResourceExhausted),
+            (h2::Reason::INADEQUATE_SECURITY, Code::PermissionDenied),
+            // tonic was seen to give UNKNOWN.
+            (h2::Reason::HTTP_1_1_REQUIRED, Code::Internal),
+        ];
+        for (reason, code) in table {
+            let status = fails(&c, &format!("reset-{}", u32::from(reason))).await;
+            assert_eq!(status.code(), code, "{reason:?}: {status:?}");
+        }
+        c.inner().close();
+    });
+}
+
+/// A server that takes each connection's first call, then sends GOAWAY
+/// (NO_ERROR, naming that call as processed) and closes the connection
+/// without answering it.
+async fn go_away_after_the_first_call(calls: Rc<Cell<usize>>) -> std::net::SocketAddr {
+    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt::spawn(async move {
+        while let Ok((io, _)) = listener.accept().await {
+            let calls = calls.clone();
+            rt::spawn(async move {
+                let Ok(mut conn) = h2::server::handshake(io).await else {
+                    return;
+                };
+                let Some(Ok((_request, respond))) = conn.accept().await else {
+                    return;
+                };
+                calls.set(calls.get() + 1);
+                conn.abrupt_shutdown(h2::Reason::NO_ERROR);
+                // Drives the connection until the GOAWAY is out and it
+                // closes; the call is never answered.
+                while let Some(Ok(_)) = conn.accept().await {}
+                drop(respond);
+            })
+            .detach();
+        }
+    })
+    .detach();
+    addr
+}
+
+/// A call the server took and then dropped with its connection (GOAWAY,
+/// then close) fails with UNAVAILABLE, and is not retried: the server may
+/// have run it.
+#[test]
+fn a_call_lost_to_goaway_is_unavailable() {
+    rt::test(|| async {
+        let calls = Rc::new(Cell::new(0));
+        let c = client(go_away_after_the_first_call(calls.clone()).await);
+        let status = fails(&c, "unary").await;
+        assert_eq!(status.code(), Code::Unavailable, "{status:?}");
+        assert_eq!(calls.get(), 1, "the call was not sent again");
+        c.inner().close();
+    });
