@@ -185,6 +185,7 @@ pub(crate) trait CallHandle {
         &self,
         cx: &mut std::task::Context<'_>,
         message: &mut Option<(Bytes, bool)>,
+        plain: Option<&Bytes>,
     ) -> std::task::Poll<Result<(), Status>>;
     fn fail(&self, status: Status) -> Status;
     fn request_headers(&self);
@@ -214,8 +215,9 @@ impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
         &self,
         cx: &mut std::task::Context<'_>,
         message: &mut Option<(Bytes, bool)>,
+        plain: Option<&Bytes>,
     ) -> std::task::Poll<Result<(), Status>> {
-        self.borrow_mut().poll_send(cx, message)
+        self.borrow_mut().poll_send(cx, message, plain)
     }
 
     fn request_headers(&self) {
@@ -339,18 +341,33 @@ impl Responses {
     /// transport has room, and before the call's status; this waits while
     /// about 32 KiB is queued.
     pub async fn send(&mut self, message: Bytes) -> Result<(), Status> {
-        self.send_message(message, false).await
+        self.send_message(message, false, None).await
     }
 
     /// Sends `message`, already compressed with the encoding that the
     /// response metadata names in `grpc-encoding`, with the compressed flag.
     pub async fn send_compressed(&mut self, message: Bytes) -> Result<(), Status> {
-        self.send_message(message, true).await
+        self.send_message(message, true, None).await
     }
 
-    async fn send_message(&mut self, message: Bytes, compressed: bool) -> Result<(), Status> {
+    /// Sends `message`, compressed from `plain`, which the server's
+    /// observer sees.
+    pub(crate) async fn send_compressed_from(
+        &mut self,
+        message: Bytes,
+        plain: &Bytes,
+    ) -> Result<(), Status> {
+        self.send_message(message, true, Some(plain)).await
+    }
+
+    async fn send_message(
+        &mut self,
+        message: Bytes,
+        compressed: bool,
+        plain: Option<&Bytes>,
+    ) -> Result<(), Status> {
         let mut message = Some((message, compressed));
-        poll_fn(|cx| self.call.poll_send(cx, &mut message)).await
+        poll_fn(|cx| self.call.poll_send(cx, &mut message, plain)).await
     }
 }
 

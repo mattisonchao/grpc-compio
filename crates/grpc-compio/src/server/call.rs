@@ -163,20 +163,26 @@ impl<S: ServerStream> CallState<S> {
             return Poll::Ready(Err(self.fail(status)));
         }
         self.give_back(false);
-        if message.is_some()
-            && let Some(observed) = &self.observed
-        {
-            observed.received(self.inbound.deframer.last_wire_len());
+        if let Some(observed) = &self.observed {
+            match &message {
+                Some(message) => {
+                    observed.received(message, self.inbound.deframer.last_wire_len());
+                }
+                None => observed.request_end(),
+            }
         }
         Poll::Ready(Ok(message))
     }
 
     /// Queues `message` (bytes, compressed) once the outbox has room. A
-    /// message after the call ended or failed is dropped quietly.
+    /// message after the call ended or failed is dropped quietly. `plain`
+    /// is a compressed message's bytes before compression, for the
+    /// observer.
     pub(crate) fn poll_send(
         &mut self,
         cx: &mut Context<'_>,
         message: &mut Option<(Bytes, bool)>,
+        plain: Option<&Bytes>,
     ) -> Poll<Result<(), Status>> {
         if self.finished || self.failed.is_some() {
             *message = None;
@@ -191,11 +197,21 @@ impl<S: ServerStream> CallState<S> {
             return Poll::Ready(Ok(()));
         };
         let size = bytes.len();
+        // Kept for the observer only (a reference count, not a copy).
+        let seen = match (&self.observed, compressed) {
+            (None, _) => None,
+            (Some(_), false) => Some(bytes.clone()),
+            (Some(_), true) => plain.cloned(),
+        };
         if let Err(status) = outbound.outbox.push(bytes, compressed) {
             return Poll::Ready(Err(self.fail(status)));
         }
         if let Some(observed) = &self.observed {
-            observed.sent(size);
+            // The headers go out with the first message, before it.
+            if self.outbound.head != Head::Sent {
+                observed.response_headers(&mut self.outbound.metadata);
+            }
+            observed.sent(seen.as_deref(), size);
         }
         Poll::Ready(Ok(()))
     }
@@ -308,6 +324,9 @@ impl<S: ServerStream> CallState<S> {
     /// client is gone.
     fn send_head(&mut self) -> bool {
         let mut head = Response::new(());
+        if let Some(observed) = &self.observed {
+            observed.response_headers(&mut self.outbound.metadata);
+        }
         *head.headers_mut() = std::mem::take(&mut self.outbound.metadata);
         head.headers_mut()
             .insert(CONTENT_TYPE, self.outbound.content_type.clone());
@@ -349,7 +368,7 @@ impl<S: ServerStream> CallState<S> {
                     trace.end(&status);
                 }
                 if let Some(observed) = self.observed.take() {
-                    observed.end(&status);
+                    observed.end_cancelled(&status);
                 }
                 return;
             }

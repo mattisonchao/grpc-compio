@@ -1,6 +1,8 @@
 //! Call observers: sync hooks at the start and end of each call on a
-//! server, for metrics and tracing.
+//! server, and at each event in between, for metrics, tracing and logging.
 
+use std::cell::Cell;
+use std::fmt;
 use std::net::SocketAddr;
 use std::time::Duration;
 #[cfg(feature = "server")]
@@ -60,6 +62,10 @@ pub trait CallObserver: 'static {
 }
 
 /// One call, from its start to its end, as a [`CallObserver`] follows it.
+///
+/// Every hook but [`on_end`](CallSpan::on_end) has an empty default. The
+/// hooks that carry bytes see the bytes the call has anyway: nothing is
+/// copied for them.
 pub trait CallSpan: 'static {
     /// The handler took a request message.
     fn on_message_received(&self) {}
@@ -84,6 +90,41 @@ pub trait CallSpan: 'static {
         self.on_message_sent();
     }
 
+    /// The handler took the request message `message`: its serialized
+    /// bytes, decompressed, without the gRPC prefix. Called right before
+    /// [`on_message_received`](CallSpan::on_message_received).
+    fn on_request_message(&self, message: &[u8]) {
+        let _ = message;
+    }
+
+    /// The handler read past the last request message: the client ended
+    /// the request (half-close). Called at most once, after every request
+    /// message the handler took.
+    fn on_request_end(&self) {}
+
+    /// The response headers are settled, with the handler's `metadata`:
+    /// they go out now, or with the first response message, which comes
+    /// right after. Not called for a response that is only a status
+    /// (Trailers-Only).
+    fn on_response_headers(&self, metadata: &MetadataMap) {
+        let _ = metadata;
+    }
+
+    /// The response message `message` went out to the transport: its
+    /// serialized bytes, before compression, without the gRPC prefix.
+    /// Called right before [`on_message_sent`](CallSpan::on_message_sent),
+    /// except for a message the handler compressed itself
+    /// ([`Responses::send_compressed`](crate::server::Responses::send_compressed)),
+    /// whose plain bytes the server never sees.
+    fn on_response_message(&self, message: &[u8]) {
+        let _ = message;
+    }
+
+    /// The client reset the call or the connection broke: nothing more is
+    /// sent. Called right before [`on_end`](CallSpan::on_end), which then
+    /// has `Cancelled`.
+    fn on_cancel(&self) {}
+
     /// The call ended, `elapsed` after it started. Called exactly once per
     /// call, with the status the client was sent: the handler's or an
     /// interceptor's, `DeadlineExceeded` when the deadline passed, or
@@ -96,15 +137,29 @@ pub trait CallSpan: 'static {
 #[derive(Debug)]
 pub struct CallInfo<'a> {
     method: &'a str,
+    authority: Option<&'a str>,
     metadata: &'a MetadataMap,
     peer: Option<SocketAddr>,
     call_type: Option<CallType>,
+    deadline: Option<Instant>,
 }
 
 impl<'a> CallInfo<'a> {
     /// The path the call names: `/package.Service/Method`.
     pub fn method(&self) -> &'a str {
         self.method
+    }
+
+    /// The authority the call names (`:authority`, as `host:port`), when
+    /// it has one.
+    pub fn authority(&self) -> Option<&'a str> {
+        self.authority
+    }
+
+    /// When the call's deadline passes: the client's `grpc-timeout` or the
+    /// server's own cap, whichever comes first.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.deadline
     }
 
     /// The call's request metadata, as the client sent it.
@@ -168,19 +223,38 @@ impl<O: CallObserver> DynObserver for O {
 
 #[cfg(feature = "server")]
 trait DynSpan {
-    fn received(&self, size: usize);
-    fn sent(&self, size: usize);
+    fn received(&self, message: &[u8], size: usize);
+    fn sent(&self, message: Option<&[u8]>, size: usize);
+    fn request_end(&self);
+    fn response_headers(&self, metadata: &MetadataMap);
+    fn cancel(&self);
     fn end(self: Box<Self>, status: &Status, elapsed: Duration);
 }
 
 #[cfg(feature = "server")]
 impl<S: CallSpan> DynSpan for S {
-    fn received(&self, size: usize) {
+    fn received(&self, message: &[u8], size: usize) {
+        self.on_request_message(message);
         self.on_message_received_bytes(size);
     }
 
-    fn sent(&self, size: usize) {
+    fn sent(&self, message: Option<&[u8]>, size: usize) {
+        if let Some(message) = message {
+            self.on_response_message(message);
+        }
         self.on_message_sent_bytes(size);
+    }
+
+    fn request_end(&self) {
+        self.on_request_end();
+    }
+
+    fn response_headers(&self, metadata: &MetadataMap) {
+        self.on_response_headers(metadata);
+    }
+
+    fn cancel(&self) {
+        self.on_cancel();
     }
 
     fn end(self: Box<Self>, status: &Status, elapsed: Duration) {
@@ -215,6 +289,7 @@ impl Observer {
         &self,
         head: &mut http::request::Parts,
         call_type: Option<CallType>,
+        deadline: Option<Instant>,
     ) -> Option<ObservedCall> {
         let observer = self.0.as_ref()?;
         // From when the request head arrived, as the deadline: a call that
@@ -227,18 +302,22 @@ impl Observer {
         let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
         let info = CallInfo {
             method: head.uri.path(),
+            authority: head.uri.authority().map(|a| a.as_str()),
             metadata: &metadata,
             peer: head
                 .extensions
                 .get::<ConnectInfo>()
                 .and_then(|info| info.remote),
             call_type,
+            deadline,
         };
         let span = observer.start(&info);
         head.headers = metadata.into_headers();
         Some(ObservedCall {
             span: Some(span),
             start,
+            request_ended: Cell::new(false),
+            headers_seen: Cell::new(false),
         })
     }
 }
@@ -249,25 +328,58 @@ impl Observer {
 pub(crate) struct ObservedCall {
     span: Option<Box<dyn DynSpan>>,
     start: Instant,
+    request_ended: Cell<bool>,
+    headers_seen: Cell<bool>,
 }
 
 #[cfg(feature = "server")]
 impl ObservedCall {
-    /// A request message of `size` bytes on the wire was taken.
-    pub(crate) fn received(&self, size: usize) {
+    /// The handler took `message` (decompressed), which was `size` bytes on
+    /// the wire.
+    pub(crate) fn received(&self, message: &[u8], size: usize) {
         if let Some(span) = &self.span {
-            span.received(size);
+            span.received(message, size);
         }
     }
 
-    /// A response message of `size` bytes on the wire went out.
-    pub(crate) fn sent(&self, size: usize) {
+    /// A response message of `size` bytes on the wire went out; `message`
+    /// is its plain bytes when the server has them.
+    pub(crate) fn sent(&self, message: Option<&[u8]>, size: usize) {
         if let Some(span) = &self.span {
-            span.sent(size);
+            span.sent(message, size);
+        }
+    }
+
+    /// The handler read the end of the request; only the first time counts.
+    pub(crate) fn request_end(&self) {
+        if let Some(span) = &self.span
+            && !self.request_ended.replace(true)
+        {
+            span.request_end();
+        }
+    }
+
+    /// The response headers are settled, with `metadata`: they go out now,
+    /// or with the message being queued. Only the first time counts.
+    pub(crate) fn response_headers(&self, metadata: &mut http::HeaderMap) {
+        if let Some(span) = &self.span
+            && !self.headers_seen.replace(true)
+        {
+            let seen = MetadataMap::from_headers(std::mem::take(metadata));
+            span.response_headers(&seen);
+            *metadata = seen.into_headers();
         }
     }
 
     pub(crate) fn end(mut self, status: &Status) {
+        self.end_with(status);
+    }
+
+    /// The client is gone: the call ends `status` (`Cancelled`).
+    pub(crate) fn end_cancelled(mut self, status: &Status) {
+        if let Some(span) = &self.span {
+            span.cancel();
+        }
         self.end_with(status);
     }
 

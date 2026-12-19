@@ -550,7 +550,7 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         .get::<CallArrived>()
         .map(|arrived| arrived.0);
     let mut trace = CallTrace::server(path, peer, call_type, parent, arrived);
-    let observed = routes.observer.start(&mut head, call_type);
+    let observed = routes.observer.start(&mut head, call_type, deadline);
     // The authorization policy comes first: a denied client learns nothing
     // about which methods exist.
     let denied = crate::authz::check(&routes.authz, &head).err();

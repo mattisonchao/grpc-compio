@@ -313,7 +313,9 @@ impl<C: Codec> Grpc<C> {
             None => call.responses.send(bytes).await,
             Some(encoding) => {
                 let compressed = compress(encoding, &bytes)?;
-                call.responses.send_compressed(compressed).await
+                call.responses
+                    .send_compressed_from(compressed, &bytes)
+                    .await
             }
         }
     }
