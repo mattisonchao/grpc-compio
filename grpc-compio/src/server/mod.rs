@@ -112,6 +112,13 @@ impl Call {
             std::mem::take(&mut self.head.extensions),
         )
     }
+
+    /// Puts back request headers and extensions, as an interceptor left
+    /// them.
+    pub(crate) fn set_parts(&mut self, headers: HeaderMap, extensions: Extensions) {
+        self.head.headers = headers;
+        self.head.extensions = extensions;
+    }
 }
 
 /// The calls a handle can make on a running call: object-safe, so `Call`
