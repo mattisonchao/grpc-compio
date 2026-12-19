@@ -44,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: --cfg grpc_compio_sim -D warnings
+      RUSTDOCFLAGS: --cfg grpc_compio_sim
       GRPC_COMPIO_SIM_SEEDS: "200"
     steps:
       - uses: actions/checkout@v4
