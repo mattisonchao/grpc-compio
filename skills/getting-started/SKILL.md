@@ -1,4 +1,9 @@
-# Quickstart
+---
+name: getting-started
+description: Install grpc-compio and write a first gRPC server and client with code generation. Use when starting a new grpc-compio project.
+---
+
+# Getting started
 
 `build.rs`:
 

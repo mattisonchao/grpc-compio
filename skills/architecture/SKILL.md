@@ -1,3 +1,8 @@
+---
+name: architecture
+description: How grpc-compio works inside: one runtime per core, the life of a call, flow control, deadlines, shutdown and testing. Use when reasoning about behaviour or performance.
+---
+
 # Architecture
 
 How grpc-compio works, and what you can rely on when you build on it.
