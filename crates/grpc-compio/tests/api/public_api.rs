@@ -181,6 +181,7 @@ use grpc_compio::transport::Router as _;
 use grpc_compio::transport::Server as _;
 #[cfg(all(feature = "server", feature = "tls"))]
 use grpc_compio::transport::ServerTlsConfig as _;
+use grpc_compio::transport::TcpKeepalive as _;
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 use grpc_compio::transport::serve_per_core as _;
 

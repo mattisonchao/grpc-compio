@@ -6,6 +6,7 @@ use crate::common;
 
 use std::cell::Cell;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use common::Trigger;
 use futures_util::StreamExt;
@@ -13,7 +14,7 @@ use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{Error, Listener, Server};
+use grpc_compio::transport::{Error, Listener, ListenerOptions, Server, TcpKeepalive};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -364,5 +365,32 @@ fn unix_idle_connection_is_closed() {
         let path = socket_path();
         let listener = Listener::bind_unix(&path).await.unwrap();
         idle_connection_is_closed(listener, unix_channel(&path)).await;
+    });
+}
+
+/// TCP options on both ends change nothing about the calls; the simulated
+/// network ignores them, and on compio tcp_options.rs reads them back.
+#[test]
+fn tcp_options_on_both_ends_change_no_call() {
+    rt::test(|| async {
+        let keepalive = TcpKeepalive::new(Duration::from_secs(15))
+            .interval(Duration::from_secs(15))
+            .retries(9);
+        let options = ListenerOptions::new()
+            .tcp_nodelay(false)
+            .tcp_keepalive(Some(keepalive));
+        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), options)
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = serve(listener);
+        let channel = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .tcp_nodelay(false)
+            .tcp_keepalive(Some(keepalive))
+            .connect_lazy();
+        assert_eq!(echo(channel.clone()).await.unwrap(), 1);
+        channel.close();
+        server.shutdown().await;
     });
 }

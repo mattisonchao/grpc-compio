@@ -1,0 +1,256 @@
+//! TCP options on the connections a server accepts and a client dials:
+//! `TCP_NODELAY` (on by default) and keep-alive (off by default, with the
+//! idle time, interval and probe count set when on). The test reads them
+//! back from the live sockets. On compio only: the simulated network has no
+//! sockets and ignores the options.
+#![cfg(not(grpc_compio_sim))]
+// Reading the options means borrowing the process's own socket descriptors.
+#![allow(unsafe_code)]
+
+use std::net::SocketAddr;
+use std::os::fd::BorrowedFd;
+use std::time::Duration;
+
+use grpc_compio::client::Endpoint;
+use grpc_compio::server::{Call, NamedService, Service};
+use grpc_compio::transport::{Listener, ListenerOptions, Server, TcpKeepalive};
+use grpc_compio::{Status, rt};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use crate::common::Trigger;
+
+/// The client connection preface and an empty SETTINGS frame.
+const PREFACE_AND_SETTINGS: &[u8] =
+    b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00";
+
+/// Answers every call with OK.
+struct Okay;
+
+impl NamedService for Okay {
+    const NAME: &'static str = "test.Okay";
+}
+
+impl Service for Okay {
+    async fn call(&self, _call: Call) -> Status {
+        Status::ok("")
+    }
+}
+
+/// The options read from one socket.
+#[derive(Debug, PartialEq)]
+struct Options {
+    nodelay: bool,
+    /// Idle time, interval and probe count, when keep-alive is on.
+    keepalive: Option<(Duration, Duration, u32)>,
+}
+
+/// The options of this process's TCP socket from `local` to `peer`.
+fn options_of(local: SocketAddr, peer: SocketAddr) -> Option<Options> {
+    for raw in 0..4096 {
+        // SAFETY: the descriptor is only borrowed for the calls below, and
+        // fcntl first checks that it is open.
+        if unsafe { libc::fcntl(raw, libc::F_GETFD) } == -1 {
+            continue;
+        }
+        let fd = unsafe { BorrowedFd::borrow_raw(raw) };
+        let socket = socket2::SockRef::from(&fd);
+        let (Ok(l), Ok(p)) = (socket.local_addr(), socket.peer_addr()) else {
+            continue;
+        };
+        if l.as_socket() != Some(local) || p.as_socket() != Some(peer) {
+            continue;
+        }
+        let keepalive = socket.keepalive().unwrap().then(|| {
+            (
+                socket.tcp_keepalive_time().unwrap(),
+                socket.tcp_keepalive_interval().unwrap(),
+                socket.tcp_keepalive_retries().unwrap(),
+            )
+        });
+        return Some(Options {
+            nodelay: socket.tcp_nodelay().unwrap(),
+            keepalive,
+        });
+    }
+    None
+}
+
+/// Polls until the socket from `local` to `peer` exists.
+async fn wait_options(local: SocketAddr, peer: SocketAddr) -> Options {
+    for _ in 0..500 {
+        if let Some(options) = options_of(local, peer) {
+            return options;
+        }
+        rt::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no socket from {local} to {peer}");
+}
+
+/// Serves on a listener bound with `options`, opens one connection to it,
+/// and reads the options of the socket the server accepted.
+async fn accepted_with(options: ListenerOptions) -> Options {
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), options)
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Trigger::default();
+    let mut builder = Server::builder();
+    let router = builder.add_service(Okay);
+    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let mut client = rt::TcpStream::connect(addr).await.unwrap();
+    // The server sets the options when it takes the connection, which may
+    // be after the kernel has handed over the socket: wait until it has
+    // answered the HTTP/2 preface (with its SETTINGS).
+    client.write_all(PREFACE_AND_SETTINGS).await.unwrap();
+    let mut settings = [0; 9];
+    client.read_exact(&mut settings).await.unwrap();
+    let options = wait_options(addr, client.local_addr()).await;
+    drop(client);
+    stop.fire();
+    serving.await.unwrap().unwrap();
+    options
+}
+
+/// Dials a server with `endpoint`'s options and reads the options of the
+/// client's socket.
+async fn dialed_with(configure: impl FnOnce(Endpoint) -> Endpoint) -> Options {
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Trigger::default();
+    let mut builder = Server::builder();
+    let router = builder.add_service(Okay);
+    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    let endpoint = configure(Endpoint::from_shared(format!("http://{addr}")).unwrap());
+    let channel = endpoint.connect().await.unwrap();
+    // The client's socket is the one to the server's address that doesn't
+    // start there.
+    let mut found = None;
+    for _ in 0..500 {
+        if let Some(local) = client_local_addr(addr) {
+            found = options_of(local, addr);
+            break;
+        }
+        rt::sleep(Duration::from_millis(10)).await;
+    }
+    channel.close();
+    stop.fire();
+    serving.await.unwrap().unwrap();
+    found.expect("the client's socket")
+}
+
+/// The local address of this process's socket connected to `server` from
+/// another address (the client's end).
+fn client_local_addr(server: SocketAddr) -> Option<SocketAddr> {
+    for raw in 0..4096 {
+        // SAFETY: as in options_of.
+        if unsafe { libc::fcntl(raw, libc::F_GETFD) } == -1 {
+            continue;
+        }
+        let fd = unsafe { BorrowedFd::borrow_raw(raw) };
+        let socket = socket2::SockRef::from(&fd);
+        let (Ok(l), Ok(p)) = (socket.local_addr(), socket.peer_addr()) else {
+            continue;
+        };
+        if p.as_socket() == Some(server) && l.as_socket() != Some(server) {
+            return l.as_socket();
+        }
+    }
+    None
+}
+
+fn keepalive() -> TcpKeepalive {
+    TcpKeepalive::new(Duration::from_secs(21))
+        .interval(Duration::from_secs(7))
+        .retries(5)
+}
+
+#[test]
+fn accepted_connections_have_nodelay_and_no_keepalive_by_default() {
+    rt::test(|| async {
+        let options = accepted_with(ListenerOptions::new()).await;
+        assert_eq!(
+            options,
+            Options {
+                nodelay: true,
+                keepalive: None
+            }
+        );
+    });
+}
+
+#[test]
+fn accepted_connections_take_the_listener_options() {
+    rt::test(|| async {
+        let options = accepted_with(ListenerOptions::new().tcp_keepalive(Some(keepalive()))).await;
+        assert_eq!(
+            options,
+            Options {
+                nodelay: true,
+                keepalive: Some((Duration::from_secs(21), Duration::from_secs(7), 5)),
+            }
+        );
+        let options = accepted_with(ListenerOptions::new().tcp_nodelay(false)).await;
+        assert!(!options.nodelay, "{options:?}");
+    });
+}
+
+#[test]
+fn dialed_connections_have_nodelay_and_no_keepalive_by_default() {
+    rt::test(|| async {
+        let options = dialed_with(|endpoint| endpoint).await;
+        assert_eq!(
+            options,
+            Options {
+                nodelay: true,
+                keepalive: None
+            }
+        );
+    });
+}
+
+#[test]
+fn dialed_connections_take_the_endpoint_options() {
+    rt::test(|| async {
+        let options = dialed_with(|endpoint| endpoint.tcp_keepalive(Some(keepalive()))).await;
+        assert_eq!(
+            options,
+            Options {
+                nodelay: true,
+                keepalive: Some((Duration::from_secs(21), Duration::from_secs(7), 5)),
+            }
+        );
+        let options = dialed_with(|endpoint| endpoint.tcp_nodelay(false)).await;
+        assert!(!options.nodelay, "{options:?}");
+    });
+}
+
+#[test]
+fn a_server_binding_its_own_listeners_takes_the_builder_options() {
+    let server = grpc_compio::transport::serve_per_core(1, "127.0.0.1:0".parse().unwrap(), |_| {
+        Server::builder()
+            .tcp_keepalive(Some(keepalive()))
+            .tcp_nodelay(false)
+            .add_service(Okay)
+    })
+    .unwrap();
+    let addr = server.local_addr();
+    let options = rt::block_on(async move {
+        let mut client = rt::TcpStream::connect(addr).await.unwrap();
+        client.write_all(PREFACE_AND_SETTINGS).await.unwrap();
+        let mut settings = [0; 9];
+        client.read_exact(&mut settings).await.unwrap();
+        wait_options(addr, client.local_addr()).await
+    });
+    server.shutdown();
+    server.join().unwrap();
+    assert_eq!(
+        options,
+        Options {
+            nodelay: false,
+            keepalive: Some((Duration::from_secs(21), Duration::from_secs(7), 5)),
+        }
+    );
+}
