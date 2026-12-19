@@ -132,8 +132,9 @@ pub fn jump_hash(mut key: u64, buckets: u32) -> u32 {
 /// The owner depends only on the key and the number of cores, so every core
 /// and every client computes the same answer with no shared table. The
 /// function is fixed and specified by [`mix64`] and [`jump_hash`]; clients in
-/// other languages can reimplement it. If `N` changes (a restart with more
-/// cores), only about `1 / N` of the keys move.
+/// other languages can reimplement it and check their results against the
+/// test vectors in this crate's `tests/data/placement_vectors.txt`. If `N`
+/// changes (a restart with more cores), only about `1 / N` of the keys move.
 ///
 /// A hash spreads keys evenly only when there are many keys per core. With
 /// few keys (8 shards on 8 cores, say), some cores usually get two or three
