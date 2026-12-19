@@ -29,6 +29,7 @@ pub mod resolver;
 pub mod resource;
 pub mod routing;
 pub mod session;
+pub mod server;
 
 #[cfg(test)]
 mod channel_tests;
