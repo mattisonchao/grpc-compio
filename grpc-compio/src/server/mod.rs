@@ -136,6 +136,7 @@ pub(crate) trait CallHandle {
         chunk: &mut Option<Chunk>,
     ) -> std::task::Poll<()>;
     fn fail(&self, status: Status) -> Status;
+    fn request_headers(&self);
     fn set_initial_metadata(&self, metadata: HeaderMap);
     fn set_max_message_len(&self, len: usize);
 }
@@ -162,6 +163,10 @@ impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
         chunk: &mut Option<Chunk>,
     ) -> std::task::Poll<()> {
         self.borrow_mut().poll_send(cx, chunk)
+    }
+
+    fn request_headers(&self) {
+        self.borrow_mut().request_headers();
     }
 
     fn fail(&self, status: Status) -> Status {
@@ -233,8 +238,16 @@ impl std::fmt::Debug for Responses {
 }
 
 impl Responses {
+    /// Sends the response headers (with the metadata set so far) now,
+    /// instead of with the first message. Streaming responses do this as
+    /// soon as the handler returns, so the client sees the headers even
+    /// before the first message.
+    pub fn send_headers(&mut self) {
+        self.call.request_headers();
+    }
+
     /// Sets the metadata sent in the response headers. Takes effect only
-    /// before the first message (or, with no message, in the Trailers-Only
+    /// before the headers go out (or, with no message, in the Trailers-Only
     /// response).
     pub fn set_metadata(&mut self, metadata: HeaderMap) {
         self.call.set_initial_metadata(metadata);

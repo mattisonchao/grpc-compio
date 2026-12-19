@@ -177,7 +177,8 @@ fn server_streaming_counts_and_fails_at_the_end() {
             a.trailers.is_some(),
             "status after messages goes in trailers"
         );
-        // Zero messages, then OK: Trailers-Only.
+        // Zero messages, then OK: the headers went out when the handler
+        // returned its stream, so the status comes in trailers.
         let a = call(
             &mut h2,
             request("/test.Stream/Count", &[]),
@@ -185,7 +186,7 @@ fn server_streaming_counts_and_fails_at_the_end() {
         )
         .await;
         assert_eq!(a.code(), Code::Ok);
-        assert!(a.trailers.is_none());
+        assert!(a.trailers.is_some());
         drop(h2);
         server.shutdown().await;
     });

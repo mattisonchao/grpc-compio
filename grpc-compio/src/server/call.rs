@@ -70,6 +70,8 @@ pub(crate) struct CallState<S: ServerStream> {
     reader: Option<Waker>,
     /// The response headers went out.
     headers_sent: bool,
+    /// The handler asked for the headers to go out before any message.
+    headers_requested: bool,
     /// The content type of the response.
     content_type: HeaderValue,
     /// Metadata for the response headers, set by the handler before its
@@ -96,6 +98,7 @@ impl<S: ServerStream> CallState<S> {
             held: 0,
             reader: None,
             headers_sent: false,
+            headers_requested: false,
             content_type,
             initial_metadata: HeaderMap::new(),
             outgoing: None,
@@ -137,16 +140,14 @@ impl<S: ServerStream> CallState<S> {
     /// after the response headers for the first one. Ready when the handler
     /// should be polled again.
     fn poll_outgoing(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.headers_requested && !self.headers_sent && !self.send_head() {
+            return Poll::Ready(());
+        }
         let Some(chunk) = self.outgoing.take() else {
             return Poll::Pending;
         };
-        if !self.headers_sent {
-            let head = response_head(&self.content_type, &mut self.initial_metadata);
-            if self.stream.send_headers(head, false).is_err() {
-                self.fail(Status::cancelled("the client is gone"));
-                return Poll::Ready(());
-            }
-            self.headers_sent = true;
+        if !self.headers_sent && !self.send_head() {
+            return Poll::Ready(());
         }
         match self.stream.poll_capacity(cx, chunk.remaining()) {
             Poll::Pending => {
@@ -224,6 +225,22 @@ impl<S: ServerStream> CallState<S> {
         status
     }
 
+    /// Sends the response headers now. False if the client is gone.
+    fn send_head(&mut self) -> bool {
+        let head = response_head(&self.content_type, &mut self.initial_metadata);
+        if self.stream.send_headers(head, false).is_err() {
+            self.fail(Status::cancelled("the client is gone"));
+            return false;
+        }
+        self.headers_sent = true;
+        true
+    }
+
+    /// Asks for the response headers to go out before the first message.
+    pub(crate) fn request_headers(&mut self) {
+        self.headers_requested = true;
+    }
+
     pub(crate) fn set_initial_metadata(&mut self, metadata: HeaderMap) {
         self.initial_metadata = metadata;
     }
@@ -272,6 +289,11 @@ impl<S: ServerStream> CallState<S> {
                 return;
             }
         };
+        // A streaming response asked for its headers first: send them now,
+        // so the status goes in trailers even with no message.
+        if self.headers_requested && !self.headers_sent && !self.send_head() {
+            return;
+        }
         if self.headers_sent {
             let mut trailers = HeaderMap::new();
             if status.add_header(&mut trailers).is_err() {
