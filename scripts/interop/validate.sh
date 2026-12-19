@@ -29,18 +29,21 @@ ALL_IMPLS=(go rust-tonic rust-grpc cpp compio)
 # failed; see interop/README.md.
 declare -A UNSUPPORTED=(
   [go]="cacheable_unary,max_concurrent_streams_connection_scaling,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,oauth2_auth_token"
-  [rust-tonic]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response,timeout_on_sleeping_server"
-  [rust-grpc]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response"
+  [rust-tonic]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response,timeout_on_sleeping_server,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
+  [rust-grpc]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
   [cpp]="cacheable_unary"
   [compio]=""
 )
 # Cases a server cannot serve at its pinned version. None of the official
 # servers fills in the peer socket address (fill_peer_socket_address), which
 # max_concurrent_streams_connection_scaling checks; grpc-compio's server must.
+# Only the C++ server compresses responses on request and rejects a
+# mis-flagged compressed stream message (the Go server checks unary only),
+# and the grpc-rust servers send no ORCA load reports.
 declare -A SERVER_UNSUPPORTED=(
-  [go]="max_concurrent_streams_connection_scaling"
-  [rust-tonic]="max_concurrent_streams_connection_scaling"
-  [rust-grpc]="max_concurrent_streams_connection_scaling"
+  [go]="max_concurrent_streams_connection_scaling,server_compressed_unary,client_compressed_streaming,server_compressed_streaming"
+  [rust-tonic]="max_concurrent_streams_connection_scaling,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
+  [rust-grpc]="max_concurrent_streams_connection_scaling,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
   [cpp]="max_concurrent_streams_connection_scaling"
   [compio]=""
 )
