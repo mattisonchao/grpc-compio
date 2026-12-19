@@ -30,16 +30,19 @@ type ResponseStream = LocalBoxStream<'static, Result<StreamingOutputCallResponse
 
 struct Interop;
 
-/// Copies the echo-initial header the client asked for onto `response`.
-fn echo_initial<T>(request: &MetadataMap, response: &mut Response<T>) {
+/// Echoes the headers the client asked for: echo-initial in `response`'s
+/// metadata, echo-trailing in its trailers.
+fn echo_metadata<T>(request: &MetadataMap, response: &mut Response<T>) {
     if let Some(v) = request.get(ECHO_INITIAL) {
         response.metadata_mut().insert(ECHO_INITIAL, v.clone());
+    }
+    if let Some(v) = request.get_bin(ECHO_TRAILING) {
+        response.trailers_mut().insert_bin(ECHO_TRAILING, v.clone());
     }
 }
 
 /// The status a request asks the server to end with, if any. It carries the
-/// echo-trailing header, the one place this server can send trailing
-/// metadata.
+/// echo-trailing header, as a failed call sends only its status's metadata.
 fn requested_status(status: Option<&EchoStatus>, request: &MetadataMap) -> Option<Status> {
     let status = status.filter(|s| s.code != 0)?;
     let mut metadata = MetadataMap::new();
@@ -84,7 +87,7 @@ async fn pause(params: &ResponseParameters) {
 impl TestService for Interop {
     async fn empty_call(&self, request: Request<Empty>) -> Result<Response<Empty>, Status> {
         let mut response = Response::new(Empty {});
-        echo_initial(request.metadata(), &mut response);
+        echo_metadata(request.metadata(), &mut response);
         Ok(response)
     }
 
@@ -102,7 +105,7 @@ impl TestService for Interop {
             payload: Some(payload(req.response_size)),
             ..Default::default()
         });
-        echo_initial(&metadata, &mut response);
+        echo_metadata(&metadata, &mut response);
         Ok(response)
     }
 
@@ -129,7 +132,7 @@ impl TestService for Interop {
         });
         let responses = responses.chain(stream::iter(status.map(Err)));
         let mut response = Response::new(responses.boxed_local());
-        echo_initial(&metadata, &mut response);
+        echo_metadata(&metadata, &mut response);
         Ok(response)
     }
 
@@ -147,7 +150,7 @@ impl TestService for Interop {
         let mut response = Response::new(StreamingInputCallResponse {
             aggregated_payload_size: size,
         });
-        echo_initial(&metadata, &mut response);
+        echo_metadata(&metadata, &mut response);
         Ok(response)
     }
 
@@ -194,7 +197,7 @@ impl TestService for Interop {
             }
         });
         let mut response = Response::new(responses.boxed_local());
-        echo_initial(&metadata, &mut response);
+        echo_metadata(&metadata, &mut response);
         Ok(response)
     }
 
@@ -216,7 +219,7 @@ impl TestService for Interop {
             Ok(output(&params, peer))
         });
         let mut response = Response::new(responses.boxed_local());
-        echo_initial(&metadata, &mut response);
+        echo_metadata(&metadata, &mut response);
         Ok(response)
     }
 
