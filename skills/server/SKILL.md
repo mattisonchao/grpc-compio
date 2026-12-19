@@ -147,6 +147,27 @@ flowchart LR
 - **Idle** counts from the last call ending (or from the handshake). It closes connections clients forgot.
 - **Age** makes clients reconnect so load balancers can spread them again; the ±10% jitter keeps connections made together from going together. Grace (if set) then bounds the drain.
 
+## When a handler panics
+
+A panic in a handler never reaches the client as success. The call ends `UNKNOWN` with "Unexpected error in RPC handling" (what gRPC C++ answers when a handler throws). The panic is logged with `tracing::error!` (the method and the panic message), and the panic hook still prints it. What happens next is the server's choice:
+
+```rust
+use grpc_compio::transport::{HandlerPanics, Server};
+
+// The default: the core goes on serving every other call.
+Server::builder().handler_panics(HandlerPanics::Answer);
+
+// Fail fast: after answering, the panic resumes on the core, so that
+// core's `serve` future panics with it. For state a panic may leave
+// half-updated.
+Server::builder().handler_panics(HandlerPanics::Propagate);
+```
+
+- `Answer` keeps serving, as gRPC C++ and tonic do. grpc-go instead crashes the process, unless a recovery interceptor catches the panic.
+- With `Propagate`, run `serve` as the core's main future, and a panic stops that core with its connections. Catching it around `serve` (`AssertUnwindSafe(serve).catch_unwind()`) gets the handler's panic payload.
+- The same applies on HTTP/2 and HTTP/3, on every core, on compio and under the deterministic simulator.
+- To answer with a status of your own instead, catch the panic in the handler (or in a wrapping `Service`) with `futures_util::FutureExt::catch_unwind`, and return that status.
+
 ## See also
 
 - [architecture](../architecture/SKILL.md): flow control, deadlines and cancellation inside a call.
