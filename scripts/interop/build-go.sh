@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds grpc-go's interop client and server at GRPC_GO_VERSION into
 # $INTEROP_CACHE/bin/go-interop-client and go-interop-server, and our health
-# and reflection peer (interop/go/introspect) into go-introspect.
+# and reflection peer (interop/go/introspect) into go-introspect, and our
+# CONNECT proxy (interop/go/connect-proxy) into go-connect-proxy.
 # Skips the interop binaries when they exist for that version; the peer is
 # small and always rebuilt, so edits to it take effect.
 set -euo pipefail
@@ -33,4 +34,10 @@ log "building the health and reflection peer against grpc-go ${GRPC_GO_VERSION}"
 mkdir -p "${src}/interop/compio_introspect"
 cp "${INTEROP_DIR}/go/introspect/main.go" "${src}/interop/compio_introspect/main.go"
 (cd "${src}" && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/go-introspect" ./interop/compio_introspect)
-log "grpc-go binaries: ${INTEROP_BIN}/go-interop-{client,server}, go-introspect"
+
+# Our CONNECT proxy for proxy.sh: standard library only, so it builds on
+# its own, outside any module.
+log "building the CONNECT proxy"
+CGO_ENABLED=0 GO111MODULE=off "${GO}" build -trimpath -o "${INTEROP_BIN}/go-connect-proxy" \
+  "${INTEROP_DIR}/go/connect-proxy/main.go"
+log "grpc-go binaries: ${INTEROP_BIN}/go-interop-{client,server}, go-introspect, go-connect-proxy"

@@ -118,6 +118,10 @@ interop *args: interop-build
 interop-retry *args: interop-build
     scripts/interop/retry.sh {{args}}
 
+# Run the HTTP CONNECT proxy cases through our proxy (build it with scripts/interop/build-go.sh).
+interop-proxy *args: interop-build
+    scripts/interop/proxy.sh {{args}}
+
 # Run the benchmarks against tonic.
 bench *args:
     benches/run.sh {{args}}
