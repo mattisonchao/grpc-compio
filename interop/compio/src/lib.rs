@@ -6,6 +6,11 @@ use std::collections::HashMap;
 #[allow(missing_docs, clippy::all)]
 pub mod pb {
     grpc_compio::include_proto!("grpc.testing");
+
+    /// The encoded `FileDescriptorSet` of `grpc/testing/test.proto` and the
+    /// files it imports, for reflection.
+    pub const FILE_DESCRIPTOR_SET: &[u8] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/grpc_testing.bin"));
 }
 
 /// Flags in the `--name=value` form that gRPC's interop binaries take.

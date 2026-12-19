@@ -925,6 +925,8 @@ dependencies = [
  "futures-util",
  "grpc-compio",
  "grpc-compio-build",
+ "grpc-compio-health",
+ "grpc-compio-reflection",
  "prost",
 ]
 

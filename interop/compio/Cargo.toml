@@ -16,11 +16,17 @@ path = "src/bin/client.rs"
 name = "interop-server"
 path = "src/bin/server.rs"
 
+[[bin]]
+name = "interop-introspect"
+path = "src/bin/introspect.rs"
+
 [dependencies]
 compio = { workspace = true, features = ["macros"] }
 futures-channel.workspace = true
 futures-util.workspace = true
 grpc-compio = { workspace = true, features = ["default"] }
+grpc-compio-health = { workspace = true, features = ["default"] }
+grpc-compio-reflection = { workspace = true, features = ["default"] }
 prost.workspace = true
 
 [build-dependencies]

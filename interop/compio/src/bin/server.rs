@@ -1,8 +1,9 @@
 //! grpc-compio's interop server: `grpc.testing.TestService` as gRPC's
-//! interop test descriptions define it.
+//! interop test descriptions define it, with the health service and
+//! reflection (v1 and v1alpha) for the health and reflection interop.
 //!
 //! ```text
-//! interop-server --port=10000
+//! interop-server --port=10000 [--max_concurrent_streams=N] [--health_status=NOT_SERVING]
 //! ```
 
 use std::collections::VecDeque;
@@ -15,13 +16,15 @@ use grpc_compio::metadata::MetadataMap;
 use grpc_compio::transport::Server;
 use grpc_compio::{Code, Request, Response, Status};
 
+use grpc_compio_health::{HealthReporter, HealthServer, ServingStatus};
 use grpc_compio_interop::pb::test_service_server::{TestService, TestServiceServer};
 use grpc_compio_interop::pb::{
     BoolValue, EchoStatus, Empty, ResponseParameters, SimpleRequest, SimpleResponse,
     StreamingInputCallRequest, StreamingInputCallResponse, StreamingOutputCallRequest,
     StreamingOutputCallResponse,
 };
-use grpc_compio_interop::{Flags, payload};
+use grpc_compio_interop::{Flags, payload, pb};
+use grpc_compio_reflection::server::Builder;
 
 const ECHO_INITIAL: &str = "x-grpc-test-echo-initial";
 const ECHO_TRAILING: &str = "x-grpc-test-echo-trailing-bin";
@@ -259,11 +262,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // max_concurrent_streams_connection_scaling needs a server that allows
     // two streams per connection (validate.sh passes 2).
     let max_streams: u32 = flags.num("max_concurrent_streams", 0)?;
+    // For the health interop (scripts/interop/introspect.sh): the status of
+    // the whole server and of grpc.testing.TestService.
+    let health_status = match flags.str("health_status", "SERVING") {
+        "SERVING" => ServingStatus::Serving,
+        "NOT_SERVING" => ServingStatus::NotServing,
+        other => return Err(format!("bad --health_status={other}").into()),
+    };
+    let health = HealthReporter::new();
+    health.set_service_status("", health_status);
+    health.set_service_status("grpc.testing.TestService", health_status);
+    let reflection = Builder::configure()
+        .register_encoded_file_descriptor_set(pb::FILE_DESCRIPTOR_SET)
+        .register_encoded_file_descriptor_set(grpc_compio_health::pb::FILE_DESCRIPTOR_SET)
+        .build()?;
     let addr: SocketAddr = format!("[::]:{port}").parse()?;
     eprintln!("grpc-compio interop server listening on {addr}");
     Server::builder()
         .max_concurrent_streams((max_streams > 0).then_some(max_streams))
         .add_service(TestServiceServer::new(Interop))
+        .add_service(HealthServer::new(health.service()))
+        .add_service(reflection.v1())
+        .add_service(reflection.v1alpha())
         .serve(addr)
         .await?;
     Ok(())
