@@ -288,9 +288,17 @@ fn server_metrics_fill_in() {
 
         // An update from another thread shows on the next call.
         let writer = server_metrics.clone();
-        std::thread::spawn(move || writer.set_cpu_utilization(0.3))
-            .join()
-            .unwrap();
+        let update = move || {
+            std::thread::spawn(move || writer.set_cpu_utilization(0.3))
+                .join()
+                .unwrap()
+        };
+        // compio-sim does not simulate threads: the thread runs outside the
+        // simulation, and is joined before the test goes on.
+        #[cfg(not(compio_sim))]
+        update();
+        #[cfg(compio_sim)]
+        compio_sim::outside_simulation(update);
         let response = client.unary(echo("none")).await.unwrap();
         let report = load_report(response.trailers().unwrap()).unwrap().unwrap();
         assert_eq!(report.cpu_utilization, 0.3);
@@ -579,6 +587,14 @@ fn recorder_is_absent_without_the_wrapper() {
 /// Runs the vendored `protoc` on the ORCA load report proto with `args`,
 /// feeding it `input`.
 fn protoc(args: &[&str], input: &[u8]) -> Vec<u8> {
+    // A host tool: under compio-sim it runs outside the simulation.
+    #[cfg(compio_sim)]
+    return compio_sim::outside_simulation(|| run_protoc(args, input));
+    #[cfg(not(compio_sim))]
+    run_protoc(args, input)
+}
+
+fn run_protoc(args: &[&str], input: &[u8]) -> Vec<u8> {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
