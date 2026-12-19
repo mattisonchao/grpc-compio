@@ -85,6 +85,12 @@ impl SubchannelHandle {
     /// come, and otherwise goes on the least busy.
     pub(crate) fn pick(&self) -> PickConn {
         let (conns, version) = self.conns.current();
+        // A connection that takes no new calls (GOAWAY, or making way for
+        // HTTP/3) is never picked, even before the driver has seen it: with
+        // no other, the call waits for the next connection.
+        if conns.open.iter().all(|conn| conn.is_ended()) {
+            return PickConn::None(version);
+        }
         let loads = conns.open.iter().map(|conn| {
             let open = u32::try_from(conn.load()).unwrap_or(u32::MAX);
             let limit = if conn.is_ended() {
