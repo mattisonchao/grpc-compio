@@ -428,7 +428,12 @@ fn connect_reports_failure() {
         let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
         assert!(endpoint.connect().await.is_err());
         assert!(Endpoint::from_shared("http://").is_err());
-        assert!(Endpoint::from_shared("https://example.com:1").is_err());
+        assert!(Endpoint::from_shared("ftp://example.com:1").is_err());
+        // `https` needs the tls feature.
+        assert_eq!(
+            Endpoint::from_shared("https://example.com:1").is_ok(),
+            cfg!(feature = "tls")
+        );
     });
 }
 

@@ -124,7 +124,7 @@ fn message_size_limits() {
 #[test]
 fn connect_fails_for_a_bad_endpoint() {
     rt::test(|| async {
-        let err = MathClient::connect("https://example.com:1")
+        let err = MathClient::connect("ftp://example.com:1")
             .await
             .unwrap_err();
         assert!(matches!(err, grpc_compio::transport::Error::InvalidUri(_)));

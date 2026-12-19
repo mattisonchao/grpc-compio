@@ -10,12 +10,15 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use common::*;
+use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{Certificate, Error, Identity, Server, ServerTlsConfig};
-use grpc_compio::{Code, Response, Status};
+use grpc_compio::transport::{
+    Certificate, ClientTlsConfig, Error, Identity, Server, ServerTlsConfig,
+};
+use grpc_compio::{Code, Request, Response, Status};
 use rcgen::{
     BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair, PKCS_ED25519,
 };
@@ -458,4 +461,203 @@ fn base64_decode(s: &str) -> Vec<u8> {
     base64::engine::general_purpose::STANDARD_NO_PAD
         .decode(s.trim_end_matches('='))
         .unwrap()
+}
+
+// --- grpc-compio's client ---------------------------------------------------
+
+type Client = grpc_compio::client::Grpc<Channel>;
+
+fn client_tls(pki: &Pki) -> ClientTlsConfig {
+    ClientTlsConfig::new().ca_certificate(Certificate::from_pem(&pki.ca))
+}
+
+fn client(addr: SocketAddr, tls: ClientTlsConfig) -> Client {
+    let endpoint = Endpoint::from_shared(format!("https://{addr}"))
+        .unwrap()
+        .tls_config(tls)
+        .unwrap();
+    Client::new(endpoint.connect_lazy())
+}
+
+async fn echo(client: &Client) -> Result<Response<Num>, Status> {
+    client
+        .unary(
+            Request::new(Num { value: 1 }),
+            "/test.Svc/Echo",
+            ProstCodec::<Num, Num>::default(),
+        )
+        .await
+}
+
+#[test]
+fn client_round_trip_over_tls() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = start_tls(tls_server(&pki)).await;
+            let c = client(server.addr, client_tls(&pki));
+            assert_eq!(echo(&c).await.unwrap().into_inner().value, -1);
+            // Again, on the same connection.
+            assert_eq!(echo(&c).await.unwrap().into_inner().value, -1);
+            server.shutdown().await;
+        }
+    });
+}
+
+#[test]
+fn client_mutual_tls_with_peer_certs() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = start_tls(mtls_server(&pki)).await;
+            let c = client(
+                server.addr,
+                client_tls(&pki).identity(pki.client.identity()),
+            );
+            let resp = echo(&c).await.unwrap();
+            let leaf = resp.metadata().get_bin("x-peer-cert-bin").unwrap();
+            assert_eq!(leaf.to_bytes().unwrap().as_ref(), pki.client.der().as_ref());
+            assert_eq!(resp.into_inner().value, 1);
+            // Without an identity, the server refuses the client.
+            let c = client(server.addr, client_tls(&pki));
+            assert_eq!(echo(&c).await.unwrap_err().code(), Code::Unavailable);
+            server.shutdown().await;
+        }
+    });
+}
+
+#[test]
+fn client_refuses_a_server_of_another_ca() {
+    let pki = Pki::new();
+    let other = Pki::new();
+    rt::test(|| {
+        let (pki, other) = (pki.clone(), other.clone());
+        async move {
+            let server = start_tls(tls_server(&pki)).await;
+            let err = echo(&client(server.addr, client_tls(&other)))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::Unavailable);
+            assert!(
+                err.message().contains("authentication handshake failed"),
+                "{err:?}"
+            );
+            assert!(err.message().contains("UnknownIssuer"), "{err:?}");
+            server.shutdown().await;
+        }
+    });
+}
+
+#[test]
+fn client_domain_name_overrides_the_host() {
+    let pki = Pki::with_server_names(&["elsewhere.example"]);
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = start_tls(tls_server(&pki)).await;
+            let err = echo(&client(server.addr, client_tls(&pki)))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::Unavailable);
+            let c = client(
+                server.addr,
+                client_tls(&pki).domain_name("elsewhere.example"),
+            );
+            assert_eq!(echo(&c).await.unwrap().into_inner().value, -1);
+            server.shutdown().await;
+        }
+    });
+}
+
+#[test]
+fn client_refuses_a_server_that_does_not_select_h2() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            // A TLS server with no ALPN at all.
+            let config = rustls::ServerConfig::builder_with_provider(provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![pki.server.der()],
+                    PrivateKeyDer::from_pem_slice(pki.server.key.as_bytes()).unwrap(),
+                )
+                .unwrap();
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+            let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap();
+            let addr = listener.local_addr().unwrap();
+            let serving = rt::spawn(async move {
+                let (tcp, _) = listener.accept().await.unwrap();
+                // The client may give up before the server's side is done.
+                let Ok(mut tls) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                // Hold the connection until the client gives up.
+                let mut buf = [0u8; 64];
+                while matches!(tls.read(&mut buf).await, Ok(n) if n > 0) {}
+            });
+            let err = echo(&client(addr, client_tls(&pki))).await.unwrap_err();
+            assert_eq!(err.code(), Code::Unavailable);
+            assert!(
+                err.message()
+                    .contains("credentials: cannot check peer: missing selected ALPN property"),
+                "{err:?}"
+            );
+            serving.await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn client_tls_against_a_plain_server_fails() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = start(Svc, Server::builder()).await;
+            let err = echo(&client(server.addr, client_tls(&pki)))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::Unavailable);
+            server.shutdown().await;
+        }
+    });
+}
+
+#[test]
+fn client_https_without_a_tls_config_fails() {
+    rt::test(|| async {
+        let server = start(Svc, Server::builder()).await;
+        let endpoint = Endpoint::from_shared(format!("https://{}", server.addr)).unwrap();
+        let err = echo(&Client::new(endpoint.connect_lazy()))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert!(err.message().contains("TLS config"), "{err:?}");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn bad_client_configs_are_refused_up_front() {
+    let pki = Pki::new();
+    let endpoint = Endpoint::from_static("https://localhost:1");
+    let no_ca = endpoint.clone().tls_config(ClientTlsConfig::new());
+    assert!(matches!(no_ca, Err(Error::Tls(_))));
+    let bad_ca = endpoint
+        .clone()
+        .tls_config(ClientTlsConfig::new().ca_certificate(Certificate::from_pem("junk")));
+    assert!(matches!(bad_ca, Err(Error::Tls(_))));
+    let bad_identity = endpoint
+        .clone()
+        .tls_config(client_tls(&pki).identity(Identity::from_pem(&pki.client.cert, "junk")));
+    assert!(matches!(bad_identity, Err(Error::Tls(_))));
+    let bad_name = endpoint.tls_config(client_tls(&pki).domain_name("not a name"));
+    assert!(matches!(bad_name, Err(Error::Tls(_))));
 }

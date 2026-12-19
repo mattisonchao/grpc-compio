@@ -48,6 +48,8 @@ pub struct Endpoint {
     stream_window: u32,
     connection_window: u32,
     user_agent: HeaderValue,
+    #[cfg(feature = "tls")]
+    tls: Option<crate::transport::tls::ClientTls>,
 }
 
 impl Endpoint {
@@ -60,6 +62,8 @@ impl Endpoint {
         }
         match uri.scheme_str() {
             Some("http") | None => {}
+            #[cfg(feature = "tls")]
+            Some("https") => {}
             Some(other) => {
                 return Err(Error::InvalidUri(format!(
                     "{uri}: scheme {other} is not supported yet"
@@ -81,6 +85,8 @@ impl Endpoint {
             stream_window: 1024 * 1024,
             connection_window: 16 * 1024 * 1024,
             user_agent: default_user_agent(),
+            #[cfg(feature = "tls")]
+            tls: None,
         }
     }
 
@@ -203,6 +209,37 @@ impl Endpoint {
         Ok(self)
     }
 
+    /// Dials with TLS, using `config`.
+    ///
+    /// The server must select HTTP/2 with ALPN, as grpc-go requires. An
+    /// `https` endpoint needs this; an `http` one with it uses TLS too.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Tls`] if there is no CA certificate, a certificate or key
+    /// doesn't parse, or the server name is invalid.
+    #[cfg(feature = "tls")]
+    pub fn tls_config(mut self, config: crate::transport::ClientTlsConfig) -> Result<Self, Error> {
+        self.tls = Some(config.build(self.uri.host().unwrap_or_default())?);
+        Ok(self)
+    }
+
+    /// The TLS to dial with, if any.
+    #[cfg(feature = "tls")]
+    pub(crate) fn tls(&self) -> Option<&crate::transport::tls::ClientTls> {
+        self.tls.as_ref()
+    }
+
+    /// Whether calls go over TLS: an `https` endpoint, or one with a TLS
+    /// config.
+    pub(crate) fn is_tls(&self) -> bool {
+        #[cfg(feature = "tls")]
+        if self.tls.is_some() {
+            return true;
+        }
+        self.uri.scheme_str() == Some("https")
+    }
+
     /// Connects now, returning a channel once the connection is up.
     pub async fn connect(&self) -> Result<Channel, Error> {
         let channel = self.connect_lazy();
@@ -218,7 +255,8 @@ impl Endpoint {
     pub(crate) async fn resolve(&self) -> io::Result<Vec<SocketAddr>> {
         let host = self.uri.host().unwrap_or_default();
         let host = host.trim_start_matches('[').trim_end_matches(']');
-        let port = self.uri.port_u16().unwrap_or(80);
+        let default_port = if self.is_tls() { 443 } else { 80 };
+        let port = self.uri.port_u16().unwrap_or(default_port);
         if let Ok(ip) = host.parse::<IpAddr>() {
             return Ok(vec![SocketAddr::new(ip, port)]);
         }

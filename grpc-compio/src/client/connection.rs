@@ -125,7 +125,11 @@ impl Connection {
         max_message_len: usize,
     ) -> Result<ClientStream, Status> {
         let uri = Uri::builder()
-            .scheme(self.endpoint.uri().scheme_str().unwrap_or("http"))
+            .scheme(if self.endpoint.is_tls() {
+                "https"
+            } else {
+                "http"
+            })
             .authority(
                 self.endpoint
                     .uri()
@@ -288,7 +292,7 @@ async fn connect(endpoint: &Endpoint, address: Option<SocketAddr>) -> Result<Htt
             let stream = rt::UnixStream::connect(path)
                 .await
                 .map_err(|e| unavailable(format!("dial unix:{}: {e}", path.display())))?;
-            return handshake(stream, endpoint).await;
+            return secure(stream, endpoint).await;
         }
         (None, Target::Tcp) => endpoint
             .resolve()
@@ -298,12 +302,35 @@ async fn connect(endpoint: &Endpoint, address: Option<SocketAddr>) -> Result<Htt
     let mut last: Option<io::Error> = None;
     for addr in addrs {
         match rt::TcpStream::connect(addr).await {
-            Ok(stream) => return handshake(stream, endpoint).await,
+            Ok(stream) => return secure(stream, endpoint).await,
             Err(e) => last = Some(e),
         }
     }
     let error = last.unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no addresses"));
     Err(unavailable(format!("dial {}: {error}", endpoint.uri())))
+}
+
+/// Runs TLS on `stream` if the endpoint has it, then starts HTTP/2. As
+/// grpc-go, it fails a TLS server that doesn't select HTTP/2 with ALPN.
+async fn secure<I>(stream: I, endpoint: &Endpoint) -> Result<Http2, Status>
+where
+    I: AsyncRead + AsyncWrite + Unpin + 'static,
+{
+    #[cfg(feature = "tls")]
+    if let Some(tls) = endpoint.tls() {
+        let io = tls
+            .connect(stream)
+            .await
+            .map_err(|e| unavailable(format!("authentication handshake failed: {e}")))?;
+        return handshake(io, endpoint).await;
+    }
+    if endpoint.is_tls() {
+        return Err(unavailable(format!(
+            "{}: https needs a TLS config (Endpoint::tls_config, feature \"tls\")",
+            endpoint.uri()
+        )));
+    }
+    handshake(stream, endpoint).await
 }
 
 async fn handshake<I>(io: I, endpoint: &Endpoint) -> Result<Http2, Status>

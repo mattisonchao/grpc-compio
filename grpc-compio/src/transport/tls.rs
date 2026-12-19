@@ -30,9 +30,9 @@ use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::server::WebPkiClientVerifier;
-use rustls::{RootCertStore, ServerConfig};
+use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::Error;
@@ -294,5 +294,115 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for TlsIo<S> {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+/// TLS settings of a client, as tonic's.
+///
+/// ```
+/// # use grpc_compio::transport::{Certificate, ClientTlsConfig};
+/// # fn f(ca: &[u8]) {
+/// let tls = ClientTlsConfig::new()
+///     .ca_certificate(Certificate::from_pem(ca))
+///     .domain_name("example.com");
+/// # }
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct ClientTlsConfig {
+    domain_name: Option<String>,
+    cas: Vec<Certificate>,
+    identity: Option<Identity>,
+}
+
+impl ClientTlsConfig {
+    /// Settings that trust no CA yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The name to verify the server's certificate against, and to send as
+    /// SNI. Default: the endpoint's host.
+    pub fn domain_name(mut self, domain_name: impl Into<String>) -> Self {
+        self.domain_name = Some(domain_name.into());
+        self
+    }
+
+    /// Trusts the CA certificates in `ca`. Call again to add more. At least
+    /// one is required.
+    pub fn ca_certificate(mut self, ca: Certificate) -> Self {
+        self.cas.push(ca);
+        self
+    }
+
+    /// The certificate and key the client presents, for mutual TLS.
+    pub fn identity(mut self, identity: Identity) -> Self {
+        self.identity = Some(identity);
+        self
+    }
+
+    /// The settings for dialing `host`.
+    pub(crate) fn build(&self, host: &str) -> Result<ClientTls, Error> {
+        let mut roots = RootCertStore::empty();
+        for ca in &self.cas {
+            roots.roots.extend(ca.roots()?.roots);
+        }
+        if roots.is_empty() {
+            return Err(tls_error("a client needs a CA certificate"));
+        }
+        let name = self.domain_name.as_deref().unwrap_or(host);
+        let name = name.trim_start_matches('[').trim_end_matches(']');
+        let server_name = ServerName::try_from(name.to_owned())
+            .map_err(|e| tls_error(format!("invalid server name {name:?}: {e}")))?;
+        let builder = ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .map_err(tls_error)?
+            .with_root_certificates(roots);
+        let mut config = match &self.identity {
+            None => builder.with_no_client_auth(),
+            Some(identity) => {
+                let (certs, key) = identity.parse()?;
+                builder
+                    .with_client_auth_cert(certs, key)
+                    .map_err(tls_error)?
+            }
+        };
+        config.alpn_protocols = vec![ALPN_H2.to_vec()];
+        Ok(ClientTls {
+            connector: tokio_rustls::TlsConnector::from(Arc::new(config)),
+            server_name,
+        })
+    }
+}
+
+/// A client's TLS, ready to dial.
+#[derive(Clone)]
+pub(crate) struct ClientTls {
+    connector: tokio_rustls::TlsConnector,
+    server_name: ServerName<'static>,
+}
+
+impl fmt::Debug for ClientTls {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClientTls")
+            .field("server_name", &self.server_name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ClientTls {
+    /// Runs the client's side of the handshake on `io`. Fails if the server
+    /// didn't select HTTP/2 with ALPN, as grpc-go does.
+    pub(crate) async fn connect<I>(
+        &self,
+        io: I,
+    ) -> io::Result<TlsIo<tokio_rustls::client::TlsStream<I>>>
+    where
+        I: AsyncRead + AsyncWrite + Unpin,
+    {
+        let stream = self.connector.connect(self.server_name.clone(), io).await?;
+        if stream.get_ref().1.alpn_protocol() != Some(ALPN_H2) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, MISSING_ALPN));
+        }
+        Ok(TlsIo(stream))
     }
 }

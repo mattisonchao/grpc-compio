@@ -28,4 +28,4 @@ pub use per_core::{CoreIndex, PerCoreServer, serve_per_core};
 pub use rustls::pki_types::CertificateDer;
 pub use server::{Router, Server};
 #[cfg(feature = "tls")]
-pub use tls::{Certificate, Identity, ServerTlsConfig};
+pub use tls::{Certificate, ClientTlsConfig, Identity, ServerTlsConfig};
