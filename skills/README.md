@@ -20,6 +20,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 | [errors-and-metadata](errors-and-metadata/SKILL.md) | Return statuses and rich error details, read and write metadata and trailers |
 | [interceptors-and-observers](interceptors-and-observers/SKILL.md) | Check or add metadata on every call, and observe calls for metrics |
 | [tls](tls/SKILL.md) | Serve and call over TLS and mutual TLS |
+| [credentials-and-authorization](credentials-and-authorization/SKILL.md) | Send call and channel credentials, reload certificates, check server names, and authorize calls with RBAC policies |
 | [compression](compression/SKILL.md) | Compress messages with gzip, deflate or zstd |
 | [transports](transports/SKILL.md) | Use TCP, Unix domain sockets, the in-process transport or HTTP/3 |
 | [tracing](tracing/SKILL.md) | Follow calls and connections in `tracing` spans, and export OpenTelemetry metrics |
