@@ -288,3 +288,51 @@ fn stateful_sessions_stick_to_their_endpoint() {
         b.shutdown().await;
     });
 }
+
+#[test]
+fn virtual_hosts_match_the_channel_default_authority() {
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        let b = Backend::start(ServingStatus::NotServing).await;
+        let scenario = Scenario::from_json(&format!(
+            r#"{{
+              "listeners": [{{"name": "svc", "route_config": "rc"}}],
+              "route_configs": [{{"name": "rc", "virtual_hosts": [
+                {{"domains": ["svc"], "routes": [{{"prefix": "/", "cluster": "a"}}]}},
+                {{"domains": ["*.example"], "routes": [{{"prefix": "/", "cluster": "b"}}]}}
+              ]}}],
+              "clusters": [{{"name": "a"}}, {{"name": "b"}}],
+              "endpoints": [{{"name": "a", "addresses": ["{}"]}}, {{"name": "b", "addresses": ["{}"]}}]
+            }}"#,
+            a.addr, b.addr
+        ))
+        .unwrap();
+        let fake = Fake::serving(Store::from_scenario(&scenario)).await;
+        let client = fake.client();
+        let channel = |endpoint: Endpoint, resolver: XdsResolver| {
+            let channel = Channel::balanced(endpoint, resolver)
+                .registry(lb::registry(Rc::new(LoadStore::default())))
+                .build();
+            HealthClient::new(channel)
+        };
+
+        // By default the service name picks the virtual host.
+        let by_service = channel(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+        );
+        assert_eq!(who(&by_service, &[]).await, Ok("a"));
+
+        // A channel whose calls carry another authority matches by it.
+        let by_authority = channel(
+            Endpoint::from_static("http://svc").authority("api.example".parse().unwrap()),
+            XdsResolver::with_authority(&client, "xds:///svc", "api.example").unwrap(),
+        );
+        assert_eq!(who(&by_authority, &[]).await, Ok("b"));
+
+        drop((by_service, by_authority, client));
+        a.shutdown().await;
+        b.shutdown().await;
+        fake.shutdown().await;
+    });
+}

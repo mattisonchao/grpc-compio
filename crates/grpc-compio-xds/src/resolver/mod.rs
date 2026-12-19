@@ -111,8 +111,31 @@ impl XdsResolver {
     }
 
     /// A resolver for `target` (`xds:///service` or
-    /// `xds://authority/service`) on `client`.
+    /// `xds://authority/service`) on `client`. Virtual hosts are matched
+    /// against the service name.
     pub fn new(client: &XdsClient, target: &str) -> Result<Self, TargetError> {
+        Self::resolving(client, target, None)
+    }
+
+    /// As [`new`](Self::new), with virtual hosts matched against
+    /// `authority` instead of the service name: for a channel whose calls
+    /// carry that authority ([`Endpoint::authority`]), as gRPC matches the
+    /// channel's default authority.
+    ///
+    /// [`Endpoint::authority`]: grpc_compio::client::Endpoint::authority
+    pub fn with_authority(
+        client: &XdsClient,
+        target: &str,
+        authority: &str,
+    ) -> Result<Self, TargetError> {
+        Self::resolving(client, target, Some(authority))
+    }
+
+    fn resolving(
+        client: &XdsClient,
+        target: &str,
+        data_plane_authority: Option<&str>,
+    ) -> Result<Self, TargetError> {
         let err = |reason: &str| TargetError {
             target: target.to_owned(),
             reason: reason.to_owned(),
@@ -132,7 +155,7 @@ impl XdsResolver {
             .listener_resource_name_for(authority, service)
             .map_err(|e| err(&e.to_string()))?;
         Ok(XdsResolver {
-            watcher: ConfigWatcher::new(client, &listener, service),
+            watcher: ConfigWatcher::new(client, &listener, data_plane_authority.unwrap_or(service)),
             service: service.to_owned(),
             namers: BTreeMap::new(),
             providers: crate::certs::Providers::new(client.bootstrap().clone()),
