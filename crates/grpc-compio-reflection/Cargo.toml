@@ -10,6 +10,10 @@ repository.workspace = true
 keywords = ["grpc", "reflection", "compio", "thread-per-core"]
 categories.workspace = true
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["client", "server"]
 # The generated client, and the service (with the generated server).

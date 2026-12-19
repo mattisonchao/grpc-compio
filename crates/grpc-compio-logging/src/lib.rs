@@ -17,6 +17,9 @@
 //! channel without a logger pays nothing, and a call the logger does not
 //! pick costs one lookup at its start.
 
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 pub mod binarylog;
 pub mod calllog;
 mod capture;

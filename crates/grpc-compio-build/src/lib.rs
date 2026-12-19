@@ -58,6 +58,9 @@
 //! [`prost-build`]: https://docs.rs/prost-build
 //! [`protoc-bin-vendored`]: https://docs.rs/protoc-bin-vendored
 
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 use proc_macro2::TokenStream;
 
 mod builder;

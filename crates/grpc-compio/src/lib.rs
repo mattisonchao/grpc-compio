@@ -75,6 +75,9 @@
 //! [`h2`]: https://github.com/hyperium/h2
 //! [tonic]: https://github.com/hyperium/tonic
 
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 // The metadata module is forked from tonic and keeps its `unsafe` casts between
 // `#[repr(transparent)]` wrappers and `http` header types. No other module uses
 // `unsafe`.
