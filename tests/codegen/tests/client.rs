@@ -108,7 +108,7 @@ fn message_size_limits() {
             .unwrap()
             .max_encoding_message_size(1);
         let err = client.double(num(1000)).await.unwrap_err();
-        assert_eq!(err.code(), Code::OutOfRange);
+        assert_eq!(err.code(), Code::ResourceExhausted);
 
         let client = MathClient::connect(addr)
             .await
