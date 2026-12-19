@@ -1,6 +1,6 @@
 [package]
 name = "grpc-compio"
-description = "A gRPC framework for compio's thread-per-core runtime: per-core !Send handlers, HTTP/2 and HTTP/3, with an API similar to tonic's"
+description = "A gRPC framework for compio's thread-per-core runtime: per-core !Send handlers over HTTP/2 and HTTP/3"
 readme = "../README.md"
 version.workspace = true
 edition.workspace = true
@@ -24,7 +24,7 @@ tls = ["dep:rustls", "dep:tokio-rustls"]
 gzip = ["dep:flate2"]
 deflate = ["dep:flate2"]
 zstd = ["dep:zstd"]
-# Experimental: gRPC over HTTP/3 (QUIC on compio-quic and h3), with the
+# gRPC over HTTP/3 (QUIC on compio-quic and h3, gRFC G2), with the
 # TLS of the `tls` feature.
 http3 = ["tls", "compio/h3", "compio/ring"]
 
