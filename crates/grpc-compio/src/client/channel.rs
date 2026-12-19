@@ -898,6 +898,10 @@ async fn run(
     } = idleness;
     let reports: Rc<Queue<Report>> = Rc::default();
     let resolve_now: Rc<Queue<()>> = Rc::default();
+    // The keep-alive interval of the channel's new connections, once a
+    // server has said its pings came too often (gRFC A8: doubled for the
+    // channel, so it outlives the subchannel that heard it).
+    let keep_alive: Rc<Cell<Option<Duration>>> = Rc::default();
     let mut resolving: Option<rt::JoinHandle<()>> = None;
     let mut subchannels: BTreeMap<SubchannelId, (Rc<SubchannelHandle>, rt::JoinHandle<()>)> =
         BTreeMap::new();
@@ -995,7 +999,8 @@ async fn run(
                                 .map_or_else(|| endpoint.uri().to_string(), |a| a.to_string());
                             node.subchannel(name)
                         });
-                        let handle = SubchannelHandle::new(endpoint, addresses, sub);
+                        let handle =
+                            SubchannelHandle::new(endpoint, addresses, sub, keep_alive.clone());
                         let task = rt::spawn(subchannel::run(id, handle.clone(), reports.clone()));
                         subchannels.insert(id, (handle, task));
                     }
