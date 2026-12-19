@@ -1,0 +1,25 @@
+[package]
+name = "grpc-compio-xds-interop"
+description = "xDS interop tools for grpc-compio: a control plane, a test backend and a stats query (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "xds-interop"
+path = "src/main.rs"
+
+[dependencies]
+compio = { workspace = true, features = ["macros"] }
+grpc-compio = { path = "../../grpc-compio" }
+grpc-compio-xds = { path = "../../grpc-compio-xds", features = ["control-plane"] }
+prost.workspace = true
+
+[build-dependencies]
+grpc-compio-build = { path = "../../grpc-compio-build" }
+
+[lints]
+workspace = true

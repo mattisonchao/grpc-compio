@@ -1029,6 +1029,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-xds-interop"
+version = "0.1.0"
+dependencies = [
+ "compio",
+ "grpc-compio",
+ "grpc-compio-build",
+ "grpc-compio-xds",
+ "prost",
+]
+
+[[package]]
 name = "h2"
 version = "0.4.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,168 @@
+//! xDS interop tools, one binary with three commands:
+//!
+//! - `control-plane --port P --scenario FILE`: serves the resources of a
+//!   JSON scenario (see `grpc_compio_xds::control_plane::Scenario`) over
+//!   ADS until killed. `--ready-file F` writes F once it listens.
+//! - `backend --port P --hostname H`: a plain grpc-compio TestService that
+//!   answers EmptyCall and UnaryCall with its hostname (in the response and
+//!   a `hostname` header), as the xDS interop clients count backends by.
+//! - `stats --server HOST:PORT --num-rpcs N [--timeout-sec T]`: asks an xDS
+//!   interop client's LoadBalancerStatsService for the peers of its next N
+//!   calls, and prints `peer count` lines; with `--accumulated`, prints
+//!   `method status count` lines of every call so far.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::rc::Rc;
+
+use grpc_compio::client::Endpoint;
+use grpc_compio::metadata::MetadataValue;
+use grpc_compio::transport::Server;
+use grpc_compio::{Request, Response, Status};
+use grpc_compio_xds::control_plane::{AdsServer, Scenario, Store};
+
+mod pb {
+    #![allow(missing_docs, dead_code, clippy::all)]
+    grpc_compio::include_proto!("grpc.testing");
+}
+
+use pb::load_balancer_stats_service_client::LoadBalancerStatsServiceClient;
+use pb::test_service_server::{TestService, TestServiceServer};
+
+/// `--name value` and `--name=value` arguments, and bare `--flag`s.
+fn args() -> (String, BTreeMap<String, String>) {
+    let mut it = std::env::args().skip(1).peekable();
+    let command = it.next().unwrap_or_default();
+    let mut out = BTreeMap::new();
+    while let Some(a) = it.next() {
+        let Some(name) = a.strip_prefix("--") else {
+            continue;
+        };
+        if let Some((k, v)) = name.split_once('=') {
+            out.insert(k.to_owned(), v.to_owned());
+        } else if it.peek().is_some_and(|n| !n.starts_with("--")) {
+            out.insert(name.to_owned(), it.next().unwrap_or_default());
+        } else {
+            out.insert(name.to_owned(), "true".to_owned());
+        }
+    }
+    (command, out)
+}
+
+fn need<'a>(a: &'a BTreeMap<String, String>, k: &str) -> &'a str {
+    a.get(k)
+        .map(String::as_str)
+        .unwrap_or_else(|| panic!("--{k} is required"))
+}
+
+struct Backend {
+    hostname: String,
+}
+
+impl TestService for Backend {
+    async fn empty_call(&self, _: Request<pb::Empty>) -> Result<Response<pb::Empty>, Status> {
+        Ok(self.with_hostname(pb::Empty {}))
+    }
+
+    async fn unary_call(
+        &self,
+        request: Request<pb::SimpleRequest>,
+    ) -> Result<Response<pb::SimpleResponse>, Status> {
+        let size = request.get_ref().response_size.max(0) as usize;
+        Ok(self.with_hostname(pb::SimpleResponse {
+            payload: Some(pb::Payload {
+                r#type: 0,
+                body: vec![0; size],
+            }),
+            hostname: self.hostname.clone(),
+            server_id: self.hostname.clone(),
+            ..Default::default()
+        }))
+    }
+}
+
+impl Backend {
+    fn with_hostname<T>(&self, message: T) -> Response<T> {
+        let mut r = Response::new(message);
+        if let Ok(v) = MetadataValue::try_from(self.hostname.as_str()) {
+            r.metadata_mut().insert("hostname", v);
+        }
+        r
+    }
+}
+
+async fn control_plane(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
+    let addr: SocketAddr = format!("0.0.0.0:{}", need(a, "port")).parse()?;
+    let scenario = Scenario::from_json(&std::fs::read_to_string(need(a, "scenario"))?)?;
+    let store: Rc<Store> = Store::from_scenario(&scenario);
+    if let Some(f) = a.get("ready-file") {
+        std::fs::write(f, "ready\n")?;
+    }
+    Server::builder()
+        .add_service(AdsServer::new(store))
+        .serve(addr)
+        .await?;
+    Ok(())
+}
+
+async fn backend(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
+    let addr: SocketAddr = format!("0.0.0.0:{}", need(a, "port")).parse()?;
+    let hostname = need(a, "hostname").to_owned();
+    Server::builder()
+        .add_service(TestServiceServer::new(Backend { hostname }))
+        .serve(addr)
+        .await?;
+    Ok(())
+}
+
+async fn stats(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
+    let endpoint = Endpoint::from_shared(format!("http://{}", need(a, "server")))?;
+    let client = LoadBalancerStatsServiceClient::new(endpoint.connect_lazy());
+    if a.contains_key("accumulated") {
+        let r = client
+            .get_client_accumulated_stats(pb::LoadBalancerAccumulatedStatsRequest {})
+            .await?
+            .into_inner();
+        for (method, s) in r.stats_per_method {
+            for (status, n) in s.result {
+                println!("{method} {status} {n}");
+            }
+        }
+        return Ok(());
+    }
+    let num_rpcs: i32 = need(a, "num-rpcs").parse()?;
+    let timeout_sec: i32 = a.get("timeout-sec").map_or(Ok(30), |t| t.parse())?;
+    let r = client
+        .get_client_stats(pb::LoadBalancerStatsRequest {
+            num_rpcs,
+            timeout_sec,
+            metadata_keys: vec![],
+        })
+        .await?
+        .into_inner();
+    for (peer, n) in r.rpcs_by_peer {
+        println!("{peer} {n}");
+    }
+    if r.num_failures > 0 {
+        println!("(failures) {}", r.num_failures);
+    }
+    Ok(())
+}
+
+#[compio::main]
+async fn main() {
+    let (command, a) = args();
+    let result = match command.as_str() {
+        "control-plane" => control_plane(&a).await,
+        "backend" => backend(&a).await,
+        "stats" => stats(&a).await,
+        other => {
+            eprintln!("usage: xds-interop control-plane|backend|stats ... (got {other:?})");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = result {
+        eprintln!("xds-interop {command}: {e}");
+        std::process::exit(1);
+    }
+}
