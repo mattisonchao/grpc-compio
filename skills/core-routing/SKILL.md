@@ -132,7 +132,7 @@ Exactly what happens:
 
 ## Calling the owner core directly: `CoreAwareChannel`
 
-A hand-off costs a trip through the accepting core. A client that knows the placement can skip it: each core also listens on a **core port** of its own, and `CoreAwareChannel` sends each call to the port of the core that owns its key.
+A hand-off costs a trip through the accepting core. A client that knows the placement can skip it: each core also listens on a **core port** of its own, and `CoreAwareChannel` sends each call to the port of the core that owns its key (single-server core routing, also called autosharding). Which server a key lives on stays the application's choice: a `CoreAwareChannel` talks to one server.
 
 ```mermaid
 flowchart LR
@@ -160,7 +160,8 @@ On the client, give the channel the same key function as the server's `route_by`
 ```rust
 use grpc_compio::client::{CoreAwareChannel, Endpoint};
 
-let channel = CoreAwareChannel::new(Endpoint::from_static("http://10.0.0.1:50051"), shard_id);
+let channel = CoreAwareChannel::new(Endpoint::from_static("http://10.0.0.1:50051"), shard_id)
+    .connections_per_core(2); // optional: default 1
 channel.ready().await?; // optional: until the placement is known, calls go to the shared port
 let client = StoreClient::new(channel.clone());
 ```
@@ -171,8 +172,10 @@ let client = StoreClient::new(channel.clone());
   - the placement isn't known yet, or its last fetch failed;
   - the owner core has no core port;
   - the placement is your own type (only `HashPlacement` and `BucketPlacement` describe themselves to clients).
-- **Core port down.** A call that fails `Unavailable` on a core port that isn't connected is sent again on the shared port, and that core is skipped, with backoff, before it is tried again.
-- **Placement changes.** A handed-off response carries `grpc-compio-placement: <cores>.<version>`. When it shows a different core count or a newer version (a `BucketPlacement` bucket moved), the client fetches the placement again, at most once a second.
+- **Core port down.** A call that fails `Unavailable` on a core port that isn't connected is sent again on the shared port (a call to a core port never waits for it to connect, even with `wait_for_ready`), that core is skipped, with backoff, and the placement is fetched again, since a restarted server may have moved its core ports.
+- **Placement changes.** A handed-off response carries `grpc-compio-placement: <cores>.<version>`. The client fetches the placement again, at most once a second, when the stamp shows a different core count or a newer version (a `BucketPlacement` bucket moved), and whenever a call it sent straight to a core port was handed off: its view is wrong even if the stamp looks the same (a restart moved the core ports, or a bucket table came back at an older version).
+- **Restarts.** Each core port is its own listener on its core, so a reconnect always lands on the same core. What a restart can change (the core count, the ports, the bucket table) is learned by the refetches above.
+- **Several connections per core.** `.connections_per_core(n)` (default 1, at most 10) keeps up to `n` connections to each core port, so one core's calls aren't held to one HTTP/2 connection's stream limit, flow control and TCP stream. A call takes the connection with the fewest open streams (ties in turn); another opens only when every one is busy (3/4 of the server's `max_concurrent_streams`, or 75 streams when it sets none), and an extra one closes after 30 s with no stream. All of them land on the core.
 - **Errors.** A failed fetch shows only in `ready()`; calls keep working through the shared port. `core_of(key)` tells where a key goes right now. `state()` and `wait_for_state_change()` follow the shared port's connection.
 - `CoreAwareChannel` is `!Send`: make one per client core, as with `Channel`.
 

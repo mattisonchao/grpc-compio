@@ -48,10 +48,13 @@ type KeyFn = dyn Fn(&str, &MetadataMap) -> Option<u64>;
 /// core without its own port and calls under a custom placement (which only
 /// the server can compute) go to `endpoint`, and the server redirects them.
 /// So does a call whose core port fails to connect: that port is skipped
-/// for a while, with backoff. If the server's placement changes (a bucket
-/// moves, or it restarts with another number of cores), the calls it has
-/// to redirect come back stamped with its new placement, and the channel
-/// fetches it again.
+/// for a while, with backoff, and the placement is fetched again. If the
+/// server's placement changes (a bucket moves, or it restarts with another
+/// number of cores or other core ports), the calls it has to redirect come
+/// back stamped with its placement, and the channel fetches it again.
+///
+/// Each core port gets one connection, or a group of them with
+/// [`connections_per_core`](Self::connections_per_core).
 ///
 /// Like [`Channel`], it is cheap to clone and `!Send`: make one per client
 /// core.
