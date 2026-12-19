@@ -352,12 +352,8 @@ async fn record_streams(streams: Streams) -> std::net::SocketAddr {
 }
 
 /// A call whose deadline has passed before it starts fails with
-/// DEADLINE_EXCEEDED and should send nothing, even on a ready connection.
-///
-/// grpc-compio fails the call, but on a ready connection it still opens a
-/// stream (with `grpc-timeout: 0n`), which the server then refuses.
+/// DEADLINE_EXCEEDED and sends nothing, even on a ready connection.
 #[test]
-#[ignore = "a call whose deadline has passed still opens a stream on a ready connection"]
 fn a_passed_deadline_sends_no_stream() {
     rt::test(|| async {
         let streams = Streams::default();

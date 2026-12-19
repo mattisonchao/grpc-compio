@@ -435,6 +435,10 @@ impl ChannelShared {
         cancel: Option<&CancellationHandle>,
         tally: &mut CallTally,
     ) -> Result<(Box<dyn CallStream>, Uri, HeaderMap, Chosen), Status> {
+        // A call that is already late wakes no idle channel.
+        if deadline.is_some_and(|deadline| deadline <= rt::now()) {
+            return Err(deadline_exceeded());
+        }
         let work = async {
             let info = target.info(&metadata);
             self.pick(Some(&info), target.wait_for_ready).await
@@ -449,7 +453,7 @@ impl ChannelShared {
         let mut tried = false;
         loop {
             let mut head = request_head(uri.clone(), headers.clone());
-            send_time_left(head.headers_mut(), deadline);
+            send_time_left(head.headers_mut(), deadline)?;
             let opened = chosen.transport.clone().open(head);
             match bounded(deadline, cancel, opened).await {
                 Ok(stream) => return Ok((stream, uri, headers, chosen)),
@@ -711,7 +715,7 @@ impl Reopen for Retry {
                 let metadata = MetadataMap::from_headers(std::mem::take(head.headers_mut()));
                 *head.headers_mut() = with_pick_metadata(metadata, added).into_headers();
             }
-            send_time_left(head.headers_mut(), deadline);
+            send_time_left(head.headers_mut(), deadline)?;
             chosen.transport.open(head).await
         })
     }
@@ -808,14 +812,22 @@ fn deadline_of(metadata: &MetadataMap, default: Option<Duration>) -> Option<Inst
 /// `deadline` as the stream opens, so the server's deadline is never later
 /// than the client's: the time spent connecting, picking and on earlier
 /// attempts is gone. As grpc-go and gRPC C++ send it.
-fn send_time_left(headers: &mut HeaderMap, deadline: Option<Instant>) {
+///
+/// A deadline that has already passed fails the call here, with
+/// DEADLINE_EXCEEDED, so no stream opens for it (as gRPC C++ and grpc-go
+/// fail it locally).
+fn send_time_left(headers: &mut HeaderMap, deadline: Option<Instant>) -> Result<(), Status> {
     let Some(deadline) = deadline else {
-        return;
+        return Ok(());
     };
     let left = deadline.saturating_duration_since(rt::now());
+    if left.is_zero() {
+        return Err(deadline_exceeded());
+    }
     if let Ok(value) = HeaderValue::try_from(crate::timeout::encode_timeout(left)) {
         headers.insert("grpc-timeout", value);
     }
+    Ok(())
 }
 
 /// The request's URI and headers, for a call to `path` on `endpoint`.
