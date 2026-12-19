@@ -58,7 +58,7 @@ Defaults: 1 MiB per stream and 16 MiB per connection, so about 15 streams can be
 
 ## Transports
 
-HTTP/2 comes from the `h2` crate, over TCP, TLS (rustls), Unix domain sockets, or an in-process pipe. All transport code sits behind one internal interface, so further transports can be added without changing the layers above. HTTP/3 over QUIC (gRFC G2) is in progress.
+HTTP/2 comes from the `h2` crate, over TCP, TLS (rustls), Unix domain sockets, or an in-process pipe. All transport code sits behind one internal interface, so further transports can be added without changing the layers above. HTTP/3 over QUIC (gRFC G2) is available behind the experimental `http3` feature.
 
 ## Testing
 
@@ -88,4 +88,5 @@ Compatibility is checked against the official implementations (C++, Go, Rust) wi
 | Service config parsing and retry rules | Done (not yet applied to calls) |
 | Core routing (placement, server hand-off) | Done |
 | OpenTelemetry metrics | Done |
-| HTTP/3, retries on calls | In progress |
+| HTTP/3 (experimental) | Done |
+| Retries on calls | In progress |
