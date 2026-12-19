@@ -223,7 +223,8 @@ impl Schema {
             env!("CARGO_MANIFEST_DIR"),
             "/proto/grpc/binlog/v1/binarylog.proto"
         );
-        let text = std::fs::read_to_string(path).unwrap();
+        // A file of the source tree, on the host's disk.
+        let text = grpc_compio::rt::on_the_real_disk(|| std::fs::read_to_string(path)).unwrap();
         let mut fields = std::collections::BTreeSet::new();
         let mut enums = std::collections::BTreeMap::<String, Vec<String>>::new();
         let mut current_enum: Option<String> = None;

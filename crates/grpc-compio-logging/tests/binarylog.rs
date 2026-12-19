@@ -328,11 +328,12 @@ fn file_sink_on_a_server() {
         let mut entries = Vec::new();
         settle(|| {
             sink.flush().unwrap();
-            entries = read_entries(&std::fs::read(&path).unwrap()).unwrap();
+            let data = grpc_compio::rt::on_the_real_disk(|| std::fs::read(&path)).unwrap();
+            entries = read_entries(&data).unwrap();
             entries.iter().filter(|e| ends(e)).count() == 3
         })
         .await;
-        std::fs::remove_file(&path).unwrap();
+        grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&path)).unwrap();
         assert_eq!(entries.len(), 18);
         let mut by_call = std::collections::BTreeMap::<u64, Vec<GrpcLogEntry>>::new();
         for e in entries {
