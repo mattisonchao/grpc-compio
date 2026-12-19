@@ -81,6 +81,7 @@ impl ClientStream {
                 status: None,
                 sender: None,
                 receiver: None,
+                on_end: None,
             }),
         }
     }
@@ -204,6 +205,30 @@ impl ClientStream {
         .await
     }
 
+    /// Has `on_end` called once the call ends, with the status it ended with
+    /// (the one its response or its failure gives the caller), or with
+    /// `Cancelled` when the stream is dropped before the call has ended. Runs
+    /// now if the call has already ended.
+    ///
+    /// It runs inline, on the task that saw the end: it should only record,
+    /// as for metrics. Hooks set on one stream all run, in the order set.
+    pub fn on_end(&self, on_end: impl FnOnce(&Status) + 'static) {
+        let mut state = self.state.borrow_mut();
+        if let Some(status) = &state.status {
+            let status = status.clone();
+            drop(state);
+            on_end(&status);
+            return;
+        }
+        state.on_end = Some(match state.on_end.take() {
+            None => Box::new(on_end),
+            Some(first) => Box::new(move |status: &Status| {
+                first(status);
+                on_end(status);
+            }),
+        });
+    }
+
     /// The call's deadline, if it has one.
     pub fn deadline(&self) -> Option<Instant> {
         self.deadline
@@ -220,6 +245,9 @@ impl Drop for ClientStream {
         let state = self.state.get_mut();
         if state.status.is_none() {
             state.send.send_reset(Reason::CANCEL);
+            if let Some(on_end) = state.on_end.take() {
+                on_end(&Status::cancelled("the call was dropped"));
+            }
         }
     }
 }
@@ -279,7 +307,12 @@ struct StreamState {
     status: Option<Status>,
     sender: Option<Waker>,
     receiver: Option<Waker>,
+    /// What to call once the call has ended.
+    on_end: Option<OnEnd>,
 }
+
+/// A hook to run once a call has ended.
+type OnEnd = Box<dyn FnOnce(&Status)>;
 
 enum ResponseState {
     Head(ResponseFuture),
@@ -446,6 +479,9 @@ impl StreamState {
                 .flatten()
             {
                 waker.wake();
+            }
+            if let Some(on_end) = self.on_end.take() {
+                on_end(self.status.as_ref().expect("set"));
             }
         }
         self.status.clone().expect("set")
