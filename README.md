@@ -10,7 +10,7 @@
 A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Handlers run on the core that accepted the call, with no `Send` bound, over HTTP/2 and HTTP/3.
 
 <p align="center">
-  <a href="docs/README.md">Documentation</a> | <a href="docs/getting-started/quickstart.md">Quickstart</a> | <a href="docs/architecture/overview.md">Architecture</a> | <a href="https://docs.rs/grpc-compio">API</a> | <a href="https://github.com/mattisonchao/grpc-compio/releases">Releases</a>
+  <a href="skills/README.md">Skills</a> | <a href="skills/getting-started/SKILL.md">Getting started</a> | <a href="skills/architecture/SKILL.md">Architecture</a> | <a href="https://docs.rs/grpc-compio">API</a> | <a href="https://github.com/mattisonchao/grpc-compio/releases">Releases</a>
 </p>
 
 <p align="center">
@@ -29,11 +29,11 @@ Thread-per-core services keep their state on each core and never share it across
 - **Core routing.** A call can carry a key (a shard, a tenant). The server runs it on the core that owns the key, handing it over through that core's inbox, and the call follows the key if ownership moves.
 - **Flow control stays with the application.** Window capacity is released only when a handler takes a message, so one slow stream never stalls the others on its connection.
 
-More in [the architecture overview](docs/architecture/overview.md).
+More in [the architecture overview](skills/architecture/SKILL.md).
 
 ### Compatibility
 
-grpc-compio speaks the standard gRPC protocol over HTTP/2, and HTTP/3 (gRFC G2) where both sides support it. Every release runs gRPC's interop test cases in both directions against gRPC C++, grpc-go, tonic and grpc-rust. See [compatibility](docs/reference/compatibility.md) for the matrix.
+grpc-compio speaks the standard gRPC protocol over HTTP/2, and HTTP/3 (gRFC G2) where both sides support it. Every release runs gRPC's interop test cases in both directions against gRPC C++, grpc-go, tonic and grpc-rust. See [compatibility](skills/reference/compatibility.md) for the matrix.
 
 ### Features
 
@@ -81,11 +81,11 @@ grpc-compio-build = "0.1"
 
 Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use.
 
-Next: the [quickstart](docs/getting-started/quickstart.md) builds a server and a client, and [`examples/`](examples) has complete programs.
+Next: the [quickstart](skills/getting-started/SKILL.md) builds a server and a client, and [`examples/`](examples) has complete programs.
 
 ### Contributing
 
-Issues and pull requests are welcome. Every change runs `cargo fmt`, `cargo clippy` and the test suite on compio and on the deterministic simulator (`RUSTFLAGS="--cfg grpc_compio_sim"`), as in [CI](.github/workflows/ci.yml).
+Issues and pull requests are welcome. Run `just check` before sending a change: it runs formatting, clippy, the tests on compio and on the deterministic simulator, and the docs build. The full development rules are in [AGENTS.md](AGENTS.md).
 
 ### License
 

@@ -4,24 +4,19 @@ Rules for everyone working on grpc-compio, people and coding agents alike.
 
 ## Build and test
 
-Every change passes all of these before it lands:
+All tasks run through [`just`](https://github.com/casey/just); `just` lists them.
 
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-cargo doc --workspace --no-deps --all-features
+| Command | What it does |
+|---|---|
+| `just check` | Everything a change must pass before it lands: fmt, clippy, tests and docs on compio, and clippy and tests on the deterministic simulator |
+| `just test` / `just sim-test [seeds]` | Tests on compio / on the simulator (64 seeds by default) |
+| `just sim-replay <seed> [filter]` | Replay one failing simulator seed exactly |
+| `just lint`, `just sim-lint`, `just doc`, `just fmt` | The individual checks |
+| `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
+| `just bench` | Benchmarks against tonic; performance changes report numbers before and after |
+| `just release-check` | A release: the full check, 1000 simulator seeds, interop and packaging |
 
-# The same suite on the deterministic simulator. Both flags are needed:
-# without RUSTDOCFLAGS the doctests silently fail to build.
-export RUSTFLAGS="--cfg grpc_compio_sim" RUSTDOCFLAGS="--cfg grpc_compio_sim"
-CARGO_TARGET_DIR=target/sim cargo clippy --workspace --all-targets -- -D warnings
-CARGO_TARGET_DIR=target/sim cargo test --workspace
-```
-
-- A failing simulator test prints its seed; `GRPC_COMPIO_SIM_SEED=<seed>` replays it exactly, and `GRPC_COMPIO_SIM_SEEDS=<n>` runs more seeds.
-- Interop with gRPC C++, grpc-go, tonic and grpc-rust: `scripts/interop/validate.sh` (see the interop docs).
-- Benchmarks: `benches/run.sh`. Performance changes report numbers before and after.
+Use the recipes rather than raw cargo commands: the simulator needs both `RUSTFLAGS` and `RUSTDOCFLAGS` set, which the recipes do.
 
 ## Code
 
@@ -43,7 +38,7 @@ CARGO_TARGET_DIR=target/sim cargo test --workspace
 
 ## Docs
 
-- User-facing documentation lives in `docs/`; prefer a small diagram (Mermaid) over long prose.
+- User-facing documentation and examples live in `skills/`: one folder per topic with a `SKILL.md` (frontmatter `name` and `description`, then a short guide) and its example code. Prefer a small diagram (Mermaid) over long prose.
 - The README stays short: why, compatibility, features, install, contributing, license.
 - There is no changelog file; release notes are generated on GitHub Releases from the commits.
 
