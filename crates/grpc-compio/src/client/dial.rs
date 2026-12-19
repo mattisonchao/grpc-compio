@@ -112,7 +112,7 @@ async fn dial_in(
                     continue;
                 }
                 tracing::debug!(%address, "connecting");
-                match rt::TcpStream::connect(address).await {
+                match rt::TcpStream::connect_with(address, endpoint.tcp_options()).await {
                     Ok(connected) => {
                         span.record("peer", display(address));
                         stream = Some((connected, address));
@@ -169,7 +169,9 @@ async fn through_proxy(
     let mut stream = None;
     for at in proxies {
         tracing::debug!(proxy = %at, "connecting to the proxy");
-        match rt::TcpStream::connect(at).await {
+        // The tunnel runs on this connection, so it gets the endpoint's
+        // TCP options.
+        match rt::TcpStream::connect_with(at, endpoint.tcp_options()).await {
             Ok(connected) => {
                 stream = Some((connected, at));
                 break;

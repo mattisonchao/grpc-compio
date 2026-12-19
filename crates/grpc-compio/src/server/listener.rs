@@ -17,6 +17,8 @@ use super::conn::Conn;
 use crate::client::Endpoint;
 use crate::request::ConnectInfo;
 use crate::rt;
+use crate::transport::TcpKeepalive;
+use crate::transport::tcp::TcpOptions;
 
 /// The backlog of a listening socket: large, as Go's is, so bursts of
 /// connections aren't refused while a core is busy.
@@ -30,6 +32,7 @@ pub struct ListenerOptions {
     reuse_port: bool,
     core_port: Option<u16>,
     configure: Option<Configure>,
+    tcp: TcpOptions,
 }
 
 impl fmt::Debug for ListenerOptions {
@@ -38,6 +41,8 @@ impl fmt::Debug for ListenerOptions {
             .field("reuse_port", &self.reuse_port)
             .field("core_port", &self.core_port)
             .field("configure", &self.configure.is_some())
+            .field("tcp_nodelay", &self.tcp.nodelay)
+            .field("tcp_keepalive", &self.tcp.keepalive)
             .finish()
     }
 }
@@ -73,6 +78,39 @@ impl ListenerOptions {
         self
     }
 
+    /// Sets `TCP_NODELAY` on each accepted connection (on by default): gRPC
+    /// sends small frames it wants delivered now, and without it they wait
+    /// on delayed ACKs.
+    pub fn tcp_nodelay(mut self, enabled: bool) -> Self {
+        self.tcp.nodelay = enabled;
+        self
+    }
+
+    /// Sets TCP keep-alive on each accepted connection (off by default), so
+    /// the server finds clients that vanished without a word, a killed node
+    /// or a network partition, even on idle connections. See
+    /// [`TcpKeepalive`].
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use grpc_compio::transport::{ListenerOptions, TcpKeepalive};
+    /// let options = ListenerOptions::new().tcp_keepalive(Some(
+    ///     TcpKeepalive::new(Duration::from_secs(15))
+    ///         .interval(Duration::from_secs(15))
+    ///         .retries(9),
+    /// ));
+    /// ```
+    pub fn tcp_keepalive(mut self, keepalive: Option<TcpKeepalive>) -> Self {
+        self.tcp.keepalive = keepalive;
+        self
+    }
+
+    /// Sets both TCP options at once.
+    pub(crate) fn tcp(mut self, tcp: TcpOptions) -> Self {
+        self.tcp = tcp;
+        self
+    }
+
     /// Runs `f` on the socket before it is bound, to set any other option
     /// (for example `SO_INCOMING_CPU`, or a reuseport BPF program).
     pub fn configure(
@@ -88,6 +126,8 @@ impl ListenerOptions {
 #[derive(Debug)]
 pub struct Listener {
     inner: Inner,
+    /// Set on each TCP connection it accepts.
+    tcp: TcpOptions,
 }
 
 #[derive(Debug)]
@@ -104,16 +144,18 @@ enum Inner {
 impl Listener {
     /// Binds `addr` with `options`.
     pub async fn bind(addr: SocketAddr, options: ListenerOptions) -> io::Result<Listener> {
-        let core_port = options.core_port;
+        let (core_port, tcp) = (options.core_port, options.tcp);
         let shared = Self::bind_one(addr, options).await?;
         let Some(port) = core_port else {
             return Ok(Listener {
                 inner: Inner::Tcp(shared),
+                tcp,
             });
         };
         let core = Self::bind_one(SocketAddr::new(addr.ip(), port), ListenerOptions::new()).await?;
         Ok(Listener {
-            inner: Inner::Cored(Box::new(Cored::new(shared, core))),
+            inner: Inner::Cored(Box::new(Cored::new(shared, core, tcp))),
+            tcp,
         })
     }
 
@@ -161,6 +203,7 @@ impl Listener {
     pub async fn bind_unix(path: impl AsRef<Path>) -> io::Result<Listener> {
         Ok(Listener {
             inner: Inner::Unix(super::unix::UnixListener::bind(path.as_ref()).await?),
+            tcp: TcpOptions::default(),
         })
     }
 
@@ -192,6 +235,7 @@ impl Listener {
         let endpoint = Endpoint::in_process(listener.id());
         let listener = Listener {
             inner: Inner::InProcess(listener),
+            tcp: TcpOptions::default(),
         };
         (listener, endpoint)
     }
@@ -201,6 +245,7 @@ impl Listener {
         listener.set_nonblocking(true)?;
         Ok(Listener {
             inner: Inner::Tcp(rt::TcpListener::from_std(listener)?),
+            tcp: TcpOptions::default(),
         })
     }
 
@@ -232,6 +277,13 @@ impl Listener {
         }
     }
 
+    /// Sets the TCP options of the connections it accepts from now on.
+    #[cfg(not(grpc_compio_sim))]
+    pub(crate) fn with_tcp(mut self, tcp: TcpOptions) -> Self {
+        self.tcp = tcp;
+        self
+    }
+
     /// The address of this core's own port, when it was bound with
     /// [`ListenerOptions::core_port`].
     pub fn core_addr(&self) -> Option<SocketAddr> {
@@ -244,7 +296,7 @@ impl Listener {
     /// Accepts a connection, with the addresses it has.
     pub(crate) async fn accept(&self) -> io::Result<(Conn, ConnectInfo)> {
         let (stream, peer) = match &self.inner {
-            Inner::Tcp(listener) => listener.accept().await?,
+            Inner::Tcp(listener) => listener.accept_with(&self.tcp).await?,
             Inner::Cored(cored) => cored.accept().await?,
             #[cfg(unix)]
             Inner::Unix(listener) => {
@@ -275,6 +327,8 @@ type Accepted = io::Result<(rt::TcpStream, SocketAddr)>;
 struct Cored {
     shared: Rc<rt::TcpListener>,
     core: Rc<rt::TcpListener>,
+    /// Set on each connection either listener accepts.
+    tcp: TcpOptions,
     queue: Rc<AcceptQueue>,
     /// The accept tasks, started by the first accept and stopped with the
     /// listener.
@@ -297,10 +351,11 @@ impl fmt::Debug for Cored {
 }
 
 impl Cored {
-    fn new(shared: rt::TcpListener, core: rt::TcpListener) -> Self {
+    fn new(shared: rt::TcpListener, core: rt::TcpListener, tcp: TcpOptions) -> Self {
         Cored {
             shared: Rc::new(shared),
             core: Rc::new(core),
+            tcp,
             queue: Rc::default(),
             tasks: RefCell::new(Vec::new()),
         }
@@ -311,7 +366,7 @@ impl Cored {
             let mut tasks = self.tasks.borrow_mut();
             if tasks.is_empty() {
                 for listener in [&self.shared, &self.core] {
-                    let task = accept_into(listener.clone(), self.queue.clone());
+                    let task = accept_into(listener.clone(), self.queue.clone(), self.tcp);
                     tasks.push(rt::spawn(task));
                 }
             }
@@ -328,9 +383,9 @@ impl Cored {
 }
 
 /// Accepts connections on `listener` into `queue`, until dropped.
-async fn accept_into(listener: Rc<rt::TcpListener>, queue: Rc<AcceptQueue>) {
+async fn accept_into(listener: Rc<rt::TcpListener>, queue: Rc<AcceptQueue>, tcp: TcpOptions) {
     loop {
-        let accepted = listener.accept().await;
+        let accepted = listener.accept_with(&tcp).await;
         let failed = accepted.is_err();
         queue.accepted.borrow_mut().push_back(accepted);
         if let Some(waker) = queue.waker.take() {
