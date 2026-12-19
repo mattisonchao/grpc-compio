@@ -1,35 +1,34 @@
 ---
 name: tracing
-description: See what grpc-compio logs through the tracing crate, subscribe to it, hook your own per-call telemetry with call observers, and record gRFC A66 OpenTelemetry metrics with grpc-compio-otel. Use when adding logs, metrics or tracing to a grpc-compio service.
+description: See the tracing spans and events grpc-compio emits for calls and connections, subscribe to them, hook your own per-call telemetry with call observers, and record gRFC A66 OpenTelemetry metrics with grpc-compio-otel. Use when adding logs, metrics or tracing to a grpc-compio service.
 ---
 
 # Tracing and metrics
 
-## What grpc-compio emits
+## Spans and events
 
-grpc-compio logs through the [`tracing`](https://docs.rs/tracing) crate. Today it emits **events only, no spans**, almost all at `debug`, about connections rather than individual calls. Each event's target is its module path.
+grpc-compio reports every call and connection as [`tracing`](https://docs.rs/tracing) spans, with events inside them, all under the `grpc_compio` target. With no subscriber, or with their level off, they cost one check per call; a disabled call span doesn't even read the clock.
 
-| Target | Level | Message | Fields |
-|---|---|---|---|
-| `grpc_compio::transport::driver` | debug | `accept failed, retrying` | `error` |
-| `grpc_compio::transport::driver` | debug | `TLS handshake failed` | `remote`, `error` |
-| `grpc_compio::transport::driver` | debug | `no TLS handshake in time` | `remote` |
-| `grpc_compio::transport::driver` | debug | `HTTP/2 handshake failed` | `remote`, `error` |
-| `grpc_compio::transport::driver` | debug | `connection failed` | `remote`, `error` |
-| `grpc_compio::transport::driver` | debug | `draining connection` | `remote`, `reason` |
-| `grpc_compio::transport::driver` | debug | `closing connection` | `remote`, `reason` |
-| `grpc_compio::transport::http3::server` | debug | `HTTP/3 handshake failed`, `no HTTP/3 handshake in time`, `HTTP/3 GOAWAY failed`, `HTTP/3 connection ended`, `bad HTTP/3 request` | `remote`, `error` |
-| `grpc_compio::transport::unix` | debug | `replaced a stale socket file` | `path` |
-| `grpc_compio::client::http2` | debug | `HTTP/2 client connection ended` | `error` |
-| `grpc_compio::client::http3` | debug | `HTTP/3 client connection failed` | `error` |
-| `grpc_compio::client::channel` | debug | `the connection went away; picking again` | `status` |
-| `grpc_compio::client::call` | debug | `the server refused the stream; opening it again` | `status` |
-| `grpc_compio::rt::real` | debug | `cannot set TCP_NODELAY` | `error` |
-| `grpc_compio::status` | warn | `grpc-message is not valid UTF-8 once decoded: ...` | none |
-| `grpc_compio::status` | debug | bad `grpc-status-details-bin`, or a status that can't be encoded as headers | none |
-| `grpc_compio::status` | trace | `unparseable grpc-status` | `value` |
+| Span | Level | Fields |
+|---|---|---|
+| `grpc.server` | `INFO` | `rpc.service`, `rpc.method`, `rpc.call_type`, `peer`, then `grpc.code`, `duration_us` |
+| `grpc.client` | `INFO` | `rpc.service`, `rpc.method`, `rpc.call_type`, `target`, `peer`, then `grpc.code`, `duration_us` |
+| `grpc.server.connection` | `DEBUG` | `peer`, `local` |
+| `grpc.client.connection` | `DEBUG` | `target`, then `peer` |
 
-A failed TLS handshake is `debug`, not a warning: scanners and broken clients are not the server's problem.
+- `rpc.service` and `rpc.method` split the path `/package.Service/Method`; `rpc.call_type` is `unary`, `client_streaming`, `server_streaming`, `bidi_streaming` or `unknown`.
+- When a call ends, `grpc.code` gets the status code's name (such as `DeadlineExceeded`) and `duration_us` its duration; on the server it counts from when the request head arrived, as the deadline does. Deadlines, cancellations and client resets are recorded too. A failed call also logs a `DEBUG` event `call failed` with `grpc.code` and `grpc.message`.
+- Connection spans hold `DEBUG` events: on the server `connection accepted`, the TLS and HTTP/2 handshake results, `sending GOAWAY` and `connection closed` (with `reason`); on the client `connecting`, `connect attempt failed`, `connected`, the handshakes, `received GOAWAY`, `closing connection`, `connection closed` and `connect failed`.
+
+```mermaid
+flowchart TB
+    sc["grpc.server.connection"] --> s1["grpc.server call span"]
+    s1 --> h["your handler's events and spans"]
+    c1["grpc.client call span"] --> r["response head arrives"]
+    cc["grpc.client.connection"] --> ev["connection events"]
+```
+
+A server handler runs inside its call's span, so whatever it logs nests under the call, also when [core routing](../core-routing/SKILL.md) runs it on another core; a server call span is a child of its connection's span (the accepting core's, for a handed-over call). On the client, a generated client runs the call in its span until the response head arrives; a response stream is read outside it, and the span closes when the call is dropped.
 
 ## Subscribing
 
@@ -46,11 +45,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`RUST_LOG=grpc_compio::transport=debug` style filters work the same way with `EnvFilter::from_default_env()`.
+`RUST_LOG=grpc_compio=debug` style filters work the same way with `EnvFilter::from_default_env()`.
 
 ## Per-call hooks
 
-For per-call logs, spans or metrics, a server takes a `CallObserver` (`grpc_compio::service`). Its sync hooks run inline on the call's core, so they should only record:
+For your own per-call metrics, a server takes a `CallObserver` (`grpc_compio::service`). Its sync hooks run inline on the call's core, so they should only record:
 
 ```mermaid
 sequenceDiagram
@@ -98,4 +97,3 @@ let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///[::1]:
 - A client makes one attempt per call, so each call records one attempt with the call's duration.
 - Both types are `!Send`: build one per core from a `Meter` shared by all cores.
 
-Tracing spans (OpenTelemetry or `tracing`) per call are planned.

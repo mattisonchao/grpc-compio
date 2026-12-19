@@ -21,7 +21,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 | [tls](tls/SKILL.md) | Serve and call over TLS and mutual TLS |
 | [compression](compression/SKILL.md) | Compress messages with gzip, deflate or zstd |
 | [transports](transports/SKILL.md) | Use TCP, Unix domain sockets, the in-process transport or HTTP/3 |
-| [tracing](tracing/SKILL.md) | See what grpc-compio logs through `tracing`, and export OpenTelemetry metrics |
+| [tracing](tracing/SKILL.md) | Follow calls and connections in `tracing` spans, and export OpenTelemetry metrics |
 
 ## Understand and test
 
