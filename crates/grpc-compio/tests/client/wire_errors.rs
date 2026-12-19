@@ -35,6 +35,8 @@ type Codec = ProstCodec<Msg, Msg>;
 /// - `trailers-only-no-status`: 200 and gRPC's content type, ending the
 ///   stream with no `grpc-status`;
 /// - `no-status`: a message, then trailers without `grpc-status`;
+/// - `message-only`, `trailers-message-only`: `grpc-message: why` with no
+///   `grpc-status`, as Trailers-Only or in trailers after a message;
 /// - `content-type-none`, `content-type-html`: a message and an OK status,
 ///   under no content type or `text/html`;
 /// - `status-<v>`: Trailers-Only with `grpc-status: <v>`;
@@ -78,12 +80,19 @@ fn answer(method: &str, respond: &mut h2::server::SendResponse<Bytes>) {
         "trailers-only-no-status" => {
             let _ = respond.send_response(head(200, &[GRPC]), true);
         }
-        "no-status" => {
+        "no-status" | "trailers-message-only" => {
             let mut send = respond.send_response(head(200, &[GRPC]), false).unwrap();
             let _ = send.send_data(common::framed(&[]), false);
             let mut trailers = http::HeaderMap::new();
             trailers.insert("x-other", "1".parse().unwrap());
+            if method == "trailers-message-only" {
+                trailers.insert("grpc-message", "why".parse().unwrap());
+            }
             let _ = send.send_trailers(trailers);
+        }
+        "message-only" => {
+            let headers = [GRPC, ("grpc-message", "why")];
+            let _ = respond.send_response(head(200, &headers), true);
         }
         "content-type-none" | "content-type-html" => {
             let headers: &[(&str, &str)] = if method == "content-type-html" {
@@ -201,6 +210,26 @@ fn a_response_without_grpc_status_is_unknown() {
     });
 }
 
+/// A `grpc-message` without a `grpc-status` doesn't make a status: the
+/// call fails with UNKNOWN and grpc-compio's own message, as gRPC C++ ("No
+/// status received") and tonic were seen to do. (grpc-go keeps the peer's
+/// message.)
+#[test]
+fn a_grpc_message_without_grpc_status_is_unknown_with_its_own_message() {
+    rt::test(|| async {
+        let c = client(serve().await);
+        for method in ["message-only", "trailers-message-only"] {
+            let status = fails(&c, method).await;
+            assert_eq!(status.code(), Code::Unknown, "{method}: {status:?}");
+            assert!(
+                status.message().contains("without a grpc-status"),
+                "{method}: {status:?}"
+            );
+        }
+        c.inner().close();
+    });
+}
+
 /// A 200 response whose content type isn't gRPC's fails the call with
 /// UNKNOWN, as grpc-go does. (gRPC C++ and tonic were seen to read it
 /// anyway.)
@@ -226,13 +255,30 @@ fn an_unknown_grpc_status_is_unknown_and_an_unparseable_one_internal() {
         let c = client(serve().await);
         let table = [
             ("17", Code::Unknown),
-            ("01", Code::Unknown),
+            ("01", Code::Cancelled),
+            ("007", Code::PermissionDenied),
+            ("+1", Code::Cancelled),
             ("abc", Code::Internal),
+            ("", Code::Internal),
             ("-1", Code::Internal),
+            ("2147483647", Code::Internal),
         ];
         for (value, code) in table {
-            let status = fails(&c, &format!("status-{value}")).await;
-            assert_eq!(status.code(), code, "grpc-status {value}: {status:?}");
+            for method in [
+                format!("status-{value}"),
+                format!("trailers-status-{value}"),
+            ] {
+                let status = fails(&c, &method).await;
+                assert_eq!(status.code(), code, "{method}: {status:?}");
+                if code == Code::Internal {
+                    assert!(
+                        status.message().contains("is not a valid status code"),
+                        "{method}: {status:?}"
+                    );
+                } else {
+                    assert_eq!(status.message(), "why", "{method}: {status:?}");
+                }
+            }
         }
         c.inner().close();
     });
