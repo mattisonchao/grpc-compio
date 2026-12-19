@@ -12,7 +12,10 @@ use std::rc::Rc;
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
+use futures_core::Stream;
+
 use super::conn::Conn;
+use super::incoming::{Accepted, BoxIncoming, ExternalAcceptor};
 #[cfg(feature = "client")]
 use crate::client::Endpoint;
 use crate::request::ConnectInfo;
@@ -139,6 +142,17 @@ enum Inner {
     Unix(super::unix::UnixListener),
     #[cfg(feature = "client")]
     InProcess(crate::transport::in_process::InProcessListener),
+    /// The application's own stream of connections.
+    Incoming(IncomingSource),
+}
+
+/// A stream of connections, taken one at a time by the core's driver.
+struct IncomingSource(RefCell<BoxIncoming>);
+
+impl fmt::Debug for IncomingSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Incoming")
+    }
 }
 
 impl Listener {
@@ -240,6 +254,79 @@ impl Listener {
         (listener, endpoint)
     }
 
+    /// Serves the connections `incoming` yields: any stream of
+    /// [`Accepted`] connections (or of what converts into one, such as a
+    /// grpc-compio TCP or Unix stream), as tonic's `serve_with_incoming`
+    /// takes. For a vsock or other listener of your own, a tunnel, sockets
+    /// passed in by socket activation, or test pipes.
+    ///
+    /// The server runs TLS (if it has a TLS config) and HTTP/2 on each, as
+    /// on its own listener's connections; HTTP/3 needs UDP and is not
+    /// served from a stream. Every connection is served on the core that
+    /// serves this listener.
+    ///
+    /// An error the stream yields is an accept error: one that clears up
+    /// by itself (`ConnectionAborted`, `ConnectionReset`, `Interrupted`,
+    /// `WouldBlock`, `TimedOut`) pauses accepting for a moment, as for a
+    /// socket; any other ends serving with
+    /// [`Error::Accept`](crate::transport::Error::Accept). When the stream
+    /// ends, the server takes no more connections but keeps serving the
+    /// ones it has: it returns when they have all closed, or, after the
+    /// shutdown signal, once they have drained.
+    ///
+    /// ```no_run
+    /// # use grpc_compio::transport::{Accepted, Listener, Server};
+    /// # async fn run<S>(svc: S, pipe: grpc_compio::rt::TcpStream) -> Result<(), grpc_compio::transport::Error>
+    /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
+    /// // One connection the application already has; serve it until it closes.
+    /// let incoming = futures_util::stream::iter([Ok::<_, std::io::Error>(Accepted::from(pipe))]);
+    /// Server::builder()
+    ///     .add_service(svc)
+    ///     .serve_with_listener(Listener::from_incoming(incoming), std::future::pending())
+    ///     .await
+    /// # }
+    /// ```
+    pub fn from_incoming<S, C>(incoming: S) -> Listener
+    where
+        S: Stream<Item = io::Result<C>> + 'static,
+        C: Into<Accepted>,
+    {
+        Listener {
+            inner: Inner::Incoming(IncomingSource(RefCell::new(super::incoming::boxed(
+                incoming,
+            )))),
+            tcp: TcpOptions::default(),
+        }
+    }
+
+    /// A listener for connections the application accepts itself and hands
+    /// over, one at a time, with the [`ExternalAcceptor`] that comes with
+    /// it, as gRPC C++'s `AddExternalConnectionAcceptor`. Serve the
+    /// listener as any other, on the core the acceptor is used on.
+    ///
+    /// ```no_run
+    /// # use grpc_compio::transport::{Listener, Server};
+    /// # async fn run<S>(svc: S, socket: grpc_compio::rt::TcpStream) -> std::io::Result<()>
+    /// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
+    /// use grpc_compio::transport::Accepted;
+    ///
+    /// let (listener, acceptor) = Listener::external();
+    /// let router = Server::builder().add_service(svc);
+    /// grpc_compio::rt::spawn(router.serve_with_listener(listener, std::future::pending()))
+    ///     .detach();
+    /// // Later, for each connection accepted elsewhere (`Accepted::from_std`
+    /// // takes a `std::net::TcpStream`):
+    /// acceptor
+    ///     .hand_over(Accepted::from(socket))
+    ///     .map_err(|_| std::io::Error::other("the server is gone"))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn external() -> (Listener, ExternalAcceptor) {
+        let (incoming, acceptor) = super::incoming::ExternalIncoming::new();
+        (Self::from_incoming(incoming), acceptor)
+    }
+
     /// Wraps a listening socket the application built itself.
     pub fn from_std(listener: std::net::TcpListener) -> io::Result<Listener> {
         listener.set_nonblocking(true)?;
@@ -264,6 +351,10 @@ impl Listener {
             Inner::InProcess(_) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "an in-process listener has no socket address",
+            )),
+            Inner::Incoming(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a listener of incoming connections has no socket address",
             )),
         }
     }
@@ -293,21 +384,28 @@ impl Listener {
         }
     }
 
-    /// Accepts a connection, with the addresses it has.
-    pub(crate) async fn accept(&self) -> io::Result<(Conn, ConnectInfo)> {
+    /// Accepts a connection, with the addresses it has; `None` once a
+    /// stream of incoming connections has ended.
+    pub(crate) async fn accept(&self) -> io::Result<Option<Accepted>> {
         let (stream, peer) = match &self.inner {
             Inner::Tcp(listener) => listener.accept_with(&self.tcp).await?,
             Inner::Cored(cored) => cored.accept().await?,
             #[cfg(unix)]
             Inner::Unix(listener) => {
-                return Ok((Conn::Unix(listener.accept().await?), ConnectInfo::default()));
+                return Ok(Some(Accepted::from(listener.accept().await?)));
             }
             #[cfg(feature = "client")]
             Inner::InProcess(listener) => {
-                return Ok((
-                    Conn::InProcess(listener.accept().await?),
-                    ConnectInfo::default(),
-                ));
+                return Ok(Some(Accepted {
+                    conn: Conn::InProcess(listener.accept().await?),
+                    info: ConnectInfo::default(),
+                    custom: false,
+                }));
+            }
+            Inner::Incoming(incoming) => {
+                return poll_fn(|cx| incoming.0.borrow_mut().as_mut().poll_next(cx))
+                    .await
+                    .transpose();
             }
         };
         let info = ConnectInfo {
@@ -315,11 +413,15 @@ impl Listener {
             remote: Some(peer),
             ..ConnectInfo::default()
         };
-        Ok((Conn::Tcp(stream), info))
+        Ok(Some(Accepted {
+            conn: Conn::Tcp(stream),
+            info,
+            custom: false,
+        }))
     }
 }
 
-type Accepted = io::Result<(rt::TcpStream, SocketAddr)>;
+type TcpAccept = io::Result<(rt::TcpStream, SocketAddr)>;
 
 /// A shared port and a core's own port, each accepted on a task of its own
 /// so that neither accept is ever dropped half done (which could lose a
@@ -337,7 +439,7 @@ struct Cored {
 
 #[derive(Default)]
 struct AcceptQueue {
-    accepted: RefCell<VecDeque<Accepted>>,
+    accepted: RefCell<VecDeque<TcpAccept>>,
     waker: Cell<Option<Waker>>,
 }
 
@@ -361,7 +463,7 @@ impl Cored {
         }
     }
 
-    async fn accept(&self) -> Accepted {
+    async fn accept(&self) -> TcpAccept {
         {
             let mut tasks = self.tasks.borrow_mut();
             if tasks.is_empty() {

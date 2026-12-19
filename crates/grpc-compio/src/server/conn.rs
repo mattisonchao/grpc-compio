@@ -7,15 +7,31 @@ use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::rt;
+use crate::transport::custom::BoxIo;
 
 /// A connection a [`super::Listener`] accepted: the byte stream h2 runs on.
-#[derive(Debug)]
+/// The built-in kinds are served unboxed; only the application's own
+/// streams go through a box.
 pub(crate) enum Conn {
     Tcp(rt::TcpStream),
     #[cfg(unix)]
     Unix(rt::UnixStream),
     #[cfg(feature = "client")]
     InProcess(crate::transport::in_process::DuplexStream),
+    Custom(BoxIo),
+}
+
+impl std::fmt::Debug for Conn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Conn::Tcp(stream) => f.debug_tuple("Tcp").field(stream).finish(),
+            #[cfg(unix)]
+            Conn::Unix(stream) => f.debug_tuple("Unix").field(stream).finish(),
+            #[cfg(feature = "client")]
+            Conn::InProcess(stream) => f.debug_tuple("InProcess").field(stream).finish(),
+            Conn::Custom(_) => f.write_str("Custom"),
+        }
+    }
 }
 
 macro_rules! each {
@@ -26,6 +42,7 @@ macro_rules! each {
             Conn::Unix($io) => $body,
             #[cfg(feature = "client")]
             Conn::InProcess($io) => $body,
+            Conn::Custom($io) => $body,
         }
     };
 }

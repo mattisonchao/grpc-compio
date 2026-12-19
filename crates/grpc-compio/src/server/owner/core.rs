@@ -6,6 +6,9 @@
 //! 1. **Accepting**: every accepted connection is registered and spawned. An
 //!    accept that fails for a reason that clears up by itself pauses
 //!    accepting for a while (5 ms, doubling up to 1 s, as grpc-go does).
+//!    When the listener is a stream of incoming connections that ends, the
+//!    core is **exhausted**: it accepts no more but serves on, and is done
+//!    once its connections have ended (or drains on a shutdown).
 //! 2. **Draining**: the shutdown was requested, or accepting failed for
 //!    good. Accepting stops, every connection is told to GOAWAY, and the
 //!    core waits for them to end.
@@ -33,6 +36,8 @@ pub(crate) enum Event {
     Accepted,
     /// Accepting failed; `temporary` when it clears up by itself.
     AcceptFailed { temporary: bool },
+    /// The listener's stream of incoming connections ended.
+    IncomingEnded,
     /// The shutdown signal fired.
     ShutdownRequested,
     /// A connection's task ended.
@@ -64,6 +69,8 @@ pub(crate) enum Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
     Accepting,
+    /// No more connections come; those open are served until they end.
+    Exhausted,
     Draining,
     Done,
 }
@@ -125,7 +132,7 @@ impl CoreState {
     pub(crate) fn poll_timeout(&self) -> Option<Instant> {
         match self.phase {
             Phase::Accepting => self.paused_until,
-            Phase::Draining | Phase::Done => None,
+            Phase::Exhausted | Phase::Draining | Phase::Done => None,
         }
     }
 
@@ -158,6 +165,13 @@ impl CoreState {
                 };
                 self.paused_until = Some(now + self.delay);
             }
+            Event::IncomingEnded => {
+                if self.phase == Phase::Accepting {
+                    self.phase = Phase::Exhausted;
+                    self.paused_until = None;
+                    self.finish_if_empty(out);
+                }
+            }
             Event::ShutdownRequested => self.drain(out),
             Event::ConnectionEnded(id) => {
                 let known = self.connections.remove(&id);
@@ -179,7 +193,7 @@ impl CoreState {
     }
 
     fn drain(&mut self, out: &mut Vec<Action>) {
-        if self.phase != Phase::Accepting {
+        if !matches!(self.phase, Phase::Accepting | Phase::Exhausted) {
             return;
         }
         self.phase = Phase::Draining;
@@ -189,7 +203,7 @@ impl CoreState {
     }
 
     fn finish_if_empty(&mut self, out: &mut Vec<Action>) {
-        if self.phase == Phase::Draining && self.connections.is_empty() {
+        if matches!(self.phase, Phase::Draining | Phase::Exhausted) && self.connections.is_empty() {
             self.phase = Phase::Done;
             out.push(Action::Finish);
         }

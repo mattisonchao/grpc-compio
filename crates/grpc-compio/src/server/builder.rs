@@ -722,6 +722,36 @@ impl Router {
         super::driver::run_core(listener, signal, routes, config).await
     }
 
+    /// Serves the connections `incoming` yields, as
+    /// [`Listener::from_incoming`] describes, until the stream ends and
+    /// they have all closed.
+    pub async fn serve_with_incoming<S, C>(self, incoming: S) -> Result<(), Error>
+    where
+        S: futures_core::Stream<Item = std::io::Result<C>> + 'static,
+        C: Into<super::incoming::Accepted>,
+    {
+        self.serve_with_incoming_shutdown(incoming, std::future::pending())
+            .await
+    }
+
+    /// Serves the connections `incoming` yields, as
+    /// [`Listener::from_incoming`] describes, until `signal` completes
+    /// (then shuts down gracefully, as
+    /// [`serve_with_listener`](Self::serve_with_listener)) or the stream
+    /// ends and they have all closed.
+    pub async fn serve_with_incoming_shutdown<S, C>(
+        self,
+        incoming: S,
+        signal: impl Future<Output = ()>,
+    ) -> Result<(), Error>
+    where
+        S: futures_core::Stream<Item = std::io::Result<C>> + 'static,
+        C: Into<super::incoming::Accepted>,
+    {
+        self.serve_with_listener(Listener::from_incoming(incoming), signal)
+            .await
+    }
+
     /// The routes and settings to serve with on `listener`'s core, and its
     /// port registration, kept while serving.
     pub(super) fn ready(

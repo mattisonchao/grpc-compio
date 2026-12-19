@@ -185,3 +185,51 @@ fn connections_ending_while_accepting_do_not_finish() {
     assert_eq!(h.state.phase(), Phase::Accepting);
     assert!(h.state.wants_accept());
 }
+
+#[test]
+fn an_ended_incoming_serves_its_connections_until_they_end() {
+    let mut h = Harness::new();
+    let a = h.accept();
+    let b = h.accept();
+    assert_eq!(h.event(Event::IncomingEnded), []);
+    assert_eq!(h.state.phase(), Phase::Exhausted);
+    assert!(!h.state.wants_accept());
+    assert_eq!(h.timeout(), None);
+    assert_eq!(h.event(Event::ConnectionEnded(a)), []);
+    assert_eq!(h.event(Event::Handed), [Action::StartHanded]);
+    assert_eq!(h.event(Event::ConnectionEnded(b)), [Action::Finish]);
+    assert_eq!(h.state.phase(), Phase::Done);
+    assert!(!h.state.failed());
+}
+
+#[test]
+fn an_ended_incoming_without_connections_finishes_at_once() {
+    let mut h = Harness::new();
+    assert_eq!(h.event(Event::IncomingEnded), [Action::Finish]);
+    assert_eq!(h.state.phase(), Phase::Done);
+}
+
+#[test]
+fn a_shutdown_after_the_incoming_ended_drains() {
+    let mut h = Harness::new();
+    let a = h.accept();
+    h.event(Event::IncomingEnded);
+    assert_eq!(h.event(Event::ShutdownRequested), [Action::GoAwayAll]);
+    assert_eq!(h.state.phase(), Phase::Draining);
+    assert_eq!(h.event(Event::ConnectionEnded(a)), [Action::Finish]);
+}
+
+#[test]
+fn an_incoming_that_ends_while_paused_stops_the_backoff() {
+    let mut h = Harness::new();
+    let a = h.accept();
+    h.event(Event::AcceptFailed { temporary: true });
+    assert_eq!(h.timeout(), Some(ms(5)));
+    h.event(Event::IncomingEnded);
+    assert_eq!(h.timeout(), None);
+    // Ending again, or once draining, changes nothing.
+    assert_eq!(h.event(Event::IncomingEnded), []);
+    assert_eq!(h.event(Event::ShutdownRequested), [Action::GoAwayAll]);
+    assert_eq!(h.event(Event::IncomingEnded), []);
+    assert_eq!(h.event(Event::ConnectionEnded(a)), [Action::Finish]);
+}

@@ -49,6 +49,8 @@ pub use tls::{ServerTlsConfig, ServerTransportSecurity};
 #[cfg(feature = "server")]
 pub use crate::server::builder::{HandlerPanics, Router, Server};
 #[cfg(feature = "server")]
+pub use crate::server::incoming::{Accepted, ExternalAcceptor, HandOverError};
+#[cfg(feature = "server")]
 pub use crate::server::listener::{Listener, ListenerOptions};
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 pub use crate::server::per_core::{CoreIndex, PerCoreServer, serve_per_core};

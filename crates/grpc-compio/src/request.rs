@@ -483,18 +483,6 @@ pub(crate) struct ConnectInfo {
     pub(crate) auth: crate::credentials::AuthInfo,
 }
 
-impl ConnectInfo {
-    /// Whether the peer is on this machine: a Unix socket or in-process
-    /// connection (no addresses), or loopback TCP.
-    #[cfg(feature = "server")]
-    pub(crate) fn is_local(&self) -> bool {
-        match self.remote {
-            None => true,
-            Some(remote) => remote.ip().is_loopback(),
-        }
-    }
-}
-
 /// The client certificate chain of a TLS connection, put in each request's
 /// extensions by the server.
 #[cfg(feature = "tls")]

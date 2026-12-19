@@ -184,6 +184,21 @@ impl TcpStream {
         })
     }
 
+    /// Takes over a connected socket made by other means (accepted by
+    /// another listener, inherited, or passed from another process), as it
+    /// is: no TCP options are set on it.
+    pub fn from_std(stream: std::net::TcpStream) -> io::Result<Self> {
+        stream.set_nonblocking(true)?;
+        let socket = compio::net::TcpStream::from_std(stream)?;
+        let local = socket.local_addr()?;
+        let peer = socket.peer_addr()?;
+        Ok(TcpStream {
+            stream: Box::pin(AsyncStream::new(socket)),
+            local,
+            peer,
+        })
+    }
+
     /// Opens a connection to `addr`, with the default TCP options.
     pub async fn connect(addr: SocketAddr) -> io::Result<Self> {
         Self::connect_with(addr, &TcpOptions::default()).await

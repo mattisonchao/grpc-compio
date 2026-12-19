@@ -18,11 +18,11 @@ use tracing::Instrument;
 
 use super::builder::{CallSource, Config, PeerCerts, Routes, prepare, refuse_call, start_call};
 use super::commands::{CommandSender, Commands};
-use super::conn::Conn;
 #[cfg(feature = "tls")]
 use super::gate::TlsChoice;
 use super::gate::{Admission, CallFilter, DrainInner, IncomingCall, IncomingConnection};
 use super::http2::H2ServerStream;
+use super::incoming::Accepted;
 use super::listener::Listener;
 use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits};
 use super::owner::core::{self as core, ConnId, CoreState};
@@ -112,18 +112,22 @@ pub(super) async fn run_core(
                 accept.set(None);
                 progressed = true;
                 match accepted {
-                    Ok((stream, info)) => {
+                    Ok(None) => {
+                        // No more connections; those open are served on.
+                        listener = None;
+                        state.handle(core::Event::IncomingEnded, now, &mut actions);
+                    }
+                    Ok(Some(accepted)) => {
                         state.handle(core::Event::Accepted, now, &mut actions);
                         if let Some(core::Action::Spawn(id)) = actions.last().copied() {
                             actions.pop();
                             let span = tracing::debug_span!(
                                 "grpc.server.connection",
-                                peer = info.remote.map(display),
-                                local = info.local.map(display),
+                                peer = accepted.info.remote.map(display),
+                                local = accepted.info.local.map(display),
                             );
                             let task = connection_task(
-                                stream,
-                                info,
+                                accepted,
                                 routes.clone(),
                                 config.clone(),
                                 goaway.watch(),
@@ -203,7 +207,7 @@ impl Drop for EndedGuard {
 /// listener while the future is pinned.
 fn accept_on(
     listener: Option<&Rc<Listener>>,
-) -> Option<impl Future<Output = io::Result<(Conn, ConnectInfo)>> + use<>> {
+) -> Option<impl Future<Output = io::Result<Option<Accepted>>> + use<>> {
     let listener = listener?.clone();
     Some(async move { listener.accept().await })
 }
@@ -257,8 +261,7 @@ struct PerConnection {
 /// The task of one accepted connection: TLS when configured, then HTTP/2.
 /// `ended` tells the core when the task is over.
 async fn connection_task(
-    stream: Conn,
-    info: ConnectInfo,
+    accepted: Accepted,
     routes: Rc<Routes>,
     config: Rc<Config>,
     goaway: Watch,
@@ -266,9 +269,14 @@ async fn connection_task(
 ) {
     let _ended = ended;
     tracing::debug!("connection accepted");
-    let mut info = info;
+    let is_local = accepted.is_local();
+    let Accepted {
+        conn: stream,
+        mut info,
+        ..
+    } = accepted;
     if config.local_only {
-        if !info.is_local() {
+        if !is_local {
             tracing::debug!(remote = ?info.remote, "refused: local credentials need a local peer");
             return;
         }
