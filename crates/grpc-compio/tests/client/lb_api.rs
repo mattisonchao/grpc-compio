@@ -1,0 +1,475 @@
+//! The public load-balancing API, end to end, as another crate uses it: a
+//! policy of its own in a registry, chosen by the resolver's service config,
+//! routing on endpoint attributes and per-call extensions; endpoints with
+//! several addresses; resolver errors that keep the config; wrr_locality and
+//! ring_hash request hashes. Runs on compio and under the deterministic
+//! runtime.
+
+mod common;
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
+use std::future::{Future, poll_fn};
+use std::net::SocketAddr;
+use std::rc::Rc;
+use std::task::{Poll, Waker};
+use std::time::Instant;
+
+use common::Trigger;
+use grpc_compio::client::lb::{
+    ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Locality,
+    Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, RequestHash, Update,
+};
+use grpc_compio::client::{
+    Channel, Endpoint, Grpc as Client, NameResolver, Policy, ResolvedEndpoint, ResolverUpdate,
+};
+use grpc_compio::codec::ProstCodec;
+use grpc_compio::rt;
+use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::transport::{Error, Listener, ListenerOptions, Server};
+use grpc_compio::{Request, Response, Status};
+use serde_json::{Map, Value};
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct Num {
+    #[prost(int64, tag = "1")]
+    value: i64,
+}
+
+type Codec = ProstCodec<Num, Num>;
+
+#[derive(Clone)]
+struct Who(i64);
+
+impl NamedService for Who {
+    const NAME: &'static str = "test.Who";
+}
+
+impl Service for Who {
+    async fn call(&self, call: Call) -> Status {
+        let id = self.0;
+        Grpc::new(Codec::default())
+            .unary(call, move |_req| async move {
+                Ok(Response::new(Num { value: id }))
+            })
+            .await
+    }
+}
+
+struct TestServer {
+    addr: SocketAddr,
+    stop: Trigger,
+    serving: rt::JoinHandle<Result<(), Error>>,
+}
+
+fn listen_addr(id: i64) -> SocketAddr {
+    if cfg!(grpc_compio_sim) {
+        format!("10.0.3.{id}:50051").parse().unwrap()
+    } else {
+        "127.0.0.1:0".parse().unwrap()
+    }
+}
+
+#[cfg(grpc_compio_sim)]
+fn spawn_on(
+    addr: SocketAddr,
+    f: impl Future<Output = Result<(), Error>> + 'static,
+) -> rt::JoinHandle<Result<(), Error>> {
+    rt::sim::spawn_on_host(addr.ip(), f)
+}
+
+#[cfg(not(grpc_compio_sim))]
+fn spawn_on(
+    _addr: SocketAddr,
+    f: impl Future<Output = Result<(), Error>> + 'static,
+) -> rt::JoinHandle<Result<(), Error>> {
+    rt::spawn(f)
+}
+
+async fn backend(id: i64) -> TestServer {
+    let listener = Listener::bind(listen_addr(id), ListenerOptions::new())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Trigger::default();
+    let mut server = Server::builder();
+    let serving = spawn_on(
+        addr,
+        server
+            .add_service(Who(id))
+            .serve_with_listener(listener, stop.clone().wait()),
+    );
+    TestServer {
+        addr,
+        stop,
+        serving,
+    }
+}
+
+async fn backends(n: i64) -> Vec<TestServer> {
+    let mut out = Vec::new();
+    for id in 1..=n {
+        out.push(backend(id).await);
+    }
+    out
+}
+
+/// An address nothing listens on.
+async fn dead_addr(id: i64) -> SocketAddr {
+    let l = Listener::bind(listen_addr(id), ListenerOptions::new())
+        .await
+        .unwrap();
+    l.local_addr().unwrap()
+}
+
+async fn stop(channel: Channel, servers: Vec<TestServer>) {
+    channel.close();
+    for s in servers {
+        s.stop.fire();
+        s.serving.await.unwrap().unwrap();
+    }
+}
+
+/// A resolver the test feeds updates and errors.
+#[derive(Clone, Default)]
+struct Feed(Rc<RefCell<FeedState>>);
+
+/// Updates not yet taken, and the waker of a pending `next`.
+type FeedState = (VecDeque<Result<ResolverUpdate, Status>>, Option<Waker>);
+
+impl Feed {
+    fn push(&self, update: Result<ResolverUpdate, Status>) {
+        let mut s = self.0.borrow_mut();
+        s.0.push_back(update);
+        if let Some(w) = s.1.take() {
+            w.wake();
+        }
+    }
+}
+
+impl NameResolver for Feed {
+    async fn next(&mut self) -> Result<ResolverUpdate, Status> {
+        poll_fn(|cx| {
+            let mut s = self.0.borrow_mut();
+            match s.0.pop_front() {
+                Some(update) => Poll::Ready(update),
+                None => {
+                    s.1 = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+}
+
+fn template() -> Endpoint {
+    Endpoint::from_static("http://backends:50051")
+}
+
+async fn who_with(c: &Client<Channel>, req: Request<Num>) -> Result<i64, Status> {
+    let resp = c.unary(req, "/test.Who/Who", Codec::default()).await?;
+    Ok(resp.into_inner().value)
+}
+
+async fn who(c: &Client<Channel>) -> Result<i64, Status> {
+    who_with(c, Request::new(Num { value: 0 })).await
+}
+
+async fn spread(c: &Client<Channel>, n: usize) -> BTreeMap<i64, usize> {
+    let mut counts = BTreeMap::new();
+    for _ in 0..n {
+        *counts.entry(who(c).await.unwrap_or(0)).or_default() += 1;
+    }
+    counts
+}
+
+// A policy of "another crate": every call goes to the endpoint whose `Tag`
+// attribute matches the call's `Want` extension, once it is ready.
+
+/// An endpoint attribute.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Tag(i64);
+
+/// A per-call extension.
+#[derive(Debug, Clone, Copy)]
+struct Want(i64);
+
+struct ByTag;
+
+#[derive(Debug)]
+struct ByTagConfig;
+
+impl PolicyBuilder for ByTag {
+    fn name(&self) -> &'static str {
+        "by_tag"
+    }
+
+    fn parse_config(
+        &self,
+        config: &Map<String, Value>,
+        path: &str,
+        _registry: &Registry,
+        errors: &mut ConfigErrors,
+    ) -> Option<Rc<dyn LbConfig>> {
+        if config.contains_key("bad") {
+            errors.add(&ConfigErrors::field(path, "bad"), "is not allowed");
+            return None;
+        }
+        Some(Rc::new(ByTagConfig))
+    }
+}
+
+impl LbConfig for ByTagConfig {
+    fn name(&self) -> &'static str {
+        "by_tag"
+    }
+
+    fn build(&self, _seed: u64) -> Box<dyn LoadBalancer> {
+        Box::new(ByTagPolicy {
+            tags: BTreeMap::new(),
+            ready: BTreeMap::new(),
+        })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+struct ByTagPolicy {
+    tags: BTreeMap<EndpointId, i64>,
+    ready: BTreeMap<i64, EndpointId>,
+}
+
+struct ByTagPicker(BTreeMap<i64, EndpointId>);
+
+impl EndpointPicker for ByTagPicker {
+    fn pick(&self, call: &PickArgs<'_>) -> PickResult {
+        let Some(Want(tag)) = call.extensions.get::<Want>() else {
+            return PickResult::Fail(Status::invalid_argument("no tag wanted"));
+        };
+        match self.0.get(tag) {
+            Some(id) => PickResult::Ready(Picked::new(*id)),
+            None => PickResult::Queue,
+        }
+    }
+}
+
+impl ByTagPolicy {
+    fn publish(&self, out: &mut Output) {
+        let state = if self.ready.is_empty() {
+            Connectivity::Connecting
+        } else {
+            Connectivity::Ready
+        };
+        out.publish(state, Rc::new(ByTagPicker(self.ready.clone())));
+    }
+}
+
+impl LoadBalancer for ByTagPolicy {
+    fn update(&mut self, update: Update, _now: Instant, out: &mut Output) -> Result<(), Status> {
+        for endpoint in update.endpoints? {
+            if let Some(Tag(tag)) = endpoint.attributes.get::<Tag>() {
+                self.tags.insert(endpoint.id, *tag);
+                out.connect(endpoint.id);
+            }
+        }
+        self.publish(out);
+        Ok(())
+    }
+
+    fn endpoint_state(
+        &mut self,
+        id: EndpointId,
+        state: &Connectivity,
+        _now: Instant,
+        out: &mut Output,
+    ) {
+        let Some(tag) = self.tags.get(&id) else {
+            return;
+        };
+        if state.is_ready() {
+            self.ready.insert(*tag, id);
+        } else {
+            self.ready.remove(tag);
+            if matches!(state, Connectivity::Idle) {
+                out.connect(id);
+            }
+        }
+        self.publish(out);
+    }
+
+    fn exit_idle(&mut self, _now: Instant, _out: &mut Output) {}
+}
+
+fn tagged(servers: &[TestServer]) -> Vec<ResolvedEndpoint> {
+    servers
+        .iter()
+        .zip(1..)
+        .map(|(s, tag)| ResolvedEndpoint::new([s.addr]).with_attribute(Tag(tag * 10)))
+        .collect()
+}
+
+#[test]
+fn a_registered_policy_routes_by_attributes_and_extensions() {
+    rt::test(|| async {
+        let servers = backends(3).await;
+        let mut registry = Registry::default();
+        registry.register(ByTag);
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone())
+            .registry(registry)
+            .build();
+        // The resolver's service config picks the policy; the first
+        // known entry wins.
+        feed.push(Ok(ResolverUpdate::new(tagged(&servers))
+            .with_service_config(
+                r#"{"loadBalancingConfig": [{"unknown": {}}, {"by_tag": {}}]}"#,
+            )));
+        let c = Client::new(channel.clone());
+        for (want, id) in [(20, 2), (10, 1), (30, 3), (20, 2)] {
+            let mut req = Request::new(Num { value: 0 });
+            req.extensions_mut().insert(Want(want));
+            assert_eq!(who_with(&c, req).await.unwrap(), id);
+        }
+        let err = who(&c).await.unwrap_err();
+        assert_eq!(err.message(), "no tag wanted");
+        stop(channel, servers).await;
+    });
+}
+
+#[test]
+fn an_invalid_service_config_keeps_the_last_valid_one() {
+    rt::test(|| async {
+        let servers = backends(2).await;
+        let mut registry = Registry::default();
+        registry.register(ByTag);
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone())
+            .registry(registry)
+            .build();
+        let c = Client::new(channel.clone());
+        // Invalid before any valid one: calls fail with why.
+        feed.push(Ok(ResolverUpdate::new(tagged(&servers))
+            .with_service_config(
+                r#"{"loadBalancingConfig": [{"by_tag": {"bad": 1}}]}"#,
+            )));
+        let err = who(&c).await.unwrap_err();
+        assert!(err.message().contains("invalid service config"), "{err:?}");
+        assert!(err.message().contains("is not allowed"), "{err:?}");
+        // A valid one, then an invalid one: the valid one stays.
+        feed.push(Ok(ResolverUpdate::new(tagged(&servers))
+            .with_service_config(
+                r#"{"loadBalancingConfig": [{"by_tag": {}}]}"#,
+            )));
+        feed.push(Ok(ResolverUpdate::new(tagged(&servers))
+            .with_service_config(
+                r#"{"loadBalancingConfig": [{"by_tag": {"bad": 1}}]}"#,
+            )));
+        for _ in 0..5 {
+            let mut req = Request::new(Num { value: 0 });
+            req.extensions_mut().insert(Want(20));
+            req.set_wait_for_ready(true);
+            assert_eq!(who_with(&c, req).await.unwrap(), 2);
+        }
+        stop(channel, servers).await;
+    });
+}
+
+#[test]
+fn resolver_errors_keep_endpoints_and_config() {
+    rt::test(|| async {
+        let servers = backends(2).await;
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone()).build();
+        let endpoints = servers.iter().map(|s| ResolvedEndpoint::new([s.addr]));
+        feed.push(Ok(ResolverUpdate::new(endpoints)
+            .with_service_config(r#"{"loadBalancingPolicy": "round_robin"}"#)));
+        let c = Client::new(channel.clone());
+        while spread(&c, 2).await.len() < 2 {}
+        feed.push(Err(Status::unavailable("the registry is down")));
+        // Still round_robin over both.
+        rt::sleep(std::time::Duration::from_millis(10)).await;
+        assert_eq!(spread(&c, 20).await, BTreeMap::from([(1, 10), (2, 10)]));
+        stop(channel, servers).await;
+    });
+}
+
+#[test]
+fn an_endpoint_dials_its_addresses_in_turn() {
+    rt::test(|| async {
+        let servers = backends(1).await;
+        let dead = dead_addr(9).await;
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone()).build();
+        feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([
+            dead,
+            servers[0].addr,
+        ])])));
+        let c = Client::new(channel.clone());
+        assert_eq!(who(&c).await.unwrap(), 1);
+        stop(channel, servers).await;
+    });
+}
+
+#[test]
+fn wrr_locality_spreads_over_localities_by_weight() {
+    rt::test(|| async {
+        let servers = backends(3).await;
+        let feed = Feed::default();
+        let policy = Policy::from_json(
+            r#"[{"wrr_locality_experimental": {"childPolicy": [{"round_robin": {}}]}}]"#,
+        )
+        .unwrap();
+        let channel = Channel::balanced(template(), feed.clone())
+            .policy(policy)
+            .build();
+        let in_locality = |s: &TestServer, name: &str, weight| {
+            ResolvedEndpoint::new([s.addr]).with_attribute(Locality::new(name, weight))
+        };
+        feed.push(Ok(ResolverUpdate::new([
+            in_locality(&servers[0], "a", 1),
+            in_locality(&servers[1], "b", 3),
+            in_locality(&servers[2], "off", 0),
+        ])));
+        let c = Client::new(channel.clone());
+        while spread(&c, 4).await.len() < 2 {}
+        let counts = spread(&c, 400).await;
+        assert!(!counts.contains_key(&3), "{counts:?}");
+        let ratio = counts[&2] as f64 / counts[&1] as f64;
+        assert!((2.0..4.5).contains(&ratio), "{counts:?}");
+        stop(channel, servers).await;
+    });
+}
+
+#[test]
+fn ring_hash_uses_the_request_hash_extension() {
+    rt::test(|| async {
+        let servers = backends(3).await;
+        let feed = Feed::default();
+        let policy = Policy::from_json(r#"[{"ring_hash_experimental": {}}]"#).unwrap();
+        let channel = Channel::balanced(template(), feed.clone())
+            .policy(policy)
+            .build();
+        feed.push(Ok(ResolverUpdate::new(
+            servers.iter().map(|s| ResolvedEndpoint::new([s.addr])),
+        )));
+        let c = Client::new(channel.clone());
+        let mut owners = std::collections::BTreeSet::new();
+        for hash in 0..40u64 {
+            let hash = hash.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut first = None;
+            for _ in 0..3 {
+                let mut req = Request::new(Num { value: 0 });
+                req.extensions_mut().insert(RequestHash(hash));
+                let id = who_with(&c, req).await.unwrap();
+                assert_eq!(*first.get_or_insert(id), id);
+            }
+            owners.insert(first.unwrap());
+        }
+        assert_eq!(owners.len(), 3);
+        stop(channel, servers).await;
+    });
+}
