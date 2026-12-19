@@ -71,12 +71,14 @@ async fn settle(h2: &h2::client::SendRequest<Bytes>) {
 }
 
 #[test]
-fn server_windows_start_small_and_grow() {
+fn server_windows_grow_from_the_configured_size() {
     rt::test(|| async {
         let seen = Seen::default();
         let server = start(
             reads_all(&seen),
-            Server::builder().http2_adaptive_window(true),
+            Server::builder()
+                .http2_adaptive_window(true)
+                .initial_stream_window_size(65_535),
         )
         .await;
         // A long link: 20 ms each way, so the window limits the upload.
@@ -92,6 +94,29 @@ fn server_windows_start_small_and_grow() {
         let (_response, mut tx) = open(&h2, request(&path("up"), &[])).await;
         let grown = send_window(&mut tx).await;
         assert!(grown > 4 * 65_535, "{grown}");
+        tx.send_reset(h2::Reason::CANCEL);
+        server.shutdown().await;
+    });
+}
+
+/// Adaptive windows start at the configured size (1 MiB by default), not
+/// HTTP/2's 64 KiB: a fast local link loses nothing by turning them on.
+#[test]
+fn server_adaptive_windows_start_at_the_configured_size() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = start(
+            reads_all(&seen),
+            Server::builder().http2_adaptive_window(true),
+        )
+        .await;
+        let h2 = connect(server.addr).await;
+        settle(&h2).await;
+        let (_response, mut tx) = open(&h2, request(&path("up"), &[])).await;
+        // h2's send buffer (400 KiB) caps what this probe can see of the
+        // 1 MiB window; HTTP/2's default would show 64 KiB.
+        let window = send_window(&mut tx).await;
+        assert!(window > 4 * 65_535, "{window}");
         tx.send_reset(h2::Reason::CANCEL);
         server.shutdown().await;
     });
@@ -226,14 +251,15 @@ async fn download(client: &grpc_compio::client::Grpc<grpc_compio::client::Channe
 }
 
 #[test]
-fn client_windows_start_small_and_grow() {
+fn client_windows_grow_from_the_configured_size() {
     rt::test(|| async {
         let seen = std::rc::Rc::default();
         let server = window_server(vec![0, 4 * 1024 * 1024, 0], std::rc::Rc::clone(&seen)).await;
         let link = delaying_relay(server, Duration::from_millis(20)).await;
         let endpoint = grpc_compio::client::Endpoint::from_shared(format!("http://{link}"))
             .unwrap()
-            .http2_adaptive_window(true);
+            .http2_adaptive_window(true)
+            .initial_stream_window_size(65_535);
         let client =
             grpc_compio::client::Grpc::new(grpc_compio::client::Channel::from_endpoint(endpoint));
         download(&client).await;

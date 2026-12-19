@@ -16,7 +16,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::Instrument;
 
 use super::builder::{Config, PeerCerts, Routes, prepare, start_call};
-use crate::transport::bdp::{self, Bdp};
+use crate::transport::bdp::Bdp;
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
 use super::http2::H2ServerStream;
@@ -349,14 +349,11 @@ async fn run_connection<I>(
     let mut actions = Vec::new();
 
     let mut builder = h2::server::Builder::new();
-    let (stream_window, connection_window) = if config.adaptive_window {
-        (bdp::INITIAL_WINDOW, config.initial_connection_window_size)
-    } else {
-        (
-            config.initial_stream_window_size,
-            config.initial_connection_window_size,
-        )
-    };
+    // Adaptive windows start at the configured sizes and only grow.
+    let (stream_window, connection_window) = (
+        config.initial_stream_window_size,
+        config.initial_connection_window_size,
+    );
     builder
         .initial_window_size(stream_window)
         .initial_connection_window_size(connection_window);
@@ -406,9 +403,7 @@ async fn run_connection<I>(
 
     let keepalive = limits.keepalive.is_some();
     // Keep-alive and the BDP estimator share the connection's one ping.
-    let mut bdp = config
-        .adaptive_window
-        .then(|| Bdp::new(bdp::INITIAL_WINDOW));
+    let mut bdp = config.adaptive_window.then(|| Bdp::new(stream_window));
     let mut ping_pong = if keepalive || bdp.is_some() {
         connection.ping_pong()
     } else {

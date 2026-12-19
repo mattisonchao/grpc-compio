@@ -14,7 +14,9 @@
 //! - The bytes counted are the connection's (every frame, read off the
 //!   socket), not only DATA payloads: h2 doesn't report what it reads. A
 //!   sample starts only when a read brings more than a few control frames.
-//! - Stream windows start at 64 KiB and grow through a new
+//! - Stream windows start at their configured size (1 MiB by default, not
+//!   HTTP/2's 64 KiB: starting small cost up to a quarter of a single
+//!   stream's throughput on fast local links) and grow through a new
 //!   `SETTINGS_INITIAL_WINDOW_SIZE`, one change at a time (h2 takes the next
 //!   only once the peer acknowledged the last).
 //! - The connection window keeps its configured size (16 MiB by default)
@@ -26,9 +28,6 @@
 //! Windows only grow.
 
 use std::time::Instant;
-
-/// The window adaptive connections start with: HTTP/2's default.
-pub(crate) const INITIAL_WINDOW: u32 = 65_535;
 
 /// The fewest new bytes that start a sample: more than a few control
 /// frames (a PING ACK is 17 bytes), so that the ACK of one BDP ping doesn't
@@ -163,6 +162,9 @@ mod tests {
 
     use super::*;
 
+    /// HTTP/2's default window, the smallest a connection starts with.
+    const INITIAL_WINDOW: u32 = 65_535;
+
     /// One round trip in which `bytes` arrive, `rtt` long. Returns the new
     /// window, if any.
     fn round(
@@ -231,6 +233,20 @@ mod tests {
         assert_eq!(window, MAX_WINDOW);
         // No more pings once at the cap.
         assert!(!bdp.on_read(total + 10, now, true));
+    }
+
+    #[test]
+    fn a_configured_window_only_grows() {
+        // The 1 MiB default: a round that doesn't fill it leaves it, as a
+        // fast local link does, and one that does grows it.
+        let mut bdp = Bdp::new(1 << 20);
+        let (mut total, mut now) = (0, Instant::now());
+        assert_eq!(round(&mut bdp, &mut total, &mut now, 60_000, 1), None);
+        assert_eq!(bdp.window(), 1 << 20);
+        assert_eq!(
+            round(&mut bdp, &mut total, &mut now, 900_000, 20),
+            Some(1_800_000)
+        );
     }
 
     #[test]

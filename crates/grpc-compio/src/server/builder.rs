@@ -123,11 +123,11 @@ impl Server {
     }
 
     /// Sizes the HTTP/2 windows to each connection's bandwidth-delay
-    /// product, as gRPC does: stream windows start at 64 KiB and grow, up
-    /// to 16 MiB, while the client sends faster than they allow; the
-    /// connection window keeps its configured size, and grows past it if
-    /// the estimate does. It replaces the fixed stream window size. Off by
-    /// default.
+    /// product: stream windows start at the configured size (1 MiB by
+    /// default) and grow, up to 16 MiB, while the client sends faster than
+    /// they allow; the connection window likewise grows past its configured
+    /// size if the estimate does. Windows never shrink below what is
+    /// configured, so a fast local link loses nothing. Off by default.
     pub fn http2_adaptive_window(mut self, enabled: impl Into<Option<bool>>) -> Self {
         self.config.adaptive_window = enabled.into().unwrap_or(false);
         self

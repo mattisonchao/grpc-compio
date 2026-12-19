@@ -25,7 +25,7 @@ use super::transport::{
     CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Peer, Reset, StreamClosed,
 };
 use crate::codec::Chunk;
-use crate::transport::bdp::{self, Bdp};
+use crate::transport::bdp::Bdp;
 use crate::transport::io::TrackedIo;
 use crate::{Code, Status, rt};
 
@@ -147,14 +147,10 @@ impl Http2 {
         let (io, last_read) = TrackedIo::new(io);
         let has_read = io.has_read();
         let bytes_read = io.bytes_read();
-        let (stream_window, connection_window) = if endpoint.adaptive_window() {
-            (bdp::INITIAL_WINDOW, endpoint.connection_window())
-        } else {
-            (endpoint.stream_window(), endpoint.connection_window())
-        };
-        let mut bdp = endpoint
-            .adaptive_window()
-            .then(|| Bdp::new(bdp::INITIAL_WINDOW));
+        // Adaptive windows start at the configured sizes and only grow.
+        let (stream_window, connection_window) =
+            (endpoint.stream_window(), endpoint.connection_window());
+        let mut bdp = endpoint.adaptive_window().then(|| Bdp::new(stream_window));
         let (send, mut connection) = h2::client::Builder::new()
             .initial_window_size(stream_window)
             .initial_connection_window_size(connection_window)
