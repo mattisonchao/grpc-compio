@@ -128,6 +128,11 @@ interop-obs *args: interop-build
     scripts/interop/build-cpp-observability.sh
     scripts/interop/obs.sh {{args}}
 
+# Load-balancing interop: our client spreads calls over several Go, C++ and
+# grpc-compio servers.
+interop-lb *args: interop-build
+    scripts/interop/lb.sh {{args}}
+
 # Run the benchmarks against tonic.
 bench *args:
     benches/run.sh {{args}}

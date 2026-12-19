@@ -32,6 +32,7 @@ All versions are pinned in [versions.env](versions.env).
 | `scripts/interop/http3.sh` | gRPC over HTTP/3, both ways, with grpc-dotnet |
 | `scripts/interop/run.sh` | run interop cases, grouped by release phase, with one client against one server |
 | `scripts/interop/validate.sh` | run every client against every server and print a table |
+| `scripts/interop/lb.sh` | load balancing: our client against several servers of one implementation |
 | `scripts/interop/fetch-h2spec.sh` | fetch the pinned h2spec for HTTP/2 conformance of our server |
 | `scripts/interop/update-protos.sh` | re-vendor the protos after a version bump |
 | `.github/workflows/interop.yml` | the same, on GitHub Actions (manual runs) |
@@ -101,6 +102,20 @@ label sets:
 `grpc.client.call.duration` is listed, not compared: the C++ plugin leaves it
 off by default. Observability logging exports only to Google Cloud Logging in
 every official implementation, so it isn't covered here.
+
+### Load balancing
+
+gRPC's interop descriptions use one server, so load balancing has cases of
+its own in grpc-compio's client, taking every server in
+`--server_addresses`: `lb_pick_first` (every call to the first server that
+is up), `lb_round_robin` (calls in turn, exactly evenly) and
+`lb_service_config` (round_robin chosen by a service config's
+`loadBalancingConfig`). `lb.sh` runs each against three servers of every
+built implementation (Go, C++, grpc-compio), with a dead address first:
+
+```sh
+just interop-lb            # or: scripts/interop/lb.sh -i go,cpp
+```
 
 ### h2spec
 
