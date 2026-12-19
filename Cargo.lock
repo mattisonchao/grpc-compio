@@ -935,6 +935,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-logging"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "grpc-compio",
+ "grpc-compio-build",
+ "prost",
+ "prost-types",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "grpc-compio-otel"
 version = "0.3.0"
 dependencies = [

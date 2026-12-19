@@ -1,0 +1,30 @@
+[package]
+name = "grpc-compio-logging"
+description = "Call logging for grpc-compio: binary logs (gRFC A16) and structured per-call logs"
+# Ships with 0.4 (observability); not published before then.
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "logging", "binary-log", "compio"]
+categories.workspace = true
+
+[dependencies]
+base64.workspace = true
+grpc-compio = { version = "0.1.0", path = "../grpc-compio", default-features = false }
+prost.workspace = true
+prost-types = "0.14"
+serde_json.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
+
+[dev-dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+grpc-compio = { path = "../grpc-compio" }
+
+[lints]
+workspace = true
