@@ -27,13 +27,12 @@ use std::task::{Context, Poll, Waker, ready};
 use std::time::Instant;
 
 use bytes::Bytes;
-use h2::client::ResponseFuture;
-use h2::{Reason, RecvStream, SendStream};
+use h2::Reason;
 use http::header::CONTENT_TYPE;
-use http::{HeaderMap, Response, StatusCode};
+use http::{HeaderMap, StatusCode};
 
-use super::connection::Http2;
-use crate::codec::{Chunk, CompressionEncoding, MessageDeframer, MessageSource, Outbox};
+use super::transport::{CallStream, Head, Reset};
+use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox};
 use crate::metadata::MetadataMap;
 use crate::server::head::{content_subtype, is_valid_bin_value};
 use crate::{Code, Status, rt};
@@ -44,7 +43,6 @@ use crate::{Code, Status, rt};
 /// with `DeadlineExceeded` and resets the stream with CANCEL. Dropped before
 /// the call has ended, it resets the stream with CANCEL.
 pub struct ClientStream {
-    http2: Rc<Http2>,
     deadline: Option<Instant>,
     state: RefCell<StreamState>,
 }
@@ -59,21 +57,17 @@ impl fmt::Debug for ClientStream {
 
 impl ClientStream {
     pub(crate) fn new(
-        http2: Rc<Http2>,
+        call: Box<dyn CallStream>,
         deadline: Option<Instant>,
-        response: ResponseFuture,
-        send: SendStream<Chunk>,
         max_message_len: usize,
     ) -> Self {
-        http2.call_started();
         ClientStream {
-            http2,
             deadline,
             state: RefCell::new(StreamState {
-                send,
+                call,
                 send_closed: false,
                 outbox: Outbox::default(),
-                response: ResponseState::Head(response),
+                response: ResponseState::Head,
                 headers: None,
                 body_ended: false,
                 deframer: MessageDeframer::new(max_message_len),
@@ -115,13 +109,13 @@ impl ClientStream {
 
     /// Hands every queued message to the transport, as it has room.
     pub(crate) async fn flush(&self) -> Result<(), Status> {
-        self.with_deadline(|state, cx| state.poll_send(cx, &mut None, true, &self.http2))
+        self.with_deadline(|state, cx| state.poll_send(cx, &mut None, true))
             .await
     }
 
     async fn send(&self, message: Bytes, compressed: bool, flush: bool) -> Result<(), Status> {
         let mut message = Some((message, compressed));
-        self.with_deadline(|state, cx| state.poll_send(cx, &mut message, flush, &self.http2))
+        self.with_deadline(|state, cx| state.poll_send(cx, &mut message, flush))
             .await
     }
 
@@ -135,12 +129,12 @@ impl ClientStream {
     pub fn close_send(&self) {
         let mut state = self.state.borrow_mut();
         if !state.send_closed && state.status.is_none() {
-            // What is queued goes first; h2 holds it until the window has
-            // room (at most the outbox's limit and one message).
+            // What is queued goes first; the transport holds it until the
+            // window has room (at most the outbox's limit and one message).
             while let Some(chunk) = state.outbox.pop() {
-                let _ = state.send.send_data(chunk, false);
+                let _ = state.call.send_data(chunk);
             }
-            let _ = state.send.send_data(Chunk::end(), true);
+            state.call.close_send();
         }
         state.outbox.clear();
         state.send_closed = true;
@@ -149,7 +143,7 @@ impl ClientStream {
     /// The response headers as metadata, once they arrive. For a
     /// Trailers-Only response these are the trailers (gRPC's rule).
     pub async fn headers(&self) -> Result<MetadataMap, Status> {
-        self.with_deadline(|state, cx| state.poll_headers(cx, &self.http2, false))
+        self.with_deadline(|state, cx| state.poll_headers(cx, false))
             .await
     }
 
@@ -157,7 +151,7 @@ impl ClientStream {
     /// `Ok`. Fails with the call's status otherwise.
     pub async fn message(&self) -> Result<Option<Bytes>, Status> {
         let expired = self.expired();
-        self.with_deadline(|state, cx| state.poll_recv(cx, &self.http2, expired))
+        self.with_deadline(|state, cx| state.poll_recv(cx, expired))
             .await
     }
 
@@ -180,11 +174,11 @@ impl ClientStream {
     pub(crate) fn poll_message(&self, cx: &mut Context<'_>) -> Poll<Result<Option<Bytes>, Status>> {
         let expired = self.expired();
         let mut state = self.state.borrow_mut();
-        if let Poll::Ready(result) = state.poll_recv(cx, &self.http2, expired) {
+        if let Poll::Ready(result) = state.poll_recv(cx, expired) {
             return Poll::Ready(result);
         }
         if expired {
-            return Poll::Ready(Err(state.finish(deadline_exceeded(), Some(Reason::CANCEL))));
+            return Poll::Ready(Err(state.finish(deadline_exceeded(), Some(Reset::Cancel))));
         }
         Poll::Pending
     }
@@ -203,7 +197,7 @@ impl ClientStream {
                 let status = Status::internal(
                     "cardinality violation: expected <EOF> for non server-streaming RPCs, but received another message",
                 );
-                Err(self.state.borrow_mut().finish(status, Some(Reason::CANCEL)))
+                Err(self.state.borrow_mut().finish(status, Some(Reset::Cancel)))
             }
         }
     }
@@ -222,7 +216,7 @@ impl ClientStream {
             }
             match expiry.as_mut().as_pin_mut().map(|expiry| expiry.poll(cx)) {
                 Some(Poll::Ready(())) => {
-                    Poll::Ready(Err(state.finish(deadline_exceeded(), Some(Reason::CANCEL))))
+                    Poll::Ready(Err(state.finish(deadline_exceeded(), Some(Reset::Cancel))))
                 }
                 _ => Poll::Pending,
             }
@@ -266,10 +260,9 @@ impl ClientStream {
 
 impl Drop for ClientStream {
     fn drop(&mut self) {
-        self.http2.call_ended();
         let state = self.state.get_mut();
         if state.status.is_none() {
-            state.send.send_reset(Reason::CANCEL);
+            state.call.reset(Reset::Cancel);
             if let Some(on_end) = state.on_end.take() {
                 on_end(&Status::cancelled("the call was dropped"));
             }
@@ -317,9 +310,9 @@ impl MessageSource for ResponseSource {
 }
 
 struct StreamState {
-    send: SendStream<Chunk>,
+    call: Box<dyn CallStream>,
     send_closed: bool,
-    /// Request messages not yet handed to h2.
+    /// Request messages not yet handed to the transport.
     outbox: Outbox,
     response: ResponseState,
     /// The response headers, once they arrived (taken by `headers`).
@@ -341,20 +334,21 @@ struct StreamState {
 /// A hook to run once a call has ended.
 type OnEnd = Box<dyn FnOnce(&Status)>;
 
+#[derive(PartialEq, Eq)]
 enum ResponseState {
-    Head(ResponseFuture),
-    Body(RecvStream),
+    Head,
+    Body,
 }
 
 impl StreamState {
     /// Queues `message`, once the outbox has room, then with `flush` hands
-    /// the outbox to h2 as the stream has window. Ready when done.
+    /// the outbox to the transport as the stream has window. Ready when
+    /// done.
     fn poll_send(
         &mut self,
         cx: &mut Context<'_>,
         message: &mut Option<(Bytes, bool)>,
         flush: bool,
-        http2: &Http2,
     ) -> Poll<Result<(), Status>> {
         if self.status.is_none() && self.send_closed {
             return Poll::Ready(Err(Status::internal("SendMsg called after CloseSend")));
@@ -384,31 +378,26 @@ impl StreamState {
                 return Poll::Ready(Err(status.clone()));
             }
             self.sender = Some(cx.waker().clone());
-            ready!(self.poll_response(cx, http2, false));
+            ready!(self.poll_response(cx, false));
         }
     }
 
-    /// Hands the next piece of the outbox to h2 once the stream has window.
-    /// Ready with whether the stream is still open.
+    /// Hands the next piece of the outbox to the transport once the stream
+    /// has window. Ready with whether the stream is still open.
     fn poll_hand_on(&mut self, cx: &mut Context<'_>) -> Poll<bool> {
         let Some(len) = self.outbox.next_len() else {
             return Poll::Ready(true);
         };
-        self.send.reserve_capacity(len);
-        while self.send.capacity() == 0 {
-            match ready!(self.send.poll_capacity(cx)) {
-                Some(Ok(_)) => {}
-                Some(Err(_)) | None => return Poll::Ready(false),
-            }
+        if ready!(self.call.poll_capacity(cx, len)).is_err() {
+            return Poll::Ready(false);
         }
         let chunk = self.outbox.pop().expect("checked: next_len");
-        Poll::Ready(self.send.send_data(chunk, false).is_ok())
+        Poll::Ready(self.call.send_data(chunk).is_ok())
     }
 
     fn poll_headers(
         &mut self,
         cx: &mut Context<'_>,
-        http2: &Http2,
         expired: bool,
     ) -> Poll<Result<MetadataMap, Status>> {
         loop {
@@ -422,14 +411,13 @@ impl StreamState {
                     _ => Err(status.clone()),
                 });
             }
-            ready!(self.poll_response(cx, http2, expired));
+            ready!(self.poll_response(cx, expired));
         }
     }
 
     fn poll_recv(
         &mut self,
         cx: &mut Context<'_>,
-        http2: &Http2,
         expired: bool,
     ) -> Poll<Result<Option<Bytes>, Status>> {
         loop {
@@ -439,7 +427,7 @@ impl StreamState {
                     return Poll::Ready(Ok(Some(message)));
                 }
                 Ok(None) => {}
-                Err(status) => return Poll::Ready(Err(self.finish(status, Some(Reason::CANCEL)))),
+                Err(status) => return Poll::Ready(Err(self.finish(status, Some(Reset::Cancel)))),
             }
             if let Some(status) = &self.status {
                 return Poll::Ready(match status.code() {
@@ -450,7 +438,7 @@ impl StreamState {
                     _ => Err(status.clone()),
                 });
             }
-            if self.poll_response(cx, http2, expired).is_pending() {
+            if self.poll_response(cx, expired).is_pending() {
                 self.release(true);
                 self.receiver = Some(cx.waker().clone());
                 return Poll::Pending;
@@ -460,49 +448,50 @@ impl StreamState {
 
     /// Reads what has arrived of the response: its headers, a frame, or its
     /// trailers. Ready once it has read one.
-    fn poll_response(&mut self, cx: &mut Context<'_>, http2: &Http2, expired: bool) -> Poll<()> {
-        match &mut self.response {
-            ResponseState::Head(response) => match ready!(Pin::new(response).poll(cx)) {
-                Ok(response) => self.on_head(response),
-                Err(error) => {
-                    self.finish(http2.status_of(&error, expired), None);
+    fn poll_response(&mut self, cx: &mut Context<'_>, expired: bool) -> Poll<()> {
+        match self.response {
+            ResponseState::Head => match ready!(self.call.poll_head(cx, expired)) {
+                Ok(head) => self.on_head(head),
+                Err(status) => {
+                    self.finish(status, None);
                 }
             },
-            ResponseState::Body(body) if !self.body_ended => match ready!(body.poll_data(cx)) {
-                Some(Ok(data)) => {
-                    self.held += data.len();
-                    self.deframer.push(data);
-                    self.receiver.take().into_iter().for_each(Waker::wake);
+            ResponseState::Body if !self.body_ended => {
+                match ready!(self.call.poll_data(cx, expired)) {
+                    Some(Ok(data)) => {
+                        self.held += data.len();
+                        self.deframer.push(data);
+                        self.receiver.take().into_iter().for_each(Waker::wake);
+                    }
+                    Some(Err(status)) => {
+                        self.finish(status, None);
+                    }
+                    None => self.body_ended = true,
                 }
-                Some(Err(error)) => {
-                    self.finish(http2.status_of(&error, expired), None);
-                }
-                None => self.body_ended = true,
-            },
-            ResponseState::Body(body) => {
-                let status = match ready!(body.poll_trailers(cx)).ok().flatten() {
+            }
+            ResponseState::Body => {
+                let status = match ready!(self.call.poll_trailers(cx)) {
                     Some(trailers) => self.take_trailers(trailers),
                     None => Status::internal("server closed the stream without sending trailers"),
                 };
-                let reset = (!self.send_closed).then_some(Reason::NO_ERROR);
+                let reset = (!self.send_closed).then_some(Reset::NoError);
                 self.finish(status, reset);
             }
         }
         Poll::Ready(())
     }
 
-    fn on_head(&mut self, response: Response<RecvStream>) {
-        let (head, body) = response.into_parts();
+    fn on_head(&mut self, head: Head) {
         if let Err(status) = check_head(head.status, &head.headers) {
-            self.finish(status, Some(Reason::PROTOCOL_ERROR));
-        } else if body.is_end_stream() {
+            self.finish(status, Some(Reset::ProtocolError));
+        } else if head.end_stream {
             // Trailers-Only.
             let status = self.take_trailers(head.headers);
-            let reset = (!self.send_closed).then_some(Reason::NO_ERROR);
+            let reset = (!self.send_closed).then_some(Reset::NoError);
             self.finish(status, reset);
         } else {
             self.headers = Some(head.headers);
-            self.response = ResponseState::Body(body);
+            self.response = ResponseState::Body;
         }
         self.receiver.take().into_iter().for_each(Waker::wake);
     }
@@ -517,10 +506,10 @@ impl StreamState {
 
     /// Ends the call with `status`, unless it has ended; returns the status
     /// it ended with. `reset` resets the stream.
-    fn finish(&mut self, status: Status, reset: Option<Reason>) -> Status {
+    fn finish(&mut self, status: Status, reset: Option<Reset>) -> Status {
         if self.status.is_none() {
-            if let Some(reason) = reset {
-                self.send.send_reset(reason);
+            if let Some(reset) = reset {
+                self.call.reset(reset);
             }
             self.status = Some(status);
             for waker in [self.sender.take(), self.receiver.take()]
@@ -539,9 +528,9 @@ impl StreamState {
     /// Gives back the window of the bytes taken, and, while waiting, of the
     /// message being waited for.
     fn release(&mut self, waits: bool) {
-        let ResponseState::Body(body) = &mut self.response else {
+        if self.response != ResponseState::Body {
             return;
-        };
+        }
         let buffered = self.deframer.buffered();
         let keep = match (waits, self.deframer.next_len()) {
             (false, _) => buffered,
@@ -549,7 +538,7 @@ impl StreamState {
             (true, None) => 0,
         };
         if self.held > keep {
-            let _ = body.flow_control().release_capacity(self.held - keep);
+            self.call.release_capacity(self.held - keep);
             self.held = keep;
         }
     }

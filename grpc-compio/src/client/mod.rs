@@ -10,9 +10,11 @@ mod balance;
 mod connection;
 mod endpoint;
 mod grpc;
+mod http2;
 mod resolver;
 pub mod service_config;
 mod stream;
+mod transport;
 
 use std::fmt;
 use std::future::Future;

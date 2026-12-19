@@ -34,7 +34,9 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Uri};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::endpoint::{Endpoint, Target};
+use super::http2::H2Call;
 use super::stream::{ClientStream, reason_code};
+use super::transport::{ClientTransport, OpenFuture};
 use crate::codec::Chunk;
 use crate::timeout::encode_timeout;
 use crate::{Code, Status, rt};
@@ -59,7 +61,7 @@ pub(crate) struct Connection {
     backoff: Cell<Duration>,
     /// Connections opened beside the first when every one was at the
     /// server's stream limit, up to `Endpoint::max_connections` in all.
-    extra: RefCell<Vec<Rc<Http2>>>,
+    extra: RefCell<Vec<Rc<dyn ClientTransport>>>,
     /// The dial of an extra connection, while one is in progress.
     extra_dial: RefCell<Option<Rc<Dial>>>,
     /// After a failed extra dial, no other until then.
@@ -72,7 +74,7 @@ enum Transport {
     /// Being dialed, for every call that waits.
     Connecting(Rc<Dial>),
     /// Dialed: calls go on it until it ends.
-    Ready(Rc<Http2>),
+    Ready(Rc<dyn ClientTransport>),
     /// The last dial failed: calls fail fast with its status until `until`,
     /// unless they wait for ready.
     Failed { until: Instant, status: Status },
@@ -108,7 +110,7 @@ impl Connection {
 
     /// The HTTP/2 connection, dialed now if there is none. Fails at once
     /// while backing off after a failed dial.
-    pub(crate) async fn connect(self: &Rc<Self>) -> Result<Rc<Http2>, Status> {
+    pub(crate) async fn connect(self: &Rc<Self>) -> Result<Rc<dyn ClientTransport>, Status> {
         self.transport(false).await
     }
 
@@ -122,7 +124,7 @@ impl Connection {
 
     /// Whether the connection is up right now.
     pub(crate) fn is_ready(&self) -> bool {
-        matches!(&*self.transport.borrow(), Transport::Ready(h) if !h.ended.is_set())
+        matches!(&*self.transport.borrow(), Transport::Ready(h) if !h.is_ended())
     }
 
     /// Opens a call to `path` with `metadata`, as grpc-go's `NewStream`.
@@ -167,7 +169,10 @@ impl Connection {
     /// The connection for a new call: the first with a stream to spare, or
     /// an extra one dialed when all are at the server's limit, or else the
     /// least busy, where the call waits for a stream (gRFC A105).
-    async fn pick(self: &Rc<Self>, wait_for_ready: bool) -> Result<Rc<Http2>, Status> {
+    async fn pick(
+        self: &Rc<Self>,
+        wait_for_ready: bool,
+    ) -> Result<Rc<dyn ClientTransport>, Status> {
         let first = self.transport(wait_for_ready).await?;
         let max = self.endpoint.max_connections_value();
         if max <= 1 || first.has_room() {
@@ -176,7 +181,7 @@ impl Connection {
         loop {
             let dial = {
                 let mut extra = self.extra.borrow_mut();
-                extra.retain(|http2| !http2.ended.is_set());
+                extra.retain(|http2| !http2.is_ended());
                 if let Some(http2) = extra.iter().find(|http2| http2.has_room()) {
                     return Ok(http2.clone());
                 }
@@ -209,14 +214,14 @@ impl Connection {
             // The dialed connection joins `extra`; a failed dial leaves the
             // call on the connections there are.
             let _ = poll_fn(|cx| dial.poll_result(cx)).await;
-            if first.ended.is_set() {
+            if first.is_ended() {
                 return self.transport(wait_for_ready).await;
             }
         }
     }
 
     /// Records the result of an extra dial.
-    fn dialed_extra(&self, result: &Result<Rc<Http2>, Status>) {
+    fn dialed_extra(&self, result: &Result<Rc<dyn ClientTransport>, Status>) {
         self.extra_dial.borrow_mut().take();
         match result {
             Ok(http2) => {
@@ -232,9 +237,12 @@ impl Connection {
 
     /// The HTTP/2 connection, dialed if there is none: once for every call
     /// that waits.
-    async fn transport(self: &Rc<Self>, wait_for_ready: bool) -> Result<Rc<Http2>, Status> {
+    async fn transport(
+        self: &Rc<Self>,
+        wait_for_ready: bool,
+    ) -> Result<Rc<dyn ClientTransport>, Status> {
         enum Next {
-            Ready(Rc<Http2>),
+            Ready(Rc<dyn ClientTransport>),
             Wait(Rc<Dial>),
             Backoff(Instant, Status),
         }
@@ -242,7 +250,7 @@ impl Connection {
             let next = {
                 let mut transport = self.transport.borrow_mut();
                 match &*transport {
-                    Transport::Ready(http2) if !http2.ended.is_set() => Next::Ready(http2.clone()),
+                    Transport::Ready(http2) if !http2.is_ended() => Next::Ready(http2.clone()),
                     Transport::Connecting(dial) => Next::Wait(dial.clone()),
                     Transport::Failed { until, status } if rt::now() < *until => {
                         Next::Backoff(*until, status.clone())
@@ -275,7 +283,7 @@ impl Connection {
     }
 
     /// Records the result of a dial.
-    fn dialed(&self, dial: &Rc<Dial>, result: &Result<Rc<Http2>, Status>) {
+    fn dialed(&self, dial: &Rc<Dial>, result: &Result<Rc<dyn ClientTransport>, Status>) {
         let mut transport = self.transport.borrow_mut();
         if !matches!(&*transport, Transport::Connecting(own) if Rc::ptr_eq(own, dial)) {
             return;
@@ -316,12 +324,12 @@ fn jittered(delay: Duration) -> Duration {
 
 #[derive(Default)]
 struct Dial {
-    result: RefCell<Option<Result<Rc<Http2>, Status>>>,
+    result: RefCell<Option<Result<Rc<dyn ClientTransport>, Status>>>,
     waiters: RefCell<Vec<Waker>>,
 }
 
 impl Dial {
-    fn poll_result(&self, cx: &mut Context<'_>) -> Poll<Result<Rc<Http2>, Status>> {
+    fn poll_result(&self, cx: &mut Context<'_>) -> Poll<Result<Rc<dyn ClientTransport>, Status>> {
         if let Some(result) = &*self.result.borrow() {
             return Poll::Ready(result.clone());
         }
@@ -332,7 +340,7 @@ impl Dial {
         Poll::Pending
     }
 
-    fn complete(&self, result: Result<Rc<Http2>, Status>) {
+    fn complete(&self, result: Result<Rc<dyn ClientTransport>, Status>) {
         *self.result.borrow_mut() = Some(result);
         for waker in self.waiters.take() {
             waker.wake();
@@ -368,10 +376,13 @@ async fn extra_dial_task(
 }
 
 /// Dials `address`, or the endpoint's host, within the connect timeout.
-async fn dial_once(endpoint: &Endpoint, address: Option<SocketAddr>) -> Result<Rc<Http2>, Status> {
+async fn dial_once(
+    endpoint: &Endpoint,
+    address: Option<SocketAddr>,
+) -> Result<Rc<dyn ClientTransport>, Status> {
     let dialing = connect(endpoint, address);
     match rt::timeout(endpoint.connect_timeout_value(), dialing).await {
-        Ok(result) => result.map(Rc::new),
+        Ok(result) => result,
         Err(_) => Err(unavailable(format!("dial {}: i/o timeout", endpoint.uri()))),
     }
 }
@@ -382,7 +393,10 @@ fn unavailable(message: String) -> Status {
 
 /// Dials `address`, or else the endpoint's target, and starts HTTP/2 on the
 /// connection.
-async fn connect(endpoint: &Endpoint, address: Option<SocketAddr>) -> Result<Http2, Status> {
+async fn connect(
+    endpoint: &Endpoint,
+    address: Option<SocketAddr>,
+) -> Result<Rc<dyn ClientTransport>, Status> {
     let addrs = match (address, endpoint.target()) {
         (Some(address), _) => vec![address],
         #[cfg(unix)]
@@ -390,12 +404,12 @@ async fn connect(endpoint: &Endpoint, address: Option<SocketAddr>) -> Result<Htt
             let stream = rt::UnixStream::connect(path)
                 .await
                 .map_err(|e| unavailable(format!("dial unix:{}: {e}", path.display())))?;
-            return secure(stream, endpoint).await;
+            return Ok(Rc::new(secure(stream, endpoint).await?));
         }
         (None, Target::InProcess(id)) => {
             let stream = crate::transport::in_process::connect(*id)
                 .map_err(|e| unavailable(format!("dial in-process: {e}")))?;
-            return handshake(stream, endpoint).await;
+            return Ok(Rc::new(handshake(stream, endpoint).await?));
         }
         (None, Target::Tcp) => endpoint
             .resolve()
@@ -405,7 +419,7 @@ async fn connect(endpoint: &Endpoint, address: Option<SocketAddr>) -> Result<Htt
     let mut last: Option<io::Error> = None;
     for addr in addrs {
         match rt::TcpStream::connect(addr).await {
-            Ok(stream) => return secure(stream, endpoint).await,
+            Ok(stream) => return Ok(Rc::new(secure(stream, endpoint).await?)),
             Err(e) => last = Some(e),
         }
     }
@@ -487,57 +501,58 @@ pub(crate) struct Http2 {
     driver: RefCell<Option<rt::JoinHandle<()>>>,
 }
 
-impl Http2 {
-    async fn open(
+impl ClientTransport for Http2 {
+    fn is_ended(&self) -> bool {
+        self.ended.is_set()
+    }
+
+    fn poll_ended(&self, cx: &mut Context<'_>) -> Poll<()> {
+        self.ended.poll_set(cx)
+    }
+
+    fn open(
         self: Rc<Self>,
         head: Request<()>,
         deadline: Option<Instant>,
         max_message_len: usize,
-    ) -> Result<ClientStream, Status> {
-        self.opening.set(self.opening.get() + 1);
-        let opening = Opening(&self.opening);
-        let sent = async {
-            let mut send_request = self.send_request.clone().ready().await?;
-            send_request.send_request(head, false)
-        };
-        let (response, send) = sent.await.map_err(|e| self.status_of(&e, false))?;
-        drop(opening);
-        Ok(ClientStream::new(
-            self,
-            deadline,
-            response,
-            send,
-            max_message_len,
-        ))
+    ) -> OpenFuture {
+        Box::pin(async move {
+            self.opening.set(self.opening.get() + 1);
+            let opening = Opening(&self.opening);
+            let sent = async {
+                let mut send_request = self.send_request.clone().ready().await?;
+                send_request.send_request(head, false)
+            };
+            let (response, send) = sent.await.map_err(|e| self.status_of(&e, false))?;
+            drop(opening);
+            let call = H2Call::new(self.clone(), response, send);
+            Ok(ClientStream::new(Box::new(call), deadline, max_message_len))
+        })
     }
 
-    /// Calls open or being opened on it.
     fn load(&self) -> usize {
         self.active.get() + self.opening.get()
     }
 
-    /// Whether a new call would stay under the server's
-    /// `SETTINGS_MAX_CONCURRENT_STREAMS` (unlimited until its settings come).
+    /// Under the server's `SETTINGS_MAX_CONCURRENT_STREAMS` (unlimited until
+    /// its settings come).
     fn has_room(&self) -> bool {
         !self.ended.is_set() && self.load() < self.send_request.current_max_send_streams()
     }
 
-    /// Waits until the connection has ended.
-    pub(crate) async fn ended(&self) {
-        poll_fn(|cx| self.ended.poll_set(cx)).await
+    fn close(&self) {
+        self.closing.set(true);
+        drop(self.driver.take());
     }
+}
 
+impl Http2 {
     pub(crate) fn call_started(&self) {
         self.active.set(self.active.get() + 1);
     }
 
     pub(crate) fn call_ended(&self) {
         self.active.set(self.active.get().saturating_sub(1));
-    }
-
-    fn close(&self) {
-        self.closing.set(true);
-        drop(self.driver.take());
     }
 
     /// The status of a call h2 failed with `error`, as grpc-go gives it.
@@ -574,17 +589,17 @@ impl Drop for Opening<'_> {
 }
 
 #[derive(Default)]
-struct EndSignal {
+pub(crate) struct EndSignal {
     set: Cell<bool>,
     waiters: RefCell<Vec<Waker>>,
 }
 
 impl EndSignal {
-    fn is_set(&self) -> bool {
+    pub(crate) fn is_set(&self) -> bool {
         self.set.get()
     }
 
-    fn poll_set(&self, cx: &mut Context<'_>) -> Poll<()> {
+    pub(crate) fn poll_set(&self, cx: &mut Context<'_>) -> Poll<()> {
         if self.set.get() {
             return Poll::Ready(());
         }
@@ -597,7 +612,7 @@ impl EndSignal {
 }
 
 /// Marks a connection ended once its driver ends or is dropped.
-struct Ended(Rc<EndSignal>);
+pub(crate) struct Ended(pub(crate) Rc<EndSignal>);
 
 impl Drop for Ended {
     fn drop(&mut self) {
