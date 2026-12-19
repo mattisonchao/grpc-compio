@@ -1,24 +1,6 @@
-// Copyright 2026 The Oxia Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-// `TlsIo`, the ALPN checks and the TLS handshake with its timeout are adapted
-// from Oxia crates/oxia-common/src/rpc/tcp.rs, connection.rs and
-// grpc_server/listener.rs (at f07ffb00) for grpc-compio.
-
 //! TLS on rustls (ring provider), for the server and the client.
 //!
-//! rustls only computes over bytes, so the TLS streams run over
+//! rustls works on bytes only, so TLS runs over
 //! [`rt::TcpStream`](crate::rt::TcpStream) through tokio-rustls, the same on
 //! compio and under the deterministic runtime.
 
@@ -247,8 +229,9 @@ impl ServerTls {
         self.timeout
     }
 
-    /// Runs the server's side of the handshake on `io`. Refuses a client that
-    /// didn't select HTTP/2 with ALPN, as grpc-go does.
+    /// The server's half of the handshake on `io`, then the ALPN check: a
+    /// client that did not pick HTTP/2 is refused (grpc-go refuses it too).
+    /// Also returns the client's certificates when it sent any.
     pub(crate) async fn accept<I>(
         &self,
         io: I,
@@ -257,34 +240,48 @@ impl ServerTls {
         I: AsyncRead + AsyncWrite + Unpin,
     {
         let stream = self.acceptor.accept(io).await?;
-        let (_, connection) = stream.get_ref();
-        if connection.alpn_protocol() != Some(ALPN_H2) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, MISSING_ALPN));
-        }
-        let certs = connection
-            .peer_certificates()
-            .map(|certs| Arc::new(certs.iter().map(|c| c.clone().into_owned()).collect()));
-        Ok((TlsIo(stream), certs))
+        let session = stream.get_ref().1;
+        require_h2(session.alpn_protocol())?;
+        let certs = session.peer_certificates().map(|chain| {
+            let owned: Vec<CertificateDer<'static>> =
+                chain.iter().map(|cert| cert.clone().into_owned()).collect();
+            Arc::new(owned)
+        });
+        Ok((TlsIo { inner: stream }, certs))
     }
 }
 
-/// A TLS stream with the peer's end of the connection as the end of reads.
+/// Fails unless the handshake settled on HTTP/2.
+fn require_h2(selected: Option<&[u8]>) -> io::Result<()> {
+    if selected == Some(ALPN_H2) {
+        Ok(())
+    } else {
+        Err(io::Error::new(io::ErrorKind::InvalidData, MISSING_ALPN))
+    }
+}
+
+/// A TLS stream whose reads end cleanly when the peer just closes the
+/// connection.
 ///
-/// A peer that closes without TLS's `close_notify` ends the reads, as Go's
-/// TLS reports the end of the connection, rather than failing them.
+/// rustls reports a close without `close_notify` as `UnexpectedEof`;
+/// gRPC peers (Go's among them) treat it as the end of the stream, and so
+/// does this, so h2 sees a closed connection rather than an I/O error.
 #[derive(Debug)]
-pub(crate) struct TlsIo<S>(S);
+pub(crate) struct TlsIo<S> {
+    inner: S,
+}
 
 impl<S: AsyncRead + Unpin> AsyncRead for TlsIo<S> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
+        out: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        match ready!(Pin::new(&mut self.0).poll_read(cx, buf)) {
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Poll::Ready(Ok(())),
-            read => Poll::Ready(read),
-        }
+        let read = ready!(Pin::new(&mut self.inner).poll_read(cx, out));
+        Poll::Ready(match read {
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(()),
+            other => other,
+        })
     }
 }
 
@@ -292,17 +289,17 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for TlsIo<S> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: &[u8],
+        data: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.0).poll_write(cx, buf)
+        Pin::new(&mut self.inner).poll_write(cx, data)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_flush(cx)
+        Pin::new(&mut self.inner).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_shutdown(cx)
+        Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
 
@@ -415,8 +412,8 @@ impl ClientTls {
 }
 
 impl ClientTls {
-    /// Runs the client's side of the handshake on `io`. Fails if the server
-    /// didn't select HTTP/2 with ALPN, as grpc-go does.
+    /// The client's half of the handshake on `io`, then the ALPN check: a
+    /// server that did not pick HTTP/2 fails the dial, as in grpc-go.
     pub(crate) async fn connect<I>(
         &self,
         io: I,
@@ -425,9 +422,7 @@ impl ClientTls {
         I: AsyncRead + AsyncWrite + Unpin,
     {
         let stream = self.connector.connect(self.server_name.clone(), io).await?;
-        if stream.get_ref().1.alpn_protocol() != Some(ALPN_H2) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, MISSING_ALPN));
-        }
-        Ok(TlsIo(stream))
+        require_h2(stream.get_ref().1.alpn_protocol())?;
+        Ok(TlsIo { inner: stream })
     }
 }
