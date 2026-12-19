@@ -153,286 +153,267 @@ impl LbPolicy for RoundRobin {
     }
 }
 
-// The ported tests are covered by grpc-rust's MIT license:
-//
-// Copyright 2025 gRPC authors.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to
-// deal in the Software without restriction, including without limitation the
-// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
-// sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in
-// all copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
-// IN THE SOFTWARE.
-//
-// Ported from grpc-rust, grpc/src/client/load_balancing/round_robin.rs (at
-// b3b7fa6e). The fake channel records what the
-// policy does instead of checking pickers.
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{Event::*, Fake, Lb, addr, failure, ready};
+    use super::super::testing::{Event, Fake, Lb, addr, failure, ready};
     use super::*;
 
-    fn new_env() -> (RoundRobin, Fake) {
-        (RoundRobin::default(), Fake::default())
+    const NO_ADDRESSES: &str = "name resolver returned no addresses";
+
+    /// A round_robin policy wired to a recording controller.
+    #[derive(Default)]
+    struct Rig {
+        policy: RoundRobin,
+        ctl: Fake,
     }
 
-    /// Sends two addresses and makes both ready; returns their subchannels.
-    fn two_ready(rr: &mut RoundRobin, fake: &mut Fake) -> (u64, u64) {
-        rr.resolver_update(Ok(vec![addr(1), addr(2)]), fake)
-            .unwrap();
+    impl Rig {
+        /// Resolves to the addresses 10.0.0.`n`.
+        fn resolve(&mut self, hosts: &[u8]) -> Result<(), Status> {
+            let targets = hosts.iter().map(|&n| addr(n)).collect();
+            self.policy.resolver_update(Ok(targets), &mut self.ctl)
+        }
+
+        fn resolver_fails(&mut self, message: &str) {
+            let err = self
+                .policy
+                .resolver_update(Err(Status::unavailable(message)), &mut self.ctl)
+                .unwrap_err();
+            assert_eq!(err.message(), message);
+        }
+
+        fn set(&mut self, id: SubchannelId, state: SubchannelState) {
+            self.policy.subchannel_update(id, &state, &mut self.ctl);
+        }
+
+        fn events(&mut self) -> Vec<Event> {
+            self.ctl.take()
+        }
+
+        /// Resolves to 10.0.0.1..=n with every subchannel ready.
+        fn all_ready(&mut self, n: u8) {
+            let hosts: Vec<u8> = (1..=n).collect();
+            self.resolve(&hosts).unwrap();
+            for id in 1..=u64::from(n) {
+                self.set(id, ready());
+            }
+            self.events();
+        }
+    }
+
+    fn failed(message: &str) -> Event {
+        Event::Update(Lb::Failure(message.to_owned()))
+    }
+
+    fn serving(ids: &[SubchannelId]) -> Event {
+        Event::Update(Lb::Ready(ids.to_vec()))
+    }
+
+    #[test]
+    fn connects_to_every_address_at_once() {
+        let mut rig = Rig::default();
+        rig.resolve(&[3, 1, 3, 2]).unwrap();
         assert_eq!(
-            fake.take(),
+            rig.events(),
             [
-                New(addr(1), 1),
-                New(addr(2), 2),
-                Connect(1),
-                Connect(2),
-                Update(Lb::Connecting)
-            ]
-        );
-        rr.subchannel_update(1, &ready(), fake);
-        assert_eq!(fake.take(), [Update(Lb::Ready(vec![1]))]);
-        rr.subchannel_update(2, &ready(), fake);
-        assert_eq!(fake.take(), [Update(Lb::Ready(vec![1, 2]))]);
-        (1, 2)
-    }
-
-    #[test]
-    fn roundrobin_resolver_error_before_a_valid_update() {
-        let (mut rr, mut fake) = new_env();
-        let err = rr
-            .resolver_update(Err(Status::unavailable("resolver error")), &mut fake)
-            .unwrap_err();
-        assert_eq!(err.message(), "resolver error");
-        assert_eq!(fake.take(), [Update(Lb::Failure("resolver error".into()))]);
-    }
-
-    #[test]
-    fn roundrobin_resolver_error_after_a_valid_update_in_ready() {
-        let (mut rr, mut fake) = new_env();
-        two_ready(&mut rr, &mut fake);
-        let _ = rr.resolver_update(Err(Status::unavailable("resolver error")), &mut fake);
-        // Keeps the subchannels it has.
-        assert_eq!(fake.take(), [Update(Lb::Ready(vec![1, 2]))]);
-    }
-
-    #[test]
-    fn roundrobin_resolver_error_after_a_valid_update_in_connecting() {
-        let (mut rr, mut fake) = new_env();
-        rr.resolver_update(Ok(vec![addr(1)]), &mut fake).unwrap();
-        fake.take();
-        let _ = rr.resolver_update(Err(Status::unavailable("resolver error")), &mut fake);
-        assert_eq!(fake.take(), [Update(Lb::Connecting)]);
-    }
-
-    #[test]
-    fn roundrobin_resolver_error_after_a_valid_update_in_tf() {
-        let (mut rr, mut fake) = new_env();
-        rr.resolver_update(Ok(vec![addr(1)]), &mut fake).unwrap();
-        fake.take();
-        rr.subchannel_update(1, &failure("connection refused"), &mut fake);
-        assert_eq!(
-            fake.take(),
-            [
-                RequestResolution,
-                Update(Lb::Failure("connection refused".into()))
-            ]
-        );
-        let _ = rr.resolver_update(Err(Status::unavailable("resolver error")), &mut fake);
-        assert_eq!(
-            fake.take(),
-            [Update(Lb::Failure("connection refused".into()))]
-        );
-    }
-
-    // Round robin should round robin across endpoints: the picker gets every
-    // ready subchannel, in order.
-    #[test]
-    fn roundrobin_picks_are_round_robin() {
-        let (mut rr, mut fake) = new_env();
-        two_ready(&mut rr, &mut fake);
-    }
-
-    // If round robin receives no endpoints in a resolver update, it should go
-    // into transient failure.
-    #[test]
-    fn roundrobin_endpoints_removed() {
-        let (mut rr, mut fake) = new_env();
-        rr.resolver_update(Ok(vec![addr(1), addr(2)]), &mut fake)
-            .unwrap();
-        fake.take();
-        assert!(rr.resolver_update(Ok(vec![]), &mut fake).is_err());
-        assert_eq!(
-            fake.take(),
-            [
-                Remove(1),
-                Remove(2),
-                Update(Lb::Failure(no_addresses().message().into())),
-                RequestResolution
-            ]
-        );
-    }
-
-    // Round robin should only round robin across children that are ready. If a
-    // child leaves the ready state, round robin should only pick from the
-    // children that are still ready.
-    #[test]
-    fn roundrobin_one_endpoint_down() {
-        let (mut rr, mut fake) = new_env();
-        two_ready(&mut rr, &mut fake);
-        rr.subchannel_update(2, &SubchannelState::Idle, &mut fake);
-        assert_eq!(
-            fake.take(),
-            [Connect(2), RequestResolution, Update(Lb::Ready(vec![1]))]
-        );
-        rr.subchannel_update(2, &failure("endpoint down"), &mut fake);
-        assert_eq!(fake.take(), [RequestResolution, Update(Lb::Ready(vec![1]))]);
-    }
-
-    // If round robin receives a resolver update that removes an endpoint and
-    // adds a new one, the removed endpoint's subchannel is no longer picked
-    // and is removed. It then round robins across the endpoint it still has
-    // and the new one.
-    #[test]
-    fn roundrobin_pick_after_resolved_updated_hosts() {
-        let (mut rr, mut fake) = new_env();
-        two_ready(&mut rr, &mut fake);
-        rr.resolver_update(Ok(vec![addr(2), addr(3)]), &mut fake)
-            .unwrap();
-        // Only one new subchannel; the second is kept.
-        assert_eq!(
-            fake.take(),
-            [
-                New(addr(3), 3),
-                Remove(1),
-                Connect(3),
-                Update(Lb::Ready(vec![2]))
-            ]
-        );
-        rr.subchannel_update(3, &ready(), &mut fake);
-        assert_eq!(fake.take(), [Update(Lb::Ready(vec![2, 3]))]);
-        // Updates of the removed subchannel are ignored.
-        rr.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        assert_eq!(fake.take(), []);
-    }
-
-    // Round robin should stay in transient failure until a child reports
-    // ready.
-    #[test]
-    fn roundrobin_stay_transient_failure_until_ready() {
-        let (mut rr, mut fake) = new_env();
-        rr.resolver_update(Ok(vec![addr(1), addr(2)]), &mut fake)
-            .unwrap();
-        fake.take();
-        let error = "test connection error 1";
-        rr.subchannel_update(1, &failure(error), &mut fake);
-        assert_eq!(fake.take(), [RequestResolution, Update(Lb::Connecting)]);
-        rr.subchannel_update(2, &failure(error), &mut fake);
-        assert_eq!(
-            fake.take(),
-            [RequestResolution, Update(Lb::Failure(error.into()))]
-        );
-        // Reconnecting after the backoff doesn't leave transient failure.
-        rr.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        assert_eq!(fake.take(), [Connect(1), Update(Lb::Failure(error.into()))]);
-        rr.subchannel_update(1, &SubchannelState::Connecting, &mut fake);
-        assert_eq!(fake.take(), [Update(Lb::Failure(error.into()))]);
-        rr.subchannel_update(1, &ready(), &mut fake);
-        assert_eq!(fake.take(), [Update(Lb::Ready(vec![1]))]);
-    }
-
-    // No endpoints from the resolver before any valid update: transient
-    // failure.
-    #[test]
-    fn roundrobin_zero_endpoints_from_resolver_before_valid_update() {
-        let (mut rr, mut fake) = new_env();
-        assert!(rr.resolver_update(Ok(vec![]), &mut fake).is_err());
-        assert_eq!(
-            fake.take(),
-            [
-                Update(Lb::Failure(no_addresses().message().into())),
-                RequestResolution
-            ]
-        );
-    }
-
-    // No endpoints after a valid update, once ready: transient failure.
-    #[test]
-    fn roundrobin_zero_endpoints_from_resolver_after_valid_update() {
-        let (mut rr, mut fake) = new_env();
-        rr.resolver_update(Ok(vec![addr(1)]), &mut fake).unwrap();
-        rr.subchannel_update(1, &ready(), &mut fake);
-        fake.take();
-        assert!(rr.resolver_update(Ok(vec![]), &mut fake).is_err());
-        assert_eq!(
-            fake.take(),
-            [
-                Remove(1),
-                Update(Lb::Failure(no_addresses().message().into())),
-                RequestResolution
-            ]
-        );
-    }
-
-    // With several backends, the first one ready is the only one picked.
-    #[test]
-    fn roundrobin_with_multiple_backends_first_backend_is_ready() {
-        let (mut rr, mut fake) = new_env();
-        rr.resolver_update(Ok(vec![addr(1), addr(2)]), &mut fake)
-            .unwrap();
-        fake.take();
-        rr.subchannel_update(1, &ready(), &mut fake);
-        assert_eq!(fake.take(), [Update(Lb::Ready(vec![1]))]);
-    }
-
-    // An update that still has the ready subchannel keeps it, connects the
-    // new addresses and stays ready.
-    #[test]
-    fn roundrobin_resolver_update_contains_currently_ready_subchannel() {
-        let (mut rr, mut fake) = new_env();
-        rr.resolver_update(Ok(vec![addr(1), addr(2)]), &mut fake)
-            .unwrap();
-        rr.subchannel_update(1, &ready(), &mut fake);
-        fake.take();
-        rr.resolver_update(Ok(vec![addr(4), addr(3), addr(2), addr(1)]), &mut fake)
-            .unwrap();
-        assert_eq!(
-            fake.take(),
-            [
-                New(addr(4), 3),
-                New(addr(3), 4),
-                Connect(3),
-                Connect(4),
-                Update(Lb::Ready(vec![1]))
+                Event::New(addr(3), 1),
+                Event::New(addr(1), 2),
+                Event::New(addr(2), 3),
+                Event::Connect(1),
+                Event::Connect(2),
+                Event::Connect(3),
+                Event::Update(Lb::Connecting),
             ]
         );
     }
 
     #[test]
-    fn duplicate_addresses_get_one_subchannel() {
-        let (mut rr, mut fake) = new_env();
-        rr.resolver_update(Ok(vec![addr(1), addr(1), addr(2)]), &mut fake)
-            .unwrap();
+    fn serves_from_the_ready_subchannels_in_address_order() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2, 3]).unwrap();
+        rig.events();
+        rig.set(3, SubchannelState::Connecting);
+        assert_eq!(rig.events(), [Event::Update(Lb::Connecting)]);
+        rig.set(3, ready());
+        assert_eq!(rig.events(), [serving(&[3])]);
+        rig.set(1, ready());
+        assert_eq!(rig.events(), [serving(&[1, 3])]);
+        rig.set(2, ready());
+        assert_eq!(rig.events(), [serving(&[1, 2, 3])]);
+    }
+
+    #[test]
+    fn a_dropped_connection_is_redialed_and_left_out() {
+        let mut rig = Rig::default();
+        rig.all_ready(3);
+        rig.set(2, SubchannelState::Idle);
         assert_eq!(
-            fake.take(),
+            rig.events(),
             [
-                New(addr(1), 1),
-                New(addr(2), 2),
-                Connect(1),
-                Connect(2),
-                Update(Lb::Connecting)
+                Event::Connect(2),
+                Event::RequestResolution,
+                serving(&[1, 3])
             ]
         );
+        rig.set(2, SubchannelState::Connecting);
+        assert_eq!(rig.events(), [serving(&[1, 3])]);
+        rig.set(2, ready());
+        assert_eq!(rig.events(), [serving(&[1, 2, 3])]);
+    }
+
+    #[test]
+    fn a_failure_asks_the_resolver_again() {
+        let mut rig = Rig::default();
+        rig.all_ready(2);
+        rig.set(1, failure("reset"));
+        assert_eq!(rig.events(), [Event::RequestResolution, serving(&[2])]);
+        // The backoff ending redials without another resolution request.
+        rig.set(1, SubchannelState::Idle);
+        assert_eq!(rig.events(), [Event::Connect(1), serving(&[2])]);
+    }
+
+    #[test]
+    fn failing_lasts_until_something_is_ready() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2]).unwrap();
+        rig.events();
+        rig.set(1, failure("refused"));
+        assert_eq!(
+            rig.events(),
+            [Event::RequestResolution, Event::Update(Lb::Connecting)]
+        );
+        rig.set(2, failure("timed out"));
+        assert_eq!(
+            rig.events(),
+            [Event::RequestResolution, failed("timed out")]
+        );
+
+        // Redialing after the backoff doesn't count as connecting again.
+        rig.set(1, SubchannelState::Idle);
+        assert_eq!(rig.events(), [Event::Connect(1), failed("timed out")]);
+        rig.set(1, SubchannelState::Connecting);
+        assert_eq!(rig.events(), [failed("timed out")]);
+        rig.set(1, failure("refused again"));
+        assert_eq!(
+            rig.events(),
+            [Event::RequestResolution, failed("refused again")]
+        );
+
+        rig.set(2, SubchannelState::Idle);
+        rig.set(2, ready());
+        assert_eq!(
+            rig.events(),
+            [Event::Connect(2), failed("refused again"), serving(&[2])]
+        );
+        // Recovered: losing it again means connecting, not failing.
+        rig.set(2, SubchannelState::Idle);
+        assert_eq!(
+            rig.events(),
+            [
+                Event::Connect(2),
+                Event::RequestResolution,
+                Event::Update(Lb::Connecting)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_list_keeps_shared_addresses() {
+        let mut rig = Rig::default();
+        rig.all_ready(2);
+        rig.resolve(&[2, 5]).unwrap();
+        assert_eq!(
+            rig.events(),
+            [
+                Event::New(addr(5), 3),
+                Event::Remove(1),
+                Event::Connect(3),
+                serving(&[2])
+            ]
+        );
+        // Subchannel 1 is gone; its updates no longer count.
+        rig.set(1, failure("late"));
+        assert_eq!(rig.events(), []);
+        rig.set(3, ready());
+        assert_eq!(rig.events(), [serving(&[2, 3])]);
+    }
+
+    #[test]
+    fn an_empty_list_fails_everything() {
+        let mut rig = Rig::default();
+        rig.all_ready(2);
+        let err = rig.resolve(&[]).unwrap_err();
+        assert_eq!(err.message(), NO_ADDRESSES);
+        assert_eq!(
+            rig.events(),
+            [
+                Event::Remove(1),
+                Event::Remove(2),
+                failed(NO_ADDRESSES),
+                Event::RequestResolution
+            ]
+        );
+
+        // A list after that stays failing until a subchannel is ready.
+        rig.resolve(&[4]).unwrap();
+        assert_eq!(
+            rig.events(),
+            [
+                Event::New(addr(4), 3),
+                Event::Connect(3),
+                failed(NO_ADDRESSES)
+            ]
+        );
+        rig.set(3, ready());
+        assert_eq!(rig.events(), [serving(&[3])]);
+    }
+
+    #[test]
+    fn an_empty_first_list_fails() {
+        let mut rig = Rig::default();
+        assert!(rig.resolve(&[]).is_err());
+        assert_eq!(
+            rig.events(),
+            [failed(NO_ADDRESSES), Event::RequestResolution]
+        );
+    }
+
+    #[test]
+    fn a_resolver_error_with_nothing_to_use_fails_calls() {
+        let mut rig = Rig::default();
+        rig.resolver_fails("SERVFAIL");
+        assert_eq!(rig.events(), [failed("SERVFAIL")]);
+    }
+
+    #[test]
+    fn a_resolver_error_keeps_the_current_subchannels() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2]).unwrap();
+        rig.events();
+        rig.resolver_fails("SERVFAIL");
+        assert_eq!(rig.events(), [Event::Update(Lb::Connecting)]);
+
+        rig.set(2, ready());
+        rig.events();
+        rig.resolver_fails("SERVFAIL");
+        assert_eq!(rig.events(), [serving(&[2])]);
+
+        rig.set(2, failure("gone"));
+        rig.set(1, failure("gone too"));
+        rig.events();
+        rig.resolver_fails("SERVFAIL");
+        assert_eq!(rig.events(), [failed("gone too")]);
+    }
+
+    #[test]
+    fn exit_idle_dials_only_idle_subchannels() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2, 3]).unwrap();
+        rig.set(1, ready());
+        rig.set(2, failure("refused"));
+        rig.events();
+        // Subchannel 3 hasn't reported yet, so it still counts as idle.
+        rig.policy.exit_idle(&mut rig.ctl);
+        assert_eq!(rig.events(), [Event::Connect(3)]);
     }
 }
