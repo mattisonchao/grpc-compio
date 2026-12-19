@@ -940,3 +940,47 @@ fn shutdown_lets_the_server_stop_gracefully() {
         drop(s);
     });
 }
+
+/// QUIC uses the same rustls configs, so the key logs cover HTTP/3 too.
+#[test]
+fn key_logs_cover_http3() {
+    rt::test(|| async {
+        let dir = std::env::temp_dir();
+        let pid = std::process::id();
+        let server_log = dir.join(format!("grpc-compio-h3-{pid}-server-keys.log"));
+        let client_log = dir.join(format!("grpc-compio-h3-{pid}-client-keys.log"));
+        let _ = std::fs::remove_file(&server_log);
+        let _ = std::fs::remove_file(&client_log);
+        let pki = certs::Pki::new();
+        let server = start_tls(
+            Svc::default(),
+            Server::builder(),
+            pki.server().key_log_path(&server_log),
+            pki.client().key_log_path(&client_log),
+        )
+        .await;
+        let c = server.client();
+        let resp = c
+            .unary(Request::new(num(3)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(resp.into_inner().value, 3);
+        let secrets = |path: &std::path::Path| {
+            let mut lines: Vec<String> = std::fs::read_to_string(path)
+                .unwrap()
+                .lines()
+                .filter(|l| l.contains("TRAFFIC_SECRET_0 "))
+                .map(str::to_owned)
+                .collect();
+            lines.sort();
+            lines
+        };
+        let client = secrets(&client_log);
+        assert_eq!(client.len(), 2, "{client:?}");
+        assert_eq!(secrets(&server_log), client);
+        c.inner().close();
+        server.shutdown().await;
+        let _ = std::fs::remove_file(&server_log);
+        let _ = std::fs::remove_file(&client_log);
+    });
+}

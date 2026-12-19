@@ -677,3 +677,92 @@ fn bad_client_configs_are_refused_up_front() {
     let bad_name = endpoint.tls_config(client_tls(&pki).domain_name("not a name"));
     assert!(matches!(bad_name, Err(Error::Tls(_))));
 }
+
+// --- Key logs ---------------------------------------------------------------
+
+/// A file for this process, under the temp dir.
+fn temp_file(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("grpc-compio-tls-{}-{name}", std::process::id()))
+}
+
+/// The key log lines of a file: (label, client random, secret).
+fn key_log_lines(path: &std::path::Path) -> Vec<(String, String, String)> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.split(' ').collect();
+            assert_eq!(fields.len(), 3, "not a key log line: {line:?}");
+            assert_eq!(fields[1].len(), 64, "a client random is 32 bytes: {line:?}");
+            assert!(
+                fields[1..]
+                    .iter()
+                    .all(|f| f.bytes().all(|b| b.is_ascii_hexdigit())),
+                "{line:?}"
+            );
+            (fields[0].into(), fields[1].into(), fields[2].into())
+        })
+        .collect()
+}
+
+/// The traffic secrets one handshake logged: what either side must agree on.
+fn traffic_secrets(lines: &[(String, String, String)]) -> Vec<(String, String, String)> {
+    let mut secrets: Vec<_> = lines
+        .iter()
+        .filter(|(label, _, _)| label.ends_with("TRAFFIC_SECRET_0"))
+        .cloned()
+        .collect();
+    secrets.sort();
+    secrets
+}
+
+#[test]
+fn key_log_paths_get_both_sides_secrets() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let (server_log, client_log) =
+                (temp_file("server-keys.log"), temp_file("client-keys.log"));
+            let _ = std::fs::remove_file(&server_log);
+            let _ = std::fs::remove_file(&client_log);
+            let server = start_tls(tls_server(&pki).key_log_path(&server_log)).await;
+            let c = client(server.addr, client_tls(&pki).key_log_path(&client_log));
+            assert_eq!(echo(&c).await.unwrap().into_inner().value, -1);
+            // TLS 1.3: the client and the server traffic secrets, the same on
+            // both sides.
+            let client_lines = key_log_lines(&client_log);
+            let secrets = traffic_secrets(&client_lines);
+            let labels: Vec<&str> = secrets.iter().map(|(l, _, _)| l.as_str()).collect();
+            assert_eq!(
+                labels,
+                ["CLIENT_TRAFFIC_SECRET_0", "SERVER_TRAFFIC_SECRET_0"],
+                "{client_lines:?}"
+            );
+            assert_eq!(traffic_secrets(&key_log_lines(&server_log)), secrets);
+            // A client without a key log writes nothing; the server still logs.
+            let plain = client(server.addr, client_tls(&pki));
+            assert_eq!(echo(&plain).await.unwrap().into_inner().value, -1);
+            assert_eq!(key_log_lines(&client_log), client_lines);
+            assert_eq!(traffic_secrets(&key_log_lines(&server_log)).len(), 4);
+            server.shutdown().await;
+            let _ = std::fs::remove_file(&server_log);
+            let _ = std::fs::remove_file(&client_log);
+        }
+    });
+}
+
+#[test]
+fn an_unopenable_key_log_path_is_refused_up_front() {
+    let pki = Pki::new();
+    let path = temp_file("no-such-dir").join("keys.log");
+    let err = Endpoint::from_static("https://localhost:1")
+        .tls_config(client_tls(&pki).key_log_path(&path))
+        .unwrap_err();
+    assert!(err.to_string().contains("key log"), "{err}");
+    let err = Server::builder()
+        .tls_config(tls_server(&pki).key_log_path(&path))
+        .unwrap_err();
+    assert!(err.to_string().contains("key log"), "{err}");
+}

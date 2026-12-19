@@ -1,0 +1,180 @@
+//! TLS key logging, for debugging: each session's secrets, written in the
+//! NSS key log format that Wireshark reads to decrypt captured traffic.
+//!
+//! Off unless a config asks for it. Anyone who can read the file can
+//! decrypt the traffic it covers.
+
+use std::fmt;
+use std::fs::File;
+use std::fs::OpenOptions;
+use std::io;
+use std::io::Write;
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rustls::KeyLog;
+
+use super::tls_error;
+use crate::transport::Error;
+
+/// The environment variable [`KeyLogTo::Env`] reads, as browsers, curl and
+/// OpenSSL-based tools do.
+pub(super) const SSLKEYLOGFILE: &str = "SSLKEYLOGFILE";
+
+/// Where a config logs TLS secrets.
+#[derive(Debug, Clone)]
+pub(super) enum KeyLogTo {
+    /// The file `SSLKEYLOGFILE` names, read when the config is built.
+    /// Nothing when it isn't set.
+    Env,
+    /// This file.
+    Path(PathBuf),
+}
+
+impl KeyLogTo {
+    /// Opens the file. A path given explicitly must open; one from the
+    /// environment that doesn't only logs a warning, as other tools treat
+    /// `SSLKEYLOGFILE`.
+    pub(super) fn open(&self) -> Result<Option<Arc<dyn KeyLog>>, Error> {
+        match self {
+            KeyLogTo::Env => {
+                let Some(path) = std::env::var_os(SSLKEYLOGFILE).filter(|p| !p.is_empty()) else {
+                    return Ok(None);
+                };
+                match KeyLogFile::open(Path::new(&path)) {
+                    Ok(file) => Ok(Some(Arc::new(file))),
+                    Err(error) => {
+                        tracing::warn!(
+                            path = %Path::new(&path).display(),
+                            %error,
+                            "cannot open the {SSLKEYLOGFILE} file; TLS keys are not logged"
+                        );
+                        Ok(None)
+                    }
+                }
+            }
+            KeyLogTo::Path(path) => match KeyLogFile::open(path) {
+                Ok(file) => Ok(Some(Arc::new(file))),
+                Err(error) => Err(tls_error(format!(
+                    "cannot open the TLS key log file {}: {error}",
+                    path.display()
+                ))),
+            },
+        }
+    }
+}
+
+/// A key log file, opened for appending: lines from several connections
+/// and processes can share it.
+struct KeyLogFile {
+    file: File,
+    path: PathBuf,
+}
+
+impl fmt::Debug for KeyLogFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeyLogFile")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl KeyLogFile {
+    /// Opens `path` for appending, creating it readable by its owner only
+    /// (on Unix): it holds secrets.
+    fn open(path: &Path) -> io::Result<KeyLogFile> {
+        let mut options = OpenOptions::new();
+        options.append(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        Ok(KeyLogFile {
+            file: options.open(path)?,
+            path: path.to_owned(),
+        })
+    }
+}
+
+impl KeyLog for KeyLogFile {
+    fn log(&self, label: &str, client_random: &[u8], secret: &[u8]) {
+        let line = key_log_line(label, client_random, secret);
+        // One append per line, so lines from concurrent handshakes don't
+        // interleave. A failed write only loses debugging output.
+        if let Err(error) = (&self.file).write_all(line.as_bytes()) {
+            tracing::debug!(path = %self.path.display(), %error, "TLS key log write failed");
+        }
+    }
+}
+
+/// One line of the NSS key log format: `<label> <client random> <secret>`,
+/// both in lowercase hex.
+fn key_log_line(label: &str, client_random: &[u8], secret: &[u8]) -> String {
+    let mut line =
+        String::with_capacity(label.len() + 2 * (client_random.len() + secret.len()) + 3);
+    line.push_str(label);
+    line.push(' ');
+    push_hex(&mut line, client_random);
+    line.push(' ');
+    push_hex(&mut line, secret);
+    line.push('\n');
+    line
+}
+
+fn push_hex(out: &mut String, bytes: &[u8]) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    for byte in bytes {
+        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        out.push(char::from(DIGITS[usize::from(byte & 0xf)]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_label_then_hex() {
+        assert_eq!(
+            key_log_line("CLIENT_RANDOM", &[0x00, 0xab], &[0x0f, 0xf0, 0x7e]),
+            "CLIENT_RANDOM 00ab 0ff07e\n"
+        );
+    }
+
+    #[test]
+    fn an_explicit_path_must_open() {
+        let missing = std::env::temp_dir()
+            .join(format!("grpc-compio-no-such-dir-{}", std::process::id()))
+            .join("keys.log");
+        let err = KeyLogTo::Path(missing).open().unwrap_err();
+        assert!(err.to_string().contains("key log"), "{err}");
+    }
+
+    #[test]
+    fn the_file_is_appended_to() {
+        let path =
+            std::env::temp_dir().join(format!("grpc-compio-key-log-unit-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let log = KeyLogTo::Path(path.clone()).open().unwrap().unwrap();
+        log.log("A", &[1], &[2]);
+        let again = KeyLogTo::Path(path.clone()).open().unwrap().unwrap();
+        again.log("B", &[3], &[4]);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "A 01 02\nB 03 04\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(
+                mode & 0o077,
+                0,
+                "the key log is readable by others: {mode:o}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+}

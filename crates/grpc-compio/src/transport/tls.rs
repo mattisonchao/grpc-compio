@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::io;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, ready};
@@ -14,6 +15,7 @@ use std::time::Duration;
 
 #[cfg(feature = "client")]
 use rustls::ClientConfig;
+use rustls::KeyLog;
 use rustls::RootCertStore;
 #[cfg(feature = "server")]
 use rustls::ServerConfig;
@@ -27,10 +29,12 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::Error;
 
+mod key_log;
 mod reload;
 #[cfg(feature = "client")]
 mod verify;
 
+use key_log::KeyLogTo;
 use reload::Reloading;
 pub use reload::{
     CertificateProvider, CertificateStore, KeyMaterial, PemFileWatcher, PemFileWatcherBuilder,
@@ -204,6 +208,7 @@ pub struct ServerTlsConfig {
     client_auth_optional: bool,
     timeout: Option<Duration>,
     provider: Option<Provider>,
+    key_log: Option<KeyLogTo>,
     rustls: Option<Arc<ServerConfig>>,
 }
 
@@ -299,7 +304,40 @@ impl ServerTlsConfig {
         self
     }
 
+    /// Logs each connection's TLS secrets to the file the `SSLKEYLOGFILE`
+    /// environment variable names, if it is set when the config is built:
+    /// for decrypting captured traffic with Wireshark while debugging. Off by
+    /// default. HTTP/3 connections are logged too.
+    ///
+    /// **Security:** anyone who can read the file can decrypt every
+    /// connection it covers. Use it only while debugging, never in
+    /// production. A file that can't be opened is skipped with a warning.
+    pub fn use_key_log(mut self) -> Self {
+        self.key_log = Some(KeyLogTo::Env);
+        self
+    }
+
+    /// Logs each connection's TLS secrets to `path`, in the NSS key log
+    /// format, as [`use_key_log`](Self::use_key_log) does with
+    /// `SSLKEYLOGFILE`. The file is appended to, and created readable by its
+    /// owner only. Building the config fails with [`Error::Tls`] if it can't
+    /// be opened.
+    ///
+    /// **Security:** anyone who can read the file can decrypt every
+    /// connection it covers. Use it only while debugging, never in
+    /// production.
+    pub fn key_log_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.key_log = Some(KeyLogTo::Path(path.into()));
+        self
+    }
+
     pub(crate) fn build(&self) -> Result<ServerTls, Error> {
+        let key_log = self
+            .key_log
+            .as_ref()
+            .map(KeyLogTo::open)
+            .transpose()?
+            .flatten();
         if let Some(config) = &self.rustls {
             if self.identity.is_some()
                 || self.client_ca_root.is_some()
@@ -313,15 +351,20 @@ impl ServerTlsConfig {
             }
             let mut config = ServerConfig::clone(config);
             config.alpn_protocols = alpn_with(ALPN_H2, &config.alpn_protocols);
+            if let Some(key_log) = key_log {
+                config.key_log = key_log;
+            }
             return Ok(ServerTls {
                 source: Source::Fixed(Arc::new(config)),
                 timeout: self.timeout.unwrap_or(DEFAULT_HANDSHAKE_TIMEOUT),
             });
         }
         let source = match &self.provider {
-            None => Source::Fixed(Arc::new(
-                self.rustls(self.identity.as_ref(), self.client_ca_root.as_ref())?,
-            )),
+            None => Source::Fixed(Arc::new(self.rustls(
+                self.identity.as_ref(),
+                self.client_ca_root.as_ref(),
+                key_log.as_ref(),
+            )?)),
             Some(Provider(provider)) => {
                 let settings = ServerTlsConfig {
                     provider: None,
@@ -333,6 +376,7 @@ impl ServerTlsConfig {
                         settings.rustls(
                             material.identity_ref().or(settings.identity.as_ref()),
                             material.roots_ref().or(settings.client_ca_root.as_ref()),
+                            key_log.as_ref(),
                         )
                     },
                 )?))
@@ -350,6 +394,7 @@ impl ServerTlsConfig {
         &self,
         identity: Option<&Identity>,
         client_ca: Option<&Certificate>,
+        key_log: Option<&Arc<dyn KeyLog>>,
     ) -> Result<ServerConfig, Error> {
         let identity = identity.ok_or_else(|| tls_error("a server needs an identity"))?;
         let (certs, key) = identity.parse()?;
@@ -372,6 +417,9 @@ impl ServerTlsConfig {
         };
         let mut config = builder.with_single_cert(certs, key).map_err(tls_error)?;
         config.alpn_protocols = vec![ALPN_H2.to_vec()];
+        if let Some(key_log) = key_log {
+            config.key_log = key_log.clone();
+        }
         Ok(config)
     }
 }
@@ -523,6 +571,7 @@ pub struct ClientTlsConfig {
     domain_name: Option<String>,
     cas: Vec<Certificate>,
     native_roots: bool,
+    key_log: Option<KeyLogTo>,
     identity: Option<Identity>,
     provider: Option<Provider>,
     name_check: Option<NameCheck>,
@@ -621,7 +670,8 @@ impl ClientTlsConfig {
     /// server name sent as SNI and checked by `config`'s verifier is
     /// [`domain_name`](Self::domain_name), else the endpoint's host. Peer
     /// certificates and the connection's security level are reported as with
-    /// the other settings.
+    /// the other settings, and [`use_key_log`](Self::use_key_log) and
+    /// [`key_log_path`](Self::key_log_path) still apply.
     ///
     /// It replaces [`ca_certificate`](Self::ca_certificate),
     /// [`identity`](Self::identity),
@@ -686,6 +736,33 @@ impl ClientTlsConfig {
         self
     }
 
+    /// Logs each connection's TLS secrets to the file the `SSLKEYLOGFILE`
+    /// environment variable names, if it is set when the config is built:
+    /// for decrypting captured traffic with Wireshark while debugging. Off by
+    /// default. HTTP/3 connections are logged too.
+    ///
+    /// **Security:** anyone who can read the file can decrypt every
+    /// connection it covers. Use it only while debugging, never in
+    /// production. A file that can't be opened is skipped with a warning.
+    pub fn use_key_log(mut self) -> Self {
+        self.key_log = Some(KeyLogTo::Env);
+        self
+    }
+
+    /// Logs each connection's TLS secrets to `path`, in the NSS key log
+    /// format, as [`use_key_log`](Self::use_key_log) does with
+    /// `SSLKEYLOGFILE`. The file is appended to, and created readable by its
+    /// owner only. Building the config fails with [`Error::Tls`] if it can't
+    /// be opened.
+    ///
+    /// **Security:** anyone who can read the file can decrypt every
+    /// connection it covers. Use it only while debugging, never in
+    /// production.
+    pub fn key_log_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.key_log = Some(KeyLogTo::Path(path.into()));
+        self
+    }
+
     /// Takes CA certificates to trust (on top of
     /// [`ca_certificate`](Self::ca_certificate)'s) and the client's identity
     /// from `provider`, whose material can change at runtime: certificate
@@ -716,6 +793,12 @@ impl ClientTlsConfig {
 
     /// The rustls config, fixed or reloading.
     fn source(&self) -> Result<Source<ClientConfig>, Error> {
+        let key_log = self
+            .key_log
+            .as_ref()
+            .map(KeyLogTo::open)
+            .transpose()?
+            .flatten();
         if let Some(config) = &self.rustls {
             if !self.cas.is_empty()
                 || self.identity.is_some()
@@ -729,10 +812,17 @@ impl ClientTlsConfig {
             }
             let mut config = ClientConfig::clone(config);
             config.alpn_protocols = alpn_with(ALPN_H2, &config.alpn_protocols);
+            if let Some(key_log) = key_log {
+                config.key_log = key_log;
+            }
             return Ok(Source::Fixed(Arc::new(config)));
         }
         Ok(match &self.provider {
-            None => Source::Fixed(Arc::new(self.rustls(None, self.identity.as_ref())?)),
+            None => Source::Fixed(Arc::new(self.rustls(
+                None,
+                self.identity.as_ref(),
+                key_log.as_ref(),
+            )?)),
             Some(Provider(provider)) => {
                 let settings = ClientTlsConfig {
                     provider: None,
@@ -744,6 +834,7 @@ impl ClientTlsConfig {
                         settings.rustls(
                             material.roots_ref(),
                             material.identity_ref().or(settings.identity.as_ref()),
+                            key_log.as_ref(),
                         )
                     },
                 )?))
@@ -757,6 +848,7 @@ impl ClientTlsConfig {
         &self,
         more_roots: Option<&Certificate>,
         identity: Option<&Identity>,
+        key_log: Option<&Arc<dyn KeyLog>>,
     ) -> Result<ClientConfig, Error> {
         let mut roots = RootCertStore::empty();
         for ca in self.cas.iter().chain(more_roots) {
@@ -801,6 +893,9 @@ impl ClientTlsConfig {
             }
         };
         config.alpn_protocols = vec![ALPN_H2.to_vec()];
+        if let Some(key_log) = key_log {
+            config.key_log = key_log.clone();
+        }
         Ok(config)
     }
 }
