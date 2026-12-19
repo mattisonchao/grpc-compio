@@ -259,3 +259,94 @@ fn a_closed_channel_calls_again() {
         server.shutdown().await;
     });
 }
+
+/// What a raw h2 server saw of a client's call and connection.
+#[derive(Default)]
+struct Wire {
+    /// How the call's request stream ended.
+    stream: Option<String>,
+    /// How the connection ended.
+    connection: Option<String>,
+}
+
+/// An h2 server that answers one call's headers and then records how its
+/// request stream and the connection end.
+async fn h2_observer() -> (std::net::SocketAddr, Rc<RefCell<Wire>>) {
+    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    let seen = wire.clone();
+    rt::spawn(async move {
+        let (io, _) = listener.accept().await.unwrap();
+        let mut connection = h2::server::handshake(io).await.unwrap();
+        loop {
+            match connection.accept().await {
+                Some(Ok((request, mut respond))) => {
+                    let head = http::Response::builder()
+                        .header("content-type", "application/grpc")
+                        .body(())
+                        .unwrap();
+                    let _send = respond.send_response(head, false).unwrap();
+                    let seen = seen.clone();
+                    rt::spawn(async move {
+                        let _send = _send;
+                        let mut body = request.into_body();
+                        let ended = loop {
+                            match body.data().await {
+                                Some(Ok(_)) => continue,
+                                Some(Err(e)) if e.is_reset() => {
+                                    break format!("reset {:?}", e.reason());
+                                }
+                                Some(Err(e)) => break format!("error {e}"),
+                                None => break "end".to_owned(),
+                            }
+                        };
+                        seen.borrow_mut().stream = Some(ended);
+                    })
+                    .detach();
+                }
+                Some(Err(e)) if e.is_go_away() => {
+                    seen.borrow_mut().connection = Some(format!("goaway {:?}", e.reason()));
+                    break;
+                }
+                Some(Err(e)) => {
+                    seen.borrow_mut().connection = Some(format!("error {e}"));
+                    break;
+                }
+                None => {
+                    seen.borrow_mut().connection = Some("goaway".to_owned());
+                    break;
+                }
+            }
+        }
+    })
+    .detach();
+    (addr, wire)
+}
+
+/// On the wire, as grpc-go's Close: each open stream is reset with CANCEL,
+/// then the connection ends with GOAWAY, so the server sees every call end.
+#[test]
+fn close_resets_each_stream_then_sends_goaway() {
+    rt::test(|| async {
+        let (addr, wire) = h2_observer().await;
+        let channel = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connect_lazy();
+        let stream = open(&channel, "Hold").await;
+        stream.headers().await.unwrap();
+        let reading = spawn(async move { stream.message().await });
+        rt::sleep(Duration::from_millis(50)).await;
+        channel.close();
+        assert_cancelled(ended(&reading, "the read").await, "read");
+        let deadline = rt::now() + PROMPTLY;
+        while wire.borrow().connection.is_none() && rt::now() < deadline {
+            rt::sleep(Duration::from_millis(5)).await;
+        }
+        let wire = wire.borrow();
+        assert_eq!(wire.stream.as_deref(), Some("reset Some(CANCEL)"));
+        assert_eq!(wire.connection.as_deref(), Some("goaway"));
+    });
+}
