@@ -259,6 +259,10 @@ impl<S: ServerStream> CallState<S> {
         self.deframer.set_max_len(len);
     }
 
+    pub(crate) fn set_encoding(&mut self, encoding: Option<crate::codec::CompressionEncoding>) {
+        self.deframer.set_encoding(encoding);
+    }
+
     /// Gives back the window of the bytes the handler has taken, and, while
     /// it `waits`, of the message it waits for.
     fn release(&mut self, waits: bool) {

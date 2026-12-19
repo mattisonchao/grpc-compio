@@ -72,6 +72,22 @@ pub(crate) fn generate_internal<T: Service>(
     let mod_attributes = attributes.for_mod(package);
     let struct_attributes = attributes.for_struct(&service_name);
 
+    let configure_compression_methods = quote! {
+        /// Enable decompressing requests with the given encoding.
+        #[must_use]
+        pub fn accept_compressed(mut self, encoding: grpc_compio::codec::CompressionEncoding) -> Self {
+            self.accept_compression_encodings.enable(encoding);
+            self
+        }
+
+        /// Compress responses with the given encoding, if the client supports it.
+        #[must_use]
+        pub fn send_compressed(mut self, encoding: grpc_compio::codec::CompressionEncoding) -> Self {
+            self.send_compression_encodings.enable(encoding);
+            self
+        }
+    };
+
     let configure_max_message_size_methods = quote! {
         /// Limits the maximum size of a decoded message.
         ///
@@ -112,6 +128,8 @@ pub(crate) fn generate_internal<T: Service>(
             #[derive(Debug)]
             pub struct #server_service<T> {
                 inner: grpc_compio::codegen::Rc<T>,
+                accept_compression_encodings: grpc_compio::codec::EnabledCompressionEncodings,
+                send_compression_encodings: grpc_compio::codec::EnabledCompressionEncodings,
                 max_decoding_message_size: Option<usize>,
                 max_encoding_message_size: Option<usize>,
             }
@@ -124,6 +142,8 @@ pub(crate) fn generate_internal<T: Service>(
                 pub fn from_rc(inner: grpc_compio::codegen::Rc<T>) -> Self {
                     Self {
                         inner,
+                        accept_compression_encodings: Default::default(),
+                        send_compression_encodings: Default::default(),
                         max_decoding_message_size: None,
                         max_encoding_message_size: None,
                     }
@@ -140,6 +160,7 @@ pub(crate) fn generate_internal<T: Service>(
                 {
                     grpc_compio::service::InterceptedService::new(Self::new(inner), interceptor)
                 }
+                #configure_compression_methods
 
                 #configure_max_message_size_methods
             }
@@ -165,6 +186,8 @@ pub(crate) fn generate_internal<T: Service>(
                 fn clone(&self) -> Self {
                     Self {
                         inner: self.inner.clone(),
+                        accept_compression_encodings: self.accept_compression_encodings,
+                        send_compression_encodings: self.send_compression_encodings,
                         max_decoding_message_size: self.max_decoding_message_size,
                         max_encoding_message_size: self.max_encoding_message_size,
                     }
@@ -335,6 +358,10 @@ fn generate_methods<T: Service>(
             #method_path => {
                 let codec = #codec_name::default();
                 let mut grpc = grpc_compio::server::Grpc::new(codec)
+                    .apply_compression_config(
+                        self.accept_compression_encodings,
+                        self.send_compression_encodings,
+                    )
                     .apply_max_message_size_config(
                         self.max_decoding_message_size,
                         self.max_encoding_message_size,

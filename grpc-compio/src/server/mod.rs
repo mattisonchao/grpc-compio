@@ -24,6 +24,7 @@ pub use self::grpc::Grpc;
 use crate::Status;
 use crate::codec::Chunk;
 use crate::service::CallType;
+use crate::codec::{Chunk, CompressionEncoding};
 use crate::transport::stream::ServerStream;
 
 /// A service with a gRPC name, as generated code gives it: `package.Service`.
@@ -161,6 +162,7 @@ pub(crate) trait CallHandle {
     fn request_headers(&self);
     fn set_initial_metadata(&self, metadata: HeaderMap);
     fn set_max_message_len(&self, len: usize);
+    fn set_encoding(&self, encoding: Option<CompressionEncoding>);
 }
 
 impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
@@ -202,6 +204,10 @@ impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
     fn set_max_message_len(&self, len: usize) {
         self.borrow_mut().set_max_message_len(len);
     }
+
+    fn set_encoding(&self, encoding: Option<CompressionEncoding>) {
+        self.borrow_mut().set_encoding(encoding);
+    }
 }
 
 /// The request messages of a call.
@@ -220,7 +226,9 @@ impl Requests {
     /// all.
     ///
     /// An error ends the call with its status: a message over the size
-    /// limit, a compressed one, or one cut short by the end of the request.
+    /// limit, a compressed one that the call has no encoding for (see
+    /// [`set_encoding`](Requests::set_encoding)) or that doesn't
+    /// decompress, or one cut short by the end of the request.
     pub async fn next(&mut self) -> Result<Option<Bytes>, Status> {
         poll_fn(|cx| self.call.poll_next(cx)).await
     }
@@ -242,9 +250,18 @@ impl Requests {
         }
     }
 
-    /// Sets the largest request message accepted, before the first read.
+    /// Sets the largest request message accepted, before the first read. A
+    /// compressed message is held to it once decompressed too.
     pub fn set_max_message_size(&mut self, len: usize) {
         self.call.set_max_message_len(len);
+    }
+
+    /// Sets the encoding of the compressed request messages, from the
+    /// call's `grpc-encoding`, before the first read. With none (the
+    /// default), a compressed message fails with `Internal`. Uncompressed
+    /// messages are taken either way.
+    pub fn set_encoding(&mut self, encoding: Option<CompressionEncoding>) {
+        self.call.set_encoding(encoding);
     }
 }
 
@@ -278,7 +295,17 @@ impl Responses {
     /// Sends `message` (encoded, without its prefix) once the transport has
     /// room for it.
     pub async fn send(&mut self, message: Bytes) -> Result<(), Status> {
-        let chunk = Chunk::new(message).map_err(|status| self.call.fail(status))?;
+        self.send_chunk(Chunk::new(message)).await
+    }
+
+    /// Sends `message`, already compressed with the encoding that the
+    /// response metadata names in `grpc-encoding`, with the compressed flag.
+    pub async fn send_compressed(&mut self, message: Bytes) -> Result<(), Status> {
+        self.send_chunk(Chunk::compressed(message)).await
+    }
+
+    async fn send_chunk(&mut self, chunk: Result<Chunk, Status>) -> Result<(), Status> {
+        let chunk = chunk.map_err(|status| self.call.fail(status))?;
         let mut chunk = Some(chunk);
         poll_fn(|cx| self.call.poll_send(cx, &mut chunk)).await;
         Ok(())

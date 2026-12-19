@@ -136,6 +136,17 @@ impl<T> Response<T> {
     pub fn extensions_mut(&mut self) -> &mut Extensions {
         &mut self.extensions
     }
+
+    /// Disables compression of this response's message, even when the
+    /// server compresses its responses.
+    ///
+    /// As in tonic, this applies to the responses of unary and
+    /// client-streaming methods: the messages of a response stream are
+    /// compressed as the server is configured.
+    pub fn disable_compression(&mut self) {
+        self.extensions
+            .insert(crate::codec::SingleMessageCompressionOverride::Disable);
+    }
 }
 
 impl<T> From<T> for Response<T> {

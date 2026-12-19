@@ -32,7 +32,6 @@ use crate::{Code, Status};
 mod tests;
 
 const GRPC_TIMEOUT: HeaderName = HeaderName::from_static("grpc-timeout");
-const GRPC_ENCODING: HeaderName = HeaderName::from_static("grpc-encoding");
 
 /// What the head of a request says of the call that it starts.
 #[derive(Debug, PartialEq, Eq)]
@@ -57,9 +56,11 @@ pub(crate) struct Refusal {
 ///
 /// h2 has reset the stream already, with `PROTOCOL_ERROR`, for a header that
 /// HTTP/2 forbids, as grpc-go does for `connection`. The method that the call
-/// names is the service's to check. grpc-go checks it before the encoding,
-/// but both fail with `Unimplemented`, before any message, so a client can't
-/// tell the order.
+/// names is the service's to check, and so is `grpc-encoding`: each service
+/// accepts its own encodings (see [`Grpc::accept_compressed`]). Both fail
+/// with `Unimplemented` before any message, as in grpc-go.
+///
+/// [`Grpc::accept_compressed`]: crate::server::Grpc::accept_compressed
 pub(crate) fn check(head: &request::Parts) -> Result<Start, Refusal> {
     let headers = &head.headers;
     // Any content type of gRPC's makes the request one, and the last such
@@ -125,13 +126,6 @@ pub(crate) fn check(head: &request::Parts) -> Result<Start, Refusal> {
     if timeout == Some(Duration::ZERO) {
         let message = "deadline exceeded before the call started".to_owned();
         return Err(refuse(StatusCode::OK, Code::DeadlineExceeded, message));
-    }
-    // grpc-go 1.85's server has no decompressor, and only the last value counts
-    if let Some(encoding) = headers.get_all(GRPC_ENCODING).iter().next_back()
-        && !matches!(encoding.as_bytes(), b"" | b"identity")
-    {
-        let message = format!("no decompressor for grpc-encoding {encoding:?}");
-        return Err(refuse(StatusCode::OK, Code::Unimplemented, message));
     }
     Ok(Start {
         content_type,

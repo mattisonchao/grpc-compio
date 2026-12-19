@@ -53,6 +53,7 @@ libc = "0.2"
 [dev-dependencies]
 base64.workspace = true
 bytes.workspace = true
+flate2.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 h2.workspace = true
 http.workspace = true
@@ -61,6 +62,7 @@ rcgen.workspace = true
 rustls.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tokio-rustls.workspace = true
+zstd.workspace = true
 
 [lints]
 workspace = true

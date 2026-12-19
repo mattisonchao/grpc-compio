@@ -83,19 +83,19 @@ const GO_HEADS: &[(&str, Fields, Additions, Go)] = &[
     ("authority and host", &[], &[("host", b"h:1")], Ran(GRPC)),
     ("no authority, two hosts", &[":authority"], &[("host", b"h:1"), ("host", b"h:2")], Answered(400, Code::Internal, GRPC)),
     ("authority, two hosts", &[], &[("host", b"h:1"), ("host", b"h:2")], Answered(400, Code::Internal, GRPC)),
-    ("grpc-encoding gzip", &[], &[("grpc-encoding", b"gzip")], Answered(200, Code::Unimplemented, GRPC)),
+    ("grpc-encoding gzip", &[], &[("grpc-encoding", b"gzip")], Ran(GRPC)),
     ("grpc-encoding identity", &[], &[("grpc-encoding", b"identity")], Ran(GRPC)),
     ("grpc-encoding empty", &[], &[("grpc-encoding", b"")], Ran(GRPC)),
     ("grpc-encoding gzip then identity", &[], &[("grpc-encoding", b"gzip"), ("grpc-encoding", b"identity")], Ran(GRPC)),
-    ("grpc-encoding identity then gzip", &[], &[("grpc-encoding", b"identity"), ("grpc-encoding", b"gzip")], Answered(200, Code::Unimplemented, GRPC)),
-    ("grpc-encoding Identity", &[], &[("grpc-encoding", b"Identity")], Answered(200, Code::Unimplemented, GRPC)),
+    ("grpc-encoding identity then gzip", &[], &[("grpc-encoding", b"identity"), ("grpc-encoding", b"gzip")], Ran(GRPC)),
+    ("grpc-encoding Identity", &[], &[("grpc-encoding", b"Identity")], Ran(GRPC)),
     ("te missing", &["te"], &[], Ran(GRPC)),
     ("user-agent", &[], &[("user-agent", b"x")], Ran(GRPC)),
     ("GET + grpc-timeout 0S", &[":method"], &[(":method", b"GET"), ("grpc-timeout", b"0S")], Answered(405, Code::Internal, GRPC)),
     ("grpc-timeout 0S + unknown method", &[":path"], &[(":path", b"/test.Echo/Unknown"), ("grpc-timeout", b"0S")], Answered(200, Code::DeadlineExceeded, GRPC)),
     ("grpc-timeout 0S + path no slash", &[":path"], &[(":path", b"/x"), ("grpc-timeout", b"0S")], Answered(200, Code::DeadlineExceeded, GRPC)),
     ("grpc-timeout 0S + grpc-encoding gzip", &[], &[("grpc-timeout", b"0S"), ("grpc-encoding", b"gzip")], Answered(200, Code::DeadlineExceeded, GRPC)),
-    ("unknown method + grpc-encoding gzip", &[":path"], &[(":path", b"/test.Echo/Unknown"), ("grpc-encoding", b"gzip")], Answered(200, Code::Unimplemented, GRPC)),
+    ("unknown method + grpc-encoding gzip", &[":path"], &[(":path", b"/test.Echo/Unknown"), ("grpc-encoding", b"gzip")], Ran(GRPC)),
     ("content-type bad + grpc-timeout 1x", &["content-type"], &[("content-type", b"text/plain"), ("grpc-timeout", b"1x")], Answered(415, Code::InvalidArgument, GRPC)),
     ("content-type bad + no authority", &["content-type", ":authority"], &[("content-type", b"text/plain")], Answered(415, Code::InvalidArgument, GRPC)),
     ("content-type bad + GET", &["content-type", ":method"], &[("content-type", b"text/plain"), (":method", b"GET")], Answered(415, Code::InvalidArgument, GRPC)),
@@ -126,7 +126,7 @@ const GO_HEADS: &[(&str, Fields, Additions, Go)] = &[
     ("+proto + no authority", &["content-type", ":authority"], &[("content-type", b"application/grpc+proto")], Answered(400, Code::Internal, PROTO)),
     ("+proto + GET", &["content-type", ":method"], &[("content-type", b"application/grpc+proto"), (":method", b"GET")], Answered(405, Code::Internal, PROTO)),
     ("+proto + grpc-timeout 0S", &["content-type"], &[("content-type", b"application/grpc+proto"), ("grpc-timeout", b"0S")], Answered(200, Code::DeadlineExceeded, PROTO)),
-    ("+proto + grpc-encoding gzip", &["content-type"], &[("content-type", b"application/grpc+proto"), ("grpc-encoding", b"gzip")], Answered(200, Code::Unimplemented, PROTO)),
+    ("+proto + grpc-encoding gzip", &["content-type"], &[("content-type", b"application/grpc+proto"), ("grpc-encoding", b"gzip")], Ran(PROTO)),
 ];
 
 #[test]
@@ -202,10 +202,6 @@ fn test_check_messages() {
     assert_eq!(
         message(&[], &[("grpc-timeout", b"0S")]),
         "deadline exceeded before the call started"
-    );
-    assert_eq!(
-        message(&[], &[("grpc-encoding", b"gzip")]),
-        "no decompressor for grpc-encoding \"gzip\""
     );
 }
 
