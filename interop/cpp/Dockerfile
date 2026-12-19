@@ -1,4 +1,5 @@
-# Builds gRPC C++'s interop_client and interop_server (test/cpp/interop) at a
+# Builds gRPC C++'s interop_client and interop_server (test/cpp/interop), and
+# grpc_cli (test/cpp/util) for the health and reflection cases, at a
 # pinned tag with Bazel, and ships them in a small runtime image.
 #
 # Built by scripts/interop/build-cpp.sh, which passes the versions from
@@ -36,8 +37,10 @@ RUN --mount=type=cache,target=/root/.cache/bazel \
     bazel build -c opt \
       //test/cpp/interop:interop_client \
       //test/cpp/interop:interop_server \
+      //test/cpp/util:grpc_cli \
  && mkdir -p /out \
- && cp bazel-bin/test/cpp/interop/interop_client bazel-bin/test/cpp/interop/interop_server /out/
+ && cp bazel-bin/test/cpp/interop/interop_client bazel-bin/test/cpp/interop/interop_server \
+       bazel-bin/test/cpp/util/grpc_cli /out/
 
 FROM ubuntu:24.04
 RUN apt-get update \

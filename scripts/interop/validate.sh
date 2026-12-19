@@ -174,6 +174,15 @@ for s in "${servers[@]}"; do
   stop_server
 done
 
+# Health and reflection (0.2) run outside the case matrix: the official
+# interop clients have no such cases.
+if [[ ",${phase}," == *",0.2,"* ]]; then
+  echo
+  "$(dirname "$0")/introspect.sh" --base-port $((port + 10)) | tee "${logs}/introspect.txt"
+  ((PIPESTATUS[0])) && failed_pairs+=("health-and-reflection")
+  echo
+fi
+
 table="$(printf '| Client | Server | Result | Failed cases |\n| --- | --- | --- | --- |\n'; printf '%s\n' "${rows[@]}")"
 echo "${table}"
 [[ -n "${report}" ]] && echo "${table}" >"${report}"
