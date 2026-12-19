@@ -514,3 +514,63 @@ fn an_interceptor_as_a_layer_adds_metadata() {
         server.shutdown().await;
     });
 }
+
+/// Answers with each request message's text and whether it came
+/// compressed, as `text:flag,...`.
+struct Flags;
+
+impl NamedService for Flags {
+    const NAME: &'static str = "test.Flags";
+}
+
+impl Service for Flags {
+    async fn call(&self, mut call: Call) -> Status {
+        call.requests.set_encoding(Some(CompressionEncoding::Gzip));
+        let mut seen = Vec::new();
+        loop {
+            match call.requests.next().await {
+                Ok(Some(m)) => {
+                    let flag = u8::from(call.requests.last_message_compressed());
+                    seen.push(format!("{}:{flag}", Msg::decode(m).unwrap().text));
+                }
+                Ok(None) => break,
+                Err(status) => return status,
+            }
+        }
+        match call
+            .responses
+            .send(msg(&seen.join(",")).encode_to_vec().into())
+            .await
+        {
+            Ok(()) => Status::ok(""),
+            Err(status) => status,
+        }
+    }
+}
+
+/// A request message sent uncompressed by its write options still passes
+/// the hooks as plain bytes, and goes out with the compressed flag off; a
+/// message sent as the last ends the request, and the call ends once.
+#[test]
+fn hooks_see_messages_with_write_options() {
+    use grpc_compio::codec::{Outgoing, WriteOptions};
+    rt::test(|| async {
+        let server = start(Flags, Server::builder()).await;
+        let log = Log::default();
+        let c = Client::new(channel(server.addr).layer(Tagging(log.clone())))
+            .send_compressed(CompressionEncoding::Gzip);
+        let requests = stream::iter([
+            Outgoing::new(msg("a"), WriteOptions::new().with_no_compression()),
+            Outgoing::from(msg("b")),
+            Outgoing::new(msg("c"), WriteOptions::new().with_last_message()),
+            Outgoing::from(msg("never")),
+        ]);
+        let reply = c
+            .client_streaming(with_id("opts", requests), "/test.Flags/M", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(reply.into_inner().text, "a+req:0,b+req:1,c+req:1+resp");
+        assert_eq!(ends(&log, "opts"), ["end opts Ok"]);
+        server.shutdown().await;
+    });
+}

@@ -15,7 +15,7 @@ use bytes::Bytes;
 use common::*;
 use futures_util::{FutureExt, StreamExt, stream};
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
-use grpc_compio::codec::{CompressionEncoding, ProstCodec, Streaming};
+use grpc_compio::codec::{CompressionEncoding, Outgoing, ProstCodec, Streaming, WriteOptions};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -102,6 +102,21 @@ impl Service for Svc {
                         .map(|w| Ok(msg(w)))
                         .collect();
                     Ok(Response::new(stream::iter(words)))
+                })
+                .await
+            }
+            // Messages with write options: the first uncompressed, the third
+            // the last (the fourth is never sent).
+            "/test.Svc/Opts" => {
+                grpc.server_streaming(call, |_req: Request<Msg>| async move {
+                    let plain = WriteOptions::new().with_no_compression();
+                    let last = WriteOptions::new().with_last_message();
+                    Ok(Response::new(stream::iter([
+                        Ok(Outgoing::new(msg("a"), plain)),
+                        Ok(Outgoing::from(msg("b"))),
+                        Ok(Outgoing::new(msg("c"), last)),
+                        Ok(Outgoing::from(msg("never"))),
+                    ])))
                 })
                 .await
             }
@@ -680,6 +695,89 @@ fn an_interceptor_as_a_layer_checks_every_service() {
             .insert("authorization", "Bearer t".parse().unwrap());
         let reply = c.unary(req, "/test.Svc/Echo", Codec::default()).await;
         assert_eq!(reply.unwrap().into_inner().text, "hi");
+        server.shutdown().await;
+    });
+}
+
+/// A response message sent uncompressed by its write options still passes
+/// the hooks as plain bytes, and goes out with the compressed flag off; a
+/// message sent as the last ends the call once.
+#[test]
+fn hooks_see_messages_with_write_options() {
+    rt::test(|| async {
+        let log = Log::default();
+        let router = Server::builder()
+            .layer(Tagging(log.clone()))
+            .add_service(Svc(Log::default()));
+        let server = serve(router).await;
+        let mut send = connect(server.addr).await;
+        let req = request(
+            "/test.Svc/Opts",
+            &[("grpc-accept-encoding", "gzip"), ("x-id", "opts")],
+        );
+        let answer = call(&mut send, req, framed_msg(&msg("go"))).await;
+        assert_eq!(answer.code(), Code::Ok, "{:?}", answer.status());
+        let mut data = answer.data.clone();
+        let mut got = Vec::new();
+        while !data.is_empty() {
+            let compressed = data[0] == 1;
+            let len = u32::from_be_bytes([data[1], data[2], data[3], data[4]]) as usize;
+            let body = data.slice(5..5 + len);
+            data = data.slice(5 + len..);
+            let plain = if compressed {
+                use std::io::Read;
+                let mut out = Vec::new();
+                flate2::read::GzDecoder::new(&body[..])
+                    .read_to_end(&mut out)
+                    .unwrap();
+                Bytes::from(out)
+            } else {
+                body
+            };
+            got.push((Msg::decode(plain).unwrap().text, compressed));
+        }
+        assert_eq!(
+            got,
+            [
+                ("a+out".to_owned(), false),
+                ("b+out".to_owned(), true),
+                ("c+out".to_owned(), true)
+            ]
+        );
+        assert_eq!(settled(&log, "opts").await, ["end opts Ok"]);
+        server.shutdown().await;
+    });
+}
+
+/// A call the server sheds for overload never reaches a layer: it ends
+/// `RESOURCE_EXHAUSTED` before the layers, as before authorization.
+#[test]
+fn a_shed_call_never_reaches_the_layers() {
+    rt::test(|| async {
+        let log = Log::default();
+        let router = Server::builder()
+            .load_shed(grpc_compio::transport::LoadShed::new().max_calls(1))
+            .layer(Mark("layer", log.clone()))
+            .add_service(Svc(Log::default()));
+        let server = serve(router).await;
+        let c = client(server.addr);
+        c.inner().ready().await.unwrap();
+        // The core's one running call.
+        let busy = {
+            let c = c.clone();
+            rt::spawn(async move { echo(&c, "busy", "sleep").await })
+        };
+        rt::timeout(Duration::from_secs(5), async {
+            while log.borrow().is_empty() {
+                rt::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("the first call starts");
+        let err = echo(&c, "shed", "hi").await.unwrap_err();
+        assert_eq!(err.code(), Code::ResourceExhausted, "{err:?}");
+        assert_eq!(*log.borrow(), ["layer>"], "only the running call");
+        drop(busy);
         server.shutdown().await;
     });
 }
