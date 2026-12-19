@@ -1,11 +1,8 @@
 //! TCP options on the connections a server accepts and a client dials:
 //! `TCP_NODELAY` (on by default) and keep-alive (off by default, with the
 //! idle time, interval and probe count set when on). The test reads them
-//! back from the live sockets. On compio only: the built-in simulator has no
-//! sockets, and compio-sim, which answers socket2's option calls on its
-//! simulated sockets, does not answer `getsockname`/`getpeername` on them,
-//! which the fd scan below finds a connection by.
-#![cfg(not(compio_sim))]
+//! back from the live sockets. On compio and on compio-sim, which answers
+//! socket2's option and address calls on its simulated sockets.
 // Reading the options means borrowing the process's own socket descriptors.
 #![allow(unsafe_code)]
 
@@ -237,6 +234,50 @@ fn dialed_connections_take_the_endpoint_options() {
     });
 }
 
+/// The test below on compio-sim: `PerCoreServer::start` on the core of a
+/// simulated process, where `serve_per_core` would start a thread.
+#[cfg(compio_sim)]
+#[test]
+fn a_server_binding_its_own_listeners_takes_the_builder_options() {
+    rt::test(|| async {
+        let process = compio_sim::process::Builder::new("server").cores(1);
+        let options = crate::common::on_process(process, async {
+            let server = grpc_compio::transport::PerCoreServer::start(
+                1,
+                "127.0.0.1:0".parse().unwrap(),
+                |_| {
+                    Server::builder()
+                        .tcp_keepalive(Some(keepalive()))
+                        .tcp_nodelay(false)
+                        .add_service(Okay)
+                },
+            )
+            .await
+            .unwrap();
+            let addr = server.local_addr();
+            let mut client = rt::TcpStream::connect(addr).await.unwrap();
+            client.write_all(PREFACE_AND_SETTINGS).await.unwrap();
+            let mut settings = [0; 9];
+            client.read_exact(&mut settings).await.unwrap();
+            let options = wait_options(addr, client.local_addr()).await;
+            drop(client);
+            server.shutdown();
+            server.wait().await.unwrap();
+            options
+        })
+        .join()
+        .await;
+        assert_eq!(
+            options,
+            Options {
+                nodelay: false,
+                keepalive: Some((Duration::from_secs(21), Duration::from_secs(7), 5)),
+            }
+        );
+    });
+}
+
+#[cfg(not(compio_sim))]
 #[test]
 fn a_server_binding_its_own_listeners_takes_the_builder_options() {
     let server = grpc_compio::server::serve_per_core(1, "127.0.0.1:0".parse().unwrap(), |_| {
