@@ -75,6 +75,7 @@
 #![allow(dead_code)]
 
 mod endpoints;
+mod least_request;
 mod pick_first;
 mod registry;
 mod round_robin;
