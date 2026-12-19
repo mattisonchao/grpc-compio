@@ -89,12 +89,13 @@ async fn start(svc: Svc) -> Running {
         .await
         .unwrap();
     let addr = listener.local_addr().unwrap();
-    let socket = std::net::UdpSocket::bind(addr).unwrap();
+    // A compio socket, which compio-sim can simulate.
+    let socket = compio::net::UdpSocket::bind(addr).await.unwrap();
     let stop = Trigger::default();
     let mut server = Server::builder().tls_config(pki.server()).unwrap();
     let router = server.add_service(svc);
     let serving =
-        rt::spawn(router.serve_with_http3_listeners(listener, socket, stop.clone().wait()));
+        rt::spawn(router.serve_with_http3_compio_listeners(listener, socket, stop.clone().wait()));
     Running {
         addr,
         client_tls: pki.client(),

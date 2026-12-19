@@ -76,14 +76,15 @@ struct Running {
 async fn start() -> (Running, rustls::ClientConfig) {
     let pki = certs::Pki::new();
     let client_tls = pki.rustls_client();
-    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    // A compio socket, which compio-sim can simulate.
+    let socket = compio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let addr = socket.local_addr().unwrap();
     let stop = Trigger::default();
     let router = Server::builder()
         .tls_config(pki.server())
         .unwrap()
         .add_service(Echo);
-    let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
+    let serving = rt::spawn(router.serve_http3_with_compio_socket(socket, stop.clone().wait()));
     (
         Running {
             addr,
