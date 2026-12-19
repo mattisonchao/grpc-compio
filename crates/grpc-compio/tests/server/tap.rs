@@ -2,7 +2,7 @@
 //! before a call task starts, the observer sees it, it is handed to another
 //! core, or any of its body is read.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

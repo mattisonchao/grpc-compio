@@ -20,6 +20,7 @@ categories = ["network-programming", "asynchronous"]
 grpc-compio = { version = "0.1.1", path = "crates/grpc-compio", default-features = false }
 grpc-compio-build = { version = "0.1.1", path = "crates/grpc-compio-build" }
 grpc-compio-health = { version = "0.1.1", path = "crates/grpc-compio-health", default-features = false }
+grpc-compio-reflection = { version = "0.1.1", path = "crates/grpc-compio-reflection", default-features = false }
 
 base64 = "0.22"
 bytes = "1"

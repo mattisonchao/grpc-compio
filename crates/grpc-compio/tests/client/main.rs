@@ -9,5 +9,6 @@ mod client;
 mod client_on_end;
 #[path = "../common/mod.rs"]
 mod common;
+mod core_aware;
 mod keepalive;
 mod resolver;

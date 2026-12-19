@@ -23,6 +23,8 @@ use grpc_compio::client::ClientStream as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ConnectivityState as _;
 #[cfg(feature = "client")]
+use grpc_compio::client::CoreAwareChannel as _;
+#[cfg(feature = "client")]
 use grpc_compio::client::DnsResolver as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Endpoint as _;
@@ -128,6 +130,7 @@ use grpc_compio::routing::HashPlacement as _;
 use grpc_compio::routing::Inbox as _;
 use grpc_compio::routing::Job as _;
 use grpc_compio::routing::Placement as _;
+use grpc_compio::routing::PlacementSpec as _;
 use grpc_compio::routing::SendError as _;
 use grpc_compio::routing::jump_hash as _;
 use grpc_compio::routing::mix64 as _;

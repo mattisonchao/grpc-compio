@@ -43,9 +43,9 @@ use crate::Status;
 #[cfg(feature = "server")]
 use crate::codec::Chunk;
 #[cfg(feature = "server")]
-use crate::server::{Call, NamedService, Service};
+use crate::server::stream::{ServerStream, StreamGone};
 #[cfg(feature = "server")]
-use crate::transport::stream::{ServerStream, StreamGone};
+use crate::server::{Call, NamedService, Service};
 
 /// The placement service's name.
 #[cfg(feature = "server")]

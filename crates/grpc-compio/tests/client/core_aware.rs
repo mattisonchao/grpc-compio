@@ -9,8 +9,6 @@
 //! function each core runs counts the calls that arrived on a core that
 //! doesn't own their key: the hops.
 
-mod common;
-
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
