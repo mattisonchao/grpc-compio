@@ -10,6 +10,7 @@
 | `io-uring` | yes | compio's io_uring driver (Linux) |
 | `polling` | yes | compio's polling driver: the fallback where io_uring is unavailable, and the driver on macOS (kqueue) |
 | `tls` | no | TLS and mutual TLS on rustls (ring provider), ALPN `h2`: `ServerTlsConfig`, `ClientTlsConfig`, `Identity`, `Certificate`, `Request::peer_certs`. See [tls](../tls/SKILL.md) |
+| `tls-webpki-roots` | no | Mozilla's root certificates bundled into the binary (`webpki-roots`): `ClientTlsConfig::with_webpki_roots`, and the last fallback of the default roots, for hosts without an OS trust store. Turns on `tls`. See [tls](../tls/SKILL.md#trust-roots) |
 | `gzip` | no | gzip message compression (`CompressionEncoding::Gzip`) |
 | `deflate` | no | deflate (zlib format) message compression (`CompressionEncoding::Deflate`) |
 | `zstd` | no | Zstandard message compression (`CompressionEncoding::Zstd`). See [compression](../compression/SKILL.md) |

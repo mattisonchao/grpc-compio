@@ -1,6 +1,6 @@
 ---
 name: tls
-description: Serve and call over TLS and mutual TLS with rustls, and read the client's certificates in a handler. Use when securing a grpc-compio server or client.
+description: Serve and call over TLS and mutual TLS with rustls, choose the client's trust roots (default, OS, bundled Mozilla roots), log TLS keys for debugging, and read the client's certificates in a handler. Use when securing a grpc-compio server or client.
 ---
 
 # TLS and mutual TLS
@@ -11,6 +11,8 @@ TLS is the opt-in `tls` cargo feature: rustls with the ring provider, TLS 1.2 an
 grpc-compio = { version = "0.6", features = ["tls"] }
 ```
 
+Add `tls-webpki-roots` to bundle Mozilla's root certificates (see [trust roots](#trust-roots)).
+
 The types live in `grpc_compio::transport`:
 
 | Type | What it holds |
@@ -18,7 +20,7 @@ The types live in `grpc_compio::transport`:
 | `Certificate` | One or more PEM certificates: a chain, or a set of CA roots |
 | `Identity` | A PEM certificate chain (leaf first) and its private key (PKCS#8, PKCS#1 or SEC1) |
 | `ServerTlsConfig` | The server's identity, and optionally a client CA for mutual TLS; or a rustls `ServerConfig` of your own (`from_rustls`) |
-| `ClientTlsConfig` | The CAs the client trusts, the server name, and optionally a client identity; or a rustls `ClientConfig` of your own (`from_rustls`) |
+| `ClientTlsConfig` | The roots the client trusts (by default gRPC's [default roots](#trust-roots)), the server name, and optionally a client identity; or a rustls `ClientConfig` of your own (`from_rustls`) |
 | `CertificateDer` | One DER certificate, as handlers get the client's chain |
 
 ## The handshake
@@ -101,10 +103,67 @@ let channel = Endpoint::from_static("https://example.com:50051")
 let client = GreeterClient::new(channel);
 ```
 
-- At least one `ca_certificate` is required: there are no built-in system roots. Call it again to trust more CAs.
+- `ca_certificate` trusts a CA; call it again to trust more. A client given no roots at all trusts gRPC's [default roots](#trust-roots).
 - `domain_name` is checked against the server's certificate and sent as SNI. Default: the endpoint's host.
 - An `https` endpoint needs `tls_config`; without one, calls fail `UNAVAILABLE`. An `http` endpoint with `tls_config` also uses TLS. With TLS the default port is 443.
 - A failed handshake (untrusted CA, wrong name, no `h2`) fails calls with `UNAVAILABLE` ("authentication handshake failed").
+
+## Trust roots
+
+```mermaid
+flowchart TD
+    A{Roots given? ca_certificate, native_roots,<br/>with_webpki_roots, a provider's roots} -->|yes| B[Exactly those]
+    A -->|no| C{default_roots}
+    C -->|false| X[tls_config fails: Error::Tls]
+    C -->|true, the default| D{GRPC_DEFAULT_SSL_ROOTS_FILE_PATH<br/>names a PEM file with certificates?}
+    D -->|yes| E[That file]
+    D -->|no| F{The OS trust store has certificates,<br/>and GRPC_NOT_USE_SYSTEM_SSL_ROOTS isn't true?}
+    F -->|yes| G[The OS trust store]
+    F -->|no| H{tls-webpki-roots feature?}
+    H -->|yes| I[Bundled Mozilla roots]
+    H -->|no| X
+```
+
+| Method | Trusts |
+|---|---|
+| `ca_certificate(ca)` | The CAs in `ca`. Call again for more |
+| `native_roots(true)` | The operating system's trust store, loaded once per process |
+| `with_webpki_roots()` | Mozilla's roots, bundled into the binary (`tls-webpki-roots` feature): for minimal containers without an OS trust store. As current as the `webpki-roots` crate you built with |
+| `certificate_provider(p)` | The roots in the provider's material, which can change at runtime |
+| `default_roots(false)` | Nothing it isn't given: a client with no roots fails to build instead of falling back to public CAs |
+
+The given roots add up: `ca_certificate(ca).native_roots(true)` trusts both. Given any, the default roots are not used, as in gRPC C++.
+
+Given none, the client trusts gRPC's default roots, chosen once per process (the first time a config needs them) as gRPC C++ chooses them: the PEM file named by `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` (one that can't be read or has no certificate is skipped with a warning), else the OS trust store (unless `GRPC_NOT_USE_SYSTEM_SSL_ROOTS` is `true`), else the bundled Mozilla roots with `tls-webpki-roots`. With none of them, `tls_config` fails with `Error::Tls` saying what it tried.
+
+```rust
+// Public CAs: the OS trust store, or Mozilla's roots on a host without one.
+let tls = ClientTlsConfig::new();
+
+// Only the provider's CA, never a public one, even while it has no roots.
+let tls = ClientTlsConfig::new()
+    .certificate_provider(provider)
+    .default_roots(false);
+```
+
+Before 0.7, a client given no roots failed to build ("a client needs a CA certificate"). It now trusts the default roots; `default_roots(false)` keeps the old behavior.
+
+## Key logging for debugging
+
+To read gRPC traffic in Wireshark, log the TLS session secrets in the NSS key log format and point Wireshark's TLS "(Pre)-Master-Secret log filename" setting at the file:
+
+```rust
+// The file SSLKEYLOGFILE names, if it is set when the config is built.
+let client = ClientTlsConfig::new().ca_certificate(ca).use_key_log();
+// Or a file of your choosing.
+let server = ServerTlsConfig::new().identity(identity).key_log_path("/tmp/grpc-keys.log");
+```
+
+- Off by default. `SSLKEYLOGFILE` alone does nothing: a config logs only with `use_key_log()` or `key_log_path(path)`.
+- Both sides, HTTP/2 and HTTP/3 (QUIC uses the same rustls configs). With `from_rustls`, the key log is set on grpc-compio's copy of your config.
+- The file is appended to, and created readable by its owner only. A `key_log_path` that can't be opened makes `tls_config` fail; an `SSLKEYLOGFILE` that can't be opened is skipped with a warning.
+
+> **Security:** anyone who can read the key log can decrypt every connection it covers. Turn it on only while debugging, never in production, and delete the file afterwards.
 
 ## A rustls config of your own
 
@@ -135,7 +194,7 @@ let tls = ClientTlsConfig::from_rustls(Arc::new(client)).domain_name("example.co
 
 - grpc-compio uses a copy of the config with only its ALPN list changed: `h2` (`h3` for HTTP/3) first, then the protocols the config already had. Everything else (versions, suites, resolver, verifiers, session settings) is yours. The handshake must still settle on `h2`/`h3`, or the peer is refused.
 - `peer_certs()` on both sides, `auth_info()` (TLS, privacy and integrity) and call credentials that need a secure channel work as with the other settings.
-- On the server, `timeout` still applies. `from_rustls` replaces `identity`, `client_ca_root`, `client_auth_optional` and `certificate_provider`; on the client, `ca_certificate`, `identity`, `certificate_provider` and `server_name_check`. Setting both kinds makes `tls_config` fail. `domain_name` is still the SNI and the name your verifier checks.
+- On the server, `timeout` still applies. `from_rustls` replaces `identity`, `client_ca_root`, `client_auth_optional` and `certificate_provider`; on the client, `ca_certificate`, `native_roots`, `with_webpki_roots`, `default_roots`, `identity`, `certificate_provider` and `server_name_check`. Setting both kinds makes `tls_config` fail. Key logging still applies on both sides. `domain_name` is still the SNI and the name your verifier checks.
 - A resolver is called on every handshake, so it can re-read the key pair from disk each time: new connections pick up rotated certificates, and open ones keep theirs.
 
 ## Testing

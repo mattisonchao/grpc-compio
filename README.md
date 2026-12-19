@@ -54,7 +54,7 @@ Grouped as in gRPC's own guides.
 | Message size limits | Supported |
 | Compression (gzip, deflate, zstd) | Supported |
 | Interceptors and call observers | Supported |
-| Authentication: TLS and mutual TLS (rustls) | Supported |
+| Authentication: TLS and mutual TLS (rustls), default trust roots (OS store, bundled Mozilla roots with `tls-webpki-roots`), TLS key logging | Supported |
 | Name resolution: static and DNS | Supported |
 | Custom name resolvers by scheme, HTTP CONNECT proxies | Supported |
 | Load balancing: pick_first and round_robin | Supported |
@@ -83,7 +83,7 @@ prost = "0.14"
 grpc-compio-build = "0.6"
 ```
 
-Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use. `client` and `server` are on by default; to build one side only, set `default-features = false` and list `client` or `server` with `prost`, `io-uring` and `polling`. See [cargo features](skills/reference/cargo-features.md).
+Optional features of `grpc-compio`: `tls` (rustls), `tls-webpki-roots` (bundled Mozilla roots; implies `tls`), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use. `client` and `server` are on by default; to build one side only, set `default-features = false` and list `client` or `server` with `prost`, `io-uring` and `polling`. See [cargo features](skills/reference/cargo-features.md).
 
 Next: [getting started](skills/getting-started/SKILL.md) builds a server and a client, and every [skill](skills/README.md) comes with runnable code.
 
