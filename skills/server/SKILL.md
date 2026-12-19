@@ -50,7 +50,7 @@ let router = Server::builder()
 | `max_frame_size` | h2's default | Largest HTTP/2 frame accepted |
 | `timeout` | none | Cap on every call's deadline, whether or not the client sent one |
 | `handshake_timeout` | 120 s | Time a new connection has to start HTTP/2 |
-| `http2_keepalive_interval` | off | Ping a client after this long without reading from it |
+| `http2_keepalive_interval` | 2 h (as gRPC C++ and grpc-go) | Ping a client after this long without reading from it; `None` turns it off |
 | `http2_keepalive_timeout` | 20 s | Close if the ping isn't answered in time |
 | `max_connection_idle` | off | GOAWAY after this long with no open calls |
 | `max_connection_age` | off | GOAWAY once the connection is this old, ±10% jitter |

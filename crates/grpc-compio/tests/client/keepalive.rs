@@ -253,6 +253,44 @@ mod sim_only {
         });
     }
 
+    /// By default the server pings a connection it has read nothing from
+    /// for 2 hours, and closes it 20 s after an unanswered ping, as gRPC
+    /// C++ and grpc-go do.
+    #[test]
+    fn server_keepalive_by_default_closes_a_client_silent_for_two_hours() {
+        // Over 4 hours of virtual time, past the usual limit.
+        let config = sim::Config {
+            time_limit: Duration::from_secs(6 * 60 * 60),
+            ..sim::Config::default()
+        };
+        sim::check(config, || async {
+            let addr = server_on_host(Server::builder()).await;
+            sim::spawn_on_host(CLIENT, async move {
+                let (mut send, ended) = watched_connection(addr).await;
+                let a = call(
+                    &mut send,
+                    request("/test.Svc/Echo", &[]),
+                    framed_msg(&Num { value: 1 }),
+                )
+                .await;
+                assert_eq!(a.code(), Code::Ok);
+                // Unreachable for just under 2 hours: no ping yet.
+                sim::net::partition(CLIENT, SERVER);
+                rt::sleep(Duration::from_secs(2 * 60 * 60 - 60)).await;
+                sim::net::heal(CLIENT, SERVER);
+                // The ping comes at 2 hours and is answered.
+                assert!(!wait_until(&ended, Duration::from_secs(5 * 60)).await);
+                // Unreachable past the ping and its 20 s: the server closes.
+                sim::net::partition(CLIENT, SERVER);
+                rt::sleep(Duration::from_secs(2 * 60 * 60 + 60)).await;
+                sim::net::heal(CLIENT, SERVER);
+                assert!(wait_until(&ended, Duration::from_secs(60)).await);
+            })
+            .await
+            .unwrap();
+        });
+    }
+
     #[test]
     fn client_keepalive_fails_a_call_on_a_dead_connection() {
         rt::test(|| async {

@@ -35,6 +35,10 @@ use crate::{Status, rt};
 /// `connectionTimeout`.
 const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How long a connection goes without reading anything before the server
+/// pings it, by default.
+const DEFAULT_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
+
 /// Server settings, copied into every connection.
 #[derive(Debug, Clone)]
 pub(super) struct Config {
@@ -84,7 +88,9 @@ impl Default for Config {
             max_frame_size: None,
             timeout: None,
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
-            keepalive_interval: None,
+            // As gRPC C++ and grpc-go: a ping after 2 h without reading, so a
+            // client that vanished doesn't hold its connection forever.
+            keepalive_interval: Some(DEFAULT_KEEPALIVE_INTERVAL),
             keepalive_timeout: Duration::from_secs(20),
             tcp: TcpOptions::default(),
             max_connection_idle: None,
@@ -192,7 +198,8 @@ impl Server {
 
     /// Pings a client after `interval` without reading anything from it,
     /// and closes the connection if the client doesn't answer within
-    /// `http2_keepalive_timeout`. Default off.
+    /// `http2_keepalive_timeout`. Default 2 hours, as gRPC C++ and grpc-go;
+    /// `None` turns the pings off.
     pub fn http2_keepalive_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
         self.config.keepalive_interval = interval.into();
         self
@@ -911,5 +918,17 @@ mod tests {
         assert!(!Rc::ptr_eq(routes.route("/pkg.Echo/Say").unwrap(), &echo));
         assert!(Rc::ptr_eq(routes.route("/pkg.Other/Say").unwrap(), &echo));
         assert!(Rc::ptr_eq(routes.route("/x").unwrap(), &echo));
+    }
+
+    #[test]
+    fn keepalive_pings_default_to_two_hours_and_twenty_seconds() {
+        let server = Server::builder();
+        assert_eq!(
+            server.config.keepalive_interval,
+            Some(Duration::from_secs(2 * 60 * 60))
+        );
+        assert_eq!(server.config.keepalive_timeout, Duration::from_secs(20));
+        let off = Server::builder().http2_keepalive_interval(None);
+        assert_eq!(off.config.keepalive_interval, None);
     }
 }
