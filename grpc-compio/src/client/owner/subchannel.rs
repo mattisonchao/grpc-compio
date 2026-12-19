@@ -70,9 +70,13 @@ pub(crate) enum Event {
     GoAway { conn: ConnId, too_many_pings: bool },
     /// `conn` ended on its own (the peer closed it, or it failed).
     Closed { conn: ConnId, status: Status },
-    /// Close every connection: the channel was closed or dropped this
-    /// subchannel. Calls on them fail with `status`.
+    /// Close every connection now: the channel was closed. Calls on them
+    /// fail with `status`. The subchannel can connect again afterwards.
     CloseAll { status: Status },
+    /// The channel dropped this subchannel: give up dials, close idle
+    /// connections, and let the others finish their calls. It never dials
+    /// again.
+    Drain,
     /// Time passed: deadlines up to `now` fire.
     Tick,
 }
@@ -182,6 +186,8 @@ pub(crate) struct Subchannel {
     state: SubchannelState,
     /// The usable set changed since the last `Publish`.
     changed: bool,
+    /// Drained: never dials again.
+    drained: bool,
 }
 
 impl Subchannel {
@@ -198,6 +204,7 @@ impl Subchannel {
             scale_after: None,
             state: SubchannelState::Idle,
             changed: false,
+            drained: false,
         }
     }
 
@@ -280,7 +287,7 @@ impl Subchannel {
                     self.remove(conn);
                     out.push(Action::Close {
                         conn,
-                        status: Status::unavailable("the server closed the connection (GOAWAY)"),
+                        status: drained_status(),
                     });
                 }
             }
@@ -299,12 +306,14 @@ impl Subchannel {
             Event::Closed { conn, status } => {
                 if self.remove_dialing(conn) {
                     self.dial_failed(status, now);
-                } else if self.remove(conn) {
+                } else {
                     // A connection that was up ends: back to idle, with no
                     // backoff, as gRPC does.
+                    self.remove(conn);
                 }
             }
             Event::CloseAll { status } => self.close_all(status, out),
+            Event::Drain => self.drain(out),
             Event::Tick => self.tick(now, out),
         }
         self.settle(now, out);
@@ -345,6 +354,9 @@ impl Subchannel {
     }
 
     fn dial(&mut self, now: Instant, out: &mut Vec<Action>) {
+        if self.drained {
+            return;
+        }
         let conn = self.next_id;
         self.next_id += 1;
         self.conns.push(Conn {
@@ -412,7 +424,7 @@ impl Subchannel {
             self.remove(conn);
             out.push(Action::Close {
                 conn,
-                status: Status::unavailable("the server closed the connection (GOAWAY)"),
+                status: drained_status(),
             });
         }
     }
@@ -435,6 +447,34 @@ impl Subchannel {
         self.failure = None;
         self.scale_after = None;
         self.backoff.reset();
+    }
+
+    fn drain(&mut self, out: &mut Vec<Action>) {
+        self.drained = true;
+        self.failure = None;
+        let mut changed = false;
+        self.conns.retain_mut(|conn| match &mut conn.phase {
+            Phase::Dialing { .. } => {
+                out.push(Action::CancelDial { conn: conn.id });
+                false
+            }
+            Phase::Up(up) => {
+                if !up.draining {
+                    up.draining = true;
+                    up.ping = Ping::Off;
+                    changed = true;
+                }
+                if up.streams > 0 {
+                    return true;
+                }
+                out.push(Action::Close {
+                    conn: conn.id,
+                    status: drained_status(),
+                });
+                false
+            }
+        });
+        self.changed |= changed;
     }
 
     fn tick(&mut self, now: Instant, out: &mut Vec<Action>) {
@@ -554,6 +594,11 @@ impl Subchannel {
         self.conns.remove(i);
         true
     }
+}
+
+/// The status a drained connection closes with; no call is left to see it.
+fn drained_status() -> Status {
+    Status::unavailable("the connection drained")
 }
 
 /// The status of calls on a connection keep-alive closed.

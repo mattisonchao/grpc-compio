@@ -313,6 +313,42 @@ fn close_all_while_backing_off_allows_an_immediate_dial() {
     assert_eq!(h.ev(Event::Connect), ["dial 2", "state connecting"]);
 }
 
+#[test]
+fn drain_lets_calls_finish_and_never_dials_again() {
+    let mut h = H::ready(scaling(3));
+    h.limit(1, 1);
+    h.open(1);
+    h.ev(Event::StreamWanted);
+    h.done(2);
+    h.limit(2, 1);
+    h.open(2);
+    h.ev(Event::StreamWanted);
+    h.end(2);
+    assert_eq!(
+        h.ev(Event::Drain),
+        [
+            "close 2: Unavailable the connection drained",
+            "cancel 3",
+            "publish",
+            "state idle"
+        ]
+    );
+    assert!(h.usable().is_empty());
+    assert!(h.ev(Event::Connect).is_empty());
+    assert!(h.ev(Event::StreamWanted).is_empty());
+    assert_eq!(h.end(1), ["close 1: Unavailable the connection drained"]);
+    assert_eq!(h.timeout(), None);
+}
+
+#[test]
+fn drain_while_backing_off_stays_idle() {
+    let mut h = H::new(config());
+    h.ev(Event::Connect);
+    h.fail(1, "refused");
+    assert_eq!(h.ev(Event::Drain), ["state idle"]);
+    assert_eq!(h.timeout(), None);
+}
+
 // Keep-alive.
 
 #[test]
@@ -398,7 +434,7 @@ fn too_many_pings_doubles_the_interval() {
     assert_eq!(
         h.ev(goaway),
         [
-            "close 1: Unavailable the server closed the connection (GOAWAY)",
+            "close 1: Unavailable the connection drained",
             "publish",
             "state idle"
         ]
@@ -450,10 +486,7 @@ fn goaway_drains_then_closes_when_the_last_stream_ends() {
     assert!(h.usable().is_empty(), "takes no new calls");
     assert!(h.ev(goaway).is_empty(), "a second GOAWAY changes nothing");
     assert!(h.end(1).is_empty());
-    assert_eq!(
-        h.end(1),
-        ["close 1: Unavailable the server closed the connection (GOAWAY)"]
-    );
+    assert_eq!(h.end(1), ["close 1: Unavailable the connection drained"]);
     assert_eq!(h.sc.keep_alive_interval(), None);
 }
 
