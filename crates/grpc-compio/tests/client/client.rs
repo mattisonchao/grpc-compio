@@ -18,6 +18,7 @@ use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::transport::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, Response, Status};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Clone, PartialEq, prost::Message)]
 struct Num {
@@ -494,6 +495,16 @@ async fn free_addr() -> SocketAddr {
 /// How many times a channel made by `endpoint` dials, in `window` after it
 /// is asked to connect, to a listener that drops every connection at once.
 async fn dials_in(endpoint: impl Fn(SocketAddr) -> Endpoint, window: Duration) -> usize {
+    dials_answered_in(endpoint, window, b"").await
+}
+
+/// [`dials_in`], to a listener that reads the start of every connection,
+/// writes `reply` and drops it, as a TLS server does to a plaintext client.
+async fn dials_answered_in(
+    endpoint: impl Fn(SocketAddr) -> Endpoint,
+    window: Duration,
+    reply: &'static [u8],
+) -> usize {
     let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
@@ -502,8 +513,13 @@ async fn dials_in(endpoint: impl Fn(SocketAddr) -> Endpoint, window: Duration) -
     let accepting = {
         let dials = dials.clone();
         rt::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
+            while let Ok((mut stream, _)) = listener.accept().await {
                 dials.set(dials.get() + 1);
+                if !reply.is_empty() {
+                    let mut head = [0u8; 5];
+                    let _ = stream.read_exact(&mut head).await;
+                    let _ = stream.write_all(reply).await;
+                }
                 drop(stream);
             }
         })
@@ -530,6 +546,38 @@ fn failed_dials_back_off() {
         };
         let n = dials_in(fast, Duration::from_millis(700)).await;
         assert!((4..=12).contains(&n), "{n} dials");
+    });
+}
+
+/// A TLS alert, as a TLS server answers a plaintext client.
+const TLS_ALERT: &[u8] = &[0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x32];
+
+/// A server that answers in something other than HTTP/2 (here a TLS
+/// server's alert) and closes: a failed dial, which backs off, and calls
+/// fail UNAVAILABLE.
+#[test]
+fn a_server_that_does_not_speak_http2_is_a_failed_dial() {
+    rt::test(|| async {
+        let plain = |addr| Endpoint::from_shared(format!("http://{addr}")).unwrap();
+        let n = dials_answered_in(plain, Duration::from_millis(700), TLS_ALERT).await;
+        assert_eq!(n, 1, "no retry before the first backoff ends");
+
+        let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _accepting = rt::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut head = [0u8; 5];
+                let _ = stream.read_exact(&mut head).await;
+                let _ = stream.write_all(TLS_ALERT).await;
+            }
+        });
+        let err = client(addr)
+            .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
     });
 }
 

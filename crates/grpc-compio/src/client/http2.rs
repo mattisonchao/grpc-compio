@@ -113,8 +113,8 @@ impl Http2 {
         let span = Span::current();
         let ended = Rc::new(EndSignal::default());
         let noted = Rc::new(Noted::default());
-        // Set once the server has sent something: its preface (SETTINGS)
-        // comes first.
+        // Set once the server's preface (its SETTINGS frame) arrives: bytes
+        // that are not HTTP/2, such as a TLS alert, do not count.
         let spoke = Rc::new(EndSignal::default());
         let task = {
             let guard = Ended(ended.clone());

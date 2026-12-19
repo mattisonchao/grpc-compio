@@ -14,8 +14,11 @@ use crate::rt;
 pub(crate) struct TrackedIo<I> {
     io: I,
     last_read: Rc<Cell<Instant>>,
-    /// Set once anything has been read.
+    /// Set once the peer's first frame shows to be SETTINGS: an HTTP/2
+    /// peer has spoken (and not, say, a TLS alert or an HTTP/1 reply).
     has_read: Rc<Cell<bool>>,
+    /// The first bytes read, up to a frame header's type byte.
+    head: u8,
 }
 
 impl<I> TrackedIo<I> {
@@ -26,12 +29,14 @@ impl<I> TrackedIo<I> {
                 io,
                 last_read: last_read.clone(),
                 has_read: Rc::default(),
+                head: 0,
             },
             last_read,
         )
     }
 
-    /// Set once anything has been read: the peer has spoken.
+    /// Set once the peer's first frame shows to be SETTINGS: the peer
+    /// speaks HTTP/2 and has sent its preface.
     #[cfg(feature = "client")]
     pub(crate) fn has_read(&self) -> Rc<Cell<bool>> {
         self.has_read.clone()
@@ -46,9 +51,18 @@ impl<I: AsyncRead + Unpin> AsyncRead for TrackedIo<I> {
     ) -> Poll<io::Result<()>> {
         let before = buf.filled().len();
         ready!(Pin::new(&mut self.io).poll_read(cx, buf))?;
-        if buf.filled().len() > before {
+        let n = buf.filled().len() - before;
+        if n > 0 {
             self.last_read.set(rt::now());
-            self.has_read.set(true);
+            // The frame header's type is its fourth byte; SETTINGS is 0x4.
+            let fresh = &buf.filled()[before..];
+            let seen = usize::from(self.head);
+            if seen < 4 {
+                if let Some(&0x4) = fresh.get(3 - seen) {
+                    self.has_read.set(true);
+                }
+                self.head = (seen + n).min(4) as u8;
+            }
         }
         Poll::Ready(Ok(()))
     }
