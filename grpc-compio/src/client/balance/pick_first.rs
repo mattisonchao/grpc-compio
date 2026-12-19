@@ -242,387 +242,409 @@ impl LbPolicy for PickFirst {
     }
 }
 
-// The ported tests are covered by grpc-rust's MIT license:
-//
-// Copyright 2025 gRPC authors.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to
-// deal in the Software without restriction, including without limitation the
-// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
-// sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in
-// all copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
-// IN THE SOFTWARE.
-//
-// Ported from grpc-rust, grpc/src/client/load_balancing/pick_first.rs (at
-// b3b7fa6e). Tests of features this policy doesn't
-// have (address shuffling and interleaving, the connection-attempt timer,
-// resolution notes, address attributes, shared subchannels) are left out.
-// The fake channel records what the policy does instead of checking pickers.
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{Event::*, Fake, Lb, addr, failure, ready};
+    use super::super::testing::{Event, Fake, Lb, addr, failure, ready};
     use super::*;
 
-    fn new_env() -> (PickFirst, Fake) {
-        (PickFirst::default(), Fake::default())
+    const NO_ADDRESSES: &str = "name resolver returned no addresses";
+
+    /// A pick_first policy wired to a recording controller.
+    #[derive(Default)]
+    struct Rig {
+        policy: PickFirst,
+        ctl: Fake,
     }
 
-    /// Sends `n` addresses and fails the first; returns with the second
-    /// connecting.
-    fn first_fails(pf: &mut PickFirst, fake: &mut Fake, n: u8) {
-        let targets = (1..=n).map(addr).collect();
-        pf.resolver_update(Ok(targets), fake).unwrap();
-        let mut want: Vec<_> = (1..=n).map(|i| New(addr(i), i as u64)).collect();
-        want.extend([Update(Lb::Connecting), Connect(1)]);
-        assert_eq!(fake.take(), want);
-        pf.subchannel_update(1, &SubchannelState::Connecting, fake);
-        pf.subchannel_update(1, &failure("connection refused"), fake);
-        assert_eq!(fake.take(), [Connect(2)]);
-    }
+    impl Rig {
+        /// Resolves to the addresses 10.0.0.`n`.
+        fn resolve(&mut self, hosts: &[u8]) -> Result<(), Status> {
+            let targets = hosts.iter().map(|&n| addr(n)).collect();
+            self.policy.resolver_update(Ok(targets), &mut self.ctl)
+        }
 
-    /// Sends two addresses and connects to the first.
-    fn first_ready(pf: &mut PickFirst, fake: &mut Fake) {
-        pf.resolver_update(Ok(vec![addr(1), addr(2)]), fake)
-            .unwrap();
-        fake.take();
-        pf.subchannel_update(1, &ready(), fake);
-        assert_eq!(fake.take(), [Remove(2), Update(Lb::Ready(vec![1]))]);
-    }
+        fn resolver_fails(&mut self, message: &str) {
+            let err = self
+                .policy
+                .resolver_update(Err(Status::unavailable(message)), &mut self.ctl)
+                .unwrap_err();
+            assert_eq!(err.message(), message);
+        }
 
-    // If the first address fails, the policy fails over to the second.
-    #[test]
-    fn test_pick_first_failover() {
-        let (mut pf, mut fake) = new_env();
-        first_fails(&mut pf, &mut fake, 2);
-        pf.subchannel_update(2, &ready(), &mut fake);
-        assert_eq!(fake.take(), [Remove(1), Update(Lb::Ready(vec![2]))]);
-    }
+        fn set(&mut self, id: SubchannelId, state: SubchannelState) {
+            self.policy.subchannel_update(id, &state, &mut self.ctl);
+        }
 
-    // With a subchannel selected that is still in a new update, the policy
-    // keeps using it.
-    #[test]
-    fn test_pick_first_stickiness() {
-        let (mut pf, mut fake) = new_env();
-        first_ready(&mut pf, &mut fake);
-        pf.resolver_update(Ok(vec![addr(2), addr(1), addr(3)]), &mut fake)
-            .unwrap();
-        // No new subchannels, connection attempts or state updates.
-        assert_eq!(fake.take(), []);
-        // Only the selected subchannel going idle moves the policy to idle.
-        pf.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        assert_eq!(
-            fake.take(),
-            [Remove(1), Update(Lb::Idle), RequestResolution]
-        );
-    }
+        fn exit_idle(&mut self) {
+            self.policy.exit_idle(&mut self.ctl);
+        }
 
-    // A selected subchannel missing from an update is dropped, and a new pass
-    // starts.
-    #[test]
-    fn selected_subchannel_removed_by_update_starts_a_new_pass() {
-        let (mut pf, mut fake) = new_env();
-        first_ready(&mut pf, &mut fake);
-        pf.resolver_update(Ok(vec![addr(3)]), &mut fake).unwrap();
-        assert_eq!(
-            fake.take(),
-            [
-                Remove(1),
-                New(addr(3), 3),
-                Update(Lb::Connecting),
-                Connect(3)
-            ]
-        );
-    }
+        fn events(&mut self) -> Vec<Event> {
+            self.ctl.take()
+        }
 
-    // Addresses that appear more than once get one subchannel.
-    #[test]
-    fn test_pick_first_duplicate_de_duplication() {
-        let (mut pf, mut fake) = new_env();
-        pf.resolver_update(Ok(vec![addr(1), addr(1), addr(2), addr(1)]), &mut fake)
-            .unwrap();
-        assert_eq!(
-            fake.take(),
-            [
-                New(addr(1), 1),
-                New(addr(2), 2),
-                Update(Lb::Connecting),
-                Connect(1)
-            ]
-        );
-    }
-
-    // An update with no addresses clears the subchannels, fails and asks the
-    // resolver again.
-    #[test]
-    fn test_pick_first_empty_update_clears_state() {
-        let (mut pf, mut fake) = new_env();
-        first_ready(&mut pf, &mut fake);
-        let err = pf.resolver_update(Ok(vec![]), &mut fake).unwrap_err();
-        assert_eq!(err.message(), no_addresses().message());
-        assert_eq!(
-            fake.take(),
-            [
-                Remove(1),
-                Update(Lb::Failure(no_addresses().message().into())),
-                RequestResolution
-            ]
-        );
-        // Updates from the old subchannel are ignored.
-        pf.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        pf.subchannel_update(1, &ready(), &mut fake);
-        assert_eq!(fake.take(), []);
-        // A new list connects again.
-        pf.resolver_update(Ok(vec![addr(1)]), &mut fake).unwrap();
-        assert_eq!(fake.take(), [New(addr(1), 3), Connect(3)]);
-        pf.subchannel_update(3, &ready(), &mut fake);
-        assert_eq!(fake.take(), [Update(Lb::Ready(vec![3]))]);
-    }
-
-    // In steady state the policy connects a subchannel as soon as it is idle
-    // again, and switches to it once ready (gRFC A61).
-    #[test]
-    fn test_pick_first_steady_state_multi_backend() {
-        let (mut pf, mut fake) = new_env();
-        first_fails(&mut pf, &mut fake, 2);
-        // While the second connects, the first's backoff ends: not retried
-        // during the first pass.
-        pf.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        assert_eq!(fake.take(), []);
-        pf.subchannel_update(2, &failure("connection refused"), &mut fake);
-        assert_eq!(
-            fake.take(),
-            [
-                Update(Lb::Failure("connection refused".into())),
-                RequestResolution,
-                Connect(1)
-            ]
-        );
-        pf.subchannel_update(1, &failure("again"), &mut fake);
-        pf.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        assert_eq!(fake.take(), [Connect(1)]);
-        pf.subchannel_update(1, &ready(), &mut fake);
-        assert_eq!(fake.take(), [Remove(2), Update(Lb::Ready(vec![1]))]);
-    }
-
-    // In steady state the policy reports the latest error and asks the
-    // resolver again after N (the number of subchannels) failures.
-    #[test]
-    fn test_pick_first_steady_state_reresolves_every_n_failures() {
-        let (mut pf, mut fake) = new_env();
-        first_fails(&mut pf, &mut fake, 2);
-        pf.subchannel_update(2, &failure("addr2 failed"), &mut fake);
-        assert_eq!(
-            fake.take(),
-            [
-                Update(Lb::Failure("addr2 failed".into())),
-                RequestResolution
-            ]
-        );
-        for round in ["again", "third"] {
-            pf.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-            assert_eq!(fake.take(), [Connect(1)]);
-            pf.subchannel_update(1, &failure(&format!("addr1 {round}")), &mut fake);
-            assert_eq!(fake.take(), []);
-            pf.subchannel_update(2, &SubchannelState::Idle, &mut fake);
-            assert_eq!(fake.take(), [Connect(2)]);
-            let error = format!("addr2 {round}");
-            pf.subchannel_update(2, &failure(&error), &mut fake);
-            assert_eq!(fake.take(), [Update(Lb::Failure(error)), RequestResolution]);
+        /// Resolves to 10.0.0.1..=n and fails every attempt of the first
+        /// pass, leaving the policy in steady state.
+        fn all_fail(&mut self, n: u8) {
+            let hosts: Vec<u8> = (1..=n).collect();
+            self.resolve(&hosts).unwrap();
+            for id in 1..=u64::from(n) {
+                self.set(id, failure(&format!("down {id}")));
+            }
+            self.events();
         }
     }
 
-    // A resolver update during the first pass keeps the failure state of the
-    // addresses it still has, and starts over.
-    #[test]
-    fn test_pick_first_resolver_update_preserves_subchannel_failure_state() {
-        let (mut pf, mut fake) = new_env();
-        first_fails(&mut pf, &mut fake, 2);
-        pf.resolver_update(Ok(vec![addr(1), addr(3), addr(2)]), &mut fake)
-            .unwrap();
-        // The first is still failing, so the pass skips it and tries the
-        // new address.
-        assert_eq!(fake.take(), [New(addr(3), 3), Connect(3)]);
+    fn failed(message: &str) -> Event {
+        Event::Update(Lb::Failure(message.to_owned()))
     }
 
-    // Updates of removed subchannels are ignored.
     #[test]
-    fn test_pick_first_ignores_removed_subchannel_updates() {
-        let (mut pf, mut fake) = new_env();
-        first_fails(&mut pf, &mut fake, 2);
-        pf.resolver_update(Ok(vec![addr(3)]), &mut fake).unwrap();
+    fn first_pass_tries_one_address_at_a_time() {
+        let mut rig = Rig::default();
+        rig.resolve(&[7, 8, 9]).unwrap();
         assert_eq!(
-            fake.take(),
-            [New(addr(3), 3), Remove(1), Remove(2), Connect(3)]
-        );
-        pf.subchannel_update(2, &ready(), &mut fake);
-        pf.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        assert_eq!(fake.take(), []);
-    }
-
-    // A failure of an address other than the one being tried doesn't move
-    // the pass on.
-    #[test]
-    fn test_pick_first_ignores_stale_subchannel_failure_during_pass() {
-        let (mut pf, mut fake) = new_env();
-        first_fails(&mut pf, &mut fake, 3);
-        pf.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        pf.subchannel_update(1, &SubchannelState::Connecting, &mut fake);
-        pf.subchannel_update(1, &failure("stale"), &mut fake);
-        assert_eq!(fake.take(), []);
-    }
-
-    // A resolver error while connecting changes nothing.
-    #[test]
-    fn test_pick_first_resolver_error_during_connecting() {
-        let (mut pf, mut fake) = new_env();
-        pf.resolver_update(Ok(vec![addr(1)]), &mut fake).unwrap();
-        fake.take();
-        assert!(
-            pf.resolver_update(Err(Status::unavailable("dns down")), &mut fake)
-                .is_err()
-        );
-        assert_eq!(fake.take(), []);
-    }
-
-    // A resolver error in transient failure keeps the subchannels and reports
-    // the error.
-    #[test]
-    fn test_pick_first_resolver_error_in_transient_failure_keeps_subchannels() {
-        let (mut pf, mut fake) = new_env();
-        first_fails(&mut pf, &mut fake, 2);
-        pf.subchannel_update(2, &failure("refused"), &mut fake);
-        fake.take();
-        let _ = pf.resolver_update(Err(Status::unavailable("dns down")), &mut fake);
-        assert_eq!(fake.take(), [Update(Lb::Failure("dns down".into()))]);
-        pf.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        assert_eq!(fake.take(), [Connect(1)]);
-    }
-
-    // A resolver update in transient failure starts connecting at once, and
-    // stays in transient failure until something connects.
-    #[test]
-    fn test_pick_first_sticky_transient_failure_across_resolver_updates() {
-        let (mut pf, mut fake) = new_env();
-        pf.resolver_update(Ok(vec![addr(1)]), &mut fake).unwrap();
-        fake.take();
-        pf.subchannel_update(1, &failure("refused"), &mut fake);
-        assert_eq!(
-            fake.take(),
-            [Update(Lb::Failure("refused".into())), RequestResolution]
-        );
-        pf.resolver_update(Ok(vec![addr(2)]), &mut fake).unwrap();
-        assert_eq!(fake.take(), [New(addr(2), 2), Remove(1), Connect(2)]);
-        pf.subchannel_update(2, &ready(), &mut fake);
-        assert_eq!(fake.take(), [Update(Lb::Ready(vec![2]))]);
-    }
-
-    // A pass ends when every attempt in it fails.
-    #[test]
-    fn test_pick_first_pass_ends_when_every_attempt_in_it_fails() {
-        let (mut pf, mut fake) = new_env();
-        first_fails(&mut pf, &mut fake, 3);
-        pf.subchannel_update(2, &failure("two"), &mut fake);
-        assert_eq!(fake.take(), [Connect(3)]);
-        pf.subchannel_update(3, &failure("three"), &mut fake);
-        assert_eq!(
-            fake.take(),
-            [Update(Lb::Failure("three".into())), RequestResolution]
-        );
-    }
-
-    // A subchannel that becomes ready during the pass, even one tried
-    // earlier, is selected.
-    #[test]
-    fn test_pick_first_earlier_attempt_ready_is_selected() {
-        let (mut pf, mut fake) = new_env();
-        first_fails(&mut pf, &mut fake, 3);
-        pf.subchannel_update(1, &ready(), &mut fake);
-        assert_eq!(
-            fake.take(),
-            [Remove(3), Remove(2), Update(Lb::Ready(vec![1]))]
-        );
-    }
-
-    // Once the connection ends the policy goes idle, without connecting until
-    // a call comes; then a new pass tries every address again.
-    #[test]
-    fn test_pick_first_disconnect_to_idle_and_reconnect() {
-        let (mut pf, mut fake) = new_env();
-        first_ready(&mut pf, &mut fake);
-        pf.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        assert_eq!(
-            fake.take(),
-            [Remove(1), Update(Lb::Idle), RequestResolution]
-        );
-        pf.exit_idle(&mut fake);
-        assert_eq!(
-            fake.take(),
+            rig.events(),
             [
-                New(addr(1), 3),
-                New(addr(2), 4),
-                Update(Lb::Connecting),
-                Connect(3)
+                Event::New(addr(7), 1),
+                Event::New(addr(8), 2),
+                Event::New(addr(9), 3),
+                Event::Update(Lb::Connecting),
+                Event::Connect(1),
             ]
         );
-        pf.subchannel_update(3, &failure("refused"), &mut fake);
-        assert_eq!(fake.take(), [Connect(4)]);
-    }
 
-    // A resolver update while idle stores the list without connecting; the
-    // next call connects to it.
-    #[test]
-    fn test_pick_first_resolver_update_after_disconnect_stays_idle() {
-        let (mut pf, mut fake) = new_env();
-        first_ready(&mut pf, &mut fake);
-        pf.subchannel_update(1, &SubchannelState::Idle, &mut fake);
-        fake.take();
-        pf.resolver_update(Ok(vec![addr(3), addr(4)]), &mut fake)
-            .unwrap();
-        let _ = pf.resolver_update(Err(Status::unavailable("ignored")), &mut fake);
-        assert_eq!(fake.take(), []);
-        pf.exit_idle(&mut fake);
+        rig.set(1, SubchannelState::Connecting);
+        assert_eq!(rig.events(), []);
+        rig.set(1, failure("refused"));
+        assert_eq!(rig.events(), [Event::Connect(2)]);
+
+        // The first to connect wins; the rest are dropped.
+        rig.set(2, ready());
         assert_eq!(
-            fake.take(),
+            rig.events(),
             [
-                New(addr(3), 3),
-                New(addr(4), 4),
-                Update(Lb::Connecting),
-                Connect(3)
+                Event::Remove(1),
+                Event::Remove(3),
+                Event::Update(Lb::Ready(vec![2]))
             ]
         );
     }
 
-    // exit_idle does nothing unless idle.
     #[test]
-    fn test_pick_first_exit_idle() {
-        let (mut pf, mut fake) = new_env();
-        pf.exit_idle(&mut fake);
-        first_ready(&mut pf, &mut fake);
-        pf.exit_idle(&mut fake);
-        assert_eq!(fake.take(), []);
+    fn repeated_addresses_share_a_subchannel() {
+        let mut rig = Rig::default();
+        rig.resolve(&[4, 5, 4, 4, 5]).unwrap();
+        assert_eq!(
+            rig.events(),
+            [
+                Event::New(addr(4), 1),
+                Event::New(addr(5), 2),
+                Event::Update(Lb::Connecting),
+                Event::Connect(1),
+            ]
+        );
     }
 
-    // A resolver error before any list fails calls with it.
     #[test]
-    fn resolver_error_before_a_list() {
-        let (mut pf, mut fake) = new_env();
-        let _ = pf.resolver_update(Err(Status::unavailable("dns down")), &mut fake);
-        assert_eq!(fake.take(), [Update(Lb::Failure("dns down".into()))]);
-        pf.resolver_update(Ok(vec![addr(1)]), &mut fake).unwrap();
+    fn an_earlier_address_recovering_mid_pass_is_used() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2, 3]).unwrap();
+        rig.events();
+        rig.set(1, failure("refused"));
+        rig.set(2, failure("refused"));
+        assert_eq!(rig.events(), [Event::Connect(2), Event::Connect(3)]);
+
+        // Address 1's backoff ends: it isn't retried during the pass...
+        rig.set(1, SubchannelState::Idle);
+        assert_eq!(rig.events(), []);
+        // ...but if it connects anyway, it is taken.
+        rig.set(1, ready());
         assert_eq!(
-            fake.take(),
-            [New(addr(1), 1), Update(Lb::Connecting), Connect(1)]
+            rig.events(),
+            [
+                Event::Remove(3),
+                Event::Remove(2),
+                Event::Update(Lb::Ready(vec![1]))
+            ]
         );
+    }
+
+    #[test]
+    fn only_the_current_attempt_moves_the_pass_on() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2, 3]).unwrap();
+        rig.set(1, failure("refused"));
+        rig.events();
+        // Subchannel 1 fails again while 2 is being tried.
+        rig.set(1, failure("refused again"));
+        assert_eq!(rig.events(), []);
+        rig.set(2, failure("timed out"));
+        assert_eq!(rig.events(), [Event::Connect(3)]);
+    }
+
+    #[test]
+    fn a_failed_pass_reports_the_last_error_and_asks_again() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2]).unwrap();
+        rig.events();
+        rig.set(1, failure("refused"));
+        rig.set(2, failure("no route to host"));
+        assert_eq!(
+            rig.events(),
+            [
+                Event::Connect(2),
+                failed("no route to host"),
+                Event::RequestResolution
+            ]
+        );
+    }
+
+    #[test]
+    fn steady_state_reconnects_as_backoffs_end() {
+        let mut rig = Rig::default();
+        rig.all_fail(3);
+
+        rig.set(3, SubchannelState::Idle);
+        rig.set(1, SubchannelState::Idle);
+        assert_eq!(rig.events(), [Event::Connect(3), Event::Connect(1)]);
+
+        rig.set(3, SubchannelState::Connecting);
+        rig.set(3, ready());
+        assert_eq!(
+            rig.events(),
+            [
+                Event::Remove(1),
+                Event::Remove(2),
+                Event::Update(Lb::Ready(vec![3]))
+            ]
+        );
+    }
+
+    #[test]
+    fn steady_state_asks_the_resolver_once_per_round_of_failures() {
+        let mut rig = Rig::default();
+        rig.all_fail(3);
+        for round in 0..2 {
+            for id in [2, 3] {
+                rig.set(id, failure("still down"));
+                assert_eq!(rig.events(), [], "round {round}, subchannel {id}");
+            }
+            rig.set(1, failure(&format!("round {round}")));
+            assert_eq!(
+                rig.events(),
+                [failed(&format!("round {round}")), Event::RequestResolution]
+            );
+        }
+    }
+
+    #[test]
+    fn a_lost_connection_idles_until_the_next_call() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2]).unwrap();
+        rig.set(1, ready());
+        rig.events();
+
+        rig.set(1, SubchannelState::Idle);
+        assert_eq!(
+            rig.events(),
+            [
+                Event::Remove(1),
+                Event::Update(Lb::Idle),
+                Event::RequestResolution
+            ]
+        );
+        // Nothing happens until a call needs a connection.
+        rig.set(1, ready());
+        assert_eq!(rig.events(), []);
+
+        rig.exit_idle();
+        assert_eq!(
+            rig.events(),
+            [
+                Event::New(addr(1), 3),
+                Event::New(addr(2), 4),
+                Event::Update(Lb::Connecting),
+                Event::Connect(3),
+            ]
+        );
+        // Asking again while a pass is running does nothing.
+        rig.exit_idle();
+        assert_eq!(rig.events(), []);
+    }
+
+    #[test]
+    fn a_failed_connection_also_idles() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1]).unwrap();
+        rig.set(1, ready());
+        rig.events();
+        rig.set(1, failure("reset by peer"));
+        assert_eq!(
+            rig.events(),
+            [
+                Event::Remove(1),
+                Event::Update(Lb::Idle),
+                Event::RequestResolution
+            ]
+        );
+    }
+
+    #[test]
+    fn idle_policy_waits_for_a_call_to_use_a_new_list() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1]).unwrap();
+        rig.set(1, ready());
+        rig.set(1, SubchannelState::Idle);
+        rig.events();
+
+        rig.resolve(&[5, 6]).unwrap();
+        assert_eq!(rig.events(), []);
+        rig.exit_idle();
+        assert_eq!(
+            rig.events(),
+            [
+                Event::New(addr(5), 2),
+                Event::New(addr(6), 3),
+                Event::Update(Lb::Connecting),
+                Event::Connect(2),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_connection_in_use_survives_updates_that_keep_it() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2]).unwrap();
+        rig.set(2, ready());
+        rig.events();
+
+        rig.resolve(&[3, 2, 4]).unwrap();
+        rig.resolve(&[2]).unwrap();
+        assert_eq!(rig.events(), []);
+    }
+
+    #[test]
+    fn an_update_without_the_connection_in_use_starts_over() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2]).unwrap();
+        rig.set(1, ready());
+        rig.events();
+
+        rig.resolve(&[2, 3]).unwrap();
+        assert_eq!(
+            rig.events(),
+            [
+                Event::Remove(1),
+                Event::New(addr(2), 3),
+                Event::New(addr(3), 4),
+                Event::Update(Lb::Connecting),
+                Event::Connect(3),
+            ]
+        );
+        // The dropped subchannel is no longer listened to.
+        rig.set(1, SubchannelState::Idle);
+        assert_eq!(rig.events(), []);
+    }
+
+    #[test]
+    fn a_new_list_mid_pass_keeps_what_is_known() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2, 3]).unwrap();
+        rig.set(1, failure("refused"));
+        rig.events();
+
+        // 1 is known to be failing, 2 is being tried, 3 goes away.
+        rig.resolve(&[1, 4, 2]).unwrap();
+        assert_eq!(
+            rig.events(),
+            [Event::New(addr(4), 4), Event::Remove(3), Event::Connect(4)]
+        );
+    }
+
+    #[test]
+    fn a_new_list_while_failing_keeps_failing_until_connected() {
+        let mut rig = Rig::default();
+        rig.all_fail(2);
+
+        rig.resolve(&[2, 9]).unwrap();
+        // Subchannel 2 is still failing, so the pass tries the new address,
+        // without reporting connecting.
+        assert_eq!(
+            rig.events(),
+            [Event::New(addr(9), 3), Event::Remove(1), Event::Connect(3)]
+        );
+        rig.set(3, ready());
+        assert_eq!(
+            rig.events(),
+            [Event::Remove(2), Event::Update(Lb::Ready(vec![3]))]
+        );
+    }
+
+    #[test]
+    fn an_empty_list_drops_everything() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2]).unwrap();
+        rig.events();
+
+        let err = rig.resolve(&[]).unwrap_err();
+        assert_eq!(err.message(), NO_ADDRESSES);
+        assert_eq!(
+            rig.events(),
+            [
+                Event::Remove(1),
+                Event::Remove(2),
+                failed(NO_ADDRESSES),
+                Event::RequestResolution
+            ]
+        );
+        rig.set(1, ready());
+        assert_eq!(rig.events(), []);
+
+        // The next list is tried straight away.
+        rig.resolve(&[3]).unwrap();
+        assert_eq!(rig.events(), [Event::New(addr(3), 3), Event::Connect(3)]);
+    }
+
+    #[test]
+    fn resolver_errors_before_any_list_fail_calls() {
+        let mut rig = Rig::default();
+        rig.resolver_fails("dns lookup failed");
+        assert_eq!(rig.events(), [failed("dns lookup failed")]);
+    }
+
+    #[test]
+    fn resolver_errors_are_ignored_while_there_is_a_list_to_work_on() {
+        let mut rig = Rig::default();
+        rig.resolve(&[1, 2]).unwrap();
+        rig.events();
+        rig.resolver_fails("dns lookup failed");
+        assert_eq!(rig.events(), []);
+
+        rig.set(1, ready());
+        rig.events();
+        rig.resolver_fails("dns lookup failed");
+        assert_eq!(rig.events(), []);
+    }
+
+    #[test]
+    fn resolver_errors_while_failing_replace_the_reported_error() {
+        let mut rig = Rig::default();
+        rig.all_fail(2);
+        rig.resolver_fails("dns lookup failed");
+        assert_eq!(rig.events(), [failed("dns lookup failed")]);
+        // The subchannels are kept and still retried.
+        rig.set(1, SubchannelState::Idle);
+        assert_eq!(rig.events(), [Event::Connect(1)]);
+    }
+
+    #[test]
+    fn unknown_subchannels_are_ignored() {
+        let mut rig = Rig::default();
+        rig.set(1, ready());
+        rig.resolve(&[1]).unwrap();
+        rig.events();
+        rig.set(42, ready());
+        assert_eq!(rig.events(), []);
     }
 }
