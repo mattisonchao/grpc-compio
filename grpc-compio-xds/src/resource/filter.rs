@@ -17,6 +17,12 @@ use crate::pb::envoy::extensions::filters::http::fault::v3 as fault_pb;
 
 pub(crate) const ROUTER_TYPE: &str = "envoy.extensions.filters.http.router.v3.Router";
 pub(crate) const FAULT_TYPE: &str = "envoy.extensions.filters.http.fault.v3.HTTPFault";
+pub(crate) const SESSION_TYPE: &str =
+    "envoy.extensions.filters.http.stateful_session.v3.StatefulSession";
+const SESSION_ROUTE_TYPE: &str =
+    "envoy.extensions.filters.http.stateful_session.v3.StatefulSessionPerRoute";
+const COOKIE_STATE_TYPE: &str =
+    "envoy.extensions.http.stateful_session.cookie.v3.CookieBasedSessionState";
 const FILTER_CONFIG_TYPE: &str = "envoy.config.route.v3.FilterConfig";
 
 /// The HTTP filters this client knows, with their config.
@@ -27,6 +33,9 @@ pub enum HttpFilterConfig {
     Router,
     /// Fault injection.
     Fault(FaultConfig),
+    /// Stateful session affinity by cookie (gRFC A55); `None` does
+    /// nothing.
+    StatefulSession(Option<SessionCookie>),
 }
 
 impl HttpFilterConfig {
@@ -127,6 +136,7 @@ pub(crate) fn top_level(
     Ok(match type_name {
         ROUTER_TYPE => Some(HttpFilterConfig::Router),
         FAULT_TYPE => Some(HttpFilterConfig::Fault(fault(bytes)?)),
+        SESSION_TYPE => Some(HttpFilterConfig::StatefulSession(session(bytes)?)),
         _ => None,
     })
 }
@@ -197,6 +207,76 @@ fn fault(bytes: Option<&[u8]>) -> VResult<FaultConfig> {
     })
 }
 
+/// The session cookie of a stateful session filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SessionCookie {
+    /// The cookie's name.
+    pub name: String,
+    /// The path it is set for.
+    pub path: String,
+    /// Its lifetime; a session cookie when `None`.
+    pub ttl: Option<Duration>,
+}
+
+fn session_msg(
+    s: &crate::pb::envoy::extensions::filters::http::stateful_session::v3::StatefulSession,
+) -> VResult<Option<SessionCookie>> {
+    let Some(state) = &s.session_state else {
+        return Ok(None);
+    };
+    let any = state
+        .typed_config
+        .as_ref()
+        .ok_or_else(|| ValidationError::new("session_state has no typed_config"))?;
+    let (tn, bytes) = extension_type(any)?;
+    let Some(bytes) = bytes.filter(|_| tn == COOKIE_STATE_TYPE) else {
+        bail!("unsupported session state {tn:?}");
+    };
+    let c: crate::pb::envoy::extensions::http::stateful_session::cookie::v3::CookieBasedSessionState =
+        decode_msg(bytes, "CookieBasedSessionState")?;
+    let cookie = c
+        .cookie
+        .ok_or_else(|| ValidationError::new("CookieBasedSessionState has no cookie"))?;
+    if cookie.name.is_empty() {
+        bail!("the session cookie has no name");
+    }
+    let ttl = cookie
+        .ttl
+        .as_ref()
+        .map(duration)
+        .transpose()
+        .map_err(|e| e.at("cookie.ttl"))?;
+    Ok(Some(SessionCookie {
+        name: cookie.name,
+        path: cookie.path,
+        ttl,
+    }))
+}
+
+fn session(bytes: Option<&[u8]>) -> VResult<Option<SessionCookie>> {
+    let Some(bytes) = bytes else {
+        bail!("StatefulSession in a TypedStruct is not supported");
+    };
+    session_msg(&decode_msg(bytes, "StatefulSession")?)
+}
+
+fn session_override(bytes: Option<&[u8]>) -> VResult<FilterOverride> {
+    use crate::pb::envoy::extensions::filters::http::stateful_session::v3::stateful_session_per_route::Override;
+    use crate::pb::envoy::extensions::filters::http::stateful_session::v3::StatefulSessionPerRoute;
+    let Some(bytes) = bytes else {
+        bail!("StatefulSessionPerRoute in a TypedStruct is not supported");
+    };
+    let r: StatefulSessionPerRoute = decode_msg(bytes, "StatefulSessionPerRoute")?;
+    Ok(match r.r#override {
+        Some(Override::Disabled(true)) => FilterOverride::Disabled,
+        Some(Override::StatefulSession(s)) => {
+            FilterOverride::Config(HttpFilterConfig::StatefulSession(session_msg(&s)?))
+        }
+        _ => bail!("StatefulSessionPerRoute has no override"),
+    })
+}
+
 /// The per-filter overrides of a virtual host, route or weighted cluster.
 /// Overrides of filters this client doesn't know (or that take none) are
 /// errors unless marked optional.
@@ -223,12 +303,15 @@ pub(crate) fn overrides(
         };
         let (tn, bytes) = extension_type(&any).map_err(at)?;
         let config = match tn.as_str() {
-            FAULT_TYPE => Some(HttpFilterConfig::Fault(fault(bytes).map_err(at)?)),
+            FAULT_TYPE => Some(FilterOverride::Config(HttpFilterConfig::Fault(
+                fault(bytes).map_err(at)?,
+            ))),
+            SESSION_ROUTE_TYPE => Some(session_override(bytes).map_err(at)?),
             _ => None,
         };
         match config {
             Some(c) => {
-                out.insert(name.clone(), FilterOverride::Config(c));
+                out.insert(name.clone(), c);
             }
             None if optional => {}
             None => {
@@ -406,5 +489,100 @@ pub(crate) mod tests {
                 .message()
                 .contains("unsupported override")
         );
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use crate::pb::envoy::config::core::v3::TypedExtensionConfig;
+    use crate::pb::envoy::extensions::filters::http::stateful_session::v3 as ss_pb;
+    use crate::pb::envoy::extensions::http::stateful_session::cookie::v3 as cookie_pb;
+    use crate::resource::testutil::{any, dur};
+
+    fn with_cookie(name: &str) -> ss_pb::StatefulSession {
+        ss_pb::StatefulSession {
+            session_state: Some(TypedExtensionConfig {
+                name: "cookie".into(),
+                typed_config: Some(any(
+                    COOKIE_STATE_TYPE,
+                    &cookie_pb::CookieBasedSessionState {
+                        cookie: Some(crate::pb::envoy::r#type::http::v3::Cookie {
+                            name: name.into(),
+                            ttl: Some(dur(60, 0)),
+                            path: "/".into(),
+                            attributes: vec![],
+                        }),
+                    },
+                )),
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn enc<M: prost::Message>(m: &M) -> Vec<u8> {
+        m.encode_to_vec()
+    }
+
+    #[test]
+    fn session_filter() {
+        let c = session(Some(&enc(&with_cookie("grpc-session"))))
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.name, "grpc-session");
+        assert_eq!(c.path, "/");
+        assert_eq!(c.ttl, Some(Duration::from_secs(60)));
+        assert_eq!(
+            top_level(SESSION_TYPE, Some(&enc(&with_cookie("x"))))
+                .unwrap()
+                .map(|c| matches!(c, HttpFilterConfig::StatefulSession(Some(_)))),
+            Some(true)
+        );
+        // No session state: the filter does nothing.
+        assert_eq!(
+            session(Some(&enc(&ss_pb::StatefulSession::default()))).unwrap(),
+            None
+        );
+        assert!(
+            session(Some(&enc(&with_cookie(""))))
+                .unwrap_err()
+                .message()
+                .contains("no name")
+        );
+    }
+
+    #[test]
+    fn session_overrides() {
+        let mut m = std::collections::HashMap::new();
+        m.insert(
+            "off".to_owned(),
+            any(
+                SESSION_ROUTE_TYPE,
+                &ss_pb::StatefulSessionPerRoute {
+                    r#override: Some(ss_pb::stateful_session_per_route::Override::Disabled(true)),
+                },
+            ),
+        );
+        m.insert(
+            "other".to_owned(),
+            any(
+                SESSION_ROUTE_TYPE,
+                &ss_pb::StatefulSessionPerRoute {
+                    r#override: Some(
+                        ss_pb::stateful_session_per_route::Override::StatefulSession(with_cookie(
+                            "route-cookie",
+                        )),
+                    ),
+                },
+            ),
+        );
+        let o = overrides(&m).unwrap();
+        assert_eq!(o["off"], FilterOverride::Disabled);
+        match &o["other"] {
+            FilterOverride::Config(HttpFilterConfig::StatefulSession(Some(c))) => {
+                assert_eq!(c.name, "route-cookie")
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }
