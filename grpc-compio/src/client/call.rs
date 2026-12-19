@@ -21,6 +21,7 @@ use super::transport::{CallStream, OpenFuture, Reset};
 use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox};
 use crate::metadata::MetadataMap;
 use crate::request::CancellationHandle;
+use crate::trace::CallTrace;
 use crate::{Code, Status, rt};
 
 /// The most request bytes a call keeps to retry a refused stream; a call
@@ -113,6 +114,8 @@ struct Call {
     /// Bytes at the front of the deframer whose window went back already:
     /// the start of a message longer than what has arrived.
     released_early: usize,
+    /// The call's span, which records the end.
+    trace: Option<CallTrace>,
 }
 
 impl ClientStream {
@@ -140,7 +143,18 @@ impl ClientStream {
                 replay,
                 deadline: options.deadline,
                 released_early: 0,
+                trace: None,
             }),
+        }
+    }
+
+    /// Records where the call went on its span, and its end once known.
+    pub(crate) fn trace(&self, mut trace: CallTrace) {
+        let mut call = self.call.borrow_mut();
+        trace.connected(call.stream.target(), call.stream.remote_addr());
+        match &call.status {
+            Some(status) => trace.end(status),
+            None => call.trace = Some(trace),
         }
     }
 
@@ -394,6 +408,9 @@ impl Call {
         }
         self.status = Some(status.clone());
         self.replay = None;
+        if let Some(trace) = &mut self.trace {
+            trace.end(&status);
+        }
         for hook in std::mem::take(&mut self.hooks) {
             hook(&status);
         }

@@ -13,7 +13,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
 use bytes::Bytes;
-use http::{HeaderMap, Request, StatusCode};
+use http::{HeaderMap, Request, StatusCode, Uri};
 
 use crate::Status;
 use crate::codec::Chunk;
@@ -83,6 +83,11 @@ pub(crate) trait CallStream {
     /// The address of the server the stream goes to, when the connection
     /// has one (TCP and QUIC do; Unix sockets and in-process ones don't).
     fn remote_addr(&self) -> Option<SocketAddr> {
+        None
+    }
+
+    /// The endpoint the connection was dialed for: for tracing.
+    fn target(&self) -> Option<&Uri> {
         None
     }
 }

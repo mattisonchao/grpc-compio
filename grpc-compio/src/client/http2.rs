@@ -17,8 +17,9 @@ use std::time::Instant;
 use bytes::Bytes;
 use h2::client::{ResponseFuture, SendRequest};
 use h2::{Ping, PingPong, Reason, RecvStream, SendStream};
-use http::{HeaderMap, Request};
+use http::{HeaderMap, Request, Uri};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tracing::{Instrument, Span};
 
 use super::endpoint::Endpoint;
 use super::transport::{
@@ -53,11 +54,16 @@ pub(crate) struct Http2 {
     ping: RefCell<Option<PingPong>>,
     ping_out: Cell<bool>,
     task: RefCell<Option<rt::JoinHandle<()>>>,
+    /// The connection's span.
+    span: Span,
+    /// The endpoint dialed.
+    target: Uri,
 }
 
 impl Http2 {
     /// Starts HTTP/2 on `io` with `endpoint`'s settings. `remote` is the
-    /// server's address, when `io` has one.
+    /// server's address, when `io` has one. The connection's task runs in
+    /// the current span.
     pub(crate) async fn handshake<I>(
         io: I,
         endpoint: &Endpoint,
@@ -73,8 +79,12 @@ impl Http2 {
             .initial_connection_window_size(endpoint.connection_window())
             .handshake::<_, Chunk>(io)
             .await
-            .map_err(|e| connection_error(format!("http2 handshake: {e}")))?;
+            .map_err(|e| {
+                tracing::debug!(error = %e, "HTTP/2 handshake failed");
+                connection_error(format!("http2 handshake: {e}"))
+            })?;
         let ping = connection.ping_pong();
+        let span = Span::current();
         let ended = Rc::new(EndSignal::default());
         let noted = Rc::new(Noted::default());
         // Set once the server has sent something: its preface (SETTINGS)
@@ -84,27 +94,49 @@ impl Http2 {
             let guard = Ended(ended.clone());
             let noted = noted.clone();
             let spoke = spoke.clone();
-            rt::spawn(async move {
-                let _ended = guard;
-                let result = poll_fn(|cx| {
-                    let polled = Pin::new(&mut connection).poll(cx);
-                    if has_read.get() && !spoke.is_set() {
-                        spoke.set();
+            rt::spawn(
+                async move {
+                    let _ended = guard;
+                    let result = poll_fn(|cx| {
+                        let polled = Pin::new(&mut connection).poll(cx);
+                        if has_read.get() && !spoke.is_set() {
+                            spoke.set();
+                        }
+                        let limit = connection.max_concurrent_send_streams();
+                        noted
+                            .limit
+                            .set((limit < u32::MAX as usize).then_some(limit as u32));
+                        polled
+                    })
+                    .await;
+                    match result {
+                        // While the client holds the connection, h2 ends it
+                        // cleanly only after the server's GOAWAY (NO_ERROR).
+                        Ok(()) => {
+                            tracing::debug!(reason = ?Reason::NO_ERROR, "received GOAWAY");
+                            tracing::debug!(
+                                reason = "the server closed it after GOAWAY",
+                                "connection closed"
+                            );
+                        }
+                        Err(error) => {
+                            if error.is_go_away()
+                                && error.reason() == Some(Reason::ENHANCE_YOUR_CALM)
+                            {
+                                noted.too_many_pings.set(true);
+                            }
+                            if let Some(reason) = error.reason()
+                                && error.is_go_away()
+                                && error.is_remote()
+                            {
+                                tracing::debug!(?reason, "received GOAWAY");
+                            }
+                            tracing::debug!(reason = %error, "connection closed");
+                        }
                     }
-                    let limit = connection.max_concurrent_send_streams();
-                    noted
-                        .limit
-                        .set((limit < u32::MAX as usize).then_some(limit as u32));
-                    polled
-                })
-                .await;
-                if let Err(error) = result {
-                    if error.is_go_away() && error.reason() == Some(Reason::ENHANCE_YOUR_CALM) {
-                        noted.too_many_pings.set(true);
-                    }
-                    tracing::debug!(%error, "HTTP/2 client connection ended");
                 }
-            })
+                .instrument(span.clone()),
+            )
         };
         let http2 = Rc::new(Http2 {
             send,
@@ -118,6 +150,8 @@ impl Http2 {
             ping: RefCell::new(ping),
             ping_out: Cell::new(false),
             task: RefCell::new(Some(task)),
+            target: endpoint.uri().clone(),
+            span,
         });
         // As gRPC, the connection is up only once the server has spoken: one
         // that closes before (not an HTTP/2 server, or one shedding load) is
@@ -127,6 +161,10 @@ impl Http2 {
                 return Poll::Ready(Ok(()));
             }
             if http2.ended.poll_set(cx).is_ready() {
+                tracing::debug!(
+                    error = "the connection closed before the server's preface",
+                    "HTTP/2 handshake failed"
+                );
                 return Poll::Ready(Err(connection_error(
                     "the connection closed before the server's HTTP/2 preface".into(),
                 )));
@@ -134,6 +172,7 @@ impl Http2 {
             Poll::Pending
         })
         .await?;
+        tracing::debug!("HTTP/2 handshake done");
         Ok(http2)
     }
 
@@ -248,6 +287,10 @@ impl ClientTransport for Http2 {
     }
 
     fn close_with(&self, status: Status) {
+        if !self.ended.is_set() {
+            let _in = self.span.enter();
+            tracing::debug!(reason = %status, "closing connection");
+        }
         self.closed.borrow_mut().get_or_insert(status);
         // Dropping the connection's task drops the connection: every stream
         // on it fails, with the status above.
@@ -383,5 +426,9 @@ impl CallStream for H2Call {
 
     fn remote_addr(&self) -> Option<SocketAddr> {
         self.http2.remote
+    }
+
+    fn target(&self) -> Option<&Uri> {
+        Some(&self.http2.target)
     }
 }

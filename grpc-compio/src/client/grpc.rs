@@ -9,6 +9,7 @@ use std::task::Poll;
 use bytes::BytesMut;
 use futures_core::Stream;
 use http::Extensions;
+use tracing::{Instrument, Span};
 
 use super::{ClientStream, GrpcService, ResponseSource};
 use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER, compress};
@@ -18,6 +19,8 @@ use crate::codec::{
 };
 use crate::metadata::MetadataMap;
 use crate::response::RemoteAddr;
+use crate::service::CallType;
+use crate::trace::CallTrace;
 use crate::{Request, Response, Status, rt};
 
 /// Makes calls on `T` (a [`Channel`](super::Channel), or a channel wrapped
@@ -82,7 +85,13 @@ impl<T: GrpcService> Grpc<T> {
     }
 
     /// Opens a call with the metadata and options of `request`.
-    async fn open(&self, path: &str, request: Request<()>) -> Result<ClientStream, Status> {
+    /// Once the call is open, its stream takes `trace` to record the end.
+    async fn open(
+        &self,
+        path: &str,
+        request: Request<()>,
+        trace: &mut Option<CallTrace>,
+    ) -> Result<ClientStream, Status> {
         let (metadata, extensions, ()) = request.into_parts();
         let mut headers = metadata.into_headers();
         headers.remove(ENCODING_HEADER);
@@ -97,9 +106,14 @@ impl<T: GrpcService> Grpc<T> {
             headers.insert(ACCEPT_ENCODING_HEADER, accepted);
         }
         let head = Request::from_parts(MetadataMap::from_headers(headers), extensions, ());
-        self.inner
+        let stream = self
+            .inner
             .call(path, head, self.max_decoding_message_size)
-            .await
+            .await?;
+        if let Some(trace) = trace.take() {
+            stream.trace(trace);
+        }
+        Ok(stream)
     }
 
     /// The response headers, once they arrive. Their `grpc-encoding` must be
@@ -130,20 +144,26 @@ impl<T: GrpcService> Grpc<T> {
         path: &str,
         mut codec: C,
     ) -> Result<Response<C::Decode>, Status> {
-        // Encoded first: a message over the limit fails the call before it
-        // reaches the server.
-        let (request, message) = split(request);
-        let bytes = self
-            .sender()
-            .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
-        let stream = self.open(path, request).await?;
-        // A failed send means the call has ended; its status comes below.
-        let _ = self.sender().send(&stream, bytes).await;
-        stream.close_send();
-        let headers = self.headers(&stream).await?;
-        let bytes = stream.single_message().await?;
-        let message = decode_message(&mut codec.decoder(), bytes)?;
-        Ok(single_response(headers, message, &stream))
+        let (mut trace, span) = start_trace(path, CallType::Unary);
+        let result = async {
+            // Encoded first: a message over the limit fails the call before
+            // it reaches the server.
+            let (request, message) = split(request);
+            let bytes =
+                self.sender()
+                    .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
+            let stream = self.open(path, request, &mut trace).await?;
+            // A failed send means the call has ended; its status comes below.
+            let _ = self.sender().send(&stream, bytes).await;
+            stream.close_send();
+            let headers = self.headers(&stream).await?;
+            let bytes = stream.single_message().await?;
+            let message = decode_message(&mut codec.decoder(), bytes)?;
+            Ok(single_response(headers, message, &stream))
+        }
+        .instrument(span)
+        .await;
+        end_trace(trace, result)
     }
 
     /// A client-streaming call: a stream of request messages, one response
@@ -158,13 +178,19 @@ impl<T: GrpcService> Grpc<T> {
         S: Stream<Item = C::Encode>,
         C: Codec,
     {
-        let (request, messages) = split(request);
-        let stream = self.open(path, request).await?;
-        send_all(&stream, messages, &mut codec, self.sender()).await;
-        let headers = self.headers(&stream).await?;
-        let bytes = stream.single_message().await?;
-        let message = decode_message(&mut codec.decoder(), bytes)?;
-        Ok(single_response(headers, message, &stream))
+        let (mut trace, span) = start_trace(path, CallType::ClientStreaming);
+        let result = async {
+            let (request, messages) = split(request);
+            let stream = self.open(path, request, &mut trace).await?;
+            send_all(&stream, messages, &mut codec, self.sender()).await;
+            let headers = self.headers(&stream).await?;
+            let bytes = stream.single_message().await?;
+            let message = decode_message(&mut codec.decoder(), bytes)?;
+            Ok(single_response(headers, message, &stream))
+        }
+        .instrument(span)
+        .await;
+        end_trace(trace, result)
     }
 
     /// A server-streaming call: one request message, a stream of response
@@ -176,19 +202,25 @@ impl<T: GrpcService> Grpc<T> {
         path: &str,
         mut codec: C,
     ) -> Result<Response<Streaming<C::Decode>>, Status> {
-        // Encoded first: a message over the limit fails the call before it
-        // reaches the server.
-        let (request, message) = split(request);
-        let bytes = self
-            .sender()
-            .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
-        let stream = self.open(path, request).await?;
-        let _ = self.sender().send(&stream, bytes).await;
-        stream.close_send();
-        let headers = self.headers(&stream).await?;
-        let extensions = extensions_of(&stream);
-        let streaming = response_streaming(Rc::new(stream), None, codec);
-        Ok(Response::from_parts(headers, streaming, extensions))
+        let (mut trace, span) = start_trace(path, CallType::ServerStreaming);
+        let result = async {
+            // Encoded first: a message over the limit fails the call before
+            // it reaches the server.
+            let (request, message) = split(request);
+            let bytes =
+                self.sender()
+                    .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
+            let stream = self.open(path, request, &mut trace).await?;
+            let _ = self.sender().send(&stream, bytes).await;
+            stream.close_send();
+            let headers = self.headers(&stream).await?;
+            let extensions = extensions_of(&stream);
+            let streaming = response_streaming(Rc::new(stream), None, codec);
+            Ok(Response::from_parts(headers, streaming, extensions))
+        }
+        .instrument(span)
+        .await;
+        end_trace(trace, result)
     }
 
     /// A bidirectional streaming call. The request stream is sent by a task
@@ -204,20 +236,42 @@ impl<T: GrpcService> Grpc<T> {
         S: Stream<Item = C::Encode> + 'static,
         C: Codec + Clone + 'static,
     {
-        let (request, messages) = split(request);
-        let stream = self.open(path, request).await?;
-        let stream = Rc::new(stream);
-        let sender = {
-            let stream = stream.clone();
-            let mut codec = codec.clone();
-            let sender = self.sender();
-            rt::spawn(async move { send_all(&stream, messages, &mut codec, sender).await })
-        };
-        let headers = self.headers(&stream).await?;
-        let extensions = extensions_of(&stream);
-        let streaming = response_streaming(stream, Some(sender), codec);
-        Ok(Response::from_parts(headers, streaming, extensions))
+        let (mut trace, span) = start_trace(path, CallType::BidiStreaming);
+        let result = async {
+            let (request, messages) = split(request);
+            let stream = self.open(path, request, &mut trace).await?;
+            let stream = Rc::new(stream);
+            let sender = {
+                let stream = stream.clone();
+                let mut codec = codec.clone();
+                let sender = self.sender();
+                let task = async move { send_all(&stream, messages, &mut codec, sender).await };
+                rt::spawn(task.instrument(Span::current()))
+            };
+            let headers = self.headers(&stream).await?;
+            let extensions = extensions_of(&stream);
+            let streaming = response_streaming(stream, Some(sender), codec);
+            Ok(Response::from_parts(headers, streaming, extensions))
+        }
+        .instrument(span)
+        .await;
+        end_trace(trace, result)
     }
+}
+
+/// A client call's span, and a handle to run the call in it.
+fn start_trace(path: &str, call_type: CallType) -> (Option<CallTrace>, Span) {
+    let trace = CallTrace::client(path, call_type);
+    let span = trace.span().clone();
+    (Some(trace), span)
+}
+
+/// Records the end of a call that failed before its stream took `trace`.
+fn end_trace<T>(trace: Option<CallTrace>, result: Result<T, Status>) -> Result<T, Status> {
+    if let (Some(mut trace), Err(status)) = (trace, &result) {
+        trace.end(status);
+    }
+    result
 }
 
 /// `request`'s message, and the rest of it.

@@ -5,6 +5,8 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 
 use tokio::io::{AsyncRead, AsyncWrite};
+use tracing::field::{Empty, display};
+use tracing::{Instrument, Span};
 
 use super::endpoint::{Endpoint, Target};
 use super::http2::Http2;
@@ -16,10 +18,30 @@ fn unavailable(message: String) -> Status {
 }
 
 /// Dials `endpoint`, at `address` when a resolver found one, and starts
-/// HTTP/2 (or HTTP/3, when the endpoint asks for it) on the connection.
+/// HTTP/2 (or HTTP/3, when the endpoint asks for it) on the connection,
+/// in a connection span of its own.
 pub(crate) async fn dial(
     endpoint: &Endpoint,
     address: Option<SocketAddr>,
+) -> Result<Rc<dyn ClientTransport>, Status> {
+    let span = tracing::debug_span!(
+        "grpc.client.connection",
+        target = %endpoint.uri(),
+        peer = Empty,
+    );
+    let dialed = dial_in(endpoint, address, &span)
+        .instrument(span.clone())
+        .await;
+    if let Err(status) = &dialed {
+        tracing::debug!(parent: &span, reason = %status, "connect failed");
+    }
+    dialed
+}
+
+async fn dial_in(
+    endpoint: &Endpoint,
+    address: Option<SocketAddr>,
+    span: &Span,
 ) -> Result<Rc<dyn ClientTransport>, Status> {
     #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
     if endpoint.is_http3() {
@@ -38,15 +60,21 @@ pub(crate) async fn dial(
             let mut last = format!("dial {uri}: no addresses");
             let mut stream = None;
             for address in addresses {
+                tracing::debug!(%address, "connecting");
                 match rt::TcpStream::connect(address).await {
                     Ok(connected) => {
+                        span.record("peer", display(address));
                         stream = Some((connected, address));
                         break;
                     }
-                    Err(e) => last = format!("dial tcp {address}: {e}"),
+                    Err(e) => {
+                        tracing::debug!(%address, error = %e, "connect attempt failed");
+                        last = format!("dial tcp {address}: {e}");
+                    }
                 }
             }
             let (stream, remote) = stream.ok_or_else(|| unavailable(last))?;
+            tracing::debug!("connected");
             secure(stream, endpoint, Some(remote)).await?
         }
         #[cfg(unix)]
@@ -77,10 +105,11 @@ where
 {
     #[cfg(feature = "tls")]
     if let Some(tls) = endpoint.tls() {
-        let io = tls
-            .connect(io)
-            .await
-            .map_err(|e| unavailable(format!("authentication handshake failed: {e}")))?;
+        let io = tls.connect(io).await.map_err(|e| {
+            tracing::debug!(error = %e, "TLS handshake failed");
+            unavailable(format!("authentication handshake failed: {e}"))
+        })?;
+        tracing::debug!("TLS handshake done");
         return Ok(Http2::handshake(io, endpoint, remote).await?);
     }
     if endpoint.is_tls() {

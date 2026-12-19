@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::time::Instant;
 
 use tracing::Span;
-use tracing::field::Empty;
+use tracing::field::{Empty, display};
 
 use crate::service::CallType;
 use crate::{Status, rt};
@@ -83,8 +83,37 @@ impl CallTrace {
         CallTrace::new(span)
     }
 
+    /// The span of a client call to `path`. Its target and peer are
+    /// recorded once the call's stream is open.
+    pub(crate) fn client(path: &str, call_type: CallType) -> Self {
+        let span = tracing::info_span!(
+            "grpc.client",
+            rpc.service = split(path).0,
+            rpc.method = split(path).1,
+            rpc.call_type = call_type_name(Some(call_type)),
+            target = Empty,
+            peer = Empty,
+            grpc.code = Empty,
+            duration_us = Empty,
+        );
+        CallTrace::new(span)
+    }
+
     pub(crate) fn span(&self) -> &Span {
         &self.span
+    }
+
+    /// Records where a client call went.
+    pub(crate) fn connected(&self, target: Option<&http::Uri>, peer: Option<SocketAddr>) {
+        if self.started.is_none() {
+            return;
+        }
+        if let Some(target) = target {
+            self.span.record("target", display(target));
+        }
+        if let Some(peer) = peer {
+            self.span.record("peer", display(peer));
+        }
     }
 
     /// Records the call's final status and how long it took. Only the
