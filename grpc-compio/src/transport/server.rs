@@ -338,12 +338,8 @@ async fn accept_loop(
     loop {
         let error = match waiter.unless_closed(listener.accept()).await {
             None => return Ok(()),
-            Some(Ok((stream, peer))) => {
+            Some(Ok((stream, info))) => {
                 delay = Duration::ZERO;
-                let info = ConnectInfo {
-                    local: Some(stream.local_addr()),
-                    remote: Some(peer),
-                };
                 let connection = serve_connection(
                     stream,
                     info,

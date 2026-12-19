@@ -32,7 +32,7 @@ use http::header::{CONTENT_TYPE, TE, USER_AGENT};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Uri};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-use super::endpoint::Endpoint;
+use super::endpoint::{Endpoint, Target};
 use super::stream::{ClientStream, reason_code};
 use crate::codec::Chunk;
 use crate::timeout::encode_timeout;
@@ -248,6 +248,16 @@ fn unavailable(message: String) -> Status {
 
 /// Dials the endpoint and starts HTTP/2 on the connection.
 async fn connect(endpoint: &Endpoint) -> Result<Http2, Status> {
+    match endpoint.target() {
+        Target::Tcp => {}
+        #[cfg(unix)]
+        Target::Unix(path) => {
+            let stream = rt::UnixStream::connect(path)
+                .await
+                .map_err(|e| unavailable(format!("dial unix:{}: {e}", path.display())))?;
+            return handshake(stream, endpoint).await;
+        }
+    }
     let addrs = endpoint
         .resolve()
         .await

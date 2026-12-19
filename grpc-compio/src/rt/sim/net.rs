@@ -31,8 +31,11 @@ pub(crate) struct Net {
     listeners: HashMap<SocketAddr, Rc<RefCell<ListenerState>>>,
     next_port: HashMap<IpAddr, u16>,
     partitions: HashSet<(IpAddr, IpAddr)>,
-    pipes: Vec<Weak<RefCell<Pipe>>>,
+    pub(super) pipes: Vec<Weak<RefCell<Pipe>>>,
     dns: HashMap<String, Vec<IpAddr>>,
+    /// Unix socket files, a namespace of their own keyed by path.
+    #[cfg(unix)]
+    pub(super) unix: HashMap<std::path::PathBuf, super::unix::Entry>,
 }
 
 impl Net {
@@ -96,7 +99,7 @@ pub fn reset_host(ip: IpAddr) {
 }
 
 /// One direction of a connection.
-struct Pipe {
+pub(super) struct Pipe {
     src: SocketAddr,
     dst: SocketAddr,
     /// Bytes in flight or arrived, with the virtual time they arrive at.
@@ -113,7 +116,7 @@ struct Pipe {
 }
 
 impl Pipe {
-    fn new(src: SocketAddr, dst: SocketAddr) -> Self {
+    pub(super) fn new(src: SocketAddr, dst: SocketAddr) -> Self {
         Pipe {
             src,
             dst,
@@ -304,7 +307,7 @@ impl TcpStream {
         Ok(client)
     }
 
-    fn new(
+    pub(super) fn new(
         local: SocketAddr,
         peer: SocketAddr,
         incoming: Rc<RefCell<Pipe>>,
@@ -331,7 +334,7 @@ impl TcpStream {
     }
 }
 
-fn latency(sim: &Sim) -> Duration {
+pub(super) fn latency(sim: &Sim) -> Duration {
     let (low, high) = sim.config.latency;
     let nanos = sim
         .rng

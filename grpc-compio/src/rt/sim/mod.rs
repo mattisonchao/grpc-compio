@@ -14,6 +14,8 @@ mod executor;
 pub mod net;
 mod rng;
 mod time;
+#[cfg(unix)]
+mod unix;
 
 use std::future::Future;
 use std::net::IpAddr;
@@ -116,6 +118,8 @@ pub fn random(bound: u64) -> u64 {
 pub mod api {
     pub use super::executor::{JoinHandle, block_on, spawn, yield_now};
     pub use super::net::{TcpListener, TcpStream, lookup_host};
+    #[cfg(unix)]
+    pub use super::unix::{UnixListener, UnixStream, remove_unix_socket};
 
     /// A random number from the run's generator.
     pub fn random_u64() -> u64 {

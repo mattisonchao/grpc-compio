@@ -2,6 +2,8 @@
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -15,6 +17,16 @@ use crate::transport::Error;
 /// How long a dial may take: gRPC's minimum connect timeout.
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How an endpoint is dialed.
+#[derive(Debug, Clone)]
+pub(crate) enum Target {
+    /// TCP to the URI's host and port.
+    Tcp,
+    /// The Unix domain socket at a path.
+    #[cfg(unix)]
+    Unix(PathBuf),
+}
+
 /// A server to connect to, and the connection's settings.
 ///
 /// ```
@@ -27,6 +39,7 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 #[derive(Debug, Clone)]
 pub struct Endpoint {
     uri: Uri,
+    target: Target,
     connect_timeout: Duration,
     timeout: Option<Duration>,
     keep_alive_interval: Option<Duration>,
@@ -39,6 +52,9 @@ pub struct Endpoint {
 
 impl Endpoint {
     fn new(uri: Uri) -> Result<Self, Error> {
+        if uri.scheme_str() == Some("unix") {
+            return Self::from_shared(uri.to_string());
+        }
         if uri.authority().is_none() {
             return Err(Error::InvalidUri(format!("{uri}: no host")));
         }
@@ -50,8 +66,13 @@ impl Endpoint {
                 )));
             }
         }
-        Ok(Endpoint {
+        Ok(Self::with_target(uri, Target::Tcp))
+    }
+
+    fn with_target(uri: Uri, target: Target) -> Self {
+        Endpoint {
             uri,
+            target,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             timeout: None,
             keep_alive_interval: None,
@@ -60,25 +81,63 @@ impl Endpoint {
             stream_window: 1024 * 1024,
             connection_window: 16 * 1024 * 1024,
             user_agent: default_user_agent(),
-        })
+        }
     }
 
-    /// An endpoint from a static string such as `http://host:port`.
+    /// A Unix socket endpoint from what follows `unix:`: `path`, or
+    /// `//absolute_path`.
+    #[cfg(unix)]
+    fn unix(rest: &[u8]) -> Result<Self, Error> {
+        let invalid =
+            |why: &str| Error::InvalidUri(format!("unix:{}: {why}", String::from_utf8_lossy(rest)));
+        let path = match rest.strip_prefix(b"//") {
+            Some(path) if path.starts_with(b"/") => path,
+            Some(_) => return Err(invalid("unix:// takes an absolute path")),
+            None => rest,
+        };
+        if path.is_empty() {
+            return Err(invalid("no path"));
+        }
+        let path = std::str::from_utf8(path).map_err(|_| invalid("the path is not UTF-8"))?;
+        Ok(Self::with_target(
+            Uri::from_static("http://localhost"),
+            Target::Unix(PathBuf::from(path)),
+        ))
+    }
+
+    #[cfg(not(unix))]
+    fn unix(_rest: &[u8]) -> Result<Self, Error> {
+        Err(Error::InvalidUri(
+            "Unix domain sockets are not supported on this platform".into(),
+        ))
+    }
+
+    /// An endpoint from a static string such as `http://host:port`, or
+    /// `unix:/path` for a Unix domain socket.
     ///
     /// # Panics
     ///
     /// If the string isn't a valid endpoint URI.
     pub fn from_static(s: &'static str) -> Self {
-        Self::new(Uri::from_static(s)).expect("a valid endpoint URI")
+        Self::from_shared(s).expect("a valid endpoint URI")
     }
 
     /// An endpoint from a string such as `http://host:port`.
+    ///
+    /// On Unix, `unix:path` and `unix://absolute_path` (as gRPC names them)
+    /// dial a Unix domain socket, with `localhost` as the authority calls
+    /// carry.
     pub fn from_shared(s: impl Into<Bytes>) -> Result<Self, Error> {
-        let uri = Uri::from_maybe_shared(s.into()).map_err(|e| Error::InvalidUri(e.to_string()))?;
+        let s: Bytes = s.into();
+        if let Some(rest) = s.strip_prefix(b"unix:") {
+            return Self::unix(rest);
+        }
+        let uri = Uri::from_maybe_shared(s).map_err(|e| Error::InvalidUri(e.to_string()))?;
         Self::new(uri)
     }
 
-    /// The URI of the server.
+    /// The URI of the server: for a Unix socket, the URI calls carry
+    /// (`http://localhost`).
     pub fn uri(&self) -> &Uri {
         &self.uri
     }
@@ -164,6 +223,10 @@ impl Endpoint {
             return Ok(vec![SocketAddr::new(ip, port)]);
         }
         rt::lookup_host(host, port).await
+    }
+
+    pub(crate) fn target(&self) -> &Target {
+        &self.target
     }
 
     pub(crate) fn connect_timeout_value(&self) -> Duration {

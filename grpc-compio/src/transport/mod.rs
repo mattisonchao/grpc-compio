@@ -3,6 +3,7 @@
 //! Paths match tonic's (`grpc_compio::transport::Server`), so porting a tonic
 //! service mostly means changing imports.
 
+mod conn;
 mod error;
 pub(crate) mod http2;
 pub(crate) mod io;
@@ -12,6 +13,8 @@ mod per_core;
 mod server;
 mod shutdown;
 pub(crate) mod stream;
+#[cfg(unix)]
+mod unix;
 
 pub use error::Error;
 pub use listener::{Listener, ListenerOptions};

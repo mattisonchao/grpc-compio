@@ -3,7 +3,11 @@
 use std::fmt;
 use std::io;
 use std::net::SocketAddr;
+#[cfg(unix)]
+use std::path::Path;
 
+use super::conn::Conn;
+use crate::request::ConnectInfo;
 use crate::rt;
 
 /// The backlog of a listening socket: large, as Go's is, so bursts of
@@ -54,10 +58,17 @@ impl ListenerOptions {
     }
 }
 
-/// A listening socket on the current core.
+/// A listening socket on the current core: TCP, or a Unix domain socket.
 #[derive(Debug)]
 pub struct Listener {
-    inner: rt::TcpListener,
+    inner: Inner,
+}
+
+#[derive(Debug)]
+enum Inner {
+    Tcp(rt::TcpListener),
+    #[cfg(unix)]
+    Unix(super::unix::UnixListener),
 }
 
 impl Listener {
@@ -81,7 +92,7 @@ impl Listener {
             socket.listen(BACKLOG)?;
             socket.set_nonblocking(true)?;
             Ok(Listener {
-                inner: rt::TcpListener::from_std(socket.into())?,
+                inner: Inner::Tcp(rt::TcpListener::from_std(socket.into())?),
             })
         }
         #[cfg(grpc_compio_sim)]
@@ -89,25 +100,71 @@ impl Listener {
             // The simulated network has no socket options.
             let _ = (options, BACKLOG);
             Ok(Listener {
-                inner: rt::TcpListener::bind(addr).await?,
+                inner: Inner::Tcp(rt::TcpListener::bind(addr).await?),
             })
         }
+    }
+
+    /// Binds a Unix domain socket at `path`, for clients that dial
+    /// `unix:<path>`.
+    ///
+    /// A socket file left behind by a server that is gone is replaced; a
+    /// socket a live server listens on, or a file that is not a socket,
+    /// fails with `AddrInUse`. The file is removed when the listener is
+    /// dropped. Calls on these connections have no
+    /// [`remote_addr`](crate::Request::remote_addr).
+    #[cfg(unix)]
+    pub async fn bind_unix(path: impl AsRef<Path>) -> io::Result<Listener> {
+        Ok(Listener {
+            inner: Inner::Unix(super::unix::UnixListener::bind(path.as_ref()).await?),
+        })
     }
 
     /// Wraps a listening socket the application built itself.
     pub fn from_std(listener: std::net::TcpListener) -> io::Result<Listener> {
         listener.set_nonblocking(true)?;
         Ok(Listener {
-            inner: rt::TcpListener::from_std(listener)?,
+            inner: Inner::Tcp(rt::TcpListener::from_std(listener)?),
         })
     }
 
-    /// The address this listener is bound to.
+    /// The address this listener is bound to. Fails for a listener without
+    /// a socket address, such as a Unix socket's.
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.inner.local_addr()
+        match &self.inner {
+            Inner::Tcp(listener) => listener.local_addr(),
+            #[cfg(unix)]
+            Inner::Unix(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a Unix socket listener has no socket address",
+            )),
+        }
     }
 
-    pub(crate) async fn accept(&self) -> io::Result<(rt::TcpStream, SocketAddr)> {
-        self.inner.accept().await
+    /// The path of a Unix socket listener.
+    #[cfg(unix)]
+    pub fn local_path(&self) -> Option<&Path> {
+        match &self.inner {
+            Inner::Unix(listener) => Some(listener.path()),
+            _ => None,
+        }
+    }
+
+    /// Accepts a connection, with the addresses it has.
+    pub(crate) async fn accept(&self) -> io::Result<(Conn, ConnectInfo)> {
+        match &self.inner {
+            Inner::Tcp(listener) => {
+                let (stream, peer) = listener.accept().await?;
+                let info = ConnectInfo {
+                    local: Some(stream.local_addr()),
+                    remote: Some(peer),
+                };
+                Ok((Conn::Tcp(stream), info))
+            }
+            #[cfg(unix)]
+            Inner::Unix(listener) => {
+                Ok((Conn::Unix(listener.accept().await?), ConnectInfo::default()))
+            }
+        }
     }
 }

@@ -1,7 +1,7 @@
 //! The runtime seam.
 //!
 //! Library code reaches the runtime only through this module: spawning,
-//! timers, the clock and TCP. Normal builds use compio. Builds with
+//! timers, the clock, TCP and Unix sockets. Normal builds use compio. Builds with
 //! `RUSTFLAGS="--cfg grpc_compio_sim"` use the deterministic runtime in
 //! `sim`, so the same code and tests run under a seeded scheduler, virtual
 //! time and a simulated network.
@@ -15,6 +15,10 @@ use std::fmt;
 mod real;
 #[cfg(not(grpc_compio_sim))]
 pub use real::*;
+#[cfg(all(unix, not(grpc_compio_sim)))]
+mod real_unix;
+#[cfg(all(unix, not(grpc_compio_sim)))]
+pub use real_unix::*;
 
 #[cfg(grpc_compio_sim)]
 pub mod sim;
