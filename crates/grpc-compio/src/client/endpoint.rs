@@ -431,7 +431,7 @@ impl Endpoint {
 
     /// The server's authority (`host:port`), the key of what it advertised,
     /// when this endpoint may move to HTTP/3 on its advertisement.
-    #[cfg(feature = "http3")]
+    #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
     pub(crate) fn discovery_key(&self) -> Option<String> {
         if self.http3.is_some() || !self.is_tls() || !matches!(self.target, Target::Tcp) {
             return None;
