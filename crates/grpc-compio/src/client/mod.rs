@@ -15,6 +15,7 @@ mod core_map;
 mod dial;
 mod endpoint;
 mod grpc;
+mod health_check;
 mod http2;
 #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
 mod http3;
