@@ -128,6 +128,18 @@ pub(crate) fn generate_internal<T: Service>(
                     }
                 }
 
+                /// Wraps a new server for `inner` so each call goes through
+                /// `interceptor` first.
+                pub fn with_interceptor<F>(
+                    inner: T,
+                    interceptor: F,
+                ) -> grpc_compio::service::InterceptedService<Self, F>
+                where
+                    F: grpc_compio::service::Interceptor,
+                {
+                    grpc_compio::service::InterceptedService::new(Self::new(inner), interceptor)
+                }
+
                 #configure_max_message_size_methods
             }
 

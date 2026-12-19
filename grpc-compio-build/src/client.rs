@@ -93,6 +93,18 @@ pub(crate) fn generate_internal<T: Service>(
                     Self { inner }
                 }
 
+                /// A client on `inner` whose calls go through `interceptor`
+                /// first.
+                pub fn with_interceptor<F>(
+                    inner: T,
+                    interceptor: F,
+                ) -> #service_ident<grpc_compio::service::InterceptedService<T, F>>
+                where
+                    F: grpc_compio::service::Interceptor,
+                {
+                    #service_ident::new(grpc_compio::service::InterceptedService::new(inner, interceptor))
+                }
+
                 /// Limits the maximum size of a decoded message.
                 ///
                 /// Default: `4MB`
