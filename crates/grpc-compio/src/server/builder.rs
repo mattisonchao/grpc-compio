@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::net::SocketAddr;
-use std::pin::Pin;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -24,9 +23,12 @@ use crate::request::{CallArrived, ConnectInfo};
 use crate::routing::{CoreGroup, CoreId, Placement};
 use crate::server::redirect::CoreRouting;
 use crate::server::{
-    Call, CallHandle, CallState, NamedService, Outcome, Service, drive, head, trailers_only,
+    Call, CallHandle, CallState, DynService, NamedService, Outcome, Service, drive, head,
+    trailers_only,
 };
-use crate::service::{CallObserver, CallType, Observer, OverloadEvent, panic_message};
+use crate::service::{
+    CallObserver, Layer, Next, Observer, OverloadEvent, ServerLayers, panic_message,
+};
 use crate::trace::CallTrace;
 use crate::transport::Error;
 use crate::transport::TcpKeepalive;
@@ -153,6 +155,7 @@ impl Default for Config {
 pub struct Server {
     config: Config,
     observer: Observer,
+    layers: ServerLayers,
     authz: Vec<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
     pub(super) core: CoreRouting,
     handler_panics: HandlerPanics,
@@ -500,6 +503,34 @@ impl Server {
         self
     }
 
+    /// Has every call the server serves go through `layer`, after the
+    /// layers added before it: the first added is the outermost. Layers of
+    /// the router (see [`Router::layer`]) come after these. See
+    /// [`Layer`](crate::service::Layer).
+    ///
+    /// ```
+    /// use grpc_compio::server::Call;
+    /// use grpc_compio::service::{Layer, Next};
+    /// use grpc_compio::Status;
+    ///
+    /// struct RequireToken;
+    ///
+    /// impl Layer for RequireToken {
+    ///     async fn call(&self, call: Call, next: Next<'_>) -> Status {
+    ///         match call.headers().get("authorization") {
+    ///             Some(_) => next.run(call).await,
+    ///             None => Status::unauthenticated("no token"),
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let server = grpc_compio::transport::Server::builder().layer(RequireToken);
+    /// ```
+    pub fn layer(mut self, layer: impl Layer) -> Self {
+        self.layers.push(layer);
+        self
+    }
+
     /// Adds a service and returns a router to add more and serve.
     pub fn add_service<S: NamedService + Service>(&mut self, service: S) -> Router {
         self.router().add_service(service)
@@ -523,6 +554,7 @@ impl Server {
             config: self.config.clone(),
             routes: Routes {
                 observer: self.observer.clone(),
+                layers: self.layers.clone(),
                 authz: self.authz.clone(),
                 core: self.core.clone(),
                 handler_panics: self.handler_panics,
@@ -627,29 +659,14 @@ impl Server {
     }
 }
 
-/// The calls a service gets, boxed so services of different types can share
-/// a router.
-trait DynService {
-    fn call<'a>(&'a self, call: Call) -> Pin<Box<dyn Future<Output = Status> + 'a>>;
-    fn call_type(&self, method: &str) -> Option<CallType>;
-}
-
-impl<S: Service> DynService for S {
-    fn call<'a>(&'a self, call: Call) -> Pin<Box<dyn Future<Output = Status> + 'a>> {
-        Box::pin(Service::call(self, call))
-    }
-
-    fn call_type(&self, method: &str) -> Option<CallType> {
-        Service::call_type(self, method)
-    }
-}
-
 #[derive(Default, Clone)]
 pub(super) struct Routes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
     /// Takes the calls no service in `services` serves.
     fallback: Option<Rc<dyn DynService>>,
     pub(super) observer: Observer,
+    /// The layers every call goes through, outermost first.
+    layers: ServerLayers,
     authz: Vec<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
     pub(super) core: CoreRouting,
     handler_panics: HandlerPanics,
@@ -779,6 +796,16 @@ impl Router {
     /// ```
     pub fn fallback(mut self, service: impl Service) -> Self {
         self.routes.fallback = Some(Rc::new(service));
+        self
+    }
+
+    /// Has every call the router serves go through `layer`: every service,
+    /// the [`fallback`](Self::fallback) and the server's own. It comes after
+    /// the server's layers ([`Server::layer`]) and the router's layers added
+    /// before it: the first added is the outermost. See
+    /// [`Layer`](crate::service::Layer).
+    pub fn layer(mut self, layer: impl Layer) -> Self {
+        self.routes.layers.push(layer);
         self
     }
 
@@ -1022,7 +1049,16 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
             let span = trace.span().clone();
             state.trace(trace);
             let panics = (routes.handler_panics, routes.panicked.clone());
-            let task = run_call(service, head, state, deadline, panics, (open, running));
+            let layers = routes.layers.get().cloned();
+            let task = run_call(
+                service,
+                layers,
+                head,
+                state,
+                deadline,
+                panics,
+                (open, running),
+            );
             rt::spawn(task.instrument(span)).detach();
         }
         None => {
@@ -1056,6 +1092,7 @@ fn split_path(path: &str) -> Option<(&str, &str)> {
 /// `Unknown`; then `panics` says what becomes of the panic.
 async fn run_call<S: ServerStream, G>(
     service: Rc<dyn DynService>,
+    layers: Option<Rc<[Rc<dyn crate::service::DynLayer>]>>,
     head: http::request::Parts,
     state: CallState<S>,
     deadline: Option<Instant>,
@@ -1066,7 +1103,12 @@ async fn run_call<S: ServerStream, G>(
     let state = Rc::new(RefCell::new(state));
     let call = Call::new(head, deadline, state.clone() as Rc<dyn CallHandle>);
     // Made on the first poll, so a panic while making it is caught too.
-    let handler = async move { service.call(call).await };
+    let handler = async move {
+        match &layers {
+            None => service.call(call).await,
+            Some(layers) => Next::new(layers, &*service).run(call).await,
+        }
+    };
     let outcome = drive(&state, deadline, handler).await;
     let payload = match outcome {
         Outcome::Panicked(payload) => {

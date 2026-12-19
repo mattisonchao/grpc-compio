@@ -9,12 +9,18 @@
 mod hook;
 mod intercepted;
 mod interceptor;
+#[cfg(feature = "server")]
+mod layer;
 mod observer;
 
 pub use self::hook::CallHook;
 pub(crate) use self::hook::{HANDLER_PANICKED, Hooks, panic_message};
 pub use self::intercepted::InterceptedService;
 pub use self::interceptor::Interceptor;
+#[cfg(feature = "server")]
+pub(crate) use self::layer::{DynLayer, ServerLayers};
+#[cfg(feature = "server")]
+pub use self::layer::{Layer, Layered, Next};
 pub use self::observer::{CallInfo, CallObserver, CallSpan, CallType, OverloadEvent};
 #[cfg(feature = "server")]
 pub(crate) use self::observer::{ObservedCall, Observer};

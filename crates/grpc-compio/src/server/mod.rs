@@ -477,3 +477,20 @@ impl Requests {
         }
     }
 }
+
+/// The calls a service gets, boxed so services of different types can share
+/// a router.
+pub(crate) trait DynService {
+    fn call<'a>(&'a self, call: Call) -> std::pin::Pin<Box<dyn Future<Output = Status> + 'a>>;
+    fn call_type(&self, method: &str) -> Option<CallType>;
+}
+
+impl<S: Service> DynService for S {
+    fn call<'a>(&'a self, call: Call) -> std::pin::Pin<Box<dyn Future<Output = Status> + 'a>> {
+        Box::pin(Service::call(self, call))
+    }
+
+    fn call_type(&self, method: &str) -> Option<CallType> {
+        Service::call_type(self, method)
+    }
+}

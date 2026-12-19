@@ -156,6 +156,12 @@ use grpc_compio::service::CallSpan as _;
 use grpc_compio::service::CallType as _;
 use grpc_compio::service::InterceptedService as _;
 use grpc_compio::service::Interceptor as _;
+#[cfg(feature = "server")]
+use grpc_compio::service::Layer as _;
+#[cfg(feature = "server")]
+use grpc_compio::service::Layered as _;
+#[cfg(feature = "server")]
+use grpc_compio::service::Next as _;
 use grpc_compio::service::OverloadEvent as _;
 #[cfg(feature = "server")]
 use grpc_compio::transport::Admission as _;
