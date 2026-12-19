@@ -7,7 +7,7 @@
 
 <h2 align="center">grpc-compio</h2>
 
-A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Handlers run on the core that accepted the call, with no `Send` bound, over HTTP/2 and experimental HTTP/3.
+A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Handlers run on the core that accepted the call, with no `Send` bound, over HTTP/2 and HTTP/3.
 
 <p align="center">
   <a href="#getting-started">Getting Started</a> | <a href="https://docs.rs/grpc-compio">Documentation</a> | <a href="ARCHITECTURE.md">Architecture</a> | <a href="CHANGELOG.md">Changelog</a>
@@ -22,23 +22,61 @@ A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Han
 
 ### Why grpc-compio
 
-tonic needs tokio, hyper, tower and `Send` handlers. Thread-per-core services on compio keep `!Send` state on each core, and need control over HTTP/2 flow control so one held stream doesn't stall a connection. grpc-compio keeps tonic's names (`Request`, `Response`, `Status`, `Streaming`, `Codec`, generated `FooServer`/`FooClient`), but:
+Thread-per-core services keep their state on each core and never share it across threads. Existing Rust gRPC stacks are built on tokio, hyper and tower, and require `Send` handlers, so they don't fit that model. grpc-compio is built for it from the ground up: on compio and io_uring, with HTTP/2 flow control under the application's control (window capacity is released only when a handler takes a message, so one slow stream never stalls the others on its connection), and with HTTP/3 alongside HTTP/2.
 
-- handlers are plain `async fn` with no `Send` bound, and run on the core that accepted the call,
-- every core accepts its own connections (`SO_REUSEPORT`), and core routing runs each call on the core that owns its key,
-- window capacity is released only when the application takes a message.
+### Compatibility
+
+grpc-compio speaks the standard gRPC protocol, so its clients and servers work with every other gRPC implementation. Every release runs gRPC's interop test cases in both directions against gRPC C++, grpc-go, tonic and grpc-rust:
+
+- unary, client, server and bidirectional streaming, empty streams and large messages,
+- custom metadata, status codes and messages, unimplemented methods and services,
+- cancellation, deadlines and timeouts,
+- compressed requests and responses,
+- per-call credentials and connection scaling.
+
+HTTP/3 follows gRFC G2; most other gRPC implementations don't speak it yet, so connections to them use HTTP/2.
+
+### The async per-core model
+
+grpc-compio runs one compio runtime per core and keeps everything a call touches on that core:
+
+- **Each core serves its own connections.** Every core binds the same port (`SO_REUSEPORT`) and accepts its own connections; a connection, its HTTP/2 state and its calls stay on that core for life.
+- **Handlers are plain `async fn` with no `Send` bound.** Per-core state lives in `Rc` and `RefCell`, with no locks and no atomics on the request path.
+- **One owner per piece of state.** Connections, channels and cores are run by small state machines that own their state; other tasks talk to them through a queue on the same core or read a snapshot they publish, so the hot path never waits on a lock or another thread.
+- **Core routing.** Calls can carry a key (a shard, a tenant, a partition). With `route_by`, the server runs each call on the core that owns its key, handing it over through that core's inbox, so per-key state needs no synchronization at all. If ownership moves, the call follows it.
+- **Placement prediction on the client (planned).** The client computes the owning core with the same placement function and sends the call on a connection that lands on that core, so the server never has to hand it over.
 
 ### Features
 
-- All four call kinds on server and client, deadlines, cancellation, metadata and rich status details.
-- Code generation from `.proto` files (`grpc-compio-build`), with a vendored `protoc`.
-- Keep-alive, max connection idle and age, graceful shutdown, per-stream flow control, message size limits.
-- Serving on every core, and core routing by key.
-- Interceptors and call observers; OpenTelemetry metrics come in a later release.
-- Load balancing (pick_first, round_robin) over static and DNS resolvers, with connection backoff and wait-for-ready.
-- TLS and mutual TLS (rustls), compression (gzip, deflate, zstd), Unix domain sockets and an in-process transport.
-- The health (`grpc-compio-health`) and reflection (`grpc-compio-reflection`) services.
-- Experimental HTTP/3 over QUIC (`http3` feature).
+Grouped as in gRPC's own guides.
+
+| Feature | Status |
+|---|---|
+| Unary, server, client and bidirectional streaming | Supported |
+| Code generation from `.proto` (`grpc-compio-build`, vendored `protoc`) | Supported |
+| Metadata, status codes and rich error details | Supported |
+| Deadlines and cancellation | Supported |
+| Wait-for-ready, connection backoff | Supported |
+| Keepalive, max connection idle and age | Supported |
+| Flow control (per-stream, released as the application reads) | Supported |
+| Graceful shutdown | Supported |
+| Message size limits | Supported |
+| Compression (gzip, deflate, zstd) | Supported |
+| Interceptors and call observers | Supported |
+| Authentication: TLS and mutual TLS (rustls) | Supported |
+| Name resolution: static and DNS | Supported |
+| Load balancing: pick_first and round_robin | Supported |
+| Health checking (`grpc-compio-health`) | Supported |
+| Reflection (`grpc-compio-reflection`) | Supported |
+| Transports: TCP, Unix domain sockets, in-process | Supported |
+| HTTP/3 over QUIC (gRFC G2, `http3` feature) | Supported |
+| Core routing (server) | Supported |
+| Placement prediction (client core routing) | Planned |
+| Service config, retry, hedging, retry throttling | Planned |
+| Call and composite credentials, authorization policy | Planned |
+| OpenTelemetry metrics, channelz, binary logging, custom backend metrics (ORCA) | Planned |
+| More load-balancing policies (weighted round robin, ring hash, least request, outlier detection) | Planned |
+| xDS | Planned |
 
 Interop is tested against gRPC C++, grpc-go and Rust implementations, and every test also runs on a deterministic simulator. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works.
 
@@ -54,7 +92,7 @@ prost = "0.14"
 grpc-compio-build = "0.1"
 ```
 
-Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (experimental, implies `tls`).
+Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use.
 
 ### Getting started
 
