@@ -1,3 +1,43 @@
-//! ORCA backend metrics for grpc-compio.
+//! ORCA backend metrics for grpc-compio, as gRFC [A51] and [A64] describe
+//! them: a server reports its load to the clients that balance across it,
+//! with each call and on a separate stream.
+//!
+//! # Server
+//!
+//! Wrap a service in [`BackendMetrics`]. Each call's handler finds a
+//! [`CallMetricRecorder`] in its request and records what it knows; the
+//! report goes back to the client as an `OrcaLoadReport` in the call's
+//! `endpoint-load-metrics-bin` trailer.
+//!
+//! Metrics of the whole server go in a [`ServerMetricRecorder`], which any
+//! thread can update. They fill in what a call didn't record (with
+//! [`BackendMetrics::with_server_metrics`]).
+//!
+//! ```no_run
+//! use grpc_compio::transport::Server;
+//! use grpc_compio_orca::{BackendMetrics, ServerMetricRecorder};
+//! # use grpc_compio::server::{Call, NamedService, Service};
+//! # use grpc_compio::Status;
+//! # struct Greeter;
+//! # impl NamedService for Greeter { const NAME: &'static str = "helloworld.Greeter"; }
+//! # impl Service for Greeter { async fn call(&self, _: Call) -> Status { Status::ok("") } }
+//!
+//! # async fn serve_one_core(server_metrics: ServerMetricRecorder) -> Result<(), grpc_compio::transport::Error> {
+//! // Somewhere else, a sampler calls `server_metrics.set_cpu_utilization(..)`.
+//! Server::builder()
+//!     .add_service(BackendMetrics::new(Greeter).with_server_metrics(&server_metrics))
+//!     .serve("[::1]:50051".parse().unwrap())
+//!     .await
+//! # }
+//! ```
+//!
+//! [A51]: https://github.com/grpc/proposal/blob/master/A51-custom-backend-metrics.md
+//! [A64]: https://github.com/grpc/proposal/blob/master/A64-lrs-custom-metrics.md
 
 pub mod pb;
+mod report;
+mod server;
+
+pub use pb::OrcaLoadReport;
+pub use report::{LOAD_REPORT_TRAILER, LoadReportError, load_report};
+pub use server::{BackendMetrics, CallMetricRecorder, ServerMetricRecorder};
