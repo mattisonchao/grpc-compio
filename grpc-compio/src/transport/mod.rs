@@ -11,6 +11,8 @@ pub(crate) mod http3;
 pub(crate) mod in_process;
 pub(crate) mod io;
 mod listener;
+#[cfg_attr(not(test), allow(dead_code))]
+mod owner;
 #[cfg(not(grpc_compio_sim))]
 mod per_core;
 mod server;
