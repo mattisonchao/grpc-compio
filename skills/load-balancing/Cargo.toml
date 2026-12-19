@@ -1,0 +1,28 @@
+[package]
+name = "skill-load-balancing"
+description = "The examples of the load-balancing skill (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "lb-backends"
+path = "src/backends.rs"
+
+[[bin]]
+name = "lb-client"
+path = "src/client.rs"
+
+[dependencies]
+compio = { workspace = true, features = ["macros"] }
+grpc-compio = { workspace = true, features = ["default"] }
+prost.workspace = true
+
+[build-dependencies]
+grpc-compio-build.workspace = true
+
+[lints]
+workspace = true

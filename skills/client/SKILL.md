@@ -71,7 +71,7 @@ let c = Channel::balance_with(template, StaticResolver::new(addrs), Policy::Roun
 | `Policy::RoundRobin` | every address | the ready ones in turn, from a random start |
 | `Policy::custom(picker)` | every address, as round_robin | the ready backend your `Picker` chooses |
 
-A `Picker` sees the call's path and metadata and the ready `Backend`s (each with `uri()` and `address()`), and returns an index; it runs on the call path, so it takes `&self` (keep state in a `Cell`). The connect side of a policy is not pluggable.
+A `Picker` sees the call's path and metadata and the ready `Backend`s (each with `uri()` and `address()`), and returns an index; it runs on the call path, so it takes `&self` (keep state in a `Cell`). For every other policy gRPC's service config can name (ring hash, weighted round robin, least request, priority, ...), and for writing a whole policy of your own, connect side included, see [load-balancing](../load-balancing/SKILL.md).
 
 ```rust
 use grpc_compio::client::{Backend, PickInfo, Picker, Policy};

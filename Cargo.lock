@@ -2086,6 +2086,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "skill-load-balancing"
+version = "0.1.0"
+dependencies = [
+ "compio",
+ "grpc-compio",
+ "grpc-compio-build",
+ "prost",
+]
+
+[[package]]
 name = "skill-streaming"
 version = "0.4.0"
 dependencies = [

@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package lb;
+
+// Answers with the name of the backend that took the call.
+service Who {
+  rpc Name (NameRequest) returns (NameReply) {}
+}
+
+message NameRequest {}
+
+message NameReply {
+  string backend = 1;
+}
