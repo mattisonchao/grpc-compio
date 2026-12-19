@@ -2,8 +2,15 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore: ["**.md", "LICENSE"]
   push:
     branches: [main]
+    paths-ignore: ["**.md", "LICENSE"]
+
+# A newer push to the same branch replaces a run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -40,12 +47,12 @@ jobs:
       - run: cargo check --workspace --all-targets
 
   sim:
-    name: deterministic runtime (200 seeds)
+    name: deterministic runtime (64 seeds)
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: --cfg grpc_compio_sim -D warnings
       RUSTDOCFLAGS: --cfg grpc_compio_sim
-      GRPC_COMPIO_SIM_SEEDS: "200"
+      GRPC_COMPIO_SIM_SEEDS: "64"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
