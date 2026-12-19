@@ -248,16 +248,16 @@ impl GrpcService for CoreAwareChannel {
         let target = (shared.key)(path, request.metadata()).and_then(|key| {
             let (published, _) = shared.published.current();
             match published.routes.route(key) {
-                Route::Core(core, _) => {
+                Route::Core(core, port) => {
                     let channel = published.channels.get(core.index())?.as_ref()?;
-                    Some((core, channel.1.clone()))
+                    Some((core, port, channel.1.clone()))
                 }
                 Route::Shared => None,
             }
         });
         let mut direct = false;
         let stream = match target {
-            Some((core, channel)) => {
+            Some((core, port, channel)) => {
                 let (metadata, extensions, ()) = request.into_parts();
                 let again = Request::from_parts(metadata.clone(), extensions.clone(), ());
                 let mut first = Request::from_parts(metadata, extensions, ());
@@ -271,8 +271,8 @@ impl GrpcService for CoreAwareChannel {
                     Err(status)
                         if status.code() == Code::Unavailable && !channel.is_connected() =>
                     {
-                        tracing::debug!(%core, %status, "core port unavailable");
-                        shared.events.push(Event::CoreFailed(core));
+                        tracing::debug!(%core, port, %status, "core port unavailable");
+                        shared.events.push(Event::CoreFailed { core, port });
                         shared.base.call(path, again, max_response_size).await?
                     }
                     result => {

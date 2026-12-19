@@ -42,8 +42,10 @@ pub(crate) enum Event {
         version: u64,
         direct: bool,
     },
-    /// Connecting to a core's own port failed.
-    CoreFailed(CoreId),
+    /// Connecting to `port`, the port `core` had when a call chose it,
+    /// failed. A failure of a port the core no longer has (a call that
+    /// started before a refetch moved it) is ignored.
+    CoreFailed { core: CoreId, port: u16 },
     /// The deadline from [`CoreMap::poll_timeout`] passed.
     Timer,
 }
@@ -192,16 +194,24 @@ impl CoreMap {
                     self.wanted = true;
                 }
             }
-            Event::CoreFailed(core) => {
-                let (until, backoff) = self.down.entry(core).or_insert_with(|| {
-                    let seed = self.seed ^ u64::from(core.get()).wrapping_mul(0x9e37_79b9);
-                    (now, Backoff::new(self.settings.core_backoff, seed))
-                });
-                if *until <= now {
-                    *until = now + backoff.next_delay();
+            Event::CoreFailed { core, port } => {
+                let current = self
+                    .report
+                    .as_ref()
+                    .and_then(|r| r.ports.get(core.index()).copied().flatten());
+                // A port already replaced is not the core's any more:
+                // skipping the core would skip its new port, which works.
+                if current == Some(port) {
+                    let (until, backoff) = self.down.entry(core).or_insert_with(|| {
+                        let seed = self.seed ^ u64::from(core.get()).wrapping_mul(0x9e37_79b9);
+                        (now, Backoff::new(self.settings.core_backoff, seed))
+                    });
+                    if *until <= now {
+                        *until = now + backoff.next_delay();
+                    }
+                    // The port may have moved (a restart): ask the server.
+                    self.wanted = true;
                 }
-                // The port may have moved (a restart): ask the server.
-                self.wanted = true;
             }
             Event::Timer => {}
         }
@@ -530,19 +540,40 @@ mod tests {
         // Skipped, and the placement is fetched again in case the port moved
         // (that fetch stays in flight here).
         assert_eq!(
-            h.on(1.0, Event::CoreFailed(CoreId::new(1))),
+            h.on(
+                1.0,
+                Event::CoreFailed {
+                    core: CoreId::new(1),
+                    port: 7001
+                }
+            ),
             [Action::Publish, Action::Fetch]
         );
         assert_eq!(h.map.routes(h.at(1.0)).route(on_1), Route::Shared);
         // Failures reported while it is skipped don't extend the skip.
-        assert_eq!(h.on(2.0, Event::CoreFailed(CoreId::new(1))), []);
+        assert_eq!(
+            h.on(
+                2.0,
+                Event::CoreFailed {
+                    core: CoreId::new(1),
+                    port: 7001
+                }
+            ),
+            []
+        );
         assert_eq!(h.map.poll_timeout(), Some(h.at(6.0)));
         assert_eq!(h.on(6.0, Event::Timer), [Action::Publish]);
         assert_eq!(h.map.routes(h.at(6.0)).route(on_1), core1);
         assert_eq!(h.map.poll_timeout(), None);
         // Failing again skips it for longer.
         assert_eq!(
-            h.on(7.0, Event::CoreFailed(CoreId::new(1))),
+            h.on(
+                7.0,
+                Event::CoreFailed {
+                    core: CoreId::new(1),
+                    port: 7001
+                }
+            ),
             [Action::Publish]
         );
         assert_eq!(h.map.poll_timeout(), Some(h.at(17.0)));
@@ -579,7 +610,13 @@ mod tests {
             Event::Fetched(hash_report(2, &[Some(7000), Some(7001)])),
         );
         assert_eq!(
-            h.on(2.0, Event::CoreFailed(CoreId::new(1))),
+            h.on(
+                2.0,
+                Event::CoreFailed {
+                    core: CoreId::new(1),
+                    port: 7001
+                }
+            ),
             [Action::Publish, Action::Fetch]
         );
         // The server came back with new core ports: both are used at once.
@@ -592,11 +629,42 @@ mod tests {
         assert_eq!(routes.ports, [Some(8000), Some(8001)]);
         // A failure while a fetch is too recent waits for the interval.
         assert_eq!(
-            h.on(2.5, Event::CoreFailed(CoreId::new(0))),
+            h.on(
+                2.5,
+                Event::CoreFailed {
+                    core: CoreId::new(0),
+                    port: 8000
+                }
+            ),
             [Action::Publish]
         );
         assert_eq!(h.map.poll_timeout(), Some(h.at(3.1)));
         assert_eq!(h.on(3.1, Event::Timer), [Action::Fetch]);
+    }
+
+    #[test]
+    fn a_failure_of_a_replaced_port_is_ignored() {
+        let mut h = Harness::new();
+        h.on(0.0, Event::Start);
+        h.on(
+            0.0,
+            Event::Fetched(hash_report(2, &[Some(7000), Some(7001)])),
+        );
+        // A restart moved the ports, and the channel learned them.
+        h.on(
+            1.0,
+            Event::Fetched(hash_report(2, &[Some(8000), Some(8001)])),
+        );
+        // A call that chose the old port of core 0 before the refetch fails
+        // only now: core 0's new port is not skipped, and nothing is
+        // fetched.
+        let stale = Event::CoreFailed {
+            core: CoreId::new(0),
+            port: 7000,
+        };
+        assert_eq!(h.on(2.5, stale), []);
+        assert_eq!(h.map.routes(h.at(2.5)).ports, [Some(8000), Some(8001)]);
+        assert_eq!(h.map.poll_timeout(), None);
     }
 
     #[test]
@@ -607,7 +675,13 @@ mod tests {
             0.0,
             Event::Fetched(hash_report(2, &[Some(7000), Some(7001)])),
         );
-        h.on(0.5, Event::CoreFailed(CoreId::new(1)));
+        h.on(
+            0.5,
+            Event::CoreFailed {
+                core: CoreId::new(1),
+                port: 7001,
+            },
+        );
         h.on(
             1.0,
             Event::Stamped {
