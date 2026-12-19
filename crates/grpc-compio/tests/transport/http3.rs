@@ -45,6 +45,8 @@ type Codec = ProstCodec<Num, Num>;
 #[derive(Clone, Default)]
 struct Svc {
     dropped: Rc<Cell<bool>>,
+    /// A `/test.Svc/Slow` call is running.
+    started: Rc<Cell<bool>>,
 }
 
 struct Guard(Rc<Cell<bool>>);
@@ -169,6 +171,19 @@ impl Service for Svc {
                     let _guard = guard;
                     rt::sleep(Duration::from_secs(3600)).await;
                     Ok(Response::new(num(0)))
+                })
+                .await
+            }
+            "/test.Svc/Slow" => {
+                let started = self.started.clone();
+                grpc.unary(call, |req| async move {
+                    started.set(true);
+                    rt::sleep(Duration::from_millis(100)).await;
+                    let len = usize::try_from(req.into_inner().value).unwrap();
+                    Ok(Response::new(Num {
+                        value: 0,
+                        pad: vec![7; len],
+                    }))
                 })
                 .await
             }
@@ -672,6 +687,53 @@ fn graceful_shutdown_lets_calls_finish() {
         server.stop.fire();
         let got: Vec<i64> = resp.into_inner().map(|n| n.unwrap().value).collect().await;
         assert_eq!(got, [0, 1, 2]);
+        server.serving.await.unwrap().unwrap();
+        c.inner().close();
+    });
+}
+
+/// A call in flight when the shutdown starts gets all of its response, even
+/// when QUIC is still sending it after the call has ended: the server
+/// doesn't close the connection under it.
+#[test]
+fn shutdown_delivers_the_tail_of_the_last_response() {
+    rt::test(|| async {
+        const LEN: usize = 3 << 20;
+        let svc = Svc::default();
+        let started = svc.started.clone();
+        // Windows wide enough that QUIC takes the whole response at once.
+        let (stream, connection): (u32, u32) = (8 << 20, 16 << 20);
+        let server = start(
+            svc,
+            Server::builder()
+                .initial_stream_window_size(stream)
+                .initial_connection_window_size(connection),
+        )
+        .await;
+        let endpoint = server
+            .endpoint()
+            .initial_stream_window_size(stream)
+            .initial_connection_window_size(connection);
+        let c = Client::new(endpoint.connect_lazy());
+        let call = rt::spawn({
+            let c = c.clone();
+            async move {
+                c.unary(
+                    Request::new(num(LEN as i64)),
+                    "/test.Svc/Slow",
+                    Codec::default(),
+                )
+                .await
+            }
+        });
+        assert!(eventually(&started).await, "the call never started");
+        server.stop.fire();
+        let reply = rt::timeout(Duration::from_secs(10), call)
+            .await
+            .expect("no response in 10 s")
+            .unwrap()
+            .expect("the response was cut off");
+        assert_eq!(reply.into_inner().pad.len(), LEN);
         server.serving.await.unwrap().unwrap();
         c.inner().close();
     });

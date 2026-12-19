@@ -302,6 +302,9 @@ async fn serve_connection(
     let gone = Shutdown::default();
     let in_flight = Rc::new(InFlight::default());
     let mut draining = false;
+    // Draining with no call left: until when the client may still close the
+    // connection itself.
+    let mut grace = None;
     loop {
         let accepted = {
             let mut accept = pin!(h3.accept());
@@ -309,11 +312,19 @@ async fn serve_connection(
                 if !draining && waiter.poll_fired(cx).is_ready() {
                     return Poll::Ready(None);
                 }
-                // Draining, with no call left: done, without waiting for
-                // the client to close (it may be gone, and QUIC would wait
-                // out its idle timeout).
+                // Draining, with no call left. Closing the connection now
+                // would drop what QUIC hasn't delivered yet, such as the
+                // tail of the last response, so the client gets a moment to
+                // close it once it has everything (accept then ends). A
+                // client that went away holds the shutdown for that moment,
+                // not QUIC's idle timeout.
                 if draining && in_flight.is_idle(cx) {
-                    return Poll::Ready(Some(Ok(None)));
+                    let grace = grace.get_or_insert_with(|| Box::pin(rt::sleep(CLOSE_GRACE)));
+                    if grace.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(Some(Ok(None)));
+                    }
+                } else {
+                    grace = None;
                 }
                 accept.as_mut().poll(cx).map(Some)
             })
@@ -342,6 +353,11 @@ async fn serve_connection(
     gone.fire();
     connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
 }
+
+/// How long a draining connection with no call left waits for the client to
+/// close it. `Connection::closed` can't bound this wait: dropping it before
+/// it completes cancels the task that drives the connection.
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The calls of one connection that haven't ended, from their request
 /// stream's arrival.
