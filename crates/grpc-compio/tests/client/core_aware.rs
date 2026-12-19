@@ -76,6 +76,21 @@ impl Service for Shard {
                 })
                 .await
             }
+            "/test.Shard/Peer" => {
+                // The client's port: which of its connections the call
+                // came on.
+                let port = call.remote_addr().map_or(0, |a| i64::from(a.port()));
+                grpc.streaming(call, move |req| async move {
+                    let s: Streaming<Msg> = req.into_inner();
+                    Ok(Response::new(s.map(move |m| {
+                        m.map(|_| Msg {
+                            text: who(core),
+                            value: port,
+                        })
+                    })))
+                })
+                .await
+            }
             _ => Status::unimplemented("no such method"),
         }
     }
@@ -133,11 +148,13 @@ struct Cluster {
 }
 
 /// Where a cluster's cores listen: core 0's shared address, and each
-/// core's own port, when a test restarts a server where it was.
+/// core's own port, when a test restarts a server where it was; and each
+/// connection's stream limit.
 #[derive(Default, Clone)]
 struct Bind {
     shared: Option<SocketAddr>,
     ports: Option<Vec<u16>>,
+    max_streams: Option<u32>,
 }
 
 impl Cluster {
@@ -168,8 +185,10 @@ impl Cluster {
             };
             let port =
                 core_ports.then(|| bind.ports.as_ref().map_or(0, |ports| ports[core as usize]));
-            let serve =
-                move || serve_core(core, group, placement, (shared, port), counts, slot2, stop2);
+            let serve = move || {
+                let listen = (shared, port, bind.max_streams);
+                serve_core(core, group, placement, listen, counts, slot2, stop2)
+            };
             #[cfg(not(grpc_compio_sim))]
             let runner = std::thread::Builder::new()
                 .name(format!("core-{core}"))
@@ -247,7 +266,7 @@ async fn serve_core(
     core: u32,
     group: CoreGroup,
     placement: MakePlacement,
-    (shared, core_port): (SocketAddr, Option<u16>),
+    (shared, core_port, max_streams): (SocketAddr, Option<u16>, Option<u32>),
     (hops, keyed): (Arc<AtomicUsize>, Arc<AtomicUsize>),
     slot: Arc<Mutex<Option<SocketAddr>>>,
     stop: Arc<Stop>,
@@ -274,7 +293,8 @@ async fn serve_core(
     };
     let mut server = Server::builder()
         .core_group(&group, me)
-        .route_by(placement, key);
+        .route_by(placement, key)
+        .max_concurrent_streams(max_streams);
     server
         .add_service(Shard { core })
         .serve_with_listener(listener, stop.wait())
@@ -659,7 +679,7 @@ fn a_restart_with_more_cores_is_learned() {
         first.stop().await;
         let bind = Bind {
             shared: Some(shared),
-            ports: None,
+            ..Bind::default()
         };
         let second = Cluster::start_at(3, hash(3), true, bind).await;
         until_direct(&client, &second, |k| HashPlacement::new(3).core(k), 0..16).await;
@@ -686,7 +706,7 @@ fn a_restart_with_moved_core_ports_is_learned() {
         // The same placement, on new core ports: the old ones are closed.
         let bind = Bind {
             shared: Some(shared),
-            ports: None,
+            ..Bind::default()
         };
         let second = Cluster::start_at(2, hash(2), true, bind).await;
         assert_ne!(core_ports(&second), old_ports);
@@ -732,6 +752,7 @@ fn a_restart_with_an_older_bucket_table_is_learned() {
         let bind = Bind {
             shared: Some(shared),
             ports: Some(ports),
+            ..Bind::default()
         };
         let second = Cluster::start_at(
             n,
@@ -744,5 +765,84 @@ fn a_restart_with_an_older_bucket_table_is_learned() {
         drop(client);
         drop(channel);
         second.stop().await;
+    });
+}
+
+/// Opens a `Peer` stream with route key `key` and leaves it open: the
+/// answer (who, the client port it came on) and the call, to end it by
+/// dropping.
+async fn hold<S: GrpcService>(c: &Client<S>, key: u64) -> ((String, u16), Streaming<Msg>) {
+    let first = futures_util::stream::once(std::future::ready(Msg::default()));
+    let open = first.chain(futures_util::stream::pending());
+    let reply = c
+        .streaming(keyed(open, key), "/test.Shard/Peer", Codec::default())
+        .await
+        .unwrap();
+    let mut replies = reply.into_inner();
+    let msg = replies.message().await.unwrap().unwrap();
+    ((msg.text, u16::try_from(msg.value).unwrap()), replies)
+}
+
+/// A whole `Peer` call: who answered, and the client port it came on.
+async fn peer<S: GrpcService>(c: &Client<S>, key: u64) -> (String, u16) {
+    hold(c, key).await.0
+}
+
+#[test]
+fn a_core_takes_calls_over_a_group_of_connections() {
+    rt::test(|| async {
+        let n = 2;
+        let bind = Bind {
+            max_streams: Some(4),
+            ..Bind::default()
+        };
+        let cluster = Cluster::start_at(n, hash(n), true, bind).await;
+        let channel = cluster.channel().connections_per_core(3);
+        channel.ready().await.unwrap();
+        let client = Client::new(channel.clone());
+        let placement = HashPlacement::new(n);
+        let key = 7;
+        let owner = placement.core(key);
+
+        // Twelve calls held open to one core: up to 4 streams on each
+        // connection, so a group of 3. Each new connection opens once the
+        // others are busy (3 of 4 streams).
+        let mut held = Vec::new();
+        let mut ports = std::collections::BTreeMap::<u16, usize>::new();
+        for _ in 0..12 {
+            let ((who, port), call) = hold(&client, key).await;
+            assert_from(&who, owner);
+            *ports.entry(port).or_default() += 1;
+            held.push(call);
+        }
+        assert_eq!(ports.len(), 3, "three connections: {ports:?}");
+        assert!(ports.values().all(|&n| n == 4), "{ports:?}");
+        assert_eq!(cluster.hops(), 0, "all on the owner core, no hop");
+
+        // With nothing open, calls take the connections in turn.
+        drop(held);
+        rt::sleep(Duration::from_millis(50)).await;
+        let mut turns = std::collections::BTreeSet::new();
+        for _ in 0..6 {
+            let (who, port) = peer(&client, key).await;
+            assert_from(&who, owner);
+            turns.insert(port);
+        }
+        assert_eq!(turns.len(), 3, "in turn: {turns:?}");
+
+        // Extra connections close after 30 s idle (virtual time under the
+        // simulator): calls are back on one.
+        if cfg!(grpc_compio_sim) {
+            rt::sleep(Duration::from_secs(31)).await;
+            let mut left = std::collections::BTreeSet::new();
+            for _ in 0..4 {
+                left.insert(peer(&client, key).await.1);
+            }
+            assert_eq!(left.len(), 1, "the extras idled out: {left:?}");
+        }
+        assert_eq!(cluster.hops(), 0);
+        drop(client);
+        drop(channel);
+        cluster.stop().await;
     });
 }

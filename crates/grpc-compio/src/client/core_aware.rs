@@ -76,6 +76,8 @@ struct Shared {
     published: Rc<Watch<Published>>,
     events: Rc<Queue<Event>>,
     started: std::cell::Cell<bool>,
+    /// Connections to each core port, at most.
+    per_core: std::cell::Cell<usize>,
     /// The driver: started by the first call, stopped with the last clone.
     driver: RefCell<Option<rt::JoinHandle<()>>>,
     endpoint: Endpoint,
@@ -118,10 +120,30 @@ impl CoreAwareChannel {
                 published: Rc::new(Watch::new(Published::default())),
                 events: Rc::default(),
                 started: std::cell::Cell::new(false),
+                per_core: std::cell::Cell::new(1),
                 driver: RefCell::new(None),
                 endpoint,
             }),
         }
+    }
+
+    /// Keeps up to `n` connections to each core port (default 1; at most
+    /// [`Endpoint::MAX_CONNECTIONS`], and 0 counts as 1), so one core's
+    /// calls aren't held to one HTTP/2 connection's stream limit, flow
+    /// control and TCP stream.
+    ///
+    /// A call to a core goes on its connection with the fewest open
+    /// streams (ties in turn). Another connection opens only when every
+    /// open one is busy, with 3/4 of the server's
+    /// `SETTINGS_MAX_CONCURRENT_STREAMS` open (of 100 when it sets none),
+    /// and an extra one closes after 30 s with no stream open. Every
+    /// connection to a core port lands on that core. Set it before the
+    /// first call.
+    pub fn connections_per_core(self, n: usize) -> Self {
+        self.shared
+            .per_core
+            .set(n.clamp(1, Endpoint::MAX_CONNECTIONS));
+        self
     }
 
     /// Fetches the placement now if it isn't known yet, and waits until it
@@ -169,6 +191,14 @@ impl CoreAwareChannel {
 }
 
 impl Shared {
+    /// The endpoint of the channels to core ports: a connection group each.
+    fn core_endpoint(&self) -> Endpoint {
+        self.endpoint
+            .clone()
+            .max_connections(self.per_core.get())
+            .connection_group(true)
+    }
+
     /// Starts the driver, if not yet.
     fn start(&self) {
         if self.started.replace(true) {
@@ -177,7 +207,7 @@ impl Shared {
         self.events.push(Event::Start);
         let driver = run(
             self.base.clone(),
-            self.endpoint.clone(),
+            self.core_endpoint(),
             self.published.clone(),
             self.events.clone(),
         );
