@@ -228,7 +228,7 @@ fn policy_json() {
         lb_policy_json(&LbPolicy::WrrLocality(Box::new(LbPolicy::LeastRequest {
             choice_count: 3
         }))),
-        json!({"xds_wrr_locality_experimental": {"childPolicy": [{"least_request_experimental": {"choiceCount": 3}}]}})
+        json!({"wrr_locality_experimental": {"childPolicy": [{"least_request_experimental": {"choiceCount": 3}}]}})
     );
     assert_eq!(
         lb_policy_json(&LbPolicy::RingHash {

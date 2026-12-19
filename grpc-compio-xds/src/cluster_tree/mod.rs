@@ -321,7 +321,7 @@ pub fn lb_policy_json(p: &LbPolicy) -> Value {
             "errorUtilizationPenalty": w.error_utilization_penalty,
         }}),
         LbPolicy::WrrLocality(child) => {
-            json!({"xds_wrr_locality_experimental": {"childPolicy": [lb_policy_json(child)]}})
+            json!({"wrr_locality_experimental": {"childPolicy": [lb_policy_json(child)]}})
         }
     }
 }
