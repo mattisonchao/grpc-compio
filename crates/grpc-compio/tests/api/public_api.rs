@@ -206,9 +206,81 @@ use grpc_compio::channelz::TraceEvent as _;
 #[cfg(feature = "client")]
 use grpc_compio::channelz::TrackedChannel as _;
 #[cfg(feature = "client")]
+use grpc_compio::client::Balanced as _;
+#[cfg(feature = "client")]
 use grpc_compio::client::CallEvent as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::CallTap as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::ConfiguredPolicy as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::NameResolver as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::ResolvedEndpoint as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::ResolverUpdate as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::Attributes as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::BuildContext as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::CHILD_RETENTION as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::CallCounter as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::CallTracker as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::ChildManager as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::ConfigErrors as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::Connectivity as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::Endpoint as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::EndpointId as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::EndpointPicker as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::EndpointShardingConfig as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::GracefulSwitch as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::LazyConfig as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::LbConfig as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::LoadBalancer as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::LoadReport as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::Locality as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::Output as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::OverrideHost as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::PickArgs as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::PickResult as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::Picked as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::PickerUpdate as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::PolicyBuilder as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::PolicyWaker as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::Registry as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::RequestHash as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::Update as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::config_of as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::fixed_picker as _;
 
 // Used by the code grpc-compio-build generates (hidden from the docs, but
 // generated code names these paths).
