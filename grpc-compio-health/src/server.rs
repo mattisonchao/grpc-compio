@@ -452,3 +452,130 @@ impl Drop for WatchStream {
         self.service.core.watchers.borrow_mut().remove(&self.id);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use futures_util::StreamExt;
+    use grpc_compio::{Code, Request, Status, rt};
+
+    use crate::ServingStatus;
+    use crate::pb::HealthCheckRequest;
+    use crate::pb::health_check_response::ServingStatus as Wire;
+    use crate::pb::health_server::Health;
+    use crate::server::{HealthReporter, HealthService};
+
+    fn assert_serving_status(wire: i32, expected: Wire) {
+        assert_eq!(wire, expected as i32);
+    }
+
+    fn assert_grpc_status(wire: Option<Status>, expected: Code) {
+        let wire = wire.expect("status is not None").code();
+        assert_eq!(wire, expected);
+    }
+
+    fn make_test_service() -> (HealthReporter, HealthService) {
+        let health_reporter = HealthReporter::new();
+        health_reporter.set_service_status("TestService", ServingStatus::Unknown);
+        let health_service = HealthService::from_health_reporter(health_reporter.clone());
+        (health_reporter, health_service)
+    }
+
+    fn request(service: &str) -> Request<HealthCheckRequest> {
+        Request::new(HealthCheckRequest {
+            service: service.to_string(),
+        })
+    }
+
+    #[test]
+    fn test_service_check() {
+        rt::test(|| async {
+            let (reporter, service) = make_test_service();
+
+            // Overall server health
+            let resp = service.check(request("")).await;
+            assert!(resp.is_ok());
+            let resp = resp.unwrap().into_inner();
+            assert_serving_status(resp.status, Wire::Serving);
+
+            // Unregistered service
+            let resp = service.check(request("Unregistered")).await;
+            assert!(resp.is_err());
+            assert_grpc_status(resp.err(), Code::NotFound);
+
+            // Registered service - initial state
+            let resp = service.check(request("TestService")).await;
+            assert!(resp.is_ok());
+            let resp = resp.unwrap().into_inner();
+            assert_serving_status(resp.status, Wire::Unknown);
+
+            // Registered service - updated state
+            reporter.set_service_status("TestService", ServingStatus::Serving);
+            let resp = service.check(request("TestService")).await;
+            assert!(resp.is_ok());
+            let resp = resp.unwrap().into_inner();
+            assert_serving_status(resp.status, Wire::Serving);
+        });
+    }
+
+    #[test]
+    fn test_service_watch() {
+        rt::test(|| async {
+            let (reporter, service) = make_test_service();
+
+            // Overall server health
+            let resp = service.watch(request("")).await;
+            assert!(resp.is_ok());
+            let mut resp = resp.unwrap().into_inner();
+            let item = resp
+                .next()
+                .await
+                .expect("streamed response is Some")
+                .expect("response is ok");
+            assert_serving_status(item.status, Wire::Serving);
+
+            // Unregistered service: SERVICE_UNKNOWN, and the stream goes on
+            // (tonic-health fails with NOT_FOUND here; the spec says this).
+            let resp = service.watch(request("Unregistered")).await;
+            let mut unregistered = resp.unwrap().into_inner();
+            let item = unregistered.next().await.unwrap().unwrap();
+            assert_serving_status(item.status, Wire::ServiceUnknown);
+
+            // Registered service
+            let resp = service.watch(request("TestService")).await;
+            assert!(resp.is_ok());
+            let mut resp = resp.unwrap().into_inner();
+
+            // Registered service - initial state
+            let item = resp
+                .next()
+                .await
+                .expect("streamed response is Some")
+                .expect("response is ok");
+            assert_serving_status(item.status, Wire::Unknown);
+
+            // Registered service - updated state
+            reporter.set_service_status("TestService", ServingStatus::NotServing);
+            let item = resp
+                .next()
+                .await
+                .expect("streamed response is Some")
+                .expect("response is ok");
+            assert_serving_status(item.status, Wire::NotServing);
+
+            // Registered service - updated state
+            reporter.set_service_status("TestService", ServingStatus::Serving);
+            let item = resp
+                .next()
+                .await
+                .expect("streamed response is Some")
+                .expect("response is ok");
+            assert_serving_status(item.status, Wire::Serving);
+
+            // De-registered service: SERVICE_UNKNOWN (tonic-health ends the
+            // stream).
+            reporter.clear_service_status("TestService");
+            let item = resp.next().await.unwrap().unwrap();
+            assert_serving_status(item.status, Wire::ServiceUnknown);
+        });
+    }
+}
