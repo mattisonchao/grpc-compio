@@ -24,7 +24,9 @@ use crate::service::CallType;
 /// [`tap`](crate::transport::Server::tap), its observer's start and its
 /// authorization policies, and before the service. Calls refused before
 /// that (by the tap, the policies, or for an unknown method) don't reach
-/// it; an observer sees those.
+/// it, nor do calls the server sheds for overload; an observer sees those.
+/// A call waiting behind a connection's concurrency limit reaches it once
+/// it runs.
 ///
 /// Like an [`Interceptor`](super::Interceptor), it is async and takes
 /// `&self`: one value serves the calls running at once, and keeps any state

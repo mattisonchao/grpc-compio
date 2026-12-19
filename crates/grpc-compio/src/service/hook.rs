@@ -41,6 +41,9 @@ pub(crate) const HANDLER_PANICKED: &str = "Unexpected error in RPC handling";
 /// [`ClientStream::send_compressed_message`](crate::client::ClientStream::send_compressed_message))
 /// don't pass `on_response` or `on_request`: their plain bytes are never
 /// known.
+/// A message sent with
+/// [`WriteOptions::with_no_compression`](crate::codec::WriteOptions::with_no_compression)
+/// passes them as any other, and goes out uncompressed.
 ///
 /// ```
 /// use bytes::Bytes;
