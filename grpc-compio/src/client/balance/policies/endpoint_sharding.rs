@@ -4,7 +4,7 @@
 //!
 //! The states of the children combine as round_robin's: ready if one is,
 //! else connecting, else idle, else failing. Children can be made lazy
-//! ([`Config::lazy`]), so an endpoint connects only once a call needs it.
+//! ([`EndpointShardingConfig::new`]), so an endpoint connects only once a call needs it.
 //! It has no name in the registry; policies build on it.
 
 use std::any::Any;
@@ -22,15 +22,25 @@ use crate::Status;
 
 pub(super) const NAME: &str = "endpoint_sharding";
 
+/// The config of endpoint sharding: a child of policy `child` per
+/// endpoint, taken in turn. It has no registry name; build it in code, as a
+/// parent's child or with
+/// [`Policy::from_config`](crate::client::Policy::from_config).
 #[derive(Debug, Clone)]
-pub(crate) struct Config {
-    /// The policy of each endpoint's child.
+pub struct EndpointShardingConfig {
     pub(crate) child: Rc<dyn LbConfig>,
-    /// Build each child only when a call needs it.
     pub(crate) lazy: bool,
 }
 
-impl LbConfig for Config {
+impl EndpointShardingConfig {
+    /// A child of policy `child` per endpoint; with `lazy`, each child is
+    /// built only when a call needs it.
+    pub fn new(child: Rc<dyn LbConfig>, lazy: bool) -> Self {
+        EndpointShardingConfig { child, lazy }
+    }
+}
+
+impl LbConfig for EndpointShardingConfig {
     fn name(&self) -> &'static str {
         NAME
     }
@@ -51,10 +61,10 @@ impl LbConfig for Config {
     }
 }
 
-impl Config {
+impl EndpointShardingConfig {
     fn child_config(&self) -> Rc<dyn LbConfig> {
         if self.lazy {
-            Rc::new(lazy::Config {
+            Rc::new(lazy::LazyConfig {
                 child: self.child.clone(),
             })
         } else {
@@ -115,7 +125,7 @@ impl EndpointSharding {
 
 impl LoadBalancer for EndpointSharding {
     fn update(&mut self, update: Update, now: Instant, out: &mut Output) -> Result<(), Status> {
-        let config: Config = config_of(&*update.config, NAME)?;
+        let config: EndpointShardingConfig = config_of(&*update.config, NAME)?;
         self.child = config.child_config();
         let list = match update.endpoints {
             Ok(list) => list,
@@ -226,7 +236,7 @@ mod tests {
 
     fn sharding(child: &str, lazy: bool) -> Harness {
         let mut h = Harness::new(r#"[{"round_robin": {}}]"#);
-        h.config = Rc::new(Config {
+        h.config = Rc::new(EndpointShardingConfig {
             child: config(child),
             lazy,
         });

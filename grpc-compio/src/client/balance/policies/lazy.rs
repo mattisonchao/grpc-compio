@@ -3,7 +3,7 @@
 //! and keeps the latest update and endpoint states for the child.
 //!
 //! It has no name in the registry: parents wrap a child config in
-//! [`Config`] to make that child lazy (endpoint sharding does).
+//! [`LazyConfig`] to make that child lazy (endpoint sharding does).
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -19,13 +19,22 @@ use crate::Status;
 
 pub(super) const NAME: &str = "lazy";
 
-/// Makes `child` lazy.
+/// The config of a lazy policy: `child`, built only when the first call
+/// comes. It has no registry name; build it in code, as a parent's child
+/// or with [`Policy::from_config`](crate::client::Policy::from_config).
 #[derive(Debug, Clone)]
-pub(crate) struct Config {
+pub struct LazyConfig {
     pub(crate) child: Rc<dyn LbConfig>,
 }
 
-impl LbConfig for Config {
+impl LazyConfig {
+    /// `child`, made lazy.
+    pub fn new(child: Rc<dyn LbConfig>) -> Self {
+        LazyConfig { child }
+    }
+}
+
+impl LbConfig for LazyConfig {
     fn name(&self) -> &'static str {
         NAME
     }
@@ -57,7 +66,7 @@ struct Lazy {
 
 impl LoadBalancer for Lazy {
     fn update(&mut self, update: Update, now: Instant, out: &mut Output) -> Result<(), Status> {
-        let config: Config = config_of(&*update.config, NAME)?;
+        let config: LazyConfig = config_of(&*update.config, NAME)?;
         self.config = config.child.clone();
         if let Some(child) = &mut self.child {
             return child.update(
@@ -145,7 +154,7 @@ mod tests {
 
     fn lazy(child: &str) -> Harness {
         let mut h = Harness::new(r#"[{"round_robin": {}}]"#);
-        h.config = Rc::new(Config {
+        h.config = Rc::new(LazyConfig {
             child: config(child),
         });
         h.lb = h.config.build(3);

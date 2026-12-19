@@ -172,13 +172,9 @@
 
 mod attributes;
 mod children;
-// Building blocks with no registry name, as in gRPC: tested here, and used
-// by the xDS cluster policies to come.
-#[cfg_attr(not(test), allow(dead_code))]
 mod endpoint_sharding;
 mod endpoints;
 mod graceful_switch;
-#[cfg_attr(not(test), allow(dead_code))]
 mod lazy;
 mod least_request;
 pub(crate) mod orca;
@@ -205,7 +201,9 @@ use std::time::Instant;
 
 pub use self::attributes::{Attributes, Locality, OverrideHost, RequestHash};
 pub use self::children::{CHILD_RETENTION, ChildManager};
+pub use self::endpoint_sharding::EndpointShardingConfig;
 pub use self::graceful_switch::GracefulSwitch;
+pub use self::lazy::LazyConfig;
 pub use self::registry::{ConfigErrors, LbConfig, PolicyBuilder, Registry};
 use crate::Status;
 use crate::metadata::MetadataMap;
