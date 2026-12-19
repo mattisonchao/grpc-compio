@@ -51,8 +51,14 @@ impl Service for Who {
     async fn call(&self, call: Call) -> Status {
         let id = self.0;
         Grpc::new(Codec::default())
-            .unary(call, move |_req| async move {
-                Ok(Response::new(Num { value: id }))
+            .unary(call, move |req| async move {
+                // For the pick-metadata test: the length of `x-pick-data`, as
+                // the server received it, instead of the id.
+                let value = match req.metadata().get("x-pick-data") {
+                    Some(data) => 1000 + data.len() as i64,
+                    None => id,
+                };
+                Ok(Response::new(Num { value }))
             })
             .await
     }
@@ -751,6 +757,115 @@ fn a_policy_wakes_the_channel_when_its_own_work_is_done() {
         let mut req = Request::new(Num { value: 0 });
         req.set_wait_for_ready(true);
         assert_eq!(who_with(&c, req).await.unwrap(), 1);
+        stop(channel, servers).await;
+    });
+}
+
+// A picker that adds metadata to the calls it picks for (as RLS adds
+// x-google-rls-data).
+
+struct Tagging;
+
+#[derive(Debug)]
+struct TaggingConfig;
+
+impl PolicyBuilder for Tagging {
+    fn name(&self) -> &'static str {
+        "tagging"
+    }
+
+    fn parse_config(
+        &self,
+        _config: &Map<String, Value>,
+        _path: &str,
+        _registry: &Registry,
+        _errors: &mut ConfigErrors,
+    ) -> Option<Rc<dyn LbConfig>> {
+        Some(Rc::new(TaggingConfig))
+    }
+}
+
+impl LbConfig for TaggingConfig {
+    fn name(&self) -> &'static str {
+        "tagging"
+    }
+
+    fn build(&self, _ctx: &BuildContext) -> Box<dyn LoadBalancer> {
+        Box::new(TaggingPolicy { first: None })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+struct TaggingPolicy {
+    first: Option<EndpointId>,
+}
+
+struct TagPicker(EndpointId);
+
+impl EndpointPicker for TagPicker {
+    fn pick(&self, _call: &PickArgs<'_>) -> PickResult {
+        let mut metadata = grpc_compio::metadata::MetadataMap::new();
+        metadata.insert("x-pick-data", "picked".parse().unwrap());
+        PickResult::Ready(Picked::new(self.0).with_metadata(metadata))
+    }
+}
+
+impl LoadBalancer for TaggingPolicy {
+    fn update(&mut self, update: Update, _now: Instant, out: &mut Output) -> Result<(), Status> {
+        self.first = update.endpoints?.first().map(|e| e.id);
+        if let Some(id) = self.first {
+            out.connect(id);
+        }
+        out.publish_fixed(Connectivity::Connecting);
+        Ok(())
+    }
+
+    fn endpoint_state(
+        &mut self,
+        id: EndpointId,
+        state: &Connectivity,
+        _now: Instant,
+        out: &mut Output,
+    ) {
+        if Some(id) == self.first && state.is_ready() {
+            out.publish(Connectivity::Ready, Rc::new(TagPicker(id)));
+        }
+    }
+
+    fn exit_idle(&mut self, _now: Instant, _out: &mut Output) {}
+}
+
+#[test]
+fn a_picker_adds_metadata_to_the_call() {
+    rt::test(|| async {
+        let servers = backends(1).await;
+        let mut registry = Registry::default();
+        registry.register(Tagging);
+        let policy = Policy::from_json_with(&registry, r#"[{"tagging": {}}]"#).unwrap();
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone())
+            .policy(policy)
+            .registry(registry)
+            .build();
+        feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([servers
+            [0]
+        .addr])])));
+        let c = Client::new(channel.clone());
+        // The server sees the picker's value, which replaced the call's.
+        let mut req = Request::new(Num { value: 0 });
+        req.set_wait_for_ready(true);
+        req.metadata_mut()
+            .insert("x-pick-data", "from-the-call".parse().unwrap());
+        assert_eq!(
+            who_with(&c, req).await.unwrap(),
+            1000 + "picked".len() as i64
+        );
+        let mut req = Request::new(Num { value: 0 });
+        req.set_wait_for_ready(true);
+        assert_eq!(who_with(&c, req).await.unwrap(), 1006);
         stop(channel, servers).await;
     });
 }

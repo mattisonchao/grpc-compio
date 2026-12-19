@@ -32,6 +32,7 @@ use crate::client::balance::{Policy, SubchannelId, SubchannelState, Target};
 use crate::client::config_selector::ConfigSelector;
 use crate::client::resolver::{ResolvedEndpoint, ResolverUpdate};
 use crate::client::service_config::ServiceConfig;
+use crate::metadata::MetadataMap;
 
 /// What happened, as the channel's driver saw it.
 #[derive(Debug, Clone)]
@@ -515,6 +516,8 @@ pub(crate) enum Pick<'a, H> {
         id: SubchannelId,
         handle: &'a H,
         tracker: CallTracker,
+        /// Metadata the picker adds to the call.
+        metadata: Option<MetadataMap>,
     },
     /// Wait for the next snapshot. With `exit_idle`, first tell the owner
     /// ([`Event::ExitIdle`]); with `connect`, ask it to connect that
@@ -574,14 +577,16 @@ impl<H> Snapshot<H> {
                 id: self.ready_ids[i],
                 handle: &self.ready[i],
                 tracker: CallTracker::default(),
+                metadata: None,
             };
         }
         let queue = |exit_idle, connect| Pick::Queue { exit_idle, connect };
         match self.picker.pick(call) {
-            PickResult::Ready(picked) => match self.handles.get(&picked.endpoint) {
+            PickResult::Ready(mut picked) => match self.handles.get(&picked.endpoint) {
                 Some(handle) => Pick::Go {
                     id: picked.endpoint,
                     handle,
+                    metadata: picked.take_metadata(),
                     tracker: picked.tracker,
                 },
                 // Gone since: the owner publishes again.

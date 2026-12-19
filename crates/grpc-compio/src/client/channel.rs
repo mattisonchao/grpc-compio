@@ -111,6 +111,8 @@ struct Chosen {
     tracker: CallTracker,
     /// The connection's channelz counters, when the channel reports.
     socket: Option<Rc<SocketCounters>>,
+    /// Metadata the picker adds to the call.
+    metadata: Option<MetadataMap>,
 }
 
 type ResolverTask =
@@ -409,6 +411,10 @@ impl ChannelShared {
         };
         let mut chosen = bounded(deadline, cancel, work).await?;
         tally.picked(&chosen.subchannel, chosen.socket.clone());
+        let metadata = match chosen.metadata.take() {
+            Some(added) => with_pick_metadata(metadata, added),
+            None => metadata,
+        };
         let (uri, headers) = head_of(
             &chosen.subchannel.endpoint,
             target.path,
@@ -466,6 +472,7 @@ impl ChannelShared {
                     id,
                     handle,
                     tracker,
+                    metadata,
                 } => {
                     let subchannel = handle.subchannel.clone();
                     let conns = loop {
@@ -477,6 +484,7 @@ impl ChannelShared {
                                     socket,
                                     id,
                                     tracker,
+                                    metadata,
                                 });
                             }
                             // The call stays with the subchannel the picker
@@ -625,7 +633,11 @@ impl Reopen for Retry {
         Box::pin(async move {
             let metadata = MetadataMap::from_headers(head.headers().clone());
             let info = PickInfo::new(&path, &metadata, &extensions);
-            let chosen = channel.pick(Some(&info), wait_for_ready).await?;
+            let mut chosen = channel.pick(Some(&info), wait_for_ready).await?;
+            if let Some(added) = chosen.metadata.take() {
+                let metadata = MetadataMap::from_headers(std::mem::take(head.headers_mut()));
+                *head.headers_mut() = with_pick_metadata(metadata, added).into_headers();
+            }
             chosen.transport.open(head).await
         })
     }
@@ -725,6 +737,20 @@ fn deadline_of(
 }
 
 /// The request's URI and headers, for a call to `path` on `endpoint`.
+/// The call's metadata with what its pick added: the pick's entries
+/// replace the call's of the same keys.
+fn with_pick_metadata(metadata: MetadataMap, added: MetadataMap) -> MetadataMap {
+    let mut headers = metadata.into_headers();
+    let added = added.into_headers();
+    for key in added.keys() {
+        headers.remove(key);
+    }
+    for (key, value) in &added {
+        headers.append(key.clone(), value.clone());
+    }
+    MetadataMap::from_headers(headers)
+}
+
 pub(super) fn head_of(
     endpoint: &Endpoint,
     path: &str,

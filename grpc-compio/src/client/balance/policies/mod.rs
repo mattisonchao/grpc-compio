@@ -476,6 +476,8 @@ pub struct Picked {
     pub endpoint: EndpointId,
     /// Finished with the call's outcome when it ends.
     pub tracker: CallTracker,
+    /// Metadata the picker adds to the call.
+    metadata: Option<MetadataMap>,
 }
 
 impl Picked {
@@ -484,7 +486,26 @@ impl Picked {
         Picked {
             endpoint,
             tracker: CallTracker::default(),
+            metadata: None,
         }
+    }
+
+    /// Adds `metadata` to the call: its entries go into the request's
+    /// headers before the call goes out, replacing the call's own entries
+    /// of the same keys (as RLS adds `x-google-rls-data`).
+    pub fn with_metadata(mut self, metadata: MetadataMap) -> Self {
+        self.metadata = Some(metadata);
+        self
+    }
+
+    /// The metadata the picker adds to the call, if any.
+    pub fn metadata(&self) -> Option<&MetadataMap> {
+        self.metadata.as_ref()
+    }
+
+    /// Takes the metadata the picker adds to the call.
+    pub(crate) fn take_metadata(&mut self) -> Option<MetadataMap> {
+        self.metadata.take()
     }
 }
 
