@@ -320,6 +320,65 @@ fn bidirectional_streaming() {
     });
 }
 
+/// Each request goes out only after the answer to the one before: the
+/// server must send a response while its handler waits for the next
+/// request (found by grpc-dotnet's ping_pong interop case).
+#[test]
+fn ping_pong_one_message_at_a_time() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = server.client();
+        // A request stream the test feeds by hand: (queued, ended, waker).
+        type Feed = Rc<RefCell<(Vec<Num>, bool, Option<std::task::Waker>)>>;
+        let feed: Feed = Rc::default();
+        let push = |feed: &Feed, n: Option<Num>| {
+            let mut f = feed.borrow_mut();
+            match n {
+                Some(n) => f.0.push(n),
+                None => f.1 = true,
+            }
+            if let Some(w) = f.2.take() {
+                w.wake();
+            }
+        };
+        let input = futures_util::stream::poll_fn({
+            let feed = feed.clone();
+            move |cx| {
+                let mut f = feed.borrow_mut();
+                if !f.0.is_empty() {
+                    return std::task::Poll::Ready(Some(f.0.remove(0)));
+                }
+                if f.1 {
+                    return std::task::Poll::Ready(None);
+                }
+                f.2 = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        });
+        push(&feed, Some(num(1)));
+        let resp = c
+            .streaming(Request::new(input), "/test.Svc/Double", Codec::default())
+            .await
+            .unwrap();
+        let mut s = resp.into_inner();
+        for i in 1..=5 {
+            let reply = rt::timeout(Duration::from_secs(5), s.message())
+                .await
+                .expect("an answer before the next request")
+                .unwrap()
+                .unwrap();
+            assert_eq!(reply.value, i * 2);
+            if i < 5 {
+                push(&feed, Some(num(i + 1)));
+            }
+        }
+        push(&feed, None);
+        assert!(s.message().await.unwrap().is_none());
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
 #[test]
 fn messages_larger_than_the_windows() {
     rt::test(|| async {

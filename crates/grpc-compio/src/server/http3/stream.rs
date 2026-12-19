@@ -41,7 +41,8 @@ enum Sending {
 
 /// One call's HTTP/3 request stream, on the server.
 pub(crate) struct H3ServerStream {
-    recv: RecvHalf,
+    /// Taken only by `drop`.
+    recv: Option<RecvHalf>,
     /// The request body ended (or failed: `failed` says).
     recv_ended: bool,
     recv_failed: bool,
@@ -52,6 +53,9 @@ pub(crate) struct H3ServerStream {
     window: usize,
     /// The call task, waiting for room under the window.
     reader: Option<Waker>,
+    /// The call task, as it last polled: woken when a send is queued, so
+    /// that its next turn drives it.
+    task: Option<Waker>,
     sending: Sending,
     /// The response went out whole (trailers or Trailers-Only).
     ended: bool,
@@ -62,13 +66,14 @@ pub(crate) struct H3ServerStream {
 impl H3ServerStream {
     pub(super) fn new(send: SendHalf, recv: RecvHalf, window: usize, connection: Watch) -> Self {
         H3ServerStream {
-            recv,
+            recv: Some(recv),
             recv_ended: false,
             recv_failed: false,
             peeked: None,
             held: 0,
             window: window.max(1),
             reader: None,
+            task: None,
             sending: Sending::Idle(Box::new(send)),
             ended: false,
             connection,
@@ -77,7 +82,10 @@ impl H3ServerStream {
 
     /// Reads the next piece of the request from QUIC.
     fn poll_recv(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
-        match self.recv.poll_recv_data(cx) {
+        let Some(recv) = self.recv.as_mut() else {
+            return Poll::Ready(None);
+        };
+        match recv.poll_recv_data(cx) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(Ok(Some(mut data))) => {
                 Poll::Ready(Some(Ok(data.copy_to_bytes(data.remaining()))))
@@ -129,6 +137,12 @@ impl H3ServerStream {
             })),
             Sending::Done => return Err(StreamGone),
         };
+        // Nothing polls the new send until the call task's next turn: a
+        // handler that now waits for the next request message (a
+        // full-duplex call) would otherwise never send this response.
+        if let Some(task) = &self.task {
+            task.wake_by_ref();
+        }
         Ok(())
     }
 
@@ -189,6 +203,7 @@ impl ServerStream for H3ServerStream {
     }
 
     fn poll_reset(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        remember(&mut self.task, cx);
         if self.connection.poll_fired(cx).is_ready() {
             return Poll::Ready(());
         }
@@ -246,11 +261,22 @@ impl ServerStream for H3ServerStream {
 
 impl Drop for H3ServerStream {
     fn drop(&mut self) {
-        if !self.recv_ended {
-            self.recv.stop_sending(Code::H3_NO_ERROR);
-        }
         if self.ended {
+            if !self.recv_ended {
+                // The response is whole but the request isn't: read and
+                // drop the rest for a moment, so a client still writing
+                // (its last message, or the end of its request) isn't told
+                // to stop mid-write, then ask it to stop (RFC 9114 4.1.2).
+                if let Some(recv) = self.recv.take() {
+                    rt::spawn(drain_then_stop(recv)).detach();
+                }
+            }
             return;
+        }
+        if !self.recv_ended
+            && let Some(recv) = &mut self.recv
+        {
+            recv.stop_sending(Code::H3_NO_ERROR);
         }
         // The call ended without a response (the client reset it, or the
         // connection broke): reset the response too.
@@ -263,5 +289,42 @@ impl Drop for H3ServerStream {
             .detach(),
             Sending::Done => {}
         }
+    }
+}
+
+/// How long, and how much, the rest of a request is read after its
+/// response has gone out whole.
+const DRAIN_FOR: std::time::Duration = std::time::Duration::from_secs(1);
+const DRAIN_BYTES: usize = 64 * 1024;
+
+/// Reads and drops what is left of a request whose response is whole, for
+/// a moment, then asks the client to stop sending if it hasn't ended.
+async fn drain_then_stop(mut recv: RecvHalf) {
+    let mut read = 0;
+    let drained = rt::timeout(DRAIN_FOR, async {
+        loop {
+            match std::future::poll_fn(|cx| recv.poll_recv_data(cx)).await {
+                Ok(Some(data)) => {
+                    read += data.remaining();
+                    if read > DRAIN_BYTES {
+                        return false;
+                    }
+                }
+                Ok(None) => return true,
+                Err(_) => return true,
+            }
+        }
+    })
+    .await;
+    if drained != Ok(true) {
+        recv.stop_sending(Code::H3_NO_ERROR);
+    }
+}
+
+/// Keeps the waker of the task polling, replacing an older one.
+fn remember(slot: &mut Option<Waker>, cx: &Context<'_>) {
+    match slot {
+        Some(waker) => waker.clone_from(cx.waker()),
+        None => *slot = Some(cx.waker().clone()),
     }
 }
