@@ -148,3 +148,121 @@ fn calls_follow_the_xds_routes() {
         b.shutdown().await;
     });
 }
+
+/// Which backend answered, and the `set-cookie` of its response.
+async fn who_with_cookie(
+    client: &HealthClient<Channel>,
+    cookie: Option<&str>,
+) -> (&'static str, Option<String>) {
+    let mut req = Request::new(HealthCheckRequest {
+        service: "who".into(),
+    });
+    if let Some(c) = cookie {
+        req.metadata_mut()
+            .insert("cookie", MetadataValue::try_from(c).unwrap());
+    }
+    let r = rt::timeout(WAIT, client.check(req))
+        .await
+        .expect("in time")
+        .expect("call succeeds");
+    let set = r
+        .metadata()
+        .get("set-cookie")
+        .map(|v| v.to_str().unwrap().to_owned());
+    let who = match Wire::try_from(r.into_inner().status).unwrap() {
+        Wire::Serving => "a",
+        _ => "b",
+    };
+    (who, set)
+}
+
+/// The `name=value` part of a `set-cookie` header, as a request sends it.
+fn cookie_of(set: &str) -> &str {
+    set.split(';').next().unwrap()
+}
+
+#[test]
+fn stateful_sessions_stick_to_their_endpoint() {
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        let b = Backend::start(ServingStatus::NotServing).await;
+        let scenario = Scenario::from_json(&format!(
+            r#"{{
+              "listeners": [{{"name": "svc", "route_config": "rc",
+                              "session": {{"name": "grpc-session", "path": "/", "ttl_sec": 60}}}}],
+              "route_configs": [{{"name": "rc", "virtual_hosts": [{{"domains": ["*"], "routes": [
+                {{"prefix": "/", "cluster": "c"}}]}}]}}],
+              "clusters": [{{"name": "c"}}],
+              "endpoints": [{{"name": "c", "addresses": ["{}", "{}"]}}]
+            }}"#,
+            a.addr, b.addr
+        ))
+        .unwrap();
+        let fake = Fake::serving(Store::from_scenario(&scenario)).await;
+        let client = fake.client();
+        let channel = Channel::balanced(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+        )
+        .registry(lb::registry(Rc::new(LoadStore::default())))
+        .build();
+        let health = HealthClient::new(channel);
+
+        // Without a cookie, round robin picks, and the response sets one.
+        let (first, set) = who_with_cookie(&health, None).await;
+        let set = set.expect("a set-cookie for a call without a session");
+        assert!(set.starts_with("grpc-session="), "{set}");
+        assert!(
+            set.contains("Path=/") && set.contains("Max-Age=60"),
+            "{set}"
+        );
+
+        // The cookie pins later calls, and its own endpoint sets no new one.
+        for _ in 0..6 {
+            assert_eq!(
+                who_with_cookie(&health, Some(cookie_of(&set))).await,
+                (first, None)
+            );
+        }
+
+        // A cookie naming the other endpoint overrides the host.
+        let (other, other_addr) = if first == "a" {
+            ("b", b.addr)
+        } else {
+            ("a", a.addr)
+        };
+        let cookie = crate::resource::filter::SessionCookie {
+            name: "grpc-session".into(),
+            path: "/".into(),
+            ttl: None,
+        };
+        let to_other = crate::session::set_cookie(&cookie, other_addr, "c");
+        for _ in 0..3 {
+            assert_eq!(
+                who_with_cookie(&health, Some(cookie_of(&to_other))).await,
+                (other, None)
+            );
+        }
+
+        // A cookie for another cluster does not apply: picked anew, and
+        // the response moves the session to this cluster.
+        let elsewhere = crate::session::set_cookie(&cookie, other_addr, "elsewhere");
+        let (_, set) = who_with_cookie(&health, Some(cookie_of(&elsewhere))).await;
+        assert!(set.is_some());
+
+        // A cookie naming an endpoint that is gone falls back to the
+        // policy, and the response names the endpoint that served it.
+        let gone = crate::session::set_cookie(&cookie, "127.0.0.1:1".parse().unwrap(), "c");
+        let (served, set) = who_with_cookie(&health, Some(cookie_of(&gone))).await;
+        let set = set.expect("a new cookie");
+        assert_eq!(
+            who_with_cookie(&health, Some(cookie_of(&set))).await,
+            (served, None)
+        );
+
+        drop((health, client));
+        fake.shutdown().await;
+        a.shutdown().await;
+        b.shutdown().await;
+    });
+}

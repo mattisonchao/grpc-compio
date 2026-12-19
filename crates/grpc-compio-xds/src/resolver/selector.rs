@@ -1,7 +1,7 @@
 //! The xDS config selector: routes each call (gRFC A28) and turns the route
 //! into the call's config: the cluster for `xds_cluster_manager`, the ring
 //! hash, the timeout (A31), the retry policy (A44), and the HTTP filters
-//! (fault injection, A33).
+//! (fault injection, A33; stateful sessions, A55 and A60).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,7 +19,8 @@ use grpc_compio_fault::{ActiveFault, FaultInjector};
 use crate::lb::ClusterSelection;
 use crate::resource::filter::HttpFilterConfig;
 use crate::resource::route::RetryPolicy as XdsRetryPolicy;
-use crate::routing::{ClusterRef, RouteTable};
+use crate::routing::{CLUSTER_PREFIX, ClusterRef, RouteTable};
+use crate::session::SessionFilter;
 
 /// The config selector an [`XdsResolver`](super::XdsResolver) hands the
 /// channel: the routes of the current configuration.
@@ -93,6 +94,14 @@ impl ConfigSelector for XdsConfigSelector {
             config.filters.push(Rc::new(HoldCluster(cluster)));
         }
         for (name, filter) in route.filters {
+            if let HttpFilterConfig::StatefulSession(Some(cookie)) = &filter
+                && let Some(cluster) = route.child.strip_prefix(CLUSTER_PREFIX)
+            {
+                config
+                    .filters
+                    .push(Rc::new(SessionFilter::new(cookie.clone(), cluster)));
+                continue;
+            }
             if let HttpFilterConfig::Fault(fault) = filter {
                 config
                     .filters

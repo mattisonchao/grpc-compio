@@ -20,7 +20,8 @@
 //! - A listener is a client API listener with its routes in RDS
 //!   (`route_config`). `fault` adds an HTTPFault filter before the router:
 //!   `abort` (`grpc_status` or `http_status`) and `delay` (`fixed_ms`),
-//!   each with a `percent`.
+//!   each with a `percent`. `session` (`{"name", "path", "ttl_sec"}`) adds
+//!   a cookie-based stateful session filter (gRFC A55).
 //! - A route matches `prefix` (default `/`) or `path`, and `headers`
 //!   (`exact`, `prefix` or `present`), and goes to a `cluster` or
 //!   `weighted_clusters`. It may carry its own `fault`, overriding the
@@ -152,6 +153,45 @@ fn ads() -> core_pb::ConfigSource {
     }
 }
 
+/// A StatefulSession filter with a cookie-based session state (gRFC A55).
+fn session(v: &Value) -> Result<prost_types::Any, ScenarioError> {
+    use crate::pb::envoy::config::core::v3::TypedExtensionConfig;
+    use crate::pb::envoy::extensions::filters::http::stateful_session::v3 as ss_pb;
+    use crate::pb::envoy::extensions::http::stateful_session::cookie::v3 as cookie_pb;
+    let cookie = crate::pb::envoy::r#type::http::v3::Cookie {
+        name: str_of(v, "name", "a session")?.to_owned(),
+        ttl: v
+            .get("ttl_sec")
+            .and_then(Value::as_i64)
+            .map(|s| prost_types::Duration {
+                seconds: s,
+                nanos: 0,
+            }),
+        path: v
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        attributes: vec![],
+    };
+    let state = any(
+        "envoy.extensions.http.stateful_session.cookie.v3.CookieBasedSessionState",
+        &cookie_pb::CookieBasedSessionState {
+            cookie: Some(cookie),
+        },
+    );
+    Ok(any(
+        "envoy.extensions.filters.http.stateful_session.v3.StatefulSession",
+        &ss_pb::StatefulSession {
+            session_state: Some(TypedExtensionConfig {
+                name: "cookie".into(),
+                typed_config: Some(state),
+            }),
+            ..Default::default()
+        },
+    ))
+}
+
 fn listener(v: &Value) -> Result<(String, prost_types::Any), ScenarioError> {
     let name = str_of(v, "name", "a listener")?;
     let route = str_of(v, "route_config", "a listener")?;
@@ -160,6 +200,13 @@ fn listener(v: &Value) -> Result<(String, prost_types::Any), ScenarioError> {
         filters.push(hcm_pb::HttpFilter {
             name: "fault".into(),
             config_type: Some(hcm_pb::http_filter::ConfigType::TypedConfig(fault(f)?)),
+            ..Default::default()
+        });
+    }
+    if let Some(s) = v.get("session") {
+        filters.push(hcm_pb::HttpFilter {
+            name: "session".into(),
+            config_type: Some(hcm_pb::http_filter::ConfigType::TypedConfig(session(s)?)),
             ..Default::default()
         });
     }

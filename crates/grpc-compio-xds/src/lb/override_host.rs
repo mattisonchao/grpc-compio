@@ -21,6 +21,7 @@ use serde_json::{Map, Value};
 
 use super::child_policy;
 use crate::resource::endpoint::HealthStatus;
+use crate::session::PickedHost;
 
 pub(super) const NAME: &str = "xds_override_host_experimental";
 
@@ -134,7 +135,19 @@ impl OverrideHostLb {
             })
             .map(|(addr, (id, _))| (*addr, *id))
             .collect();
-        out.publish(state, Rc::new(Picker { child, targets }));
+        let addresses = self
+            .endpoints
+            .iter()
+            .map(|(addr, (id, _))| (*id, *addr))
+            .collect();
+        out.publish(
+            state,
+            Rc::new(Picker {
+                child,
+                targets,
+                addresses,
+            }),
+        );
     }
 }
 
@@ -213,18 +226,27 @@ struct Picker {
     child: Rc<dyn EndpointPicker>,
     /// The ready endpoints with an allowed health, by address.
     targets: HashMap<SocketAddr, EndpointId>,
+    /// An address of each endpoint, for the session filter's cookie.
+    addresses: HashMap<EndpointId, SocketAddr>,
 }
 
 impl EndpointPicker for Picker {
     fn pick(&self, call: &PickArgs<'_>) -> PickResult {
-        if let Some(id) = call
+        let result = match call
             .override_host()
             .and_then(OverrideHost::address)
             .and_then(|a| self.targets.get(&a))
         {
-            return PickResult::Ready(Picked::new(*id));
+            Some(id) => PickResult::Ready(Picked::new(*id)),
+            None => self.child.pick(call),
+        };
+        // Tell the session filter where the call went (gRFC A55).
+        if let (PickResult::Ready(p), Some(slot)) = (&result, call.extensions.get::<PickedHost>())
+            && let Some(addr) = self.addresses.get(&p.endpoint)
+        {
+            slot.set(*addr);
         }
-        self.child.pick(call)
+        result
     }
 }
 
@@ -279,6 +301,31 @@ mod tests {
         assert!(matches!(pick_for_host(&h, Some("10.9.9.9:1")), Some(1 | 2)));
         h.fail([2]);
         assert_eq!(pick_for_host(&h, Some("10.0.0.2:1")), Some(1));
+    }
+
+    #[test]
+    fn picks_tell_the_session_filter_where_calls_go() {
+        let mut h = Harness::new(CONFIG);
+        h.update(vec![
+            ep(1, HealthStatus::Healthy),
+            ep(2, HealthStatus::Healthy),
+        ])
+        .unwrap();
+        h.ready([1, 2]);
+        // An overridden pick and a child's pick both fill the slot.
+        for host in [Some("10.0.0.2:1"), None] {
+            let slot = PickedHost::default();
+            let mut ext = http::Extensions::new();
+            ext.insert(slot.clone());
+            if let Some(host) = host {
+                ext.insert(OverrideHost(host.to_owned()));
+            }
+            let PickResult::Ready(p) = h.pick_with(&ext) else {
+                panic!("a ready pick");
+            };
+            let want: SocketAddr = format!("10.0.0.{}:1", p.endpoint).parse().unwrap();
+            assert_eq!(slot.get(), Some(want));
+        }
     }
 
     #[test]

@@ -6,12 +6,16 @@
 //! the same cluster; a response from another endpoint sets a new cookie.
 
 use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::resource::filter::SessionCookie;
+use grpc_compio::Status;
 use grpc_compio::client::lb::OverrideHost;
+use grpc_compio::client::{CallFilter, ClientCallFilter, FilterRequest, FilterStart};
+use grpc_compio::metadata::MetadataMap;
 
 /// The endpoint and cluster a session cookie names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +117,90 @@ impl SessionCall {
             .as_ref()
             .is_some_and(|s| s.address == served_by && s.cluster == self.cluster);
         (!current).then(|| set_cookie(&self.cookie, served_by, &self.cluster))
+    }
+}
+
+/// Where the picker sent a call: the `xds_override_host_experimental`
+/// picker writes the address of the endpoint it picks into this request
+/// extension, and the session filter reads it when the response arrives.
+/// With retries or hedging, the last pick wins.
+#[derive(Debug, Clone, Default)]
+pub struct PickedHost(Arc<Mutex<Option<SocketAddr>>>);
+
+impl PickedHost {
+    /// Records the picked endpoint's address.
+    pub fn set(&self, address: SocketAddr) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(address);
+    }
+
+    /// The last address picked, if any.
+    pub fn get(&self) -> Option<SocketAddr> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The stateful session filter (gRFC A55, A60) as a channel call filter:
+/// a call whose `cookie` names an endpoint of its cluster asks the picker
+/// for it ([`OverrideHost`]), and a response from another endpoint gets a
+/// `set-cookie` header naming the one that served it.
+#[derive(Debug, Clone)]
+pub struct SessionFilter {
+    cookie: SessionCookie,
+    cluster: String,
+}
+
+impl SessionFilter {
+    /// The filter of calls routed to `cluster`, with `cookie`'s settings.
+    pub fn new(cookie: SessionCookie, cluster: &str) -> Self {
+        SessionFilter {
+            cookie,
+            cluster: cluster.to_owned(),
+        }
+    }
+}
+
+impl ClientCallFilter for SessionFilter {
+    fn new_call(&self, _method_path: &str) -> Box<dyn CallFilter> {
+        Box::new(SessionFilterCall {
+            filter: self.clone(),
+            call: None,
+            picked: PickedHost::default(),
+        })
+    }
+}
+
+struct SessionFilterCall {
+    filter: SessionFilter,
+    call: Option<SessionCall>,
+    picked: PickedHost,
+}
+
+impl CallFilter for SessionFilterCall {
+    fn start(&mut self, request: &mut FilterRequest<'_>) -> FilterStart {
+        let cookies = request
+            .metadata
+            .get_all("cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok());
+        let call = SessionCall::start(&self.filter.cookie, &self.filter.cluster, cookies);
+        if let Some(host) = call.override_host() {
+            request.extensions.insert(host);
+        }
+        request.extensions.insert(self.picked.clone());
+        self.call = Some(call);
+        FilterStart::proceed()
+    }
+
+    fn on_response_headers(&mut self, headers: &mut MetadataMap) -> Result<(), Status> {
+        let set = self
+            .call
+            .as_ref()
+            .zip(self.picked.get())
+            .and_then(|(call, served_by)| call.set_cookie(served_by));
+        if let Some(value) = set.and_then(|v| v.parse().ok()) {
+            headers.append("set-cookie", value);
+        }
+        Ok(())
     }
 }
 
@@ -233,5 +321,68 @@ mod call_tests {
         assert_eq!(call.override_host(), Some(OverrideHost(A.into())));
         // Rewritten with the cluster (gRFC A60).
         assert!(call.set_cookie(A.parse().unwrap()).is_some());
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use std::time::Duration;
+
+    use grpc_compio::metadata::MetadataValue;
+
+    use super::*;
+
+    const A: &str = "10.0.0.1:80";
+    const B: &str = "10.0.0.2:80";
+
+    fn filter() -> SessionFilter {
+        SessionFilter::new(
+            SessionCookie {
+                name: "grpc-session".into(),
+                path: "/".into(),
+                ttl: Some(Duration::from_secs(60)),
+            },
+            "c1",
+        )
+    }
+
+    /// Starts a call with `cookie`, lets the picker "pick" `served_by`, and
+    /// returns its override host and the response's `set-cookie`.
+    fn run(cookie: Option<&str>, served_by: &str) -> (Option<OverrideHost>, Option<String>) {
+        let mut call = filter().new_call("/a.B/C");
+        let mut md = MetadataMap::new();
+        md.insert("cookie", MetadataValue::from_static("other=1"));
+        if let Some(c) = cookie {
+            md.append("cookie", MetadataValue::try_from(c).unwrap());
+        }
+        let mut ext = http::Extensions::new();
+        let start = call.start(&mut FilterRequest::new("/a.B/C", &mut md, &mut ext));
+        assert!(start.outcome().is_ok());
+        let host = ext.get::<OverrideHost>().cloned();
+        ext.get::<PickedHost>()
+            .expect("a slot for the picker")
+            .set(served_by.parse().unwrap());
+        let mut headers = MetadataMap::new();
+        call.on_response_headers(&mut headers).unwrap();
+        let set = headers
+            .get("set-cookie")
+            .map(|v| v.to_str().unwrap().to_owned());
+        (host, set)
+    }
+
+    #[test]
+    fn sets_then_reuses_the_cookie() {
+        let (host, set) = run(None, A);
+        assert_eq!(host, None);
+        let set = set.expect("a new session's cookie");
+        let cookie = set.split(';').next().unwrap();
+        // The cookie overrides the host, and the same endpoint sets none.
+        assert_eq!(run(Some(cookie), A), (Some(OverrideHost(A.into())), None));
+        // Served elsewhere (its endpoint went away): the session moves.
+        let (host, moved) = run(Some(cookie), B);
+        assert_eq!(host, Some(OverrideHost(A.into())));
+        let moved = moved.expect("a moved session's cookie");
+        let s = from_request([moved.split(';').next().unwrap()], "grpc-session").unwrap();
+        assert_eq!((s.address, s.cluster.as_str()), (B.parse().unwrap(), "c1"));
     }
 }
