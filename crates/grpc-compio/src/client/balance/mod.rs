@@ -8,6 +8,7 @@
 //! calls see, and ask the resolver to look again.
 
 mod pick_first;
+mod policies;
 mod round_robin;
 #[cfg(test)]
 mod testing;

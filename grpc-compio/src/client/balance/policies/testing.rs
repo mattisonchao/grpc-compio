@@ -1,0 +1,235 @@
+//! A fake driver for policy tests: fake time, and what the policy asked.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use super::{
+    Connectivity, Endpoint, EndpointId, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
+    PickResult, PickerUpdate, Registry, Update,
+};
+use crate::Status;
+use crate::metadata::MetadataMap;
+
+/// Endpoint `n`, at `10.0.0.n:443`.
+pub(super) fn endpoint(n: EndpointId) -> Endpoint {
+    Endpoint::new(n, format!("10.0.0.{n}:443"))
+}
+
+/// Endpoints `ns`.
+pub(super) fn endpoints(ns: impl IntoIterator<Item = EndpointId>) -> Vec<Endpoint> {
+    ns.into_iter().map(endpoint).collect()
+}
+
+/// Endpoint `n` under the hierarchical path `path`.
+pub(super) fn endpoint_at(n: EndpointId, path: &[&str]) -> Endpoint {
+    Endpoint {
+        path: path.iter().map(|p| Rc::from(*p)).collect(),
+        ..endpoint(n)
+    }
+}
+
+pub(super) fn failure(message: &str) -> Connectivity {
+    Connectivity::TransientFailure(Status::unavailable(message))
+}
+
+/// Parses a `loadBalancingConfig` list.
+pub(super) fn config(json: &str) -> Rc<dyn LbConfig> {
+    Registry::default()
+        .parse(&serde_json::from_str(json).expect("test JSON"))
+        .expect("valid config")
+}
+
+/// The field errors of an invalid `loadBalancingConfig` list.
+pub(super) fn config_errors(json: &str) -> Vec<(String, String)> {
+    Registry::default()
+        .parse(&serde_json::from_str(json).expect("test JSON"))
+        .expect_err("invalid config")
+        .field_errors()
+        .map(|(f, e)| (f.to_owned(), e.to_owned()))
+        .collect()
+}
+
+/// A short name for a state, to compare.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum S {
+    Idle,
+    Connecting,
+    Ready,
+    Failure(String),
+}
+
+impl From<&Connectivity> for S {
+    fn from(state: &Connectivity) -> Self {
+        match state {
+            Connectivity::Idle => S::Idle,
+            Connectivity::Connecting => S::Connecting,
+            Connectivity::Ready => S::Ready,
+            Connectivity::TransientFailure(s) => S::Failure(s.message().to_owned()),
+        }
+    }
+}
+
+/// Runs a policy with fake time.
+pub(super) struct Harness {
+    pub(super) lb: Box<dyn LoadBalancer>,
+    pub(super) config: Rc<dyn LbConfig>,
+    pub(super) start: Instant,
+    pub(super) now: Instant,
+    connects: Vec<EndpointId>,
+    state: Option<PickerUpdate>,
+    resolutions: usize,
+    metadata: MetadataMap,
+}
+
+impl Harness {
+    /// A policy from a `loadBalancingConfig` list.
+    pub(super) fn new(json: &str) -> Self {
+        let config = config(json);
+        let now = Instant::now();
+        Harness {
+            lb: config.build(42),
+            config,
+            start: now,
+            now,
+            connects: Vec::new(),
+            state: None,
+            resolutions: 0,
+            metadata: MetadataMap::new(),
+        }
+    }
+
+    fn drain(&mut self, mut out: Output) {
+        self.connects.append(&mut out.connect);
+        if let Some(state) = out.state.take() {
+            self.state = Some(state);
+        }
+        if out.request_resolution {
+            self.resolutions += 1;
+        }
+    }
+
+    pub(super) fn update(&mut self, endpoints: Vec<Endpoint>) -> Result<(), Status> {
+        self.update_with(Ok(endpoints))
+    }
+
+    pub(super) fn update_with(
+        &mut self,
+        endpoints: Result<Vec<Endpoint>, Status>,
+    ) -> Result<(), Status> {
+        let mut out = Output::default();
+        let update = Update {
+            endpoints,
+            config: self.config.clone(),
+        };
+        let result = self.lb.update(update, self.now, &mut out);
+        self.drain(out);
+        result
+    }
+
+    /// Switches to a new config of the same policy, with `endpoints`.
+    pub(super) fn reconfigure(
+        &mut self,
+        json: &str,
+        endpoints: Vec<Endpoint>,
+    ) -> Result<(), Status> {
+        self.config = config(json);
+        self.update(endpoints)
+    }
+
+    pub(super) fn set(&mut self, id: EndpointId, state: Connectivity) {
+        let mut out = Output::default();
+        self.lb.endpoint_state(id, &state, self.now, &mut out);
+        self.drain(out);
+    }
+
+    /// Reports `ids` ready.
+    pub(super) fn ready(&mut self, ids: impl IntoIterator<Item = EndpointId>) {
+        for id in ids {
+            self.set(id, Connectivity::Ready);
+        }
+    }
+
+    pub(super) fn report(&mut self, id: EndpointId, report: LoadReport) {
+        let mut out = Output::default();
+        self.lb.load_report(id, &report, self.now, &mut out);
+        self.drain(out);
+    }
+
+    pub(super) fn exit_idle(&mut self) {
+        let mut out = Output::default();
+        self.lb.exit_idle(self.now, &mut out);
+        self.drain(out);
+    }
+
+    /// Moves time on by `by`, firing every timer due on the way at its time.
+    pub(super) fn advance(&mut self, by: Duration) {
+        let until = self.now + by;
+        while let Some(at) = self.lb.poll_timeout() {
+            if at > until {
+                break;
+            }
+            self.now = self.now.max(at);
+            let mut out = Output::default();
+            self.lb.timer(self.now, &mut out);
+            self.drain(out);
+        }
+        self.now = until;
+    }
+
+    /// The connect requests since the last call.
+    pub(super) fn connects(&mut self) -> Vec<EndpointId> {
+        std::mem::take(&mut self.connects)
+    }
+
+    /// The re-resolution requests since the last call.
+    pub(super) fn resolutions(&mut self) -> usize {
+        std::mem::take(&mut self.resolutions)
+    }
+
+    /// The last published state.
+    pub(super) fn state(&self) -> S {
+        S::from(&self.state.as_ref().expect("a published state").state)
+    }
+
+    pub(super) fn pick_with(&self, hash: Option<u64>, metadata: &MetadataMap) -> PickResult {
+        let args = PickArgs { metadata, hash };
+        self.state
+            .as_ref()
+            .expect("a published picker")
+            .picker
+            .pick(&args)
+    }
+
+    pub(super) fn pick(&self) -> PickResult {
+        self.pick_with(None, &self.metadata)
+    }
+
+    /// The endpoint the next pick takes; panics when it takes none.
+    pub(super) fn picked(&self) -> EndpointId {
+        match self.pick() {
+            PickResult::Ready(p) => p.endpoint,
+            other => panic!("expected a ready pick, got {other:?}"),
+        }
+    }
+
+    /// How many of `n` picks each endpoint got.
+    pub(super) fn spread(&self, n: usize) -> BTreeMap<EndpointId, usize> {
+        let mut counts = BTreeMap::new();
+        for _ in 0..n {
+            *counts.entry(self.picked()).or_default() += 1;
+        }
+        counts
+    }
+}
+
+/// The short form of a pick result, to compare.
+pub(super) fn kind(result: &PickResult) -> String {
+    match result {
+        PickResult::Ready(p) => format!("ready {}", p.endpoint),
+        PickResult::Queue => "queue".to_owned(),
+        PickResult::Connect(id) => format!("connect {id}"),
+        PickResult::ExitIdle => "exit idle".to_owned(),
+        PickResult::Fail(s) => format!("fail {}", s.message()),
+    }
+}

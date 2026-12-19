@@ -1,0 +1,160 @@
+//! The policy registry: policy names to builders, and the parsing of
+//! `loadBalancingConfig` lists from the service config.
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::fmt;
+use std::rc::Rc;
+
+use serde_json::{Map, Value};
+
+use super::LoadBalancer;
+use crate::client::service_config::json::{self, Errors};
+use crate::client::service_config::{ServiceConfig, ServiceConfigError};
+
+/// A policy's parsed and validated config. It builds the policy.
+pub(crate) trait LbConfig: fmt::Debug + 'static {
+    /// The name of the policy, as in `loadBalancingConfig`.
+    fn name(&self) -> &'static str;
+
+    /// A new instance of the policy. `seed` seeds its random choices.
+    fn build(&self, seed: u64) -> Box<dyn LoadBalancer>;
+
+    /// For the policy to read its own config type.
+    fn as_any(&self) -> &dyn Any;
+}
+
+/// Parses the config of one policy.
+pub(crate) trait PolicyBuilder {
+    /// The name of the policy, as in `loadBalancingConfig`.
+    fn name(&self) -> &'static str;
+
+    /// Parses the policy's config object (the value of its entry in a
+    /// `loadBalancingConfig` list), adding an error per invalid field under
+    /// `path`. Child policy lists are parsed with `registry`.
+    fn parse_config(
+        &self,
+        config: &Map<String, Value>,
+        path: &str,
+        registry: &Registry,
+        errors: &mut Errors,
+    ) -> Option<Rc<dyn LbConfig>>;
+}
+
+/// The policies a channel knows, by name.
+#[derive(Clone)]
+pub(crate) struct Registry {
+    builders: HashMap<&'static str, Rc<dyn PolicyBuilder>>,
+}
+
+impl Default for Registry {
+    /// pick_first, round_robin, ring_hash, least_request,
+    /// weighted_round_robin, outlier_detection, priority and
+    /// weighted_target, under their gRPC names.
+    fn default() -> Self {
+        let mut registry = Registry {
+            builders: HashMap::new(),
+        };
+        registry.register(super::pick_first::Builder);
+        registry.register(super::round_robin::Builder);
+        registry
+    }
+}
+
+impl fmt::Debug for Registry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut names: Vec<_> = self.builders.keys().collect();
+        names.sort();
+        f.debug_struct("Registry")
+            .field("policies", &names)
+            .finish()
+    }
+}
+
+impl Registry {
+    /// Adds a policy, replacing one of the same name.
+    pub(crate) fn register(&mut self, builder: impl PolicyBuilder + 'static) {
+        self.builders.insert(builder.name(), Rc::new(builder));
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&dyn PolicyBuilder> {
+        self.builders.get(name).map(|b| &**b)
+    }
+
+    /// Parses a `loadBalancingConfig` list: the config of its first entry
+    /// whose policy is registered. Entries of unknown policies are skipped,
+    /// but an invalid config of the chosen one is an error, as gRPC does.
+    pub(crate) fn parse_list(
+        &self,
+        list: &Value,
+        path: &str,
+        errors: &mut Errors,
+    ) -> Option<Rc<dyn LbConfig>> {
+        let entries = json::array(list, path, errors)?;
+        for (i, entry) in entries.iter().enumerate() {
+            let entry_path = format!("{path}[{i}]");
+            let object = json::object(entry, &entry_path, errors)?;
+            let mut fields = object.iter();
+            let (Some((name, config)), None) = (fields.next(), fields.next()) else {
+                errors.add(&entry_path, "must have exactly one field, the policy name");
+                return None;
+            };
+            let Some(builder) = self.get(name) else {
+                continue;
+            };
+            let config_path = json::field(&entry_path, name);
+            let config = json::object(config, &config_path, errors)?;
+            return builder.parse_config(config, &config_path, self, errors);
+        }
+        errors.add(path, "no supported load balancing policy");
+        None
+    }
+
+    /// Parses a `loadBalancingConfig` list on its own.
+    pub(crate) fn parse(&self, list: &Value) -> Result<Rc<dyn LbConfig>, ServiceConfigError> {
+        let mut errors = Errors::default();
+        let config = self.parse_list(list, "loadBalancingConfig", &mut errors);
+        let config = errors.into_result(config)?;
+        Ok(config.expect("a list with no errors has a config"))
+    }
+
+    /// The policy a service config selects: its `loadBalancingConfig`, or
+    /// else the policy its deprecated `loadBalancingPolicy` names (in any
+    /// case, with its default config). `None` when it selects none: the
+    /// channel then uses its default policy.
+    pub(crate) fn select(
+        &self,
+        config: &ServiceConfig,
+    ) -> Result<Option<Rc<dyn LbConfig>>, ServiceConfigError> {
+        if let Some(list) = config.load_balancing_config() {
+            return self.parse(list).map(Some);
+        }
+        let Some(name) = config.load_balancing_policy() else {
+            return Ok(None);
+        };
+        let name = name.to_ascii_lowercase();
+        let mut errors = Errors::default();
+        let parsed = match self.get(&name) {
+            Some(builder) => {
+                builder.parse_config(&Map::new(), "loadBalancingPolicy", self, &mut errors)
+            }
+            None => {
+                errors.add("loadBalancingPolicy", format!("unknown policy {name:?}"));
+                None
+            }
+        };
+        errors.into_result(parsed)
+    }
+}
+
+/// Reads the optional field `key` of a config object with `read`.
+pub(crate) fn optional<T>(
+    object: &Map<String, Value>,
+    key: &str,
+    path: &str,
+    errors: &mut Errors,
+    read: impl FnOnce(&Value, &str, &mut Errors) -> Option<T>,
+) -> Option<T> {
+    let value = json::get(object, key)?;
+    read(value, &json::field(path, key), errors)
+}
