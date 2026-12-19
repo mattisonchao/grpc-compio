@@ -436,6 +436,10 @@ impl World {
 }
 
 async fn who_on(c: &Client<Channel>, user: &str) -> Result<String, Status> {
+    reply_on(c, user).await.map(|r| r.name)
+}
+
+async fn reply_on(c: &Client<Channel>, user: &str) -> Result<Reply, Status> {
     let mut request = Request::new(Ask {});
     request
         .metadata_mut()
@@ -446,7 +450,7 @@ async fn who_on(c: &Client<Channel>, user: &str) -> Result<String, Status> {
         ProstCodec::<Ask, Reply>::default(),
     )
     .await
-    .map(|r| r.into_inner().name)
+    .map(Response::into_inner)
 }
 
 #[test]
@@ -460,7 +464,12 @@ fn the_policy_routes_each_key_to_its_target_child() {
             .answer("bob", Ok(vec!["nowhere".into(), "b".into()]));
         let subscriptions = Subscriptions::default();
         let c = world.policy_client(json!({}), &subscriptions);
-        assert_eq!(who_on(&c, "alice").await.unwrap(), "a");
+        // The answer's header data goes with the call.
+        let reply = reply_on(&c, "alice").await.unwrap();
+        assert_eq!(
+            (reply.name.as_str(), reply.rls_data.as_str()),
+            ("a", "data-for-alice")
+        );
         assert_eq!(who_on(&c, "bob").await.unwrap(), "b");
         // Cached: no second lookup.
         assert_eq!(who_on(&c, "alice").await.unwrap(), "a");

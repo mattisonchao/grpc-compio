@@ -13,22 +13,24 @@
 //! channel to the lookup service, and hand their answers back to the
 //! policy.
 //!
-//! The policy learns of new needs and answers when it next runs. Until
-//! client::lb has a waker for policies, it asks for a timer every
-//! [`POLL`] while it runs (a stopgap).
+//! Pickers and lookup tasks leave needs and answers for the policy and
+//! wake it through the channel's [`PolicyWaker`]; it takes them in its
+//! timer. An answer's header data goes with each call it routes, in
+//! `x-google-rls-data`.
 
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use grpc_compio::client::lb::{
-    ChildManager, ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
-    LoadReport, Output, PickArgs, PickResult, PickerUpdate, PolicyBuilder, Registry, Update,
-    config_of,
+    BuildContext, ChildManager, ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig,
+    LoadBalancer, LoadReport, Output, PickArgs, PickResult, PickerUpdate, PolicyBuilder,
+    PolicyWaker, Registry, Update, config_of,
 };
 use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::metadata::{Ascii, MetadataMap, MetadataValue};
 use grpc_compio::{Request, Status, rt};
 use serde_json::{Map, Value};
 
@@ -41,10 +43,6 @@ use crate::pb::route_lookup_service_client::RouteLookupServiceClient;
 
 /// The policy's name in `loadBalancingConfig`.
 pub const NAME: &str = "rls_experimental";
-
-/// How often the policy runs while it waits for needs and answers: a
-/// stopgap until client::lb can wake a policy.
-pub const POLL: Duration = Duration::from_millis(5);
 
 /// Keeps a target's resources while a cache entry names it: xDS subscribes
 /// the target cluster (gRFC A74), so its child has endpoints.
@@ -195,13 +193,13 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(RlsLb {
             cache: cache_for(&self.rls),
             config: self.clone(),
-            children: ChildManager::new(seed),
+            children: ChildManager::new(ctx.clone()),
             child_errors: HashMap::new(),
-            shared: Rc::new(Shared::default()),
+            shared: Rc::new(Shared::new(ctx.waker().clone())),
             lookups: None,
             published: None,
             last_now: None,
@@ -222,13 +220,41 @@ fn cache_for(rls: &RlsConfig) -> Cache {
     })
 }
 
-/// What pickers and lookup tasks hand the policy.
-#[derive(Default)]
+/// What pickers and lookup tasks hand the policy, and the waker that runs
+/// it to take them.
 struct Shared {
     /// Keys calls need looked up.
     needs: RefCell<Vec<KeyMap>>,
     /// Answers of lookups.
     done: RefCell<Vec<(KeyMap, Result<Answer, Status>)>>,
+    waker: PolicyWaker,
+}
+
+impl Shared {
+    fn new(waker: PolicyWaker) -> Self {
+        Shared {
+            needs: RefCell::default(),
+            done: RefCell::default(),
+            waker,
+        }
+    }
+
+    /// A call needs `keys` looked up.
+    fn need(&self, keys: KeyMap) {
+        self.needs.borrow_mut().push(keys);
+        self.waker.wake();
+    }
+
+    /// A lookup ended.
+    fn answer(&self, keys: KeyMap, result: Result<Answer, Status>) {
+        self.done.borrow_mut().push((keys, result));
+        self.waker.wake();
+    }
+
+    /// Whether the policy has something to take.
+    fn pending(&self) -> bool {
+        !self.needs.borrow().is_empty() || !self.done.borrow().is_empty()
+    }
 }
 
 struct RlsLb {
@@ -379,7 +405,7 @@ impl RlsLb {
                     header_data: response.header_data,
                 }
             });
-            shared.done.borrow_mut().push((lookup.keys, result));
+            shared.answer(lookup.keys, result);
         })
         .detach();
     }
@@ -486,8 +512,8 @@ impl LoadBalancer for RlsLb {
     }
 
     fn poll_timeout(&self) -> Option<Instant> {
-        // The stopgap: run again soon, for needs and answers.
-        let poll = self.last_now.map(|at| at + POLL);
+        // Needs and answers waiting: due now.
+        let poll = self.last_now.filter(|_| self.shared.pending());
         [
             poll,
             self.cache.poll_timeout(),
@@ -551,18 +577,34 @@ impl EndpointPicker for RlsPicker {
         match decide(entry, now) {
             Pick::Route(answer) => {
                 if entry.is_some_and(|e| now >= e.refresh_at) {
-                    self.shared.needs.borrow_mut().push(keys);
+                    self.shared.need(keys);
                 }
-                // The answer's header data goes with the call once picks
-                // can add metadata (Picked::with_metadata).
-                self.pick_targets(&answer.targets, call)
-                    .unwrap_or_else(|| PickResult::Fail(Status::unavailable("no RLS targets")))
+                let picked = self
+                    .pick_targets(&answer.targets, call)
+                    .unwrap_or_else(|| PickResult::Fail(Status::unavailable("no RLS targets")));
+                with_header_data(picked, &answer.header_data)
             }
             Pick::Fail(status) => self.fallback(status, call),
             Pick::Wait => {
-                self.shared.needs.borrow_mut().push(keys);
+                self.shared.need(keys);
                 PickResult::Queue
             }
         }
     }
+}
+
+/// A pick, with the answer's header data for the target when there is any.
+fn with_header_data(picked: PickResult, header_data: &str) -> PickResult {
+    let PickResult::Ready(picked) = picked else {
+        return picked;
+    };
+    if header_data.is_empty() {
+        return PickResult::Ready(picked);
+    }
+    let Ok(value) = header_data.parse::<MetadataValue<Ascii>>() else {
+        return PickResult::Ready(picked);
+    };
+    let mut metadata = MetadataMap::new();
+    metadata.insert(crate::RLS_DATA_HEADER, value);
+    PickResult::Ready(picked.with_metadata(metadata))
 }
