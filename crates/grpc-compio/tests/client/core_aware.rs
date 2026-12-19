@@ -132,8 +132,20 @@ struct Cluster {
     runners: Vec<Runner>,
 }
 
+/// Where a cluster's cores listen: core 0's shared address, and each
+/// core's own port, when a test restarts a server where it was.
+#[derive(Default, Clone)]
+struct Bind {
+    shared: Option<SocketAddr>,
+    ports: Option<Vec<u16>>,
+}
+
 impl Cluster {
     async fn start(n: u32, placement: MakePlacement, core_ports: bool) -> Self {
+        Cluster::start_at(n, placement, core_ports, Bind::default()).await
+    }
+
+    async fn start_at(n: u32, placement: MakePlacement, core_ports: bool, bind: Bind) -> Self {
         let group = CoreGroup::new(n);
         let all = group.clone();
         let hops = Arc::new(AtomicUsize::new(0));
@@ -150,8 +162,14 @@ impl Cluster {
                 (hops.clone(), keyed.clone()),
             );
             let (slot2, stop2) = (slot.clone(), stop.clone());
+            let shared = match bind.shared {
+                Some(addr) if core == 0 => addr,
+                _ => "127.0.0.1:0".parse().unwrap(),
+            };
+            let port =
+                core_ports.then(|| bind.ports.as_ref().map_or(0, |ports| ports[core as usize]));
             let serve =
-                move || serve_core(core, group, placement, core_ports, counts, slot2, stop2);
+                move || serve_core(core, group, placement, (shared, port), counts, slot2, stop2);
             #[cfg(not(grpc_compio_sim))]
             let runner = std::thread::Builder::new()
                 .name(format!("core-{core}"))
@@ -229,19 +247,17 @@ async fn serve_core(
     core: u32,
     group: CoreGroup,
     placement: MakePlacement,
-    core_ports: bool,
+    (shared, core_port): (SocketAddr, Option<u16>),
     (hops, keyed): (Arc<AtomicUsize>, Arc<AtomicUsize>),
     slot: Arc<Mutex<Option<SocketAddr>>>,
     stop: Arc<Stop>,
 ) {
     let mut options = ListenerOptions::new();
-    if core_ports {
-        options = options.core_port(0);
+    if let Some(port) = core_port {
+        options = options.core_port(port);
     }
-    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), options)
-        .await
-        .unwrap();
-    assert_eq!(listener.core_addr().is_some(), core_ports);
+    let listener = Listener::bind(shared, options).await.unwrap();
+    assert_eq!(listener.core_addr().is_some(), core_port.is_some());
     *slot.lock().unwrap() = Some(listener.local_addr().unwrap());
     let me = CoreId::new(core);
     let placement = placement();
@@ -573,5 +589,160 @@ fn state_follows_the_shared_port() {
         .unwrap();
         drop(channel);
         cluster.stop().await;
+    });
+}
+
+// Restarts: the channel learns a server that came back different.
+
+/// `where_is`, waiting for the server through a restart.
+async fn where_is_patient<S: GrpcService>(c: &Client<S>, key: u64) -> String {
+    let mut request = keyed(Msg::default(), key);
+    request.set_wait_for_ready(true);
+    request.set_timeout(Duration::from_secs(10));
+    let reply = c
+        .unary(request, "/test.Shard/Where", Codec::default())
+        .await
+        .unwrap();
+    reply.into_inner().text
+}
+
+/// Calls every key until a whole round takes no hop (the channel has
+/// learned the server), then checks one more round lands every call on
+/// its owner.
+async fn until_direct<S: GrpcService>(
+    client: &Client<S>,
+    cluster: &Cluster,
+    owner: impl Fn(u64) -> CoreId,
+    keys: std::ops::Range<u64>,
+) {
+    rt::timeout(Duration::from_secs(20), async {
+        loop {
+            let before = cluster.hops();
+            for key in keys.clone() {
+                where_is_patient(client, key).await;
+            }
+            if cluster.hops() == before {
+                return;
+            }
+            rt::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the channel learned the restarted server");
+    let before = cluster.hops();
+    for key in keys {
+        assert_from(&where_is_patient(client, key).await, owner(key));
+    }
+    assert_eq!(cluster.hops(), before, "every call straight to its owner");
+}
+
+fn hash(n: u32) -> MakePlacement {
+    Arc::new(move || Arc::new(HashPlacement::new(n)) as Arc<dyn Placement>)
+}
+
+fn core_ports(cluster: &Cluster) -> Vec<u16> {
+    cluster
+        .group
+        .ids()
+        .map(|id| cluster.group.core_port(id).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_restart_with_more_cores_is_learned() {
+    rt::test(|| async {
+        let first = Cluster::hashed(2).await;
+        let shared = first.addrs[0];
+        let channel = first.channel();
+        let client = Client::new(channel.clone());
+        until_direct(&client, &first, |k| HashPlacement::new(2).core(k), 0..16).await;
+        first.stop().await;
+        let bind = Bind {
+            shared: Some(shared),
+            ports: None,
+        };
+        let second = Cluster::start_at(3, hash(3), true, bind).await;
+        until_direct(&client, &second, |k| HashPlacement::new(3).core(k), 0..16).await;
+        assert!(
+            (0..16).all(|k| channel.core_of(k) == Some(HashPlacement::new(3).core(k))),
+            "routes by the new placement"
+        );
+        drop(client);
+        drop(channel);
+        second.stop().await;
+    });
+}
+
+#[test]
+fn a_restart_with_moved_core_ports_is_learned() {
+    rt::test(|| async {
+        let first = Cluster::hashed(2).await;
+        let shared = first.addrs[0];
+        let old_ports = core_ports(&first);
+        let channel = first.channel();
+        let client = Client::new(channel.clone());
+        until_direct(&client, &first, |k| HashPlacement::new(2).core(k), 0..16).await;
+        first.stop().await;
+        // The same placement, on new core ports: the old ones are closed.
+        let bind = Bind {
+            shared: Some(shared),
+            ports: None,
+        };
+        let second = Cluster::start_at(2, hash(2), true, bind).await;
+        assert_ne!(core_ports(&second), old_ports);
+        // A reconnect lands on the core whose port it dials: once the
+        // channel has the new ports, no call hops.
+        until_direct(&client, &second, |k| HashPlacement::new(2).core(k), 0..16).await;
+        drop(client);
+        drop(channel);
+        second.stop().await;
+    });
+}
+
+#[test]
+fn a_restart_with_an_older_bucket_table_is_learned() {
+    rt::test(|| async {
+        let n = 2;
+        let buckets = BucketPlacement::new(n, 16);
+        let shared_table = buckets.clone();
+        let first = Cluster::start(
+            n,
+            Arc::new(move || Arc::new(shared_table.clone()) as Arc<dyn Placement>),
+            true,
+        )
+        .await;
+        let shared = first.addrs[0];
+        let ports = core_ports(&first);
+        let channel = first.channel();
+        let client = Client::new(channel.clone());
+        // Move every bucket to the other core: the table is at a newer
+        // version, and the channel learns it.
+        let table = buckets.table();
+        let moved: Vec<_> = (0..table.buckets())
+            .map(|b| (b, CoreId::new(1 - table.owner(b).get())))
+            .collect();
+        buckets.reassign(moved);
+        let moved_table = buckets.table();
+        until_direct(&client, &first, |k| moved_table.core(k), 0..16).await;
+        first.stop().await;
+        // The server comes back on the same ports with a fresh table: an
+        // older version, with every bucket back where it started.
+        let fresh = BucketPlacement::new(n, 16);
+        let fresh_table = fresh.table();
+        let bind = Bind {
+            shared: Some(shared),
+            ports: Some(ports),
+        };
+        let second = Cluster::start_at(
+            n,
+            Arc::new(move || Arc::new(fresh.clone()) as Arc<dyn Placement>),
+            true,
+            bind,
+        )
+        .await;
+        until_direct(&client, &second, |k| fresh_table.core(k), 0..16).await;
+        drop(client);
+        drop(channel);
+        second.stop().await;
     });
 }
