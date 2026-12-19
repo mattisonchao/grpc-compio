@@ -55,6 +55,7 @@ pub struct ServiceConfig {
     load_balancing_config: Option<Value>,
     load_balancing_policy: Option<String>,
     retry_throttling: Option<RetryThrottling>,
+    health_check_service_name: Option<String>,
 }
 
 /// The settings for the calls one `methodConfig` entry names.
@@ -104,6 +105,13 @@ impl ServiceConfig {
         if let Some(throttling) = json::get(top, "retryThrottling") {
             self.retry_throttling =
                 policy::read_retry_throttling(throttling, "retryThrottling", errors);
+        }
+        if let Some(health) = json::get(top, "healthCheckConfig")
+            && let Some(health) = json::object(health, "healthCheckConfig", errors)
+            && let Some(name) = json::get(health, "serviceName")
+        {
+            self.health_check_service_name =
+                json::string(name, "healthCheckConfig.serviceName", errors).map(str::to_owned);
         }
         if let Some(list) = json::get(top, "methodConfig")
             && let Some(list) = json::array(list, "methodConfig", errors)
@@ -209,6 +217,14 @@ impl ServiceConfig {
     /// The retry throttling policy, shared by all calls to a server.
     pub fn retry_throttling(&self) -> Option<&RetryThrottling> {
         self.retry_throttling.as_ref()
+    }
+
+    /// The service whose health a client checks on each connection
+    /// (`healthCheckConfig.serviceName`, gRFC A17), with the
+    /// `grpc.health.v1.Health/Watch` stream. `Some("")` checks the server's
+    /// overall health; `None` checks nothing.
+    pub fn health_check_service_name(&self) -> Option<&str> {
+        self.health_check_service_name.as_deref()
     }
 }
 

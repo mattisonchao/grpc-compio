@@ -1083,3 +1083,28 @@ fn retryable_and_non_fatal_codes() {
     assert!(hedging.is_non_fatal(Code::Aborted));
     assert!(!hedging.is_non_fatal(Code::Unavailable));
 }
+
+#[test]
+fn health_check_config() {
+    let name = |json: &str| {
+        ServiceConfig::parse(json).map(|c| c.health_check_service_name().map(str::to_owned))
+    };
+    assert_eq!(name("{}").unwrap(), None);
+    assert_eq!(name(r#"{"healthCheckConfig": {}}"#).unwrap(), None);
+    assert_eq!(
+        name(r#"{"healthCheckConfig": {"serviceName": "echo.Echo"}}"#).unwrap(),
+        Some("echo.Echo".to_owned())
+    );
+    // The empty name checks the server's overall health.
+    assert_eq!(
+        name(r#"{"healthCheckConfig": {"serviceName": ""}}"#).unwrap(),
+        Some(String::new())
+    );
+    // Unknown fields are ignored.
+    assert_eq!(
+        name(r#"{"healthCheckConfig": {"serviceName": "a", "other": 1}}"#).unwrap(),
+        Some("a".to_owned())
+    );
+    assert!(name(r#"{"healthCheckConfig": "a"}"#).is_err());
+    assert!(name(r#"{"healthCheckConfig": {"serviceName": 7}}"#).is_err());
+}
