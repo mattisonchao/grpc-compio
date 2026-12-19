@@ -18,7 +18,6 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 command -v cargo >/dev/null || die "cargo not found on PATH"
-command -v cmake >/dev/null || die "cmake not found on PATH (needed to build protoc-gen-grpc-rust)"
 
 update_lock=0
 [[ "${1:-}" == "--update-lock" ]] && update_lock=1
@@ -28,6 +27,8 @@ if ((!update_lock)) && [[ -f "${stamp}" && -x "${INTEROP_BIN}/rust-interop-clien
   log "grpc-rust ${GRPC_RUST_REF} interop binaries already built"
   exit 0
 fi
+
+command -v cmake >/dev/null || die "cmake not found on PATH (needed to build protoc-gen-grpc-rust)"
 
 src="${INTEROP_CACHE}/src/grpc-rust"
 if [[ ! -d "${src}/.git" ]]; then
