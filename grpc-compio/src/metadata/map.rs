@@ -435,6 +435,22 @@ impl MetadataMap {
         self.take(&key)
     }
 
+    /// Appends every value of `other` to this map. Names already present
+    /// keep their values; the new ones go after them.
+    pub(crate) fn merge(&mut self, other: MetadataMap) {
+        // A header map hands out each name once, followed by `None` for the
+        // rest of that name's values.
+        let mut name: Option<HeaderName> = None;
+        for (next_name, value) in other.headers {
+            if next_name.is_some() {
+                name = next_name;
+            }
+            if let Some(name) = &name {
+                self.headers.append(name.clone(), value);
+            }
+        }
+    }
+
     // ----- shared by the text and binary forms above -----
 
     fn find<VE: ValueEncoding>(&self, key: &impl AsMetadataKey<VE>) -> Option<&MetadataValue<VE>> {
@@ -1355,6 +1371,29 @@ mod tests {
         assert_eq!((md.len(), md.keys_len()), (2, 1));
         md.clear();
         assert!(md.is_empty());
+    }
+
+    #[test]
+    fn merge_appends_and_keeps_existing_values() {
+        let mut md = sample();
+        let mut extra = MetadataMap::new();
+        extra.append("x-color", text("blue"));
+        extra.append("x-color", text("black"));
+        extra.insert("x-shape", text("round"));
+        extra.insert_bin("x-blob-bin", MetadataValue::from_bytes(b"\x09"));
+        md.merge(extra);
+
+        let colors: Vec<_> = md.get_all("x-color").iter().collect();
+        assert_eq!(colors, ["red", "green", "blue", "black"]);
+        assert_eq!(md.get("x-shape").unwrap(), "round");
+        assert_eq!(md.get("x-size").unwrap(), "9");
+        let blobs: Vec<_> = md.get_all_bin("x-blob-bin").iter().collect();
+        assert_eq!(blobs.len(), 2);
+        assert_eq!(blobs[1], [9u8].as_slice());
+        assert_eq!(md.len(), 8);
+
+        md.merge(MetadataMap::new());
+        assert_eq!(md.len(), 8);
     }
 
     #[test]
