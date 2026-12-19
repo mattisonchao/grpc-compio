@@ -2,9 +2,9 @@ name: Interop
 
 # Cross-implementation interop matrix: the official C++, Go and Rust (tonic
 # and grpc crate) interop clients run against each other's servers through
-# scripts/interop/validate.sh, which validates the harness itself.
-# grpc-compio's own interop client and server join the matrix once they
-# exist. Manual runs only for now.
+# scripts/interop/validate.sh, and grpc-compio's own interop client and
+# server (interop/compio) run against all of them in both directions.
+# Manual runs only for now.
 on:
   workflow_dispatch:
     inputs:
@@ -75,6 +75,8 @@ jobs:
         run: scripts/interop/build-go.sh
       - name: Build grpc-rust interop (tonic and grpc crate)
         run: scripts/interop/build-rust.sh
+      - name: Build grpc-compio's interop client and server
+        run: cargo build --release -p grpc-compio-interop
       - name: Load gRPC C++ interop image
         if: ${{ inputs.cpp }}
         uses: actions/download-artifact@v4
@@ -105,7 +107,12 @@ jobs:
           name: interop-logs
           path: interop/.cache/logs
 
-      - name: Fetch h2spec
+      # HTTP/2 conformance of grpc-compio's server. Reported, not yet
+      # enforced: see interop/README.md for the open failures.
+      - name: h2spec against grpc-compio's server
+        continue-on-error: true
         run: |
           h2spec="$(scripts/interop/fetch-h2spec.sh)"
-          "${h2spec}" --version
+          target/release/interop-server --port=10999 &
+          sleep 1
+          "${h2spec}" -h 127.0.0.1 -p 10999 --strict -o 2
