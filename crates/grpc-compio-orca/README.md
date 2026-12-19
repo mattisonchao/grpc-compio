@@ -21,4 +21,27 @@ describe them.
   listener, and `client::OobWatcher` keeps an out-of-band stream open for
   any number of listeners.
 
+```rust,ignore
+use grpc_compio_orca::{BackendMetrics, CallMetricRecorder, OrcaService, ServerMetricRecorder};
+
+let server_metrics = ServerMetricRecorder::new(); // Send + Sync: share it with every core
+
+// On each core:
+Server::builder()
+    .add_service(BackendMetrics::new(GreeterServer::new(greeter)).with_server_metrics(&server_metrics))
+    .add_service(OrcaService::new(&server_metrics).into_server())
+    .serve(addr)
+    .await?;
+
+// In a handler: this call's cost, sent back in its trailers.
+if let Some(metrics) = CallMetricRecorder::from_request(&request) {
+    metrics.record_cpu_utilization(0.42).record_request_cost("db_reads", 3.0);
+}
+```
+
 The vendored protos are described in [proto/README.md](proto/README.md).
+
+- Guide: [observability skill](https://github.com/mattisonchao/grpc-compio/blob/main/skills/observability/SKILL.md)
+- API: [docs.rs/grpc-compio-orca](https://docs.rs/grpc-compio-orca)
+
+License: Apache-2.0

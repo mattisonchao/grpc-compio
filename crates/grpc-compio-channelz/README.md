@@ -21,3 +21,8 @@ add_admin_services(Server::builder(), &channelz)
 // Report a client channel, its subchannels and connections too:
 let channel = endpoint.channelz(&channelz).connect_lazy();
 ```
+
+- Guide: [observability skill](https://github.com/mattisonchao/grpc-compio/blob/main/skills/observability/SKILL.md)
+- API: [docs.rs/grpc-compio-channelz](https://docs.rs/grpc-compio-channelz)
+
+License: Apache-2.0

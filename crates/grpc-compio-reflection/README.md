@@ -18,3 +18,8 @@ Server::builder()
     .serve(addr)
     .await?;
 ```
+
+- Guide: [health-and-reflection skill](https://github.com/mattisonchao/grpc-compio/blob/main/skills/health-and-reflection/SKILL.md)
+- API: [docs.rs/grpc-compio-reflection](https://docs.rs/grpc-compio-reflection)
+
+License: Apache-2.0
