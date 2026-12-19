@@ -14,3 +14,10 @@ mkdir -p "${INTEROP_BIN}"
 
 log() { printf ':: %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+# grpc-compio's own interop client and server. Point these at the built
+# binaries to plug them into run.sh (--compio-client, --compio-server) and
+# validate.sh (the `compio` implementation). Both take the same flags as the
+# official interop binaries.
+COMPIO_INTEROP_CLIENT="${COMPIO_INTEROP_CLIENT:-${INTEROP_ROOT}/target/release/interop-client}"
+COMPIO_INTEROP_SERVER="${COMPIO_INTEROP_SERVER:-${INTEROP_ROOT}/target/release/interop-server}"

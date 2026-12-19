@@ -22,10 +22,23 @@
 #   -l, --list               print the case groups and exit
 #   -v, --verbose            print each case's client output, not only on failure
 #
+# grpc-compio's own interop client and server:
+#       --compio-client      use grpc-compio's interop client as CLIENT (no
+#                            `-- CLIENT` needed; extra args after -- are
+#                            passed to it)
+#       --compio-server      start grpc-compio's interop server on the
+#                            --server port first, and stop it afterwards
+#   Their paths come from COMPIO_INTEROP_CLIENT and COMPIO_INTEROP_SERVER
+#   (default: target/release/interop-client and interop-server). The server is
+#   started as `COMPIO_INTEROP_SERVER --port=PORT`, like the official ones.
+#
 # Example:
 #   scripts/interop/run.sh -s localhost:10000 -- interop/.cache/bin/go-interop-client
 #   scripts/interop/run.sh -p 0.1,0.2 -- interop/.cache/bin/rust-interop-client --codec=prost
+#   COMPIO_INTEROP_SERVER=/path/to/interop-server \
+#     scripts/interop/run.sh --compio-server -- interop/.cache/bin/go-interop-client
 set -uo pipefail
+. "$(dirname "$0")/lib.sh"
 
 # Cases by the release phase whose feature they test. Keep these lists in
 # step with the table in interop/README.md.
@@ -66,6 +79,8 @@ known_csv=""
 timeout_s=120
 name=""
 verbose=0
+compio_client=0
+compio_server=0
 
 while (($#)); do
   case "$1" in
@@ -77,6 +92,8 @@ while (($#)); do
     -t|--timeout) timeout_s="$2"; shift 2 ;;
     -n|--name) name="$2"; shift 2 ;;
     -v|--verbose) verbose=1; shift ;;
+    --compio-client) compio_client=1; shift ;;
+    --compio-server) compio_server=1; shift ;;
     -l|--list)
       for p in "${PHASES[@]}"; do echo "${p}: $(phase_cases "$p" | paste -sd' ' -)"; done
       exit 0 ;;
@@ -85,6 +102,10 @@ while (($#)); do
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
+if ((compio_client)); then
+  [[ -x "${COMPIO_INTEROP_CLIENT}" ]] || die "grpc-compio interop client not found at ${COMPIO_INTEROP_CLIENT}; set COMPIO_INTEROP_CLIENT"
+  set -- "${COMPIO_INTEROP_CLIENT}" "$@"
+fi
 (($#)) || { echo "missing CLIENT after --" >&2; usage >&2; exit 2; }
 client=("$@")
 name="${name:-$(basename "$1")}"
@@ -93,6 +114,24 @@ host="${server%:*}"
 port="${server##*:}"
 host="${host#[}"; host="${host%]}"
 [[ "${port}" =~ ^[0-9]+$ ]] || { echo "bad --server '${server}', want HOST:PORT" >&2; exit 2; }
+
+server_pid=""
+if ((compio_server)); then
+  [[ -x "${COMPIO_INTEROP_SERVER}" ]] || die "grpc-compio interop server not found at ${COMPIO_INTEROP_SERVER}; set COMPIO_INTEROP_SERVER"
+  server_log="${INTEROP_CACHE}/logs/compio-server-${port}.log"
+  mkdir -p "$(dirname "${server_log}")"
+  "${COMPIO_INTEROP_SERVER}" --port="${port}" >"${server_log}" 2>&1 &
+  server_pid=$!
+  trap 'kill "${server_pid}" 2>/dev/null' EXIT
+  deadline=$((SECONDS + 30))
+  until (exec 3<>"/dev/tcp/${host}/${port}") 2>/dev/null; do
+    if ! kill -0 "${server_pid}" 2>/dev/null || ((SECONDS >= deadline)); then
+      tail -n 20 "${server_log}" >&2
+      die "grpc-compio interop server did not start on port ${port}; see ${server_log}"
+    fi
+    sleep 0.2
+  done
+fi
 
 # Resolve the case list.
 cases=()
@@ -109,7 +148,8 @@ while read -r c; do skip[$c]=1; done < <(split_csv "${skip_csv}")
 while read -r c; do known[$c]=1; done < <(split_csv "${known_csv}")
 
 out="$(mktemp)"
-trap 'rm -f "${out}"' EXIT
+stop_server() { [[ -n "${server_pid}" ]] && { kill "${server_pid}"; wait "${server_pid}"; } 2>/dev/null; }
+trap 'rm -f "${out}"; stop_server' EXIT
 
 pass=0 fail=0 xfail=0 xpass=0 skipped=0
 failed=()

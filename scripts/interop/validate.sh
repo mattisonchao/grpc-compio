@@ -16,12 +16,13 @@
 #       --base-port PORT   first server port (default 10100)
 #   -r, --report FILE      also write a Markdown summary table to FILE
 #
-# Implementations: go, rust-tonic, rust-grpc, cpp. Build them first with
-# build-go.sh, build-rust.sh and build-cpp.sh.
+# Implementations: go, rust-tonic, rust-grpc, cpp, and compio (grpc-compio
+# itself, from COMPIO_INTEROP_CLIENT and COMPIO_INTEROP_SERVER). Build the
+# official ones first with build-go.sh, build-rust.sh and build-cpp.sh.
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 
-ALL_IMPLS=(go rust-tonic rust-grpc cpp)
+ALL_IMPLS=(go rust-tonic rust-grpc cpp compio)
 
 # Cases a client does not implement at its pinned version: it rejects the
 # case name, or reports the case as "not implemented". They are skipped, not
@@ -31,6 +32,7 @@ declare -A UNSUPPORTED=(
   [rust-tonic]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response,timeout_on_sleeping_server"
   [rust-grpc]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response"
   [cpp]="cacheable_unary"
+  [compio]=""
 )
 # Cases a server cannot serve at its pinned version. None of the official
 # servers fills in the peer socket address (fill_peer_socket_address), which
@@ -40,6 +42,7 @@ declare -A SERVER_UNSUPPORTED=(
   [rust-tonic]="max_concurrent_streams_connection_scaling"
   [rust-grpc]="max_concurrent_streams_connection_scaling"
   [cpp]="max_concurrent_streams_connection_scaling"
+  [compio]=""
 )
 # Cases that need TLS and Google service-account credentials with every
 # official client, which a plaintext CI run doesn't have. grpc-compio runs
@@ -61,6 +64,7 @@ client_cmd() {
     rust-tonic) echo "${INTEROP_BIN}/rust-interop-client --codec=prost" ;;
     rust-grpc) echo "${INTEROP_BIN}/rust-interop-client --codec=protobuf" ;;
     cpp) echo "${INTEROP_BIN}/cpp-interop-client ${CPP_SOAK_FLAGS}" ;;
+    compio) echo "${COMPIO_INTEROP_CLIENT}" ;;
     *) die "unknown implementation: $1" ;;
   esac
 }
@@ -70,6 +74,7 @@ server_cmd() { # impl port
     rust-tonic) echo "${INTEROP_BIN}/rust-interop-server --port=$2 --codec=prost" ;;
     rust-grpc) echo "${INTEROP_BIN}/rust-interop-server --port=$2 --codec=protobuf" ;;
     cpp) echo "${INTEROP_BIN}/cpp-interop-server --port=$2" ;;
+    compio) echo "${COMPIO_INTEROP_SERVER} --port=$2" ;;
     *) die "unknown implementation: $1" ;;
   esac
 }
