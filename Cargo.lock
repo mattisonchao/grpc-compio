@@ -936,6 +936,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-fault"
+version = "0.1.1"
+dependencies = [
+ "grpc-compio",
+ "prost",
+]
+
+[[package]]
 name = "grpc-compio-health"
 version = "0.5.0"
 dependencies = [
@@ -1024,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-rls"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "grpc-compio",
  "grpc-compio-build",
@@ -1041,14 +1049,16 @@ version = "0.5.0"
 
 [[package]]
 name = "grpc-compio-xds"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
  "futures-core",
  "grpc-compio",
  "grpc-compio-build",
+ "grpc-compio-fault",
  "grpc-compio-health",
+ "grpc-compio-rls",
  "http",
  "prost",
  "prost-build",
@@ -1062,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-xds-interop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "compio",
  "grpc-compio",

@@ -15,7 +15,7 @@ use crate::request::ConnectInfo;
 /// Decides, for each accepted connection, whether to serve it and how.
 ///
 /// Set one with
-/// [`Server::connection_gate`](super::Server::connection_gate). It runs on
+/// [`Server::connection_gate`](crate::transport::Server::connection_gate). It runs on
 /// the core that accepted the connection, before any TLS handshake, so it
 /// sees only the addresses.
 pub trait ConnectionGate: 'static {
@@ -67,7 +67,7 @@ pub(crate) enum TlsChoice {
     Plaintext,
     /// This one.
     #[cfg(feature = "tls")]
-    Tls(super::tls::ServerTransportSecurity),
+    Tls(crate::transport::tls::ServerTransportSecurity),
 }
 
 /// What a [`ConnectionGate`] decided for one connection.
@@ -105,7 +105,7 @@ impl Admission {
 
     /// Serve it over this TLS, instead of the server's.
     #[cfg(feature = "tls")]
-    pub fn tls(mut self, tls: &super::tls::ServerTransportSecurity) -> Self {
+    pub fn tls(mut self, tls: &crate::transport::tls::ServerTransportSecurity) -> Self {
         self.tls = TlsChoice::Tls(tls.clone());
         self
     }

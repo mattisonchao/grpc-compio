@@ -307,8 +307,8 @@ impl Server {
     }
 
     /// Has `gate` decide, for each accepted connection, whether to serve it,
-    /// with which TLS, which [`CallFilter`](super::CallFilter) checks its
-    /// calls, and which [`Drain`](super::Drain) ends it: per-connection
+    /// with which TLS, which [`CallFilter`](crate::transport::CallFilter) checks its
+    /// calls, and which [`Drain`](crate::transport::Drain) ends it: per-connection
     /// configuration, as an xDS-enabled server (gRFC A36) picks a filter
     /// chain for each connection. HTTP/2 only.
     pub fn connection_gate(mut self, gate: impl super::gate::ConnectionGate) -> Self {
@@ -754,7 +754,7 @@ pub(super) fn refuse_call<S: ServerStream>(
     let call_type = routes
         .route(path)
         .and_then(|service| service.call_type(path));
-    let observed = routes.observer.start(&mut head, call_type);
+    let observed = routes.observer.start(&mut head, call_type, None, None);
     let mut no_metadata = HeaderMap::new();
     let answer = trailers_only(StatusCode::OK, content_type, &mut no_metadata, &status);
     let _ = stream.send_headers(answer, true);

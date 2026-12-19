@@ -20,9 +20,9 @@ control-plane = []
 base64.workspace = true
 bytes.workspace = true
 futures-core.workspace = true
-grpc-compio = { version = "0.1.0", path = "../grpc-compio", features = ["tls"] }
-grpc-compio-fault = { version = "0.1.0", path = "../grpc-compio-fault" }
-grpc-compio-rls = { version = "0.1.0", path = "../grpc-compio-rls" }
+grpc-compio = { workspace = true, features = ["default", "tls"] }
+grpc-compio-fault.workspace = true
+grpc-compio-rls.workspace = true
 http.workspace = true
 prost.workspace = true
 prost-types.workspace = true
@@ -33,10 +33,10 @@ tracing.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true
-grpc-compio-health = { path = "../grpc-compio-health" }
+grpc-compio-health = { workspace = true, features = ["default"] }
 
 [build-dependencies]
-grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
+grpc-compio-build.workspace = true
 prost-build.workspace = true
 
 [lints]

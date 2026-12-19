@@ -190,7 +190,7 @@ impl ChannelSim {
     ) -> Self {
         let config = Self::config_of(update, registry);
         let endpoints = Self::endpoints_of(update);
-        let mut lb = config.build(3);
+        let mut lb = config.build(&BuildContext::detached(3));
         let mut out = Output::default();
         let now = grpc_compio::rt::now();
         lb.update(

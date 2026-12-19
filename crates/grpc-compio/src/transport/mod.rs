@@ -14,21 +14,21 @@ pub(crate) mod tcp;
 #[cfg(feature = "tls")]
 pub(crate) mod tls;
 
-pub use error::Error;
 /// The rustls grpc-compio's TLS is built on, for configs made with
 /// [`ServerTlsConfig::from_rustls`] and [`ClientTlsConfig::from_rustls`]:
 /// build them with this version.
 #[cfg(feature = "tls")]
 pub use rustls;
 #[cfg(feature = "server")]
-pub use crate::server::gate::{Admission, CallFilter, ConnectionGate, Drain, IncomingCall, IncomingConnection};
+pub use crate::server::gate::{
+    Admission, CallFilter, ConnectionGate, Drain, IncomingCall, IncomingConnection,
+};
+pub use error::Error;
 /// A DER-encoded X.509 certificate, as [`Request::peer_certs`](crate::Request::peer_certs)
 /// returns them.
 #[cfg(feature = "tls")]
 pub use rustls::pki_types::CertificateDer;
 pub use tcp::TcpKeepalive;
-#[cfg(all(feature = "tls", feature = "server"))]
-pub use tls::{ServerTlsConfig, ServerTransportSecurity};
 #[cfg(feature = "tls")]
 pub use tls::{
     Certificate, CertificateProvider, CertificateStore, Identity, KeyMaterial, PemFileWatcher,
@@ -36,6 +36,8 @@ pub use tls::{
 };
 #[cfg(all(feature = "tls", feature = "client"))]
 pub use tls::{ClientTlsConfig, SanMatchers, ServerNameCheck, SubjectAltNames, TransportSecurity};
+#[cfg(all(feature = "tls", feature = "server"))]
+pub use tls::{ServerTlsConfig, ServerTransportSecurity};
 
 // The server lives in `crate::server`; these are its public paths.
 #[cfg(feature = "server")]

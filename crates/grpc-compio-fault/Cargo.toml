@@ -12,7 +12,7 @@ keywords = ["grpc", "fault-injection", "testing", "compio"]
 categories.workspace = true
 
 [dependencies]
-grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
+grpc-compio = { workspace = true, features = ["default"] }
 
 [dev-dependencies]
 prost.workspace = true

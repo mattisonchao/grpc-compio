@@ -152,6 +152,10 @@ use grpc_compio::service::CallSpan as _;
 use grpc_compio::service::CallType as _;
 use grpc_compio::service::InterceptedService as _;
 use grpc_compio::service::Interceptor as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::Admission as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::CallFilter as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Certificate as _;
 #[cfg(feature = "tls")]
@@ -160,8 +164,12 @@ use grpc_compio::transport::CertificateDer as _;
 use grpc_compio::transport::Channel as _;
 #[cfg(all(feature = "client", feature = "tls"))]
 use grpc_compio::transport::ClientTlsConfig as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::ConnectionGate as _;
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 use grpc_compio::transport::CoreIndex as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::Drain as _;
 #[cfg(feature = "client")]
 use grpc_compio::transport::Endpoint as _;
 use grpc_compio::transport::Error as _;
@@ -169,6 +177,10 @@ use grpc_compio::transport::Error as _;
 use grpc_compio::transport::HandlerPanics as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Identity as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::IncomingCall as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::IncomingConnection as _;
 #[cfg(feature = "server")]
 use grpc_compio::transport::Listener as _;
 #[cfg(feature = "server")]
@@ -181,6 +193,8 @@ use grpc_compio::transport::Router as _;
 use grpc_compio::transport::Server as _;
 #[cfg(all(feature = "server", feature = "tls"))]
 use grpc_compio::transport::ServerTlsConfig as _;
+#[cfg(all(feature = "server", feature = "tls"))]
+use grpc_compio::transport::ServerTransportSecurity as _;
 use grpc_compio::transport::TcpKeepalive as _;
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 use grpc_compio::transport::serve_per_core as _;

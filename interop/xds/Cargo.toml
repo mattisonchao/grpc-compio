@@ -14,13 +14,13 @@ path = "src/main.rs"
 
 [dependencies]
 compio = { workspace = true, features = ["macros"] }
-grpc-compio = { path = "../../grpc-compio" }
-grpc-compio-xds = { path = "../../grpc-compio-xds", features = ["control-plane"] }
+grpc-compio = { workspace = true, features = ["default", "tls"] }
+grpc-compio-xds = { workspace = true, features = ["control-plane"] }
 prost.workspace = true
 rcgen.workspace = true
 
 [build-dependencies]
-grpc-compio-build = { path = "../../grpc-compio-build" }
+grpc-compio-build.workspace = true
 
 [lints]
 workspace = true

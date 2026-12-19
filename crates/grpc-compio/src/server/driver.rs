@@ -18,7 +18,6 @@ use tracing::Instrument;
 use super::builder::{CallSource, Config, PeerCerts, Routes, prepare, refuse_call, start_call};
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
-use crate::transport::Error;
 #[cfg(feature = "tls")]
 use super::gate::TlsChoice;
 use super::gate::{Admission, CallFilter, DrainInner, IncomingCall, IncomingConnection};
@@ -373,6 +372,7 @@ where
 
 /// Runs one connection's owner: the HTTP/2 handshake, then its calls,
 /// until the client closes it, it fails, or its state machine closes it.
+#[allow(clippy::too_many_arguments)]
 async fn run_connection<I>(
     io: I,
     info: ConnectInfo,

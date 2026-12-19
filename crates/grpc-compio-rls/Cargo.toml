@@ -12,7 +12,7 @@ keywords = ["grpc", "rls", "load-balancing", "compio"]
 categories.workspace = true
 
 [dependencies]
-grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
+grpc-compio = { workspace = true, features = ["default"] }
 http.workspace = true
 prost.workspace = true
 prost-types.workspace = true
@@ -20,7 +20,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [build-dependencies]
-grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
+grpc-compio-build.workspace = true
 
 [dev-dependencies]
 prost.workspace = true
