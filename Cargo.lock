@@ -1285,10 +1285,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "grpc-compio-sim"
-version = "0.7.0"
-
-[[package]]
 name = "grpc-compio-xds"
 version = "0.7.0"
 dependencies = [
