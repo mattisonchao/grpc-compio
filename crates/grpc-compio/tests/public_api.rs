@@ -153,10 +153,14 @@ use grpc_compio::service::Interceptor as _;
 use grpc_compio::transport::Certificate as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::CertificateDer as _;
+#[cfg(feature = "client")]
+use grpc_compio::transport::Channel as _;
 #[cfg(all(feature = "client", feature = "tls"))]
 use grpc_compio::transport::ClientTlsConfig as _;
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 use grpc_compio::transport::CoreIndex as _;
+#[cfg(feature = "client")]
+use grpc_compio::transport::Endpoint as _;
 use grpc_compio::transport::Error as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Identity as _;

@@ -31,3 +31,7 @@ pub use crate::server::builder::{Router, Server};
 pub use crate::server::listener::{Listener, ListenerOptions};
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 pub use crate::server::per_core::{CoreIndex, PerCoreServer, serve_per_core};
+
+// The client lives in `crate::client`; tonic also names these here.
+#[cfg(feature = "client")]
+pub use crate::client::{Channel, Endpoint};
