@@ -59,7 +59,8 @@ impl Default for Registry {
     /// `pick_first`, `round_robin`, `ring_hash_experimental`,
     /// `least_request_experimental`, `weighted_round_robin`,
     /// `outlier_detection_experimental`, `priority_experimental`,
-    /// `weighted_target_experimental` and `random_subsetting_experimental`.
+    /// `weighted_target_experimental`, `wrr_locality_experimental` and
+    /// `random_subsetting_experimental`.
     fn default() -> Self {
         let mut registry = Registry {
             builders: HashMap::new(),
@@ -73,6 +74,7 @@ impl Default for Registry {
         registry.register(super::priority::Builder);
         registry.register(super::weighted_target::Builder);
         registry.register(super::random_subsetting::Builder);
+        registry.register(super::wrr_locality::Builder);
         registry
     }
 }
@@ -278,6 +280,7 @@ mod tests {
             "priority_experimental",
             "weighted_target_experimental",
             "random_subsetting_experimental",
+            "wrr_locality_experimental",
         ] {
             assert!(registry.get(name).is_some(), "{name}");
         }

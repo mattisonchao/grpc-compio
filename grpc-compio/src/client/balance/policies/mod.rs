@@ -191,6 +191,7 @@ mod ring_hash;
 mod round_robin;
 mod weighted_round_robin;
 mod weighted_target;
+mod wrr_locality;
 mod xxhash;
 
 #[cfg(test)]
