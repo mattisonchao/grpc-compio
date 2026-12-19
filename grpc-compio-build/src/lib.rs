@@ -23,8 +23,8 @@
  */
 // Adapted from tonic-build 0.14.11 src/lib.rs for grpc-compio.
 
-//! Code generation for [grpc-compio] services from `.proto` files, similar
-//! to tonic-build.
+//! Code generation for [grpc-compio] servers and clients from `.proto`
+//! files, similar to tonic-build.
 //!
 //! Add it as a build dependency and run it from `build.rs`:
 //!
@@ -32,6 +32,7 @@
 //! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     grpc_compio_build::configure()
 //!         .build_server(true)
+//!         .build_client(true)
 //!         .compile_protos(&["proto/helloworld.proto"], &["proto"])?;
 //!     Ok(())
 //! }
@@ -45,20 +46,21 @@
 //! }
 //! ```
 //!
-//! For each service, the generated module `foo_server` holds:
+//! For each service `Foo`, the generated code holds:
 //!
-//! - a trait `Foo` with one `async fn` per method. Implementations need no
-//!   `Send` or `Sync` and may hold `Rc` and `RefCell` state. A method whose
-//!   response streams has an associated type for its stream, such as
+//! - in the module `foo_server`, a trait `Foo` with one `async fn` per
+//!   method, and `FooServer<T>`, which serves a `Foo` and is passed to
+//!   `Server::add_service`. Implementations need no `Send` or `Sync` and may
+//!   hold `Rc` and `RefCell` state. A method whose response streams has an
+//!   associated type for its stream, such as
 //!   `type ListFeaturesStream: Stream<Item = Result<Feature, Status>>`.
-//! - `FooServer<T>`, which serves a `Foo` and is passed to
-//!   `Server::add_service`.
+//! - in the module `foo_client`, `FooClient<T>`, with `connect` (for a
+//!   `grpc_compio::client::Channel`), `new` and one method per RPC. Methods
+//!   take `&self`, so one client can run many calls at once.
 //!
 //! Message types come from [`prost-build`], as with tonic. The crate that
 //! includes the generated code depends on `grpc-compio` and `prost` (and
 //! `prost-types` if it uses well-known types).
-//!
-//! Client generation is not supported yet.
 //!
 //! # `protoc`
 //!
@@ -84,6 +86,8 @@ use proc_macro2::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenS
 use quote::TokenStreamExt;
 
 mod builder;
+/// Service code generation for clients.
+mod client;
 mod code_gen;
 /// Service code generation for servers.
 mod server;

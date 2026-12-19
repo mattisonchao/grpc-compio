@@ -51,8 +51,9 @@ const DEFAULT_CODEC_PATH: &str = "grpc_compio::codec::ProstCodec";
 /// Use [`compile_protos`] instead if you don't need to tweak anything.
 pub fn configure() -> Builder {
     Builder {
-        build_client: false,
+        build_client: true,
         build_server: true,
+        build_transport: true,
         file_descriptor_set_path: None,
         skip_protoc_run: false,
         out_dir: None,
@@ -65,6 +66,7 @@ pub fn configure() -> Builder {
         btree_map: None,
         bytes: None,
         server_attributes: Attributes::default(),
+        client_attributes: Attributes::default(),
         proto_path: "super".to_string(),
         compile_well_known_types: false,
         emit_package: true,
@@ -308,8 +310,11 @@ fn is_google_type(ty: &str) -> bool {
 /// Service generator that is compatible with prost-build
 #[derive(Debug)]
 struct ServiceGenerator {
+    build_client: bool,
     build_server: bool,
+    build_transport: bool,
     server_attributes: Attributes,
+    client_attributes: Attributes,
     emit_package: bool,
     generate_default_stubs: bool,
     proto_path: String,
@@ -320,10 +325,6 @@ struct ServiceGenerator {
 
 impl prost_build::ServiceGenerator for ServiceGenerator {
     fn generate(&mut self, service: Service, buf: &mut String) {
-        if !self.build_server {
-            return;
-        }
-
         let prost_service = ProstService::new(service, self.codec_path.clone());
 
         let mut builder = CodeGenBuilder::new();
@@ -332,9 +333,20 @@ impl prost_build::ServiceGenerator for ServiceGenerator {
             .compile_well_known_types(self.compile_well_known_types)
             .disable_comments(self.disable_comments.clone())
             .generate_default_stubs(self.generate_default_stubs)
-            .attributes(self.server_attributes.clone());
+            .build_transport(self.build_transport);
 
-        let tokens = builder.generate_server(&prost_service, &self.proto_path);
+        let mut tokens = proc_macro2::TokenStream::new();
+        if self.build_server {
+            builder.attributes(self.server_attributes.clone());
+            tokens.extend(builder.generate_server(&prost_service, &self.proto_path));
+        }
+        if self.build_client {
+            builder.attributes(self.client_attributes.clone());
+            tokens.extend(builder.generate_client(&prost_service, &self.proto_path));
+        }
+        if tokens.is_empty() {
+            return;
+        }
         let formatted = prettyplease::unparse(&syn::parse2(tokens).unwrap());
         buf.push_str(&formatted);
     }
@@ -345,6 +357,7 @@ impl prost_build::ServiceGenerator for ServiceGenerator {
 pub struct Builder {
     build_client: bool,
     build_server: bool,
+    build_transport: bool,
     file_descriptor_set_path: Option<PathBuf>,
     skip_protoc_run: bool,
     out_dir: Option<PathBuf>,
@@ -357,6 +370,7 @@ pub struct Builder {
     btree_map: Option<Vec<String>>,
     bytes: Option<Vec<String>>,
     server_attributes: Attributes,
+    client_attributes: Attributes,
     proto_path: String,
     compile_well_known_types: bool,
     emit_package: bool,
@@ -371,11 +385,7 @@ pub struct Builder {
 }
 
 impl Builder {
-    /// Enable or disable gRPC client code generation.
-    ///
-    /// Client generation is not supported yet: compiling with it enabled
-    /// fails with an [`io::ErrorKind::Unsupported`] error. The default is
-    /// `false`.
+    /// Enable or disable gRPC client code generation. The default is `true`.
     pub fn build_client(mut self, enable: bool) -> Self {
         self.build_client = enable;
         self
@@ -384,6 +394,13 @@ impl Builder {
     /// Enable or disable gRPC server code generation. The default is `true`.
     pub fn build_server(mut self, enable: bool) -> Self {
         self.build_server = enable;
+        self
+    }
+
+    /// Enable or disable generating `connect` on clients, which makes a
+    /// client of a `grpc_compio::client::Channel`. The default is `true`.
+    pub fn build_transport(mut self, enable: bool) -> Self {
+        self.build_transport = enable;
         self
     }
 
@@ -495,6 +512,26 @@ impl Builder {
     /// `prost_build::Config.message_attribute`
     pub fn server_attribute<P: AsRef<str>, A: AsRef<str>>(mut self, path: P, attribute: A) -> Self {
         self.server_attributes
+            .push_struct(path.as_ref(), attribute.as_ref());
+        self
+    }
+
+    /// Add additional attribute to matched client `mod`s. Passed directly to
+    /// `prost_build::Config.message_attribute`
+    pub fn client_mod_attribute<P: AsRef<str>, A: AsRef<str>>(
+        mut self,
+        path: P,
+        attribute: A,
+    ) -> Self {
+        self.client_attributes
+            .push_mod(path.as_ref(), attribute.as_ref());
+        self
+    }
+
+    /// Add additional attribute to matched service clients. Passed directly to
+    /// `prost_build::Config.message_attribute`
+    pub fn client_attribute<P: AsRef<str>, A: AsRef<str>>(mut self, path: P, attribute: A) -> Self {
+        self.client_attributes
             .push_struct(path.as_ref(), attribute.as_ref());
         self
     }
@@ -689,33 +726,17 @@ impl Builder {
 
     /// Turn the builder into a `ServiceGenerator` ready to be passed to `prost-build`s
     /// `Config::service_generator`.
-    ///
-    /// # Panics
-    ///
-    /// If client generation is enabled, which is not supported yet.
     pub fn service_generator(self) -> Box<dyn prost_build::ServiceGenerator> {
-        if let Err(err) = self.check() {
-            panic!("{err}");
-        }
         Box::new(self.into_generator())
-    }
-
-    /// Fails if the builder asks for something not supported yet.
-    fn check(&self) -> io::Result<()> {
-        if self.build_client {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "grpc-compio-build: client generation is not supported yet; \
-                 call `.build_client(false)`",
-            ));
-        }
-        Ok(())
     }
 
     fn into_generator(self) -> ServiceGenerator {
         ServiceGenerator {
+            build_client: self.build_client,
             build_server: self.build_server,
+            build_transport: self.build_transport,
             server_attributes: self.server_attributes,
+            client_attributes: self.client_attributes,
             emit_package: self.emit_package,
             generate_default_stubs: self.generate_default_stubs,
             proto_path: self.proto_path,
@@ -728,7 +749,6 @@ impl Builder {
     /// Applies the builder's settings to `config`. The returned guard
     /// resets [`NON_PATH_TYPE_ALLOWLIST`] when dropped.
     fn setup(self, config: &mut Config) -> io::Result<Defer> {
-        self.check()?;
         let defer_guard = Defer;
 
         let out_dir = if let Some(out_dir) = self.out_dir.as_ref() {
@@ -808,7 +828,7 @@ impl Builder {
             config.skip_protoc_run();
         }
 
-        if self.build_server {
+        if self.build_client || self.build_server {
             config.service_generator(Box::new(self.into_generator()));
         }
 

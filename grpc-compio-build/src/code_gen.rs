@@ -26,7 +26,7 @@
 //! Generic code generation for gRPC services.
 //!
 //! This module provides the generic infrastructure for generating
-//! server code from service definitions.
+//! client and server code from service definitions.
 
 use std::collections::HashSet;
 
@@ -34,7 +34,7 @@ use proc_macro2::TokenStream;
 
 use crate::{Attributes, Service};
 
-/// Builder for the generic code generation of servers.
+/// Builder for the generic code generation of clients and servers.
 #[derive(Debug)]
 pub struct CodeGenBuilder {
     emit_package: bool,
@@ -42,6 +42,7 @@ pub struct CodeGenBuilder {
     attributes: Attributes,
     disable_comments: HashSet<String>,
     generate_default_stubs: bool,
+    build_transport: bool,
 }
 
 impl CodeGenBuilder {
@@ -84,6 +85,29 @@ impl CodeGenBuilder {
         self
     }
 
+    /// Enable or disable generating `connect` on clients, which makes a
+    /// client of a `grpc_compio::client::Channel`.
+    pub fn build_transport(&mut self, build_transport: bool) -> &mut Self {
+        self.build_transport = build_transport;
+        self
+    }
+
+    /// Generate client code based on `Service`.
+    ///
+    /// This takes some `Service` and will generate a `TokenStream` that contains
+    /// a public module with the generated client.
+    pub fn generate_client(&self, service: &impl Service, proto_path: &str) -> TokenStream {
+        crate::client::generate_internal(
+            service,
+            self.emit_package,
+            proto_path,
+            self.compile_well_known_types,
+            self.build_transport,
+            &self.attributes,
+            &self.disable_comments,
+        )
+    }
+
     /// Generate server code based on `Service`.
     ///
     /// This takes some `Service` and will generate a `TokenStream` that contains
@@ -109,6 +133,7 @@ impl Default for CodeGenBuilder {
             attributes: Attributes::default(),
             disable_comments: HashSet::default(),
             generate_default_stubs: false,
+            build_transport: true,
         }
     }
 }
