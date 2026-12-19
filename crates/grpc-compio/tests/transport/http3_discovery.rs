@@ -1,8 +1,8 @@
 //! HTTP/3 discovery on the client: a server advertises HTTP/3 with
 //! `alt-svc` on its h2 responses, and new connections to it go over
 //! HTTP/3; when QUIC fails (UDP blocked), calls stay on h2, and HTTP/3 is
-//! tried again only after a backoff. On compio only: the deterministic
-//! runtime has no UDP.
+//! tried again only after a backoff. On compio and compio-sim; the
+//! deterministic runtime has no UDP.
 //!
 //! The h2 server here answers "h2" and advertises an HTTP/3 port where
 //! either an HTTP/3 server answering "h3" listens, or nothing answers.
@@ -12,8 +12,10 @@
 use crate::certs;
 use crate::common;
 
-use std::net::{SocketAddr, UdpSocket};
-use std::time::{Duration, Instant};
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use compio::net::UdpSocket;
 
 use common::Trigger;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
@@ -87,12 +89,11 @@ impl Servers {
     }
 }
 
-/// An h2 server advertising `h3_port`, and, with `serve_h3`, an HTTP/3
-/// server on it.
-async fn start(h3: &UdpSocket, serve_h3: bool) -> Servers {
+/// An h2 server advertising `h3_port`, and, given `h3` (bound to that
+/// port), an HTTP/3 server on it.
+async fn start(h3_port: u16, h3: Option<UdpSocket>) -> Servers {
     let pki = certs::Pki::new();
     let stops = vec![Trigger::default(), Trigger::default()];
-    let h3_port = h3.local_addr().unwrap().port();
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
         .await
         .unwrap();
@@ -106,7 +107,7 @@ async fn start(h3: &UdpSocket, serve_h3: bool) -> Servers {
             })
             .serve_with_listener(listener, stops[0].clone().wait()),
     )];
-    if serve_h3 {
+    if let Some(h3) = h3 {
         let mut server = Server::builder().tls_config(pki.server()).unwrap();
         serving.push(rt::spawn(
             server
@@ -114,7 +115,7 @@ async fn start(h3: &UdpSocket, serve_h3: bool) -> Servers {
                     name: "h3",
                     h3_port: None,
                 })
-                .serve_http3_with_socket(h3.try_clone().unwrap(), stops[1].clone().wait()),
+                .serve_http3_with_compio_socket(h3, stops[1].clone().wait()),
         ));
     }
     Servers {
@@ -139,9 +140,10 @@ async fn who(c: &Client<Channel>) -> String {
 
 #[test]
 fn new_calls_move_to_advertised_http3() {
-    rt::block_on(async {
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let servers = start(&socket, true).await;
+    rt::test(|| async {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let servers = start(port, Some(socket)).await;
         let c = servers.client();
         // The first call learns of HTTP/3 over h2.
         assert_eq!(who(&c).await, "h2");
@@ -156,9 +158,10 @@ fn new_calls_move_to_advertised_http3() {
 
 #[test]
 fn http3_false_stays_on_h2() {
-    rt::block_on(async {
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let servers = start(&socket, true).await;
+    rt::test(|| async {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let servers = start(port, Some(socket)).await;
         let endpoint = Endpoint::from_shared(format!("https://{}", servers.h2))
             .unwrap()
             .http3(false)
@@ -175,10 +178,15 @@ fn http3_false_stays_on_h2() {
 
 /// Datagrams that reached the black hole so far: each QUIC attempt sends
 /// some.
-fn datagrams(hole: &UdpSocket) -> usize {
-    let mut buf = [0u8; 2048];
+async fn datagrams(hole: &UdpSocket) -> usize {
     let mut n = 0;
-    while hole.recv_from(&mut buf).is_ok() {
+    // Until none is waiting.
+    while let Ok(received) =
+        rt::timeout(Duration::from_millis(10), hole.recv_from(vec![0u8; 2048])).await
+    {
+        if received.0.is_err() {
+            break;
+        }
         n += 1;
     }
     n
@@ -186,40 +194,46 @@ fn datagrams(hole: &UdpSocket) -> usize {
 
 #[test]
 fn udp_blocked_falls_back_to_h2_and_backs_off() {
-    rt::block_on(async {
+    rt::test(|| async {
         // Nothing answers on the advertised HTTP/3 port.
-        let hole = UdpSocket::bind("127.0.0.1:0").unwrap();
-        hole.set_nonblocking(true).unwrap();
-        let servers = start(&hole, false).await;
+        let hole = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let servers = start(hole.local_addr().unwrap().port(), None).await;
         let c = servers.client();
         assert_eq!(who(&c).await, "h2");
         // The next call tries HTTP/3, which gets no answer, and goes on h2
         // within the connect timeout.
-        let start = Instant::now();
+        let start = rt::now();
         assert_eq!(who(&c).await, "h2");
         assert!(
-            start.elapsed() < Duration::from_secs(2),
+            (rt::now() - start) < Duration::from_secs(2),
             "{:?}",
-            start.elapsed()
+            (rt::now() - start)
         );
-        assert!(datagrams(&hole) > 0, "HTTP/3 was tried");
+        assert!(datagrams(&hole).await > 0, "HTTP/3 was tried");
         // During the backoff, calls stay on h2 without trying again.
-        let start = Instant::now();
+        let start = rt::now();
         for _ in 0..5 {
             assert_eq!(who(&c).await, "h2");
         }
         assert!(
-            start.elapsed() < Duration::from_millis(250),
+            (rt::now() - start) < Duration::from_millis(250),
             "{:?}",
-            start.elapsed()
+            (rt::now() - start)
         );
-        assert_eq!(datagrams(&hole), 0, "no HTTP/3 attempt during the backoff");
+        assert_eq!(
+            datagrams(&hole).await,
+            0,
+            "no HTTP/3 attempt during the backoff"
+        );
         // After it (1 s), the next advertisement tries HTTP/3 again; calls
         // still succeed on h2.
         rt::sleep(Duration::from_millis(1100)).await;
         assert_eq!(who(&c).await, "h2");
         assert_eq!(who(&c).await, "h2");
-        assert!(datagrams(&hole) > 0, "HTTP/3 tried again after the backoff");
+        assert!(
+            datagrams(&hole).await > 0,
+            "HTTP/3 tried again after the backoff"
+        );
         c.inner().close();
         servers.stop().await;
     });
