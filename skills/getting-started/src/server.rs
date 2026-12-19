@@ -1,7 +1,7 @@
 //! The helloworld server: answers `SayHello` on `[::1]:50051`.
 //!
 //! ```text
-//! cargo run -p examples --bin helloworld-server
+//! cargo run -p skill-getting-started --bin helloworld-server
 //! ```
 
 use std::cell::Cell;

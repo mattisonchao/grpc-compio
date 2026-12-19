@@ -1,7 +1,7 @@
 //! The helloworld client: calls `SayHello` on the server at `[::1]:50051`.
 //!
 //! ```text
-//! cargo run -p examples --bin helloworld-client
+//! cargo run -p skill-getting-started --bin helloworld-client
 //! ```
 
 use grpc_compio::Request;

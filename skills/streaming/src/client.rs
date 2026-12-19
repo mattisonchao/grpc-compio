@@ -2,7 +2,7 @@
 //! `[::1]:10000`.
 //!
 //! ```text
-//! cargo run -p examples --bin routeguide-client
+//! cargo run -p skill-streaming --bin routeguide-client
 //! ```
 
 use futures_util::stream;

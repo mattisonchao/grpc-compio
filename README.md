@@ -81,7 +81,7 @@ grpc-compio-build = "0.1"
 
 Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use.
 
-Next: the [quickstart](skills/getting-started/SKILL.md) builds a server and a client, and [`examples/`](examples) has complete programs.
+Next: [getting started](skills/getting-started/SKILL.md) builds a server and a client, and every [skill](skills/README.md) comes with runnable code.
 
 ### Contributing
 

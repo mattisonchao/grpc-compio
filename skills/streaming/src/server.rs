@@ -1,7 +1,7 @@
 //! The route guide server on `[::1]:10000`: all four kinds of method.
 //!
 //! ```text
-//! cargo run -p examples --bin routeguide-server
+//! cargo run -p skill-streaming --bin routeguide-server
 //! ```
 
 use std::cell::RefCell;
