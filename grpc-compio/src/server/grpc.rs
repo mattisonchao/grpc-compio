@@ -14,8 +14,8 @@ use crate::codec::{
     encode_message,
 };
 use crate::metadata::MetadataMap;
-use crate::server::Call;
 use crate::response::take_trailers;
+use crate::server::Call;
 use crate::{Code, Request, Response, Status};
 
 /// Runs calls of one method with codec `C`: decodes requests, calls the

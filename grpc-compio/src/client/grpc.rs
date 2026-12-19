@@ -119,7 +119,9 @@ impl<T: GrpcService> Grpc<T> {
         }
     }
 
-    /// A unary call: one request message, one response message.
+    /// A unary call: one request message, one response message. The
+    /// response's trailing metadata is in [`Response::trailers`], and also
+    /// merged into its metadata, as tonic does.
     pub async fn unary<C: Codec>(
         &self,
         request: Request<C::Encode>,
@@ -134,11 +136,11 @@ impl<T: GrpcService> Grpc<T> {
         let headers = self.headers(&stream).await?;
         let bytes = stream.single_message().await?;
         let message = decode_message(&mut codec.decoder(), bytes)?;
-        Ok(Response::from_parts(headers, message, Extensions::new()))
+        Ok(single_response(headers, message, &stream))
     }
 
     /// A client-streaming call: a stream of request messages, one response
-    /// message.
+    /// message. Trailers as for [`unary`](Grpc::unary).
     pub async fn client_streaming<S, C>(
         &self,
         request: Request<S>,
@@ -154,11 +156,12 @@ impl<T: GrpcService> Grpc<T> {
         let headers = self.headers(&stream).await?;
         let bytes = stream.single_message().await?;
         let message = decode_message(&mut codec.decoder(), bytes)?;
-        Ok(Response::from_parts(headers, message, Extensions::new()))
+        Ok(single_response(headers, message, &stream))
     }
 
     /// A server-streaming call: one request message, a stream of response
-    /// messages.
+    /// messages. The trailers come from [`Streaming::trailers`] once the
+    /// messages have ended.
     pub async fn server_streaming<C: Codec>(
         &self,
         request: Request<C::Encode>,
@@ -228,6 +231,23 @@ impl Sender {
             Some(_) => stream.send_compressed_message(bytes).await,
         }
     }
+}
+
+/// The response of a call whose response isn't a stream: its trailers, without
+/// the status, are its [`Response::trailers`], and, as tonic does, are merged
+/// into its metadata too.
+fn single_response<M>(mut metadata: MetadataMap, message: M, stream: &ClientStream) -> Response<M> {
+    let trailers = stream
+        .trailers()
+        .map(|trailers| MetadataMap::from_headers(trailers.into_sanitized_headers()));
+    if let Some(trailers) = &trailers {
+        metadata.merge(trailers.clone());
+    }
+    let mut response = Response::from_parts(metadata, message, Extensions::new());
+    if let Some(trailers) = trailers {
+        response.set_trailers(trailers);
+    }
+    response
 }
 
 /// Sends every message of `messages`, then ends the request. Stops early
