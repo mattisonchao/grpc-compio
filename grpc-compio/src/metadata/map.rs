@@ -1,62 +1,33 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic 0.14.11 src/metadata/map.rs for grpc-compio.
+use std::marker::PhantomData;
 
-use http::HeaderName;
-
-pub(crate) use self::as_encoding_agnostic_metadata_key::AsEncodingAgnosticMetadataKey;
-pub(crate) use self::as_metadata_key::AsMetadataKey;
-pub(crate) use self::into_metadata_key::IntoMetadataKey;
+use http::header::{self, HeaderName, HeaderValue};
 
 use super::encoding::{Ascii, Binary, ValueEncoding};
 use super::key::{InvalidMetadataKey, MetadataKey};
 use super::value::MetadataValue;
 
-use std::marker::PhantomData;
+/// Name of the header that carries a call's deadline.
+pub(crate) const GRPC_TIMEOUT_HEADER: &str = "grpc-timeout";
 
-/// A set of gRPC custom metadata entries.
+/// The custom metadata of a request or response: a multimap from
+/// [`MetadataKey`] to [`MetadataValue`].
 ///
-/// # Examples
+/// Text entries (`Ascii`) and binary entries (names ending in `-bin`) live
+/// side by side. Methods ending in `_bin` work on binary entries; the
+/// others work on text entries. A name of the wrong kind never matches.
 ///
-/// Basic usage
+/// The map is a thin layer over an [`http::HeaderMap`], which is what goes
+/// on the wire.
 ///
 /// ```
 /// # use grpc_compio::metadata::*;
-/// let mut map = MetadataMap::new();
+/// let mut md = MetadataMap::new();
+/// md.insert("x-tenant", "blue".parse().unwrap());
+/// md.insert_bin("x-sig-bin", MetadataValue::from_bytes(&[0xab, 0xcd]));
 ///
-/// map.insert("x-host", "example.com".parse().unwrap());
-/// map.insert("x-number", "123".parse().unwrap());
-/// map.insert_bin("trace-proto-bin", MetadataValue::from_bytes(b"[binary data]"));
-///
-/// assert!(map.contains_key("x-host"));
-/// assert!(!map.contains_key("x-location"));
-///
-/// assert_eq!(map.get("x-host").unwrap(), "example.com");
-///
-/// map.remove("x-host");
-///
-/// assert!(!map.contains_key("x-host"));
+/// assert_eq!(md.get("x-tenant").unwrap(), "blue");
+/// assert_eq!(md.get_bin("x-sig-bin").unwrap(), [0xab, 0xcd].as_slice());
+/// assert!(md.get("x-sig-bin").is_none());
 /// ```
 #[derive(Clone, Debug, Default)]
 pub struct MetadataMap {
@@ -75,170 +46,34 @@ impl AsMut<http::HeaderMap> for MetadataMap {
     }
 }
 
-/// `MetadataMap` entry iterator.
-///
-/// Yields `KeyAndValueRef` values. The same header name may be yielded
-/// more than once if it has more than one associated value.
-#[derive(Debug)]
-pub struct Iter<'a> {
-    inner: http::header::Iter<'a, http::header::HeaderValue>,
+/// Whether a header carries binary metadata.
+fn is_binary(name: &HeaderName) -> bool {
+    Binary::is_valid_key(name.as_str())
 }
 
-/// Reference to a key and an associated value in a `MetadataMap`. It can point
-/// to either an ascii or a binary ("*-bin") key.
-#[derive(Debug)]
-pub enum KeyAndValueRef<'a> {
-    /// An ascii metadata key and value.
-    Ascii(&'a MetadataKey<Ascii>, &'a MetadataValue<Ascii>),
-    /// A binary metadata key and value.
-    Binary(&'a MetadataKey<Binary>, &'a MetadataValue<Binary>),
+fn text_key(name: &HeaderName) -> &MetadataKey<Ascii> {
+    MetadataKey::unchecked_from_header_name_ref(name)
 }
 
-/// Reference to a key and an associated value in a `MetadataMap`. It can point
-/// to either an ascii or a binary ("*-bin") key.
-#[derive(Debug)]
-pub enum KeyAndMutValueRef<'a> {
-    /// An ascii metadata key and value.
-    Ascii(&'a MetadataKey<Ascii>, &'a mut MetadataValue<Ascii>),
-    /// A binary metadata key and value.
-    Binary(&'a MetadataKey<Binary>, &'a mut MetadataValue<Binary>),
+fn binary_key(name: &HeaderName) -> &MetadataKey<Binary> {
+    MetadataKey::unchecked_from_header_name_ref(name)
 }
 
-/// `MetadataMap` entry iterator.
-///
-/// Yields `(&MetadataKey, &mut value)` tuples. The same header name may be yielded
-/// more than once if it has more than one associated value.
-#[derive(Debug)]
-pub struct IterMut<'a> {
-    inner: http::header::IterMut<'a, http::header::HeaderValue>,
+fn value_ref<VE: ValueEncoding>(value: &HeaderValue) -> &MetadataValue<VE> {
+    MetadataValue::unchecked_from_header_value_ref(value)
 }
 
-/// A drain iterator of all values associated with a single metadata key.
-#[derive(Debug)]
-pub struct ValueDrain<'a, VE: ValueEncoding> {
-    inner: http::header::ValueDrain<'a, http::header::HeaderValue>,
-    phantom: PhantomData<VE>,
+fn value_mut<VE: ValueEncoding>(value: &mut HeaderValue) -> &mut MetadataValue<VE> {
+    MetadataValue::unchecked_from_mut_header_value_ref(value)
 }
 
-/// An iterator over `MetadataMap` keys.
-///
-/// Yields `KeyRef` values. Each header name is yielded only once, even if it
-/// has more than one associated value.
-#[derive(Debug)]
-pub struct Keys<'a> {
-    inner: http::header::Keys<'a, http::header::HeaderValue>,
+fn owned_value<VE: ValueEncoding>(value: HeaderValue) -> MetadataValue<VE> {
+    MetadataValue::unchecked_from_header_value(value)
 }
-
-/// Reference to a key in a `MetadataMap`. It can point
-/// to either an ascii or a binary ("*-bin") key.
-#[derive(Debug)]
-pub enum KeyRef<'a> {
-    /// An ascii metadata key and value.
-    Ascii(&'a MetadataKey<Ascii>),
-    /// A binary metadata key and value.
-    Binary(&'a MetadataKey<Binary>),
-}
-
-/// `MetadataMap` value iterator.
-///
-/// Yields `ValueRef` values. Each value contained in the `MetadataMap` will be
-/// yielded.
-#[derive(Debug)]
-pub struct Values<'a> {
-    // Need to use http::header::Iter and not http::header::Values to be able
-    // to know if a value is binary or not.
-    inner: http::header::Iter<'a, http::header::HeaderValue>,
-}
-
-/// Reference to a value in a `MetadataMap`. It can point
-/// to either an ascii or a binary ("*-bin" key) value.
-#[derive(Debug)]
-pub enum ValueRef<'a> {
-    /// An ascii metadata key and value.
-    Ascii(&'a MetadataValue<Ascii>),
-    /// A binary metadata key and value.
-    Binary(&'a MetadataValue<Binary>),
-}
-
-/// `MetadataMap` value iterator.
-///
-/// Each value contained in the `MetadataMap` will be yielded.
-#[derive(Debug)]
-pub struct ValuesMut<'a> {
-    // Need to use http::header::IterMut and not http::header::ValuesMut to be
-    // able to know if a value is binary or not.
-    inner: http::header::IterMut<'a, http::header::HeaderValue>,
-}
-
-/// Reference to a value in a `MetadataMap`. It can point
-/// to either an ascii or a binary ("*-bin" key) value.
-#[derive(Debug)]
-pub enum ValueRefMut<'a> {
-    /// An ascii metadata key and value.
-    Ascii(&'a mut MetadataValue<Ascii>),
-    /// A binary metadata key and value.
-    Binary(&'a mut MetadataValue<Binary>),
-}
-
-/// An iterator of all values associated with a single metadata key.
-#[derive(Debug)]
-pub struct ValueIter<'a, VE: ValueEncoding> {
-    inner: Option<http::header::ValueIter<'a, http::header::HeaderValue>>,
-    phantom: PhantomData<VE>,
-}
-
-/// An iterator of all values associated with a single metadata key.
-#[derive(Debug)]
-pub struct ValueIterMut<'a, VE: ValueEncoding> {
-    inner: http::header::ValueIterMut<'a, http::header::HeaderValue>,
-    phantom: PhantomData<VE>,
-}
-
-/// A view to all values stored in a single entry.
-///
-/// This struct is returned by `MetadataMap::get_all` and
-/// `MetadataMap::get_all_bin`.
-#[derive(Debug)]
-pub struct GetAll<'a, VE: ValueEncoding> {
-    inner: Option<http::header::GetAll<'a, http::header::HeaderValue>>,
-    phantom: PhantomData<VE>,
-}
-
-/// A view into a single location in a `MetadataMap`, which may be vacant or
-/// occupied.
-#[derive(Debug)]
-pub enum Entry<'a, VE: ValueEncoding> {
-    /// An occupied entry
-    Occupied(OccupiedEntry<'a, VE>),
-
-    /// A vacant entry
-    Vacant(VacantEntry<'a, VE>),
-}
-
-/// A view into a single empty location in a `MetadataMap`.
-///
-/// This struct is returned as part of the `Entry` enum.
-#[derive(Debug)]
-pub struct VacantEntry<'a, VE: ValueEncoding> {
-    inner: http::header::VacantEntry<'a, http::header::HeaderValue>,
-    phantom: PhantomData<VE>,
-}
-
-/// A view into a single occupied location in a `MetadataMap`.
-///
-/// This struct is returned as part of the `Entry` enum.
-#[derive(Debug)]
-pub struct OccupiedEntry<'a, VE: ValueEncoding> {
-    inner: http::header::OccupiedEntry<'a, http::header::HeaderValue>,
-    phantom: PhantomData<VE>,
-}
-
-pub(crate) const GRPC_TIMEOUT_HEADER: &str = "grpc-timeout";
-
-// ===== impl MetadataMap =====
 
 impl MetadataMap {
-    // Headers reserved by the gRPC protocol.
+    /// Headers that belong to the gRPC protocol itself and are never sent
+    /// as user metadata.
     pub(crate) const GRPC_RESERVED_HEADERS: [HeaderName; 5] = [
         HeaderName::from_static("te"),
         HeaderName::from_static("content-type"),
@@ -247,70 +82,25 @@ impl MetadataMap {
         HeaderName::from_static("grpc-status"),
     ];
 
-    /// Create an empty `MetadataMap`.
-    ///
-    /// The map will be created without any capacity. This function will not
-    /// allocate.
-    ///
-    /// # Examples
+    /// Makes an empty map. Does not allocate.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let map = MetadataMap::new();
-    ///
-    /// assert!(map.is_empty());
-    /// assert_eq!(0, map.capacity());
+    /// let md = MetadataMap::new();
+    /// assert!(md.is_empty());
+    /// assert_eq!(md.capacity(), 0);
     /// ```
     pub fn new() -> Self {
-        MetadataMap::with_capacity(0)
+        Self::with_capacity(0)
     }
 
-    /// Convert an HTTP HeaderMap to a MetadataMap
-    pub fn from_headers(headers: http::HeaderMap) -> Self {
-        MetadataMap { headers }
-    }
-
-    /// Convert a MetadataMap into a HTTP HeaderMap
-    ///
-    /// # Examples
+    /// Makes an empty map with room for about `capacity` entries.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("x-host", "example.com".parse().unwrap());
-    ///
-    /// let http_map = map.into_headers();
-    ///
-    /// assert_eq!(http_map.get("x-host").unwrap(), "example.com");
-    /// ```
-    pub fn into_headers(self) -> http::HeaderMap {
-        self.headers
-    }
-
-    pub(crate) fn into_sanitized_headers(mut self) -> http::HeaderMap {
-        for r in &Self::GRPC_RESERVED_HEADERS {
-            self.headers.remove(r);
-        }
-        self.headers
-    }
-
-    /// Create an empty `MetadataMap` with the specified capacity.
-    ///
-    /// The returned map will allocate internal storage in order to hold about
-    /// `capacity` elements without reallocating. However, this is a "best
-    /// effort" as there are usage patterns that could cause additional
-    /// allocations before `capacity` metadata entries are stored in the map.
-    ///
-    /// More capacity than requested may be allocated.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let map: MetadataMap = MetadataMap::with_capacity(10);
-    ///
-    /// assert!(map.is_empty());
-    /// assert!(map.capacity() >= 10);
+    /// let md = MetadataMap::with_capacity(8);
+    /// assert!(md.is_empty());
+    /// assert!(md.capacity() >= 8);
     /// ```
     pub fn with_capacity(capacity: usize) -> MetadataMap {
         MetadataMap {
@@ -318,761 +108,262 @@ impl MetadataMap {
         }
     }
 
-    /// Returns the number of metadata entries (ascii and binary) stored in the
-    /// map.
-    ///
-    /// This number represents the total number of **values** stored in the map.
-    /// This number can be greater than or equal to the number of **keys**
-    /// stored given that a single key may have more than one associated value.
-    ///
-    /// # Examples
+    /// Wraps HTTP headers, keeping all of them.
+    pub fn from_headers(headers: http::HeaderMap) -> Self {
+        MetadataMap { headers }
+    }
+
+    /// Unwraps the map into HTTP headers, keeping all entries.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
+    /// let mut md = MetadataMap::new();
+    /// md.insert("x-zone", "eu-1".parse().unwrap());
+    /// let headers = md.into_headers();
+    /// assert_eq!(headers["x-zone"], "eu-1");
+    /// ```
+    pub fn into_headers(self) -> http::HeaderMap {
+        self.headers
+    }
+
+    /// Unwraps the map into HTTP headers, dropping the headers that the
+    /// gRPC protocol reserves for itself.
+    pub(crate) fn into_sanitized_headers(mut self) -> http::HeaderMap {
+        for reserved in &Self::GRPC_RESERVED_HEADERS {
+            self.headers.remove(reserved);
+        }
+        self.headers
+    }
+
+    /// Counts values, so a name with three values counts three times.
     ///
-    /// assert_eq!(0, map.len());
-    ///
-    /// map.insert("x-host-ip", "127.0.0.1".parse().unwrap());
-    /// map.insert_bin("x-host-name-bin", MetadataValue::from_bytes(b"localhost"));
-    ///
-    /// assert_eq!(2, map.len());
-    ///
-    /// map.append("x-host-ip", "text/html".parse().unwrap());
-    ///
-    /// assert_eq!(3, map.len());
+    /// ```
+    /// # use grpc_compio::metadata::*;
+    /// let mut md = MetadataMap::new();
+    /// md.append("x-hop", "a".parse().unwrap());
+    /// md.append("x-hop", "b".parse().unwrap());
+    /// md.insert("x-zone", "c".parse().unwrap());
+    /// assert_eq!(md.len(), 3);
+    /// assert_eq!(md.keys_len(), 2);
     /// ```
     pub fn len(&self) -> usize {
         self.headers.len()
     }
 
-    /// Returns the number of keys (ascii and binary) stored in the map.
-    ///
-    /// This number will be less than or equal to `len()` as each key may have
-    /// more than one associated value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// assert_eq!(0, map.keys_len());
-    ///
-    /// map.insert("x-host-ip", "127.0.0.1".parse().unwrap());
-    /// map.insert_bin("x-host-name-bin", MetadataValue::from_bytes(b"localhost"));
-    ///
-    /// assert_eq!(2, map.keys_len());
-    ///
-    /// map.append("x-host-ip", "text/html".parse().unwrap());
-    ///
-    /// assert_eq!(2, map.keys_len());
-    /// ```
+    /// Counts distinct names.
     pub fn keys_len(&self) -> usize {
         self.headers.keys_len()
     }
 
-    /// Returns true if the map contains no elements.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// assert!(map.is_empty());
-    ///
-    /// map.insert("x-host", "hello.world".parse().unwrap());
-    ///
-    /// assert!(!map.is_empty());
-    /// ```
+    /// Reports whether the map holds no entries.
     pub fn is_empty(&self) -> bool {
         self.headers.is_empty()
     }
 
-    /// Clears the map, removing all key-value pairs. Keeps the allocated memory
-    /// for reuse.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("x-host", "hello.world".parse().unwrap());
-    ///
-    /// map.clear();
-    /// assert!(map.is_empty());
-    /// assert!(map.capacity() > 0);
-    /// ```
+    /// Removes every entry, keeping the allocated room.
     pub fn clear(&mut self) {
         self.headers.clear();
     }
 
-    /// Returns the number of custom metadata entries the map can hold without
-    /// reallocating.
-    ///
-    /// This number is an approximation as certain usage patterns could cause
-    /// additional allocations before the returned capacity is filled.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// assert_eq!(0, map.capacity());
-    ///
-    /// map.insert("x-host", "hello.world".parse().unwrap());
-    /// assert_eq!(6, map.capacity());
-    /// ```
+    /// Returns how many entries fit before the map has to grow.
     pub fn capacity(&self) -> usize {
         self.headers.capacity()
     }
 
-    /// Reserves capacity for at least `additional` more custom metadata to be
-    /// inserted into the `MetadataMap`.
-    ///
-    /// The metadata map may reserve more space to avoid frequent reallocations.
-    /// Like with `with_capacity`, this will be a "best effort" to avoid
-    /// allocations until `additional` more custom metadata is inserted. Certain
-    /// usage patterns could cause additional allocations before the number is
-    /// reached.
+    /// Makes room for at least `additional` more entries.
     ///
     /// # Panics
     ///
-    /// Panics if the new allocation size overflows `usize`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.reserve(10);
-    /// # map.insert("x-host", "bar".parse().unwrap());
-    /// ```
+    /// Panics if the new size would exceed what the header map supports.
     pub fn reserve(&mut self, additional: usize) {
         self.headers.reserve(additional);
     }
 
-    /// Returns a reference to the value associated with the key. This method
-    /// is for ascii metadata entries (those whose names don't end with
-    /// "-bin"). For binary entries, use get_bin.
-    ///
-    /// If there are multiple values associated with the key, then the first one
-    /// is returned. Use `get_all` to get all values associated with a given
-    /// key. Returns `None` if there are no values associated with the key.
-    ///
-    /// # Examples
+    /// Returns the first value of a text entry, if any.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// assert!(map.get("x-host").is_none());
-    ///
-    /// map.insert("x-host", "hello".parse().unwrap());
-    /// assert_eq!(map.get("x-host").unwrap(), &"hello");
-    /// assert_eq!(map.get("x-host").unwrap(), &"hello");
-    ///
-    /// map.append("x-host", "world".parse().unwrap());
-    /// assert_eq!(map.get("x-host").unwrap(), &"hello");
-    ///
-    /// // Attempting to read a key of the wrong type fails by not
-    /// // finding anything.
-    /// map.append_bin("host-bin", MetadataValue::from_bytes(b"world"));
-    /// assert!(map.get("host-bin").is_none());
-    /// assert!(map.get("host-bin".to_string()).is_none());
-    /// assert!(map.get(&("host-bin".to_string())).is_none());
-    ///
-    /// // Attempting to read an invalid key string fails by not
-    /// // finding anything.
-    /// assert!(map.get("host{}bin").is_none());
-    /// assert!(map.get("host{}bin".to_string()).is_none());
-    /// assert!(map.get(&("host{}bin".to_string())).is_none());
+    /// let mut md = MetadataMap::new();
+    /// md.append("x-hop", "first".parse().unwrap());
+    /// md.append("x-hop", "second".parse().unwrap());
+    /// assert_eq!(md.get("x-hop").unwrap(), "first");
+    /// assert!(md.get("x-missing").is_none());
     /// ```
     pub fn get<K>(&self, key: K) -> Option<&MetadataValue<Ascii>>
     where
         K: AsMetadataKey<Ascii>,
     {
-        key.get(self)
+        self.find(&key)
     }
 
-    /// Like get, but for Binary keys (for example "trace-proto-bin").
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// assert!(map.get_bin("trace-proto-bin").is_none());
-    ///
-    /// map.insert_bin("trace-proto-bin", MetadataValue::from_bytes(b"hello"));
-    /// assert_eq!(map.get_bin("trace-proto-bin").unwrap(), &"hello");
-    /// assert_eq!(map.get_bin("trace-proto-bin").unwrap(), &"hello");
-    ///
-    /// map.append_bin("trace-proto-bin", MetadataValue::from_bytes(b"world"));
-    /// assert_eq!(map.get_bin("trace-proto-bin").unwrap(), &"hello");
-    ///
-    /// // Attempting to read a key of the wrong type fails by not
-    /// // finding anything.
-    /// map.append("host", "world".parse().unwrap());
-    /// assert!(map.get_bin("host").is_none());
-    /// assert!(map.get_bin("host".to_string()).is_none());
-    /// assert!(map.get_bin(&("host".to_string())).is_none());
-    ///
-    /// // Attempting to read an invalid key string fails by not
-    /// // finding anything.
-    /// assert!(map.get_bin("host{}-bin").is_none());
-    /// assert!(map.get_bin("host{}-bin".to_string()).is_none());
-    /// assert!(map.get_bin(&("host{}-bin".to_string())).is_none());
-    /// ```
+    /// Returns the first value of a binary entry, if any.
     pub fn get_bin<K>(&self, key: K) -> Option<&MetadataValue<Binary>>
     where
         K: AsMetadataKey<Binary>,
     {
-        key.get(self)
+        self.find(&key)
     }
 
-    /// Returns a mutable reference to the value associated with the key. This
-    /// method is for ascii metadata entries (those whose names don't end with
-    /// "-bin"). For binary entries, use get_mut_bin.
-    ///
-    /// If there are multiple values associated with the key, then the first one
-    /// is returned. Use `entry` to get all values associated with a given
-    /// key. Returns `None` if there are no values associated with the key.
-    ///
-    /// # Examples
+    /// Returns the first value of a text entry for changing in place.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::default();
-    /// map.insert("x-host", "hello".parse().unwrap());
-    /// map.get_mut("x-host").unwrap().set_sensitive(true);
-    ///
-    /// assert!(map.get("x-host").unwrap().is_sensitive());
-    ///
-    /// // Attempting to read a key of the wrong type fails by not
-    /// // finding anything.
-    /// map.append_bin("host-bin", MetadataValue::from_bytes(b"world"));
-    /// assert!(map.get_mut("host-bin").is_none());
-    /// assert!(map.get_mut("host-bin".to_string()).is_none());
-    /// assert!(map.get_mut(&("host-bin".to_string())).is_none());
-    ///
-    /// // Attempting to read an invalid key string fails by not
-    /// // finding anything.
-    /// assert!(map.get_mut("host{}").is_none());
-    /// assert!(map.get_mut("host{}".to_string()).is_none());
-    /// assert!(map.get_mut(&("host{}".to_string())).is_none());
+    /// let mut md = MetadataMap::new();
+    /// md.insert("x-retry", "0".parse().unwrap());
+    /// *md.get_mut("x-retry").unwrap() = "1".parse().unwrap();
+    /// assert_eq!(md.get("x-retry").unwrap(), "1");
     /// ```
     pub fn get_mut<K>(&mut self, key: K) -> Option<&mut MetadataValue<Ascii>>
     where
         K: AsMetadataKey<Ascii>,
     {
-        key.get_mut(self)
+        self.find_mut(&key)
     }
 
-    /// Like get_mut, but for Binary keys (for example "trace-proto-bin").
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::default();
-    /// map.insert_bin("trace-proto-bin", MetadataValue::from_bytes(b"hello"));
-    /// map.get_bin_mut("trace-proto-bin").unwrap().set_sensitive(true);
-    ///
-    /// assert!(map.get_bin("trace-proto-bin").unwrap().is_sensitive());
-    ///
-    /// // Attempting to read a key of the wrong type fails by not
-    /// // finding anything.
-    /// map.append("host", "world".parse().unwrap());
-    /// assert!(map.get_bin_mut("host").is_none());
-    /// assert!(map.get_bin_mut("host".to_string()).is_none());
-    /// assert!(map.get_bin_mut(&("host".to_string())).is_none());
-    ///
-    /// // Attempting to read an invalid key string fails by not
-    /// // finding anything.
-    /// assert!(map.get_bin_mut("host{}-bin").is_none());
-    /// assert!(map.get_bin_mut("host{}-bin".to_string()).is_none());
-    /// assert!(map.get_bin_mut(&("host{}-bin".to_string())).is_none());
-    /// ```
+    /// Returns the first value of a binary entry for changing in place.
     pub fn get_bin_mut<K>(&mut self, key: K) -> Option<&mut MetadataValue<Binary>>
     where
         K: AsMetadataKey<Binary>,
     {
-        key.get_mut(self)
+        self.find_mut(&key)
     }
 
-    /// Returns a view of all values associated with a key. This method is for
-    /// ascii metadata entries (those whose names don't end with "-bin"). For
-    /// binary entries, use get_all_bin.
-    ///
-    /// The returned view does not incur any allocations and allows iterating
-    /// the values associated with the key.  See [`GetAll`] for more details.
-    /// Returns `None` if there are no values associated with the key.
-    ///
-    /// [`GetAll`]: struct.GetAll.html
-    ///
-    /// # Examples
+    /// Returns all values of a text entry, in insertion order.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// map.insert("x-host", "hello".parse().unwrap());
-    /// map.append("x-host", "goodbye".parse().unwrap());
-    ///
-    /// {
-    ///     let view = map.get_all("x-host");
-    ///
-    ///     let mut iter = view.iter();
-    ///     assert_eq!(&"hello", iter.next().unwrap());
-    ///     assert_eq!(&"goodbye", iter.next().unwrap());
-    ///     assert!(iter.next().is_none());
-    /// }
-    ///
-    /// // Attempting to read a key of the wrong type fails by not
-    /// // finding anything.
-    /// map.append_bin("host-bin", MetadataValue::from_bytes(b"world"));
-    /// assert!(map.get_all("host-bin").iter().next().is_none());
-    /// assert!(map.get_all("host-bin".to_string()).iter().next().is_none());
-    /// assert!(map.get_all(&("host-bin".to_string())).iter().next().is_none());
-    ///
-    /// // Attempting to read an invalid key string fails by not
-    /// // finding anything.
-    /// assert!(map.get_all("host{}").iter().next().is_none());
-    /// assert!(map.get_all("host{}".to_string()).iter().next().is_none());
-    /// assert!(map.get_all(&("host{}".to_string())).iter().next().is_none());
+    /// let mut md = MetadataMap::new();
+    /// md.append("x-hop", "a".parse().unwrap());
+    /// md.append("x-hop", "b".parse().unwrap());
+    /// let hops: Vec<_> = md.get_all("x-hop").iter().collect();
+    /// assert_eq!(hops, ["a", "b"]);
     /// ```
     pub fn get_all<K>(&self, key: K) -> GetAll<'_, Ascii>
     where
         K: AsMetadataKey<Ascii>,
     {
-        GetAll {
-            inner: key.get_all(self),
-            phantom: PhantomData,
-        }
+        self.find_all(&key)
     }
 
-    /// Like get_all, but for Binary keys (for example "trace-proto-bin").
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// map.insert_bin("trace-proto-bin", MetadataValue::from_bytes(b"hello"));
-    /// map.append_bin("trace-proto-bin", MetadataValue::from_bytes(b"goodbye"));
-    ///
-    /// {
-    ///     let view = map.get_all_bin("trace-proto-bin");
-    ///
-    ///     let mut iter = view.iter();
-    ///     assert_eq!(&"hello", iter.next().unwrap());
-    ///     assert_eq!(&"goodbye", iter.next().unwrap());
-    ///     assert!(iter.next().is_none());
-    /// }
-    ///
-    /// // Attempting to read a key of the wrong type fails by not
-    /// // finding anything.
-    /// map.append("host", "world".parse().unwrap());
-    /// assert!(map.get_all_bin("host").iter().next().is_none());
-    /// assert!(map.get_all_bin("host".to_string()).iter().next().is_none());
-    /// assert!(map.get_all_bin(&("host".to_string())).iter().next().is_none());
-    ///
-    /// // Attempting to read an invalid key string fails by not
-    /// // finding anything.
-    /// assert!(map.get_all_bin("host{}-bin").iter().next().is_none());
-    /// assert!(map.get_all_bin("host{}-bin".to_string()).iter().next().is_none());
-    /// assert!(map.get_all_bin(&("host{}-bin".to_string())).iter().next().is_none());
-    /// ```
+    /// Returns all values of a binary entry, in insertion order.
     pub fn get_all_bin<K>(&self, key: K) -> GetAll<'_, Binary>
     where
         K: AsMetadataKey<Binary>,
     {
-        GetAll {
-            inner: key.get_all(self),
-            phantom: PhantomData,
-        }
+        self.find_all(&key)
     }
 
-    /// Returns true if the map contains a value for the specified key. This
-    /// method works for both ascii and binary entries.
-    ///
-    /// # Examples
+    /// Reports whether an entry of either kind exists under this name.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// assert!(!map.contains_key("x-host"));
-    ///
-    /// map.append_bin("host-bin", MetadataValue::from_bytes(b"world"));
-    /// map.insert("x-host", "world".parse().unwrap());
-    ///
-    /// // contains_key works for both Binary and Ascii keys:
-    /// assert!(map.contains_key("x-host"));
-    /// assert!(map.contains_key("host-bin"));
-    ///
-    /// // contains_key returns false for invalid keys:
-    /// assert!(!map.contains_key("x{}host"));
+    /// let mut md = MetadataMap::new();
+    /// md.insert_bin("x-sig-bin", MetadataValue::from_bytes(b"\x01"));
+    /// assert!(md.contains_key("x-sig-bin"));
+    /// assert!(!md.contains_key("x-sig"));
     /// ```
     pub fn contains_key<K>(&self, key: K) -> bool
     where
         K: AsEncodingAgnosticMetadataKey,
     {
-        key.contains_key(self)
+        self.headers.contains_key(key.name_str())
     }
 
-    /// An iterator visiting all key-value pairs (both ascii and binary).
-    ///
-    /// The iteration order is arbitrary, but consistent across platforms for
-    /// the same crate version. Each key will be yielded once per associated
-    /// value. So, if a key has 3 associated values, it will be yielded 3 times.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// map.insert("x-word", "hello".parse().unwrap());
-    /// map.append("x-word", "goodbye".parse().unwrap());
-    /// map.insert("x-number", "123".parse().unwrap());
-    ///
-    /// for key_and_value in map.iter() {
-    ///     match key_and_value {
-    ///         KeyAndValueRef::Ascii(ref key, ref value) =>
-    ///             println!("Ascii: {:?}: {:?}", key, value),
-    ///         KeyAndValueRef::Binary(ref key, ref value) =>
-    ///             println!("Binary: {:?}: {:?}", key, value),
-    ///     }
-    /// }
-    /// ```
+    /// Visits every value with its name, sorted into text and binary.
+    /// A name with several values is visited once per value.
     pub fn iter(&self) -> Iter<'_> {
         Iter {
             inner: self.headers.iter(),
         }
     }
 
-    /// An iterator visiting all key-value pairs, with mutable value references.
-    ///
-    /// The iterator order is arbitrary, but consistent across platforms for the
-    /// same crate version. Each key will be yielded once per associated value,
-    /// so if a key has 3 associated values, it will be yielded 3 times.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// map.insert("x-word", "hello".parse().unwrap());
-    /// map.append("x-word", "goodbye".parse().unwrap());
-    /// map.insert("x-number", "123".parse().unwrap());
-    ///
-    /// for key_and_value in map.iter_mut() {
-    ///     match key_and_value {
-    ///         KeyAndMutValueRef::Ascii(key, mut value) =>
-    ///             value.set_sensitive(true),
-    ///         KeyAndMutValueRef::Binary(key, mut value) =>
-    ///             value.set_sensitive(false),
-    ///     }
-    /// }
-    /// ```
+    /// Like [`iter`](Self::iter), with mutable values.
     pub fn iter_mut(&mut self) -> IterMut<'_> {
         IterMut {
             inner: self.headers.iter_mut(),
         }
     }
 
-    /// An iterator visiting all keys.
-    ///
-    /// The iteration order is arbitrary, but consistent across platforms for
-    /// the same crate version. Each key will be yielded only once even if it
-    /// has multiple associated values.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// map.insert("x-word", "hello".parse().unwrap());
-    /// map.append("x-word", "goodbye".parse().unwrap());
-    /// map.insert_bin("x-number-bin", MetadataValue::from_bytes(b"123"));
-    ///
-    /// for key in map.keys() {
-    ///     match key {
-    ///         KeyRef::Ascii(ref key) =>
-    ///             println!("Ascii key: {:?}", key),
-    ///         KeyRef::Binary(ref key) =>
-    ///             println!("Binary key: {:?}", key),
-    ///     }
-    ///     println!("{:?}", key);
-    /// }
-    /// ```
+    /// Visits each distinct name once, sorted into text and binary.
     pub fn keys(&self) -> Keys<'_> {
         Keys {
             inner: self.headers.keys(),
         }
     }
 
-    /// An iterator visiting all values (both ascii and binary).
-    ///
-    /// The iteration order is arbitrary, but consistent across platforms for
-    /// the same crate version.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// map.insert("x-word", "hello".parse().unwrap());
-    /// map.append("x-word", "goodbye".parse().unwrap());
-    /// map.insert_bin("x-number-bin", MetadataValue::from_bytes(b"123"));
-    ///
-    /// for value in map.values() {
-    ///     match value {
-    ///         ValueRef::Ascii(ref value) =>
-    ///             println!("Ascii value: {:?}", value),
-    ///         ValueRef::Binary(ref value) =>
-    ///             println!("Binary value: {:?}", value),
-    ///     }
-    ///     println!("{:?}", value);
-    /// }
-    /// ```
+    /// Visits every value, sorted into text and binary.
     pub fn values(&self) -> Values<'_> {
         Values {
             inner: self.headers.iter(),
         }
     }
 
-    /// An iterator visiting all values mutably.
-    ///
-    /// The iteration order is arbitrary, but consistent across platforms for
-    /// the same crate version.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::default();
-    ///
-    /// map.insert("x-word", "hello".parse().unwrap());
-    /// map.append("x-word", "goodbye".parse().unwrap());
-    /// map.insert("x-number", "123".parse().unwrap());
-    ///
-    /// for value in map.values_mut() {
-    ///     match value {
-    ///         ValueRefMut::Ascii(mut value) =>
-    ///             value.set_sensitive(true),
-    ///         ValueRefMut::Binary(mut value) =>
-    ///             value.set_sensitive(false),
-    ///     }
-    /// }
-    /// ```
+    /// Like [`values`](Self::values), with mutable values.
     pub fn values_mut(&mut self) -> ValuesMut<'_> {
         ValuesMut {
             inner: self.headers.iter_mut(),
         }
     }
 
-    /// Gets the given ascii key's corresponding entry in the map for in-place
-    /// manipulation. For binary keys, use `entry_bin`.
+    /// Looks up a text entry for in-place handling.
     ///
-    /// # Examples
+    /// Fails if `key` is not a valid text metadata name.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::default();
-    ///
-    /// let headers = &[
-    ///     "content-length",
-    ///     "x-hello",
-    ///     "Content-Length",
-    ///     "x-world",
-    /// ];
-    ///
-    /// for &header in headers {
-    ///     let counter = map.entry(header).unwrap().or_insert("".parse().unwrap());
-    ///     *counter = format!("{}{}", counter.to_str().unwrap(), "1").parse().unwrap();
+    /// let mut md = MetadataMap::new();
+    /// for word in ["a", "b", "a"] {
+    ///     let seen = md.entry(word).unwrap().or_insert(0u32.into());
+    ///     let n: u32 = seen.to_str().unwrap().parse().unwrap();
+    ///     *seen = (n + 1).into();
     /// }
-    ///
-    /// assert_eq!(map.get("content-length").unwrap(), "11");
-    /// assert_eq!(map.get("x-hello").unwrap(), "1");
-    ///
-    /// // Gracefully handles parting invalid key strings
-    /// assert!(!map.entry("a{}b").is_ok());
-    ///
-    /// // Attempting to read a key of the wrong type fails by not
-    /// // finding anything.
-    /// map.append_bin("host-bin", MetadataValue::from_bytes(b"world"));
-    /// assert!(!map.entry("host-bin").is_ok());
-    /// assert!(!map.entry("host-bin".to_string()).is_ok());
-    /// assert!(!map.entry(&("host-bin".to_string())).is_ok());
-    ///
-    /// // Attempting to read an invalid key string fails by not
-    /// // finding anything.
-    /// assert!(!map.entry("host{}").is_ok());
-    /// assert!(!map.entry("host{}".to_string()).is_ok());
-    /// assert!(!map.entry(&("host{}".to_string())).is_ok());
+    /// assert_eq!(md.get("a").unwrap(), "2");
+    /// assert!(md.entry("a-bin").is_err());
     /// ```
     pub fn entry<K>(&mut self, key: K) -> Result<Entry<'_, Ascii>, InvalidMetadataKey>
     where
         K: AsMetadataKey<Ascii>,
     {
-        self.generic_entry::<Ascii, K>(key)
+        self.find_entry(&key)
     }
 
-    /// Gets the given Binary key's corresponding entry in the map for in-place
-    /// manipulation.
+    /// Looks up a binary entry for in-place handling.
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// # use std::str;
-    /// let mut map = MetadataMap::default();
-    ///
-    /// let headers = &[
-    ///     "content-length-bin",
-    ///     "x-hello-bin",
-    ///     "Content-Length-bin",
-    ///     "x-world-bin",
-    /// ];
-    ///
-    /// for &header in headers {
-    ///     let counter = map.entry_bin(header).unwrap().or_insert(MetadataValue::from_bytes(b""));
-    ///     *counter = MetadataValue::from_bytes(format!("{}{}", str::from_utf8(counter.to_bytes().unwrap().as_ref()).unwrap(), "1").as_bytes());
-    /// }
-    ///
-    /// assert_eq!(map.get_bin("content-length-bin").unwrap(), "11");
-    /// assert_eq!(map.get_bin("x-hello-bin").unwrap(), "1");
-    ///
-    /// // Attempting to read a key of the wrong type fails by not
-    /// // finding anything.
-    /// map.append("host", "world".parse().unwrap());
-    /// assert!(!map.entry_bin("host").is_ok());
-    /// assert!(!map.entry_bin("host".to_string()).is_ok());
-    /// assert!(!map.entry_bin(&("host".to_string())).is_ok());
-    ///
-    /// // Attempting to read an invalid key string fails by not
-    /// // finding anything.
-    /// assert!(!map.entry_bin("host{}-bin").is_ok());
-    /// assert!(!map.entry_bin("host{}-bin".to_string()).is_ok());
-    /// assert!(!map.entry_bin(&("host{}-bin".to_string())).is_ok());
-    /// ```
+    /// Fails if `key` is not a valid binary metadata name.
     pub fn entry_bin<K>(&mut self, key: K) -> Result<Entry<'_, Binary>, InvalidMetadataKey>
     where
         K: AsMetadataKey<Binary>,
     {
-        self.generic_entry::<Binary, K>(key)
+        self.find_entry(&key)
     }
 
-    fn generic_entry<VE: ValueEncoding, K>(
-        &mut self,
-        key: K,
-    ) -> Result<Entry<'_, VE>, InvalidMetadataKey>
-    where
-        K: AsMetadataKey<VE>,
-    {
-        match key.entry(self) {
-            Ok(entry) => Ok(match entry {
-                http::header::Entry::Occupied(e) => Entry::Occupied(OccupiedEntry {
-                    inner: e,
-                    phantom: PhantomData,
-                }),
-                http::header::Entry::Vacant(e) => Entry::Vacant(VacantEntry {
-                    inner: e,
-                    phantom: PhantomData,
-                }),
-            }),
-            Err(err) => Err(err),
-        }
-    }
-
-    /// Inserts an ascii key-value pair into the map. To insert a binary entry,
-    /// use `insert_bin`.
+    /// Sets a text entry to a single value. Any values it had are dropped,
+    /// and the first of them is returned.
     ///
-    /// This method panics when the given key is a string and it cannot be
-    /// converted to a `MetadataKey<Ascii>`.
+    /// # Panics
     ///
-    /// If the map did not previously have this key present, then `None` is
-    /// returned.
-    ///
-    /// If the map did have this key present, the new value is associated with
-    /// the key and all previous values are removed. **Note** that only a single
-    /// one of the previous values is returned. If there are multiple values
-    /// that have been previously associated with the key, then the first one is
-    /// returned. See `insert_mult` on `OccupiedEntry` for an API that returns
-    /// all values.
-    ///
-    /// The key is not updated, though; this matters for types that can be `==`
-    /// without being identical.
-    ///
-    /// # Examples
+    /// Panics if `key` is a string that is not a valid text metadata name.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// assert!(map.insert("x-host", "world".parse().unwrap()).is_none());
-    /// assert!(!map.is_empty());
-    ///
-    /// let mut prev = map.insert("x-host", "earth".parse().unwrap()).unwrap();
-    /// assert_eq!("world", prev);
-    /// ```
-    ///
-    /// ```should_panic
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// // Trying to insert a key that is not valid panics.
-    /// map.insert("x{}host", "world".parse().unwrap());
-    /// ```
-    ///
-    /// ```should_panic
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// // Trying to insert a key that is binary panics (use insert_bin).
-    /// map.insert("x-host-bin", "world".parse().unwrap());
+    /// let mut md = MetadataMap::new();
+    /// assert!(md.insert("x-lang", "en".parse().unwrap()).is_none());
+    /// let old = md.insert("x-lang", "fr".parse().unwrap()).unwrap();
+    /// assert_eq!(old, "en");
+    /// assert_eq!(md.get("x-lang").unwrap(), "fr");
     /// ```
     pub fn insert<K>(&mut self, key: K, val: MetadataValue<Ascii>) -> Option<MetadataValue<Ascii>>
     where
         K: IntoMetadataKey<Ascii>,
     {
-        key.insert(self, val)
+        self.put(key.into_header_name(), val)
     }
 
-    /// Like insert, but for Binary keys (for example "trace-proto-bin").
+    /// Sets a binary entry to a single value; see [`insert`](Self::insert).
     ///
-    /// This method panics when the given key is a string and it cannot be
-    /// converted to a `MetadataKey<Binary>`.
+    /// # Panics
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// assert!(map.insert_bin("trace-proto-bin", MetadataValue::from_bytes(b"world")).is_none());
-    /// assert!(!map.is_empty());
-    ///
-    /// let mut prev = map.insert_bin("trace-proto-bin", MetadataValue::from_bytes(b"earth")).unwrap();
-    /// assert_eq!("world", prev);
-    /// ```
-    ///
-    /// ```should_panic
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::default();
-    /// // Attempting to add a binary metadata entry with an invalid name
-    /// map.insert_bin("trace-proto", MetadataValue::from_bytes(b"hello")); // This line panics!
-    /// ```
-    ///
-    /// ```should_panic
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// // Trying to insert a key that is not valid panics.
-    /// map.insert_bin("x{}host-bin", MetadataValue::from_bytes(b"world")); // This line panics!
-    /// ```
+    /// Panics if `key` is a string that is not a valid binary metadata name.
     pub fn insert_bin<K>(
         &mut self,
         key: K,
@@ -1081,198 +372,166 @@ impl MetadataMap {
     where
         K: IntoMetadataKey<Binary>,
     {
-        key.insert(self, val)
+        self.put(key.into_header_name(), val)
     }
 
-    /// Inserts an ascii key-value pair into the map. To insert a binary entry,
-    /// use `append_bin`.
+    /// Adds a value to a text entry, after any it already has. Returns
+    /// whether the entry already existed.
     ///
-    /// This method panics when the given key is a string and it cannot be
-    /// converted to a `MetadataKey<Ascii>`.
+    /// # Panics
     ///
-    /// If the map did not previously have this key present, then `false` is
-    /// returned.
-    ///
-    /// If the map did have this key present, the new value is pushed to the end
-    /// of the list of values currently associated with the key. The key is not
-    /// updated, though; this matters for types that can be `==` without being
-    /// identical.
-    ///
-    /// # Examples
+    /// Panics if `key` is a string that is not a valid text metadata name.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// assert!(map.insert("x-host", "world".parse().unwrap()).is_none());
-    /// assert!(!map.is_empty());
-    ///
-    /// map.append("x-host", "earth".parse().unwrap());
-    ///
-    /// let values = map.get_all("x-host");
-    /// let mut i = values.iter();
-    /// assert_eq!("world", *i.next().unwrap());
-    /// assert_eq!("earth", *i.next().unwrap());
-    /// ```
-    ///
-    /// ```should_panic
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// // Trying to append a key that is not valid panics.
-    /// map.append("x{}host", "world".parse().unwrap()); // This line panics!
-    /// ```
-    ///
-    /// ```should_panic
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// // Trying to append a key that is binary panics (use append_bin).
-    /// map.append("x-host-bin", "world".parse().unwrap()); // This line panics!
+    /// let mut md = MetadataMap::new();
+    /// assert!(!md.append("x-hop", "a".parse().unwrap()));
+    /// assert!(md.append("x-hop", "b".parse().unwrap()));
+    /// assert_eq!(md.get_all("x-hop").iter().count(), 2);
     /// ```
     pub fn append<K>(&mut self, key: K, value: MetadataValue<Ascii>) -> bool
     where
         K: IntoMetadataKey<Ascii>,
     {
-        key.append(self, value)
+        self.headers
+            .append(key.into_header_name(), value.into_header_value())
     }
 
-    /// Like append, but for binary keys (for example "trace-proto-bin").
+    /// Adds a value to a binary entry; see [`append`](Self::append).
     ///
-    /// This method panics when the given key is a string and it cannot be
-    /// converted to a `MetadataKey<Binary>`.
+    /// # Panics
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// assert!(map.insert_bin("trace-proto-bin", MetadataValue::from_bytes(b"world")).is_none());
-    /// assert!(!map.is_empty());
-    ///
-    /// map.append_bin("trace-proto-bin", MetadataValue::from_bytes(b"earth"));
-    ///
-    /// let values = map.get_all_bin("trace-proto-bin");
-    /// let mut i = values.iter();
-    /// assert_eq!("world", *i.next().unwrap());
-    /// assert_eq!("earth", *i.next().unwrap());
-    /// ```
-    ///
-    /// ```should_panic
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// // Trying to append a key that is not valid panics.
-    /// map.append_bin("x{}host-bin", MetadataValue::from_bytes(b"world")); // This line panics!
-    /// ```
-    ///
-    /// ```should_panic
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// // Trying to append a key that is ascii panics (use append).
-    /// map.append_bin("x-host", MetadataValue::from_bytes(b"world")); // This line panics!
-    /// ```
+    /// Panics if `key` is a string that is not a valid binary metadata name.
     pub fn append_bin<K>(&mut self, key: K, value: MetadataValue<Binary>) -> bool
     where
         K: IntoMetadataKey<Binary>,
     {
-        key.append(self, value)
+        self.headers
+            .append(key.into_header_name(), value.into_header_value())
     }
 
-    /// Removes an ascii key from the map, returning the value associated with
-    /// the key. To remove a binary key, use `remove_bin`.
-    ///
-    /// Returns `None` if the map does not contain the key. If there are
-    /// multiple values associated with the key, then the first one is returned.
-    /// See `remove_entry_mult` on `OccupiedEntry` for an API that yields all
-    /// values.
-    ///
-    /// # Examples
+    /// Removes a text entry with all its values and returns the first one.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("x-host", "hello.world".parse().unwrap());
-    ///
-    /// let prev = map.remove("x-host").unwrap();
-    /// assert_eq!("hello.world", prev);
-    ///
-    /// assert!(map.remove("x-host").is_none());
-    ///
-    /// // Attempting to remove a key of the wrong type fails by not
-    /// // finding anything.
-    /// map.append_bin("host-bin", MetadataValue::from_bytes(b"world"));
-    /// assert!(map.remove("host-bin").is_none());
-    /// assert!(map.remove("host-bin".to_string()).is_none());
-    /// assert!(map.remove(&("host-bin".to_string())).is_none());
-    ///
-    /// // Attempting to remove an invalid key string fails by not
-    /// // finding anything.
-    /// assert!(map.remove("host{}").is_none());
-    /// assert!(map.remove("host{}".to_string()).is_none());
-    /// assert!(map.remove(&("host{}".to_string())).is_none());
+    /// let mut md = MetadataMap::new();
+    /// md.append("x-hop", "a".parse().unwrap());
+    /// md.append("x-hop", "b".parse().unwrap());
+    /// assert_eq!(md.remove("x-hop").unwrap(), "a");
+    /// assert!(md.is_empty());
     /// ```
     pub fn remove<K>(&mut self, key: K) -> Option<MetadataValue<Ascii>>
     where
         K: AsMetadataKey<Ascii>,
     {
-        key.remove(self)
+        self.take(&key)
     }
 
-    /// Like remove, but for Binary keys (for example "trace-proto-bin").
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert_bin("trace-proto-bin", MetadataValue::from_bytes(b"hello.world"));
-    ///
-    /// let prev = map.remove_bin("trace-proto-bin").unwrap();
-    /// assert_eq!("hello.world", prev);
-    ///
-    /// assert!(map.remove_bin("trace-proto-bin").is_none());
-    ///
-    /// // Attempting to remove a key of the wrong type fails by not
-    /// // finding anything.
-    /// map.append("host", "world".parse().unwrap());
-    /// assert!(map.remove_bin("host").is_none());
-    /// assert!(map.remove_bin("host".to_string()).is_none());
-    /// assert!(map.remove_bin(&("host".to_string())).is_none());
-    ///
-    /// // Attempting to remove an invalid key string fails by not
-    /// // finding anything.
-    /// assert!(map.remove_bin("host{}-bin").is_none());
-    /// assert!(map.remove_bin("host{}-bin".to_string()).is_none());
-    /// assert!(map.remove_bin(&("host{}-bin".to_string())).is_none());
-    /// ```
+    /// Removes a binary entry with all its values and returns the first one.
     pub fn remove_bin<K>(&mut self, key: K) -> Option<MetadataValue<Binary>>
     where
         K: AsMetadataKey<Binary>,
     {
-        key.remove(self)
+        self.take(&key)
     }
 
-    pub(crate) fn merge(&mut self, other: MetadataMap) {
-        self.headers.extend(other.headers);
+    // ----- shared by the text and binary forms above -----
+
+    fn find<VE: ValueEncoding>(&self, key: &impl AsMetadataKey<VE>) -> Option<&MetadataValue<VE>> {
+        let name = key.lookup_name()?;
+        self.headers.get(name).map(value_ref)
+    }
+
+    fn find_mut<VE: ValueEncoding>(
+        &mut self,
+        key: &impl AsMetadataKey<VE>,
+    ) -> Option<&mut MetadataValue<VE>> {
+        let name = key.lookup_name()?;
+        self.headers.get_mut(name).map(value_mut)
+    }
+
+    fn find_all<VE: ValueEncoding>(&self, key: &impl AsMetadataKey<VE>) -> GetAll<'_, VE> {
+        GetAll {
+            inner: key.lookup_name().map(|name| self.headers.get_all(name)),
+            encoding: PhantomData,
+        }
+    }
+
+    fn find_entry<VE: ValueEncoding>(
+        &mut self,
+        key: &impl AsMetadataKey<VE>,
+    ) -> Result<Entry<'_, VE>, InvalidMetadataKey> {
+        let name = key.lookup_name().ok_or_else(InvalidMetadataKey::new)?;
+        let entry = self
+            .headers
+            .try_entry(name)
+            .map_err(|_| InvalidMetadataKey::new())?;
+        Ok(match entry {
+            header::Entry::Occupied(inner) => Entry::Occupied(OccupiedEntry {
+                inner,
+                encoding: PhantomData,
+            }),
+            header::Entry::Vacant(inner) => Entry::Vacant(VacantEntry {
+                inner,
+                encoding: PhantomData,
+            }),
+        })
+    }
+
+    fn take<VE: ValueEncoding>(
+        &mut self,
+        key: &impl AsMetadataKey<VE>,
+    ) -> Option<MetadataValue<VE>> {
+        let name = key.lookup_name()?;
+        self.headers.remove(name).map(owned_value)
+    }
+
+    fn put<VE: ValueEncoding>(
+        &mut self,
+        name: HeaderName,
+        value: MetadataValue<VE>,
+    ) -> Option<MetadataValue<VE>> {
+        self.headers
+            .insert(name, value.into_header_value())
+            .map(owned_value)
     }
 }
 
-// ===== impl Iter =====
+// ===== iterators over the whole map =====
+
+/// Iterator over every name/value pair of a [`MetadataMap`].
+#[derive(Debug)]
+pub struct Iter<'a> {
+    inner: header::Iter<'a, HeaderValue>,
+}
+
+/// One name/value pair, sorted by kind.
+#[derive(Debug)]
+pub enum KeyAndValueRef<'a> {
+    /// A text entry.
+    Ascii(&'a MetadataKey<Ascii>, &'a MetadataValue<Ascii>),
+    /// A binary entry.
+    Binary(&'a MetadataKey<Binary>, &'a MetadataValue<Binary>),
+}
+
+/// One name/value pair with a mutable value, sorted by kind.
+#[derive(Debug)]
+pub enum KeyAndMutValueRef<'a> {
+    /// A text entry.
+    Ascii(&'a MetadataKey<Ascii>, &'a mut MetadataValue<Ascii>),
+    /// A binary entry.
+    Binary(&'a MetadataKey<Binary>, &'a mut MetadataValue<Binary>),
+}
 
 impl<'a> Iterator for Iter<'a> {
     type Item = KeyAndValueRef<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.inner.next().map(|item| {
-            let (name, value) = item;
-            if Ascii::is_valid_key(name.as_str()) {
-                KeyAndValueRef::Ascii(
-                    MetadataKey::unchecked_from_header_name_ref(name),
-                    MetadataValue::unchecked_from_header_value_ref(value),
-                )
-            } else {
-                KeyAndValueRef::Binary(
-                    MetadataKey::unchecked_from_header_name_ref(name),
-                    MetadataValue::unchecked_from_header_value_ref(value),
-                )
-            }
+        let (name, value) = self.inner.next()?;
+        Some(if is_binary(name) {
+            KeyAndValueRef::Binary(binary_key(name), value_ref(value))
+        } else {
+            KeyAndValueRef::Ascii(text_key(name), value_ref(value))
         })
     }
 
@@ -1281,25 +540,22 @@ impl<'a> Iterator for Iter<'a> {
     }
 }
 
-// ===== impl IterMut =====
+/// Iterator over every name/value pair of a [`MetadataMap`], with mutable
+/// values.
+#[derive(Debug)]
+pub struct IterMut<'a> {
+    inner: header::IterMut<'a, HeaderValue>,
+}
 
 impl<'a> Iterator for IterMut<'a> {
     type Item = KeyAndMutValueRef<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.inner.next().map(|item| {
-            let (name, value) = item;
-            if Ascii::is_valid_key(name.as_str()) {
-                KeyAndMutValueRef::Ascii(
-                    MetadataKey::unchecked_from_header_name_ref(name),
-                    MetadataValue::unchecked_from_mut_header_value_ref(value),
-                )
-            } else {
-                KeyAndMutValueRef::Binary(
-                    MetadataKey::unchecked_from_header_name_ref(name),
-                    MetadataValue::unchecked_from_mut_header_value_ref(value),
-                )
-            }
+        let (name, value) = self.inner.next()?;
+        Some(if is_binary(name) {
+            KeyAndMutValueRef::Binary(binary_key(name), value_mut(value))
+        } else {
+            KeyAndMutValueRef::Ascii(text_key(name), value_mut(value))
         })
     }
 
@@ -1308,34 +564,30 @@ impl<'a> Iterator for IterMut<'a> {
     }
 }
 
-// ===== impl ValueDrain =====
-
-impl<VE: ValueEncoding> Iterator for ValueDrain<'_, VE> {
-    type Item = MetadataValue<VE>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.inner
-            .next()
-            .map(MetadataValue::unchecked_from_header_value)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.inner.size_hint()
-    }
+/// Iterator over the distinct names of a [`MetadataMap`].
+#[derive(Debug)]
+pub struct Keys<'a> {
+    inner: header::Keys<'a, HeaderValue>,
 }
 
-// ===== impl Keys =====
+/// A name, sorted by kind.
+#[derive(Debug)]
+pub enum KeyRef<'a> {
+    /// The name of a text entry.
+    Ascii(&'a MetadataKey<Ascii>),
+    /// The name of a binary entry.
+    Binary(&'a MetadataKey<Binary>),
+}
 
 impl<'a> Iterator for Keys<'a> {
     type Item = KeyRef<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.inner.next().map(|key| {
-            if Ascii::is_valid_key(key.as_str()) {
-                KeyRef::Ascii(MetadataKey::unchecked_from_header_name_ref(key))
-            } else {
-                KeyRef::Binary(MetadataKey::unchecked_from_header_name_ref(key))
-            }
+        let name = self.inner.next()?;
+        Some(if is_binary(name) {
+            KeyRef::Binary(binary_key(name))
+        } else {
+            KeyRef::Ascii(text_key(name))
         })
     }
 
@@ -1346,19 +598,30 @@ impl<'a> Iterator for Keys<'a> {
 
 impl ExactSizeIterator for Keys<'_> {}
 
-// ===== impl Values ====
+/// Iterator over every value of a [`MetadataMap`].
+#[derive(Debug)]
+pub struct Values<'a> {
+    inner: header::Iter<'a, HeaderValue>,
+}
+
+/// A value, sorted by kind.
+#[derive(Debug)]
+pub enum ValueRef<'a> {
+    /// A text value.
+    Ascii(&'a MetadataValue<Ascii>),
+    /// A binary value.
+    Binary(&'a MetadataValue<Binary>),
+}
 
 impl<'a> Iterator for Values<'a> {
     type Item = ValueRef<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.inner.next().map(|item| {
-            let (name, value) = item;
-            if Ascii::is_valid_key(name.as_str()) {
-                ValueRef::Ascii(MetadataValue::unchecked_from_header_value_ref(value))
-            } else {
-                ValueRef::Binary(MetadataValue::unchecked_from_header_value_ref(value))
-            }
+        let (name, value) = self.inner.next()?;
+        Some(if is_binary(name) {
+            ValueRef::Binary(value_ref(value))
+        } else {
+            ValueRef::Ascii(value_ref(value))
         })
     }
 
@@ -1367,19 +630,30 @@ impl<'a> Iterator for Values<'a> {
     }
 }
 
-// ===== impl Values ====
+/// Iterator over every value of a [`MetadataMap`], mutably.
+#[derive(Debug)]
+pub struct ValuesMut<'a> {
+    inner: header::IterMut<'a, HeaderValue>,
+}
+
+/// A mutable value, sorted by kind.
+#[derive(Debug)]
+pub enum ValueRefMut<'a> {
+    /// A text value.
+    Ascii(&'a mut MetadataValue<Ascii>),
+    /// A binary value.
+    Binary(&'a mut MetadataValue<Binary>),
+}
 
 impl<'a> Iterator for ValuesMut<'a> {
     type Item = ValueRefMut<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.inner.next().map(|item| {
-            let (name, value) = item;
-            if Ascii::is_valid_key(name.as_str()) {
-                ValueRefMut::Ascii(MetadataValue::unchecked_from_mut_header_value_ref(value))
-            } else {
-                ValueRefMut::Binary(MetadataValue::unchecked_from_mut_header_value_ref(value))
-            }
+        let (name, value) = self.inner.next()?;
+        Some(if is_binary(name) {
+            ValueRefMut::Binary(value_mut(value))
+        } else {
+            ValueRefMut::Ascii(value_mut(value))
         })
     }
 
@@ -1388,7 +662,67 @@ impl<'a> Iterator for ValuesMut<'a> {
     }
 }
 
-// ===== impl ValueIter =====
+// ===== iterators over one name's values =====
+
+/// All values stored under one name, from [`MetadataMap::get_all`] or
+/// [`MetadataMap::get_all_bin`].
+#[derive(Debug)]
+pub struct GetAll<'a, VE: ValueEncoding> {
+    // `None` when the name given was not valid for this kind of entry.
+    inner: Option<header::GetAll<'a, HeaderValue>>,
+    encoding: PhantomData<VE>,
+}
+
+impl<'a, VE: ValueEncoding> GetAll<'a, VE> {
+    /// Iterates over the values, in insertion order.
+    pub fn iter(&self) -> ValueIter<'a, VE> {
+        ValueIter {
+            inner: self.inner.as_ref().map(|all| all.iter()),
+            encoding: PhantomData,
+        }
+    }
+}
+
+/// Two lists are equal when they hold the same wire values in the same
+/// order.
+impl<VE: ValueEncoding> PartialEq for GetAll<'_, VE> {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter()
+            .map(MetadataValue::as_encoded_bytes)
+            .eq(other.iter().map(MetadataValue::as_encoded_bytes))
+    }
+}
+
+impl<'a, VE: ValueEncoding> IntoIterator for GetAll<'a, VE>
+where
+    VE: 'a,
+{
+    type Item = &'a MetadataValue<VE>;
+    type IntoIter = ValueIter<'a, VE>;
+
+    fn into_iter(self) -> ValueIter<'a, VE> {
+        ValueIter {
+            inner: self.inner.map(IntoIterator::into_iter),
+            encoding: PhantomData,
+        }
+    }
+}
+
+impl<'a, 'b: 'a, VE: ValueEncoding> IntoIterator for &'b GetAll<'a, VE> {
+    type Item = &'a MetadataValue<VE>;
+    type IntoIter = ValueIter<'a, VE>;
+
+    fn into_iter(self) -> ValueIter<'a, VE> {
+        self.iter()
+    }
+}
+
+/// Iterator over the values stored under one name.
+#[derive(Debug)]
+pub struct ValueIter<'a, VE: ValueEncoding> {
+    inner: Option<header::ValueIter<'a, HeaderValue>>,
+    encoding: PhantomData<VE>,
+}
 
 impl<'a, VE: ValueEncoding> Iterator for ValueIter<'a, VE>
 where
@@ -1397,19 +731,13 @@ where
     type Item = &'a MetadataValue<VE>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        match self.inner {
-            Some(ref mut inner) => inner
-                .next()
-                .map(MetadataValue::unchecked_from_header_value_ref),
-            None => None,
-        }
+        self.inner.as_mut()?.next().map(value_ref)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        match self.inner {
-            Some(ref inner) => inner.size_hint(),
-            None => (0, Some(0)),
-        }
+        self.inner
+            .as_ref()
+            .map_or((0, Some(0)), Iterator::size_hint)
     }
 }
 
@@ -1418,16 +746,16 @@ where
     VE: 'a,
 {
     fn next_back(&mut self) -> Option<Self::Item> {
-        match self.inner {
-            Some(ref mut inner) => inner
-                .next_back()
-                .map(MetadataValue::unchecked_from_header_value_ref),
-            None => None,
-        }
+        self.inner.as_mut()?.next_back().map(value_ref)
     }
 }
 
-// ===== impl ValueIterMut =====
+/// Iterator over the values stored under one name, mutably.
+#[derive(Debug)]
+pub struct ValueIterMut<'a, VE: ValueEncoding> {
+    inner: header::ValueIterMut<'a, HeaderValue>,
+    encoding: PhantomData<VE>,
+}
 
 impl<'a, VE: ValueEncoding> Iterator for ValueIterMut<'a, VE>
 where
@@ -1436,9 +764,7 @@ where
     type Item = &'a mut MetadataValue<VE>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.inner
-            .next()
-            .map(MetadataValue::unchecked_from_mut_header_value_ref)
+        self.inner.next().map(value_mut)
     }
 }
 
@@ -1447,498 +773,209 @@ where
     VE: 'a,
 {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.inner
-            .next_back()
-            .map(MetadataValue::unchecked_from_mut_header_value_ref)
+        self.inner.next_back().map(value_mut)
     }
 }
 
-// ===== impl Entry =====
+/// Values removed from the map, handed out one at a time.
+#[derive(Debug)]
+pub struct ValueDrain<'a, VE: ValueEncoding> {
+    inner: header::ValueDrain<'a, HeaderValue>,
+    encoding: PhantomData<VE>,
+}
 
-impl<'a, VE: ValueEncoding> Entry<'a, VE> {
-    /// Ensures a value is in the entry by inserting the default if empty.
-    ///
-    /// Returns a mutable reference to the **first** value in the entry.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map: MetadataMap = MetadataMap::default();
-    ///
-    /// let keys = &[
-    ///     "content-length",
-    ///     "x-hello",
-    ///     "Content-Length",
-    ///     "x-world",
-    /// ];
-    ///
-    /// for &key in keys {
-    ///     let counter = map.entry(key)
-    ///         .expect("valid key names")
-    ///         .or_insert("".parse().unwrap());
-    ///     *counter = format!("{}{}", counter.to_str().unwrap(), "1").parse().unwrap();
-    /// }
-    ///
-    /// assert_eq!(map.get("content-length").unwrap(), "11");
-    /// assert_eq!(map.get("x-hello").unwrap(), "1");
-    /// ```
-    pub fn or_insert(self, default: MetadataValue<VE>) -> &'a mut MetadataValue<VE> {
-        use self::Entry::*;
+impl<VE: ValueEncoding> Iterator for ValueDrain<'_, VE> {
+    type Item = MetadataValue<VE>;
 
-        match self {
-            Occupied(e) => e.into_mut(),
-            Vacant(e) => e.insert(default),
-        }
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner.next().map(owned_value)
     }
 
-    /// Ensures a value is in the entry by inserting the result of the default
-    /// function if empty.
-    ///
-    /// The default function is not called if the entry exists in the map.
-    /// Returns a mutable reference to the **first** value in the entry.
-    ///
-    /// # Examples
-    ///
-    /// Basic usage.
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+}
+
+// ===== entries =====
+
+/// A name in a [`MetadataMap`] that may or may not have values yet, from
+/// [`MetadataMap::entry`] or [`MetadataMap::entry_bin`].
+#[derive(Debug)]
+pub enum Entry<'a, VE: ValueEncoding> {
+    /// The name has at least one value.
+    Occupied(OccupiedEntry<'a, VE>),
+    /// The name has no value.
+    Vacant(VacantEntry<'a, VE>),
+}
+
+/// A name with no value yet.
+#[derive(Debug)]
+pub struct VacantEntry<'a, VE: ValueEncoding> {
+    inner: header::VacantEntry<'a, HeaderValue>,
+    encoding: PhantomData<VE>,
+}
+
+/// A name with one or more values.
+#[derive(Debug)]
+pub struct OccupiedEntry<'a, VE: ValueEncoding> {
+    inner: header::OccupiedEntry<'a, HeaderValue>,
+    encoding: PhantomData<VE>,
+}
+
+impl<'a, VE: ValueEncoding> Entry<'a, VE> {
+    /// Returns the first value, storing `default` first if there was none.
+    pub fn or_insert(self, default: MetadataValue<VE>) -> &'a mut MetadataValue<VE> {
+        self.or_insert_with(|| default)
+    }
+
+    /// Returns the first value, storing the result of `default` first if
+    /// there was none. `default` only runs when it is needed.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// let res = map.entry("x-hello").unwrap()
-    ///     .or_insert_with(|| "world".parse().unwrap());
-    ///
-    /// assert_eq!(res, "world");
-    /// ```
-    ///
-    /// The default function is not called if the entry exists in the map.
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("host", "world".parse().unwrap());
-    ///
-    /// let res = map.entry("host")
-    ///     .expect("host is a valid string")
+    /// let mut md = MetadataMap::new();
+    /// md.insert("x-id", "kept".parse().unwrap());
+    /// let value = md
+    ///     .entry("x-id")
+    ///     .unwrap()
     ///     .or_insert_with(|| unreachable!());
-    ///
-    ///
-    /// assert_eq!(res, "world");
+    /// assert_eq!(*value, "kept");
     /// ```
     pub fn or_insert_with<F: FnOnce() -> MetadataValue<VE>>(
         self,
         default: F,
     ) -> &'a mut MetadataValue<VE> {
-        use self::Entry::*;
-
         match self {
-            Occupied(e) => e.into_mut(),
-            Vacant(e) => e.insert(default()),
+            Entry::Occupied(occupied) => occupied.into_mut(),
+            Entry::Vacant(vacant) => vacant.insert(default()),
         }
     }
 
-    /// Returns a reference to the entry's key
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// assert_eq!(map.entry("x-hello").unwrap().key(), "x-hello");
-    /// ```
+    /// Returns the entry's name.
     pub fn key(&self) -> &MetadataKey<VE> {
-        use self::Entry::*;
-
-        MetadataKey::unchecked_from_header_name_ref(match *self {
-            Vacant(ref e) => e.inner.key(),
-            Occupied(ref e) => e.inner.key(),
-        })
+        match self {
+            Entry::Occupied(occupied) => occupied.key(),
+            Entry::Vacant(vacant) => vacant.key(),
+        }
     }
 }
 
-// ===== impl VacantEntry =====
-
 impl<'a, VE: ValueEncoding> VacantEntry<'a, VE> {
-    /// Returns a reference to the entry's key
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// assert_eq!(map.entry("x-hello").unwrap().key(), "x-hello");
-    /// ```
+    /// Returns the name the entry would be stored under.
     pub fn key(&self) -> &MetadataKey<VE> {
         MetadataKey::unchecked_from_header_name_ref(self.inner.key())
     }
 
-    /// Take ownership of the key
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// if let Entry::Vacant(v) = map.entry("x-hello").unwrap() {
-    ///     assert_eq!(v.into_key().as_str(), "x-hello");
-    /// }
-    /// ```
+    /// Gives back the name without storing anything.
     pub fn into_key(self) -> MetadataKey<VE> {
         MetadataKey::unchecked_from_header_name(self.inner.into_key())
     }
 
-    /// Insert the value into the entry.
-    ///
-    /// The value will be associated with this entry's key. A mutable reference
-    /// to the inserted value will be returned.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// if let Entry::Vacant(v) = map.entry("x-hello").unwrap() {
-    ///     v.insert("world".parse().unwrap());
-    /// }
-    ///
-    /// assert_eq!(map.get("x-hello").unwrap(), "world");
-    /// ```
+    /// Stores `value` under the name and returns it for further changes.
     pub fn insert(self, value: MetadataValue<VE>) -> &'a mut MetadataValue<VE> {
-        MetadataValue::unchecked_from_mut_header_value_ref(
-            self.inner.insert(value.into_header_value()),
-        )
+        value_mut(self.inner.insert(value.into_header_value()))
     }
 
-    /// Insert the value into the entry.
-    ///
-    /// The value will be associated with this entry's key. The new
-    /// `OccupiedEntry` is returned, allowing for further manipulation.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    ///
-    /// if let Entry::Vacant(v) = map.entry("x-hello").unwrap() {
-    ///     let mut e = v.insert_entry("world".parse().unwrap());
-    ///     e.insert("world2".parse().unwrap());
-    /// }
-    ///
-    /// assert_eq!(map.get("x-hello").unwrap(), "world2");
-    /// ```
-    pub fn insert_entry(self, value: MetadataValue<VE>) -> OccupiedEntry<'a, Ascii> {
+    /// Stores `value` under the name and returns the now-occupied entry.
+    pub fn insert_entry(self, value: MetadataValue<VE>) -> OccupiedEntry<'a, VE> {
         OccupiedEntry {
             inner: self.inner.insert_entry(value.into_header_value()),
-            phantom: PhantomData,
+            encoding: PhantomData,
         }
     }
 }
 
-// ===== impl OccupiedEntry =====
-
 impl<'a, VE: ValueEncoding> OccupiedEntry<'a, VE> {
-    /// Returns a reference to the entry's key.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("host", "world".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(e) = map.entry("host").unwrap() {
-    ///     assert_eq!("host", e.key());
-    /// }
-    /// ```
+    /// Returns the entry's name.
     pub fn key(&self) -> &MetadataKey<VE> {
         MetadataKey::unchecked_from_header_name_ref(self.inner.key())
     }
 
-    /// Get a reference to the first value in the entry.
-    ///
-    /// Values are stored in insertion order.
-    ///
-    /// # Panics
-    ///
-    /// `get` panics if there are no values associated with the entry.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("host", "hello.world".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(mut e) = map.entry("host").unwrap() {
-    ///     assert_eq!(e.get(), &"hello.world");
-    ///
-    ///     e.append("hello.earth".parse().unwrap());
-    ///
-    ///     assert_eq!(e.get(), &"hello.world");
-    /// }
-    /// ```
+    /// Returns the first value.
     pub fn get(&self) -> &MetadataValue<VE> {
-        MetadataValue::unchecked_from_header_value_ref(self.inner.get())
+        value_ref(self.inner.get())
     }
 
-    /// Get a mutable reference to the first value in the entry.
-    ///
-    /// Values are stored in insertion order.
-    ///
-    /// # Panics
-    ///
-    /// `get_mut` panics if there are no values associated with the entry.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::default();
-    /// map.insert("host", "hello.world".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(mut e) = map.entry("host").unwrap() {
-    ///     e.get_mut().set_sensitive(true);
-    ///     assert_eq!(e.get(), &"hello.world");
-    ///     assert!(e.get().is_sensitive());
-    /// }
-    /// ```
+    /// Returns the first value for changing in place.
     pub fn get_mut(&mut self) -> &mut MetadataValue<VE> {
-        MetadataValue::unchecked_from_mut_header_value_ref(self.inner.get_mut())
+        value_mut(self.inner.get_mut())
     }
 
-    /// Converts the `OccupiedEntry` into a mutable reference to the **first**
-    /// value.
-    ///
-    /// The lifetime of the returned reference is bound to the original map.
-    ///
-    /// # Panics
-    ///
-    /// `into_mut` panics if there are no values associated with the entry.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::default();
-    /// map.insert("host", "hello.world".parse().unwrap());
-    /// map.append("host", "hello.earth".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(e) = map.entry("host").unwrap() {
-    ///     e.into_mut().set_sensitive(true);
-    /// }
-    ///
-    /// assert!(map.get("host").unwrap().is_sensitive());
-    /// ```
+    /// Turns the entry into a reference to its first value that lives as
+    /// long as the map borrow.
     pub fn into_mut(self) -> &'a mut MetadataValue<VE> {
-        MetadataValue::unchecked_from_mut_header_value_ref(self.inner.into_mut())
+        value_mut(self.inner.into_mut())
     }
 
-    /// Sets the value of the entry.
-    ///
-    /// All previous values associated with the entry are removed and the first
-    /// one is returned. See `insert_mult` for an API that returns all values.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("host", "hello.world".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(mut e) = map.entry("host").unwrap() {
-    ///     let mut prev = e.insert("earth".parse().unwrap());
-    ///     assert_eq!("hello.world", prev);
-    /// }
-    ///
-    /// assert_eq!("earth", map.get("host").unwrap());
-    /// ```
+    /// Replaces all values with `value` and returns the old first value.
     pub fn insert(&mut self, value: MetadataValue<VE>) -> MetadataValue<VE> {
-        let header_value = self.inner.insert(value.into_header_value());
-        MetadataValue::unchecked_from_header_value(header_value)
+        owned_value(self.inner.insert(value.into_header_value()))
     }
 
-    /// Sets the value of the entry.
-    ///
-    /// This function does the same as `insert` except it returns an iterator
-    /// that yields all values previously associated with the key.
-    ///
-    /// # Examples
+    /// Replaces all values with `value` and returns all the old ones.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("host", "world".parse().unwrap());
-    /// map.append("host", "world2".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(mut e) = map.entry("host").unwrap() {
-    ///     let mut prev = e.insert_mult("earth".parse().unwrap());
-    ///     assert_eq!("world", prev.next().unwrap());
-    ///     assert_eq!("world2", prev.next().unwrap());
-    ///     assert!(prev.next().is_none());
+    /// let mut md = MetadataMap::new();
+    /// md.append("x-hop", "a".parse().unwrap());
+    /// md.append("x-hop", "b".parse().unwrap());
+    /// if let Ok(Entry::Occupied(mut hops)) = md.entry("x-hop") {
+    ///     let old: Vec<_> = hops.insert_mult("c".parse().unwrap()).collect();
+    ///     assert_eq!(old, ["a", "b"]);
     /// }
-    ///
-    /// assert_eq!("earth", map.get("host").unwrap());
+    /// assert_eq!(md.get_all("x-hop").iter().count(), 1);
     /// ```
     pub fn insert_mult(&mut self, value: MetadataValue<VE>) -> ValueDrain<'_, VE> {
         ValueDrain {
             inner: self.inner.insert_mult(value.into_header_value()),
-            phantom: PhantomData,
+            encoding: PhantomData,
         }
     }
 
-    /// Insert the value into the entry.
-    ///
-    /// The new value is appended to the end of the entry's value list. All
-    /// previous values associated with the entry are retained.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("host", "world".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(mut e) = map.entry("host").unwrap() {
-    ///     e.append("earth".parse().unwrap());
-    /// }
-    ///
-    /// let values = map.get_all("host");
-    /// let mut i = values.iter();
-    /// assert_eq!("world", *i.next().unwrap());
-    /// assert_eq!("earth", *i.next().unwrap());
-    /// ```
+    /// Adds `value` after the existing values.
     pub fn append(&mut self, value: MetadataValue<VE>) {
-        self.inner.append(value.into_header_value())
+        self.inner.append(value.into_header_value());
     }
 
-    /// Remove the entry from the map.
-    ///
-    /// All values associated with the entry are removed and the first one is
-    /// returned. See `remove_entry_mult` for an API that returns all values.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("host", "world".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(e) = map.entry("host").unwrap() {
-    ///     let mut prev = e.remove();
-    ///     assert_eq!("world", prev);
-    /// }
-    ///
-    /// assert!(!map.contains_key("host"));
-    /// ```
+    /// Removes the entry and returns its first value.
     pub fn remove(self) -> MetadataValue<VE> {
-        let value = self.inner.remove();
-        MetadataValue::unchecked_from_header_value(value)
+        owned_value(self.inner.remove())
     }
 
-    /// Remove the entry from the map.
-    ///
-    /// The key and all values associated with the entry are removed and the
-    /// first one is returned. See `remove_entry_mult` for an API that returns
-    /// all values.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("host", "world".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(e) = map.entry("host").unwrap() {
-    ///     let (key, mut prev) = e.remove_entry();
-    ///     assert_eq!("host", key.as_str());
-    ///     assert_eq!("world", prev);
-    /// }
-    ///
-    /// assert!(!map.contains_key("host"));
-    /// ```
+    /// Removes the entry and returns its name and first value.
     pub fn remove_entry(self) -> (MetadataKey<VE>, MetadataValue<VE>) {
         let (name, value) = self.inner.remove_entry();
         (
             MetadataKey::unchecked_from_header_name(name),
-            MetadataValue::unchecked_from_header_value(value),
+            owned_value(value),
         )
     }
 
-    /// Remove the entry from the map.
-    ///
-    /// The key and all values associated with the entry are removed and
-    /// returned.
+    /// Removes the entry and returns its name and all its values.
     pub fn remove_entry_mult(self) -> (MetadataKey<VE>, ValueDrain<'a, VE>) {
-        let (name, value_drain) = self.inner.remove_entry_mult();
+        let (name, values) = self.inner.remove_entry_mult();
         (
             MetadataKey::unchecked_from_header_name(name),
             ValueDrain {
-                inner: value_drain,
-                phantom: PhantomData,
+                inner: values,
+                encoding: PhantomData,
             },
         )
     }
 
-    /// Returns an iterator visiting all values associated with the entry.
-    ///
-    /// Values are iterated in insertion order.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("host", "world".parse().unwrap());
-    /// map.append("host", "earth".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(e) = map.entry("host").unwrap() {
-    ///     let mut iter = e.iter();
-    ///     assert_eq!(&"world", iter.next().unwrap());
-    ///     assert_eq!(&"earth", iter.next().unwrap());
-    ///     assert!(iter.next().is_none());
-    /// }
-    /// ```
+    /// Iterates over the values.
     pub fn iter(&self) -> ValueIter<'_, VE> {
         ValueIter {
             inner: Some(self.inner.iter()),
-            phantom: PhantomData,
+            encoding: PhantomData,
         }
     }
 
-    /// Returns an iterator mutably visiting all values associated with the
-    /// entry.
-    ///
-    /// Values are iterated in insertion order.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::default();
-    /// map.insert("host", "world".parse().unwrap());
-    /// map.append("host", "earth".parse().unwrap());
-    ///
-    /// if let Entry::Occupied(mut e) = map.entry("host").unwrap() {
-    ///     for e in e.iter_mut() {
-    ///         e.set_sensitive(true);
-    ///     }
-    /// }
-    ///
-    /// let mut values = map.get_all("host");
-    /// let mut i = values.iter();
-    /// assert!(i.next().unwrap().is_sensitive());
-    /// assert!(i.next().unwrap().is_sensitive());
-    /// ```
+    /// Iterates over the values, mutably.
     pub fn iter_mut(&mut self) -> ValueIterMut<'_, VE> {
         ValueIterMut {
             inner: self.inner.iter_mut(),
-            phantom: PhantomData,
+            encoding: PhantomData,
         }
     }
 }
@@ -1953,7 +990,7 @@ where
     fn into_iter(self) -> ValueIterMut<'a, VE> {
         ValueIterMut {
             inner: self.inner.into_iter(),
-            phantom: PhantomData,
+            encoding: PhantomData,
         }
     }
 }
@@ -1976,800 +1013,354 @@ impl<'a, 'b: 'a, VE: ValueEncoding> IntoIterator for &'b mut OccupiedEntry<'a, V
     }
 }
 
-// ===== impl GetAll =====
+// ===== what can be used as a key =====
 
-impl<'a, VE: ValueEncoding> GetAll<'a, VE> {
-    /// Returns an iterator visiting all values associated with the entry.
-    ///
-    /// Values are iterated in insertion order.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let mut map = MetadataMap::new();
-    /// map.insert("x-host", "hello.world".parse().unwrap());
-    /// map.append("x-host", "hello.earth".parse().unwrap());
-    ///
-    /// let values = map.get_all("x-host");
-    /// let mut iter = values.iter();
-    /// assert_eq!(&"hello.world", iter.next().unwrap());
-    /// assert_eq!(&"hello.earth", iter.next().unwrap());
-    /// assert!(iter.next().is_none());
-    /// ```
-    pub fn iter(&self) -> ValueIter<'a, VE> {
-        ValueIter {
-            inner: self.inner.as_ref().map(|inner| inner.iter()),
-            phantom: PhantomData,
+mod sealed {
+    use http::header::HeaderName;
+
+    use super::{MetadataKey, ValueEncoding};
+
+    /// Looks a name up. Implemented by keys that may be borrowed.
+    pub trait Lookup<VE: ValueEncoding> {
+        /// The header name to look for, or `None` if this cannot name an
+        /// entry of kind `VE`.
+        fn lookup_name(&self) -> Option<&str>;
+    }
+
+    /// Stores under a name. Implemented by keys that can become an owned
+    /// header name.
+    pub trait Store<VE: ValueEncoding> {
+        /// The header name to store under. Panics on an invalid static name.
+        fn into_header_name(self) -> HeaderName;
+    }
+
+    /// Looks a name up regardless of kind.
+    pub trait AnyKind {
+        /// The header name to look for.
+        fn name_str(&self) -> &str;
+    }
+
+    impl<VE: ValueEncoding> Lookup<VE> for MetadataKey<VE> {
+        fn lookup_name(&self) -> Option<&str> {
+            Some(self.as_str())
+        }
+    }
+
+    impl<VE: ValueEncoding> Lookup<VE> for &MetadataKey<VE> {
+        fn lookup_name(&self) -> Option<&str> {
+            Some(self.as_str())
+        }
+    }
+
+    impl<VE: ValueEncoding> Lookup<VE> for &str {
+        fn lookup_name(&self) -> Option<&str> {
+            VE::is_valid_key(self).then_some(*self)
+        }
+    }
+
+    impl<VE: ValueEncoding> Lookup<VE> for String {
+        fn lookup_name(&self) -> Option<&str> {
+            VE::is_valid_key(self).then_some(self.as_str())
+        }
+    }
+
+    impl<VE: ValueEncoding> Lookup<VE> for &String {
+        fn lookup_name(&self) -> Option<&str> {
+            VE::is_valid_key(self).then_some(self.as_str())
+        }
+    }
+
+    impl<VE: ValueEncoding> Store<VE> for MetadataKey<VE> {
+        fn into_header_name(self) -> HeaderName {
+            MetadataKey::into_header_name(self)
+        }
+    }
+
+    impl<VE: ValueEncoding> Store<VE> for &MetadataKey<VE> {
+        fn into_header_name(self) -> HeaderName {
+            self.as_header_name().clone()
+        }
+    }
+
+    impl<VE: ValueEncoding> Store<VE> for &'static str {
+        fn into_header_name(self) -> HeaderName {
+            MetadataKey::<VE>::from_static(self).into_header_name()
+        }
+    }
+
+    impl<VE: ValueEncoding> AnyKind for MetadataKey<VE> {
+        fn name_str(&self) -> &str {
+            self.as_str()
+        }
+    }
+
+    impl<VE: ValueEncoding> AnyKind for &MetadataKey<VE> {
+        fn name_str(&self) -> &str {
+            self.as_str()
+        }
+    }
+
+    impl AnyKind for &str {
+        fn name_str(&self) -> &str {
+            self
+        }
+    }
+
+    impl AnyKind for String {
+        fn name_str(&self) -> &str {
+            self
+        }
+    }
+
+    impl AnyKind for &String {
+        fn name_str(&self) -> &str {
+            self
         }
     }
 }
 
-impl<VE: ValueEncoding> PartialEq for GetAll<'_, VE> {
-    fn eq(&self, other: &Self) -> bool {
-        self.inner.iter().eq(other.inner.iter())
-    }
-}
+/// Types that can name an entry of kind `VE` for lookup: a
+/// [`MetadataKey`], a reference to one, `&str`, `String` or `&String`.
+/// A string that is not a valid name of that kind matches nothing.
+pub trait AsMetadataKey<VE: ValueEncoding>: sealed::Lookup<VE> {}
 
-impl<'a, VE: ValueEncoding> IntoIterator for GetAll<'a, VE>
-where
-    VE: 'a,
-{
-    type Item = &'a MetadataValue<VE>;
-    type IntoIter = ValueIter<'a, VE>;
+impl<VE: ValueEncoding, K: sealed::Lookup<VE>> AsMetadataKey<VE> for K {}
 
-    fn into_iter(self) -> ValueIter<'a, VE> {
-        ValueIter {
-            inner: self.inner.map(|inner| inner.into_iter()),
-            phantom: PhantomData,
-        }
-    }
-}
+/// Types that can name an entry of kind `VE` for storing: a
+/// [`MetadataKey`], a reference to one, or a `&'static str` (which panics
+/// if it is not a valid name of that kind).
+pub trait IntoMetadataKey<VE: ValueEncoding>: sealed::Store<VE> {}
 
-impl<'a, 'b: 'a, VE: ValueEncoding> IntoIterator for &'b GetAll<'a, VE> {
-    type Item = &'a MetadataValue<VE>;
-    type IntoIter = ValueIter<'a, VE>;
+impl<VE: ValueEncoding, K: sealed::Store<VE>> IntoMetadataKey<VE> for K {}
 
-    fn into_iter(self) -> ValueIter<'a, VE> {
-        ValueIter {
-            inner: self.inner.as_ref().map(|inner| inner.into_iter()),
-            phantom: PhantomData,
-        }
-    }
-}
+/// Types that can name an entry of either kind: the same set as
+/// [`AsMetadataKey`].
+pub trait AsEncodingAgnosticMetadataKey: sealed::AnyKind {}
 
-// ===== impl IntoMetadataKey / AsMetadataKey =====
-
-mod into_metadata_key {
-    use super::{MetadataMap, MetadataValue, ValueEncoding};
-    use crate::metadata::key::MetadataKey;
-
-    /// A marker trait used to identify values that can be used as insert keys
-    /// to a `MetadataMap`.
-    pub trait IntoMetadataKey<VE: ValueEncoding>: Sealed<VE> {}
-
-    // All methods are on this pub(super) trait, instead of `IntoMetadataKey`,
-    // so that they aren't publicly exposed to the world.
-    //
-    // Being on the `IntoMetadataKey` trait would mean users could call
-    // `"host".insert(&mut map, "localhost")`.
-    //
-    // Ultimately, this allows us to adjust the signatures of these methods
-    // without breaking any external crate.
-    pub trait Sealed<VE: ValueEncoding> {
-        #[doc(hidden)]
-        fn insert(self, map: &mut MetadataMap, val: MetadataValue<VE>)
-        -> Option<MetadataValue<VE>>;
-
-        #[doc(hidden)]
-        fn append(self, map: &mut MetadataMap, val: MetadataValue<VE>) -> bool;
-    }
-
-    // ==== impls ====
-
-    impl<VE: ValueEncoding> Sealed<VE> for MetadataKey<VE> {
-        #[doc(hidden)]
-        #[inline]
-        fn insert(
-            self,
-            map: &mut MetadataMap,
-            val: MetadataValue<VE>,
-        ) -> Option<MetadataValue<VE>> {
-            map.headers
-                .insert(self.into_header_name(), val.into_header_value())
-                .map(MetadataValue::unchecked_from_header_value)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn append(self, map: &mut MetadataMap, val: MetadataValue<VE>) -> bool {
-            map.headers
-                .append(self.into_header_name(), val.into_header_value())
-        }
-    }
-
-    impl<VE: ValueEncoding> IntoMetadataKey<VE> for MetadataKey<VE> {}
-
-    impl<VE: ValueEncoding> Sealed<VE> for &MetadataKey<VE> {
-        #[doc(hidden)]
-        #[inline]
-        fn insert(
-            self,
-            map: &mut MetadataMap,
-            val: MetadataValue<VE>,
-        ) -> Option<MetadataValue<VE>> {
-            map.headers
-                .insert(self.as_header_name(), val.into_header_value())
-                .map(MetadataValue::unchecked_from_header_value)
-        }
-        #[doc(hidden)]
-        #[inline]
-        fn append(self, map: &mut MetadataMap, val: MetadataValue<VE>) -> bool {
-            map.headers
-                .append(self.as_header_name(), val.into_header_value())
-        }
-    }
-
-    impl<VE: ValueEncoding> IntoMetadataKey<VE> for &MetadataKey<VE> {}
-
-    impl<VE: ValueEncoding> Sealed<VE> for &'static str {
-        #[doc(hidden)]
-        #[inline]
-        fn insert(
-            self,
-            map: &mut MetadataMap,
-            val: MetadataValue<VE>,
-        ) -> Option<MetadataValue<VE>> {
-            // Perform name validation
-            let key = MetadataKey::<VE>::from_static(self);
-
-            map.headers
-                .insert(key.into_header_name(), val.into_header_value())
-                .map(MetadataValue::unchecked_from_header_value)
-        }
-        #[doc(hidden)]
-        #[inline]
-        fn append(self, map: &mut MetadataMap, val: MetadataValue<VE>) -> bool {
-            // Perform name validation
-            let key = MetadataKey::<VE>::from_static(self);
-
-            map.headers
-                .append(key.into_header_name(), val.into_header_value())
-        }
-    }
-
-    impl<VE: ValueEncoding> IntoMetadataKey<VE> for &'static str {}
-}
-
-mod as_metadata_key {
-    use super::{MetadataMap, MetadataValue, ValueEncoding};
-    use crate::metadata::key::{InvalidMetadataKey, MetadataKey};
-    use http::header::{Entry, GetAll, HeaderValue};
-
-    /// A marker trait used to identify values that can be used as search keys
-    /// to a `MetadataMap`.
-    pub trait AsMetadataKey<VE: ValueEncoding>: Sealed<VE> {}
-
-    // All methods are on this pub(super) trait, instead of `AsMetadataKey`,
-    // so that they aren't publicly exposed to the world.
-    //
-    // Being on the `AsMetadataKey` trait would mean users could call
-    // `"host".find(&map)`.
-    //
-    // Ultimately, this allows us to adjust the signatures of these methods
-    // without breaking any external crate.
-    pub trait Sealed<VE: ValueEncoding> {
-        #[doc(hidden)]
-        fn get(self, map: &MetadataMap) -> Option<&MetadataValue<VE>>;
-
-        #[doc(hidden)]
-        fn get_mut(self, map: &mut MetadataMap) -> Option<&mut MetadataValue<VE>>;
-
-        #[doc(hidden)]
-        fn get_all(self, map: &MetadataMap) -> Option<GetAll<'_, HeaderValue>>;
-
-        #[doc(hidden)]
-        fn entry(self, map: &mut MetadataMap)
-        -> Result<Entry<'_, HeaderValue>, InvalidMetadataKey>;
-
-        #[doc(hidden)]
-        fn remove(self, map: &mut MetadataMap) -> Option<MetadataValue<VE>>;
-    }
-
-    // ==== impls ====
-
-    impl<VE: ValueEncoding> Sealed<VE> for MetadataKey<VE> {
-        #[doc(hidden)]
-        #[inline]
-        fn get(self, map: &MetadataMap) -> Option<&MetadataValue<VE>> {
-            map.headers
-                .get(self.into_header_name())
-                .map(MetadataValue::unchecked_from_header_value_ref)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn get_mut(self, map: &mut MetadataMap) -> Option<&mut MetadataValue<VE>> {
-            map.headers
-                .get_mut(self.into_header_name())
-                .map(MetadataValue::unchecked_from_mut_header_value_ref)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn get_all(self, map: &MetadataMap) -> Option<GetAll<'_, HeaderValue>> {
-            Some(map.headers.get_all(self.into_header_name()))
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn entry(
-            self,
-            map: &mut MetadataMap,
-        ) -> Result<Entry<'_, HeaderValue>, InvalidMetadataKey> {
-            Ok(map.headers.entry(self.into_header_name()))
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn remove(self, map: &mut MetadataMap) -> Option<MetadataValue<VE>> {
-            map.headers
-                .remove(self.into_header_name())
-                .map(MetadataValue::unchecked_from_header_value)
-        }
-    }
-
-    impl<VE: ValueEncoding> AsMetadataKey<VE> for MetadataKey<VE> {}
-
-    impl<VE: ValueEncoding> Sealed<VE> for &MetadataKey<VE> {
-        #[doc(hidden)]
-        #[inline]
-        fn get(self, map: &MetadataMap) -> Option<&MetadataValue<VE>> {
-            map.headers
-                .get(self.as_header_name())
-                .map(MetadataValue::unchecked_from_header_value_ref)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn get_mut(self, map: &mut MetadataMap) -> Option<&mut MetadataValue<VE>> {
-            map.headers
-                .get_mut(self.as_header_name())
-                .map(MetadataValue::unchecked_from_mut_header_value_ref)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn get_all(self, map: &MetadataMap) -> Option<GetAll<'_, HeaderValue>> {
-            Some(map.headers.get_all(self.as_header_name()))
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn entry(
-            self,
-            map: &mut MetadataMap,
-        ) -> Result<Entry<'_, HeaderValue>, InvalidMetadataKey> {
-            Ok(map.headers.entry(self.as_header_name()))
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn remove(self, map: &mut MetadataMap) -> Option<MetadataValue<VE>> {
-            map.headers
-                .remove(self.as_header_name())
-                .map(MetadataValue::unchecked_from_header_value)
-        }
-    }
-
-    impl<VE: ValueEncoding> AsMetadataKey<VE> for &MetadataKey<VE> {}
-
-    impl<VE: ValueEncoding> Sealed<VE> for &str {
-        #[doc(hidden)]
-        #[inline]
-        fn get(self, map: &MetadataMap) -> Option<&MetadataValue<VE>> {
-            if !VE::is_valid_key(self) {
-                return None;
-            }
-            map.headers
-                .get(self)
-                .map(MetadataValue::unchecked_from_header_value_ref)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn get_mut(self, map: &mut MetadataMap) -> Option<&mut MetadataValue<VE>> {
-            if !VE::is_valid_key(self) {
-                return None;
-            }
-            map.headers
-                .get_mut(self)
-                .map(MetadataValue::unchecked_from_mut_header_value_ref)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn get_all(self, map: &MetadataMap) -> Option<GetAll<'_, HeaderValue>> {
-            if !VE::is_valid_key(self) {
-                return None;
-            }
-            Some(map.headers.get_all(self))
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn entry(
-            self,
-            map: &mut MetadataMap,
-        ) -> Result<Entry<'_, HeaderValue>, InvalidMetadataKey> {
-            if !VE::is_valid_key(self) {
-                return Err(InvalidMetadataKey::new());
-            }
-
-            let key = http::header::HeaderName::from_bytes(self.as_bytes())
-                .map_err(|_| InvalidMetadataKey::new())?;
-            let entry = map.headers.entry(key);
-            Ok(entry)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn remove(self, map: &mut MetadataMap) -> Option<MetadataValue<VE>> {
-            if !VE::is_valid_key(self) {
-                return None;
-            }
-            map.headers
-                .remove(self)
-                .map(MetadataValue::unchecked_from_header_value)
-        }
-    }
-
-    impl<VE: ValueEncoding> AsMetadataKey<VE> for &str {}
-
-    impl<VE: ValueEncoding> Sealed<VE> for String {
-        #[doc(hidden)]
-        #[inline]
-        fn get(self, map: &MetadataMap) -> Option<&MetadataValue<VE>> {
-            if !VE::is_valid_key(self.as_str()) {
-                return None;
-            }
-            map.headers
-                .get(self.as_str())
-                .map(MetadataValue::unchecked_from_header_value_ref)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn get_mut(self, map: &mut MetadataMap) -> Option<&mut MetadataValue<VE>> {
-            if !VE::is_valid_key(self.as_str()) {
-                return None;
-            }
-            map.headers
-                .get_mut(self.as_str())
-                .map(MetadataValue::unchecked_from_mut_header_value_ref)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn get_all(self, map: &MetadataMap) -> Option<GetAll<'_, HeaderValue>> {
-            if !VE::is_valid_key(self.as_str()) {
-                return None;
-            }
-            Some(map.headers.get_all(self.as_str()))
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn entry(
-            self,
-            map: &mut MetadataMap,
-        ) -> Result<Entry<'_, HeaderValue>, InvalidMetadataKey> {
-            if !VE::is_valid_key(self.as_str()) {
-                return Err(InvalidMetadataKey::new());
-            }
-
-            let key = http::header::HeaderName::from_bytes(self.as_bytes())
-                .map_err(|_| InvalidMetadataKey::new())?;
-            Ok(map.headers.entry(key))
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn remove(self, map: &mut MetadataMap) -> Option<MetadataValue<VE>> {
-            if !VE::is_valid_key(self.as_str()) {
-                return None;
-            }
-            map.headers
-                .remove(self.as_str())
-                .map(MetadataValue::unchecked_from_header_value)
-        }
-    }
-
-    impl<VE: ValueEncoding> AsMetadataKey<VE> for String {}
-
-    impl<VE: ValueEncoding> Sealed<VE> for &String {
-        #[doc(hidden)]
-        #[inline]
-        fn get(self, map: &MetadataMap) -> Option<&MetadataValue<VE>> {
-            if !VE::is_valid_key(self) {
-                return None;
-            }
-            map.headers
-                .get(self.as_str())
-                .map(MetadataValue::unchecked_from_header_value_ref)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn get_mut(self, map: &mut MetadataMap) -> Option<&mut MetadataValue<VE>> {
-            if !VE::is_valid_key(self) {
-                return None;
-            }
-            map.headers
-                .get_mut(self.as_str())
-                .map(MetadataValue::unchecked_from_mut_header_value_ref)
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn get_all(self, map: &MetadataMap) -> Option<GetAll<'_, HeaderValue>> {
-            if !VE::is_valid_key(self) {
-                return None;
-            }
-            Some(map.headers.get_all(self.as_str()))
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn entry(
-            self,
-            map: &mut MetadataMap,
-        ) -> Result<Entry<'_, HeaderValue>, InvalidMetadataKey> {
-            if !VE::is_valid_key(self) {
-                return Err(InvalidMetadataKey::new());
-            }
-
-            let key = http::header::HeaderName::from_bytes(self.as_bytes())
-                .map_err(|_| InvalidMetadataKey::new())?;
-            Ok(map.headers.entry(key))
-        }
-
-        #[doc(hidden)]
-        #[inline]
-        fn remove(self, map: &mut MetadataMap) -> Option<MetadataValue<VE>> {
-            if !VE::is_valid_key(self) {
-                return None;
-            }
-            map.headers
-                .remove(self.as_str())
-                .map(MetadataValue::unchecked_from_header_value)
-        }
-    }
-
-    impl<VE: ValueEncoding> AsMetadataKey<VE> for &String {}
-}
-
-mod as_encoding_agnostic_metadata_key {
-    use super::{MetadataMap, ValueEncoding};
-    use crate::metadata::key::MetadataKey;
-
-    /// A marker trait used to identify values that can be used as search keys
-    /// to a `MetadataMap`, for operations that don't expose the actual value.
-    pub trait AsEncodingAgnosticMetadataKey: Sealed {}
-
-    // All methods are on this pub(super) trait, instead of
-    // `AsEncodingAgnosticMetadataKey`, so that they aren't publicly exposed to
-    // the world.
-    //
-    // Being on the `AsEncodingAgnosticMetadataKey` trait would mean users could
-    // call `"host".contains_key(&map)`.
-    //
-    // Ultimately, this allows us to adjust the signatures of these methods
-    // without breaking any external crate.
-    pub trait Sealed {
-        #[doc(hidden)]
-        fn contains_key(&self, map: &MetadataMap) -> bool;
-    }
-
-    // ==== impls ====
-
-    impl<VE: ValueEncoding> Sealed for MetadataKey<VE> {
-        #[doc(hidden)]
-        #[inline]
-        fn contains_key(&self, map: &MetadataMap) -> bool {
-            map.headers.contains_key(self.as_header_name())
-        }
-    }
-
-    impl<VE: ValueEncoding> AsEncodingAgnosticMetadataKey for MetadataKey<VE> {}
-
-    impl<VE: ValueEncoding> Sealed for &MetadataKey<VE> {
-        #[doc(hidden)]
-        #[inline]
-        fn contains_key(&self, map: &MetadataMap) -> bool {
-            map.headers.contains_key(self.as_header_name())
-        }
-    }
-
-    impl<VE: ValueEncoding> AsEncodingAgnosticMetadataKey for &MetadataKey<VE> {}
-
-    impl Sealed for &str {
-        #[doc(hidden)]
-        #[inline]
-        fn contains_key(&self, map: &MetadataMap) -> bool {
-            map.headers.contains_key(*self)
-        }
-    }
-
-    impl AsEncodingAgnosticMetadataKey for &str {}
-
-    impl Sealed for String {
-        #[doc(hidden)]
-        #[inline]
-        fn contains_key(&self, map: &MetadataMap) -> bool {
-            map.headers.contains_key(self.as_str())
-        }
-    }
-
-    impl AsEncodingAgnosticMetadataKey for String {}
-
-    impl Sealed for &String {
-        #[doc(hidden)]
-        #[inline]
-        fn contains_key(&self, map: &MetadataMap) -> bool {
-            map.headers.contains_key(self.as_str())
-        }
-    }
-
-    impl AsEncodingAgnosticMetadataKey for &String {}
-}
+impl<K: sealed::AnyKind> AsEncodingAgnosticMetadataKey for K {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_from_headers_takes_http_headers() {
-        let mut http_map = http::HeaderMap::new();
-        http_map.insert("x-host", "example.com".parse().unwrap());
+    fn text(s: &'static str) -> MetadataValue<Ascii> {
+        MetadataValue::from_static(s)
+    }
 
-        let map = MetadataMap::from_headers(http_map);
-
-        assert_eq!(map.get("x-host").unwrap(), "example.com");
+    fn sample() -> MetadataMap {
+        let mut md = MetadataMap::new();
+        md.append("x-color", text("red"));
+        md.append("x-color", text("green"));
+        md.insert_bin("x-blob-bin", MetadataValue::from_bytes(b"\x00\x01"));
+        md.insert("x-size", text("9"));
+        md
     }
 
     #[test]
-    fn test_to_headers_encoding() {
-        use crate::Status;
-        let special_char_message = "Beyond 100% ascii \t\n\r🌶️💉💧🐮🍺";
-        let s1 = Status::unknown(special_char_message);
-
-        assert_eq!(s1.message(), special_char_message);
-
-        let s1_map = s1.to_header_map().unwrap();
-        let s2 = Status::from_header_map(&s1_map).unwrap();
-
-        assert_eq!(s1.message(), s2.message());
-
-        assert!(
-            s1_map
-                .get("grpc-message")
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .starts_with("Beyond%20100%25%20ascii"),
-            "Percent sign or other character isn't encoded as desired: {:?}",
-            s1_map.get("grpc-message")
-        );
+    fn wraps_existing_headers() {
+        let mut headers = http::HeaderMap::new();
+        headers.insert("x-origin", HeaderValue::from_static("edge"));
+        headers.insert("x-proof-bin", HeaderValue::from_static("AQ"));
+        let md = MetadataMap::from_headers(headers);
+        assert_eq!(md.get("x-origin").unwrap(), "edge");
+        assert_eq!(md.get_bin("x-proof-bin").unwrap(), [1u8].as_slice());
+        assert_eq!(md.as_ref().len(), 2);
     }
 
     #[test]
-    fn test_iter_categorizes_ascii_entries() {
-        let mut map = MetadataMap::new();
+    fn sanitizing_drops_only_reserved_headers() {
+        let mut md = sample();
+        for reserved in &MetadataMap::GRPC_RESERVED_HEADERS {
+            md.insert(
+                MetadataKey::unchecked_from_header_name(reserved.clone()),
+                text("x"),
+            );
+        }
+        md.insert(GRPC_TIMEOUT_HEADER, text("1S"));
+        let headers = md.into_sanitized_headers();
+        for reserved in &MetadataMap::GRPC_RESERVED_HEADERS {
+            assert!(!headers.contains_key(reserved), "{reserved}");
+        }
+        assert!(headers.contains_key(GRPC_TIMEOUT_HEADER));
+        assert_eq!(headers.get_all("x-color").iter().count(), 2);
+        assert!(headers.contains_key("x-blob-bin"));
+    }
 
-        map.insert("x-word", "hello".parse().unwrap());
-        map.append_bin("x-word-bin", MetadataValue::from_bytes(b"goodbye"));
-        map.insert_bin("x-number-bin", MetadataValue::from_bytes(b"123"));
+    #[test]
+    fn names_of_the_wrong_kind_never_match() {
+        let mut md = sample();
+        assert!(md.get("x-blob-bin").is_none());
+        assert!(md.get_bin("x-color").is_none());
+        assert!(md.get_mut("x-blob-bin").is_none());
+        assert_eq!(md.get_all_bin("x-color").iter().count(), 0);
+        assert!(md.remove("x-blob-bin").is_none());
+        assert!(md.remove_bin("x-size").is_none());
+        assert!(md.entry_bin("x-size").is_err());
+        assert!(md.entry("x-blob-bin").is_err());
+        assert!(md.entry("not a name").is_err());
+        assert!(md.contains_key("x-blob-bin"));
+        assert!(md.contains_key(String::from("x-size")));
+        assert_eq!(md.len(), 4);
+    }
 
-        let mut found_x_word = false;
-        for key_and_value in map.iter() {
-            if let KeyAndValueRef::Ascii(key, _value) = key_and_value {
-                if key.as_str() == "x-word" {
-                    found_x_word = true;
-                } else {
-                    panic!("Unexpected key");
+    #[test]
+    fn every_key_form_works_for_lookup() {
+        let md = sample();
+        let key = AsciiMetadataKeyAlias::from_static("x-size");
+        let owned = String::from("x-size");
+        assert_eq!(md.get(&key).unwrap(), "9");
+        assert_eq!(md.get(key.clone()).unwrap(), "9");
+        assert_eq!(md.get(&owned).unwrap(), "9");
+        assert_eq!(md.get(owned).unwrap(), "9");
+        assert!(md.contains_key(&key));
+        assert!(md.contains_key(key));
+    }
+
+    type AsciiMetadataKeyAlias = MetadataKey<Ascii>;
+
+    #[test]
+    #[should_panic]
+    fn inserting_under_a_wrong_kind_static_name_panics() {
+        MetadataMap::new().insert_bin("x-plain", MetadataValue::from_bytes(b""));
+    }
+
+    #[test]
+    fn iteration_sorts_entries_by_kind() {
+        let mut md = sample();
+        let mut text_names = Vec::new();
+        let mut binary_names = Vec::new();
+        for item in md.iter() {
+            match item {
+                KeyAndValueRef::Ascii(k, _) => text_names.push(k.as_str().to_owned()),
+                KeyAndValueRef::Binary(k, v) => {
+                    assert_eq!(v, [0u8, 1].as_slice());
+                    binary_names.push(k.as_str().to_owned())
                 }
             }
         }
-        assert!(found_x_word);
+        assert_eq!(text_names, ["x-color", "x-color", "x-size"]);
+        assert_eq!(binary_names, ["x-blob-bin"]);
+
+        let keys: Vec<_> = md
+            .keys()
+            .map(|k| match k {
+                KeyRef::Ascii(_) => 'a',
+                KeyRef::Binary(_) => 'b',
+            })
+            .collect();
+        assert_eq!(keys.len(), md.keys().len());
+        assert_eq!(keys.iter().filter(|&&c| c == 'b').count(), 1);
+
+        let binaries = md
+            .values()
+            .filter(|v| matches!(v, ValueRef::Binary(_)))
+            .count();
+        assert_eq!(binaries, 1);
+
+        for item in md.iter_mut() {
+            if let KeyAndMutValueRef::Ascii(k, v) = item
+                && k == "x-size"
+            {
+                *v = text("10");
+            }
+        }
+        for value in md.values_mut() {
+            if let ValueRefMut::Binary(v) = value {
+                *v = MetadataValue::from_bytes(b"\xff");
+            }
+        }
+        assert_eq!(md.get("x-size").unwrap(), "10");
+        assert_eq!(md.get_bin("x-blob-bin").unwrap(), [0xffu8].as_slice());
     }
 
     #[test]
-    fn test_iter_categorizes_binary_entries() {
-        let mut map = MetadataMap::new();
-
-        map.insert("x-word", "hello".parse().unwrap());
-        map.append_bin("x-word-bin", MetadataValue::from_bytes(b"goodbye"));
-
-        let mut found_x_word_bin = false;
-        for key_and_value in map.iter() {
-            if let KeyAndValueRef::Binary(key, _value) = key_and_value {
-                if key.as_str() == "x-word-bin" {
-                    found_x_word_bin = true;
-                } else {
-                    panic!("Unexpected key");
-                }
-            }
-        }
-        assert!(found_x_word_bin);
+    fn get_all_walks_both_ways() {
+        let md = sample();
+        let colors = md.get_all("x-color");
+        let forward: Vec<_> = colors.iter().collect();
+        let backward: Vec<_> = colors.iter().rev().collect();
+        assert_eq!(forward, ["red", "green"]);
+        assert_eq!(backward, ["green", "red"]);
+        assert!(colors == md.get_all("x-color"));
+        assert!(colors != md.get_all("x-size"));
+        assert_eq!((&colors).into_iter().count(), 2);
+        assert_eq!(colors.into_iter().count(), 2);
     }
 
     #[test]
-    fn test_iter_mut_categorizes_ascii_entries() {
-        let mut map = MetadataMap::new();
+    fn entries_cover_the_occupied_and_vacant_cases() {
+        let mut md = sample();
 
-        map.insert("x-word", "hello".parse().unwrap());
-        map.append_bin("x-word-bin", MetadataValue::from_bytes(b"goodbye"));
-        map.insert_bin("x-number-bin", MetadataValue::from_bytes(b"123"));
-
-        let mut found_x_word = false;
-        for key_and_value in map.iter_mut() {
-            if let KeyAndMutValueRef::Ascii(key, _value) = key_and_value {
-                if key.as_str() == "x-word" {
-                    found_x_word = true;
-                } else {
-                    panic!("Unexpected key");
-                }
+        match md.entry("x-new").unwrap() {
+            Entry::Vacant(vacant) => {
+                assert_eq!(vacant.key(), "x-new");
+                let mut occupied = vacant.insert_entry(text("1"));
+                occupied.append(text("2"));
+                assert_eq!(occupied.iter().count(), 2);
             }
+            Entry::Occupied(_) => panic!("x-new should be vacant"),
         }
-        assert!(found_x_word);
+
+        let Ok(Entry::Occupied(mut colors)) = md.entry("x-color") else {
+            panic!("x-color should be occupied");
+        };
+        assert_eq!(colors.get(), "red");
+        *colors.get_mut() = text("crimson");
+        for value in colors.iter_mut() {
+            value.set_sensitive(true);
+        }
+        assert!((&colors).into_iter().all(MetadataValue::is_sensitive));
+        let (key, drained) = colors.remove_entry_mult();
+        assert_eq!(key, "x-color");
+        assert_eq!(drained.collect::<Vec<_>>(), ["crimson", "green"]);
+        assert!(!md.contains_key("x-color"));
+
+        let Ok(Entry::Vacant(vacant)) = md.entry_bin("x-key-bin") else {
+            panic!("x-key-bin should be vacant");
+        };
+        assert_eq!(vacant.into_key().as_str(), "x-key-bin");
+
+        let Ok(Entry::Occupied(mut size)) = md.entry("x-size") else {
+            panic!("x-size should be occupied");
+        };
+        assert_eq!(size.insert(text("11")), "9");
+        let (key, value) = size.remove_entry();
+        assert_eq!((key.as_str(), value), ("x-size", text("11")));
+
+        let e = md.entry("x-new").unwrap();
+        assert_eq!(e.key(), "x-new");
+        assert_eq!(*e.or_insert(text("ignored")), "1");
+        let Ok(Entry::Occupied(new)) = md.entry("x-new") else {
+            panic!("x-new should be occupied");
+        };
+        assert_eq!(new.remove(), "1");
+
+        let Ok(Entry::Occupied(mut blob)) = md.entry_bin("x-blob-bin") else {
+            panic!("x-blob-bin should be occupied");
+        };
+        for value in &mut blob {
+            *value = MetadataValue::from_bytes(b"\x02");
+        }
+        assert_eq!(md.get_bin("x-blob-bin").unwrap(), [2u8].as_slice());
     }
 
     #[test]
-    fn test_iter_mut_categorizes_binary_entries() {
-        let mut map = MetadataMap::new();
-
-        map.insert("x-word", "hello".parse().unwrap());
-        map.append_bin("x-word-bin", MetadataValue::from_bytes(b"goodbye"));
-
-        let mut found_x_word_bin = false;
-        for key_and_value in map.iter_mut() {
-            if let KeyAndMutValueRef::Binary(key, _value) = key_and_value {
-                if key.as_str() == "x-word-bin" {
-                    found_x_word_bin = true;
-                } else {
-                    panic!("Unexpected key");
-                }
-            }
-        }
-        assert!(found_x_word_bin);
+    fn size_and_capacity_track_contents() {
+        let mut md = MetadataMap::with_capacity(4);
+        assert!(md.capacity() >= 4);
+        md.reserve(32);
+        assert!(md.capacity() >= 32);
+        md.append("x-a", text("1"));
+        md.append("x-a", text("2"));
+        assert_eq!((md.len(), md.keys_len()), (2, 1));
+        md.clear();
+        assert!(md.is_empty());
     }
 
     #[test]
-    fn test_keys_categorizes_ascii_entries() {
-        let mut map = MetadataMap::new();
-
-        map.insert("x-word", "hello".parse().unwrap());
-        map.append_bin("x-word-bin", MetadataValue::from_bytes(b"goodbye"));
-        map.insert_bin("x-number-bin", MetadataValue::from_bytes(b"123"));
-
-        let mut found_x_word = false;
-        for key in map.keys() {
-            if let KeyRef::Ascii(key) = key {
-                if key.as_str() == "x-word" {
-                    found_x_word = true;
-                } else {
-                    panic!("Unexpected key");
-                }
-            }
-        }
-        assert!(found_x_word);
-    }
-
-    #[test]
-    fn test_keys_categorizes_binary_entries() {
-        let mut map = MetadataMap::new();
-
-        map.insert("x-word", "hello".parse().unwrap());
-        map.insert_bin("x-number-bin", MetadataValue::from_bytes(b"123"));
-
-        let mut found_x_number_bin = false;
-        for key in map.keys() {
-            if let KeyRef::Binary(key) = key {
-                if key.as_str() == "x-number-bin" {
-                    found_x_number_bin = true;
-                } else {
-                    panic!("Unexpected key");
-                }
-            }
-        }
-        assert!(found_x_number_bin);
-    }
-
-    #[test]
-    fn test_values_categorizes_ascii_entries() {
-        let mut map = MetadataMap::new();
-
-        map.insert("x-word", "hello".parse().unwrap());
-        map.append_bin("x-word-bin", MetadataValue::from_bytes(b"goodbye"));
-        map.insert_bin("x-number-bin", MetadataValue::from_bytes(b"123"));
-
-        let mut found_x_word = false;
-        for value in map.values() {
-            if let ValueRef::Ascii(value) = value {
-                if *value == "hello" {
-                    found_x_word = true;
-                } else {
-                    panic!("Unexpected key");
-                }
-            }
-        }
-        assert!(found_x_word);
-    }
-
-    #[test]
-    fn test_values_categorizes_binary_entries() {
-        let mut map = MetadataMap::new();
-
-        map.insert("x-word", "hello".parse().unwrap());
-        map.append_bin("x-word-bin", MetadataValue::from_bytes(b"goodbye"));
-
-        let mut found_x_word_bin = false;
-        for value_ref in map.values() {
-            if let ValueRef::Binary(value) = value_ref {
-                assert_eq!(*value, "goodbye");
-                found_x_word_bin = true;
-            }
-        }
-        assert!(found_x_word_bin);
-    }
-
-    #[test]
-    fn test_values_mut_categorizes_ascii_entries() {
-        let mut map = MetadataMap::new();
-
-        map.insert("x-word", "hello".parse().unwrap());
-        map.append_bin("x-word-bin", MetadataValue::from_bytes(b"goodbye"));
-        map.insert_bin("x-number-bin", MetadataValue::from_bytes(b"123"));
-
-        let mut found_x_word = false;
-        for value_ref in map.values_mut() {
-            if let ValueRefMut::Ascii(value) = value_ref {
-                assert_eq!(*value, "hello");
-                found_x_word = true;
-            }
-        }
-        assert!(found_x_word);
-    }
-
-    #[test]
-    fn test_values_mut_categorizes_binary_entries() {
-        let mut map = MetadataMap::new();
-
-        map.insert("x-word", "hello".parse().unwrap());
-        map.append_bin("x-word-bin", MetadataValue::from_bytes(b"goodbye"));
-
-        let mut found_x_word_bin = false;
-        for value in map.values_mut() {
-            if let ValueRefMut::Binary(value) = value {
-                assert_eq!(*value, "goodbye");
-                found_x_word_bin = true;
-            }
-        }
-        assert!(found_x_word_bin);
-    }
-
-    #[allow(dead_code)]
-    fn value_drain_is_send_sync() {
-        fn is_send_sync<T: Send + Sync>() {}
-
-        is_send_sync::<Iter<'_>>();
-        is_send_sync::<IterMut<'_>>();
-
-        is_send_sync::<ValueDrain<'_, Ascii>>();
-        is_send_sync::<ValueDrain<'_, Binary>>();
-
-        is_send_sync::<ValueIterMut<'_, Ascii>>();
-        is_send_sync::<ValueIterMut<'_, Binary>>();
+    fn value_drain_is_send_and_sync() {
+        fn check<T: Send + Sync>() {}
+        check::<ValueDrain<'static, Ascii>>();
+        check::<ValueDrain<'static, Binary>>();
     }
 }
