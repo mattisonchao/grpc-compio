@@ -194,20 +194,21 @@ fn client_reconnects_after_server_drains() {
 
 /// Keep-alive needs a peer that stops answering, which only the simulated
 /// network can arrange (a partition).
-#[cfg(grpc_compio_sim)]
+#[cfg(compio_sim)]
 mod sim_only {
     use super::*;
-    use grpc_compio::rt::sim;
-    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use compio_sim::machine::{self, Machine};
+    use compio_sim::net;
+    use std::net::{Ipv4Addr, SocketAddr};
 
-    const SERVER: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
-    const CLIENT: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
+    const PORT: u16 = 50051;
 
-    async fn server_on_host(builder: Server) -> SocketAddr {
-        let addr = SocketAddr::new(SERVER, 50051);
-        sim::spawn_on_host(SERVER, async move {
+    /// Starts `builder` serving on a machine of its own. Returns its
+    /// address and its machine.
+    async fn server_on_host(builder: Server) -> (SocketAddr, Machine) {
+        let server = on_host("server", async move {
             let listener = grpc_compio::server::Listener::bind(
-                addr,
+                SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), PORT),
                 grpc_compio::server::ListenerOptions::new(),
             )
             .await
@@ -217,22 +218,26 @@ mod sim_only {
                 .add_service(Svc)
                 .serve_with_listener(listener, std::future::pending())
                 .await;
-        })
-        .detach();
+        });
         rt::sleep(Duration::from_millis(1)).await;
-        addr
+        (SocketAddr::new(server.ip(), PORT), server.machine())
+    }
+
+    /// The machine the calling host runs on.
+    fn this_machine() -> Machine {
+        machine::current().unwrap()
     }
 
     #[test]
     fn server_keepalive_closes_silent_client() {
         rt::test(|| async {
-            let addr = server_on_host(
+            let (addr, server) = server_on_host(
                 Server::builder()
                     .http2_keepalive_interval(Duration::from_secs(1))
                     .http2_keepalive_timeout(Duration::from_secs(1)),
             )
             .await;
-            sim::spawn_on_host(CLIENT, async move {
+            on_host("client", async move {
                 let (mut send, ended) = watched_connection(addr).await;
                 let a = call(
                     &mut send,
@@ -241,15 +246,15 @@ mod sim_only {
                 )
                 .await;
                 assert_eq!(a.code(), Code::Ok);
-                sim::net::partition(CLIENT, SERVER);
+                net::partition(this_machine(), server);
                 // The server's ping goes unanswered; it closes the connection,
                 // which the client sees once the partition heals.
                 rt::sleep(Duration::from_secs(5)).await;
-                sim::net::heal(CLIENT, SERVER);
+                net::heal(this_machine(), server);
                 assert!(wait_until(&ended, Duration::from_secs(10)).await);
             })
-            .await
-            .unwrap();
+            .join()
+            .await;
         });
     }
 
@@ -258,44 +263,47 @@ mod sim_only {
     /// C++ and grpc-go do.
     #[test]
     fn server_keepalive_by_default_closes_a_client_silent_for_two_hours() {
-        // Over 4 hours of virtual time, past the usual limit.
-        let config = sim::Config {
-            time_limit: Duration::from_secs(6 * 60 * 60),
-            ..sim::Config::default()
-        };
-        sim::check(config, || async {
-            let addr = server_on_host(Server::builder()).await;
-            sim::spawn_on_host(CLIENT, async move {
-                let (mut send, ended) = watched_connection(addr).await;
-                let a = call(
-                    &mut send,
-                    request("/test.Svc/Echo", &[]),
-                    framed_msg(&Num { value: 1 }),
-                )
+        crate::common::test_with(
+            "keepalive::sim_only::server_keepalive_by_default_closes_a_client_silent_for_two_hours",
+            // Over 4 hours of virtual time, past rt::test's hour.
+            |builder| {
+                builder.time_limit(Duration::from_secs(6 * 60 * 60));
+            },
+            || async {
+                let (addr, server) = server_on_host(Server::builder()).await;
+                on_host("client", async move {
+                    let (mut send, ended) = watched_connection(addr).await;
+                    let a = call(
+                        &mut send,
+                        request("/test.Svc/Echo", &[]),
+                        framed_msg(&Num { value: 1 }),
+                    )
+                    .await;
+                    assert_eq!(a.code(), Code::Ok);
+                    // Unreachable for just under 2 hours: no ping yet.
+                    net::partition(this_machine(), server);
+                    rt::sleep(Duration::from_secs(2 * 60 * 60 - 60)).await;
+                    net::heal(this_machine(), server);
+                    // The ping comes at 2 hours and is answered.
+                    assert!(!wait_until(&ended, Duration::from_secs(5 * 60)).await);
+                    // Unreachable past the ping and its 20 s: the server
+                    // closes.
+                    net::partition(this_machine(), server);
+                    rt::sleep(Duration::from_secs(2 * 60 * 60 + 60)).await;
+                    net::heal(this_machine(), server);
+                    assert!(wait_until(&ended, Duration::from_secs(60)).await);
+                })
+                .join()
                 .await;
-                assert_eq!(a.code(), Code::Ok);
-                // Unreachable for just under 2 hours: no ping yet.
-                sim::net::partition(CLIENT, SERVER);
-                rt::sleep(Duration::from_secs(2 * 60 * 60 - 60)).await;
-                sim::net::heal(CLIENT, SERVER);
-                // The ping comes at 2 hours and is answered.
-                assert!(!wait_until(&ended, Duration::from_secs(5 * 60)).await);
-                // Unreachable past the ping and its 20 s: the server closes.
-                sim::net::partition(CLIENT, SERVER);
-                rt::sleep(Duration::from_secs(2 * 60 * 60 + 60)).await;
-                sim::net::heal(CLIENT, SERVER);
-                assert!(wait_until(&ended, Duration::from_secs(60)).await);
-            })
-            .await
-            .unwrap();
-        });
+            },
+        );
     }
 
     #[test]
     fn client_keepalive_fails_a_call_on_a_dead_connection() {
         rt::test(|| async {
-            let addr = server_on_host(Server::builder()).await;
-            sim::spawn_on_host(CLIENT, async move {
+            let (addr, server) = server_on_host(Server::builder()).await;
+            on_host("client", async move {
                 let endpoint = Endpoint::from_shared(format!("http://{addr}"))
                     .unwrap()
                     .http2_keep_alive_interval(Duration::from_secs(1))
@@ -309,7 +317,7 @@ mod sim_only {
                     )
                     .await;
                 assert!(r.is_ok());
-                sim::net::partition(CLIENT, SERVER);
+                net::partition(this_machine(), server);
                 // No deadline: only keep-alive can end this call.
                 let start = rt::now();
                 let err = client
@@ -323,8 +331,8 @@ mod sim_only {
                 assert_eq!(err.code(), Code::Unavailable);
                 assert!(rt::now() - start < Duration::from_secs(10));
             })
-            .await
-            .unwrap();
+            .join()
+            .await;
         });
     }
 }

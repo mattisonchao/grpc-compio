@@ -68,13 +68,23 @@ fn dns_reports_unknown_hosts() {
     });
 }
 
-#[cfg(grpc_compio_sim)]
+#[cfg(any(grpc_compio_sim, compio_sim))]
 mod sim {
     use std::net::{IpAddr, Ipv4Addr};
 
+    #[cfg(grpc_compio_sim)]
     use grpc_compio::rt::sim::net::register_host;
 
     use super::*;
+
+    /// Points `name` at `ips`, replacing what it named before.
+    #[cfg(compio_sim)]
+    fn register_host(name: &str, ips: Vec<IpAddr>) {
+        compio_sim::net::remove_host(name);
+        for ip in ips {
+            compio_sim::net::add_host(name, ip);
+        }
+    }
 
     fn ip(last: u8) -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(10, 0, 0, last))
