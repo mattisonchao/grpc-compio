@@ -1,0 +1,499 @@
+//! Call credentials: metadata a client adds to each call, such as a bearer
+//! token.
+
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::SecurityLevel;
+use crate::metadata::{MetadataMap, MetadataValue};
+use crate::{Code, Status, rt};
+
+/// What call credentials know about the call they are asked for.
+#[derive(Debug, Clone, Copy)]
+pub struct CallInfo<'a> {
+    service_url: &'a str,
+    method: &'a str,
+    security_level: SecurityLevel,
+}
+
+impl<'a> CallInfo<'a> {
+    /// The URL of the service the call goes to, as gRPC builds it for token
+    /// audiences: `https://<authority>/<package.Service>`, without the port
+    /// when it is 443.
+    pub fn service_url(&self) -> &'a str {
+        self.service_url
+    }
+
+    /// The method's name, without its service: `Method` of
+    /// `/package.Service/Method`.
+    pub fn method(&self) -> &'a str {
+        self.method
+    }
+
+    /// How well the channel's connections are protected.
+    pub fn security_level(&self) -> SecurityLevel {
+        self.security_level
+    }
+}
+
+/// Credentials a client attaches to each call, as metadata: a bearer token,
+/// a signed request, or whatever a server expects. gRPC's "call
+/// credentials", or a credentials plugin.
+///
+/// Set them with
+/// [`Endpoint::call_credentials`](crate::client::Endpoint::call_credentials).
+/// The channel asks for them before each call opens, on the channel's core
+/// (the future needs no `Send`), and bounded by the call's deadline.
+///
+/// ```
+/// use grpc_compio::credentials::{CallCredentials, CallInfo};
+/// use grpc_compio::metadata::MetadataMap;
+/// use grpc_compio::Status;
+///
+/// /// Signs every call with the method it calls.
+/// struct Signed;
+///
+/// impl CallCredentials for Signed {
+///     async fn metadata(&self, info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+///         let mut metadata = MetadataMap::new();
+///         let signature = format!("sig-of-{}", info.method());
+///         metadata.insert("x-signature", signature.parse().unwrap());
+///         Ok(metadata)
+///     }
+/// }
+/// ```
+pub trait CallCredentials: 'static {
+    /// The metadata to add to the call `info` describes.
+    ///
+    /// An error fails the call with it, except for the codes gRFC A54
+    /// reserves for the server (`InvalidArgument`, `NotFound`,
+    /// `AlreadyExists`, `FailedPrecondition`, `Aborted`, `OutOfRange`,
+    /// `DataLoss`), which become `Internal`.
+    fn metadata(&self, info: &CallInfo<'_>) -> impl Future<Output = Result<MetadataMap, Status>>;
+
+    /// Whether the credentials may only be sent over a connection with
+    /// privacy and integrity (TLS, or local credentials over a Unix
+    /// socket). Default `true`, as gRPC requires: over anything weaker, the
+    /// call fails with `Unauthenticated` without asking for them.
+    fn requires_transport_security(&self) -> bool {
+        true
+    }
+}
+
+/// A bearer token: `authorization: Bearer <token>` on every call.
+///
+/// Sent only over TLS (or local credentials on a Unix socket), unless
+/// [`allow_insecure`](Self::allow_insecure) says otherwise.
+///
+/// ```
+/// # #[cfg(feature = "tls")] {
+/// use grpc_compio::client::Endpoint;
+/// use grpc_compio::credentials::BearerToken;
+///
+/// let endpoint = Endpoint::from_static("https://example.com")
+///     .call_credentials(BearerToken::new("secret").unwrap());
+/// # }
+/// ```
+#[derive(Clone)]
+pub struct BearerToken {
+    header: MetadataValue<crate::metadata::Ascii>,
+    allow_insecure: bool,
+}
+
+impl fmt::Debug for BearerToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BearerToken")
+            .field("allow_insecure", &self.allow_insecure)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BearerToken {
+    /// A bearer token.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidToken`] if the token is empty or isn't visible ASCII.
+    pub fn new(token: impl AsRef<str>) -> Result<Self, InvalidToken> {
+        let token = token.as_ref();
+        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(InvalidToken);
+        }
+        let mut header: MetadataValue<_> = format!("Bearer {token}")
+            .parse()
+            .map_err(|_| InvalidToken)?;
+        header.set_sensitive(true);
+        Ok(BearerToken {
+            header,
+            allow_insecure: false,
+        })
+    }
+
+    /// Also sends the token over plaintext connections. Default `false`:
+    /// anyone on the path could read it. Only for tests, or networks that
+    /// are private by other means.
+    pub fn allow_insecure(mut self, allow: bool) -> Self {
+        self.allow_insecure = allow;
+        self
+    }
+}
+
+impl CallCredentials for BearerToken {
+    async fn metadata(&self, _info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+        let mut metadata = MetadataMap::new();
+        metadata.insert("authorization", self.header.clone());
+        Ok(metadata)
+    }
+
+    fn requires_transport_security(&self) -> bool {
+        !self.allow_insecure
+    }
+}
+
+/// A bearer token that is empty or not visible ASCII.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a bearer token must be non-empty visible ASCII")]
+pub struct InvalidToken;
+
+/// [`CallCredentials`], boxed so different kinds can share a list.
+trait DynCallCredentials {
+    fn metadata<'a>(
+        &'a self,
+        info: &'a CallInfo<'a>,
+    ) -> Pin<Box<dyn Future<Output = Result<MetadataMap, Status>> + 'a>>;
+    fn requires_transport_security(&self) -> bool;
+}
+
+impl<C: CallCredentials> DynCallCredentials for C {
+    fn metadata<'a>(
+        &'a self,
+        info: &'a CallInfo<'a>,
+    ) -> Pin<Box<dyn Future<Output = Result<MetadataMap, Status>> + 'a>> {
+        Box::pin(CallCredentials::metadata(self, info))
+    }
+
+    fn requires_transport_security(&self) -> bool {
+        CallCredentials::requires_transport_security(self)
+    }
+}
+
+/// Makes the call credentials of one channel, on its core.
+type Maker = Arc<dyn Fn() -> Rc<dyn DynCallCredentials> + Send + Sync>;
+
+/// The call credentials of an endpoint, in the order they were added: each
+/// as a maker, so the endpoint stays `Send` while every channel gets its own
+/// credentials, which need not be.
+#[derive(Clone, Default)]
+pub(crate) struct CallCredentialsList(Vec<Maker>);
+
+impl fmt::Debug for CallCredentialsList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CallCredentialsList({})", self.0.len())
+    }
+}
+
+impl CallCredentialsList {
+    /// Adds credentials made by `make`, once per channel.
+    pub(crate) fn push_with<C: CallCredentials>(
+        &mut self,
+        make: impl Fn() -> C + Send + Sync + 'static,
+    ) {
+        self.0.push(Arc::new(move || {
+            Rc::new(make()) as Rc<dyn DynCallCredentials>
+        }));
+    }
+
+    /// Adds `credentials`, cloned for each channel.
+    pub(crate) fn push<C: CallCredentials + Clone + Send + Sync>(&mut self, credentials: C) {
+        self.push_with(move || credentials.clone());
+    }
+
+    pub(crate) fn extend(&mut self, other: &CallCredentialsList) {
+        self.0.extend(other.0.iter().cloned());
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// What a channel needs to apply its call credentials.
+pub(crate) struct Binding {
+    list: Vec<Rc<dyn DynCallCredentials>>,
+    /// `https://<authority>`, the start of every service URL.
+    origin: String,
+    level: SecurityLevel,
+    default_timeout: Option<Duration>,
+}
+
+impl fmt::Debug for Binding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Binding")
+            .field("credentials", &self.list.len())
+            .field("origin", &self.origin)
+            .field("level", &self.level)
+            .finish()
+    }
+}
+
+impl Binding {
+    /// The binding of `list` for a channel to `authority`, whose
+    /// connections have security `level`. `None` without credentials.
+    pub(crate) fn new(
+        list: &CallCredentialsList,
+        authority: &str,
+        level: SecurityLevel,
+        default_timeout: Option<Duration>,
+    ) -> Option<Rc<Binding>> {
+        if list.is_empty() {
+            return None;
+        }
+        let host = authority.strip_suffix(":443").unwrap_or(authority);
+        Some(Rc::new(Binding {
+            list: list.0.iter().map(|make| make()).collect(),
+            origin: format!("https://{host}"),
+            level,
+            default_timeout,
+        }))
+    }
+
+    /// Adds the credentials' metadata for a call to `path`
+    /// (`/package.Service/Method`) to `metadata`.
+    pub(crate) async fn apply(&self, path: &str, metadata: &mut MetadataMap) -> Result<(), Status> {
+        if self.level < SecurityLevel::PrivacyAndIntegrity
+            && self.list.iter().any(|c| c.requires_transport_security())
+        {
+            return Err(Status::unauthenticated(
+                "transport: cannot send secure credentials on an insecure connection",
+            ));
+        }
+        let (service, method) = path
+            .strip_prefix('/')
+            .and_then(|p| p.rsplit_once('/'))
+            .unwrap_or(("", path));
+        let service_url = format!("{}/{service}", self.origin);
+        let info = CallInfo {
+            service_url: &service_url,
+            method,
+            security_level: self.level,
+        };
+        let requested = metadata
+            .get("grpc-timeout")
+            .and_then(|v| crate::timeout::decode_timeout(v.as_encoded_bytes()));
+        let timeout = [requested, self.default_timeout]
+            .into_iter()
+            .flatten()
+            .min();
+        for credentials in &self.list {
+            let fetch = credentials.metadata(&info);
+            let fetched = match timeout {
+                None => fetch.await,
+                Some(timeout) => rt::timeout(timeout, fetch).await.unwrap_or_else(|_| {
+                    Err(Status::deadline_exceeded(
+                        "deadline exceeded while getting call credentials",
+                    ))
+                }),
+            };
+            metadata.merge(fetched.map_err(restrict)?);
+        }
+        Ok(())
+    }
+}
+
+/// A failure of call credentials, with the codes gRFC A54 keeps for servers
+/// turned into `Internal`.
+fn restrict(status: Status) -> Status {
+    match status.code() {
+        Code::InvalidArgument
+        | Code::NotFound
+        | Code::AlreadyExists
+        | Code::FailedPrecondition
+        | Code::Aborted
+        | Code::OutOfRange
+        | Code::DataLoss => Status::internal(format!(
+            "call credentials returned an illegal status code {:?}: {}",
+            status.code(),
+            status.message()
+        )),
+        _ => status,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bearer_tokens_must_be_visible_ascii() {
+        assert!(BearerToken::new("abc.DEF-123_~+/=").is_ok());
+        assert_eq!(BearerToken::new("").unwrap_err(), InvalidToken);
+        assert_eq!(BearerToken::new("a b").unwrap_err(), InvalidToken);
+        assert_eq!(BearerToken::new("é").unwrap_err(), InvalidToken);
+        assert_eq!(BearerToken::new("a\nb").unwrap_err(), InvalidToken);
+        let debug = format!("{:?}", BearerToken::new("secret").unwrap());
+        assert!(!debug.contains("secret"), "{debug}");
+    }
+
+    /// Records what it was asked, and answers with `answer`.
+    #[derive(Clone)]
+    struct Probe {
+        seen: Arc<std::sync::Mutex<Vec<String>>>,
+        answer: Result<(&'static str, &'static str), Code>,
+        secure: bool,
+    }
+
+    impl CallCredentials for Probe {
+        async fn metadata(&self, info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+            self.seen.lock().unwrap().push(format!(
+                "{} {} {:?}",
+                info.service_url(),
+                info.method(),
+                info.security_level()
+            ));
+            let (key, value) = self.answer.map_err(|code| Status::new(code, "no"))?;
+            let mut metadata = MetadataMap::new();
+            metadata.insert(key, value.parse().unwrap());
+            Ok(metadata)
+        }
+
+        fn requires_transport_security(&self) -> bool {
+            self.secure
+        }
+    }
+
+    fn probe(
+        answer: Result<(&'static str, &'static str), Code>,
+        secure: bool,
+    ) -> (Probe, Arc<std::sync::Mutex<Vec<String>>>) {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let probe = Probe {
+            seen: seen.clone(),
+            answer,
+            secure,
+        };
+        (probe, seen)
+    }
+
+    /// The output of a future that never waits.
+    fn ready<F: Future>(future: F) -> F::Output {
+        let mut future = std::pin::pin!(future);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match future.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(output) => output,
+            std::task::Poll::Pending => panic!("the future waited"),
+        }
+    }
+
+    fn apply(binding: &Binding, path: &str) -> Result<MetadataMap, Status> {
+        let mut metadata = MetadataMap::new();
+        metadata.insert("x-app", "1".parse().unwrap());
+        ready(binding.apply(path, &mut metadata))?;
+        Ok(metadata)
+    }
+
+    #[test]
+    fn credentials_are_asked_in_order_and_merged() {
+        let (a, seen_a) = probe(Ok(("x-a", "1")), true);
+        let (b, seen_b) = probe(Ok(("x-a", "2")), true);
+        let mut list = CallCredentialsList::default();
+        list.push(a);
+        list.push(b);
+        let binding = Binding::new(
+            &list,
+            "example.com:443",
+            SecurityLevel::PrivacyAndIntegrity,
+            None,
+        )
+        .unwrap();
+        let metadata = apply(&binding, "/pkg.Svc/Get").unwrap();
+        let values: Vec<_> = metadata.get_all("x-a").iter().collect();
+        assert_eq!(values, ["1", "2"]);
+        assert_eq!(metadata.get("x-app").unwrap(), "1");
+        assert_eq!(
+            *seen_a.lock().unwrap(),
+            ["https://example.com/pkg.Svc Get PrivacyAndIntegrity"]
+        );
+        assert_eq!(seen_b.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_port_stays_in_the_service_url_unless_443() {
+        let (a, seen) = probe(Ok(("x-a", "1")), true);
+        let mut list = CallCredentialsList::default();
+        list.push(a);
+        let binding =
+            Binding::new(&list, "host:8443", SecurityLevel::PrivacyAndIntegrity, None).unwrap();
+        apply(&binding, "/a.b.C/D").unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["https://host:8443/a.b.C D PrivacyAndIntegrity"]
+        );
+    }
+
+    #[test]
+    fn secure_credentials_are_never_asked_on_an_insecure_channel() {
+        let (open, seen_open) = probe(Ok(("x-a", "1")), false);
+        let (secure, seen_secure) = probe(Ok(("x-b", "1")), true);
+        let mut list = CallCredentialsList::default();
+        list.push(open);
+        list.push(secure);
+        let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None).unwrap();
+        let err = apply(&binding, "/p.S/M").unwrap_err();
+        assert_eq!(err.code(), Code::Unauthenticated);
+        assert!(seen_open.lock().unwrap().is_empty());
+        assert!(seen_secure.lock().unwrap().is_empty());
+        // Integrity alone isn't enough either.
+        let binding = Binding::new(&list, "h", SecurityLevel::IntegrityOnly, None).unwrap();
+        assert_eq!(
+            apply(&binding, "/p.S/M").unwrap_err().code(),
+            Code::Unauthenticated
+        );
+    }
+
+    #[test]
+    fn insecure_credentials_go_over_plaintext() {
+        let (open, seen) = probe(Ok(("x-a", "1")), false);
+        let mut list = CallCredentialsList::default();
+        list.push(open);
+        let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None).unwrap();
+        let metadata = apply(&binding, "/p.S/M").unwrap();
+        assert_eq!(metadata.get("x-a").unwrap(), "1");
+        assert_eq!(*seen.lock().unwrap(), ["https://h/p.S M NoSecurity"]);
+    }
+
+    #[test]
+    fn failures_keep_their_code_unless_reserved_for_servers() {
+        let cases = [
+            (Code::Unauthenticated, Code::Unauthenticated),
+            (Code::Unavailable, Code::Unavailable),
+            (Code::PermissionDenied, Code::PermissionDenied),
+            (Code::Internal, Code::Internal),
+            (Code::InvalidArgument, Code::Internal),
+            (Code::NotFound, Code::Internal),
+            (Code::AlreadyExists, Code::Internal),
+            (Code::FailedPrecondition, Code::Internal),
+            (Code::Aborted, Code::Internal),
+            (Code::OutOfRange, Code::Internal),
+            (Code::DataLoss, Code::Internal),
+        ];
+        for (returned, expected) in cases {
+            let (failing, _) = probe(Err(returned), true);
+            let mut list = CallCredentialsList::default();
+            list.push(failing);
+            let binding =
+                Binding::new(&list, "h", SecurityLevel::PrivacyAndIntegrity, None).unwrap();
+            let err = apply(&binding, "/p.S/M").unwrap_err();
+            assert_eq!(err.code(), expected, "{returned:?}");
+        }
+    }
+
+    #[test]
+    fn no_credentials_no_binding() {
+        let list = CallCredentialsList::default();
+        assert!(Binding::new(&list, "h", SecurityLevel::NoSecurity, None).is_none());
+    }
+}

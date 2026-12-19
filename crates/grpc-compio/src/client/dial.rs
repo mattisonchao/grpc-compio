@@ -71,6 +71,10 @@ async fn dial_in(
             let mut last = format!("dial {uri}: no addresses");
             let mut stream = None;
             for address in addresses {
+                if endpoint.is_local_only() && !address.ip().is_loopback() {
+                    last = format!("local credentials: {address} is not a loopback address");
+                    continue;
+                }
                 tracing::debug!(%address, "connecting");
                 match rt::TcpStream::connect(address).await {
                     Ok(connected) => {

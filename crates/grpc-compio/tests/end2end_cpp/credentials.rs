@@ -210,3 +210,259 @@ fn local_credentials_refuse_a_remote_peer() {
         assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
     });
 }
+
+// --- Call credentials ---------------------------------------------------------
+
+use grpc_compio::credentials::{BearerToken, CallCredentials, CallInfo, ChannelCredentials};
+use grpc_compio::metadata::MetadataMap;
+
+/// Adds `authorization: Describe <service url> <method>`.
+#[derive(Clone)]
+struct Describe;
+
+impl CallCredentials for Describe {
+    async fn metadata(&self, info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+        rt::yield_now().await;
+        let mut metadata = MetadataMap::new();
+        let value = format!("Describe {} {}", info.service_url(), info.method());
+        metadata.insert("authorization", value.parse().unwrap());
+        Ok(metadata)
+    }
+
+    fn requires_transport_security(&self) -> bool {
+        false
+    }
+}
+
+/// Fails every call with `code`.
+#[derive(Clone)]
+struct Failing(Code);
+
+impl CallCredentials for Failing {
+    async fn metadata(&self, _info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+        Err(Status::new(self.0, "token service down"))
+    }
+}
+
+/// Never answers.
+#[derive(Clone)]
+struct Stuck;
+
+impl CallCredentials for Stuck {
+    async fn metadata(&self, _info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn bearer_tokens_are_not_sent_over_plaintext() {
+    rt::test(|| async {
+        let (listener, endpoint) = loopback().await;
+        let server = serve(listener, Server::builder());
+        let endpoint = endpoint.call_credentials(BearerToken::new("secret").unwrap());
+        let err = whoami(endpoint.connect_lazy()).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unauthenticated, "{err:?}");
+        assert!(err.message().contains("insecure"), "{err:?}");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn bearer_tokens_go_over_plaintext_when_allowed() {
+    rt::test(|| async {
+        let (listener, endpoint) = loopback().await;
+        let server = serve(listener, Server::builder());
+        let token = BearerToken::new("secret").unwrap().allow_insecure(true);
+        let channel = endpoint.call_credentials(token).connect_lazy();
+        for _ in 0..3 {
+            let reply = whoami(channel.clone()).await.unwrap();
+            assert_eq!(reply.authorization, ["Bearer secret"]);
+        }
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn local_credentials_over_loopback_tcp_do_not_carry_secure_tokens() {
+    rt::test(|| async {
+        let (listener, endpoint) = loopback().await;
+        let server = serve(listener, Server::builder().local_credentials());
+        let credentials =
+            ChannelCredentials::local().with_call_credentials(BearerToken::new("secret").unwrap());
+        let endpoint = endpoint.credentials(credentials).unwrap();
+        let err = whoami(endpoint.connect_lazy()).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unauthenticated, "{err:?}");
+        server.shutdown().await;
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn local_credentials_over_a_unix_socket_carry_secure_tokens() {
+    rt::test(|| async {
+        let path = socket_path();
+        let server = serve(
+            Listener::bind_unix(&path).await.unwrap(),
+            Server::builder().local_credentials(),
+        );
+        let credentials = ChannelCredentials::local()
+            .with_call_credentials(BearerToken::new("secret").unwrap())
+            .with_call_credentials(Describe);
+        let endpoint = Endpoint::from_shared(format!("unix:{}", path.display()))
+            .unwrap()
+            .credentials(credentials)
+            .unwrap();
+        let reply = whoami(endpoint.connect_lazy()).await.unwrap();
+        assert_eq!(reply.auth, "local/privacy");
+        assert_eq!(
+            reply.authorization,
+            [
+                "Bearer secret",
+                "Describe https://localhost/test.Whoami Get"
+            ]
+        );
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn local_credentials_in_process_carry_secure_tokens() {
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        let server = serve(listener, Server::builder());
+        let endpoint = endpoint
+            .credentials(ChannelCredentials::local())
+            .unwrap()
+            .call_credentials(BearerToken::new("t").unwrap());
+        let reply = whoami(endpoint.connect_lazy()).await.unwrap();
+        assert_eq!(reply.authorization, ["Bearer t"]);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn local_credentials_dial_no_remote_address() {
+    rt::test(|| async {
+        let endpoint = Endpoint::from_static("http://192.0.2.1:50051")
+            .credentials(ChannelCredentials::local())
+            .unwrap();
+        let err = whoami(endpoint.connect_lazy()).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable, "{err:?}");
+        assert!(err.message().contains("local credentials"), "{err:?}");
+    });
+}
+
+#[test]
+fn plugin_credentials_see_the_service_url() {
+    rt::test(|| async {
+        let (listener, endpoint) = loopback().await;
+        let addr = listener.local_addr().unwrap();
+        let server = serve(listener, Server::builder());
+        let channel = endpoint.call_credentials(Describe).connect_lazy();
+        let reply = whoami(channel).await.unwrap();
+        assert_eq!(
+            reply.authorization,
+            [format!("Describe https://{addr}/test.Whoami Get")]
+        );
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn failing_credentials_fail_the_call() {
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        let server = serve(listener, Server::builder());
+        let local = endpoint.credentials(ChannelCredentials::local()).unwrap();
+        let err = whoami(
+            local
+                .clone()
+                .call_credentials(Failing(Code::Unavailable))
+                .connect_lazy(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert_eq!(err.message(), "token service down");
+        // A code reserved for servers becomes Internal (gRFC A54).
+        let err = whoami(
+            local
+                .call_credentials(Failing(Code::NotFound))
+                .connect_lazy(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), Code::Internal);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn stuck_credentials_end_at_the_deadline() {
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        let server = serve(listener, Server::builder());
+        let channel = endpoint
+            .credentials(ChannelCredentials::local().with_call_credentials(Stuck))
+            .unwrap()
+            .connect_lazy();
+        let mut request = Request::new(Empty {});
+        request.set_timeout(std::time::Duration::from_millis(200));
+        let err = Client::new(channel)
+            .unary(request, "/test.Whoami/Get", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::DeadlineExceeded, "{err:?}");
+        server.shutdown().await;
+    });
+}
+
+/// Numbers the calls of one channel: per-core state, not `Send`.
+struct Counter(std::rc::Rc<Cell<u32>>);
+
+impl CallCredentials for Counter {
+    async fn metadata(&self, _info: &CallInfo<'_>) -> Result<MetadataMap, Status> {
+        self.0.set(self.0.get() + 1);
+        let mut metadata = MetadataMap::new();
+        let value = format!("Call {}", self.0.get());
+        metadata.insert("authorization", value.parse().unwrap());
+        Ok(metadata)
+    }
+}
+
+#[test]
+fn each_channel_makes_its_own_credentials() {
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        let server = serve(listener, Server::builder());
+        let endpoint = endpoint
+            .credentials(ChannelCredentials::local())
+            .unwrap()
+            .call_credentials_with(|| Counter(Default::default()));
+        let first = endpoint.connect_lazy();
+        let second = endpoint.connect_lazy();
+        let calls = [&first, &first, &second, &first];
+        let mut seen = Vec::new();
+        for channel in calls {
+            seen.push(
+                whoami(channel.clone())
+                    .await
+                    .unwrap()
+                    .authorization
+                    .remove(0),
+            );
+        }
+        assert_eq!(seen, ["Call 1", "Call 2", "Call 1", "Call 3"]);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn endpoints_with_call_credentials_stay_send() {
+    fn send<T: Send>(_: T) {}
+    send(
+        Endpoint::from_static("http://localhost")
+            .call_credentials(BearerToken::new("t").unwrap())
+            .call_credentials_with(|| Counter(Default::default())),
+    );
+}

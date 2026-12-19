@@ -7,6 +7,17 @@
 //!   machine: Unix domain sockets, in-process transports and loopback TCP.
 //!   See [`Server::local_credentials`](crate::transport::Server::local_credentials)
 //!   and [`ChannelCredentials::local`].
+//! - [`CallCredentials`] add metadata to each call, such as a
+//!   [`BearerToken`]; [`ChannelCredentials`] combine how connections are
+//!   secured with call credentials.
+
+mod call;
+mod channel;
+
+pub use call::{BearerToken, CallCredentials, CallInfo, InvalidToken};
+pub(crate) use call::{Binding, CallCredentialsList};
+pub use channel::ChannelCredentials;
+pub(crate) use channel::Kind as ChannelKind;
 
 /// How well a connection protects what goes over it, weakest first, as
 /// gRPC defines the levels.

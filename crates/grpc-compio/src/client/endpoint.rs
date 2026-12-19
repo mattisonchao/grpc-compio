@@ -74,6 +74,10 @@ pub struct Endpoint {
     /// to HTTP/3 when the server advertises it.
     #[cfg(feature = "http3")]
     http3: Option<bool>,
+    /// Local credentials: dial only peers on this machine.
+    local: bool,
+    /// Metadata every call carries.
+    call_credentials: crate::credentials::CallCredentialsList,
 }
 
 impl Endpoint {
@@ -132,6 +136,8 @@ impl Endpoint {
             tls: None,
             #[cfg(feature = "http3")]
             http3: None,
+            local: false,
+            call_credentials: Default::default(),
         }
     }
 
@@ -437,6 +443,101 @@ impl Endpoint {
             return None;
         }
         Some(self.uri.authority()?.to_string())
+    }
+
+    /// Adds call credentials: metadata, such as a
+    /// [`BearerToken`](crate::credentials::BearerToken), that every call on
+    /// the endpoint's channels carries. Call again to add more (composite
+    /// call credentials); they are asked in the order they were added.
+    ///
+    /// Credentials that need transport security (the default) are sent only
+    /// over TLS, or local credentials on a Unix socket or in-process
+    /// transport. Elsewhere calls fail with `Unauthenticated` before they
+    /// open. A balanced channel uses its first endpoint's (or its
+    /// template's) call credentials for every call.
+    ///
+    /// Each channel made from the endpoint gets its own clone. For
+    /// credentials that can't be cloned or sent to another thread, use
+    /// [`call_credentials_with`](Self::call_credentials_with).
+    pub fn call_credentials<C>(mut self, credentials: C) -> Self
+    where
+        C: crate::credentials::CallCredentials + Clone + Send + Sync,
+    {
+        self.call_credentials.push(credentials);
+        self
+    }
+
+    /// Adds call credentials that `make` makes for each channel, on the
+    /// channel's core, when the channel is created: credentials that hold
+    /// per-core state (an `Rc`, a channel to a token service) need not be
+    /// `Send`. Otherwise as [`call_credentials`](Self::call_credentials).
+    pub fn call_credentials_with<C, F>(mut self, make: F) -> Self
+    where
+        C: crate::credentials::CallCredentials,
+        F: Fn() -> C + Send + Sync + 'static,
+    {
+        self.call_credentials.push_with(make);
+        self
+    }
+
+    /// Secures connections as `credentials` say, and adds their call
+    /// credentials, if any: see
+    /// [`ChannelCredentials`](crate::credentials::ChannelCredentials).
+    /// Replaces an earlier [`tls_config`](Self::tls_config) or local
+    /// setting; call credentials add to those already set.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Tls`] as [`tls_config`](Self::tls_config).
+    pub fn credentials(
+        mut self,
+        credentials: crate::credentials::ChannelCredentials,
+    ) -> Result<Self, Error> {
+        use crate::credentials::ChannelKind;
+        #[cfg(feature = "tls")]
+        {
+            self.tls = None;
+        }
+        self.local = false;
+        match credentials.kind {
+            ChannelKind::Insecure => {}
+            #[cfg(feature = "tls")]
+            ChannelKind::Tls(config) => self = self.tls_config(*config)?,
+            ChannelKind::Local => self.local = true,
+        }
+        self.call_credentials.extend(&credentials.calls);
+        Ok(self)
+    }
+
+    /// Whether only peers on this machine may be dialed.
+    pub(crate) fn is_local_only(&self) -> bool {
+        self.local
+    }
+
+    /// How well the endpoint's connections are protected: privacy and
+    /// integrity over TLS, or with local credentials over a Unix socket or
+    /// in-process; none otherwise.
+    pub(crate) fn security_level(&self) -> crate::credentials::SecurityLevel {
+        use crate::credentials::SecurityLevel;
+        let on_machine = !matches!(self.target, Target::Tcp);
+        if self.is_tls() || (self.local && on_machine) {
+            SecurityLevel::PrivacyAndIntegrity
+        } else {
+            SecurityLevel::NoSecurity
+        }
+    }
+
+    /// What a channel to this endpoint needs to apply its call credentials.
+    pub(crate) fn call_credentials_binding(
+        &self,
+    ) -> Option<std::rc::Rc<crate::credentials::Binding>> {
+        let authority = self.uri.authority().map_or("", |a| a.as_str());
+        crate::credentials::Binding::new(
+            &self.call_credentials,
+            authority,
+            self.security_level(),
+            self.timeout,
+        )
     }
 
     /// Connects now, returning a channel once the connection is up.

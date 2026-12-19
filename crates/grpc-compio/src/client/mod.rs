@@ -67,6 +67,8 @@ pub trait GrpcService: Clone + 'static {
 #[derive(Clone)]
 pub struct Channel {
     shared: Rc<ChannelShared>,
+    /// The call credentials every call carries, if any.
+    credentials: Option<Rc<crate::credentials::Binding>>,
 }
 
 impl fmt::Debug for Channel {
@@ -79,6 +81,7 @@ impl Channel {
     /// A channel to one endpoint: pick-first over that one address.
     pub(crate) fn new(endpoint: Endpoint) -> Self {
         Channel {
+            credentials: endpoint.call_credentials_binding(),
             shared: ChannelShared::from_list(vec![endpoint], Policy::PickFirst),
         }
     }
@@ -96,8 +99,12 @@ impl Channel {
     /// ]);
     /// ```
     pub fn balance_list(endpoints: impl IntoIterator<Item = Endpoint>) -> Self {
+        let endpoints: Vec<Endpoint> = endpoints.into_iter().collect();
         Channel {
-            shared: ChannelShared::from_list(endpoints.into_iter().collect(), Policy::RoundRobin),
+            credentials: endpoints
+                .first()
+                .and_then(Endpoint::call_credentials_binding),
+            shared: ChannelShared::from_list(endpoints, Policy::RoundRobin),
         }
     }
 
@@ -119,6 +126,7 @@ impl Channel {
     /// ```
     pub fn balance_with(template: Endpoint, resolver: impl Resolver, policy: Policy) -> Self {
         Channel {
+            credentials: template.call_credentials_binding(),
             shared: ChannelShared::from_resolver(template, resolver, policy),
         }
     }
@@ -175,9 +183,12 @@ impl GrpcService for Channel {
     async fn call(
         &self,
         path: &str,
-        request: Request<()>,
+        mut request: Request<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
+        if let Some(credentials) = &self.credentials {
+            credentials.apply(path, request.metadata_mut()).await?;
+        }
         self.shared.call(path, request, max_response_size).await
     }
 }
