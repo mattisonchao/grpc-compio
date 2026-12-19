@@ -1,14 +1,14 @@
 //! Balanced channels against several servers: round_robin, pick_first,
 //! resolver updates, failures, deadlines and wait-for-ready. Runs on compio
-//! (servers on 127.0.0.1 ports) and under the deterministic runtime
-//! (servers on their own simulated hosts).
+//! (servers on 127.0.0.1 ports) and under the simulators (servers on their
+//! own simulated machines).
 
 use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::{Future, poll_fn};
 use std::net::SocketAddr;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -56,18 +56,25 @@ impl Service for Who {
 struct TestServer {
     addr: SocketAddr,
     stop: Trigger,
-    serving: rt::JoinHandle<Result<(), Error>>,
+    /// Its serving; dropping it stops the backend under the built-in
+    /// simulator.
+    serving: Pin<Box<dyn Future<Output = Result<(), Error>>>>,
+    /// The process it runs in on compio-sim, when it has a machine of its
+    /// own.
+    #[cfg(compio_sim)]
+    process: Option<compio_sim::process::Process>,
 }
 
 impl TestServer {
     async fn shutdown(self) {
         self.stop.fire();
-        self.serving.await.unwrap().unwrap();
+        self.serving.await.unwrap();
     }
 }
 
 /// Where backend `id` listens: its own host under the simulator, any free
 /// port on compio.
+#[cfg(not(compio_sim))]
 fn listen_addr(id: i64) -> SocketAddr {
     if cfg!(grpc_compio_sim) {
         format!("10.0.1.{id}:50051").parse().unwrap()
@@ -76,38 +83,72 @@ fn listen_addr(id: i64) -> SocketAddr {
     }
 }
 
-#[cfg(grpc_compio_sim)]
-fn spawn_on(
-    addr: SocketAddr,
-    f: impl Future<Output = Result<(), Error>> + 'static,
-) -> rt::JoinHandle<Result<(), Error>> {
-    rt::sim::spawn_on_host(addr.ip(), f)
+#[cfg(compio_sim)]
+thread_local! {
+    /// The backends' machines in this run. compio-sim runs each run of a
+    /// seed on a thread of its own.
+    static MACHINES: std::cell::RefCell<Vec<compio_sim::machine::Machine>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
-#[cfg(not(grpc_compio_sim))]
-fn spawn_on(
-    _addr: SocketAddr,
-    f: impl Future<Output = Result<(), Error>> + 'static,
-) -> rt::JoinHandle<Result<(), Error>> {
-    rt::spawn(f)
+/// On compio-sim, a new machine for backend `id`, where it listens on
+/// port 50051.
+#[cfg(compio_sim)]
+fn listen_addr(id: i64) -> SocketAddr {
+    let machine = compio_sim::process::spawn(format!("backend-{id}"), || async {}).machine();
+    MACHINES.with_borrow_mut(|machines| machines.push(machine));
+    SocketAddr::new(machine.ip(), 50051)
 }
 
 /// Starts backend `id` on `addr`.
 async fn serve(id: i64, addr: SocketAddr) -> TestServer {
+    // On compio-sim, a backend whose address is a backend machine's runs
+    // in a process there; one on loopback runs with the test.
+    #[cfg(compio_sim)]
+    if let Some(machine) =
+        MACHINES.with_borrow(|machines| machines.iter().copied().find(|m| m.ip() == addr.ip()))
+    {
+        let stop = Trigger::default();
+        let listening = Trigger::default();
+        let host = common::on_machine(machine, &format!("backend-{id}"), {
+            let (stop, listening) = (stop.clone(), listening.clone());
+            async move {
+                let any = SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), addr.port());
+                let listener = common::rebind(any).await;
+                listening.fire();
+                let mut server = Server::builder();
+                server
+                    .add_service(Who(id))
+                    .serve_with_listener(listener, stop.wait())
+                    .await
+            }
+        });
+        listening.wait().await;
+        let process = host.process;
+        return TestServer {
+            addr,
+            stop,
+            serving: Box::pin(host.join()),
+            process: Some(process),
+        };
+    }
     let listener = common::rebind(addr).await;
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let mut server = Server::builder();
-    let serving = spawn_on(
-        addr,
-        server
-            .add_service(Who(id))
-            .serve_with_listener(listener, stop.clone().wait()),
-    );
+    let serving = server
+        .add_service(Who(id))
+        .serve_with_listener(listener, stop.clone().wait());
+    #[cfg(grpc_compio_sim)]
+    let serving = rt::sim::spawn_on_host(addr.ip(), serving);
+    #[cfg(not(grpc_compio_sim))]
+    let serving = rt::spawn(serving);
     TestServer {
         addr,
         stop,
-        serving,
+        serving: Box::pin(async move { serving.await.unwrap() }),
+        #[cfg(compio_sim)]
+        process: None,
     }
 }
 
@@ -578,14 +619,24 @@ fn a_custom_picker_chooses_the_backend() {
     });
 }
 
-#[cfg(grpc_compio_sim)]
+#[cfg(any(grpc_compio_sim, compio_sim))]
 mod sim {
     use std::net::IpAddr;
 
     use grpc_compio::client::resolver::DnsResolver;
+    #[cfg(grpc_compio_sim)]
     use grpc_compio::rt::sim::net::register_host;
 
     use super::*;
+
+    /// Points `name` at `ips`, replacing what it named before.
+    #[cfg(compio_sim)]
+    fn register_host(name: &str, ips: Vec<IpAddr>) {
+        compio_sim::net::remove_host(name);
+        for ip in ips {
+            compio_sim::net::add_host(name, ip);
+        }
+    }
 
     fn ips(backends: &[&TestServer]) -> Vec<IpAddr> {
         backends.iter().map(|b| b.addr.ip()).collect()
@@ -664,8 +715,17 @@ mod sim {
             until_all_answer(&c, &[1, 2]).await;
             // The server crashes: its connections reset, and nothing
             // listens any more.
-            grpc_compio::rt::sim::net::reset_host(b2.addr.ip());
-            drop(b2.serving);
+            #[cfg(grpc_compio_sim)]
+            {
+                grpc_compio::rt::sim::net::reset_host(b2.addr.ip());
+                drop(b2.serving);
+            }
+            #[cfg(compio_sim)]
+            {
+                let process = b2.process.expect("a backend with a machine of its own");
+                compio_sim::net::reset(process.machine(), compio_sim::net::Group::all());
+                compio_sim::process::kill(process);
+            }
             rt::sleep(Duration::from_millis(200)).await;
             assert_eq!(spread(&c, 6).await, BTreeMap::from([(1, 6)]));
             channel.close();
