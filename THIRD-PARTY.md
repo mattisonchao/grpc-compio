@@ -15,6 +15,14 @@ Source: https://github.com/grpc/grpc-rust (tonic 0.14.11)
 - `grpc-compio/src/status.rs` (from `src/status.rs`)
 - `grpc-compio/src/util.rs` (from `src/util.rs`)
 - `grpc-compio/src/macros.rs` (from `src/macros.rs`)
+
+### Adapted from tonic-build 0.14.11 and tonic-prost-build 0.14.11
+
+- `grpc-compio-build/src/lib.rs` (from tonic-build `src/lib.rs`)
+- `grpc-compio-build/src/code_gen.rs` (from tonic-build `src/code_gen.rs`)
+- `grpc-compio-build/src/server.rs` (from tonic-build `src/server.rs`)
+- `grpc-compio-build/src/builder.rs` (from tonic-prost-build `src/lib.rs`)
+- `grpc-compio-build/src/builder/tests.rs` (from tonic-prost-build `src/tests.rs`)
 - `grpc-compio/src/codec/{mod,buffer}.rs` (from `src/codec/`)
 - `grpc-compio/src/codec/prost.rs` (from tonic-prost 0.14.11 `src/codec.rs`)
 

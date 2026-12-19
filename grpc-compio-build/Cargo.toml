@@ -1,6 +1,6 @@
 [package]
 name = "grpc-compio-build"
-description = "Code generation for grpc-compio services and clients from .proto files"
+description = "Code generation for grpc-compio services from .proto files, similar to tonic-build"
 readme = "../README.md"
 version.workspace = true
 edition.workspace = true
@@ -11,6 +11,12 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+prettyplease = "0.2.35"
+proc-macro2 = "1.0.95"
+prost-build = "0.14"
+prost-types = "0.14"
+quote = "1.0.38"
+syn = "2.0.104"
 
 [lints]
 workspace = true
