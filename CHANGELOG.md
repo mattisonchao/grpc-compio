@@ -4,12 +4,12 @@ All notable changes are recorded here. The crates share one version.
 
 ## Unreleased
 
-- Workspace, CI and third-party notices.
+- Workspace and CI.
 - Runtime seam (`rt`) over compio with io_uring and polling drivers, and a deterministic runtime for tests (`--cfg grpc_compio_sim`): seeded scheduling, virtual time, a simulated network with faults, seed replay.
 - Codec: `Codec`/`Encoder`/`Decoder` without `Send`, `ProstCodec` (default `prost` feature), gRPC framing with a zero-copy `MessageDeframer`, `encode_message`/`decode_message`, and grpc-go-compatible `grpc-timeout` parsing.
-- Core types forked from tonic 0.14.11 without `Send` bounds, tower, hyper or a tokio runtime: `MetadataMap` and friends, `Status`/`Code`, `Request`/`Response`/`Extensions`, `CancellationHandle`. New on `Request`: `deadline`, `set_wait_for_ready`/`wait_for_ready`, and transport-neutral `local_addr`/`remote_addr`.
+- Core types with tonic-like names and no `Send` bounds, tower, hyper or tokio runtime: `MetadataMap` and friends, `Status`/`Code`, `Request`/`Response`/`Extensions`, `CancellationHandle`. New on `Request`: `deadline`, `set_wait_for_ready`/`wait_for_ready`, and transport-neutral `local_addr`/`remote_addr`.
 - `include_proto!` and the `codegen` module of re-exports used by generated code.
-- `grpc-compio-build`, forked from tonic-build and tonic-prost-build 0.14.11: `configure().build_server(..).codec_path(..).compile_protos(..)` generates, per service, a trait of native `async fn` methods with no `Send` bounds (associated stream types for streaming responses) and a `FooServer<T>` implementing `NamedService` and `Service`.
+- `grpc-compio-build`: `configure().build_server(..).codec_path(..).compile_protos(..)` generates, per service, a trait of native `async fn` methods with no `Send` bounds (associated stream types for streaming responses) and a `FooServer<T>` implementing `NamedService` and `Service`.
 - `grpc-compio-build` uses a vendored `protoc` (`protoc-bin-vendored`), so no system `protoc` is needed; `PROTOC` overrides it.
 - Tests of a generated server (unary, client streaming, server streaming, bidirectional) on compio and the deterministic runtime.
 - `grpc-compio-build` generates clients: `FooClient<T: GrpcService>` with `connect`, `new`, the message size limits, and `&self` methods for every kind of call. `build_client` defaults to `true`, as in tonic-build; `build_transport(false)` leaves out `connect`.
@@ -24,3 +24,9 @@ All notable changes are recorded here. The crates share one version.
 - Core routing building blocks (`grpc_compio::routing`): the `Placement` trait, `HashPlacement` (`jump_hash(mix64(key), n)`, with checked-in golden vectors), `BucketPlacement`, and `CoreGroup` with a `Send` inbox per core.
 - Interop harness (`interop/`, `scripts/interop/`): grpc-compio's interop client and server against gRPC C++, grpc-go, tonic and grpc-rust in both directions, and ports of gRPC C++'s core end-to-end scenarios as tests.
 - Interceptors and call observers (`grpc_compio::service`): an async `Interceptor` taking `&self` (tonic-style `Fn` closures still work), `InterceptedService` for servers and for channels, and generated `FooServer::with_interceptor`/`FooClient::with_interceptor`. `Server::builder().observer(..)` takes a `CallObserver` whose `CallSpan` sees each call's start (method, metadata, peer, call type), its messages, and its end exactly once with the status (`DeadlineExceeded` for deadlines, `Cancelled` for client resets) and the time it took.
+- TLS with rustls behind the `tls` feature: `Server::builder().tls_config(..)`, `Endpoint::tls_config(..)`, `https` endpoints, ALPN `h2`, and mutual TLS (`client_ca_root`, `client_auth_optional`).
+- Compression: gzip, deflate and zstd for requests and responses, with `grpc-encoding` and `grpc-accept-encoding` negotiation.
+- Trailing metadata on successful calls: `Response::set_trailers`/`trailers_mut`/`trailers` on the server. On the client, unary and client-streaming responses expose the trailers in `Response::trailers` and also merge them into the metadata.
+- `Endpoint::max_connections`: opens more connections when the server's MAX_CONCURRENT_STREAMS is reached (gRFC A105 `maxConnectionsPerSubchannel`; default 1, at most 10).
+- Service config (`client::service_config`): parsing and validation of per-method timeout, waitForReady, message size limits, and retry and hedging policies. Also the gRFC A6 retry rules as pure state: backoff with jitter, server pushback, retry and hedging decisions, and the retry throttling token bucket. Not yet applied to calls.
+- Benchmarks (`benches/`): a load generator and server for grpc-compio, with a tonic baseline; results in `benches/RESULTS.md`.
