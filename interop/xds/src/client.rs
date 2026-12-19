@@ -1,7 +1,9 @@
 //! `xds-interop client`: grpc-compio's xDS interop client, flag-compatible
 //! with the xDS interop clients of the other gRPC implementations: it calls
 //! `--server` (an `xds:` target) at `--qps` and serves
-//! LoadBalancerStatsService on `--stats_port`.
+//! LoadBalancerStatsService on `--stats_port`. With `--cookies`, it keeps
+//! the cookie a response sets and sends it on later calls (stateful session
+//! affinity, gRFC A55).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -156,6 +158,9 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
     let stats_port: u16 = a.get("stats_port").map_or(Ok(8081), |p| p.parse())?;
     let qps: u64 = a.get("qps").map_or(Ok(1), |q| q.parse())?;
     let metadata = unary_metadata(a.get("metadata").map_or("", String::as_str));
+    // `--cookies`: keep the session cookie a response sets and send it on
+    // later calls, as a browser would (stateful session affinity, gRFC A55).
+    let jar: Option<Rc<RefCell<Option<String>>>> = a.contains_key("cookies").then(Rc::default);
 
     let client = XdsClient::new(Bootstrap::from_env()?);
     let loads = Rc::new(LoadStore::default());
@@ -191,6 +196,7 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
         let test = test.clone();
         let stats = stats.clone();
         let metadata = metadata.clone();
+        let jar = jar.clone();
         rt::spawn(async move {
             stats.borrow_mut().started("UNARY_CALL");
             let mut req = Request::new(pb::SimpleRequest {
@@ -205,8 +211,21 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
                     req.metadata_mut().insert(k, v);
                 }
             }
+            if let Some(cookie) = jar.as_ref().and_then(|j| j.borrow().clone())
+                && let Ok(v) = MetadataValue::try_from(cookie.as_str())
+            {
+                req.metadata_mut().insert("cookie", v);
+            }
             let outcome = match test.unary_call(req).await {
                 Ok(r) => {
+                    if let Some(jar) = &jar
+                        && let Some(set) =
+                            r.metadata().get("set-cookie").and_then(|v| v.to_str().ok())
+                    {
+                        // The `name=value` part; its attributes stay here.
+                        let pair = set.split(';').next().unwrap_or(set).trim();
+                        *jar.borrow_mut() = Some(pair.to_owned());
+                    }
                     let host = r
                         .metadata()
                         .get("hostname")

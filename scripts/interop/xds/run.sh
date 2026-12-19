@@ -14,6 +14,8 @@
 #                              add up to the calls made
 #   go-to-go-csds, compio-to-go-csds  the client's CSDS dump has every
 #                              resource it uses, ACKED
+#   compio-to-go-session       stateful session cookies keep calls on one
+#                              backend (grpc-go's client has no A55)
 # Scenarios: round robin over 2 backends, weighted clusters 1:3, a route by
 # header, and fault injection (abort with UNAVAILABLE).
 #
@@ -26,14 +28,15 @@ CASES=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base-port) BASE_PORT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) CASES+=("$1"); shift ;;
   esac
 done
 ALL_CASES=(go-to-go-round-robin go-to-compio-round-robin go-to-compio-weighted
   go-to-compio-header-route go-to-compio-fault
   compio-to-go-round-robin compio-to-go-weighted compio-to-go-header-route compio-to-go-fault
-  go-to-go-tls compio-to-go-tls go-to-go-lrs compio-to-go-lrs go-to-go-csds compio-to-go-csds)
+  go-to-go-tls compio-to-go-tls go-to-go-lrs compio-to-go-lrs go-to-go-csds compio-to-go-csds
+  compio-to-go-session)
 [[ ${#CASES[@]} -gt 0 ]] || CASES=("${ALL_CASES[@]}")
 
 GO_XDS_CLIENT="${INTEROP_BIN}/go-xds-client"
@@ -228,6 +231,22 @@ JSON
         awk '{print $1, $2, $3}' <<<"${dump}" | grep -qx "${want}" \
           || { echo "  no \"${want}\" in the CSDS dump:"; echo "${dump}" | sed 's/^/  /'; return 1; }
       done
+      ;;
+    session)
+      # Stateful session affinity (gRFC A55, A60): with a cookie filter on
+      # the listener, a client that sends back the cookie it was given
+      # stays on one backend, though the cluster round-robins.
+      [[ "${client}" == compio ]] || die "only grpc-compio's xDS client keeps cookies"
+      scenario "${WORK}/s.json" '[{"prefix": "/", "cluster": "c"}]' "${ONE_CLUSTER}" \
+        ', "session": {"name": "grpc-session", "path": "/", "ttl_sec": 300}'
+      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
+      start_backends; start_client "${client}" --cookies
+      out="$(peers)" || return 1
+      local one=0 p
+      for p in "${h}-1" "${h}-2"; do
+        [[ "$(count_of "${p}" "${out}")" == "${NUM_RPCS}" ]] && one=1
+      done
+      (( one )) || { echo "  calls with the session cookie spread:"; echo "${out}" | sed 's/^/  /'; return 1; }
       ;;
     *) die "unknown case ${c}" ;;
   esac
