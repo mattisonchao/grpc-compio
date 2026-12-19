@@ -129,3 +129,43 @@ fn connect_to_nothing_is_refused() {
 fn join_error_is_an_error(e: JoinError) -> Box<dyn std::error::Error> {
     Box::new(e)
 }
+
+// The built-in simulator has no socket options.
+#[cfg(not(grpc_compio_sim))]
+#[test]
+fn tiny_socket_buffers_still_carry_everything() {
+    use grpc_compio::rt::SocketOptions;
+
+    rt::test(|| async {
+        let tiny = SocketOptions {
+            send_buffer: Some(1024),
+            recv_buffer: Some(1024),
+        };
+        let listener = TcpListener::bind_with_socket_options("127.0.0.1:0".parse().unwrap(), tiny)
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let data: Vec<u8> = (0..1u32 << 20).map(|i| (i % 251) as u8).collect();
+        let sent = data.clone();
+        // The server reads everything, then answers with how much it got.
+        let server = rt::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut got = Vec::new();
+            s.read_to_end(&mut got).await.unwrap();
+            assert_eq!(got, sent);
+            s.write_all(&(got.len() as u64).to_be_bytes())
+                .await
+                .unwrap();
+            s.shutdown().await.unwrap();
+        });
+        let mut c = TcpStream::connect_with_socket_options(addr, tiny)
+            .await
+            .unwrap();
+        c.write_all(&data).await.unwrap();
+        c.shutdown().await.unwrap();
+        let mut len = [0; 8];
+        c.read_exact(&mut len).await.unwrap();
+        assert_eq!(u64::from_be_bytes(len), data.len() as u64);
+        server.await.unwrap();
+    });
+}

@@ -121,6 +121,32 @@ impl Future for YieldOnce {
     }
 }
 
+/// Options set on a TCP socket before it connects or binds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SocketOptions {
+    /// `SO_SNDBUF`, in bytes. The kernel doubles it and keeps a minimum.
+    pub send_buffer: Option<u32>,
+    /// `SO_RCVBUF`, in bytes. The kernel doubles it and keeps a minimum.
+    pub recv_buffer: Option<u32>,
+}
+
+impl SocketOptions {
+    /// A socket for `addr`'s family, with these options set.
+    async fn socket_for(self, addr: SocketAddr) -> io::Result<compio::net::TcpSocket> {
+        let socket = match addr {
+            SocketAddr::V4(_) => compio::net::TcpSocket::new_v4().await?,
+            SocketAddr::V6(_) => compio::net::TcpSocket::new_v6().await?,
+        };
+        if let Some(size) = self.send_buffer {
+            socket.set_send_buffer_size(size)?;
+        }
+        if let Some(size) = self.recv_buffer {
+            socket.set_recv_buffer_size(size)?;
+        }
+        Ok(socket)
+    }
+}
+
 /// A listening TCP socket on this core.
 #[derive(Debug)]
 pub struct TcpListener(compio::net::TcpListener);
@@ -129,6 +155,19 @@ impl TcpListener {
     /// Listens on `addr`.
     pub async fn bind(addr: SocketAddr) -> io::Result<Self> {
         compio::net::TcpListener::bind(addr).await.map(TcpListener)
+    }
+
+    /// Listens on `addr`, as [`bind`](Self::bind) does (`SO_REUSEADDR`, a
+    /// backlog of 128), with `options` set before the bind. Connections it
+    /// accepts take its buffer sizes.
+    pub async fn bind_with_socket_options(
+        addr: SocketAddr,
+        options: SocketOptions,
+    ) -> io::Result<Self> {
+        let socket = options.socket_for(addr).await?;
+        socket.set_reuseaddr(true)?;
+        socket.bind(addr).await?;
+        socket.listen(128).await.map(TcpListener)
     }
 
     /// Takes over a listener bound by other means (socket2, with options
@@ -202,6 +241,16 @@ impl TcpStream {
     /// Opens a connection to `addr`, with the default TCP options.
     pub async fn connect(addr: SocketAddr) -> io::Result<Self> {
         Self::connect_with(addr, &TcpOptions::default()).await
+    }
+
+    /// Opens a connection to `addr`, with `options` set before it connects
+    /// and the default TCP options after.
+    pub async fn connect_with_socket_options(
+        addr: SocketAddr,
+        options: SocketOptions,
+    ) -> io::Result<Self> {
+        let socket = options.socket_for(addr).await?;
+        TcpStream::wrap(socket.connect(addr).await?, &TcpOptions::default())
     }
 
     /// Opens a connection to `addr` with `options`.
