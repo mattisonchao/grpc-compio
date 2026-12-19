@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["grpc-compio", "grpc-compio-build", "grpc-compio-sim"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/mattisonchao/grpc-compio"
+keywords = ["grpc", "rpc", "compio", "io-uring", "thread-per-core"]
+categories = ["network-programming", "asynchronous"]
+
+[workspace.dependencies]
+base64 = "0.22"
+bytes = "1"
+compio = { version = "0.19.2", default-features = false, features = ["runtime", "net", "time"] }
+compio-io = { version = "0.10.1", features = ["compat"] }
+futures-core = "0.3"
+futures-io = "0.3"
+h2 = "0.4.21"
+http = "1"
+percent-encoding = "2"
+prost = "0.14"
+socket2 = "0.6"
+tokio = { version = "1", default-features = false }
+thiserror = "2"
+tracing = "0.1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(grpc_compio_sim)"] }
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"

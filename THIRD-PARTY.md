@@ -1,0 +1,58 @@
+# Third-party code
+
+grpc-compio is licensed under Apache-2.0. Some files are adapted from other projects. Each such file keeps its original copyright header and names its source in a comment, and is listed below.
+
+## tonic (MIT)
+
+Source: https://github.com/grpc/grpc-rust (tonic 0.14.11)
+
+### Adapted files
+
+- `grpc-compio/src/extensions.rs` (from `src/extensions.rs`)
+- `grpc-compio/src/metadata/{mod,encoding,key,map,value}.rs` (from `src/metadata/`)
+- `grpc-compio/src/request.rs` (from `src/request.rs`)
+- `grpc-compio/src/response.rs` (from `src/response.rs`)
+- `grpc-compio/src/status.rs` (from `src/status.rs`)
+- `grpc-compio/src/util.rs` (from `src/util.rs`)
+- `grpc-compio/src/codec/{mod,buffer}.rs` (from `src/codec/`)
+- `grpc-compio/src/codec/prost.rs` (from tonic-prost 0.14.11 `src/codec.rs`)
+
+### License
+
+```
+Copyright 2019 gRPC authors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+## Oxia (Apache-2.0)
+
+Source: https://github.com/oxia-db/oxia, `crates/oxia-common/src/rpc/`
+
+Copyright 2026 The Oxia Authors. Licensed under the Apache License, Version 2.0, the same license as this repository (see `LICENSE`).
+
+### Adapted files
+
+- `grpc-compio/src/codec/framing.rs` (from `rpc/grpc.rs`: framing and `MessageDeframer`)
+- `grpc-compio/src/timeout.rs` (from `rpc/grpc.rs`: `grpc-timeout`)
+- `grpc-compio/src/rt/real.rs` (the TCP I/O shim, from `rpc/tcp.rs`)
+- `grpc-compio/src/server/head.rs` and `server/head/tests.rs` (from `rpc/grpc_server/head.rs` and its tests)
+- `grpc-compio/src/server/call.rs` (from `rpc/grpc_server.rs`)
+- `grpc-compio/src/transport/server.rs` (from `rpc/grpc_server.rs` and `rpc/grpc_server/listener.rs`)
+- `grpc-compio/src/transport/shutdown.rs` (from `rpc/grpc_server/listener.rs`)

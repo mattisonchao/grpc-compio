@@ -1,0 +1,231 @@
+//! The server side of gRPC: the traits generated services implement, and the
+//! helpers generated code calls.
+//!
+//! Most users don't touch this module directly: `grpc-compio-build` generates
+//! a `FooServer<T>` that implements [`Service`] and [`NamedService`] by
+//! calling [`Grpc`]. Handlers run on the core that accepted the connection
+//! and need no `Send`.
+
+mod call;
+mod grpc;
+pub(crate) mod head;
+
+use std::cell::RefCell;
+use std::future::{Future, poll_fn};
+use std::net::SocketAddr;
+use std::time::Instant;
+
+use bytes::Bytes;
+use http::{Extensions, HeaderMap, request};
+
+pub(crate) use self::call::{CallState, drive, trailers_only};
+pub use self::grpc::Grpc;
+use crate::Status;
+use crate::codec::Chunk;
+use crate::transport::stream::ServerStream;
+
+/// A service with a gRPC name, as generated code gives it: `package.Service`.
+///
+/// The router sends a call for `/package.Service/Method` to the service
+/// whose `NAME` is `package.Service`.
+pub trait NamedService {
+    /// The full name of the service, such as `helloworld.Greeter`.
+    const NAME: &'static str;
+}
+
+/// A gRPC service: something that serves the calls the router hands it.
+///
+/// Generated `FooServer<T>` types implement this; it isn't `Send`, and the
+/// future it returns runs on the core that accepted the call. The future is
+/// dropped if the call ends first: the client resets it, its deadline
+/// passes, or a read or send fails.
+pub trait Service: 'static {
+    /// Serves `call` and returns the status it ends with.
+    fn call<'a>(&'a self, call: Call<'a>) -> impl Future<Output = Status> + 'a;
+}
+
+/// One call, as the router hands it to a [`Service`]: the request head, and
+/// the handles for reading and sending messages.
+pub struct Call<'a> {
+    head: request::Parts,
+    deadline: Option<Instant>,
+    /// The request messages.
+    pub requests: Requests<'a>,
+    /// The response messages.
+    pub responses: Responses<'a>,
+}
+
+impl std::fmt::Debug for Call<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Call")
+            .field("method", &self.method())
+            .field("deadline", &self.deadline)
+            .finish()
+    }
+}
+
+impl<'a> Call<'a> {
+    pub(crate) fn new(
+        head: request::Parts,
+        deadline: Option<Instant>,
+        state: &'a dyn CallHandle,
+    ) -> Self {
+        Call {
+            head,
+            deadline,
+            requests: Requests { call: state },
+            responses: Responses { call: state },
+        }
+    }
+
+    /// The path the call names: `/package.Service/Method`.
+    pub fn method(&self) -> &str {
+        self.head.uri.path()
+    }
+
+    /// The request headers: the call's metadata, and gRPC's own.
+    pub fn headers(&self) -> &HeaderMap {
+        &self.head.headers
+    }
+
+    /// The call's deadline, if the client set one (capped by the server's
+    /// timeout).
+    pub fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    /// The client's address, when the transport has one.
+    pub fn remote_addr(&self) -> Option<SocketAddr> {
+        self.head
+            .extensions
+            .get::<crate::request::ConnectInfo>()
+            .and_then(|i| i.remote)
+    }
+
+    /// Takes the request headers and extensions, leaving them empty.
+    pub fn take_parts(&mut self) -> (HeaderMap, Extensions) {
+        (
+            std::mem::take(&mut self.head.headers),
+            std::mem::take(&mut self.head.extensions),
+        )
+    }
+}
+
+/// The calls a handle can make on a running call: object-safe, so `Call`
+/// doesn't carry the transport type.
+pub(crate) trait CallHandle {
+    fn poll_next(
+        &self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<Option<Bytes>, Status>>;
+    fn poll_send(
+        &self,
+        cx: &mut std::task::Context<'_>,
+        chunk: &mut Option<Chunk>,
+    ) -> std::task::Poll<()>;
+    fn fail(&self, status: Status) -> Status;
+    fn set_initial_metadata(&self, metadata: HeaderMap);
+    fn set_max_message_len(&self, len: usize);
+}
+
+impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
+    fn poll_next(
+        &self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<Option<Bytes>, Status>> {
+        self.borrow_mut().poll_next(cx)
+    }
+
+    fn poll_send(
+        &self,
+        cx: &mut std::task::Context<'_>,
+        chunk: &mut Option<Chunk>,
+    ) -> std::task::Poll<()> {
+        self.borrow_mut().poll_send(cx, chunk)
+    }
+
+    fn fail(&self, status: Status) -> Status {
+        self.borrow_mut().fail(status)
+    }
+
+    fn set_initial_metadata(&self, metadata: HeaderMap) {
+        self.borrow_mut().set_initial_metadata(metadata);
+    }
+
+    fn set_max_message_len(&self, len: usize) {
+        self.borrow_mut().set_max_message_len(len);
+    }
+}
+
+/// The request messages of a call.
+pub struct Requests<'a> {
+    call: &'a dyn CallHandle,
+}
+
+impl std::fmt::Debug for Requests<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Requests")
+    }
+}
+
+impl Requests<'_> {
+    /// The next request message, or `None` once the client has sent them
+    /// all.
+    ///
+    /// An error ends the call with its status: a message over the size
+    /// limit, a compressed one, or one cut short by the end of the request.
+    pub async fn next(&mut self) -> Result<Option<Bytes>, Status> {
+        poll_fn(|cx| self.call.poll_next(cx)).await
+    }
+
+    /// The one message of a call to a method that isn't client streaming.
+    /// Like grpc-go, it waits for the end of the request and fails with
+    /// `Internal` when there are no messages or more than one.
+    pub async fn single(&mut self) -> Result<Bytes, Status> {
+        let Some(message) = self.next().await? else {
+            return Err(self.call.fail(Status::internal(
+                "no request message, where the method takes one",
+            )));
+        };
+        match self.next().await? {
+            None => Ok(message),
+            Some(_) => Err(self.call.fail(Status::internal(
+                "more than one request message, where the method takes one",
+            ))),
+        }
+    }
+
+    /// Sets the largest request message accepted, before the first read.
+    pub fn set_max_message_size(&mut self, len: usize) {
+        self.call.set_max_message_len(len);
+    }
+}
+
+/// The response messages of a call.
+pub struct Responses<'a> {
+    call: &'a dyn CallHandle,
+}
+
+impl std::fmt::Debug for Responses<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Responses")
+    }
+}
+
+impl Responses<'_> {
+    /// Sets the metadata sent in the response headers. Takes effect only
+    /// before the first message (or, with no message, in the Trailers-Only
+    /// response).
+    pub fn set_metadata(&mut self, metadata: HeaderMap) {
+        self.call.set_initial_metadata(metadata);
+    }
+
+    /// Sends `message` (encoded, without its prefix) once the transport has
+    /// room for it.
+    pub async fn send(&mut self, message: Bytes) -> Result<(), Status> {
+        let chunk = Chunk::new(message).map_err(|status| self.call.fail(status))?;
+        let mut chunk = Some(chunk);
+        poll_fn(|cx| self.call.poll_send(cx, &mut chunk)).await;
+        Ok(())
+    }
+}

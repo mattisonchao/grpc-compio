@@ -1,0 +1,52 @@
+[package]
+name = "grpc-compio"
+description = "A gRPC framework for compio's thread-per-core runtime: per-core !Send handlers, HTTP/2 and HTTP/3, with an API similar to tonic's"
+readme = "../README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["prost", "io-uring", "polling"]
+# compio drivers. With both on Linux, compio uses io_uring and falls back to
+# polling where io_uring is unavailable. macOS uses polling (kqueue).
+io-uring = ["compio/io-uring"]
+polling = ["compio/polling"]
+# The protobuf codec, on prost.
+prost = ["dep:prost"]
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+futures-core.workspace = true
+h2.workspace = true
+http.workspace = true
+percent-encoding.workspace = true
+prost = { workspace = true, optional = true }
+socket2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+# The real runtime. Builds with `--cfg grpc_compio_sim` use the deterministic
+# runtime instead (src/rt/sim).
+[target.'cfg(not(grpc_compio_sim))'.dependencies]
+compio.workspace = true
+compio-io.workspace = true
+futures-io.workspace = true
+libc = "0.2"
+
+[dev-dependencies]
+bytes.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+h2.workspace = true
+http.workspace = true
+prost.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+
+[lints]
+workspace = true
