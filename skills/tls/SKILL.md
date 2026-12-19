@@ -108,6 +108,6 @@ let client = GreeterClient::new(channel);
 
 ## Testing
 
-rustls works on bytes, so TLS also runs under the deterministic simulator (see [testing](../testing/SKILL.md)). grpc-compio's own tests generate throwaway CAs with `rcgen`; see `grpc-compio/tests/tls.rs`.
+rustls works on bytes, so TLS also runs under the deterministic simulator (see [testing](../testing/SKILL.md)). grpc-compio's own tests generate throwaway CAs with `rcgen`; see `crates/grpc-compio/tests/tls.rs`.
 
 API: [`ServerTlsConfig`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.ServerTlsConfig.html), [`ClientTlsConfig`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.ClientTlsConfig.html).

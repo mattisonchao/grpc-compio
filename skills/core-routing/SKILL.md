@@ -17,7 +17,7 @@ Everything is in `grpc_compio::routing`.
 
 | Placement | Owner of `key` | Use it when |
 |---|---|---|
-| `HashPlacement::new(n)` | `jump_hash(mix64(key), n)` | Many keys per core. Fixed, documented function: clients in any language can compute it (test vectors in `grpc-compio/tests/data/placement_vectors.txt`). Changing `n` moves only about `1/n` of the keys. |
+| `HashPlacement::new(n)` | `jump_hash(mix64(key), n)` | Many keys per core. Fixed, documented function: clients in any language can compute it (test vectors in `crates/grpc-compio/tests/data/placement_vectors.txt`). Changing `n` moves only about `1/n` of the keys. |
 | `BucketPlacement::new(n, buckets)` | `table[mix64(key) % buckets]`, table starts as `bucket % n` | Few keys, or you need to move load. `reassign([(bucket, core)])` moves buckets at runtime and bumps the version; clones share the table. `table()` is a snapshot, `replace(table)` takes a newer one. |
 | your type `impl Placement` | whatever your table says | The owner is decided by the application (say, the core with the fewest shards). Clients can't compute it. |
 

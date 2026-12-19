@@ -2,7 +2,7 @@
 //! server streaming and bidirectional methods. Runs on compio and under the
 //! deterministic runtime.
 
-#[path = "../../../grpc-compio/tests/common/mod.rs"]
+#[path = "../../../crates/grpc-compio/tests/common/mod.rs"]
 mod common;
 
 use std::rc::Rc;

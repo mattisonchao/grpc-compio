@@ -19,11 +19,11 @@ path = "src/client.rs"
 [dependencies]
 compio = { workspace = true, features = ["macros"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
-grpc-compio = { path = "../../grpc-compio" }
+grpc-compio = { path = "../../crates/grpc-compio" }
 prost.workspace = true
 
 [build-dependencies]
-grpc-compio-build = { path = "../../grpc-compio-build" }
+grpc-compio-build = { path = "../../crates/grpc-compio-build" }
 
 [lints]
 workspace = true
