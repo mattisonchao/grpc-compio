@@ -49,13 +49,14 @@ Grouped as in gRPC's own guides.
 | Deadlines and cancellation | Supported |
 | Wait-for-ready, connection backoff | Supported |
 | Keepalive, max connection idle and age | Supported |
-| Flow control (per-stream, released as the application reads) | Supported |
+| Flow control (per-stream, released as the application reads; adaptive BDP windows) | Supported |
 | Graceful shutdown | Supported |
 | Message size limits | Supported |
 | Compression (gzip, deflate, zstd) | Supported |
 | Interceptors and call observers | Supported |
 | Authentication: TLS and mutual TLS (rustls) | Supported |
 | Name resolution: static and DNS | Supported |
+| Custom name resolvers by scheme, HTTP CONNECT proxies | Supported |
 | Load balancing: pick_first and round_robin | Supported |
 | Health checking (`grpc-compio-health`), and client-side health checks (gRFC A17) | Supported |
 | Reflection (`grpc-compio-reflection`) | Supported |
@@ -63,8 +64,8 @@ Grouped as in gRPC's own guides.
 | HTTP/3 over QUIC (gRFC G2, `http3` feature), served next to HTTP/2 with alt-svc discovery and fallback to HTTP/2 | Supported |
 | Core routing (server), and tap: turn calls away before any work starts | Supported |
 | Client core routing (`CoreAwareChannel`) | Supported |
-| Service config, retry, hedging, retry throttling | Planned |
-| Call and composite credentials, authorization policy | Planned |
+| Service config, retry, hedging, retry throttling, channel idle | Supported |
+| Call, composite and local credentials, certificate reloading, authorization policy (static RBAC) | Supported |
 | OpenTelemetry metrics, channelz, binary logging, custom backend metrics (ORCA) | Planned |
 | More load-balancing policies (weighted round robin, ring hash, least request, outlier detection) | Planned |
 | xDS | Planned |
@@ -73,12 +74,12 @@ Grouped as in gRPC's own guides.
 
 ```toml
 [dependencies]
-grpc-compio = "0.2"
+grpc-compio = "0.3"
 compio = { version = "0.19", features = ["macros"] }
 prost = "0.14"
 
 [build-dependencies]
-grpc-compio-build = "0.2"
+grpc-compio-build = "0.3"
 ```
 
 Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use. `client` and `server` are on by default; to build one side only, set `default-features = false` and list `client` or `server` with `prost`, `io-uring` and `polling`. See [cargo features](skills/reference/cargo-features.md).
