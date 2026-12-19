@@ -62,6 +62,7 @@ impl Default for Registry {
         registry.register(super::weighted_round_robin::Builder);
         registry.register(super::outlier_detection::Builder);
         registry.register(super::priority::Builder);
+        registry.register(super::weighted_target::Builder);
         registry
     }
 }

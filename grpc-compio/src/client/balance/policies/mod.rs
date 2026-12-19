@@ -85,6 +85,7 @@ mod registry;
 mod ring_hash;
 mod round_robin;
 mod weighted_round_robin;
+mod weighted_target;
 mod xxhash;
 
 #[cfg(test)]
