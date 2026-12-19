@@ -30,6 +30,9 @@ use crate::service::ObservedCall;
 use crate::trace::CallTrace;
 use crate::{Code, Status};
 
+/// What a call whose handler panicked ends with, as gRPC C++ answers it.
+pub(crate) const HANDLER_PANICKED: &str = "Unexpected error in RPC handling";
+
 /// How a call ended.
 #[derive(Debug)]
 pub(crate) enum Outcome {
@@ -40,6 +43,9 @@ pub(crate) enum Outcome {
     /// The client reset the stream or the connection broke: nothing can be
     /// sent any more.
     Gone,
+    /// The handler panicked, with this payload. The call is answered
+    /// `Unknown` before the server decides what to do with the panic.
+    Panicked(Box<dyn std::any::Any + Send>),
 }
 
 /// The request side.
@@ -357,6 +363,7 @@ impl<S: ServerStream> CallState<S> {
         self.finished = true;
         let status = match outcome {
             Outcome::Done(status) => status,
+            Outcome::Panicked(_) => Status::unknown(HANDLER_PANICKED),
             Outcome::Expired => {
                 // Too late for the queued messages.
                 self.outbound.outbox.clear();
@@ -449,8 +456,14 @@ fn step<S: ServerStream>(
         {
             return Poll::Ready(Outcome::Expired);
         }
-        // The handler borrows the state itself: no borrow is held here.
-        let handled = handler.as_mut().poll(cx);
+        // The handler borrows the state itself: no borrow is held here, and a
+        // panic unwinds through any borrow the handler held.
+        let handled = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handler.as_mut().poll(cx)
+        })) {
+            Ok(handled) => handled,
+            Err(payload) => return Poll::Ready(Outcome::Panicked(payload)),
+        };
         let mut call = state.borrow_mut();
         // A failed read or send outranks the handler's own status.
         match (call.failed.take(), handled) {

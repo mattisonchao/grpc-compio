@@ -39,7 +39,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use http::{Extensions, HeaderMap, request};
 
-pub(crate) use self::call::{CallState, drive, trailers_only};
+pub(crate) use self::call::{CallState, Outcome, drive, trailers_only};
 pub use self::grpc::Grpc;
 use self::stream::ServerStream;
 use crate::Status;

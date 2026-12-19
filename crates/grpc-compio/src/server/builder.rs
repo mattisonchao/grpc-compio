@@ -22,7 +22,7 @@ use crate::request::{CallArrived, ConnectInfo};
 use crate::routing::{CoreGroup, CoreId, Placement};
 use crate::server::redirect::CoreRouting;
 use crate::server::{
-    Call, CallHandle, CallState, NamedService, Service, drive, head, trailers_only,
+    Call, CallHandle, CallState, NamedService, Outcome, Service, drive, head, trailers_only,
 };
 use crate::service::{CallObserver, CallType, Observer};
 use crate::trace::CallTrace;
@@ -99,6 +99,25 @@ pub struct Server {
     observer: Observer,
     authz: Vec<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
     pub(super) core: CoreRouting,
+    handler_panics: HandlerPanics,
+}
+
+/// What the server does when a handler panics: see
+/// [`Server::handler_panics`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum HandlerPanics {
+    /// The call ends `Unknown` ("Unexpected error in RPC handling"), the
+    /// panic is logged, and the server goes on serving, as gRPC C++ does
+    /// with an exception. The default.
+    #[default]
+    Answer,
+    /// The call ends `Unknown` as with [`Answer`](Self::Answer), then the
+    /// panic resumes on the serving core: its `serve` future panics with
+    /// it. Run `serve` as the core's main future and the core stops, with
+    /// its runtime and every connection on it. For applications whose state
+    /// a panic may leave half-updated.
+    Propagate,
 }
 
 impl Server {
@@ -263,6 +282,22 @@ impl Server {
         self
     }
 
+    /// What happens when a handler panics. With the default,
+    /// [`HandlerPanics::Answer`], the call ends `Unknown` (gRPC C++'s
+    /// "Unexpected error in RPC handling"), the panic is logged with
+    /// `tracing::error!` (method and message), and the server keeps serving.
+    /// With [`HandlerPanics::Propagate`], the call ends the same way, then
+    /// the panic resumes on the core that served it, so that core's `serve`
+    /// future panics with it: fail fast, for state the handler may have left
+    /// half-updated.
+    ///
+    /// Either way the client never sees success for a call whose handler
+    /// panicked, and the panic hook (which prints it) still runs.
+    pub fn handler_panics(mut self, mode: HandlerPanics) -> Self {
+        self.handler_panics = mode;
+        self
+    }
+
     /// Adds a service and returns a router to add more and serve.
     pub fn add_service<S: NamedService + Service>(&mut self, service: S) -> Router {
         self.router().add_service(service)
@@ -288,6 +323,7 @@ impl Server {
                 observer: self.observer.clone(),
                 authz: self.authz.clone(),
                 core: self.core.clone(),
+                handler_panics: self.handler_panics,
                 ..Routes::default()
             },
         }
@@ -414,6 +450,38 @@ pub(super) struct Routes {
     pub(super) observer: Observer,
     authz: Vec<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
     pub(super) core: CoreRouting,
+    handler_panics: HandlerPanics,
+    /// A handler's panic to resume on the serving core
+    /// ([`HandlerPanics::Propagate`]).
+    pub(super) panicked: Rc<PanicSlot>,
+}
+
+/// Holds a handler's panic until the serving core resumes it.
+#[derive(Default)]
+pub(super) struct PanicSlot {
+    payload: RefCell<Option<Box<dyn std::any::Any + Send>>>,
+    waker: RefCell<Option<std::task::Waker>>,
+}
+
+impl PanicSlot {
+    /// Keeps `payload` (the first, if several handlers panic) and wakes the
+    /// core.
+    fn put(&self, payload: Box<dyn std::any::Any + Send>) {
+        self.payload.borrow_mut().get_or_insert(payload);
+        if let Some(waker) = self.waker.borrow_mut().take() {
+            waker.wake();
+        }
+    }
+
+    /// Resumes a panic kept here, on the core polling this. The core's
+    /// serving loops call it on every poll.
+    pub(super) fn resume(&self, cx: &mut std::task::Context<'_>) {
+        let payload = self.payload.borrow_mut().take();
+        if let Some(payload) = payload {
+            std::panic::resume_unwind(payload);
+        }
+        *self.waker.borrow_mut() = Some(cx.waker().clone());
+    }
 }
 
 impl Routes {
@@ -665,7 +733,8 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
             state.observe(observed);
             let span = trace.span().clone();
             state.trace(trace);
-            let task = run_call(service, head, state, deadline, open);
+            let panics = (routes.handler_panics, routes.panicked.clone());
+            let task = run_call(service, head, state, deadline, panics, open);
             rt::spawn(task.instrument(span)).detach();
         }
         None => {
@@ -695,20 +764,53 @@ fn split_path(path: &str) -> Option<(&str, &str)> {
 }
 
 /// One call, from the handler's start to the status going out. `_open`
-/// lives as long as the call.
+/// lives as long as the call. A handler that panics ends the call
+/// `Unknown`; then `panics` says what becomes of the panic.
 async fn run_call<S: ServerStream, G>(
     service: Rc<dyn DynService>,
     head: http::request::Parts,
     state: CallState<S>,
     deadline: Option<Instant>,
+    panics: (HandlerPanics, Rc<PanicSlot>),
     _open: G,
 ) {
+    let method = head.uri.clone();
     let state = Rc::new(RefCell::new(state));
     let call = Call::new(head, deadline, state.clone() as Rc<dyn CallHandle>);
-    let outcome = drive(&state, deadline, service.call(call)).await;
-    // The handler may keep its request stream; from now on it reads an
-    // ended call.
-    state.borrow_mut().finish(outcome);
+    // Made on the first poll, so a panic while making it is caught too.
+    let handler = async move { service.call(call).await };
+    let outcome = drive(&state, deadline, handler).await;
+    let payload = match outcome {
+        Outcome::Panicked(payload) => {
+            state.borrow_mut().finish(Outcome::Panicked(Box::new(())));
+            payload
+        }
+        outcome => {
+            // The handler may keep its request stream; from now on it reads
+            // an ended call.
+            state.borrow_mut().finish(outcome);
+            return;
+        }
+    };
+    let (mode, slot) = panics;
+    tracing::error!(
+        method = method.path(),
+        panic = panic_message(payload.as_ref()),
+        propagate = mode == HandlerPanics::Propagate,
+        "a handler panicked; the call ended UNKNOWN",
+    );
+    if mode == HandlerPanics::Propagate {
+        slot.put(payload);
+    }
+}
+
+/// The message of a panic payload, when it has one.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("(not a string)")
 }
 
 #[cfg(test)]

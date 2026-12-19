@@ -210,6 +210,8 @@ async fn run(
             }
         });
         poll_fn(|cx| {
+            // A handler's panic, with HandlerPanics::Propagate, ends serving.
+            routes.panicked.resume(cx);
             if signal.as_mut().poll(cx).is_ready() {
                 closing.fire();
             }
