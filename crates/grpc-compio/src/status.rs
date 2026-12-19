@@ -483,10 +483,15 @@ fn recognise_chain(err: &(dyn Error + 'static)) -> Option<Status> {
     None
 }
 
-/// The code for an HTTP/2 error, following the error table of gRPC's
-/// HTTP/2 protocol spec. Errors without a reason (I/O, library errors) and
-/// reasons the table leaves out are `Unknown`.
+/// The code for an HTTP/2 error. A GOAWAY ends the connection, and calls a
+/// connection takes down are `Unavailable`, whatever its error code (gRFC A8:
+/// also ENHANCE_YOUR_CALM, "too_many_pings"). A stream reset follows the
+/// RST_STREAM table of gRPC's HTTP/2 protocol spec. Errors without a reason
+/// (I/O, library errors) and reasons the table leaves out are `Unknown`.
 fn code_for_h2(err: &h2::Error) -> Code {
+    if err.is_go_away() {
+        return Code::Unavailable;
+    }
     let Some(reason) = err.reason() else {
         return Code::Unknown;
     };

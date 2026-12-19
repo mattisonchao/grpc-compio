@@ -305,12 +305,15 @@ impl Http2 {
             return Status::internal(error.to_string());
         };
         let code = match reason {
+            // A GOAWAY takes the connection down: its calls are unavailable
+            // whatever its error code. ENHANCE_YOUR_CALM ("too_many_pings")
+            // too, per gRFC A8; RESOURCE_EXHAUSTED is for a stream reset.
+            _ if error.is_go_away() => Code::Unavailable,
             Reason::CANCEL if expired => Code::DeadlineExceeded,
             Reason::CANCEL => Code::Cancelled,
             Reason::REFUSED_STREAM => Code::Unavailable,
             Reason::ENHANCE_YOUR_CALM => Code::ResourceExhausted,
             Reason::INADEQUATE_SECURITY => Code::PermissionDenied,
-            Reason::NO_ERROR if error.is_go_away() => Code::Unavailable,
             _ => Code::Internal,
         };
         let what = if error.is_go_away() {
