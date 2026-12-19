@@ -232,13 +232,19 @@ fn client_reset_is_a_cancel() {
         // it, leaving no events.
         c.inner().ready().await.unwrap();
         let mut req = Request::new(num(0));
-        req.set_timeout(Duration::from_millis(50));
+        // Long enough for the call to reach the server on a loaded machine
+        // (the handler sleeps an hour).
+        req.set_timeout(Duration::from_millis(500));
         let err = c
             .unary(req, "/test.Svc/Sleep", Codec::default())
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::DeadlineExceeded);
         let events = rec.ended().await;
+        assert!(
+            events.len() >= 2,
+            "the server saw the call start and end: {events:?}"
+        );
         // The client's reset and the server's own timer race.
         let tail = &events[events.len() - 2..];
         assert!(
