@@ -314,9 +314,11 @@ fn route(v: &Value) -> Result<route_pb::Route, ScenarioError> {
                 .collect(),
             ..Default::default()
         })
+    } else if let Some(p) = v.get("cluster_specifier_plugin").and_then(Value::as_str) {
+        ClusterSpecifier::ClusterSpecifierPlugin(p.into())
     } else {
         return Err(err(
-            "a route needs cluster, weighted_clusters or non_forwarding",
+            "a route needs cluster, weighted_clusters, cluster_specifier_plugin or non_forwarding",
         ));
     };
     Ok(route_pb::Route {
@@ -355,15 +357,62 @@ fn route_config(v: &Value) -> Result<(String, prost_types::Any), ScenarioError> 
             ..Default::default()
         });
     }
+    let mut cluster_specifier_plugins = Vec::new();
+    for p in list(v, "rls")? {
+        cluster_specifier_plugins.push(rls_plugin(p)?);
+    }
     let rc = route_pb::RouteConfiguration {
         name: name.into(),
         virtual_hosts,
+        cluster_specifier_plugins,
         ..Default::default()
     };
     Ok((
         name.into(),
         any("envoy.config.route.v3.RouteConfiguration", &rc),
     ))
+}
+
+/// A route lookup (RLS) cluster specifier plugin (gRFC A28, A37): one key,
+/// from a request header, for every method of one service.
+fn rls_plugin(v: &Value) -> Result<route_pb::ClusterSpecifierPlugin, ScenarioError> {
+    use crate::pb::grpc::lookup::v1 as rls_pb;
+    let text = |key: &str, default: &str| {
+        v.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or(default)
+            .to_owned()
+    };
+    let secs = |seconds| prost_types::Duration { seconds, nanos: 0 };
+    let spec = rls_pb::RouteLookupClusterSpecifier {
+        route_lookup_config: Some(rls_pb::RouteLookupConfig {
+            grpc_keybuilders: vec![rls_pb::GrpcKeyBuilder {
+                names: vec![rls_pb::grpc_key_builder::Name {
+                    service: text("service", "grpc.testing.TestService"),
+                    method: String::new(),
+                }],
+                headers: vec![rls_pb::NameMatcher {
+                    key: text("key", "tenant"),
+                    names: vec![text("header", "x-tenant")],
+                    required_match: false,
+                }],
+                ..Default::default()
+            }],
+            lookup_service: str_of(v, "lookup_service", "an rls plugin")?.to_owned(),
+            lookup_service_timeout: Some(secs(2)),
+            max_age: Some(secs(300)),
+            cache_size_bytes: 10_000,
+            default_target: text("default_target", ""),
+            ..Default::default()
+        }),
+    };
+    Ok(route_pb::ClusterSpecifierPlugin {
+        extension: Some(core_pb::TypedExtensionConfig {
+            name: str_of(v, "name", "an rls plugin")?.to_owned(),
+            typed_config: Some(any("grpc.lookup.v1.RouteLookupClusterSpecifier", &spec)),
+        }),
+        is_optional: false,
+    })
 }
 
 fn socket(addr: &str) -> Result<core_pb::Address, ScenarioError> {
@@ -899,5 +948,35 @@ mod server_tests {
             chain.http.http_filters[0].config,
             ServerFilterConfig::Rbac(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod rls_tests {
+    use super::*;
+    use crate::resource::DecodeContext;
+    use crate::resource::route::{RLS_PLUGIN_TYPE, RouteConfiguration};
+
+    #[test]
+    fn rls_plugin_routes_validate() {
+        let s = Scenario::from_json(
+            r#"{"route_configs": [{"name": "rc",
+                 "rls": [{"name": "rls", "lookup_service": "127.0.0.1:1"}],
+                 "virtual_hosts": [{"routes": [{"prefix": "/", "cluster_specifier_plugin": "rls"}]}]}]}"#,
+        )
+        .unwrap();
+        let (ty, _, any) = &s.resources[0];
+        let (_, r) = ty.decode(any, &DecodeContext::default()).unwrap();
+        let r = r.unwrap();
+        let rc = r.downcast_ref::<RouteConfiguration>().unwrap();
+        assert_eq!(
+            rc.cluster_specifier_plugins["rls"].type_name,
+            RLS_PLUGIN_TYPE
+        );
+        // A route naming no plugin, cluster or action is refused.
+        assert!(
+            Scenario::from_json(r#"{"route_configs": [{"name": "rc", "virtual_hosts": [{"routes": [{"prefix": "/"}]}]}]}"#)
+                .is_err()
+        );
     }
 }

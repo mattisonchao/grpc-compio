@@ -169,8 +169,13 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
     // (gRFC A29), as the other implementations' interop clients.
     let secure = a.get("secure_mode").is_some_and(|v| v == "true");
     let resolver = XdsResolver::new(&client, &target)?.xds_credentials(secure);
+    // Routes to a route lookup (RLS) cluster specifier plugin need the
+    // rls_experimental policy, which subscribes the clusters RLS names.
+    let mut registry = lb::registry(loads);
+    let host = target.rsplit('/').next().unwrap_or(&target);
+    registry.register(lb::rls_policy(resolver.dynamic_clusters(), host));
     let channel = Channel::balanced(Endpoint::from_static("http://xds.invalid"), resolver)
-        .registry(lb::registry(loads))
+        .registry(registry)
         .build();
     let test = TestServiceClient::new(channel);
 

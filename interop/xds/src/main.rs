@@ -24,6 +24,9 @@
 //! - `csds --server HOST:PORT`: asks the CSDS service there (any xDS
 //!   client's admin port) for its resources, and prints a
 //!   `type name status version` line for each.
+//! - `rls-server --port P [--key K] [--default T]`: a fake route lookup
+//!   service: each lookup's target is the value of its key `K` (default
+//!   `tenant`), else `T`, and it prints an `rls lookup` line.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -144,6 +147,50 @@ async fn backend(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
+/// A fake route lookup service: the target of every lookup is the value of
+/// its `--key` key (else `--default`), and each lookup prints a line.
+struct FakeRls {
+    key: String,
+    default: String,
+}
+
+impl grpc_compio_rls::pb::route_lookup_service_server::RouteLookupService for FakeRls {
+    async fn route_lookup(
+        &self,
+        request: Request<grpc_compio_rls::pb::RouteLookupRequest>,
+    ) -> Result<Response<grpc_compio_rls::pb::RouteLookupResponse>, Status> {
+        let req = request.into_inner();
+        let target = req
+            .key_map
+            .get(&self.key)
+            .cloned()
+            .unwrap_or_else(|| self.default.clone());
+        println!(
+            "rls lookup {}={:?} -> {target}",
+            self.key,
+            req.key_map.get(&self.key)
+        );
+        Ok(Response::new(grpc_compio_rls::pb::RouteLookupResponse {
+            targets: vec![target],
+            ..Default::default()
+        }))
+    }
+}
+
+async fn rls_server(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
+    use grpc_compio_rls::pb::route_lookup_service_server::RouteLookupServiceServer;
+    let addr: SocketAddr = format!("0.0.0.0:{}", need(a, "port")).parse()?;
+    let rls = FakeRls {
+        key: a.get("key").cloned().unwrap_or_else(|| "tenant".to_owned()),
+        default: a.get("default").cloned().unwrap_or_default(),
+    };
+    Server::builder()
+        .add_service(RouteLookupServiceServer::new(rls))
+        .serve(addr)
+        .await?;
+    Ok(())
+}
+
 async fn xds_server(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
     use grpc_compio::transport::{Listener, ListenerOptions};
     use grpc_compio_xds::bootstrap::Bootstrap;
@@ -241,12 +288,13 @@ async fn main() {
         "backend" => backend(&a).await,
         "stats" => stats(&a).await,
         "csds" => csds(&a).await,
+        "rls-server" => rls_server(&a).await,
         "client" => client::run(&a).await,
         "xds-server" => xds_server(&a).await,
         "certs" => certs(&a),
         other => {
             eprintln!(
-                "usage: xds-interop control-plane|backend|xds-server|stats|csds|client|certs ... (got {other:?})"
+                "usage: xds-interop control-plane|backend|xds-server|rls-server|stats|csds|client|certs ... (got {other:?})"
             );
             std::process::exit(2);
         }

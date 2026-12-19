@@ -257,6 +257,7 @@ and ours (`xds-interop client`, `backend` and `xds-server`). Client-side cases
 | `go-to-go-lrs`, `compio-to-go-lrs` | load reporting (LRS): cluster `c` reports its load to the control plane every second, and the reported successful calls add up to at least the calls made, with no failures |
 | `go-to-go-csds`, `compio-to-go-csds` | CSDS (gRFC A40): the client's admin port (its stats port) dumps the listener, route configuration, cluster and endpoints it uses, each `ACKED` (`xds-interop csds`) |
 | `compio-to-go-session` | stateful session affinity (gRFC A55, A60): with a cookie filter on the listener, our client (`--cookies`) sends back the cookie it was given and every call reaches one backend, though the cluster round-robins. No Go control: grpc-go's xDS client has no stateful session |
+| `compio-to-go-rls` | route lookup (RLS, gRFC A28, A37): the only route goes to an RLS cluster specifier plugin, and our fake RLS server (`xds-interop rls-server`) names the cluster by the call's `x-tenant` header: every call with `x-tenant: b` reaches cluster `b`'s backend, and the RLS server saw the lookup. No Go control: grpc-go registers the plugin, but its xDS interop client doesn't link the `rls_experimental` policy |
 | `go-to-compio-server-inline`, `-rds` | our xDS server (gRFC A36) with inline routes, and over RDS |
 | `go-to-compio-server-rbac-allow`, `-deny` | RBAC from xDS (gRFC A41): an allowed method succeeds, a denied one fails with `PERMISSION_DENIED` |
 | `go-to-compio-server-tls` | our xDS server's mTLS from xDS credentials |

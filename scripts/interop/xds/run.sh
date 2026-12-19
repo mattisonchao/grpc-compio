@@ -16,6 +16,10 @@
 #                              resource it uses, ACKED
 #   compio-to-go-session       stateful session cookies keep calls on one
 #                              backend (grpc-go's client has no A55)
+#   compio-to-go-rls           a route lookup (RLS) plugin route: our
+#                              fake RLS server picks the cluster by header
+#                              (grpc-go's xDS interop client doesn't link
+#                              its RLS policy, so there is no Go control)
 # Scenarios: round robin over 2 backends, weighted clusters 1:3, a route by
 # header, and fault injection (abort with UNAVAILABLE).
 #
@@ -28,7 +32,7 @@ CASES=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base-port) BASE_PORT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) CASES+=("$1"); shift ;;
   esac
 done
@@ -36,7 +40,7 @@ ALL_CASES=(go-to-go-round-robin go-to-compio-round-robin go-to-compio-weighted
   go-to-compio-header-route go-to-compio-fault
   compio-to-go-round-robin compio-to-go-weighted compio-to-go-header-route compio-to-go-fault
   go-to-go-tls compio-to-go-tls go-to-go-lrs compio-to-go-lrs go-to-go-csds compio-to-go-csds
-  compio-to-go-session)
+  compio-to-go-session compio-to-go-rls)
 [[ ${#CASES[@]} -gt 0 ]] || CASES=("${ALL_CASES[@]}")
 
 GO_XDS_CLIENT="${INTEROP_BIN}/go-xds-client"
@@ -247,6 +251,31 @@ JSON
         [[ "$(count_of "${p}" "${out}")" == "${NUM_RPCS}" ]] && one=1
       done
       (( one )) || { echo "  calls with the session cookie spread:"; echo "${out}" | sed 's/^/  /'; return 1; }
+      ;;
+    rls)
+      # Route lookup (RLS, gRFC A28 and A37): the only route goes to an RLS
+      # cluster specifier plugin; our fake RLS server answers each lookup
+      # with the cluster named by its "tenant" key (from x-tenant), so calls
+      # with x-tenant: b all reach cluster b's backend.
+      local rls_port=$((CP_PORT + 6))
+      xds_spawn "rls-${rls_port}" "${XDS_INTEROP}" rls-server --port "${rls_port}" --key tenant --default a
+      xds_wait_port "${rls_port}"
+      cat >"${WORK}/s.json" <<JSON
+{
+  "listeners": [{"name": "svc", "route_config": "rc"}],
+  "route_configs": [{"name": "rc",
+    "rls": [{"name": "rls", "lookup_service": "127.0.0.1:${rls_port}", "key": "tenant", "header": "x-tenant"}],
+    "virtual_hosts": [{"domains": ["*"], "routes": [{"prefix": "/", "cluster_specifier_plugin": "rls"}]}]}],
+  ${TWO_CLUSTERS}
+}
+JSON
+      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
+      start_backends
+      start_client "${client}" --metadata=UnaryCall:x-tenant:b
+      out="$(peers)" || return 1
+      expect_spread "${out}" "${NUM_RPCS}" "${h}-2" || return 1
+      grep -q 'rls lookup tenant=Some("b") -> b' "${XDS_LOG_DIR}/rls-${rls_port}.log" \
+        || { echo "  the RLS server saw no lookup for tenant b"; return 1; }
       ;;
     *) die "unknown case ${c}" ;;
   esac
