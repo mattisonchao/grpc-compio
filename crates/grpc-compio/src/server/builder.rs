@@ -265,6 +265,23 @@ impl Server {
 
     /// Adds a service and returns a router to add more and serve.
     pub fn add_service<S: NamedService + Service>(&mut self, service: S) -> Router {
+        self.router().add_service(service)
+    }
+
+    /// Adds `service` under `name` and returns a router: see
+    /// [`Router::add_service_named`].
+    pub fn add_service_named(&mut self, name: &'static str, service: impl Service) -> Router {
+        self.router().add_service_named(name, service)
+    }
+
+    /// Serves every call with `service` unless a service added later takes
+    /// it, and returns a router: see [`Router::fallback`].
+    pub fn fallback(&mut self, service: impl Service) -> Router {
+        self.router().fallback(service)
+    }
+
+    /// A router with no services yet, and this server's settings.
+    fn router(&self) -> Router {
         Router {
             config: self.config.clone(),
             routes: Routes {
@@ -274,7 +291,6 @@ impl Server {
                 ..Routes::default()
             },
         }
-        .add_service(service)
     }
 }
 
@@ -393,16 +409,19 @@ impl<S: Service> DynService for S {
 #[derive(Default, Clone)]
 pub(super) struct Routes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
+    /// Takes the calls no service in `services` serves.
+    fallback: Option<Rc<dyn DynService>>,
     pub(super) observer: Observer,
     authz: Vec<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
     pub(super) core: CoreRouting,
 }
 
 impl Routes {
-    /// The service of a `/package.Service/Method` path.
+    /// The service of a `/package.Service/Method` path, else the fallback.
     fn route(&self, path: &str) -> Option<&Rc<dyn DynService>> {
-        let (name, _) = split_path(path)?;
-        self.services.get(name)
+        split_path(path)
+            .and_then(|(name, _)| self.services.get(name))
+            .or(self.fallback.as_ref())
     }
 }
 
@@ -420,6 +439,7 @@ impl fmt::Debug for Router {
         f.debug_struct("Router")
             .field("config", &self.config)
             .field("services", &names)
+            .field("fallback", &self.routes.fallback.is_some())
             .finish()
     }
 }
@@ -429,6 +449,64 @@ impl Router {
     /// earlier one.
     pub fn add_service<S: NamedService + Service>(mut self, service: S) -> Self {
         self.routes.services.insert(S::NAME, Rc::new(service));
+        self
+    }
+
+    /// Adds `service` under `name` (`package.Service`), for a service whose
+    /// name is known only at runtime, or one type serving several names. A
+    /// later service with the same name replaces an earlier one.
+    ///
+    /// ```
+    /// use grpc_compio::Status;
+    /// use grpc_compio::server::{Call, Service};
+    /// use grpc_compio::transport::Server;
+    ///
+    /// /// Answers every method of whichever service it is added as.
+    /// struct Forwarder;
+    ///
+    /// impl Service for Forwarder {
+    ///     async fn call(&self, call: Call) -> Status {
+    ///         Status::unimplemented(format!("{} is not forwarded yet", call.method()))
+    ///     }
+    /// }
+    ///
+    /// let router = Server::builder()
+    ///     .add_service_named("oxia.OxiaClient", Forwarder)
+    ///     .add_service_named("oxia.OxiaCoordination", Forwarder);
+    /// ```
+    pub fn add_service_named(mut self, name: &'static str, service: impl Service) -> Self {
+        self.routes.services.insert(name, Rc::new(service));
+        self
+    }
+
+    /// Serves with `service` every call no added service takes: any service
+    /// name, and paths that are not `/package.Service/Method`. A catch-all,
+    /// as a proxy needs. Its [`Call::method`] says what was called; it answers
+    /// as it likes (`Unimplemented` for what it doesn't know, as the server
+    /// itself would). Authorization policies still apply first. Setting it
+    /// again replaces it.
+    ///
+    /// ```
+    /// use grpc_compio::Status;
+    /// use grpc_compio::server::{Call, Service};
+    /// use grpc_compio::transport::Server;
+    ///
+    /// struct Proxy;
+    ///
+    /// impl Service for Proxy {
+    ///     async fn call(&self, call: Call) -> Status {
+    ///         Status::unimplemented(format!("no backend for {}", call.method()))
+    ///     }
+    /// }
+    ///
+    /// # struct Health;
+    /// # impl grpc_compio::server::NamedService for Health { const NAME: &'static str = "grpc.health.v1.Health"; }
+    /// # impl Service for Health { async fn call(&self, _: Call) -> Status { Status::ok("") } }
+    /// // Health is answered here; everything else goes to the proxy.
+    /// let router = Server::builder().add_service(Health).fallback(Proxy);
+    /// ```
+    pub fn fallback(mut self, service: impl Service) -> Self {
+        self.routes.fallback = Some(Rc::new(service));
         self
     }
 
@@ -654,5 +732,12 @@ mod tests {
         assert!(routes.route("/x").is_none());
         assert_eq!(service_name("/pkg.Echo/Say"), "pkg.Echo");
         assert_eq!(service_name("/x"), "/x");
+
+        // A fallback takes what no service does, malformed paths included.
+        let echo: Rc<dyn DynService> = Rc::new(Echo);
+        routes.fallback = Some(echo.clone());
+        assert!(!Rc::ptr_eq(routes.route("/pkg.Echo/Say").unwrap(), &echo));
+        assert!(Rc::ptr_eq(routes.route("/pkg.Other/Say").unwrap(), &echo));
+        assert!(Rc::ptr_eq(routes.route("/x").unwrap(), &echo));
     }
 }

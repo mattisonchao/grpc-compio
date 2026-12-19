@@ -5,6 +5,7 @@
 //! deterministic runtime unless they say otherwise.
 
 mod authz;
+mod catch_all;
 #[path = "../common/mod.rs"]
 mod common;
 mod connection_scaling;
