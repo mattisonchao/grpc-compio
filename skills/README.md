@@ -1,11 +1,40 @@
 # grpc-compio skills
 
-Each skill is a folder with a `SKILL.md`: a short guide for one task, readable here on GitHub and loadable by coding agents.
+Each skill is a folder with a `SKILL.md`: a short guide for one task, readable here on GitHub and loadable by coding agents. Skills with code carry it beside the guide as a workspace crate, so it builds and is tested in CI.
+
+## Start here
 
 | Skill | Use it to |
 |---|---|
-| [getting-started](getting-started/SKILL.md) | Install grpc-compio and write a first server and client |
-| [architecture](architecture/SKILL.md) | Understand cores, the life of a call, flow control and shutdown |
-| [reference: compatibility](reference/compatibility.md) | Check protocol compatibility and the interop test matrix |
+| [getting-started](getting-started/SKILL.md) | Install grpc-compio and run a first server and client (the helloworld example) |
+| [streaming](streaming/SKILL.md) | Write the four kinds of call and understand flow control (the routeguide example) |
+
+## Build services and clients
+
+| Skill | Use it to |
+|---|---|
+| [server](server/SKILL.md) | Configure the server, serve on every core, shut down, set keep-alive and limits |
+| [client](client/SKILL.md) | Configure endpoints and channels, balance load, resolve names, follow connectivity, set deadlines |
+| [core-routing](core-routing/SKILL.md) | Run each call on the core that owns its key: placement, hand-off and bounce |
+| [errors-and-metadata](errors-and-metadata/SKILL.md) | Return statuses and rich error details, read and write metadata and trailers |
+| [interceptors-and-observers](interceptors-and-observers/SKILL.md) | Check or add metadata on every call, and observe calls for metrics |
+| [tls](tls/SKILL.md) | Serve and call over TLS and mutual TLS |
+| [compression](compression/SKILL.md) | Compress messages with gzip, deflate or zstd |
+| [transports](transports/SKILL.md) | Use TCP, Unix domain sockets, the in-process transport or HTTP/3 |
+| [tracing](tracing/SKILL.md) | See what grpc-compio logs through `tracing`, and export OpenTelemetry metrics |
+
+## Understand and test
+
+| Skill | Use it to |
+|---|---|
+| [architecture](architecture/SKILL.md) | Understand cores, the life of a call, flow control, the owner model and the crates |
+| [testing](testing/SKILL.md) | Test with the deterministic simulator (seeds and replay), run interop and benchmarks |
+
+## Reference
+
+| Page | What it lists |
+|---|---|
+| [cargo features](reference/cargo-features.md) | Every cargo feature and what it enables |
+| [compatibility](reference/compatibility.md) | Protocol compatibility and the interop test matrix |
 
 API documentation for every crate is on [docs.rs](https://docs.rs/grpc-compio).
