@@ -76,10 +76,14 @@ Compatibility is checked against the official implementations (C++, Go, Rust) wi
 | Area | State |
 |---|---|
 | Core types, codec (prost) | Done |
-| Server: unary calls, routing, deadlines, cancellation, shutdown | Done |
-| Streaming calls | Done |
-| Client (channels, deadlines, wait-for-ready, keep-alive) | Done |
-| Load balancing | In progress |
+| Server and client: all call kinds, deadlines, cancellation, keep-alive, shutdown | Done |
 | Code generation | Done |
-| TLS, interceptors, health, reflection, compression | In progress |
-| HTTP/3 | Planned |
+| Serving on every core | Done |
+| Interceptors and call observers | Done |
+| Load balancing (static, DNS, pick_first, round_robin) | Done |
+| Unix sockets, in-process transport | Done |
+| Health and reflection services | Done |
+| Interop against C++, Go and Rust | Running (15 cases pass both ways) |
+| TLS, compression | In progress |
+| Core routing | In progress (placement done) |
+| HTTP/3, retries, OpenTelemetry metrics | In progress |
