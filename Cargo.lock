@@ -941,8 +941,11 @@ dependencies = [
  "grpc-compio-build",
  "grpc-compio-health",
  "grpc-compio-orca",
+ "grpc-compio-otel",
  "grpc-compio-reflection",
  "http",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "prost",
 ]
 

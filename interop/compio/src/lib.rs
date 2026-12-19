@@ -1,10 +1,12 @@
 //! Shared parts of grpc-compio's interop client and server: the generated
-//! `grpc.testing` services and the command-line flags.
+//! `grpc.testing` services, the command-line flags, and the metrics the
+//! observability cases compare.
 
 use std::collections::HashMap;
 
 pub mod behavior;
 pub mod creds_case;
+pub mod metrics;
 
 #[allow(missing_docs, clippy::all)]
 pub mod pb {

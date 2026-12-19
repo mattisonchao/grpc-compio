@@ -21,6 +21,7 @@ use grpc_compio::metadata::{MetadataMap, MetadataValue};
 use grpc_compio::transport::{Certificate, ClientTlsConfig};
 use grpc_compio::{Code, Request, Status};
 
+use grpc_compio_interop::metrics::Metrics;
 use grpc_compio_interop::pb::test_service_client::TestServiceClient;
 use grpc_compio_interop::pb::unimplemented_service_client::UnimplementedServiceClient;
 use grpc_compio_interop::pb::{
@@ -31,9 +32,14 @@ use grpc_compio_interop::pb::{
 use grpc_compio_interop::{Flags, payload};
 use grpc_compio_orca::OrcaLoadReport;
 use grpc_compio_orca::client::{OobWatcher, PerCallLoadReports};
+use grpc_compio_otel::OtelChannel;
+use opentelemetry::metrics::Meter;
 use prost::Message;
 
-type Client = TestServiceClient<Channel>;
+/// The client every case calls through: a channel wrapped by grpc-compio-otel,
+/// which records gRFC A66 metrics (into `--metrics_file` when set, else
+/// nowhere).
+type Client = TestServiceClient<OtelChannel<Channel>>;
 type CaseResult = Result<(), String>;
 
 const ECHO_INITIAL: &str = "x-grpc-test-echo-initial";
@@ -395,7 +401,13 @@ async fn timeout_on_sleeping_server(c: &Client) -> CaseResult {
     }
 }
 
-async fn soak(endpoint: &Endpoint, c: &Client, flags: &Flags, new_channel: bool) -> CaseResult {
+async fn soak(
+    endpoint: &Endpoint,
+    c: &Client,
+    wrap: &Wrap,
+    flags: &Flags,
+    new_channel: bool,
+) -> CaseResult {
     let iterations: u32 = flags.num("soak_iterations", 10)?;
     let max_failures: u32 = flags.num("soak_max_failures", 0)?;
     let max_latency =
@@ -411,7 +423,7 @@ async fn soak(endpoint: &Endpoint, c: &Client, flags: &Flags, new_channel: bool)
         let began = Instant::now();
         let result = if new_channel {
             let channel = endpoint.connect().await.map_err(|e| e.to_string())?;
-            large_unary(&TestServiceClient::new(channel)).await
+            large_unary(&wrap.client(channel)).await
         } else {
             large_unary(c).await
         };
@@ -552,7 +564,20 @@ async fn orca_oob(c: &Client, channel: Channel) -> CaseResult {
     Ok(())
 }
 
-async fn run(flags: &Flags) -> CaseResult {
+/// Makes the clients of a run, all recording into one meter under one
+/// target.
+struct Wrap {
+    meter: Meter,
+    target: String,
+}
+
+impl Wrap {
+    fn client(&self, channel: Channel) -> Client {
+        TestServiceClient::new(OtelChannel::new(channel, &self.meter, self.target.clone()))
+    }
+}
+
+async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
     let tls = flags.bool("use_tls", false);
     let host = flags.str("server_host", "localhost");
     let port: u16 = flags.num("server_port", 10000)?;
@@ -598,7 +623,15 @@ async fn run(flags: &Flags) -> CaseResult {
         _ => endpoint,
     };
     let channel = endpoint.connect().await.map_err(|e| e.to_string())?;
-    let c = TestServiceClient::new(channel.clone());
+    // The target as gRPC C++ labels it, so the metrics compare.
+    let wrap = Wrap {
+        meter: metrics.map_or_else(
+            || opentelemetry::global::meter("grpc-compio-interop"),
+            Metrics::meter,
+        ),
+        target: format!("dns:///{host}:{port}"),
+    };
+    let c = wrap.client(channel.clone());
     match case {
         "empty_unary" => empty_unary(&c).await,
         "large_unary" => large_unary(&c).await,
@@ -620,8 +653,8 @@ async fn run(flags: &Flags) -> CaseResult {
         "cancel_after_begin" => cancel_after_begin(&c).await,
         "cancel_after_first_response" => cancel_after_first_response(&c).await,
         "timeout_on_sleeping_server" => timeout_on_sleeping_server(&c).await,
-        "rpc_soak" => soak(&endpoint, &c, flags, false).await,
-        "channel_soak" => soak(&endpoint, &c, flags, true).await,
+        "rpc_soak" => soak(&endpoint, &c, &wrap, flags, false).await,
+        "channel_soak" => soak(&endpoint, &c, &wrap, flags, true).await,
         "max_concurrent_streams_connection_scaling" => connection_scaling(&c).await,
         "client_compressed_unary" => client_compressed_unary(&c, &channel).await,
         "server_compressed_unary" => server_compressed_unary(&c).await,
@@ -646,7 +679,16 @@ async fn main() {
         }
     };
     let case = flags.str("test_case", "large_unary").to_string();
-    match run(&flags).await {
+    let metrics_file = flags.str("metrics_file", "").to_string();
+    let metrics = (!metrics_file.is_empty()).then(Metrics::new);
+    let result = run(&flags, metrics.as_ref()).await;
+    if let Some(metrics) = &metrics
+        && let Err(e) = metrics.write(std::path::Path::new(&metrics_file))
+    {
+        eprintln!("cannot write {metrics_file}: {e}");
+        std::process::exit(1);
+    }
+    match result {
         Ok(()) => println!("{case}: passed"),
         Err(e) => {
             eprintln!("{case}: FAILED: {e}");

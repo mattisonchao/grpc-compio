@@ -32,6 +32,7 @@ use grpc_compio_orca::{BackendMetrics, CallMetricRecorder, OrcaService, ServerMe
 
 use grpc_compio_health::{HealthReporter, HealthServer, ServingStatus};
 use grpc_compio_interop::behavior::{self, Step};
+use grpc_compio_interop::metrics::Metrics;
 use grpc_compio_interop::pb::test_service_server::{TestService, TestServiceServer};
 use grpc_compio_interop::pb::{
     BoolValue, EchoStatus, Empty, ResponseParameters, SimpleRequest, SimpleResponse,
@@ -39,6 +40,7 @@ use grpc_compio_interop::pb::{
     StreamingOutputCallResponse, TestOrcaReport,
 };
 use grpc_compio_interop::{Flags, payload, pb, test_cert};
+use grpc_compio_otel::OtelObserver;
 use grpc_compio_reflection::server::Builder;
 
 const ECHO_INITIAL: &str = "x-grpc-test-echo-initial";
@@ -476,9 +478,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Out-of-band ORCA metrics, shared by the h2 and HTTP/3 routers.
     let server_metrics = ServerMetricRecorder::new();
     let oob: Rc<OobLock> = Rc::default();
+    // With --metrics_file, grpc-compio-otel records gRFC A66 metrics, and
+    // the file is rewritten every 100 ms while the server runs.
+    let metrics_file = flags.str("metrics_file", "").to_string();
+    let metrics = (!metrics_file.is_empty()).then(|| Rc::new(Metrics::new()));
+    if let Some(metrics) = metrics.clone() {
+        rt::spawn(async move {
+            loop {
+                rt::sleep(Duration::from_millis(100)).await;
+                if let Err(e) = metrics.write(std::path::Path::new(&metrics_file)) {
+                    eprintln!("cannot write {metrics_file}: {e}");
+                }
+            }
+        })
+        .detach();
+    }
     let router = || -> Result<Router, Box<dyn std::error::Error>> {
         let mut server =
             Server::builder().max_concurrent_streams((max_streams > 0).then_some(max_streams));
+        if let Some(metrics) = &metrics {
+            server = server.observer(OtelObserver::new(&metrics.meter()));
+        }
         if let Some(tls) = &tls {
             server = server.tls_config(tls.clone())?;
         }
