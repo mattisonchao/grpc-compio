@@ -1,33 +1,11 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic 0.14.11 src/codec/mod.rs for grpc-compio.
-
-//! Generic encoding and decoding.
+//! Turning messages into bytes and back.
 //!
-//! This module contains the generic `Codec`, `Encoder` and `Decoder` traits.
+//! A [`Codec`] pairs an [`Encoder`] for outgoing messages with a [`Decoder`]
+//! for incoming ones. The gRPC framing around each message (the compression
+//! flag and length prefix) and compression itself are handled here, so a
+//! codec only deals with a single message body.
 
-// Forked from tonic: `EncodeBuf` implements `bytes::BufMut`, an `unsafe` trait.
+// `EncodeBuf` implements `bytes::BufMut`, which is an `unsafe` trait.
 #[allow(unsafe_code)]
 mod buffer;
 pub(crate) mod compression;
@@ -37,16 +15,15 @@ mod outbox;
 #[cfg(feature = "prost")]
 mod prost;
 mod streaming;
-use crate::Status;
+
 use std::io;
+
+use crate::Status;
 
 pub use self::buffer::{DecodeBuf, EncodeBuf};
 pub use self::compression::{
     CompressionEncoding, EnabledCompressionEncodings, SingleMessageCompressionOverride,
 };
-pub(crate) use self::streaming::MessageSource;
-pub use self::streaming::Streaming;
-
 pub(crate) use self::framing::{Chunk, encode_message_in};
 pub use self::framing::{
     MAX_SEND_MESSAGE_LEN, MessageDeframer, PREFIX_LEN, decode_message, encode_message,
@@ -55,62 +32,42 @@ pub use self::framing::{
 pub(crate) use self::outbox::Outbox;
 #[cfg(feature = "prost")]
 pub use self::prost::{ProstCodec, ProstDecoder, ProstEncoder};
+pub(crate) use self::streaming::MessageSource;
+pub use self::streaming::Streaming;
 
-/// Unless overridden, this is the buffer size used for encoding requests.
-/// This is spent per-rpc, so you may wish to adjust it. The default is
-/// pretty good for most uses, but if you have a ton of concurrent rpcs
-/// you may find it too expensive.
-const DEFAULT_CODEC_BUFFER_SIZE: usize = 8 * 1024;
-const DEFAULT_YIELD_THRESHOLD: usize = 32 * 1024;
+/// Bytes in the prefix gRPC puts before every message: a one-byte
+/// compressed flag followed by a big-endian `u32` length.
+#[doc(hidden)]
+pub const HEADER_SIZE: usize = 1 + 4;
 
-/// Settings for how tonic allocates and grows buffers.
+/// Largest message, after decompression, accepted unless configured
+/// otherwise: 4 MiB, as in other gRPC implementations.
+pub(crate) const DEFAULT_MAX_RECV_MESSAGE_SIZE: usize = 4 << 20;
+
+/// Outgoing messages are not limited unless configured.
+pub(crate) const DEFAULT_MAX_SEND_MESSAGE_SIZE: usize = usize::MAX;
+
+/// How a codec wants its message buffers sized.
 ///
-/// Tonic eagerly allocates the buffer_size per RPC, and grows
-/// the buffer by buffer_size increments to handle larger messages.
-/// Buffer size defaults to 8KiB.
+/// `buffer_size` is the capacity allocated up front for each message an
+/// encoder writes; the buffer grows beyond it when a message needs more. A
+/// larger value avoids reallocating for big messages at the cost of memory
+/// per call. It defaults to 8 KiB.
 ///
-/// Example:
-/// ```ignore
-/// Buffer start:       | 8kb |
-/// Message received:   |   24612 bytes    |
-/// Buffer grows:       | 8kb | 8kb | 8kb | 8kb |
-/// ```
-///
-/// The buffer grows to the next largest buffer_size increment of
-/// 32768 to hold 24612 bytes, which is just slightly too large for
-/// the previous buffer increment of 24576.
-///
-/// If you use a smaller buffer size you will waste less memory, but
-/// you will allocate more frequently. If one way or the other matters
-/// more to you, you may wish to customize your tonic Codec (see
-/// codec_buffers example).
-///
-/// Yield threshold is an optimization for streaming rpcs. Sometimes
-/// you may have many small messages ready to send. When they are ready,
-/// it is a much more efficient use of system resources to batch them
-/// together into one larger send(). The yield threshold controls how
-/// much you want to bulk up such a batch of ready-to-send messages.
-/// The larger your yield threshold the more you will batch - and
-/// consequently allocate contiguous memory, which might be relevant
-/// if you're considering large numbers here.
-/// If your server streaming rpc does not reach the yield threshold
-/// before it reaches Poll::Pending (meaning, it's waiting for more
-/// data from wherever you're streaming from) then Tonic will just send
-/// along a smaller batch. Yield threshold is an upper-bound, it will
-/// not affect the responsiveness of your streaming rpc (for reasonable
-/// sizes of yield threshold).
-/// Yield threshold defaults to 32 KiB.
+/// `yield_threshold` is accepted for compatibility with codecs written for
+/// other gRPC libraries; this crate does not use it. It defaults to 32 KiB.
 #[derive(Clone, Copy, Debug)]
-#[allow(dead_code)] // `yield_threshold` is kept for parity with tonic.
 pub struct BufferSettings {
-    buffer_size: usize,
+    pub(crate) buffer_size: usize,
+    #[allow(dead_code)]
     yield_threshold: usize,
 }
 
 impl BufferSettings {
-    /// Create a new `BufferSettings`
+    /// Settings with the given initial buffer size and yield threshold, both
+    /// in bytes.
     pub fn new(buffer_size: usize, yield_threshold: usize) -> Self {
-        Self {
+        BufferSettings {
             buffer_size,
             yield_threshold,
         }
@@ -119,79 +76,65 @@ impl BufferSettings {
 
 impl Default for BufferSettings {
     fn default() -> Self {
-        Self {
-            buffer_size: DEFAULT_CODEC_BUFFER_SIZE,
-            yield_threshold: DEFAULT_YIELD_THRESHOLD,
-        }
+        BufferSettings::new(8 << 10, 32 << 10)
     }
 }
 
-// Doc hidden because it's used in tests in another crate but not part of the
-// public api.
-#[doc(hidden)]
-pub const HEADER_SIZE: usize =
-    // compression flag
-    std::mem::size_of::<u8>() +
-    // data length
-    std::mem::size_of::<u32>();
-
-// The default maximum uncompressed size in bytes for a message. Defaults to 4MB.
-pub(crate) const DEFAULT_MAX_RECV_MESSAGE_SIZE: usize = 4 * 1024 * 1024;
-pub(crate) const DEFAULT_MAX_SEND_MESSAGE_SIZE: usize = usize::MAX;
-
-/// Trait that knows how to encode and decode gRPC messages.
+/// A message format: how requests and responses of one RPC are serialized.
+///
+/// Generated code picks the codec (by default [`ProstCodec`] for protobuf);
+/// implement this trait to carry other formats over gRPC.
 pub trait Codec {
-    /// The encodable message.
+    /// The message type this side sends.
     type Encode: 'static;
-    /// The decodable message.
+    /// The message type this side receives.
     type Decode: 'static;
 
-    /// The encoder that can encode a message.
+    /// Serializes outgoing messages.
     type Encoder: Encoder<Item = Self::Encode, Error = Status> + 'static;
-    /// The decoder that can decode a message.
+    /// Parses incoming messages.
     type Decoder: Decoder<Item = Self::Decode, Error = Status> + 'static;
 
-    /// Fetch the encoder.
+    /// Returns an encoder for one call.
     fn encoder(&mut self) -> Self::Encoder;
-    /// Fetch the decoder.
+    /// Returns a decoder for one call.
     fn decoder(&mut self) -> Self::Decoder;
 }
 
-/// Encodes gRPC message types
+/// Writes messages of one type as bytes.
 pub trait Encoder {
-    /// The type that is encoded.
+    /// What gets encoded.
     type Item;
 
-    /// The type of encoding errors.
-    ///
-    /// The type of unrecoverable frame encoding errors.
+    /// What a failed encode reports. Must be constructible from an I/O error.
     type Error: From<io::Error>;
 
-    /// Encodes a message into the provided buffer.
+    /// Appends the serialized form of `item` to `dst`.
     fn encode(&mut self, item: Self::Item, dst: &mut EncodeBuf<'_>) -> Result<(), Self::Error>;
 
-    /// Controls how tonic creates and expands encode buffers.
+    /// How buffers for this encoder are sized. The default is
+    /// [`BufferSettings::default`].
     fn buffer_settings(&self) -> BufferSettings {
         BufferSettings::default()
     }
 }
 
-/// Decodes gRPC message types
+/// Reads messages of one type from bytes.
 pub trait Decoder {
-    /// The type that is decoded.
+    /// What gets decoded.
     type Item;
 
-    /// The type of unrecoverable frame decoding errors.
+    /// What a failed decode reports. Must be constructible from an I/O error.
     type Error: From<io::Error>;
 
-    /// Decode a message from the buffer.
+    /// Parses one message.
     ///
-    /// The buffer will contain exactly the bytes of a full message. There
-    /// is no need to get the length from the bytes, gRPC framing is handled
-    /// for you.
+    /// `src` holds exactly one message body, already stripped of its gRPC
+    /// prefix and decompressed, so the decoder can consume it to the end.
     fn decode(&mut self, src: &mut DecodeBuf<'_>) -> Result<Option<Self::Item>, Self::Error>;
 
-    /// Controls how tonic creates and expands decode buffers.
+    /// How buffers for this decoder are sized. The default is
+    /// [`BufferSettings::default`].
     fn buffer_settings(&self) -> BufferSettings {
         BufferSettings::default()
     }
