@@ -14,6 +14,7 @@ pub(crate) struct Settings<'a> {
     pub(crate) emit_package: bool,
     pub(crate) proto_path: &'a str,
     pub(crate) compile_well_known_types: bool,
+    pub(crate) build_transport: bool,
     pub(crate) default_stubs: bool,
     pub(crate) attributes: &'a Attributes,
     pub(crate) disable_comments: &'a HashSet<String>,

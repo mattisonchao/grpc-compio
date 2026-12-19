@@ -82,8 +82,7 @@
 
 #![recursion_limit = "256"]
 
-use proc_macro2::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream};
-use quote::TokenStreamExt;
+use proc_macro2::TokenStream;
 
 mod builder;
 /// Service code generation for clients.
@@ -218,32 +217,6 @@ impl Attributes {
         self.trait_attributes.push((pattern.into(), attr.into()));
     }
 }
-fn format_service_name<T: Service>(service: &T, emit_package: bool) -> String {
-    let package = if emit_package { service.package() } else { "" };
-    format!(
-        "{}{}{}",
-        package,
-        if package.is_empty() { "" } else { "." },
-        service.identifier(),
-    )
-}
-
-fn format_method_path<T: Service>(service: &T, method: &T::Method, emit_package: bool) -> String {
-    format!(
-        "/{}/{}",
-        format_service_name(service, emit_package),
-        method.identifier()
-    )
-}
-
-fn format_method_name<T: Service>(service: &T, method: &T::Method, emit_package: bool) -> String {
-    format!(
-        "{}.{}",
-        format_service_name(service, emit_package),
-        method.identifier()
-    )
-}
-
 // Generates attributes given a list of (`pattern`, `attribute`) pairs. If `pattern` matches `name`, `attribute` will be included.
 fn generate_attributes<'a>(
     name: &str,
@@ -259,41 +232,6 @@ fn generate_attributes<'a>(
                 .attrs
         })
         .collect::<Vec<_>>()
-}
-
-// Generate a singular line of a doc comment
-fn generate_doc_comment<S: AsRef<str>>(comment: S) -> TokenStream {
-    let comment = comment.as_ref();
-
-    let comment = if !comment.starts_with(' ') {
-        format!(" {comment}")
-    } else {
-        comment.to_string()
-    };
-
-    let mut doc_stream = TokenStream::new();
-
-    doc_stream.append(Ident::new("doc", Span::call_site()));
-    doc_stream.append(Punct::new('=', Spacing::Alone));
-    doc_stream.append(Literal::string(comment.as_ref()));
-
-    let group = Group::new(Delimiter::Bracket, doc_stream);
-
-    let mut stream = TokenStream::new();
-    stream.append(Punct::new('#', Spacing::Alone));
-    stream.append(group);
-    stream
-}
-
-// Generate a larger doc comment composed of many lines of doc comments
-fn generate_doc_comments<T: AsRef<str>>(comments: &[T]) -> TokenStream {
-    let mut stream = TokenStream::new();
-
-    for comment in comments {
-        stream.extend(generate_doc_comment(comment));
-    }
-
-    stream
 }
 
 // Checks whether a path pattern matches a given path.
@@ -322,22 +260,6 @@ pub(crate) fn match_name(pattern: &str, path: &str) -> bool {
     }
 }
 
-fn naive_snake_case(name: &str) -> String {
-    let mut s = String::new();
-    let mut it = name.chars().peekable();
-
-    while let Some(x) = it.next() {
-        s.push(x.to_ascii_lowercase());
-        if let Some(y) = it.peek()
-            && y.is_uppercase()
-        {
-            s.push('_');
-        }
-    }
-
-    s
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,17 +283,5 @@ mod tests {
         assert!(!match_name(".Service", ".my.protos.Service"));
 
         assert!(!match_name("service", ".my.protos.Service"));
-    }
-
-    #[test]
-    fn test_snake_case() {
-        for case in &[
-            ("Service", "service"),
-            ("ThatHasALongName", "that_has_a_long_name"),
-            ("greeter", "greeter"),
-            ("ABCServiceX", "a_b_c_service_x"),
-        ] {
-            assert_eq!(naive_snake_case(case.0), case.1)
-        }
     }
 }

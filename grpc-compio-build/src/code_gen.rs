@@ -97,15 +97,16 @@ impl CodeGenBuilder {
     /// This takes some `Service` and will generate a `TokenStream` that contains
     /// a public module with the generated client.
     pub fn generate_client(&self, service: &impl Service, proto_path: &str) -> TokenStream {
-        crate::client::generate_internal(
-            service,
-            self.emit_package,
+        let settings = crate::shared::Settings {
+            emit_package: self.emit_package,
             proto_path,
-            self.compile_well_known_types,
-            self.build_transport,
-            &self.attributes,
-            &self.disable_comments,
-        )
+            compile_well_known_types: self.compile_well_known_types,
+            build_transport: self.build_transport,
+            default_stubs: self.generate_default_stubs,
+            attributes: &self.attributes,
+            disable_comments: &self.disable_comments,
+        };
+        crate::client::generate(service, &settings)
     }
 
     /// Generate server code based on `Service`.
@@ -117,6 +118,7 @@ impl CodeGenBuilder {
             emit_package: self.emit_package,
             proto_path,
             compile_well_known_types: self.compile_well_known_types,
+            build_transport: self.build_transport,
             default_stubs: self.generate_default_stubs,
             attributes: &self.attributes,
             disable_comments: &self.disable_comments,
