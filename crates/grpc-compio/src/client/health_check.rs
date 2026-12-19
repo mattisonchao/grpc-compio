@@ -17,16 +17,23 @@
 //!   answered (the backoff starts over), after a backoff delay if not,
 //!   reporting `TransientFailure` meanwhile.
 
-// Wired into the subchannel driver once the owner rewrite for 0.1 lands.
-#![allow(dead_code)]
-
+use std::rc::Rc;
 use std::time::Instant;
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 use super::balance::SubchannelState;
+use super::call::{CallOptions, ClientStream};
+use super::channel::{head_of, request_head};
+use super::endpoint::Endpoint;
 use super::owner::backoff::{Backoff, BackoffConfig};
+use super::owner::queue::Queue;
+use super::transport::ClientTransport;
+use crate::metadata::MetadataMap;
 use crate::{Code, Status};
+
+/// The longest health answer accepted.
+const MAX_ANSWER: usize = 64 * 1024;
 
 /// The health method's path.
 pub(crate) const WATCH: &str = "/grpc.health.v1.Health/Watch";
@@ -189,6 +196,57 @@ impl HealthCheck {
         if !same(self.reported.as_ref(), &state) {
             self.reported = Some(state.clone());
             actions.push(Action::Report(state));
+        }
+    }
+}
+
+/// Runs one Watch stream for `service` on `transport`, telling `events`
+/// each status it sends and, last, how it ended. Dropping it cancels the
+/// stream.
+pub(crate) async fn watch(
+    transport: Rc<dyn ClientTransport>,
+    endpoint: Endpoint,
+    service: String,
+    events: Rc<Queue<Event>>,
+) {
+    let ended = run_watch(transport, &endpoint, &service, &events).await;
+    events.push(Event::Ended(ended));
+}
+
+async fn run_watch(
+    transport: Rc<dyn ClientTransport>,
+    endpoint: &Endpoint,
+    service: &str,
+    events: &Queue<Event>,
+) -> Status {
+    let (uri, headers) = match head_of(endpoint, WATCH, MetadataMap::new(), None) {
+        Ok(head) => head,
+        Err(status) => return status,
+    };
+    let stream = match transport.open(request_head(uri, headers)).await {
+        Ok(stream) => stream,
+        Err(status) => return status,
+    };
+    let call = ClientStream::new(
+        stream,
+        CallOptions {
+            deadline: None,
+            max_message_len: MAX_ANSWER,
+            cancel: None,
+            retry: None,
+        },
+    );
+    // A failed send shows in the response, read next.
+    let _ = call.send_message(encode_request(service)).await;
+    call.close_send();
+    loop {
+        match call.message().await {
+            Ok(Some(answer)) => match decode_response(answer) {
+                Ok(status) => events.push(Event::Status(status)),
+                Err(why) => return Status::internal(format!("bad health answer: {why}")),
+            },
+            Ok(None) => return Status::unavailable("the health stream ended"),
+            Err(status) => return status,
         }
     }
 }

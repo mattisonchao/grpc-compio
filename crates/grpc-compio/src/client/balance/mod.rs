@@ -139,6 +139,12 @@ impl Policy {
     }
 
     /// A new instance of the policy, and its picker.
+    /// Whether the policy checks the health of its addresses (gRFC A17):
+    /// every policy but `pick_first`.
+    pub(crate) fn checks_health(&self) -> bool {
+        !matches!(self, Policy::PickFirst)
+    }
+
     pub(crate) fn build(&self) -> (Box<dyn LbPolicy>, Rc<dyn Picker>) {
         match self {
             Policy::PickFirst => (Box::new(PickFirst::default()), Rc::new(InTurn::default())),

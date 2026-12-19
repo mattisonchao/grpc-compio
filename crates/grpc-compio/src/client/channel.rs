@@ -386,7 +386,7 @@ fn deadline_of(
 }
 
 /// The request's URI and headers, for a call to `path` on `endpoint`.
-fn head_of(
+pub(super) fn head_of(
     endpoint: &Endpoint,
     path: &str,
     metadata: MetadataMap,
@@ -426,7 +426,7 @@ fn head_of(
     Ok((uri, headers))
 }
 
-fn request_head(uri: Uri, headers: HeaderMap) -> Request<()> {
+pub(super) fn request_head(uri: Uri, headers: HeaderMap) -> Request<()> {
     let mut head = Request::new(());
     *head.method_mut() = Method::POST;
     *head.uri_mut() = uri;
@@ -482,7 +482,10 @@ async fn run(
                     }
                     Action::RequestResolution => resolve_now.push(()),
                     Action::CreateSubchannel { id, target } => {
-                        let (endpoint, address) = source.endpoint_of(&target);
+                        let (mut endpoint, address) = source.endpoint_of(&target);
+                        if !owner.checks_health() {
+                            endpoint = endpoint.without_health_check();
+                        }
                         let handle = SubchannelHandle::new(endpoint, address);
                         let task = rt::spawn(subchannel::run(id, handle.clone(), reports.clone()));
                         subchannels.insert(id, (handle, task));

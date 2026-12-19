@@ -12,6 +12,7 @@ use std::time::Instant;
 use super::balance::{SubchannelId, SubchannelState};
 use super::dial::dial;
 use super::endpoint::Endpoint;
+use super::health_check::{self, HealthCheck};
 use super::owner::channel::Watch;
 use super::owner::queue::Queue;
 use super::owner::subchannel::{
@@ -120,6 +121,9 @@ fn config(endpoint: &Endpoint) -> SubchannelConfig {
 
 type Timer = Pin<Box<dyn Future<Output = ()>>>;
 
+/// The health Watch stream in flight.
+type Watching = Pin<Box<dyn Future<Output = ()>>>;
+
 type Dialing = Pin<Box<dyn Future<Output = Result<Rc<dyn ClientTransport>, Status>>>>;
 
 /// An open connection, as the driver tracks it.
@@ -146,6 +150,15 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
     let mut drained = false;
     let mut growing = false;
     let mut publish = false;
+    // Client-side health checking (gRFC A17), when the endpoint asks: it
+    // sees the subchannel's states first and reports its own.
+    let mut health = handle.endpoint.health_check_service_value().map(|service| {
+        HealthCheck::new(service, handle.endpoint.backoff_value(), rt::random_u64())
+    });
+    let health_events: Rc<Queue<health_check::Event>> = Rc::default();
+    let mut health_in = Vec::new();
+    let mut health_actions = Vec::new();
+    let mut watching: Option<Watching> = None;
 
     poll_fn(|cx| {
         loop {
@@ -187,6 +200,10 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                     Command::CloseAll(status) => Event::CloseAll { status },
                     Command::Drain => {
                         drained = true;
+                        // The watch is a stream too: let the connections
+                        // drain.
+                        health = None;
+                        watching = None;
                         Event::Drain
                     }
                 });
@@ -200,14 +217,28 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                     }
                 }
                 events.push(Event::Tick);
+                health_in.push(health_check::Event::Timer);
             }
-            if events.is_empty() {
+            if let Some(stream) = &mut watching
+                && stream.as_mut().poll(cx).is_ready()
+            {
+                watching = None;
+            }
+            let _ = health_events.poll_drain(cx, &mut health_in);
+            if health.is_none() {
+                health_in.clear();
+            }
+            if events.is_empty() && health_in.is_empty() {
                 break;
             }
             for event in events.drain(..) {
                 sm.handle(event, now, &mut actions);
             }
             for action in actions.drain(..) {
+                if let (Some(_), Action::State(state)) = (&health, &action) {
+                    health_in.push(health_check::Event::Connectivity(state.clone()));
+                    continue;
+                }
                 act(
                     action,
                     id,
@@ -217,6 +248,43 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                     &mut dials,
                     &mut publish,
                 );
+            }
+            if let Some(check) = &mut health {
+                for event in health_in.drain(..) {
+                    check.handle(event, now, &mut health_actions);
+                }
+                for action in health_actions.drain(..) {
+                    match action {
+                        health_check::Action::StartWatch => {
+                            let conn = sm
+                                .usable()
+                                .filter_map(|c| open.iter().find(|o| o.id == c))
+                                .map(|o| o.transport.clone())
+                                .next();
+                            watching = Some(match conn {
+                                Some(transport) => Box::pin(health_check::watch(
+                                    transport,
+                                    handle.endpoint.clone(),
+                                    check.service().to_owned(),
+                                    health_events.clone(),
+                                )),
+                                None => {
+                                    let events = health_events.clone();
+                                    Box::pin(async move {
+                                        let gone = Status::unavailable("no connection to check");
+                                        events.push(health_check::Event::Ended(gone));
+                                    })
+                                }
+                            });
+                            // Polled on the next turn.
+                            cx.waker().wake_by_ref();
+                        }
+                        health_check::Action::StopWatch => watching = None,
+                        health_check::Action::Report(state) => {
+                            report.push(Report::State(id, state));
+                        }
+                    }
+                }
             }
             // Calls see the usable connections, and whether more may come.
             let may_grow = sm.may_grow(now);
@@ -237,7 +305,8 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
             }
         }
         // One timer, at the state machine's next deadline.
-        match sm.poll_timeout() {
+        let health_at = health.as_ref().and_then(HealthCheck::poll_timeout);
+        match [sm.poll_timeout(), health_at].into_iter().flatten().min() {
             Some(at) => {
                 if timer.as_ref().is_none_or(|(when, _)| *when != at) {
                     timer = Some((at, Box::pin(rt::sleep_until(at))));

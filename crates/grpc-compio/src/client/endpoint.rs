@@ -64,6 +64,8 @@ pub struct Endpoint {
     stream_window: u32,
     connection_window: u32,
     max_connections: usize,
+    /// The service whose health each connection checks (gRFC A17).
+    health_check_service: Option<std::sync::Arc<str>>,
     backoff: BackoffConfig,
     user_agent: HeaderValue,
     #[cfg(feature = "tls")]
@@ -122,6 +124,7 @@ impl Endpoint {
             connection_window: 16 * 1024 * 1024,
             user_agent: default_user_agent(),
             max_connections: 1,
+            health_check_service: None,
             backoff: BackoffConfig::default(),
             #[cfg(feature = "tls")]
             tls: None,
@@ -237,6 +240,47 @@ impl Endpoint {
 
     pub(crate) fn backoff_value(&self) -> BackoffConfig {
         self.backoff
+    }
+
+    /// Checks the health of `service` on each connection, as a service
+    /// config's `healthCheckConfig.serviceName` asks (gRFC A17; see
+    /// [`ServiceConfig::health_check_service_name`](super::service_config::ServiceConfig::health_check_service_name)):
+    /// `""` checks the server's overall health, `None` (the default)
+    /// nothing.
+    ///
+    /// A balanced channel ([`Policy::RoundRobin`](super::Policy::RoundRobin)
+    /// or a custom picker) opens a `grpc.health.v1.Health/Watch` stream on
+    /// each connection once it is up, and sends calls to an address only
+    /// while its server reports the service `SERVING`. Until the first
+    /// answer the address counts as connecting; any other status makes it a
+    /// transient failure, which [`Channel::state`](super::Channel::state)
+    /// reports when no address is healthy. A server without the health
+    /// service (`UNIMPLEMENTED`) counts as healthy. `pick_first` channels
+    /// don't check health, as in gRPC.
+    ///
+    /// ```
+    /// # use grpc_compio::client::Endpoint;
+    /// # use grpc_compio::client::service_config::ServiceConfig;
+    /// let config = ServiceConfig::parse(
+    ///     r#"{"healthCheckConfig": {"serviceName": "echo.Echo"}}"#,
+    /// )?;
+    /// let endpoint = Endpoint::from_static("http://127.0.0.1:50051")
+    ///     .health_check_service(config.health_check_service_name());
+    /// # Ok::<(), grpc_compio::client::service_config::ServiceConfigError>(())
+    /// ```
+    pub fn health_check_service<S: AsRef<str>>(mut self, service: Option<S>) -> Self {
+        self.health_check_service = service.map(|s| s.as_ref().into());
+        self
+    }
+
+    pub(crate) fn health_check_service_value(&self) -> Option<&str> {
+        self.health_check_service.as_deref()
+    }
+
+    /// The same endpoint without health checking.
+    pub(crate) fn without_health_check(mut self) -> Self {
+        self.health_check_service = None;
+        self
     }
 
     /// How long a dial may take. Default 20 s.

@@ -112,6 +112,11 @@ impl ChannelOwner {
         }
     }
 
+    /// Whether its policy checks the health of its addresses.
+    pub(crate) fn checks_health(&self) -> bool {
+        self.kind.checks_health()
+    }
+
     /// What calls should see now.
     pub(crate) fn view(&self) -> View<'_> {
         match &self.lb {
