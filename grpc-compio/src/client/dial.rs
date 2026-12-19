@@ -40,33 +40,38 @@ pub(crate) async fn dial(
             for address in addresses {
                 match rt::TcpStream::connect(address).await {
                     Ok(connected) => {
-                        stream = Some(connected);
+                        stream = Some((connected, address));
                         break;
                     }
                     Err(e) => last = format!("dial tcp {address}: {e}"),
                 }
             }
-            let stream = stream.ok_or_else(|| unavailable(last))?;
-            secure(stream, endpoint).await?
+            let (stream, remote) = stream.ok_or_else(|| unavailable(last))?;
+            secure(stream, endpoint, Some(remote)).await?
         }
         #[cfg(unix)]
         Target::Unix(path) => {
             let stream = rt::UnixStream::connect(path)
                 .await
                 .map_err(|e| unavailable(format!("dial unix:{}: {e}", path.display())))?;
-            secure(stream, endpoint).await?
+            secure(stream, endpoint, None).await?
         }
         Target::InProcess(id) => {
             let stream = crate::transport::in_process::connect(*id)
                 .map_err(|e| unavailable(format!("dial in-process listener {id}: {e}")))?;
-            secure(stream, endpoint).await?
+            secure(stream, endpoint, None).await?
         }
     };
     Ok(http2)
 }
 
-/// Starts HTTP/2 on `io`, through TLS when the endpoint has it.
-async fn secure<I>(io: I, endpoint: &Endpoint) -> Result<Rc<dyn ClientTransport>, Status>
+/// Starts HTTP/2 on `io` (connected to `remote`, when it has an address),
+/// through TLS when the endpoint has it.
+async fn secure<I>(
+    io: I,
+    endpoint: &Endpoint,
+    remote: Option<SocketAddr>,
+) -> Result<Rc<dyn ClientTransport>, Status>
 where
     I: AsyncRead + AsyncWrite + Unpin + 'static,
 {
@@ -76,7 +81,7 @@ where
             .connect(io)
             .await
             .map_err(|e| unavailable(format!("authentication handshake failed: {e}")))?;
-        return Ok(Http2::handshake(io, endpoint).await?);
+        return Ok(Http2::handshake(io, endpoint, remote).await?);
     }
     if endpoint.is_tls() {
         return Err(unavailable(format!(
@@ -84,5 +89,5 @@ where
             endpoint.uri()
         )));
     }
-    Ok(Http2::handshake(io, endpoint).await?)
+    Ok(Http2::handshake(io, endpoint, remote).await?)
 }

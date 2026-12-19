@@ -382,6 +382,10 @@ fn code(reset: Reset) -> H3Code {
 }
 
 impl CallStream for H3Call {
+    fn remote_addr(&self) -> Option<SocketAddr> {
+        Some(self.http3.connection.remote_address())
+    }
+
     /// The send in flight is the back-pressure: QUIC takes it once the
     /// server's window has room, and the next piece waits for it.
     fn poll_capacity(

@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
@@ -77,6 +78,12 @@ pub(crate) trait CallStream {
     /// server's GOAWAY), so the call may be retried transparently (gRFC A6).
     fn refused(&self) -> bool {
         false
+    }
+
+    /// The address of the server the stream goes to, when the connection
+    /// has one (TCP and QUIC do; Unix sockets and in-process ones don't).
+    fn remote_addr(&self) -> Option<SocketAddr> {
+        None
     }
 }
 

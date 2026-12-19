@@ -105,6 +105,7 @@ async fn exercise(channel: Channel) {
         .unary(Request::new(num(7)), "/test.Svc/Echo", Codec::default())
         .await
         .unwrap();
+    assert_eq!(resp.remote_addr(), None, "the transport has no address");
     assert_eq!(resp.into_inner().value, 7);
     let resp = c
         .server_streaming(Request::new(num(5)), "/test.Svc/Count", Codec::default())

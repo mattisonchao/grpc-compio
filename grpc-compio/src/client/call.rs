@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::fmt;
 use std::future::{Future, poll_fn};
+use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::task::{Context, Poll, ready};
@@ -260,6 +261,13 @@ impl ClientStream {
             Some(status) => on_end(status),
             None => call.hooks.push(Box::new(on_end)),
         }
+    }
+
+    /// The address of the server the call went to, when its connection has
+    /// one (TCP and QUIC do; Unix sockets and in-process ones don't). After a
+    /// transparent retry, the server of the retry.
+    pub fn remote_addr(&self) -> Option<SocketAddr> {
+        self.call.borrow().stream.remote_addr()
     }
 
     /// The call's deadline, if it has one.

@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, ready};
@@ -39,6 +40,8 @@ struct Noted {
 /// An HTTP/2 connection to a server.
 pub(crate) struct Http2 {
     send: SendRequest<Chunk>,
+    /// The server's address, for a TCP connection.
+    remote: Option<SocketAddr>,
     ended: Rc<EndSignal>,
     noted: Rc<Noted>,
     last_read: Rc<Cell<Instant>>,
@@ -53,8 +56,13 @@ pub(crate) struct Http2 {
 }
 
 impl Http2 {
-    /// Starts HTTP/2 on `io` with `endpoint`'s settings.
-    pub(crate) async fn handshake<I>(io: I, endpoint: &Endpoint) -> Result<Rc<Self>, Status>
+    /// Starts HTTP/2 on `io` with `endpoint`'s settings. `remote` is the
+    /// server's address, when `io` has one.
+    pub(crate) async fn handshake<I>(
+        io: I,
+        endpoint: &Endpoint,
+        remote: Option<SocketAddr>,
+    ) -> Result<Rc<Self>, Status>
     where
         I: AsyncRead + AsyncWrite + Unpin + 'static,
     {
@@ -92,6 +100,7 @@ impl Http2 {
         };
         Ok(Rc::new(Http2 {
             send,
+            remote,
             ended,
             noted,
             last_read,
@@ -346,5 +355,9 @@ impl CallStream for H2Call {
 
     fn refused(&self) -> bool {
         self.refused
+    }
+
+    fn remote_addr(&self) -> Option<SocketAddr> {
+        self.http2.remote
     }
 }

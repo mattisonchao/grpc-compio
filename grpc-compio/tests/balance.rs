@@ -784,3 +784,30 @@ fn a_waiting_task_sees_the_change() {
         b1.shutdown().await;
     });
 }
+
+#[test]
+fn responses_name_the_backend_that_answered() {
+    rt::test(|| async {
+        let backends = [backend(1).await, backend(2).await];
+        let resolver = StaticResolver::new(backends.iter().map(|b| b.addr));
+        let channel = Channel::balance_with(template(), resolver, Policy::RoundRobin);
+        let c = Client::new(channel.clone());
+        until_all_answer(&c, &[1, 2]).await;
+        for _ in 0..6 {
+            let resp = c
+                .unary(
+                    Request::new(Num { value: 0 }),
+                    "/test.Who/Who",
+                    Codec::default(),
+                )
+                .await
+                .unwrap();
+            let id = resp.get_ref().value;
+            assert_eq!(resp.remote_addr(), Some(backends[id as usize - 1].addr));
+        }
+        channel.close();
+        for b in backends {
+            b.shutdown().await;
+        }
+    });
+}

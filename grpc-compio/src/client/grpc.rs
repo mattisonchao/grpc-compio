@@ -17,6 +17,7 @@ use crate::codec::{
     EnabledCompressionEncodings, Streaming, decode_message, encode_message_in,
 };
 use crate::metadata::MetadataMap;
+use crate::response::RemoteAddr;
 use crate::{Request, Response, Status, rt};
 
 /// Makes calls on `T` (a [`Channel`](super::Channel), or a channel wrapped
@@ -185,8 +186,9 @@ impl<T: GrpcService> Grpc<T> {
         let _ = self.sender().send(&stream, bytes).await;
         stream.close_send();
         let headers = self.headers(&stream).await?;
+        let extensions = extensions_of(&stream);
         let streaming = response_streaming(Rc::new(stream), None, codec);
-        Ok(Response::from_parts(headers, streaming, Extensions::new()))
+        Ok(Response::from_parts(headers, streaming, extensions))
     }
 
     /// A bidirectional streaming call. The request stream is sent by a task
@@ -212,8 +214,9 @@ impl<T: GrpcService> Grpc<T> {
             rt::spawn(async move { send_all(&stream, messages, &mut codec, sender).await })
         };
         let headers = self.headers(&stream).await?;
+        let extensions = extensions_of(&stream);
         let streaming = response_streaming(stream, Some(sender), codec);
-        Ok(Response::from_parts(headers, streaming, Extensions::new()))
+        Ok(Response::from_parts(headers, streaming, extensions))
     }
 }
 
@@ -263,6 +266,15 @@ impl Sender {
     }
 }
 
+/// The extensions of a client call's response: the server it went to.
+fn extensions_of(stream: &ClientStream) -> Extensions {
+    let mut extensions = Extensions::new();
+    if let Some(addr) = stream.remote_addr() {
+        extensions.insert(RemoteAddr(addr));
+    }
+    extensions
+}
+
 /// The response of a call whose response isn't a stream: its trailers, without
 /// the status, are its [`Response::trailers`], and, as tonic does, are merged
 /// into its metadata too.
@@ -273,7 +285,7 @@ fn single_response<M>(mut metadata: MetadataMap, message: M, stream: &ClientStre
     if let Some(trailers) = &trailers {
         metadata.merge(trailers.clone());
     }
-    let mut response = Response::from_parts(metadata, message, Extensions::new());
+    let mut response = Response::from_parts(metadata, message, extensions_of(stream));
     if let Some(trailers) = trailers {
         response.set_trailers(trailers);
     }

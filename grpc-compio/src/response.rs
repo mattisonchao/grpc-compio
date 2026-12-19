@@ -1,3 +1,5 @@
+use std::net::SocketAddr;
+
 use http::Extensions;
 
 use crate::metadata::MetadataMap;
@@ -158,6 +160,16 @@ impl<T> Response<T> {
         self.extensions.insert(Trailers(trailers));
     }
 
+    /// On the client, the address of the server that answered the call,
+    /// when its connection has one: TCP and QUIC connections do, Unix
+    /// sockets and in-process ones don't. As grpc-go's `grpc.Peer` call
+    /// option. `None` on the server: see [`Request::remote_addr`].
+    ///
+    /// [`Request::remote_addr`]: crate::Request::remote_addr
+    pub fn remote_addr(&self) -> Option<SocketAddr> {
+        self.extensions.get::<RemoteAddr>().map(|a| a.0)
+    }
+
     /// Typed values attached to this response.
     pub fn extensions(&self) -> &Extensions {
         &self.extensions
@@ -183,6 +195,10 @@ impl<T> Response<T> {
 /// it survives [`Response::into_parts`] and [`Response::from_parts`].
 #[derive(Debug, Clone, Default)]
 struct Trailers(MetadataMap);
+
+/// The server a client call went to, in a [`Response`]'s extensions.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RemoteAddr(pub(crate) SocketAddr);
 
 /// Takes the trailing metadata out of a response's `extensions`.
 pub(crate) fn take_trailers(extensions: &mut Extensions) -> Option<MetadataMap> {

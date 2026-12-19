@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use common::*;
 use futures_util::StreamExt;
-use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client, GrpcService};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
@@ -227,6 +227,56 @@ fn bidirectional_streaming() {
         assert_eq!(got, (1..=50).map(|i| i * 2).collect::<Vec<_>>());
         server.shutdown().await;
     });
+}
+
+#[test]
+fn every_call_kind_names_the_server() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let unary = c
+            .unary(Request::new(num(7)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(unary.remote_addr(), Some(server.addr));
+        let input = futures_util::stream::iter((1..=3).map(num));
+        let sum = c
+            .client_streaming(Request::new(input), "/test.Svc/Sum", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(sum.remote_addr(), Some(server.addr));
+        let count = c
+            .server_streaming(Request::new(num(2)), "/test.Svc/Count", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(count.remote_addr(), Some(server.addr));
+        let input = futures_util::stream::iter((1..=3).map(num));
+        let double = c
+            .streaming(Request::new(input), "/test.Svc/Double", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(double.remote_addr(), Some(server.addr));
+        // A wrapper around the channel sees it on the call itself.
+        let stream = GrpcService::call(
+            &client_channel(server.addr),
+            "/test.Svc/Echo",
+            Request::new(()),
+            usize::MAX,
+        )
+        .await
+        .unwrap();
+        assert_eq!(stream.remote_addr(), Some(server.addr));
+        drop((count, double, stream));
+        // A response made by hand has none.
+        assert_eq!(Response::new(()).remote_addr(), None);
+        server.shutdown().await;
+    });
+}
+
+fn client_channel(addr: SocketAddr) -> Channel {
+    Endpoint::from_shared(format!("http://{addr}"))
+        .unwrap()
+        .connect_lazy()
 }
 
 #[test]
