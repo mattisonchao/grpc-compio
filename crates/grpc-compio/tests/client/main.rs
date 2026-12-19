@@ -6,6 +6,7 @@
 
 mod balance;
 mod client;
+mod client_call_type;
 mod client_events;
 mod client_on_end;
 mod client_tap;

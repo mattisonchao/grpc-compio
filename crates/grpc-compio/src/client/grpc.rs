@@ -84,15 +84,19 @@ impl<T: GrpcService> Grpc<T> {
         &self.inner
     }
 
-    /// Opens a call with the metadata and options of `request`.
-    /// Once the call is open, its stream takes `trace` to record the end.
+    /// Opens a call of kind `call_type` with the metadata and options of
+    /// `request`, which carries the kind in its extensions for the service
+    /// it goes to. Once the call is open, its stream takes `trace` to record
+    /// the end.
     async fn open(
         &self,
         path: &str,
         request: Request<()>,
+        call_type: CallType,
         trace: &mut Option<CallTrace>,
     ) -> Result<ClientStream, Status> {
-        let (metadata, extensions, ()) = request.into_parts();
+        let (metadata, mut extensions, ()) = request.into_parts();
+        extensions.insert(call_type);
         let mut headers = metadata.into_headers();
         headers.remove(ENCODING_HEADER);
         headers.remove(ACCEPT_ENCODING_HEADER);
@@ -152,7 +156,9 @@ impl<T: GrpcService> Grpc<T> {
             let bytes =
                 self.sender()
                     .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
-            let stream = self.open(path, request, &mut trace).await?;
+            let stream = self
+                .open(path, request, CallType::Unary, &mut trace)
+                .await?;
             // A failed send means the call has ended; its status comes below.
             let _ = self.sender().send(&stream, bytes).await;
             stream.close_send();
@@ -181,7 +187,9 @@ impl<T: GrpcService> Grpc<T> {
         let (mut trace, span) = start_trace(path, CallType::ClientStreaming);
         let result = async {
             let (request, messages) = split(request);
-            let stream = self.open(path, request, &mut trace).await?;
+            let stream = self
+                .open(path, request, CallType::ClientStreaming, &mut trace)
+                .await?;
             send_all(&stream, messages, &mut codec, self.sender()).await;
             let headers = self.headers(&stream).await?;
             let bytes = stream.single_message().await?;
@@ -210,7 +218,9 @@ impl<T: GrpcService> Grpc<T> {
             let bytes =
                 self.sender()
                     .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
-            let stream = self.open(path, request, &mut trace).await?;
+            let stream = self
+                .open(path, request, CallType::ServerStreaming, &mut trace)
+                .await?;
             let _ = self.sender().send(&stream, bytes).await;
             stream.close_send();
             let headers = self.headers(&stream).await?;
@@ -239,7 +249,9 @@ impl<T: GrpcService> Grpc<T> {
         let (mut trace, span) = start_trace(path, CallType::BidiStreaming);
         let result = async {
             let (request, messages) = split(request);
-            let stream = self.open(path, request, &mut trace).await?;
+            let stream = self
+                .open(path, request, CallType::BidiStreaming, &mut trace)
+                .await?;
             let stream = Rc::new(stream);
             let sender = {
                 let stream = stream.clone();

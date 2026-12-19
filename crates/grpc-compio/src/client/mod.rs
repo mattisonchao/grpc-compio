@@ -64,6 +64,11 @@ pub trait GrpcService: Clone + 'static {
     /// Opens a call to `path` (`/package.Service/Method`) with the metadata
     /// and options of `request`. Responses larger than `max_response_size`
     /// fail the call.
+    ///
+    /// A call made through [`Grpc`] (as generated clients make them) carries
+    /// its kind in `request.extensions()` as a
+    /// [`CallType`](crate::service::CallType): a wrapper recording metrics
+    /// can label calls with it.
     fn call(
         &self,
         path: &str,
