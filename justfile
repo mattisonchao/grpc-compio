@@ -3,11 +3,10 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-sim_flags := "--cfg grpc_compio_sim"
-# compio-sim, which simulates compio itself.
-compio_sim_flags := "--cfg compio_sim"
-# The deterministic runtime builds every optional feature; HTTP/3 builds
-# there but its suites run on compio only (the simulator has no QUIC).
+# Simulated runs: compio-sim simulates compio itself, with a seeded
+# scheduler, virtual time, and simulated machines, networks and disks.
+sim_flags := "--cfg compio_sim"
+# Simulated runs build every optional feature.
 sim_features := "grpc-compio/tls,grpc-compio/tls-webpki-roots,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3"
 # The crates published to crates.io, in dependency order.
 published := "grpc-compio-build grpc-compio grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-xds"
@@ -81,51 +80,30 @@ features-check:
         done; \
     done
 
-# Lint under the deterministic simulator.
+# Lint on compio-sim.
 sim-lint:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         cargo clippy --workspace --all-targets -- -D warnings
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         cargo clippy --workspace --all-targets --features {{sim_features}} -- -D warnings
 
-# Run the tests under the deterministic simulator; `just sim-test 1000` runs 1000 seeds.
+# Run the tests on compio-sim, each seed twice to check that it replays;
+# `just sim-test 1000` runs 1000 seeds.
 sim-test seeds="64" *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        GRPC_COMPIO_SIM_SEEDS={{seeds}} cargo test --workspace --features {{sim_features}} {{args}}
-
-# Run `seeds` simulator seeds per test starting at seed `first`; CI shards its
-# deep run this way, e.g. `just sim-shard 384 128`.
-sim-shard first seeds *args:
-    RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        GRPC_COMPIO_SIM_FIRST_SEED={{first}} GRPC_COMPIO_SIM_SEEDS={{seeds}} \
-        cargo test --workspace --features {{sim_features}} {{args}}
-
-# Replay one simulator seed, e.g. `just sim-replay 10 keepalive`.
-sim-replay seed *args:
-    RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        GRPC_COMPIO_SIM_SEED={{seed}} cargo test --workspace --features {{sim_features}} {{args}}
-
-# Lint on compio-sim.
-compio-sim-lint:
-    RUSTFLAGS="{{compio_sim_flags}}" RUSTDOCFLAGS="{{compio_sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        cargo clippy --workspace --all-targets --features {{sim_features}} -- -D warnings
-
-# Run the tests on compio-sim, each seed twice to check that it replays;
-# `just compio-sim-test 1000` runs 1000 seeds.
-compio-sim-test seeds="64" *args:
-    RUSTFLAGS="{{compio_sim_flags}}" RUSTDOCFLAGS="{{compio_sim_flags}}" CARGO_TARGET_DIR=target/sim \
         COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=1 \
         cargo test --workspace --features {{sim_features}} {{args}}
 
-# Run `seeds` compio-sim seeds per test starting at seed `first`, each twice.
-compio-sim-shard first seeds *args:
-    RUSTFLAGS="{{compio_sim_flags}}" RUSTDOCFLAGS="{{compio_sim_flags}}" CARGO_TARGET_DIR=target/sim \
+# Run `seeds` compio-sim seeds per test starting at seed `first`, each twice;
+# CI shards its deep run this way, e.g. `just sim-shard 384 128`.
+sim-shard first seeds *args:
+    RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         COMPIO_SIM_FIRST_SEED={{first}} COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=1 \
         cargo test --workspace --features {{sim_features}} {{args}}
 
-# Replay one compio-sim seed, e.g. `just compio-sim-replay 10 keepalive`.
-compio-sim-replay seed *args:
-    RUSTFLAGS="{{compio_sim_flags}}" RUSTDOCFLAGS="{{compio_sim_flags}}" CARGO_TARGET_DIR=target/sim \
+# Replay one compio-sim seed, e.g. `just sim-replay 10 keepalive`.
+sim-replay seed *args:
+    RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         COMPIO_SIM_SEED={{seed}} cargo test --workspace --features {{sim_features}} {{args}}
 
 # Build the API docs, warnings as errors.

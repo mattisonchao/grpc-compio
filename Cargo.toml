@@ -86,7 +86,7 @@ tonic-prost-build = "0.14"
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(grpc_compio_sim)", "cfg(compio_sim)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(compio_sim)"] }
 
 [workspace.lints.clippy]
 dbg_macro = "warn"

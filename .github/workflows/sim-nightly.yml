@@ -7,7 +7,7 @@ on:
 
 jobs:
   sim:
-    name: deterministic runtime (10,000 seeds)
+    name: compio-sim (10,000 seeds)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
