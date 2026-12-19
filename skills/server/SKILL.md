@@ -1,0 +1,136 @@
+---
+name: server
+description: Configure and run a grpc-compio server: builder options, services, serving on every core, graceful shutdown, keep-alive, connection idle/age limits and resource limits. Use when building or tuning a server.
+---
+
+# Server
+
+A server is a `Server::builder()`, one or more services, and a serve call. Everything runs on the core that serves it.
+
+```rust
+use std::time::Duration;
+use grpc_compio::transport::Server;
+
+Server::builder()
+    .timeout(Duration::from_secs(30))
+    .http2_keepalive_interval(Duration::from_secs(60))
+    .max_connection_age(Duration::from_secs(30 * 60))
+    .add_service(GreeterServer::new(MyGreeter::default()))
+    .add_service(health_service)
+    .serve("[::1]:50051".parse()?)
+    .await?;
+```
+
+`add_service` turns the builder into a `Router`; the router's `add_service` adds more. A later service with the same name replaces an earlier one. Calls to an unknown service end with `Unimplemented`.
+
+## Builder options
+
+| Method | Default | What it does |
+|---|---|---|
+| `initial_stream_window_size` | 1 MiB | HTTP/2 window of each stream |
+| `initial_connection_window_size` | 16 MiB | HTTP/2 window of each connection |
+| `max_concurrent_streams` | not set (no limit) | Most calls a client may have open on one connection |
+| `max_frame_size` | h2's default | Largest HTTP/2 frame accepted |
+| `timeout` | none | Cap on every call's deadline, whether or not the client sent one |
+| `handshake_timeout` | 120 s | Time a new connection has to start HTTP/2 |
+| `http2_keepalive_interval` | off | Ping a client after this long without reading from it |
+| `http2_keepalive_timeout` | 20 s | Close if the ping isn't answered in time |
+| `max_connection_idle` | off | GOAWAY after this long with no open calls |
+| `max_connection_age` | off | GOAWAY once the connection is this old, ±10% jitter |
+| `max_connection_age_grace` | unlimited | After the age GOAWAY, how long calls get before the connection closes |
+| `observer` | none | A `CallObserver` that sees every call start and end |
+| `tls_config` | plain h2c | Serve TLS (`tls` feature); clients must pick HTTP/2 with ALPN |
+| `core_group` / `route_by` | none | Run each call on the core that owns its key (see [docs.rs](https://docs.rs/grpc-compio)) |
+
+Message size limits are set on each generated service, as in tonic:
+
+```rust
+let svc = GreeterServer::new(MyGreeter::default())
+    .max_decoding_message_size(16 << 20) // requests; default 4 MiB
+    .max_encoding_message_size(16 << 20); // responses; default no limit
+```
+
+## Serving on every core
+
+`serve` and `serve_with_shutdown` serve on the current core only. `serve_per_core` starts one thread and one compio runtime per core, each with its own `SO_REUSEPORT` socket on the same port. The factory runs on each core, so services never cross threads and can hold `Rc`/`RefCell` state.
+
+```rust
+use grpc_compio::transport::{serve_per_core, Server};
+
+let server = serve_per_core(4, "[::]:50051".parse()?, |_core| {
+    Server::builder().add_service(GreeterServer::new(MyGreeter::default()))
+})?;
+println!("listening on {}", server.local_addr());
+// later, from any thread:
+server.shutdown(); // graceful, returns at once
+server.join()?;    // waits for every core; the first error wins
+```
+
+- The first socket is bound before the threads start, so a port in use fails at once, and port 0 picks one port all cores share.
+- The kernel spreads connections across the sockets (Linux); a connection stays on the core that accepted it.
+- To run your own threads, bind on each with `Listener::bind(addr, ListenerOptions::new().reuse_port(true))` and call `serve_with_listener`. `ListenerOptions::configure` sets any other socket option before bind.
+- `serve_per_core` is not available under the deterministic simulator.
+
+Other listeners: `Listener::bind_unix(path)` for Unix sockets, and `Listener::in_process()` for a server and clients on the same core without sockets.
+
+## Shutdown
+
+```rust
+// Any future works as the signal; ctrl_c needs compio's `signal` feature.
+Server::builder()
+    .add_service(svc)
+    .serve_with_shutdown(addr, async {
+        let _ = compio::signal::ctrl_c().await;
+    })
+    .await?;
+```
+
+When the signal completes (or `PerCoreServer::shutdown` is called):
+
+1. the listener closes, so new clients are refused,
+2. every serving connection sends GOAWAY: no new calls, calls in flight go on,
+3. a connection still in its handshake is closed,
+4. the serve call returns once every connection has ended.
+
+Shutdown has no deadline of its own: give calls deadlines (or `Server::timeout`) so draining ends.
+
+## Connection lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Handshaking: connection accepted
+    Handshaking --> Serving: HTTP/2 handshake done
+    Handshaking --> Closed: handshake_timeout, or shutdown
+    Serving --> Draining: shutdown signal, sends GOAWAY
+    Serving --> Draining: idle for max_connection_idle, sends GOAWAY
+    Serving --> Draining: max_connection_age reached, sends GOAWAY
+    Serving --> Closed: keep-alive ping unanswered
+    Draining --> Closed: last call ended
+    Draining --> Closed: max_connection_age_grace expired
+    Draining --> Closed: keep-alive ping unanswered
+    Closed --> [*]
+```
+
+A connection starts **Handshaking**, **Serves** calls, then **Drains** after a GOAWAY (only in-flight calls run). It becomes **Closed** when HTTP/2 finishes draining. From any state, the client closing the connection or an I/O error also closes it. The age grace runs even when the drain started for another reason.
+
+## Keep-alive, idle and age timers
+
+```mermaid
+flowchart LR
+    q["nothing read for keepalive_interval"] --> p["send PING"]
+    p --> w{"answer or any read within keepalive_timeout"}
+    w -->|yes| q
+    w -->|no| x["close connection"]
+    i["no open calls for max_connection_idle"] --> g["GOAWAY and drain"]
+    a["age reaches max_connection_age"] --> g
+    g --> gr["grace expires: close"]
+```
+
+- **Keep-alive** pings only a quiet client: any bytes read push the next ping back, and while a ping is out, a busy client's reads also count. It keeps running while draining.
+- **Idle** counts from the last call ending (or from the handshake). It closes connections clients forgot.
+- **Age** makes clients reconnect so load balancers can spread them again; the ±10% jitter keeps connections made together from going together. Grace (if set) then bounds the drain.
+
+## See also
+
+- [architecture](../architecture/SKILL.md): flow control, deadlines and cancellation inside a call.
+- [client](../client/SKILL.md): the other end of these settings.
