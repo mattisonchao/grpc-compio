@@ -37,6 +37,7 @@ const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 pub(super) struct Config {
     pub(super) initial_stream_window_size: u32,
     pub(super) initial_connection_window_size: u32,
+    pub(super) adaptive_window: bool,
     pub(super) max_concurrent_streams: Option<u32>,
     pub(super) max_frame_size: Option<u32>,
     pub(super) timeout: Option<Duration>,
@@ -61,6 +62,7 @@ impl Default for Config {
             // window, and the connection window covers about 15 of them.
             initial_stream_window_size: 1024 * 1024,
             initial_connection_window_size: 16 * 1024 * 1024,
+            adaptive_window: false,
             max_concurrent_streams: None,
             max_frame_size: None,
             timeout: None,
@@ -117,6 +119,17 @@ impl Server {
         if let Some(size) = size.into() {
             self.config.initial_connection_window_size = size;
         }
+        self
+    }
+
+    /// Sizes the HTTP/2 windows to each connection's bandwidth-delay
+    /// product, as gRPC does: stream windows start at 64 KiB and grow, up
+    /// to 16 MiB, while the client sends faster than they allow; the
+    /// connection window keeps its configured size, and grows past it if
+    /// the estimate does. It replaces the fixed stream window size. Off by
+    /// default.
+    pub fn http2_adaptive_window(mut self, enabled: impl Into<Option<bool>>) -> Self {
+        self.config.adaptive_window = enabled.into().unwrap_or(false);
         self
     }
 

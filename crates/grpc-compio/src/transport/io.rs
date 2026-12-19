@@ -1,4 +1,5 @@
-//! I/O that notes when it last read, for keep-alive and idle timers.
+//! I/O that notes when it last read, for keep-alive and idle timers, and
+//! how much, for the BDP estimator.
 
 use std::cell::Cell;
 use std::io;
@@ -19,6 +20,8 @@ pub(crate) struct TrackedIo<I> {
     has_read: Rc<Cell<bool>>,
     /// The first bytes read, up to a frame header's type byte.
     head: u8,
+    /// Bytes read so far.
+    read: Rc<Cell<u64>>,
 }
 
 impl<I> TrackedIo<I> {
@@ -30,6 +33,7 @@ impl<I> TrackedIo<I> {
                 last_read: last_read.clone(),
                 has_read: Rc::default(),
                 head: 0,
+                read: Rc::default(),
             },
             last_read,
         )
@@ -40,6 +44,11 @@ impl<I> TrackedIo<I> {
     #[cfg(feature = "client")]
     pub(crate) fn has_read(&self) -> Rc<Cell<bool>> {
         self.has_read.clone()
+    }
+
+    /// The count of bytes read so far.
+    pub(crate) fn bytes_read(&self) -> Rc<Cell<u64>> {
+        self.read.clone()
     }
 }
 
@@ -53,6 +62,7 @@ impl<I: AsyncRead + Unpin> AsyncRead for TrackedIo<I> {
         ready!(Pin::new(&mut self.io).poll_read(cx, buf))?;
         let n = buf.filled().len() - before;
         if n > 0 {
+            self.read.set(self.read.get() + n as u64);
             self.last_read.set(rt::now());
             // The frame header's type is its fourth byte; SETTINGS is 0x4.
             let fresh = &buf.filled()[before..];

@@ -16,6 +16,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::Instrument;
 
 use super::builder::{Config, PeerCerts, Routes, prepare, start_call};
+use crate::transport::bdp::{self, Bdp};
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
 use super::http2::H2ServerStream;
@@ -316,6 +317,21 @@ fn limits(config: &Config) -> Limits {
     }
 }
 
+/// Puts the estimator's stream window in force with a new
+/// `SETTINGS_INITIAL_WINDOW_SIZE`, which h2 takes only once the client has
+/// acknowledged the last: tried again after every poll until then.
+fn settle_windows<T, B>(connection: &mut h2::server::Connection<T, B>, bdp: &mut Bdp)
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+    B: bytes::Buf,
+{
+    if let Some(window) = bdp.unsettled()
+        && connection.set_initial_window_size(window).is_ok()
+    {
+        bdp.settled();
+    }
+}
+
 /// Runs one connection's owner: the HTTP/2 handshake, then its calls,
 /// until the client closes it, it fails, or its state machine closes it.
 async fn run_connection<I>(
@@ -333,9 +349,17 @@ async fn run_connection<I>(
     let mut actions = Vec::new();
 
     let mut builder = h2::server::Builder::new();
+    let (stream_window, connection_window) = if config.adaptive_window {
+        (bdp::INITIAL_WINDOW, config.initial_connection_window_size)
+    } else {
+        (
+            config.initial_stream_window_size,
+            config.initial_connection_window_size,
+        )
+    };
     builder
-        .initial_window_size(config.initial_stream_window_size)
-        .initial_connection_window_size(config.initial_connection_window_size);
+        .initial_window_size(stream_window)
+        .initial_connection_window_size(connection_window);
     if let Some(max) = config.max_concurrent_streams {
         builder.max_concurrent_streams(max);
     }
@@ -343,6 +367,7 @@ async fn run_connection<I>(
         builder.max_frame_size(size);
     }
     let (io, last_read) = TrackedIo::new(io);
+    let bytes_read = io.bytes_read();
     let handshake = {
         let mut handshake = pin!(builder.handshake::<_, Chunk>(io));
         let mut timer = pin!(timer_at(state.poll_timeout()));
@@ -380,7 +405,11 @@ async fn run_connection<I>(
     state.handle(conn::Event::Handshaken, rt::now(), &mut actions);
 
     let keepalive = limits.keepalive.is_some();
-    let mut ping_pong = if keepalive {
+    // Keep-alive and the BDP estimator share the connection's one ping.
+    let mut bdp = config
+        .adaptive_window
+        .then(|| Bdp::new(bdp::INITIAL_WINDOW));
+    let mut ping_pong = if keepalive || bdp.is_some() {
         connection.ping_pong()
     } else {
         None
@@ -415,12 +444,21 @@ async fn run_connection<I>(
                     state.handle(conn::Event::CallEnded, now, &mut actions);
                 }
             }
-            if state.ping_outstanding()
+            let bdp_pinging = bdp.as_ref().is_some_and(Bdp::pinging);
+            if (state.ping_outstanding() || bdp_pinging)
                 && let Some(ping_pong) = &mut ping_pong
                 && ping_pong.poll_pong(cx).is_ready()
             {
                 progressed = true;
-                state.handle(conn::Event::PongReceived, now, &mut actions);
+                if state.ping_outstanding() {
+                    state.handle(conn::Event::PongReceived, now, &mut actions);
+                }
+                if let Some(window) = bdp.as_mut().and_then(|b| b.on_pong(now)) {
+                    tracing::trace!(window, "growing the HTTP/2 windows");
+                    if window > config.initial_connection_window_size {
+                        connection.set_target_window_size(window);
+                    }
+                }
             }
             if let Some(sleeping) = timer.as_mut().as_pin_mut()
                 && sleeping.poll(cx).is_ready()
@@ -462,12 +500,29 @@ async fn run_connection<I>(
                 }
                 Poll::Pending => {}
             }
+            if let Some(b) = &mut bdp {
+                settle_windows(&mut connection, b);
+                let free = !state.ping_outstanding() && !b.pinging();
+                if b.on_read(bytes_read.get(), now, free && ping_pong.is_some()) {
+                    let sent = ping_pong
+                        .as_mut()
+                        .is_some_and(|p| p.send_ping(h2::Ping::opaque()).is_ok());
+                    if sent {
+                        // Poll for its ACK.
+                        progressed = true;
+                    } else {
+                        b.cancel();
+                    }
+                }
+            }
             for action in actions.drain(..) {
                 match action {
                     conn::Action::SendPing => {
-                        let sent = ping_pong
-                            .as_mut()
-                            .is_some_and(|p| p.send_ping(h2::Ping::opaque()).is_ok());
+                        // A BDP ping out answers for keep-alive too.
+                        let sent = bdp.as_ref().is_some_and(Bdp::pinging)
+                            || ping_pong
+                                .as_mut()
+                                .is_some_and(|p| p.send_ping(h2::Ping::opaque()).is_ok());
                         if !sent {
                             state.handle(conn::Event::PingRefused, now, &mut Vec::new());
                         }
