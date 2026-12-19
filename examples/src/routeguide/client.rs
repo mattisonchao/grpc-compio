@@ -36,14 +36,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Unary.
     let feature = client
-        .get_feature(Request::new(point(409146138, -746188906)))
+        .get_feature(Request::new(point(409_730_485, -742_048_116)))
         .await?;
     println!("FEATURE = {:?}", feature.into_inner());
 
     // Server streaming.
     let rect = Rectangle {
-        lo: Some(point(400000000, -750000000)),
-        hi: Some(point(420000000, -730000000)),
+        lo: Some(point(400_000_000, -750_000_000)),
+        hi: Some(point(420_000_000, -730_000_000)),
     };
     let mut features = client.list_features(rect).await?.into_inner();
     while let Some(feature) = features.message().await? {
@@ -52,9 +52,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Client streaming.
     let route = [
-        point(407838351, -746143763),
-        point(408122808, -743999179),
-        point(413628156, -749015468),
+        point(406_001_250, -748_220_904),
+        point(408_250_600, -745_512_771),
+        point(413_402_778, -749_105_643),
     ];
     let summary = client.record_route(stream::iter(route)).await?;
     println!("SUMMARY = {:?}", summary.into_inner());
