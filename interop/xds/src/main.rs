@@ -10,6 +10,8 @@
 //!   interop client's LoadBalancerStatsService for the peers of its next N
 //!   calls, and prints `peer count` lines; with `--accumulated`, prints
 //!   `method status count` lines of every call so far.
+//! - `client --server xds:///S --stats_port P [--qps N] [--metadata M]`:
+//!   grpc-compio's xDS interop client (see `client.rs`).
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -20,6 +22,8 @@ use grpc_compio::metadata::MetadataValue;
 use grpc_compio::transport::Server;
 use grpc_compio::{Request, Response, Status};
 use grpc_compio_xds::control_plane::{AdsServer, Scenario, Store};
+
+mod client;
 
 mod pb {
     #![allow(missing_docs, dead_code, clippy::all)]
@@ -156,8 +160,9 @@ async fn main() {
         "control-plane" => control_plane(&a).await,
         "backend" => backend(&a).await,
         "stats" => stats(&a).await,
+        "client" => client::run(&a).await,
         other => {
-            eprintln!("usage: xds-interop control-plane|backend|stats ... (got {other:?})");
+            eprintln!("usage: xds-interop control-plane|backend|stats|client ... (got {other:?})");
             std::process::exit(2);
         }
     };
