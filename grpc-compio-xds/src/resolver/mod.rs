@@ -61,6 +61,8 @@ pub struct XdsResolver {
     tracked: BTreeMap<Rc<str>, Weak<ChildToken>>,
     /// Fired when the last call of a retained child ends.
     released: Rc<Released>,
+    /// Look LOGICAL_DNS clusters up again.
+    refresh_dns: bool,
 }
 
 impl std::fmt::Debug for XdsResolver {
@@ -109,6 +111,7 @@ impl XdsResolver {
             cache: BTreeMap::new(),
             tracked: BTreeMap::new(),
             released: Rc::new(Released::default()),
+            refresh_dns: false,
         })
     }
 
@@ -215,6 +218,7 @@ async fn resolve_dns(config: &XdsConfig) -> BTreeMap<String, Vec<SocketAddr>> {
 enum Next {
     Config(Result<Rc<XdsConfig>, crate::config::ConfigError>),
     Released,
+    RefreshDns,
 }
 
 impl NameResolver for XdsResolver {
@@ -222,6 +226,10 @@ impl NameResolver for XdsResolver {
         let next = poll_fn(|cx| {
             if let Poll::Ready(c) = self.watcher.poll_next(cx) {
                 return Poll::Ready(Next::Config(c));
+            }
+            let has_dns = self.last.as_ref().is_some_and(|(_, dns)| !dns.is_empty());
+            if std::mem::take(&mut self.refresh_dns) && has_dns {
+                return Poll::Ready(Next::RefreshDns);
             }
             if self.released.fired.replace(false) && self.last.is_some() {
                 return Poll::Ready(Next::Released);
@@ -240,7 +248,18 @@ impl NameResolver for XdsResolver {
                 let (config, dns) = self.last.clone().expect("checked");
                 Ok(self.update_for(config, &dns))
             }
+            Next::RefreshDns => {
+                let (config, _) = self.last.clone().expect("checked");
+                let dns = resolve_dns(&config).await;
+                Ok(self.update_for(config, &dns))
+            }
         }
+    }
+
+    /// A connection failed: LOGICAL_DNS clusters are looked up again with
+    /// the next update. (EDS clusters ignore re-resolution requests.)
+    fn resolve_now(&mut self) {
+        self.refresh_dns = true;
     }
 }
 

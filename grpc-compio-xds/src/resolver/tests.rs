@@ -269,3 +269,41 @@ fn clusters_stay_while_calls_use_them() {
         fake.shutdown().await;
     });
 }
+
+#[test]
+fn logical_dns_clusters_resolve_again_on_request() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        store.set(L, "svc", listener("svc", "rc"));
+        store.set(R, "rc", route_config("rc", &[("/", "dns")]));
+        store.set(C, "dns", dns_cluster("dns", "localhost", 8080));
+        let fake = Fake::serving(store.clone()).await;
+        let client = fake.client();
+        let mut resolver = XdsResolver::new(&client, "xds:///svc").unwrap();
+        let update = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+        assert_eq!(children_of(&update), ["cluster:dns"]);
+        let sc: serde_json::Value =
+            serde_json::from_str(update.service_config.as_ref().unwrap()).unwrap();
+        let cds = &sc["loadBalancingConfig"][0]["xds_cluster_manager_experimental"]["children"]["cluster:dns"]
+            ["childPolicy"][0]["cds_experimental"];
+        assert_eq!(cds["cluster"], "dns");
+        // Endpoints come from the runtime's DNS, under the DNS priority.
+        assert!(
+            update.endpoints.iter().all(|e| e
+                .path
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                == ["cluster:dns", "dns[child0]"])
+        );
+
+        // A re-resolution request gives a fresh update without a config
+        // change.
+        resolver.resolve_now();
+        let again = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+        assert_eq!(children_of(&again), ["cluster:dns"]);
+
+        drop((resolver, client));
+        fake.shutdown().await;
+    });
+}

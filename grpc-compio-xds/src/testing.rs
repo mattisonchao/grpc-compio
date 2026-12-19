@@ -515,3 +515,19 @@ impl Fake {
         self.lrs.streams.pop().await
     }
 }
+
+/// A LOGICAL_DNS cluster for `host:port`.
+pub(crate) fn dns_cluster(name: &str, host: &str, port: u32) -> prost_types::Any {
+    use crate::pb::envoy::config::cluster::v3 as c;
+    use crate::resource::endpoint::tests::{cla, lb_endpoint, locality};
+    let mut cl = eds_cluster(name, "");
+    cl.cluster_discovery_type = Some(c::cluster::ClusterDiscoveryType::Type(
+        c::cluster::DiscoveryType::LogicalDns as i32,
+    ));
+    cl.eds_cluster_config = None;
+    cl.load_assignment = Some(cla(
+        name,
+        vec![locality("z", 0, 1, vec![lb_endpoint(host, port)])],
+    ));
+    any("envoy.config.cluster.v3.Cluster", &cl)
+}
