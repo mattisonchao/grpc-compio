@@ -15,7 +15,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 |---|---|
 | [server](server/SKILL.md) | Configure the server, serve on every core, shut down, set keep-alive and limits |
 | [client](client/SKILL.md) | Configure endpoints and channels, balance load, resolve names, follow connectivity, set deadlines |
-| [core-routing](core-routing/SKILL.md) | Run each call on the core that owns its key: placement, hand-off and bounce |
+| [core-routing](core-routing/SKILL.md) | Run each call on the core that owns its key: placement, hand-off and bounce, and call the owner core directly with CoreAwareChannel |
 | [errors-and-metadata](errors-and-metadata/SKILL.md) | Return statuses and rich error details, read and write metadata and trailers |
 | [interceptors-and-observers](interceptors-and-observers/SKILL.md) | Check or add metadata on every call, and observe calls for metrics |
 | [tls](tls/SKILL.md) | Serve and call over TLS and mutual TLS |

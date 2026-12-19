@@ -1,6 +1,6 @@
 ---
 name: core-routing
-description: Run each call on the core that owns its route key, with placements (HashPlacement, BucketPlacement, your own) and CoreGroup inboxes. Use when per-core state is sharded and calls must reach the shard's core.
+description: Run each call on the core that owns its route key, with placements (HashPlacement, BucketPlacement, your own), CoreGroup inboxes, and CoreAwareChannel calling the owner core directly. Use when per-core state is sharded and calls must reach the shard's core.
 ---
 
 # Core routing
@@ -128,20 +128,53 @@ Exactly what happens:
 - At most 4 hand-offs per call. Then the accepting core answers `Unavailable` ("the owner of the call's route key kept moving") as a Trailers-Only response. The handler never ran.
 - The owner's server has stopped (its inbox is closed) or no server serves that core: `Unavailable`. An owner whose server hasn't started yet: the call waits in its inbox.
 - A placement naming a core outside the group: `Internal`.
-- Nothing tells the client where the owner is: there is no redirect status or trailer. The client just sees `Unavailable`, which it may retry.
+- The client sees `Unavailable`, which it may retry. A handed-off call that succeeds carries the placement stamp (`grpc-compio-placement`), so a [`CoreAwareChannel`](#calling-the-owner-core-directly-coreawarechannel) learns that ownership moved.
 
-## Client placement prediction (PLANNED)
+## Calling the owner core directly: `CoreAwareChannel`
 
-Planned, not implemented: the client computes the owner core itself and sends the call on a connection that core accepted, so no hand-off is needed.
+A hand-off costs a trip through the accepting core. A client that knows the placement can skip it: each core also listens on a **core port** of its own, and `CoreAwareChannel` sends each call to the port of the core that owns its key.
 
 ```mermaid
 flowchart LR
-    k["request with shard-id 7"] --> p["client: HashPlacement::new(n).core(7)"]
-    p --> c2["connection held by core 2"]
-    c2 --> h["handler on core 2, no hand-off"]
+    c["CoreAwareChannel"] -- "1: Placement/Get on the shared port" --> s["shared port"]
+    s -- "hash or bucket table, version" --> c
+    c -- "2: key 7 -> core 2" --> p2["core 2 port"]
+    p2 --> h["handler on core 2, no hand-off"]
+    c -. "no key, unknown placement, port down" .-> s
 ```
 
-Today any connection is correct, because the server hands calls off. `HashPlacement` and `BucketTable` are public, so your application can already compute the owner, but the client does not pick a connection by it.
+On the server, give each core's listener a core port. A server with `core_group` and `route_by` then serves the placement (`grpc_compio.v1.Placement`) itself:
+
+```rust
+let listener = Listener::bind(addr, ListenerOptions::new().core_port(0)).await?; // 0: any free port
+Server::builder()
+    .core_group(&group, me)
+    .route_by(HashPlacement::new(cores), shard_id)
+    .add_service(StoreServer::new(Shards::default()))
+    .serve_with_listener(listener, shutdown)
+    .await?;
+```
+
+On the client, give the channel the same key function as the server's `route_by`:
+
+```rust
+use grpc_compio::client::{CoreAwareChannel, Endpoint};
+
+let channel = CoreAwareChannel::new(Endpoint::from_static("http://10.0.0.1:50051"), shard_id);
+channel.ready().await?; // optional: until the placement is known, calls go to the shared port
+let client = StoreClient::new(channel.clone());
+```
+
+- The channel fetches the placement on the first call (or `ready()`), then connects to each core port lazily, on the same host, with the endpoint's settings. TCP endpoints only.
+- **Shared port fallback.** Calls go to the shared port, and are handed off there as usual, in these cases:
+  - their key is `None`;
+  - the placement isn't known yet, or its last fetch failed;
+  - the owner core has no core port;
+  - the placement is your own type (only `HashPlacement` and `BucketPlacement` describe themselves to clients).
+- **Core port down.** A call that fails `Unavailable` on a core port that isn't connected is sent again on the shared port, and that core is skipped, with backoff, before it is tried again.
+- **Placement changes.** A handed-off response carries `grpc-compio-placement: <cores>.<version>`. When it shows a different core count or a newer version (a `BucketPlacement` bucket moved), the client fetches the placement again, at most once a second.
+- **Errors.** A failed fetch shows only in `ready()`; calls keep working through the shared port. `core_of(key)` tells where a key goes right now. `state()` and `wait_for_state_change()` follow the shared port's connection.
+- `CoreAwareChannel` is `!Send`: make one per client core, as with `Channel`.
 
 ## See also
 
