@@ -27,6 +27,48 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::Error;
 
+mod reload;
+
+use reload::Reloading;
+pub use reload::{
+    CertificateProvider, CertificateStore, KeyMaterial, PemFileWatcher, PemFileWatcherBuilder,
+};
+
+/// A certificate provider, in a config that is `Debug` and `Clone`.
+#[derive(Clone)]
+struct Provider(Arc<dyn CertificateProvider>);
+
+impl fmt::Debug for Provider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CertificateProvider")
+    }
+}
+
+/// A rustls config: fixed, or rebuilt when a provider's material changes.
+enum Source<C> {
+    Fixed(Arc<C>),
+    Reloading(Arc<Reloading<C>>),
+}
+
+impl<C> Clone for Source<C> {
+    fn clone(&self) -> Self {
+        match self {
+            Source::Fixed(config) => Source::Fixed(config.clone()),
+            Source::Reloading(reloading) => Source::Reloading(reloading.clone()),
+        }
+    }
+}
+
+impl<C> Source<C> {
+    /// The config for a new handshake.
+    fn current(&self) -> Arc<C> {
+        match self {
+            Source::Fixed(config) => config.clone(),
+            Source::Reloading(reloading) => reloading.current(),
+        }
+    }
+}
+
 /// The only application protocol gRPC speaks over TLS.
 const ALPN_H2: &[u8] = b"h2";
 
@@ -143,6 +185,7 @@ pub struct ServerTlsConfig {
     client_ca_root: Option<Certificate>,
     client_auth_optional: bool,
     timeout: Option<Duration>,
+    provider: Option<Provider>,
 }
 
 #[cfg(feature = "server")]
@@ -179,17 +222,60 @@ impl ServerTlsConfig {
         self
     }
 
+    /// Takes the identity, and the client CA when it has roots, from
+    /// `provider`, whose material can change at runtime: certificate
+    /// reloading. New connections use the provider's current material, and
+    /// connections already open keep what they were made with. What the
+    /// provider leaves out comes from [`identity`](Self::identity) and
+    /// [`client_ca_root`](Self::client_ca_root).
+    ///
+    /// HTTP/3 servers use the material current when they start.
+    pub fn certificate_provider(mut self, provider: Arc<dyn CertificateProvider>) -> Self {
+        self.provider = Some(Provider(provider));
+        self
+    }
+
     pub(crate) fn build(&self) -> Result<ServerTls, Error> {
-        let identity = self
-            .identity
-            .as_ref()
-            .ok_or_else(|| tls_error("a server needs an identity"))?;
+        let source = match &self.provider {
+            None => Source::Fixed(Arc::new(
+                self.rustls(self.identity.as_ref(), self.client_ca_root.as_ref())?,
+            )),
+            Some(Provider(provider)) => {
+                let settings = ServerTlsConfig {
+                    provider: None,
+                    ..self.clone()
+                };
+                Source::Reloading(Arc::new(Reloading::new(
+                    provider.clone(),
+                    move |material| {
+                        settings.rustls(
+                            material.identity_ref().or(settings.identity.as_ref()),
+                            material.roots_ref().or(settings.client_ca_root.as_ref()),
+                        )
+                    },
+                )?))
+            }
+        };
+        Ok(ServerTls {
+            source,
+            timeout: self.timeout.unwrap_or(DEFAULT_HANDSHAKE_TIMEOUT),
+        })
+    }
+
+    /// The rustls config with `identity`, verifying clients against
+    /// `client_ca` when there is one.
+    fn rustls(
+        &self,
+        identity: Option<&Identity>,
+        client_ca: Option<&Certificate>,
+    ) -> Result<ServerConfig, Error> {
+        let identity = identity.ok_or_else(|| tls_error("a server needs an identity"))?;
         let (certs, key) = identity.parse()?;
         let provider = provider();
         let builder = ServerConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .map_err(tls_error)?;
-        let builder = match &self.client_ca_root {
+        let builder = match client_ca {
             None => builder.with_no_client_auth(),
             Some(ca) => {
                 let verifier =
@@ -204,10 +290,7 @@ impl ServerTlsConfig {
         };
         let mut config = builder.with_single_cert(certs, key).map_err(tls_error)?;
         config.alpn_protocols = vec![ALPN_H2.to_vec()];
-        Ok(ServerTls {
-            acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
-            timeout: self.timeout.unwrap_or(DEFAULT_HANDSHAKE_TIMEOUT),
-        })
+        Ok(config)
     }
 }
 
@@ -215,7 +298,7 @@ impl ServerTlsConfig {
 #[cfg(feature = "server")]
 #[derive(Clone)]
 pub(crate) struct ServerTls {
-    acceptor: tokio_rustls::TlsAcceptor,
+    source: Source<ServerConfig>,
     timeout: Duration,
 }
 
@@ -234,7 +317,7 @@ impl ServerTls {
     /// `h2`.
     #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
     pub(crate) fn rustls_config(&self, protocol: &[u8]) -> ServerConfig {
-        let mut config = ServerConfig::clone(self.acceptor.config());
+        let mut config = ServerConfig::clone(&self.source.current());
         config.alpn_protocols = vec![protocol.to_vec()];
         config
     }
@@ -253,7 +336,8 @@ impl ServerTls {
     where
         I: AsyncRead + AsyncWrite + Unpin,
     {
-        let stream = self.acceptor.accept(io).await?;
+        let acceptor = tokio_rustls::TlsAcceptor::from(self.source.current());
+        let stream = acceptor.accept(io).await?;
         let session = stream.get_ref().1;
         require_h2(session.alpn_protocol())?;
         let certs = session.peer_certificates().map(owned_chain);
@@ -334,6 +418,7 @@ pub struct ClientTlsConfig {
     domain_name: Option<String>,
     cas: Vec<Certificate>,
     identity: Option<Identity>,
+    provider: Option<Provider>,
 }
 
 #[cfg(feature = "client")]
@@ -363,24 +448,69 @@ impl ClientTlsConfig {
         self
     }
 
+    /// Takes CA certificates to trust (on top of
+    /// [`ca_certificate`](Self::ca_certificate)'s) and the client's identity
+    /// from `provider`, whose material can change at runtime: certificate
+    /// reloading. New connections use the provider's current material, and
+    /// connections already open keep what they were made with. An identity
+    /// the provider leaves out comes from [`identity`](Self::identity).
+    ///
+    /// HTTP/3 connections use the material current when the endpoint is
+    /// configured.
+    pub fn certificate_provider(mut self, provider: Arc<dyn CertificateProvider>) -> Self {
+        self.provider = Some(Provider(provider));
+        self
+    }
+
     /// The settings for dialing `host`.
     pub(crate) fn build(&self, host: &str) -> Result<ClientTls, Error> {
+        let name = self.domain_name.as_deref().unwrap_or(host);
+        let name = name.trim_start_matches('[').trim_end_matches(']');
+        let server_name = ServerName::try_from(name.to_owned())
+            .map_err(|e| tls_error(format!("invalid server name {name:?}: {e}")))?;
+        let source = match &self.provider {
+            None => Source::Fixed(Arc::new(self.rustls(None, self.identity.as_ref())?)),
+            Some(Provider(provider)) => {
+                let settings = ClientTlsConfig {
+                    provider: None,
+                    ..self.clone()
+                };
+                Source::Reloading(Arc::new(Reloading::new(
+                    provider.clone(),
+                    move |material| {
+                        settings.rustls(
+                            material.roots_ref(),
+                            material.identity_ref().or(settings.identity.as_ref()),
+                        )
+                    },
+                )?))
+            }
+        };
+        Ok(ClientTls {
+            source,
+            server_name,
+        })
+    }
+
+    /// The rustls config trusting the configured CAs and `more_roots`, and
+    /// presenting `identity`.
+    fn rustls(
+        &self,
+        more_roots: Option<&Certificate>,
+        identity: Option<&Identity>,
+    ) -> Result<ClientConfig, Error> {
         let mut roots = RootCertStore::empty();
-        for ca in &self.cas {
+        for ca in self.cas.iter().chain(more_roots) {
             roots.roots.extend(ca.roots()?.roots);
         }
         if roots.is_empty() {
             return Err(tls_error("a client needs a CA certificate"));
         }
-        let name = self.domain_name.as_deref().unwrap_or(host);
-        let name = name.trim_start_matches('[').trim_end_matches(']');
-        let server_name = ServerName::try_from(name.to_owned())
-            .map_err(|e| tls_error(format!("invalid server name {name:?}: {e}")))?;
         let builder = ClientConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
             .map_err(tls_error)?
             .with_root_certificates(roots);
-        let mut config = match &self.identity {
+        let mut config = match identity {
             None => builder.with_no_client_auth(),
             Some(identity) => {
                 let (certs, key) = identity.parse()?;
@@ -390,10 +520,7 @@ impl ClientTlsConfig {
             }
         };
         config.alpn_protocols = vec![ALPN_H2.to_vec()];
-        Ok(ClientTls {
-            connector: tokio_rustls::TlsConnector::from(Arc::new(config)),
-            server_name,
-        })
+        Ok(config)
     }
 }
 
@@ -401,7 +528,7 @@ impl ClientTlsConfig {
 #[cfg(feature = "client")]
 #[derive(Clone)]
 pub(crate) struct ClientTls {
-    connector: tokio_rustls::TlsConnector,
+    source: Source<ClientConfig>,
     server_name: ServerName<'static>,
 }
 
@@ -419,7 +546,7 @@ impl ClientTls {
     /// The rustls configuration, for QUIC, with ALPN `protocol` instead of
     /// `h2`.
     pub(crate) fn rustls_config(&self, protocol: &[u8]) -> ClientConfig {
-        let mut config = ClientConfig::clone(self.connector.config());
+        let mut config = ClientConfig::clone(&self.source.current());
         config.alpn_protocols = vec![protocol.to_vec()];
         config
     }
@@ -442,7 +569,8 @@ impl ClientTls {
     where
         I: AsyncRead + AsyncWrite + Unpin,
     {
-        let stream = self.connector.connect(self.server_name.clone(), io).await?;
+        let connector = tokio_rustls::TlsConnector::from(self.source.current());
+        let stream = connector.connect(self.server_name.clone(), io).await?;
         let session = stream.get_ref().1;
         require_h2(session.alpn_protocol())?;
         let certs = session.peer_certificates().map(owned_chain);

@@ -22,7 +22,10 @@ pub use tls::ClientTlsConfig;
 #[cfg(all(feature = "tls", feature = "server"))]
 pub use tls::ServerTlsConfig;
 #[cfg(feature = "tls")]
-pub use tls::{Certificate, Identity};
+pub use tls::{
+    Certificate, CertificateProvider, CertificateStore, Identity, KeyMaterial, PemFileWatcher,
+    PemFileWatcherBuilder,
+};
 
 // The server lives in `crate::server`; these are its public paths.
 #[cfg(feature = "server")]
