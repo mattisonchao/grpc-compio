@@ -59,6 +59,18 @@ impl fmt::Display for Elapsed {
 
 impl std::error::Error for Elapsed {}
 
+/// Runs `f`, file I/O on the real machine's disk: host configuration (root
+/// certificates, bootstrap files) and debugging output (key logs, binary
+/// logs). Under compio-sim it runs outside the simulation, so the
+/// simulation neither records it nor reports it as an escape; the simulated
+/// program never writes these files and reads them back.
+pub fn on_the_real_disk<T>(f: impl FnOnce() -> T) -> T {
+    #[cfg(compio_sim)]
+    return compio_sim::outside_simulation(f);
+    #[cfg(not(compio_sim))]
+    f()
+}
+
 /// Runs an async test.
 ///
 /// On compio it runs once. With `RUSTFLAGS="--cfg compio_sim"` it runs on

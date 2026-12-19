@@ -33,11 +33,15 @@ pub(super) fn default_roots() -> Result<&'static RootCertStore, Error> {
         .get_or_init(|| {
             let file = std::env::var_os(ROOTS_FILE_ENV).filter(|p| !p.is_empty());
             let use_system = !env_flag(std::env::var_os(NO_SYSTEM_ROOTS_ENV).as_deref());
-            choose(
-                file.as_deref().map(Path::new),
-                use_system.then_some(&system_roots as &dyn Fn() -> Result<RootCertStore, String>),
-                bundled_roots(),
-            )
+            // Host configuration, read from the real disk.
+            crate::rt::on_the_real_disk(|| {
+                choose(
+                    file.as_deref().map(Path::new),
+                    use_system
+                        .then_some(&system_roots as &dyn Fn() -> Result<RootCertStore, String>),
+                    bundled_roots(),
+                )
+            })
         })
         .as_ref()
         .map_err(tls_error)

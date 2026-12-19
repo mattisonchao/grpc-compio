@@ -280,7 +280,9 @@ impl PemFileWatcherBuilder {
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, Error> {
-    std::fs::read(path).map_err(|e| tls_error(format!("read {}: {e}", path.display())))
+    // Certificate files on the real disk, as an operator rotates them.
+    crate::rt::on_the_real_disk(|| std::fs::read(path))
+        .map_err(|e| tls_error(format!("read {}: {e}", path.display())))
 }
 
 fn read(files: &Files) -> Result<Contents, Error> {

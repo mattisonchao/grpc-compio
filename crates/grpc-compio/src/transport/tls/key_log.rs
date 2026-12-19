@@ -93,25 +93,29 @@ impl KeyLogFile {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.open(path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = file.metadata()?.permissions().mode();
-            if mode & 0o077 != 0 {
-                file.set_permissions(std::fs::Permissions::from_mode(mode & 0o700))
-                    .map_err(|error| {
-                        io::Error::new(
-                            error.kind(),
-                            format!(
-                                "the file is open to group or others (mode {:o}) and can't \
-                                 be made owner-only: {error}",
-                                mode & 0o777
-                            ),
-                        )
-                    })?;
+        // Debugging output: on the real disk, outside compio-sim.
+        let file = crate::rt::on_the_real_disk(|| -> io::Result<std::fs::File> {
+            let file = options.open(path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = file.metadata()?.permissions().mode();
+                if mode & 0o077 != 0 {
+                    file.set_permissions(std::fs::Permissions::from_mode(mode & 0o700))
+                        .map_err(|error| {
+                            io::Error::new(
+                                error.kind(),
+                                format!(
+                                    "the file is open to group or others (mode {:o}) and \
+                                     can't be made owner-only: {error}",
+                                    mode & 0o777
+                                ),
+                            )
+                        })?;
+                }
             }
-        }
+            Ok(file)
+        })?;
         Ok(KeyLogFile {
             file,
             path: path.to_owned(),
@@ -124,7 +128,8 @@ impl KeyLog for KeyLogFile {
         let line = key_log_line(label, client_random, secret);
         // One append per line, so lines from concurrent handshakes don't
         // interleave. A failed write only loses debugging output.
-        if let Err(error) = (&self.file).write_all(line.as_bytes()) {
+        if let Err(error) = crate::rt::on_the_real_disk(|| (&self.file).write_all(line.as_bytes()))
+        {
             tracing::debug!(path = %self.path.display(), %error, "TLS key log write failed");
         }
     }

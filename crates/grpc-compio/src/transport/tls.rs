@@ -1148,7 +1148,8 @@ fn native_roots() -> Result<&'static [CertificateDer<'static>], Error> {
     static ROOTS: std::sync::OnceLock<Result<Vec<CertificateDer<'static>>, String>> =
         std::sync::OnceLock::new();
     let loaded = ROOTS.get_or_init(|| {
-        let found = rustls_native_certs::load_native_certs();
+        // The host's configuration, read from the real disk.
+        let found = crate::rt::on_the_real_disk(rustls_native_certs::load_native_certs);
         if found.certs.is_empty() {
             let why = found
                 .errors
