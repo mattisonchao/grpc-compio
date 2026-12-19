@@ -585,8 +585,6 @@ impl Wrap {
     }
 }
 
-async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
-    let tls = flags.bool("use_tls", false);
 // Load balancing across several servers. Not in gRPC's interop test
 // descriptions, which run against one server: these take every server's
 // address in --server_addresses (host:port, comma-separated, any of them
@@ -686,7 +684,7 @@ async fn lb_case(flags: &Flags, case: &str) -> CaseResult {
     Ok(())
 }
 
-async fn run(flags: &Flags) -> CaseResult {
+async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
     let case = flags.str("test_case", "large_unary");
     if matches!(
         case,
