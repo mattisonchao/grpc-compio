@@ -116,6 +116,33 @@ impl Call {
         self.head.uri.path()
     }
 
+    /// The authority the client named: HTTP/2's or HTTP/3's `:authority`, or
+    /// the `host` header when the request has none, as grpc-go reads it.
+    pub fn authority(&self) -> Option<&str> {
+        match self.head.uri.authority() {
+            Some(authority) => Some(authority.as_str()),
+            None => self
+                .head
+                .headers
+                .get(http::header::HOST)
+                .and_then(|host| host.to_str().ok()),
+        }
+    }
+
+    /// The request URI, as the server read it from the pseudo-headers.
+    pub fn uri(&self) -> &http::Uri {
+        &self.head.uri
+    }
+
+    /// The path with its query, if it has one: `:path` as the client sent
+    /// it. [`method`](Self::method) drops the query.
+    pub fn path_and_query(&self) -> &str {
+        self.head
+            .uri
+            .path_and_query()
+            .map_or_else(|| self.head.uri.path(), |p| p.as_str())
+    }
+
     /// The request headers: the call's metadata, and gRPC's own.
     pub fn headers(&self) -> &HeaderMap {
         &self.head.headers

@@ -5,6 +5,7 @@
 //! deterministic runtime unless they say otherwise.
 
 mod authz;
+mod call_head;
 mod catch_all;
 #[path = "../common/mod.rs"]
 mod common;

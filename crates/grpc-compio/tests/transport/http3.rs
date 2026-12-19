@@ -63,6 +63,19 @@ impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
         let mut grpc = Grpc::new(Codec::default());
         match call.method() {
+            // Answers with the call's authority and path in metadata.
+            "/test.Svc/Head" => {
+                let authority = call.authority().unwrap_or("-").to_owned();
+                let path = call.path_and_query().to_owned();
+                grpc.unary(call, move |req| async move {
+                    let mut resp = Response::new(req.into_inner());
+                    let md = resp.metadata_mut();
+                    md.insert("x-authority", authority.parse().unwrap());
+                    md.insert("x-path", path.parse().unwrap());
+                    Ok(resp)
+                })
+                .await
+            }
             "/test.Svc/Echo" => {
                 grpc.unary(call, |req| async move {
                     let tag = req.metadata().get("x-tag").cloned();
@@ -232,6 +245,26 @@ fn unary_with_metadata_both_ways() {
         );
         assert!(resp.peer_certs().is_some(), "QUIC knows its certificates");
         assert_eq!(resp.into_inner().value, 7);
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn handler_reads_authority_and_path() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = server.client();
+        let resp = c
+            .unary(Request::new(num(1)), "/test.Svc/Head", Codec::default())
+            .await
+            .unwrap();
+        let authority = server.addr.to_string();
+        assert_eq!(
+            resp.metadata().get("x-authority").unwrap(),
+            authority.as_str()
+        );
+        assert_eq!(resp.metadata().get("x-path").unwrap(), "/test.Svc/Head");
         c.inner().close();
         server.shutdown().await;
     });
