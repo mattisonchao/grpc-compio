@@ -66,3 +66,15 @@ Copyright 2026 The Oxia Authors. Licensed under the Apache License, Version 2.0,
 - `grpc-compio/src/server/call.rs` (from `rpc/grpc_server.rs`)
 - `grpc-compio/src/transport/server.rs` (from `rpc/grpc_server.rs` and `rpc/grpc_server/listener.rs`)
 - `grpc-compio/src/transport/shutdown.rs` (from `rpc/grpc_server/listener.rs`)
+
+## gRPC examples (Apache-2.0)
+
+Source: https://github.com/grpc/grpc (`examples/protos/`) and https://github.com/grpc/grpc-go (`examples/route_guide/testdata/route_guide_db.json`)
+
+Copyright 2015 gRPC authors. Licensed under the Apache License, Version 2.0, the same license as this repository (see `LICENSE`).
+
+### Adapted files
+
+- `examples/proto/helloworld/helloworld.proto` (from `helloworld.proto`)
+- `examples/proto/routeguide/route_guide.proto` (from `route_guide.proto`)
+- `examples/src/routeguide/data.rs` (a few entries of `route_guide_db.json`)

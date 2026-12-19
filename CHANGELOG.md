@@ -13,3 +13,4 @@ All notable changes are recorded here. The crates share one version.
 - `grpc-compio-build` uses a vendored `protoc` (`protoc-bin-vendored`), so no system `protoc` is needed; `PROTOC` overrides it.
 - Tests of a generated server (unary, client streaming, server streaming, bidirectional) on compio and the deterministic runtime.
 - `grpc-compio-build` generates clients: `FooClient<T: GrpcService>` with `connect`, `new`, the message size limits, and `&self` methods for every kind of call. `build_client` defaults to `true`, as in tonic-build; `build_transport(false)` leaves out `connect`.
+- `examples` workspace crate (not published): helloworld and routeguide servers and clients built with `grpc-compio-build`.
