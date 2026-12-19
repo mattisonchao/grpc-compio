@@ -86,5 +86,6 @@ Compatibility is checked against the official implementations (C++, Go, Rust) wi
 | Interop against C++, Go and Rust | Running |
 | TLS, compression, trailing metadata, connection scaling | Done |
 | Service config parsing and retry rules | Done (not yet applied to calls) |
-| Core routing | In progress (placement done) |
-| HTTP/3, retries on calls, OpenTelemetry metrics | In progress |
+| Core routing (placement, server hand-off) | Done |
+| OpenTelemetry metrics | Done |
+| HTTP/3, retries on calls | In progress |
