@@ -2,6 +2,14 @@
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     grpc_compio_build::compile_protos("proto/bench.proto")?;
+    // gRPC's benchmark services, for the worker C++'s qps driver runs.
+    grpc_compio_build::configure().compile_protos(
+        &[
+            "../interop/proto/grpc/testing/benchmark_service.proto",
+            "../interop/proto/grpc/testing/worker_service.proto",
+        ],
+        &["../interop/proto"],
+    )?;
     #[cfg(feature = "tonic")]
     {
         // tonic's code goes in a directory of its own: both generators

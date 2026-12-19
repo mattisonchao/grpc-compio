@@ -28,6 +28,10 @@ name = "compio-client"
 path = "src/bin/compio_client.rs"
 
 [[bin]]
+name = "qps-worker"
+path = "src/bin/qps_worker.rs"
+
+[[bin]]
 name = "tonic-server"
 path = "src/bin/tonic_server.rs"
 required-features = ["tonic"]
@@ -44,6 +48,7 @@ futures-util.workspace = true
 grpc-compio = { workspace = true, features = ["default"] }
 hdrhistogram.workspace = true
 prost.workspace = true
+prost-types.workspace = true
 tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "net", "time"] }
 tonic = { workspace = true, optional = true }
 tonic-prost = { workspace = true, optional = true }

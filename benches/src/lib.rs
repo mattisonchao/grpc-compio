@@ -5,6 +5,15 @@
 //! workload (an RPC kind, a payload size and a concurrency) against a running
 //! server and prints one tab-separated result line, which
 //! `benches/run.sh` turns into `benches/RESULTS.md`.
+//!
+//! [`qps`] is a worker for gRPC's own benchmark driver (`qps_json_driver`).
+
+// The worker runs real processes against C++'s driver: the real runtime only.
+#[cfg(not(grpc_compio_sim))]
+pub mod qps;
+// Used by the worker's generated protos only.
+#[cfg(grpc_compio_sim)]
+use prost_types as _;
 
 use std::fmt;
 use std::net::SocketAddr;
