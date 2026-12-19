@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use prost::Message;
 
-use super::endpoint::host_port;
+use super::endpoint::{HealthStatus, host_port};
 use super::matcher::StringMatcher;
 use super::{
     DecodeContext, VResult, ValidationError, bail, check_config_source, decode_msg, duration,
@@ -50,6 +50,9 @@ pub struct Cluster {
     /// Whether load reports go to the management server this cluster came
     /// from (`lrs_server` set to `self`).
     pub lrs_to_self: bool,
+    /// The endpoint health statuses a stateful session may still send
+    /// calls to (gRFC A55). Defaults to unknown and healthy.
+    pub override_host_status: Vec<HealthStatus>,
 }
 
 /// How a cluster's endpoints are found.
@@ -247,6 +250,7 @@ fn validate(c: cluster_pb::Cluster, ctx: &DecodeContext) -> VResult<Cluster> {
         }
     };
 
+    let override_host_status = override_host_status(&c)?;
     Ok(Cluster {
         name: c.name,
         kind,
@@ -255,7 +259,34 @@ fn validate(c: cluster_pb::Cluster, ctx: &DecodeContext) -> VResult<Cluster> {
         outlier_detection,
         upstream_tls,
         lrs_to_self,
+        override_host_status,
     })
+}
+
+fn override_host_status(c: &cluster_pb::Cluster) -> VResult<Vec<HealthStatus>> {
+    use crate::pb::envoy::config::core::v3::HealthStatus as H;
+    let Some(set) = c
+        .common_lb_config
+        .as_ref()
+        .and_then(|l| l.override_host_status.as_ref())
+    else {
+        return Ok(vec![HealthStatus::Unknown, HealthStatus::Healthy]);
+    };
+    let mut out = Vec::new();
+    for s in &set.statuses {
+        let h = match H::try_from(*s) {
+            Ok(H::Unknown) => HealthStatus::Unknown,
+            Ok(H::Healthy) => HealthStatus::Healthy,
+            Ok(H::Draining) => HealthStatus::Draining,
+            // Other statuses never take calls from a session.
+            Ok(_) => continue,
+            Err(_) => bail!("override_host_status: unknown health status {s}"),
+        };
+        if !out.contains(&h) {
+            out.push(h);
+        }
+    }
+    Ok(out)
 }
 
 fn validate_kind(c: &cluster_pb::Cluster) -> VResult<ClusterKind> {
@@ -1213,5 +1244,46 @@ pub(crate) mod tests {
             eds_cluster("xdstp://auth/envoy.config.cluster.v3.Cluster/c", ""),
             "needs a service_name",
         );
+    }
+}
+
+#[cfg(test)]
+mod override_host_tests {
+    use super::tests::eds_cluster;
+    use super::*;
+    use crate::pb::envoy::config::core::v3 as core_pb;
+
+    fn statuses(c: cluster_pb::Cluster) -> VResult<Vec<HealthStatus>> {
+        let (_, r) = decode(&c.encode_to_vec(), &DecodeContext::default()).unwrap();
+        r.map(|c| c.override_host_status)
+    }
+
+    #[test]
+    fn override_host_statuses() {
+        assert_eq!(
+            statuses(eds_cluster("c", "")).unwrap(),
+            vec![HealthStatus::Unknown, HealthStatus::Healthy]
+        );
+        let mut c = eds_cluster("c", "");
+        c.common_lb_config = Some(cluster_pb::cluster::CommonLbConfig {
+            override_host_status: Some(core_pb::HealthStatusSet {
+                statuses: vec![
+                    core_pb::HealthStatus::Draining as i32,
+                    core_pb::HealthStatus::Unhealthy as i32,
+                    core_pb::HealthStatus::Draining as i32,
+                ],
+            }),
+            ..Default::default()
+        });
+        assert_eq!(statuses(c.clone()).unwrap(), vec![HealthStatus::Draining]);
+        c.common_lb_config
+            .as_mut()
+            .unwrap()
+            .override_host_status
+            .as_mut()
+            .unwrap()
+            .statuses
+            .push(99);
+        assert!(statuses(c).is_err());
     }
 }

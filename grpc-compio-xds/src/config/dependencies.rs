@@ -491,6 +491,10 @@ pub(crate) mod tests {
             outlier_detection: None,
             upstream_tls: None,
             lrs_to_self: false,
+            override_host_status: vec![
+                crate::resource::endpoint::HealthStatus::Unknown,
+                crate::resource::endpoint::HealthStatus::Healthy,
+            ],
         })
     }
 
