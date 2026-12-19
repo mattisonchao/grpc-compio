@@ -14,6 +14,7 @@ All tasks run through [`just`](https://github.com/casey/just); `just` lists them
 | `just lint`, `just sim-lint`, `just doc`, `just fmt` | The individual checks |
 | `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
 | `just bench` | Benchmarks against tonic; performance changes report numbers before and after |
+| `just style` | Style-guide findings (report-only for now; see [Style](#style)) |
 | `just release-check` | A release: the full check, 1000 simulator seeds, interop and packaging |
 
 Use the recipes rather than raw cargo commands: the simulator needs both `RUSTFLAGS` and `RUSTDOCFLAGS` set, which the recipes do.
@@ -29,6 +30,28 @@ Use the recipes rather than raw cargo commands: the simulator needs both `RUSTFL
 - **Dependencies** are declared once in the root `Cargo.toml` under `[workspace.dependencies]`; crates inherit them with `{ workspace = true }`.
 - **Optional pieces stay optional.** TLS, compression and HTTP/3 are cargo features, off by default.
 
+## Style
+
+We follow [Google's Rust style guide](https://google.github.io/styleguide/rustguide.html), on top of rustfmt and clippy. `just style` reports what tools can check; it is report-only until the existing code is cleaned up, after which it joins `just check`. New code follows the guide now.
+
+In short:
+- **Imports:** one module per `use` line (no `::` inside `{}`); no glob imports, except `use super::*` in test modules and `use Enum::*` inside a function about that enum. Import traits in the function that uses them.
+- **Unsafe:** only where there is no safe way, inside a safe abstraction, with a `# Safety` doc section and a `// SAFETY:` comment on every `unsafe` block and impl.
+- **Panics:** a panic is a bug. Outside tests, use `expect("why it can't fail")`, not `unwrap()`; document `# Panics`; give `assert!` a message that says more than the condition. Never `catch_unwind`.
+- **APIs:** borrow (`&str`, `&[T]`, `Option<&T>`), don't clone to dodge the borrow checker; return iterators rather than `Vec` in library code; an `enum` instead of a `bool` parameter whose meaning isn't obvious; implement standard traits (`FromStr`, `Default`, `From`) instead of look-alike methods; `#[must_use]` on error types and on functions whose result must be used; `#[non_exhaustive]` on public enums and option structs that may grow.
+- **Names:** `new`, `try_new`, `from_*` constructors; `foo`/`foo_mut`/`set_foo`/`take_foo`/`with_foo` accessors; extension traits end in `Ext`; no abbreviations a newcomer wouldn't know.
+- **Code:** write out the type for `.into()`, `.parse()` and long iterator chains; prefer `if let`/`let else` over check-then-unwrap; no `Iterator::for_each`; macros only when a function can't do it.
+
+Exceptions for grpc-compio, where its model needs them:
+- **`Rc` and `RefCell` are the norm for per-core state** (the guide says avoid them). Each core owns its state and shares it with its own tasks only, which is what keeps atomics and locks off the request path. `Arc` is for what crosses cores.
+- **Locks and atomics** appear only where state crosses cores (snapshots, core inboxes, registries read by admin services), each with an `#[allow]` and a comment saying why.
+- **Time and sleeping go through `rt`**, never `std::time::Instant::now` or `std::thread::sleep`, so the simulator can control them. `rt` itself, and code that measures the real world (benchmarks), are the exceptions.
+- **`catch_unwind`** is used once: the simulator's runner catches a failing seed's panic to report the seed.
+- **Cargo's layout** (`src/`, `tests/`), not the guide's flat Chromium layout.
+- **Tests use `#[test]` and `grpc_compio::rt::test`**, not a codebase-specific framework.
+
+Our own rules, on top of the guide, are in [Code](#code): per-core `!Send` types, one owner per piece of state as a sans-IO state machine, a direct data path, and every feature tested on both runtimes.
+
 ## Commits
 
 - Small commits, one logical change each, with a message that says what changed (`client: ...`, `server: ...`, `docs: ...`).
@@ -40,7 +63,7 @@ Use the recipes rather than raw cargo commands: the simulator needs both `RUSTFL
 
 - User-facing documentation and examples live in `skills/`: one folder per topic with a `SKILL.md` (frontmatter `name` and `description`, then a short guide) and its example code. Prefer a small diagram (Mermaid) over long prose.
 - The README stays short: why, compatibility, features, install, contributing, license.
-- There is no changelog file; release notes are generated on GitHub Releases from the commits.
+- There is no changelog file; each release has a written release page on GitHub Releases.
 
 ## Releases
 

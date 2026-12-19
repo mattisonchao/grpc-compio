@@ -1,0 +1,24 @@
+# Clippy settings for `just style`: the Google Rust style guide plus
+# grpc-compio's per-core rules. Report-only until the post-0.6 cleanup; then
+# these move into the workspace lints and `just check`.
+
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
+disallowed-methods = [
+    # Time and sleeping go through `rt`, so the simulator controls them.
+    { path = "std::time::Instant::now", reason = "use rt::now(); the simulator owns time" },
+    { path = "std::time::SystemTime::now", reason = "use rt's clock; the simulator owns time" },
+    { path = "std::thread::sleep", reason = "blocks the core; use rt::sleep" },
+    { path = "std::thread::spawn", reason = "cores are started by the runtime; per-core work uses rt::spawn" },
+    # Style guide: no catch_unwind in first-party code (the simulator runner is the one allowed use).
+    { path = "std::panic::catch_unwind", reason = "panics are bugs; don't catch them (style guide)" },
+]
+
+disallowed-types = [
+    # Per-core state is Rc/RefCell. Cross-core state (snapshots, inboxes) is the
+    # only place for these, with an #[allow] and a comment saying why.
+    { path = "std::sync::Mutex", reason = "no locks on the per-core path; use an inbox or a snapshot" },
+    { path = "std::sync::RwLock", reason = "no locks on the per-core path; use a snapshot" },
+]

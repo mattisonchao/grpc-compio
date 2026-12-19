@@ -34,6 +34,17 @@ check-default:
 lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+# Report style-guide findings (Google's Rust style guide plus our per-core rules;
+# see AGENTS.md). Report-only for now: it never fails, and `just check` doesn't run it.
+style:
+    -CLIPPY_CONF_DIR=style cargo clippy --workspace --all-targets --all-features -- \
+        -W clippy::undocumented_unsafe_blocks -W clippy::wildcard_imports \
+        -W clippy::unwrap_used -W clippy::exhaustive_enums -W clippy::needless_for_each \
+        -W clippy::disallowed_methods -W clippy::disallowed_types
+    -@if rustup toolchain list 2>/dev/null | grep -q nightly; then \
+        cargo +nightly fmt --all --check -- --config-path style/rustfmt.toml; \
+    else echo "style: install a nightly toolchain to check the nightly-only rustfmt options"; fi
+
 # Lint with the default features only.
 lint-default:
     cargo clippy --workspace --all-targets -- -D warnings
