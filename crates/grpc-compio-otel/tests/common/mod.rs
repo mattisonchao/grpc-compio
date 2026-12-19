@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::rc::Rc;
+use std::sync::{Arc, Weak};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
@@ -18,8 +19,12 @@ use grpc_compio::service::CallType;
 use grpc_compio::transport::Error;
 use grpc_compio::{Response, Status, rt};
 use opentelemetry::metrics::{Meter, MeterProvider};
+use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMetrics};
-use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+use opentelemetry_sdk::metrics::reader::MetricReader;
+use opentelemetry_sdk::metrics::{
+    InstrumentKind, ManualReader, Pipeline, SdkMeterProvider, Temporality,
+};
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct Num {
@@ -171,10 +176,37 @@ pub async fn start(server: Server) -> Running {
     }
 }
 
-/// A meter provider exporting to memory.
+/// A meter provider whose metrics the test collects when it asks, without
+/// a background thread (which a simulated test may not start).
 pub struct Metrics {
     provider: SdkMeterProvider,
-    exporter: InMemoryMetricExporter,
+    reader: Reader,
+}
+
+/// A manual reader the test keeps a handle to.
+#[derive(Debug, Clone)]
+struct Reader(Arc<ManualReader>);
+
+impl MetricReader for Reader {
+    fn register_pipeline(&self, pipeline: Weak<Pipeline>) {
+        self.0.register_pipeline(pipeline);
+    }
+
+    fn collect(&self, rm: &mut ResourceMetrics) -> OTelSdkResult {
+        self.0.collect(rm)
+    }
+
+    fn force_flush(&self) -> OTelSdkResult {
+        self.0.force_flush()
+    }
+
+    fn shutdown_with_timeout(&self, timeout: Duration) -> OTelSdkResult {
+        self.0.shutdown_with_timeout(timeout)
+    }
+
+    fn temporality(&self, kind: InstrumentKind) -> Temporality {
+        self.0.temporality(kind)
+    }
 }
 
 /// One data point: its attributes, and its value (a counter) or its count
@@ -197,11 +229,11 @@ impl Point {
 
 impl Metrics {
     pub fn new() -> Self {
-        let exporter = InMemoryMetricExporter::default();
+        let reader = Reader(Arc::new(ManualReader::builder().build()));
         let provider = SdkMeterProvider::builder()
-            .with_reader(PeriodicReader::builder(exporter.clone()).build())
+            .with_reader(reader.clone())
             .build();
-        Metrics { provider, exporter }
+        Metrics { provider, reader }
     }
 
     pub fn meter(&self) -> Meter {
@@ -210,20 +242,17 @@ impl Metrics {
 
     /// Every point of the instrument `name`, as of now.
     pub fn points(&self, name: &str) -> Vec<Point> {
-        self.provider.force_flush().unwrap();
-        let exported = self.exporter.get_finished_metrics().unwrap();
-        let Some(last) = exported.last() else {
-            return Vec::new();
-        };
-        points(last, name)
+        let mut collected = ResourceMetrics::default();
+        self.reader.collect(&mut collected).unwrap();
+        points(&collected, name)
     }
 
     /// The unit of the instrument `name`.
     pub fn unit(&self, name: &str) -> String {
-        self.provider.force_flush().unwrap();
-        let exported = self.exporter.get_finished_metrics().unwrap();
-        let last = exported.last().expect("metrics exported");
-        last.scope_metrics()
+        let mut collected = ResourceMetrics::default();
+        self.reader.collect(&mut collected).unwrap();
+        collected
+            .scope_metrics()
             .flat_map(|scope| scope.metrics())
             .find(|m| m.name() == name)
             .map(|m| m.unit().to_owned())

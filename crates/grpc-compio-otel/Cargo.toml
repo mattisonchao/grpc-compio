@@ -24,7 +24,8 @@ futures-util.workspace = true
 grpc-compio = { workspace = true, features = ["default", "gzip"] }
 h2.workspace = true
 http.workspace = true
-opentelemetry_sdk = { workspace = true, features = ["metrics", "testing"] }
+# A manual reader collects the metrics on demand, with no thread.
+opentelemetry_sdk = { workspace = true, features = ["metrics", "experimental_metrics_custom_reader"] }
 prost.workspace = true
 serde_json.workspace = true
 
