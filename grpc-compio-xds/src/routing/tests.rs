@@ -344,15 +344,16 @@ fn service_config() {
 
 #[test]
 fn filter_overrides() {
-    use crate::resource::filter::{FaultAbort, FaultAbortKind, FaultConfig, FilterOverride};
+    use crate::resource::filter::{FaultConfig, FilterOverride};
     use crate::resource::listener::HttpFilter;
+    use grpc_compio_fault::{AbortSource, FaultAbort, FractionalPercent};
 
     let fault = |code| {
         HttpFilterConfig::Fault(FaultConfig {
             delay: None,
             abort: Some(FaultAbort {
-                status: FaultAbortKind::Status(code),
-                per_million: 1_000_000,
+                source: AbortSource::Grpc(code),
+                percentage: FractionalPercent::all(),
             }),
             max_active_faults: None,
         })

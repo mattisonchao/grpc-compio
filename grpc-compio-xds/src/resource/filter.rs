@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use grpc_compio::Code;
 
-use super::{VResult, ValidationError, bail, decode_msg, duration, extension_type, per_million};
+use super::{VResult, ValidationError, bail, decode_msg, duration, extension_type};
 use crate::pb::envoy::extensions::filters::common::fault::v3 as common_fault_pb;
 use crate::pb::envoy::extensions::filters::http::fault::v3 as fault_pb;
 
@@ -46,61 +46,11 @@ impl HttpFilterConfig {
 }
 
 /// Fault injection ([gRFC A33]): delays and aborts for a share of calls.
+/// The config is `grpc-compio-fault`'s, which also decides each call's
+/// fault; xDS converts the `HTTPFault` proto into it.
 ///
 /// [gRFC A33]: https://github.com/grpc/proposal/blob/master/A33-Fault-Injection.md
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct FaultConfig {
-    /// Delay calls before they start.
-    pub delay: Option<FaultDelay>,
-    /// Fail calls.
-    pub abort: Option<FaultAbort>,
-    /// The most calls with an active fault at once; unlimited when `None`.
-    pub max_active_faults: Option<u32>,
-}
-
-/// A delay fault.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct FaultDelay {
-    /// How long.
-    pub delay: FaultDelayKind,
-    /// The share of calls delayed, in parts per million.
-    pub per_million: u32,
-}
-
-/// Where a delay comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum FaultDelayKind {
-    /// A fixed delay.
-    Fixed(Duration),
-    /// The `x-envoy-fault-delay-request` header (milliseconds), with the
-    /// share from `x-envoy-fault-delay-request-percentage`.
-    FromHeaders,
-}
-
-/// An abort fault.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct FaultAbort {
-    /// The status calls fail with.
-    pub status: FaultAbortKind,
-    /// The share of calls failed, in parts per million.
-    pub per_million: u32,
-}
-
-/// Where an abort's status comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum FaultAbortKind {
-    /// This gRPC status (an HTTP status is mapped to one).
-    Status(Code),
-    /// The `x-envoy-fault-abort-grpc-request` or
-    /// `x-envoy-fault-abort-request` header, with the share from
-    /// `x-envoy-fault-abort-request-percentage`.
-    FromHeaders,
-}
+pub use grpc_compio_fault::FaultConfig;
 
 /// A per-route override of a filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,31 +91,51 @@ pub(crate) fn top_level(
     })
 }
 
+/// A proto percentage as the fault crate's, keeping its denominator.
+fn percentage(
+    p: &Option<crate::pb::envoy::r#type::v3::FractionalPercent>,
+) -> VResult<grpc_compio_fault::FractionalPercent> {
+    use crate::pb::envoy::r#type::v3::fractional_percent::DenominatorType as D;
+    use grpc_compio_fault::{Denominator, FractionalPercent};
+    let Some(p) = p else {
+        // No percentage: no call.
+        return Ok(FractionalPercent {
+            numerator: 0,
+            denominator: Denominator::Hundred,
+        });
+    };
+    let denominator = match D::try_from(p.denominator) {
+        Ok(D::Hundred) => Denominator::Hundred,
+        Ok(D::TenThousand) => Denominator::TenThousand,
+        Ok(D::Million) => Denominator::Million,
+        Err(_) => bail!("unknown denominator {}", p.denominator),
+    };
+    Ok(FractionalPercent {
+        numerator: p.numerator,
+        denominator,
+    })
+}
+
 fn fault(bytes: Option<&[u8]>) -> VResult<FaultConfig> {
+    use grpc_compio_fault::{AbortSource, DelaySource, FaultAbort, FaultDelay};
     let Some(bytes) = bytes else {
         bail!("HTTPFault in a TypedStruct is not supported");
     };
     let f: fault_pb::HttpFault = decode_msg(bytes, "HTTPFault")?;
-    let pct = |p: &Option<crate::pb::envoy::r#type::v3::FractionalPercent>| -> VResult<u32> {
-        p.as_ref()
-            .map(per_million)
-            .transpose()
-            .map(|v| v.unwrap_or(0))
-    };
     let delay = match &f.delay {
         None => None,
         Some(d) => {
             use common_fault_pb::fault_delay::FaultDelaySecifier as S;
-            let delay = match &d.fault_delay_secifier {
+            let source = match &d.fault_delay_secifier {
                 Some(S::FixedDelay(fd)) => {
-                    FaultDelayKind::Fixed(duration(fd).map_err(|e| e.at("fixed_delay"))?)
+                    DelaySource::Fixed(duration(fd).map_err(|e| e.at("fixed_delay"))?)
                 }
-                Some(S::HeaderDelay(_)) => FaultDelayKind::FromHeaders,
+                Some(S::HeaderDelay(_)) => DelaySource::Header,
                 None => bail!("delay has no fixed_delay or header_delay"),
             };
             Some(FaultDelay {
-                delay,
-                per_million: pct(&d.percentage).map_err(|e| e.at("delay.percentage"))?,
+                source,
+                percentage: percentage(&d.percentage).map_err(|e| e.at("delay.percentage"))?,
             })
         }
     };
@@ -173,7 +143,7 @@ fn fault(bytes: Option<&[u8]>) -> VResult<FaultConfig> {
         None => None,
         Some(a) => {
             use fault_pb::fault_abort::ErrorType as E;
-            let status = match a.error_type {
+            let source = match a.error_type {
                 Some(E::GrpcStatus(c)) => {
                     let c = i32::try_from(c)
                         .ok()
@@ -183,20 +153,20 @@ fn fault(bytes: Option<&[u8]>) -> VResult<FaultConfig> {
                                 "abort.grpc_status {c} is not a gRPC code"
                             ))
                         })?;
-                    FaultAbortKind::Status(Code::from_i32(c))
+                    AbortSource::Grpc(Code::from_i32(c))
                 }
                 Some(E::HttpStatus(h)) => {
                     if !(200..600).contains(&h) {
                         bail!("abort.http_status {h} out of range");
                     }
-                    FaultAbortKind::Status(code_of_http_status(h))
+                    AbortSource::Http(h as u16)
                 }
-                Some(E::HeaderAbort(_)) => FaultAbortKind::FromHeaders,
+                Some(E::HeaderAbort(_)) => AbortSource::Header,
                 None => bail!("abort has no error_type"),
             };
             Some(FaultAbort {
-                status,
-                per_million: pct(&a.percentage).map_err(|e| e.at("abort.percentage"))?,
+                source,
+                percentage: percentage(&a.percentage).map_err(|e| e.at("abort.percentage"))?,
             })
         }
     };
@@ -370,26 +340,34 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let c = fault(Some(&prost::Message::encode_to_vec(&f))).unwrap();
+        use grpc_compio_fault::{
+            AbortSource, DelaySource, Denominator, FaultAbort, FaultDelay,
+            FractionalPercent as Share,
+        };
         assert_eq!(
             c.delay,
             Some(FaultDelay {
-                delay: FaultDelayKind::Fixed(Duration::from_secs(2)),
-                per_million: 500_000
+                source: DelaySource::Fixed(Duration::from_secs(2)),
+                percentage: Share::percent(50),
             })
         );
+        // An HTTP status is kept; the fault crate maps it when it aborts.
         assert_eq!(
             c.abort,
             Some(FaultAbort {
-                status: FaultAbortKind::Status(Code::Unavailable),
-                per_million: 0
+                source: AbortSource::Http(503),
+                percentage: Share {
+                    numerator: 0,
+                    denominator: Denominator::Hundred
+                },
             })
         );
         assert_eq!(c.max_active_faults, Some(3));
 
         let c = fault(Some(&prost::Message::encode_to_vec(&abort_all(14)))).unwrap();
         assert_eq!(
-            c.abort.unwrap().status,
-            FaultAbortKind::Status(Code::Unavailable)
+            c.abort.unwrap().source,
+            AbortSource::Grpc(Code::Unavailable)
         );
 
         let headers = fault_pb::HttpFault {
@@ -411,8 +389,23 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let c = fault(Some(&prost::Message::encode_to_vec(&headers))).unwrap();
-        assert_eq!(c.delay.unwrap().delay, FaultDelayKind::FromHeaders);
-        assert_eq!(c.abort.unwrap().status, FaultAbortKind::FromHeaders);
+        assert_eq!(c.delay.unwrap().source, DelaySource::Header);
+        assert_eq!(c.abort.unwrap().source, AbortSource::Header);
+
+        // Denominators are kept, not rounded.
+        let mut fine = abort_all(14);
+        fine.abort.as_mut().unwrap().percentage = Some(FractionalPercent {
+            numerator: 7,
+            denominator: 2,
+        });
+        let c = fault(Some(&prost::Message::encode_to_vec(&fine))).unwrap();
+        assert_eq!(
+            c.abort.unwrap().percentage,
+            Share {
+                numerator: 7,
+                denominator: Denominator::Million
+            }
+        );
 
         assert!(fault(Some(&prost::Message::encode_to_vec(&abort_all(17)))).is_err());
         let bad_http = fault_pb::HttpFault {
