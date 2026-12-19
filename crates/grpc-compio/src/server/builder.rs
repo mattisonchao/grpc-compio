@@ -94,6 +94,7 @@ impl Default for Config {
 pub struct Server {
     config: Config,
     observer: Observer,
+    authz: Option<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
     pub(super) core: CoreRouting,
 }
 
@@ -221,12 +222,26 @@ impl Server {
         self
     }
 
+    /// Checks every call against `policy` (gRFC A43) before its handler
+    /// runs, and fails those it denies with `PermissionDenied`, without
+    /// telling the client which rule denied it. The check comes before the
+    /// method is looked up, so a denied client can't learn which services
+    /// exist. See [`authz`](crate::authz).
+    ///
+    /// Principals match only over TLS, against the client's certificate:
+    /// see [`ServerTlsConfig::client_ca_root`](crate::transport::ServerTlsConfig::client_ca_root).
+    pub fn authorization_policy(mut self, policy: crate::authz::AuthorizationPolicy) -> Self {
+        self.authz = Some(std::sync::Arc::new(policy));
+        self
+    }
+
     /// Adds a service and returns a router to add more and serve.
     pub fn add_service<S: NamedService + Service>(&mut self, service: S) -> Router {
         Router {
             config: self.config.clone(),
             routes: Routes {
                 observer: self.observer.clone(),
+                authz: self.authz.clone(),
                 core: self.core.clone(),
                 ..Routes::default()
             },
@@ -351,6 +366,7 @@ impl<S: Service> DynService for S {
 pub(super) struct Routes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
     observer: Observer,
+    authz: Option<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
     pub(super) core: CoreRouting,
 }
 
@@ -521,6 +537,13 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         .map(|arrived| arrived.0);
     let mut trace = CallTrace::server(path, peer, call_type, parent, arrived);
     let observed = routes.observer.start(&mut head, call_type);
+    // The authorization policy comes first: a denied client learns nothing
+    // about which methods exist.
+    let denied = routes
+        .authz
+        .as_ref()
+        .and_then(|policy| crate::authz::check(policy, &head).err());
+    let service = if denied.is_some() { None } else { service };
     match service {
         Some(service) => {
             let open = open();
@@ -532,8 +555,9 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
             rt::spawn(task.instrument(span)).detach();
         }
         None => {
-            let status =
-                Status::unimplemented(format!("unknown service {}", service_name(head.uri.path())));
+            let status = denied.unwrap_or_else(|| {
+                Status::unimplemented(format!("unknown service {}", service_name(head.uri.path())))
+            });
             let mut no_metadata = HeaderMap::new();
             let answer = trailers_only(StatusCode::OK, content_type, &mut no_metadata, &status);
             let _ = stream.send_headers(answer, true);

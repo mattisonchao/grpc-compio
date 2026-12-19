@@ -1,0 +1,264 @@
+//! A server's authorization policy (gRFC A43), end to end over plaintext:
+//! paths, headers, deny rules, and the status denied calls get. Principals
+//! need TLS: see `tls_security.rs`. Runs on compio and under the
+//! deterministic runtime.
+
+mod common;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use common::*;
+use grpc_compio::authz::AuthorizationPolicy;
+use grpc_compio::client::{Endpoint, Grpc as Client};
+use grpc_compio::codec::ProstCodec;
+use grpc_compio::rt;
+use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
+use grpc_compio::transport::Server;
+use grpc_compio::{Code, Request, Response, Status};
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct Num {
+    #[prost(int64, tag = "1")]
+    value: i64,
+}
+
+type Codec = ProstCodec<Num, Num>;
+
+/// Echoes, counting the calls its handler ran.
+#[derive(Clone, Default)]
+struct Svc {
+    handled: Rc<Cell<u32>>,
+}
+
+impl NamedService for Svc {
+    const NAME: &'static str = "test.Svc";
+}
+
+impl Service for Svc {
+    async fn call(&self, call: Call) -> Status {
+        self.handled.set(self.handled.get() + 1);
+        Grpc::new(Codec::default())
+            .unary(call, |req: Request<Num>| async move {
+                Ok(Response::new(req.into_inner()))
+            })
+            .await
+    }
+}
+
+const POLICY: &str = r#"{
+  "name": "test",
+  "deny_rules": [
+    { "name": "no-secrets", "request": { "paths": ["*/Secret"] } },
+    {
+      "name": "no-debug",
+      "request": { "headers": [{ "key": "x-debug", "values": ["*"] }] }
+    }
+  ],
+  "allow_rules": [
+    { "name": "reads", "request": { "paths": ["/test.Svc/Get*", "/test.Svc/Secret"] } },
+    {
+      "name": "writers",
+      "request": {
+        "paths": ["/test.Svc/Put"],
+        "headers": [
+          { "key": "x-role", "values": ["writer", "admin"] },
+          { "key": "x-tenant", "values": ["acme-*"] }
+        ]
+      }
+    }
+  ]
+}"#;
+
+fn policy() -> AuthorizationPolicy {
+    AuthorizationPolicy::from_json(POLICY).unwrap()
+}
+
+async fn call(
+    addr: std::net::SocketAddr,
+    path: &str,
+    metadata: &[(&'static str, &str)],
+) -> Result<i64, Status> {
+    let channel = Endpoint::from_shared(format!("http://{addr}"))
+        .unwrap()
+        .connect_lazy();
+    let mut request = Request::new(Num { value: 7 });
+    for (key, value) in metadata {
+        request.metadata_mut().append(*key, value.parse().unwrap());
+    }
+    Client::new(channel)
+        .unary(request, path, Codec::default())
+        .await
+        .map(|r| r.into_inner().value)
+}
+
+fn assert_denied(result: Result<i64, Status>) {
+    let err = result.unwrap_err();
+    assert_eq!(err.code(), Code::PermissionDenied, "{err:?}");
+    assert_eq!(err.message(), "unauthorized RPC request rejected");
+}
+
+#[test]
+fn allowed_calls_reach_the_handler() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let server = start(
+            svc.clone(),
+            Server::builder().authorization_policy(policy()),
+        )
+        .await;
+        assert_eq!(call(server.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+        assert_eq!(call(server.addr, "/test.Svc/GetAll", &[]).await.unwrap(), 7);
+        let writer = [("x-role", "writer"), ("x-tenant", "acme-eu")];
+        assert_eq!(
+            call(server.addr, "/test.Svc/Put", &writer).await.unwrap(),
+            7
+        );
+        let admin = [("x-role", "admin"), ("x-tenant", "acme-us")];
+        assert_eq!(call(server.addr, "/test.Svc/Put", &admin).await.unwrap(), 7);
+        assert_eq!(svc.handled.get(), 4);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn denied_calls_never_reach_the_handler() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let server = start(
+            svc.clone(),
+            Server::builder().authorization_policy(policy()),
+        )
+        .await;
+        // No allow rule matches.
+        assert_denied(call(server.addr, "/test.Svc/Delete", &[]).await);
+        // Every header of a rule must match.
+        assert_denied(call(server.addr, "/test.Svc/Put", &[("x-role", "writer")]).await);
+        assert_denied(
+            call(
+                server.addr,
+                "/test.Svc/Put",
+                &[("x-role", "reader"), ("x-tenant", "acme-eu")],
+            )
+            .await,
+        );
+        assert_denied(
+            call(
+                server.addr,
+                "/test.Svc/Put",
+                &[("x-role", "writer"), ("x-tenant", "other")],
+            )
+            .await,
+        );
+        // Deny rules win over allow rules.
+        assert_denied(call(server.addr, "/test.Svc/Secret", &[]).await);
+        assert_denied(call(server.addr, "/test.Svc/Get", &[("x-debug", "1")]).await);
+        assert_eq!(svc.handled.get(), 0);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn several_values_of_a_header_match_joined() {
+    rt::test(|| async {
+        let policy = AuthorizationPolicy::from_json(
+            r#"{"name": "n", "allow_rules": [{"name": "r", "request": {"headers": [
+                {"key": "x-tag", "values": ["a,b"]}]}}]}"#,
+        )
+        .unwrap();
+        let server = start(
+            Svc::default(),
+            Server::builder().authorization_policy(policy),
+        )
+        .await;
+        let both = [("x-tag", "a"), ("x-tag", "b")];
+        assert_eq!(call(server.addr, "/test.Svc/Get", &both).await.unwrap(), 7);
+        assert_denied(call(server.addr, "/test.Svc/Get", &[("x-tag", "a")]).await);
+        server.shutdown().await;
+    });
+}
+
+/// A denied client learns nothing about which services exist.
+#[test]
+fn unknown_methods_are_denied_before_they_are_looked_up() {
+    rt::test(|| async {
+        let server = start(
+            Svc::default(),
+            Server::builder().authorization_policy(policy()),
+        )
+        .await;
+        assert_denied(call(server.addr, "/other.Svc/Delete", &[]).await);
+        // An allowed path still finds no service.
+        let err = call(server.addr, "/other.Svc/Secret", &[])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::PermissionDenied);
+        let open =
+            AuthorizationPolicy::from_json(r#"{"name": "n", "allow_rules": [{"name": "all"}]}"#)
+                .unwrap();
+        let open = start(Svc::default(), Server::builder().authorization_policy(open)).await;
+        let err = call(open.addr, "/other.Svc/Get", &[]).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unimplemented);
+        open.shutdown().await;
+        server.shutdown().await;
+    });
+}
+
+/// A policy that names principals denies every plaintext call it would
+/// otherwise allow only by principal.
+#[test]
+fn principals_never_match_plaintext() {
+    rt::test(|| async {
+        let policy = AuthorizationPolicy::from_json(
+            r#"{"name": "n", "allow_rules": [
+                {"name": "anyone", "source": {"principals": ["*", ""]}}]}"#,
+        )
+        .unwrap();
+        let server = start(
+            Svc::default(),
+            Server::builder().authorization_policy(policy),
+        )
+        .await;
+        assert_denied(call(server.addr, "/test.Svc/Get", &[]).await);
+        server.shutdown().await;
+    });
+}
+
+/// Records the status of every call it sees end.
+#[derive(Clone, Default)]
+struct Statuses(Rc<std::cell::RefCell<Vec<Code>>>);
+
+impl CallObserver for Statuses {
+    type Span = Statuses;
+
+    fn on_start(&self, _call: &CallInfo<'_>) -> Self::Span {
+        self.clone()
+    }
+}
+
+impl CallSpan for Statuses {
+    fn on_end(self, status: &Status, _elapsed: std::time::Duration) {
+        self.0.borrow_mut().push(status.code());
+    }
+}
+
+#[test]
+fn the_observer_sees_denied_calls() {
+    rt::test(|| async {
+        let statuses = Statuses::default();
+        let server = start(
+            Svc::default(),
+            Server::builder()
+                .observer(statuses.clone())
+                .authorization_policy(policy()),
+        )
+        .await;
+        call(server.addr, "/test.Svc/Get", &[]).await.unwrap();
+        call(server.addr, "/test.Svc/Delete", &[])
+            .await
+            .unwrap_err();
+        server.shutdown().await;
+        assert_eq!(*statuses.0.borrow(), [Code::Ok, Code::PermissionDenied]);
+    });
+}

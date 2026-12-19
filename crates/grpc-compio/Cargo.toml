@@ -23,8 +23,9 @@ io-uring = ["compio/io-uring"]
 polling = ["compio/polling"]
 # The protobuf codec, on prost.
 prost = ["dep:prost"]
-# TLS on rustls (ring provider), with ALPN `h2`.
-tls = ["dep:rustls", "dep:tokio-rustls"]
+# TLS on rustls (ring provider), with ALPN `h2`; x509-parser reads client
+# certificates for authorization policies.
+tls = ["dep:rustls", "dep:tokio-rustls", "dep:x509-parser"]
 # Message compression (grpc-encoding), as tonic's features of the same names.
 gzip = ["dep:flate2"]
 deflate = ["dep:flate2"]
@@ -49,6 +50,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls = { workspace = true, optional = true }
 tracing.workspace = true
+x509-parser = { workspace = true, optional = true }
 zstd = { workspace = true, optional = true }
 
 # The real runtime. Builds with `--cfg grpc_compio_sim` use the deterministic

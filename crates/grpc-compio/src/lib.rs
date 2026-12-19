@@ -81,6 +81,10 @@
 #[allow(unsafe_code)]
 pub mod metadata;
 
+// Shared: the client's name checks use its matchers; evaluating policies is
+// the server's.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub mod authz;
 #[cfg(feature = "client")]
 pub mod client;
 pub mod codec;
