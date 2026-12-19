@@ -1,0 +1,168 @@
+//! Drives a policy from its JSON config, as a channel would, for tests.
+
+use std::rc::Rc;
+use std::time::Instant;
+
+use grpc_compio::Status;
+use grpc_compio::client::lb::{
+    Connectivity, Endpoint, EndpointId, LbConfig, LoadBalancer, Output, PickArgs, PickResult,
+    Picked, PickerUpdate, Registry, Update,
+};
+use grpc_compio::metadata::MetadataMap;
+
+use super::{ClusterSelection, LoadStore, registry};
+
+/// A policy's state, simplified.
+#[derive(Debug)]
+pub(crate) enum S {
+    Idle,
+    Connecting,
+    Ready,
+    Failure(Status),
+}
+
+pub(crate) struct Harness {
+    registry: Registry,
+    config: Rc<dyn LbConfig>,
+    lb: Box<dyn LoadBalancer>,
+    last: Option<PickerUpdate>,
+    connects: Vec<EndpointId>,
+    pub(crate) now: Instant,
+    pub(crate) loads: Rc<LoadStore>,
+}
+
+/// An endpoint with a hierarchical path.
+pub(crate) fn endpoint_under(id: EndpointId, path: &[&str]) -> Endpoint {
+    let mut e = Endpoint::new(id, format!("10.0.0.{id}:1"));
+    e.path = path.iter().map(|p| Rc::from(*p)).collect();
+    e
+}
+
+impl Harness {
+    pub(crate) fn new(json: &str) -> Self {
+        let loads = Rc::new(LoadStore::default());
+        let registry = registry(loads.clone());
+        let config = registry.parse_json(json).expect("a valid config");
+        let lb = config.build(7);
+        Harness {
+            registry,
+            config,
+            lb,
+            last: None,
+            connects: Vec::new(),
+            now: Instant::now(),
+            loads,
+        }
+    }
+
+    pub(crate) fn config_errors(json: &str) -> Vec<(String, String)> {
+        let registry = registry(Rc::new(LoadStore::default()));
+        let err = registry.parse_json(json).expect_err("an invalid config");
+        err.field_errors()
+            .map(|(f, e)| (f.to_owned(), e.to_owned()))
+            .collect()
+    }
+
+    fn drain(&mut self, mut out: Output) {
+        self.connects.append(&mut out.connect);
+        if let Some(s) = out.state.take() {
+            self.last = Some(s);
+        }
+    }
+
+    pub(crate) fn update(&mut self, endpoints: Vec<Endpoint>) -> Result<(), Status> {
+        let mut out = Output::default();
+        let r = self.lb.update(
+            Update {
+                endpoints: Ok(endpoints),
+                config: self.config.clone(),
+            },
+            self.now,
+            &mut out,
+        );
+        self.drain(out);
+        r
+    }
+
+    pub(crate) fn reconfigure(
+        &mut self,
+        json: &str,
+        endpoints: Vec<Endpoint>,
+    ) -> Result<(), Status> {
+        self.config = self.registry.parse_json(json).expect("a valid config");
+        self.update(endpoints)
+    }
+
+    fn set(&mut self, ids: impl IntoIterator<Item = EndpointId>, state: Connectivity) {
+        for id in ids {
+            let mut out = Output::default();
+            self.lb.endpoint_state(id, &state, self.now, &mut out);
+            self.drain(out);
+        }
+    }
+
+    pub(crate) fn ready(&mut self, ids: impl IntoIterator<Item = EndpointId>) {
+        self.set(ids, Connectivity::Ready);
+    }
+
+    pub(crate) fn fail(&mut self, ids: impl IntoIterator<Item = EndpointId>) {
+        self.set(
+            ids,
+            Connectivity::TransientFailure(Status::unavailable("connect failed")),
+        );
+    }
+
+    pub(crate) fn state(&self) -> S {
+        match &self.last.as_ref().expect("a published state").state {
+            Connectivity::Idle => S::Idle,
+            Connectivity::Connecting => S::Connecting,
+            Connectivity::Ready => S::Ready,
+            Connectivity::TransientFailure(s) => S::Failure(s.clone()),
+        }
+    }
+
+    /// Picks with these request extensions.
+    pub(crate) fn pick_with(&self, ext: &http::Extensions) -> PickResult {
+        let md = MetadataMap::new();
+        let args = PickArgs::new("/svc/M", &md, ext);
+        self.last
+            .as_ref()
+            .expect("a published picker")
+            .picker
+            .pick(&args)
+    }
+
+    fn selection(child: &str) -> http::Extensions {
+        let mut ext = http::Extensions::new();
+        ext.insert(ClusterSelection(std::sync::Arc::from(child)));
+        ext
+    }
+
+    /// Picks for a call routed to `child`; `None` unless a ready endpoint
+    /// was picked. The call ends successfully at once.
+    pub(crate) fn pick_for(&self, child: &str) -> Option<EndpointId> {
+        match self.pick_with(&Self::selection(child)) {
+            PickResult::Ready(Picked {
+                endpoint, tracker, ..
+            }) => {
+                tracker.finish(true);
+                Some(endpoint)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn pick_fails_for(&self, child: &str) -> String {
+        match self.pick_with(&Self::selection(child)) {
+            PickResult::Fail(s) => s.message().to_owned(),
+            other => panic!("expected a failed pick, got {other:?}"),
+        }
+    }
+
+    pub(crate) fn pick_fails_without_selection(&self) -> String {
+        match self.pick_with(&http::Extensions::new()) {
+            PickResult::Fail(s) => s.message().to_owned(),
+            other => panic!("expected a failed pick, got {other:?}"),
+        }
+    }
+}

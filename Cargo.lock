@@ -1017,6 +1017,7 @@ dependencies = [
  "futures-core",
  "grpc-compio",
  "grpc-compio-build",
+ "http",
  "prost",
  "prost-build",
  "prost-types",

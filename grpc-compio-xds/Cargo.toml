@@ -15,6 +15,7 @@ publish = false
 bytes.workspace = true
 futures-core.workspace = true
 grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
+http.workspace = true
 prost.workspace = true
 prost-types.workspace = true
 regex.workspace = true

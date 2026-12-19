@@ -1,0 +1,548 @@
+//! `xds_cluster_impl_experimental` (gRFCs A27, A28): what one cluster adds
+//! around its endpoint policy: drop overloads, the cluster's limit on
+//! concurrent requests (circuit breaking), and the counts load reporting
+//! (LRS) sends.
+
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+use std::time::Instant;
+
+use grpc_compio::Status;
+use grpc_compio::client::lb::{
+    CallCounter, ConfigErrors, Connectivity, EndpointId, EndpointPicker, GracefulSwitch, LbConfig,
+    LoadBalancer, LoadReport, Locality, Output, PickArgs, PickResult, Picked, PolicyBuilder,
+    Registry, Update, config_of,
+};
+use serde_json::{Map, Value};
+
+use super::{child_policy, string_field};
+
+pub(super) const NAME: &str = "xds_cluster_impl_experimental";
+
+/// The default limit on a cluster's concurrent requests.
+const DEFAULT_MAX_REQUESTS: u64 = 1024;
+
+/// The calls of the clusters of one or more channels: concurrent requests
+/// per cluster (for circuit breaking), and for clusters that report load,
+/// drops and per-locality outcomes.
+///
+/// Calls write the counts as they are picked and finish; the load reporter
+/// reads them (see [`LoadStore::take`]).
+#[derive(Debug, Default)]
+pub struct LoadStore {
+    clusters: RefCell<BTreeMap<(String, String), Rc<ClusterLoad>>>,
+}
+
+/// The counts of one cluster (and EDS service name).
+#[derive(Debug, Default)]
+pub struct ClusterLoad {
+    /// Calls in flight, for circuit breaking.
+    in_flight: Rc<CallCounter>,
+    drops: RefCell<BTreeMap<String, u64>>,
+    uncategorized_drops: Cell<u64>,
+    localities: RefCell<BTreeMap<Rc<str>, Rc<LocalityLoad>>>,
+}
+
+#[derive(Debug, Default)]
+struct LocalityLoad {
+    calls: Rc<CallCounter>,
+    issued: Cell<u64>,
+}
+
+/// The load of one cluster since the last [`LoadStore::take`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ClusterStats {
+    /// The cluster.
+    pub cluster: String,
+    /// Its EDS service name, if it has one.
+    pub eds_service_name: String,
+    /// Drops by category.
+    pub drops: BTreeMap<String, u64>,
+    /// Drops by circuit breaking.
+    pub uncategorized_drops: u64,
+    /// Per locality (by its JSON name).
+    pub localities: BTreeMap<String, LocalityStats>,
+}
+
+/// The calls of one locality since the last report.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LocalityStats {
+    /// Calls that ended OK.
+    pub succeeded: u64,
+    /// Calls that ended with an error.
+    pub errored: u64,
+    /// Calls open right now.
+    pub in_progress: u64,
+    /// Calls sent.
+    pub issued: u64,
+}
+
+impl LoadStore {
+    fn cluster(&self, cluster: &str, eds_service_name: &str) -> Rc<ClusterLoad> {
+        self.clusters
+            .borrow_mut()
+            .entry((cluster.to_owned(), eds_service_name.to_owned()))
+            .or_default()
+            .clone()
+    }
+
+    /// The load of every cluster since the last call, and resets it. Only
+    /// the load reporter calls this.
+    pub fn take(&self) -> Vec<ClusterStats> {
+        let mut out = Vec::new();
+        for ((cluster, eds), load) in self.clusters.borrow().iter() {
+            let mut stats = ClusterStats {
+                cluster: cluster.clone(),
+                eds_service_name: eds.clone(),
+                drops: std::mem::take(&mut *load.drops.borrow_mut()),
+                uncategorized_drops: load.uncategorized_drops.take(),
+                localities: BTreeMap::new(),
+            };
+            for (name, l) in load.localities.borrow().iter() {
+                let (succeeded, errored) = l.calls.take_results();
+                let s = LocalityStats {
+                    succeeded,
+                    errored,
+                    in_progress: l.calls.outstanding(),
+                    issued: l.issued.take(),
+                };
+                if s != LocalityStats::default() {
+                    stats.localities.insert(name.to_string(), s);
+                }
+            }
+            if !stats.drops.is_empty()
+                || stats.uncategorized_drops > 0
+                || !stats.localities.is_empty()
+            {
+                out.push(stats);
+            }
+        }
+        out
+    }
+}
+
+pub(super) struct Builder {
+    pub(super) loads: Rc<LoadStore>,
+}
+
+impl PolicyBuilder for Builder {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn parse_config(
+        &self,
+        config: &Map<String, Value>,
+        path: &str,
+        registry: &Registry,
+        errors: &mut ConfigErrors,
+    ) -> Option<Rc<dyn LbConfig>> {
+        let cluster = string_field(config, "cluster", path, errors);
+        let eds_service_name = match config.get("edsServiceName") {
+            Some(Value::String(s)) => s.clone(),
+            None => String::new(),
+            Some(_) => {
+                errors.add(
+                    &ConfigErrors::field(path, "edsServiceName"),
+                    "must be a string",
+                );
+                String::new()
+            }
+        };
+        let max_requests = match config.get("maxConcurrentRequests") {
+            None => DEFAULT_MAX_REQUESTS,
+            Some(v) => match v.as_u64() {
+                Some(n) => n,
+                None => {
+                    errors.add(
+                        &ConfigErrors::field(path, "maxConcurrentRequests"),
+                        "must be a non-negative integer",
+                    );
+                    DEFAULT_MAX_REQUESTS
+                }
+            },
+        };
+        let mut drops = Vec::new();
+        if let Some(list) = config.get("dropCategories") {
+            let drops_path = ConfigErrors::field(path, "dropCategories");
+            match list.as_array() {
+                Some(list) => {
+                    for (i, d) in list.iter().enumerate() {
+                        let category = d.get("category").and_then(Value::as_str);
+                        let per_million = d.get("requestsPerMillion").and_then(Value::as_u64);
+                        match (category, per_million) {
+                            (Some(c), Some(p)) if p <= 1_000_000 => {
+                                drops.push((c.to_owned(), p as u32))
+                            }
+                            _ => errors.add(
+                                &format!("{drops_path}[{i}]"),
+                                "needs a category and requestsPerMillion of at most 1000000",
+                            ),
+                        }
+                    }
+                }
+                None => errors.add(&drops_path, "must be an array"),
+            }
+        }
+        let report_load = match config.get("lrsLoadReportingServer") {
+            None => false,
+            Some(Value::Object(_)) => true,
+            Some(_) => {
+                errors.add(
+                    &ConfigErrors::field(path, "lrsLoadReportingServer"),
+                    "must be an object",
+                );
+                false
+            }
+        };
+        let child = child_policy(config, "childPolicy", path, registry, errors)?;
+        let cluster = cluster?;
+        let load = self.loads.cluster(&cluster, &eds_service_name);
+        Some(Rc::new(Config {
+            cluster,
+            max_requests,
+            drops,
+            report_load,
+            load,
+            child,
+        }))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Config {
+    cluster: String,
+    max_requests: u64,
+    drops: Vec<(String, u32)>,
+    report_load: bool,
+    load: Rc<ClusterLoad>,
+    child: Rc<dyn LbConfig>,
+}
+
+impl LbConfig for Config {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+        Box::new(ClusterImpl {
+            child: GracefulSwitch::new(seed),
+            config: None,
+            localities: HashMap::new(),
+            rng: Rc::new(Cell::new(seed | 1)),
+        })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+struct ClusterImpl {
+    child: GracefulSwitch,
+    config: Option<Config>,
+    /// Each endpoint's locality load, when load is reported.
+    localities: HashMap<EndpointId, Rc<LocalityLoad>>,
+    rng: Rc<Cell<u64>>,
+}
+
+impl ClusterImpl {
+    /// Wraps the child's picker, if it published one.
+    fn wrap(&self, out: &mut Output) {
+        let (Some(update), Some(config)) = (out.state.take(), &self.config) else {
+            return;
+        };
+        let picker = Rc::new(Picker {
+            cluster: Rc::from(config.cluster.as_str()),
+            child: update.picker,
+            drops: config.drops.clone(),
+            max_requests: config.max_requests,
+            load: config.load.clone(),
+            report_load: config.report_load,
+            localities: self.localities.clone(),
+            rng: self.rng.clone(),
+        });
+        out.publish(update.state, picker);
+    }
+}
+
+impl LoadBalancer for ClusterImpl {
+    fn update(&mut self, update: Update, now: Instant, out: &mut Output) -> Result<(), Status> {
+        let config: Config = config_of(&*update.config, NAME)?;
+        if let Ok(endpoints) = &update.endpoints {
+            self.localities.clear();
+            if config.report_load {
+                for e in endpoints {
+                    let name: Rc<str> = e
+                        .attributes
+                        .get::<Locality>()
+                        .map(|l| l.name.clone())
+                        .unwrap_or_else(|| Rc::from(""));
+                    let l = config
+                        .load
+                        .localities
+                        .borrow_mut()
+                        .entry(name)
+                        .or_default()
+                        .clone();
+                    self.localities.insert(e.id, l);
+                }
+            }
+        }
+        let child = config.child.clone();
+        self.config = Some(config);
+        let r = self.child.update(
+            Update {
+                endpoints: update.endpoints,
+                config: child,
+            },
+            now,
+            out,
+        );
+        self.wrap(out);
+        r
+    }
+
+    fn endpoint_state(
+        &mut self,
+        id: EndpointId,
+        state: &Connectivity,
+        now: Instant,
+        out: &mut Output,
+    ) {
+        self.child.endpoint_state(id, state, now, out);
+        self.wrap(out);
+    }
+
+    fn load_report(&mut self, id: EndpointId, report: &LoadReport, now: Instant, out: &mut Output) {
+        self.child.load_report(id, report, now, out);
+        self.wrap(out);
+    }
+
+    fn exit_idle(&mut self, now: Instant, out: &mut Output) {
+        self.child.exit_idle(now, out);
+        self.wrap(out);
+    }
+
+    fn timer(&mut self, now: Instant, out: &mut Output) {
+        self.child.timer(now, out);
+        self.wrap(out);
+    }
+
+    fn poll_timeout(&self) -> Option<Instant> {
+        self.child.poll_timeout()
+    }
+}
+
+struct Picker {
+    cluster: Rc<str>,
+    child: Rc<dyn EndpointPicker>,
+    drops: Vec<(String, u32)>,
+    max_requests: u64,
+    load: Rc<ClusterLoad>,
+    report_load: bool,
+    localities: HashMap<EndpointId, Rc<LocalityLoad>>,
+    rng: Rc<Cell<u64>>,
+}
+
+impl Picker {
+    /// A random number in `0..1_000_000` (xorshift).
+    fn random_per_million(&self) -> u32 {
+        let mut x = self.rng.get();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng.set(x);
+        (x % 1_000_000) as u32
+    }
+}
+
+impl EndpointPicker for Picker {
+    fn pick(&self, call: &PickArgs<'_>) -> PickResult {
+        for (category, per_million) in &self.drops {
+            if self.random_per_million() < *per_million {
+                if self.report_load {
+                    *self
+                        .load
+                        .drops
+                        .borrow_mut()
+                        .entry(category.clone())
+                        .or_default() += 1;
+                }
+                return PickResult::Fail(Status::unavailable(format!(
+                    "call dropped by load balancing policy: {category}"
+                )));
+            }
+        }
+        match self.child.pick(call) {
+            PickResult::Ready(Picked {
+                endpoint,
+                mut tracker,
+                ..
+            }) => {
+                if self.load.in_flight.outstanding() >= self.max_requests {
+                    if self.report_load {
+                        self.load
+                            .uncategorized_drops
+                            .set(self.load.uncategorized_drops.get() + 1);
+                    }
+                    // The child's tracker is dropped: the call never ran.
+                    return PickResult::Fail(Status::unavailable(format!(
+                        "call dropped: cluster {} has {} requests in flight, its limit",
+                        self.cluster, self.max_requests
+                    )));
+                }
+                tracker.track(self.load.in_flight.clone());
+                if let Some(l) = self.localities.get(&endpoint) {
+                    l.issued.set(l.issued.get() + 1);
+                    tracker.track(l.calls.clone());
+                }
+                let mut picked = Picked::new(endpoint);
+                picked.tracker = tracker;
+                PickResult::Ready(picked)
+            }
+            other => other,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use grpc_compio::client::lb::{Attributes, Endpoint};
+
+    use super::super::testing::{Harness, S, endpoint_under};
+    use super::*;
+
+    fn in_locality(id: EndpointId, name: &str) -> Endpoint {
+        let mut e = endpoint_under(id, &[]);
+        e.attributes = Attributes::new().with(Locality::new(name, 1));
+        e
+    }
+
+    fn config(extra: &str) -> String {
+        format!(
+            r#"[{{"xds_cluster_impl_experimental": {{"cluster": "c", "edsServiceName": "svc",
+                {extra} "childPolicy": [{{"round_robin": {{}}}}]}}}}]"#
+        )
+    }
+
+    fn pick(h: &Harness) -> Result<Picked, String> {
+        match h.pick_with(&http::Extensions::new()) {
+            PickResult::Ready(p) => Ok(p),
+            PickResult::Fail(s) => Err(s.message().to_owned()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn circuit_breaking() {
+        let mut h = Harness::new(&config(
+            r#""maxConcurrentRequests": 2, "lrsLoadReportingServer": {},"#,
+        ));
+        h.update(vec![in_locality(1, "a"), in_locality(2, "b")])
+            .unwrap();
+        h.ready([1, 2]);
+        assert!(matches!(h.state(), S::Ready));
+        let p1 = pick(&h).unwrap();
+        let p2 = pick(&h).unwrap();
+        assert!(pick(&h).unwrap_err().contains("in flight, its limit"));
+        p1.tracker.finish(true);
+        let p3 = pick(&h).unwrap();
+        p2.tracker.finish(false);
+        p3.tracker.finish(true);
+
+        let stats = h.loads.take();
+        assert_eq!(stats.len(), 1);
+        let s = &stats[0];
+        assert_eq!(
+            (s.cluster.as_str(), s.eds_service_name.as_str()),
+            ("c", "svc")
+        );
+        assert_eq!(s.uncategorized_drops, 1);
+        let total: (u64, u64, u64) = s.localities.values().fold((0, 0, 0), |a, l| {
+            (a.0 + l.succeeded, a.1 + l.errored, a.2 + l.issued)
+        });
+        assert_eq!(total, (2, 1, 3));
+        assert!(s.localities.values().all(|l| l.in_progress == 0));
+        // Taken: the next report starts from zero.
+        assert!(h.loads.take().is_empty());
+    }
+
+    #[test]
+    fn in_progress_calls_stay_reported() {
+        let mut h = Harness::new(&config(r#""lrsLoadReportingServer": {},"#));
+        h.update(vec![in_locality(1, "a")]).unwrap();
+        h.ready([1]);
+        let open = pick(&h).unwrap();
+        let s = h.loads.take();
+        assert_eq!(s[0].localities["a"].in_progress, 1);
+        assert_eq!(s[0].localities["a"].issued, 1);
+        let s = h.loads.take();
+        assert_eq!(s[0].localities["a"].in_progress, 1);
+        assert_eq!(s[0].localities["a"].issued, 0);
+        open.tracker.finish(true);
+        assert_eq!(h.loads.take()[0].localities["a"].succeeded, 1);
+    }
+
+    #[test]
+    fn drops() {
+        let mut h = Harness::new(&config(
+            r#""lrsLoadReportingServer": {}, "dropCategories": [
+                {"category": "lb", "requestsPerMillion": 300000},
+                {"category": "all", "requestsPerMillion": 1000000}],"#,
+        ));
+        h.update(vec![in_locality(1, "a")]).unwrap();
+        h.ready([1]);
+        let mut lb = 0;
+        for _ in 0..1000 {
+            let e = pick(&h).unwrap_err();
+            if e.ends_with(": lb") {
+                lb += 1;
+            } else {
+                assert!(e.ends_with(": all"), "{e}");
+            }
+        }
+        assert!((220..380).contains(&lb), "{lb}");
+        let s = &h.loads.take()[0];
+        assert_eq!(s.drops["lb"], lb);
+        assert_eq!(s.drops["all"], 1000 - lb);
+    }
+
+    #[test]
+    fn no_load_reporting_counts_nothing() {
+        let mut h = Harness::new(&config(
+            r#""dropCategories": [{"category": "x", "requestsPerMillion": 1000000}],"#,
+        ));
+        h.update(vec![in_locality(1, "a")]).unwrap();
+        h.ready([1]);
+        assert!(pick(&h).is_err());
+        assert!(h.loads.take().is_empty());
+    }
+
+    #[test]
+    fn config_errors() {
+        let e = Harness::config_errors(
+            r#"[{"xds_cluster_impl_experimental": {"cluster": "c",
+                "dropCategories": [{"category": "x", "requestsPerMillion": 2000000}],
+                "maxConcurrentRequests": -1, "lrsLoadReportingServer": 1,
+                "childPolicy": [{"round_robin": {}}]}}]"#,
+        );
+        let fields: Vec<_> = e.iter().map(|(f, _)| f.as_str()).collect();
+        assert!(
+            fields.iter().any(|f| f.ends_with("dropCategories[0]")),
+            "{e:?}"
+        );
+        assert!(
+            fields.iter().any(|f| f.ends_with("maxConcurrentRequests")),
+            "{e:?}"
+        );
+        assert!(
+            fields.iter().any(|f| f.ends_with("lrsLoadReportingServer")),
+            "{e:?}"
+        );
+    }
+}
