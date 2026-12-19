@@ -377,3 +377,35 @@ fn cpp_disappearing_server_client() {
         client.inner().close();
     });
 }
+
+// cancel_after_accept.cc: DeadlineAfterAcceptWithServiceConfig, and
+// cancel_after_round_trip.cc: DeadlineAfterRoundTripWithServiceConfig. The
+// deadline comes from the channel (`Endpoint::timeout`), not the call: after
+// one message each way, the call fails DEADLINE_EXCEEDED and the server's
+// handler is dropped.
+#[test]
+fn cpp_cancel_after_round_trip_deadline_from_channel() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = start(read_send_hold(&seen), Server::builder()).await;
+        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .timeout(Duration::from_millis(500))
+            .connect_lazy();
+        let started = rt::now();
+        let stream = channel
+            .call(&path("method"), Request::new(()), 4 * 1024 * 1024)
+            .await
+            .unwrap();
+        stream.send_message(random(100, 10)).await.unwrap();
+        stream.headers().await.unwrap();
+        assert_eq!(stream.message().await.unwrap(), Some(random(1024, 11)));
+        let status = stream.message().await.unwrap_err();
+        assert_eq!(status.code(), Code::DeadlineExceeded, "{status:?}");
+        assert!(rt::now() - started < Duration::from_secs(2));
+        assert_eq!(seen.ended().await, End::Cancelled, "the handler is dropped");
+        drop(stream);
+        channel.close();
+        server.shutdown().await;
+    });
+}
