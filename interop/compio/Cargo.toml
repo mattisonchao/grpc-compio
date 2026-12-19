@@ -30,6 +30,7 @@ grpc-compio = { workspace = true, features = ["default", "tls", "http3", "gzip"]
 grpc-compio-health = { workspace = true, features = ["default"] }
 grpc-compio-reflection = { workspace = true, features = ["default"] }
 http.workspace = true
+grpc-compio-orca.workspace = true
 prost.workspace = true
 
 [build-dependencies]

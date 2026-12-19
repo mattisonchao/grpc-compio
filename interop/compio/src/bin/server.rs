@@ -13,8 +13,12 @@
 //! `--default_rpc_behavior=<value>` applies to calls without the header, so
 //! clients that can't send it (the official ones) can be tested too.
 
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::future::poll_fn;
 use std::net::SocketAddr;
+use std::rc::Rc;
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
@@ -24,6 +28,7 @@ use grpc_compio::server::{Call, NamedService, Service};
 use grpc_compio::service::CallType;
 use grpc_compio::transport::{Identity, Router, Server, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status, rt};
+use grpc_compio_orca::{BackendMetrics, CallMetricRecorder, OrcaService, ServerMetricRecorder};
 
 use grpc_compio_health::{HealthReporter, HealthServer, ServingStatus};
 use grpc_compio_interop::behavior::{self, Step};
@@ -31,7 +36,7 @@ use grpc_compio_interop::pb::test_service_server::{TestService, TestServiceServe
 use grpc_compio_interop::pb::{
     BoolValue, EchoStatus, Empty, ResponseParameters, SimpleRequest, SimpleResponse,
     StreamingInputCallRequest, StreamingInputCallResponse, StreamingOutputCallRequest,
-    StreamingOutputCallResponse,
+    StreamingOutputCallResponse, TestOrcaReport,
 };
 use grpc_compio_interop::{Flags, payload, pb, test_cert};
 use grpc_compio_reflection::server::Builder;
@@ -42,11 +47,15 @@ const ECHO_TRAILING: &str = "x-grpc-test-echo-trailing-bin";
 type ResponseStream = LocalBoxStream<'static, Result<StreamingOutputCallResponse, Status>>;
 
 /// The test service; `hostname` is matched by `rpc-behavior`'s `hostname=`.
+/// Its out-of-band ORCA metrics are what the last `orca_oob_report` of
+/// the `FullDuplexCall` that holds `oob` set.
 struct Interop {
     hostname: String,
     /// The `rpc-behavior` of calls that carry none (`--default_rpc_behavior`),
     /// so clients that can't set the header still meet it.
     default_behavior: Option<String>,
+    server_metrics: ServerMetricRecorder,
+    oob: Rc<OobLock>,
 }
 
 /// Carries out the call's `rpc-behavior` header, if any: sleeps, hangs,
@@ -84,6 +93,65 @@ async fn behave(
         }
     }
     Ok(())
+}
+
+/// Lets one `FullDuplexCall` at a time set the out-of-band metrics, from
+/// its first `orca_oob_report` until it ends, as the interop descriptions
+/// ask.
+#[derive(Default)]
+struct OobLock {
+    held: Cell<bool>,
+    waiting: RefCell<Vec<Waker>>,
+}
+
+impl OobLock {
+    async fn acquire(self: &Rc<Self>) -> OobGuard {
+        poll_fn(|cx| {
+            if self.held.replace(true) {
+                self.waiting.borrow_mut().push(cx.waker().clone());
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+        .await;
+        OobGuard(Rc::clone(self))
+    }
+}
+
+struct OobGuard(Rc<OobLock>);
+
+impl Drop for OobGuard {
+    fn drop(&mut self) {
+        self.0.held.set(false);
+        let waiting = std::mem::take(&mut *self.0.waiting.borrow_mut());
+        waiting.into_iter().for_each(Waker::wake);
+    }
+}
+
+/// Records a unary call's `orca_per_query_report` as its backend metrics.
+fn record_per_query(report: &TestOrcaReport, metrics: &CallMetricRecorder) {
+    metrics
+        .record_cpu_utilization(report.cpu_utilization)
+        .record_memory_utilization(report.memory_utilization);
+    for (name, value) in &report.request_cost {
+        metrics.record_request_cost(name.clone(), *value);
+    }
+    for (name, value) in &report.utilization {
+        metrics.record_utilization(name.clone(), *value);
+    }
+}
+
+/// Makes `report` the server's out-of-band metrics, replacing all others.
+fn set_oob(report: &TestOrcaReport, metrics: &ServerMetricRecorder) {
+    metrics.clear_application_utilization();
+    metrics.clear_qps();
+    metrics.clear_eps();
+    metrics.clear_cpu_utilization();
+    metrics.clear_memory_utilization();
+    metrics.set_cpu_utilization(report.cpu_utilization);
+    metrics.set_memory_utilization(report.memory_utilization);
+    metrics.set_all_named_utilization(report.utilization.clone());
 }
 
 /// Echoes the headers the client asked for: echo-initial in `response`'s
@@ -170,6 +238,12 @@ impl TestService for Interop {
         )
         .await?;
         let metadata = request.metadata().clone();
+        if let (Some(report), Some(metrics)) = (
+            &request.get_ref().orca_per_query_report,
+            CallMetricRecorder::from_request(&request),
+        ) {
+            record_per_query(report, metrics);
+        }
         let req = request.into_inner();
         check_not_expecting_compression(req.expect_compressed.as_ref())?;
         if let Some(status) = requested_status(req.response_status.as_ref(), &metadata) {
@@ -248,19 +322,24 @@ impl TestService for Interop {
         // the call fails before any response headers are sent, so the client
         // sees the error on the call itself.
         let first = requests.message().await?;
-        let mut pending = VecDeque::new();
+        let mut state = Duplex {
+            requests,
+            pending: VecDeque::new(),
+            metadata: metadata.clone(),
+            done: first.is_none(),
+            server_metrics: self.server_metrics.clone(),
+            oob_lock: Rc::clone(&self.oob),
+            oob: None,
+        };
         if let Some(req) = &first {
             if let Some(status) = requested_status(req.response_status.as_ref(), &metadata) {
                 return Err(status);
             }
-            pending.extend(req.response_parameters.iter().cloned());
+            state.report_oob(req.orca_oob_report.as_ref()).await;
+            state
+                .pending
+                .extend(req.response_parameters.iter().cloned());
         }
-        let state = Duplex {
-            requests,
-            pending,
-            metadata: metadata.clone(),
-            done: first.is_none(),
-        };
         // Answers each request as it arrives, so ping-pong works.
         let responses = stream::unfold(state, move |mut s| async move {
             loop {
@@ -279,6 +358,7 @@ impl TestService for Interop {
                             s.done = true;
                             return Some((Err(status), s));
                         }
+                        s.report_oob(req.orca_oob_report.as_ref()).await;
                         s.pending.extend(req.response_parameters);
                     }
                     Ok(None) => return None,
@@ -328,6 +408,23 @@ struct Duplex {
     pending: VecDeque<ResponseParameters>,
     metadata: MetadataMap,
     done: bool,
+    server_metrics: ServerMetricRecorder,
+    oob_lock: Rc<OobLock>,
+    /// Held from this call's first `orca_oob_report` until it ends.
+    oob: Option<OobGuard>,
+}
+
+impl Duplex {
+    /// Sets the out-of-band metrics to `report`, if the request has one.
+    async fn report_oob(&mut self, report: Option<&TestOrcaReport>) {
+        let Some(report) = report else {
+            return;
+        };
+        if self.oob.is_none() {
+            self.oob = Some(self.oob_lock.acquire().await);
+        }
+        set_oob(report, &self.server_metrics);
+    }
 }
 
 #[compio::main]
@@ -376,6 +473,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let default_behavior =
         Some(flags.str("default_rpc_behavior", "").to_owned()).filter(|b| !b.is_empty());
+    // Out-of-band ORCA metrics, shared by the h2 and HTTP/3 routers.
+    let server_metrics = ServerMetricRecorder::new();
+    let oob: Rc<OobLock> = Rc::default();
     let router = || -> Result<Router, Box<dyn std::error::Error>> {
         let mut server =
             Server::builder().max_concurrent_streams((max_streams > 0).then_some(max_streams));
@@ -383,16 +483,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             server = server.tls_config(tls.clone())?;
         }
         Ok(server
-            .add_service(WithCompression(
+            // Per-query reports for orca_per_rpc; out-of-band ones, at least
+            // a second apart, for orca_oob.
+            .add_service(BackendMetrics::new(WithCompression(
                 TestServiceServer::new(Interop {
                     hostname: hostname.clone(),
                     default_behavior: default_behavior.clone(),
+                    server_metrics: server_metrics.clone(),
+                    oob: Rc::clone(&oob),
                 }),
                 RpcBehavior {
                     hostname: hostname.clone(),
                     default: default_behavior.clone(),
                 },
-            ))
+            )))
+            .add_service(
+                OrcaService::new(&server_metrics)
+                    .min_report_interval(Duration::from_secs(1))
+                    .into_server(),
+            )
             .add_service(HealthServer::new(health.service()))
             .add_service(reflection.v1())
             .add_service(reflection.v1alpha()))
@@ -538,6 +647,12 @@ async fn raw_unary(mut call: Call, rpc_behavior: &RpcBehavior) -> Status {
         let bytes = call.requests.single().await?;
         let compressed = call.requests.last_message_compressed();
         let req: SimpleRequest = decode(bytes)?;
+        if let (Some(report), Some(metrics)) = (
+            &req.orca_per_query_report,
+            call.extensions_mut().get::<CallMetricRecorder>(),
+        ) {
+            record_per_query(report, metrics);
+        }
         check_compressed(req.expect_compressed.as_ref(), compressed)?;
         if let Some(status) = requested_status(req.response_status.as_ref(), &metadata) {
             return Err(status);
