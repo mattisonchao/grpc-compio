@@ -42,6 +42,8 @@ grpc-compio/
 
 Features of the `grpc-compio` crate:
 
+- `http2` (default): the h2 transport.
+- `http3` (experimental, 0.2): HTTP/3 over QUIC through `compio-quic`.
 - `server` (default): `Server`, `Router`, listener.
 - `client` (default): `Channel`, `Endpoint`.
 - `prost` (default): `ProstCodec`.
@@ -154,6 +156,14 @@ Above this line, the code doesn't know which transport it runs on: `Streaming`, 
 - core routing (section 9): only the way a connection reaches a core differs. With QUIC, a core can be chosen through the connection ID.
 
 The interface stays crate-private until a second network transport exists, so its shape can still change. gRPC over HTTP/3 is specified by gRFC G2 ("gRPC over HTTP/3", status Implemented), but only grpc-dotnet implements it so far. So it ships in 0.2 behind an experimental `http3` feature (on `compio-quic` with its `h3` support). It keeps the gRPC format: the same headers, 5-byte-prefixed messages and trailers, carried by HTTP/3 instead of HTTP/2. Servers keep serving h2 for every other client.
+
+**Choosing transports.** h2 and HTTP/3 plug in under the boundary, and users choose between them:
+
+- Cargo features: `http2` (default) and `http3` (experimental, adds `compio-quic`). A build without a feature compiles none of its code or dependencies.
+- Server: `Server::builder().http2(true).http3(true)` serves either or both on the same port number.
+- Client: HTTP/2 by default. `Endpoint::http3(true)` forces HTTP/3. Otherwise the client finds HTTP/3 through `alt-svc` and falls back to h2 (below).
+
+**Third-party transports, later.** The boundary becomes a public trait only once three transports use it (h2, HTTP/3, in-process), so its shape comes from real needs and doesn't just copy h2. It is then published behind an `unstable-transport` feature, and stabilized when it stops changing (0.3 or later). Until then it stays crate-private. gRPC C++ also keeps its transports internal, and grpc-rust's `grpc` crate marks its transport trait unstable.
 
 ### HTTP/3 between grpc-compio peers (0.2, experimental)
 
