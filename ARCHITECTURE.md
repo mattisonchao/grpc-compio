@@ -14,8 +14,8 @@ Nothing on the request path is shared between cores. `Status` stays `Send + Sync
 
 ## Crates
 
-- `grpc-compio`: the framework. Core types (`Request`, `Response`, `Status`, `MetadataMap`), codecs, the server, and (soon) the client.
-- `grpc-compio-build`: code generation from `.proto` files (in progress).
+- `grpc-compio`: the framework. Core types (`Request`, `Response`, `Status`, `MetadataMap`), codecs, the server and the client.
+- `grpc-compio-build`: code generation from `.proto` files, as tonic-build.
 
 The API is similar to tonic's, so tonic users find the same names, and differs where the per-core model needs it. The main differences:
 
@@ -77,8 +77,9 @@ Compatibility is checked against the official implementations (C++, Go, Rust) wi
 |---|---|
 | Core types, codec (prost) | Done |
 | Server: unary calls, routing, deadlines, cancellation, shutdown | Done |
-| Streaming calls | In progress |
-| Client, load balancing | Planned |
-| Code generation | Planned |
-| TLS, interceptors, health, reflection, compression | Planned |
+| Streaming calls | Done |
+| Client (channels, deadlines, wait-for-ready, keep-alive) | Done |
+| Load balancing | In progress |
+| Code generation | Done |
+| TLS, interceptors, health, reflection, compression | In progress |
 | HTTP/3 | Planned |
