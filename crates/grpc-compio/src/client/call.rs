@@ -683,8 +683,7 @@ impl Call {
             return Ok(());
         }
         // Trailers-Only: the head is the whole response.
-        let status = grpc_status
-            .unwrap_or_else(|| Status::internal("the response ended without a grpc-status"));
+        let status = grpc_status.unwrap_or_else(missing_grpc_status);
         let trailers = MetadataMap::from_headers(headers);
         self.tap(|tap| tap.on_trailers(&trailers));
         self.headers = Some(trailers.clone());
@@ -753,9 +752,7 @@ impl Call {
                     let status = trailers
                         .as_ref()
                         .and_then(Status::from_header_map)
-                        .unwrap_or_else(|| {
-                            Status::internal("the response ended without a grpc-status")
-                        });
+                        .unwrap_or_else(missing_grpc_status);
                     self.trailers = trailers.map(MetadataMap::from_headers);
                     if let Some(trailers) = &self.trailers {
                         self.tap(|tap| tap.on_trailers(trailers));
@@ -791,6 +788,13 @@ fn status_of_http(status: StatusCode) -> Status {
         code,
         format!("unexpected HTTP status code received from server: {status}"),
     )
+}
+
+/// The status of a response that ended without a `grpc-status`: UNKNOWN,
+/// as gRPC's HTTP-to-gRPC mapping gives a 200 response with no gRPC status
+/// (gRPC C++, grpc-go and tonic do the same).
+pub(crate) fn missing_grpc_status() -> Status {
+    Status::unknown("the response ended without a grpc-status")
 }
 
 /// The status of a call whose deadline passed.

@@ -187,16 +187,15 @@ fn grpc_status_wins_over_the_http_status() {
 }
 
 /// A response that ends without a `grpc-status`, in its trailers or as
-/// Trailers-Only, fails the call with INTERNAL.
-///
-/// gRPC C++, grpc-go and tonic were seen to fail it with UNKNOWN instead.
+/// Trailers-Only, fails the call with UNKNOWN, as gRPC C++, grpc-go and
+/// tonic were seen to do.
 #[test]
-fn a_response_without_grpc_status_is_internal() {
+fn a_response_without_grpc_status_is_unknown() {
     rt::test(|| async {
         let c = client(serve().await);
         for method in ["trailers-only-no-status", "no-status"] {
             let status = fails(&c, method).await;
-            assert_eq!(status.code(), Code::Internal, "{method}: {status:?}");
+            assert_eq!(status.code(), Code::Unknown, "{method}: {status:?}");
         }
         c.inner().close();
     });

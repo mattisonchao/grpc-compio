@@ -24,7 +24,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, Request, Uri};
 
-use super::{Call, CallEvent, Reopen, Sending};
+use super::{Call, CallEvent, Reopen, Sending, missing_grpc_status};
 use crate::client::attempts::{Action, Attempts, Ctx, Failure, Policy, Reached};
 use crate::client::replay::ReplayBuffer;
 use crate::client::service_config::RetryThrottler;
@@ -342,9 +342,8 @@ impl Call {
                 return self.apply_polled(actions, Some(head));
             }
             Ok(head) => {
-                let status = Status::from_header_map(&head.headers).unwrap_or_else(|| {
-                    Status::internal("the response ended without a grpc-status")
-                });
+                let status =
+                    Status::from_header_map(&head.headers).unwrap_or_else(missing_grpc_status);
                 let failure = Failure {
                     status,
                     reached: Reached::Server,
