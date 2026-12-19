@@ -11,11 +11,14 @@
 //!
 //! Metrics of the whole server go in a [`ServerMetricRecorder`], which any
 //! thread can update. They fill in what a call didn't record (with
-//! [`BackendMetrics::with_server_metrics`]).
+//! [`BackendMetrics::with_server_metrics`]), and an [`OrcaService`] on
+//! each core streams them out of band.
 //!
 //! ```no_run
+//! use std::time::Duration;
+//!
 //! use grpc_compio::transport::Server;
-//! use grpc_compio_orca::{BackendMetrics, ServerMetricRecorder};
+//! use grpc_compio_orca::{BackendMetrics, OrcaService, ServerMetricRecorder};
 //! # use grpc_compio::server::{Call, NamedService, Service};
 //! # use grpc_compio::Status;
 //! # struct Greeter;
@@ -26,6 +29,11 @@
 //! // Somewhere else, a sampler calls `server_metrics.set_cpu_utilization(..)`.
 //! Server::builder()
 //!     .add_service(BackendMetrics::new(Greeter).with_server_metrics(&server_metrics))
+//!     .add_service(
+//!         OrcaService::new(&server_metrics)
+//!             .min_report_interval(Duration::from_secs(10))
+//!             .into_server(),
+//!     )
 //!     .serve("[::1]:50051".parse().unwrap())
 //!     .await
 //! # }
@@ -37,7 +45,9 @@
 pub mod pb;
 mod report;
 mod server;
+mod service;
 
 pub use pb::OrcaLoadReport;
 pub use report::{LOAD_REPORT_TRAILER, LoadReportError, load_report};
 pub use server::{BackendMetrics, CallMetricRecorder, ServerMetricRecorder};
+pub use service::{DEFAULT_MIN_REPORT_INTERVAL, OrcaService, ReportStream};
