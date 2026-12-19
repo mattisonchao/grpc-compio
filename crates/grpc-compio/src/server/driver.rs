@@ -15,7 +15,7 @@ use http::Request;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::Instrument;
 
-use super::builder::{Config, PeerCerts, Routes, prepare, start_call};
+use super::builder::{CallSource, Config, PeerCerts, Routes, prepare, start_call};
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
 use super::http2::H2ServerStream;
@@ -23,6 +23,7 @@ use super::listener::Listener;
 use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits};
 use super::owner::core::{self as core, ConnId, CoreState};
 use super::shutdown::{Shutdown, Watch};
+use crate::channelz::SocketNode;
 use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
@@ -229,7 +230,10 @@ pub(super) fn start_handed(parcel: Parcel, routes: &Rc<Routes>) {
             call.content_type,
             call.deadline,
             routes,
-            Some(&call.span),
+            CallSource {
+                parent: Some(&call.span),
+                socket: None,
+            },
             || ended,
         );
     }
@@ -400,6 +404,12 @@ async fn run_connection<I>(
     };
     tracing::debug!("HTTP/2 handshake done");
     state.handle(conn::Event::Handshaken, rt::now(), &mut actions);
+    let socket = routes.observer.open_socket(info.local, info.remote);
+    let peer = Peer {
+        info,
+        certs: peer_certs.as_ref(),
+        socket: socket.as_ref(),
+    };
 
     let keepalive = limits.keepalive.is_some();
     // Keep-alive and the BDP estimator share the connection's one ping.
@@ -467,18 +477,10 @@ async fn run_connection<I>(
                 Poll::Ready(Some(Ok((request, respond)))) => {
                     progressed = true;
                     let mut opened = false;
-                    serve_request(
-                        request,
-                        respond,
-                        info,
-                        peer_certs.as_ref(),
-                        &routes,
-                        &config,
-                        || {
-                            opened = true;
-                            OpenCall(call_ends.as_ref().map(Commands::sender))
-                        },
-                    );
+                    serve_request(request, respond, peer, &routes, &config, || {
+                        opened = true;
+                        OpenCall(call_ends.as_ref().map(Commands::sender))
+                    });
                     if opened && call_ends.is_some() {
                         state.handle(conn::Event::CallOpened, now, &mut actions);
                     }
@@ -514,10 +516,18 @@ async fn run_connection<I>(
                 match action {
                     conn::Action::SendPing => {
                         // A BDP ping out answers for keep-alive too.
-                        let sent = bdp.as_ref().is_some_and(Bdp::pinging)
+                        let bdp_ping = bdp.as_ref().is_some_and(Bdp::pinging);
+                        let sent = bdp_ping
                             || ping_pong
                                 .as_mut()
                                 .is_some_and(|p| p.send_ping(h2::Ping::opaque()).is_ok());
+                        // Only a ping sent for keep-alive counts as one.
+                        if sent
+                            && !bdp_ping
+                            && let Some(socket) = &socket
+                        {
+                            socket.counters().keepalive_sent();
+                        }
                         if !sent {
                             state.handle(conn::Event::PingRefused, now, &mut Vec::new());
                         }
@@ -548,14 +558,22 @@ async fn run_connection<I>(
     .await;
 }
 
+/// What a connection knows of the client, for each of its calls.
+#[derive(Clone, Copy)]
+struct Peer<'a> {
+    info: ConnectInfo,
+    certs: Option<&'a PeerCerts>,
+    /// The connection in channelz, when the server reports to it.
+    socket: Option<&'a SocketNode>,
+}
+
 /// Starts the call of a request that arrived on an HTTP/2 connection: here,
 /// or on the core that owns its route key. `open` marks it open on the
 /// connection until it ends.
 fn serve_request<G: 'static>(
     request: Request<RecvStream>,
     respond: SendResponse<Chunk>,
-    info: ConnectInfo,
-    peer_certs: Option<&PeerCerts>,
+    peer: Peer<'_>,
     routes: &Rc<Routes>,
     config: &Config,
     open: impl FnOnce() -> G,
@@ -563,7 +581,7 @@ fn serve_request<G: 'static>(
     let (head, body) = request.into_parts();
     let mut stream = H2ServerStream::new(body, respond).advertise(config.alt_svc.clone());
     let Some((mut head, content_type, deadline)) =
-        prepare(head, &mut stream, info, peer_certs, config)
+        prepare(head, &mut stream, peer.info, peer.certs, config)
     else {
         return;
     };
@@ -572,7 +590,11 @@ fn serve_request<G: 'static>(
     }
     match routes.core.dispatch(head, stream, &content_type, deadline) {
         Dispatched::Here(head, stream) => {
-            start_call(head, stream, content_type, deadline, routes, None, open);
+            let from = CallSource {
+                parent: None,
+                socket: peer.socket,
+            };
+            start_call(head, stream, content_type, deadline, routes, from, open);
         }
         Dispatched::Moved(ended) => {
             // The call runs on its owner core, but its stream is open on

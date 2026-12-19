@@ -1,19 +1,21 @@
 //! Call observers: sync hooks at the start and end of each call on a
 //! server, and at each event in between, for metrics, tracing and logging.
 
+#[cfg(feature = "server")]
 use std::cell::Cell;
-use std::fmt;
 use std::net::SocketAddr;
 use std::time::Duration;
 #[cfg(feature = "server")]
 use std::{fmt, rc::Rc, time::Instant};
 
 use crate::Status;
+#[cfg(feature = "server")]
+use crate::channelz::{CallCounters, Channelz, ServerNode, SocketCounters, SocketNode};
 use crate::metadata::MetadataMap;
 #[cfg(feature = "server")]
 use crate::request::{CallArrived, ConnectInfo};
 #[cfg(feature = "server")]
-use crate::rt;
+use crate::{Code, rt};
 
 /// Sees every call a server serves start, and makes a [`CallSpan`] that
 /// sees its messages and its end. Set with
@@ -262,36 +264,95 @@ impl<S: CallSpan> DynSpan for S {
     }
 }
 
-/// A server's observer, if it has one.
+/// A server's observer and its channelz hook, if it has them.
 #[cfg(feature = "server")]
 #[derive(Clone, Default)]
-pub(crate) struct Observer(Option<Rc<dyn DynObserver>>);
+pub(crate) struct Observer {
+    user: Option<Rc<dyn DynObserver>>,
+    channelz: Option<ChannelzHook>,
+}
+
+/// Where a server reports to channelz: the registry, and once serving, its
+/// node on this core.
+#[cfg(feature = "server")]
+#[derive(Clone)]
+struct ChannelzHook {
+    channelz: Channelz,
+    serving: Option<Rc<Serving>>,
+}
+
+#[cfg(feature = "server")]
+struct Serving {
+    server: ServerNode,
+    _listener: SocketNode,
+}
 
 #[cfg(feature = "server")]
 impl fmt::Debug for Observer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.0.is_some() {
-            "Some(CallObserver)"
-        } else {
-            "None"
-        })
+        f.debug_struct("Observer")
+            .field("user", &self.user.as_ref().map(|_| "CallObserver"))
+            .field("channelz", &self.channelz.is_some())
+            .finish()
     }
 }
 
 #[cfg(feature = "server")]
 impl Observer {
-    pub(crate) fn new(observer: impl CallObserver) -> Self {
-        Observer(Some(Rc::new(observer)))
+    /// Has `observer` see every call, in place of any earlier one.
+    pub(crate) fn set(&mut self, observer: impl CallObserver) {
+        self.user = Some(Rc::new(observer));
     }
 
-    /// Starts following the call of `head`, if there is an observer.
+    /// Reports the server's calls and connections to `channelz`.
+    pub(crate) fn set_channelz(&mut self, channelz: &Channelz) {
+        self.channelz = Some(ChannelzHook {
+            channelz: channelz.clone(),
+            serving: None,
+        });
+    }
+
+    /// The server starts serving on this core, listening on `local`:
+    /// registers it with channelz, if on.
+    pub(crate) fn serve(&mut self, local: Option<SocketAddr>) {
+        if let Some(hook) = &mut self.channelz {
+            let name = local.map(|local| local.to_string()).unwrap_or_default();
+            let server = hook.channelz.server(name);
+            let listener = server.listen_socket(local);
+            hook.serving = Some(Rc::new(Serving {
+                server,
+                _listener: listener,
+            }));
+        }
+    }
+
+    /// A connection was accepted: registers it with channelz, if on. Keep
+    /// the node while the connection lives.
+    pub(crate) fn open_socket(
+        &self,
+        local: Option<SocketAddr>,
+        remote: Option<SocketAddr>,
+    ) -> Option<SocketNode> {
+        let serving = self.channelz.as_ref()?.serving.as_ref()?;
+        Some(serving.server.socket(local, remote))
+    }
+
+    /// Starts following the call of `head`, arrived on `socket`, if there
+    /// is an observer or channelz.
     pub(crate) fn start(
         &self,
         head: &mut http::request::Parts,
         call_type: Option<CallType>,
         deadline: Option<Instant>,
+        socket: Option<&SocketNode>,
     ) -> Option<ObservedCall> {
-        let observer = self.0.as_ref()?;
+        let serving = self
+            .channelz
+            .as_ref()
+            .and_then(|hook| hook.serving.as_ref());
+        if self.user.is_none() && serving.is_none() {
+            return None;
+        }
         // From when the request head arrived, as the deadline: a call that
         // runs to its deadline lasts at least its timeout, however long it
         // took to get here (routing, a hand-off to another core).
@@ -299,35 +360,56 @@ impl Observer {
             .extensions
             .get::<CallArrived>()
             .map_or_else(rt::now, |arrived| arrived.0);
-        let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
-        let info = CallInfo {
-            method: head.uri.path(),
-            authority: head.uri.authority().map(|a| a.as_str()),
-            metadata: &metadata,
-            peer: head
-                .extensions
-                .get::<ConnectInfo>()
-                .and_then(|info| info.remote),
-            call_type,
-            deadline,
-        };
-        let span = observer.start(&info);
-        head.headers = metadata.into_headers();
+        let tally = serving.map(|serving| {
+            let calls = serving.server.calls_rc().clone();
+            calls.call_started_at(start);
+            let socket = socket.map(|socket| socket.counters_rc().clone());
+            if let Some(socket) = &socket {
+                socket.remote_stream_started_at(start);
+            }
+            Tally { calls, socket }
+        });
+        let span = self.user.as_ref().map(|observer| {
+            let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
+            let info = CallInfo {
+                method: head.uri.path(),
+                authority: head.uri.authority().map(|a| a.as_str()),
+                metadata: &metadata,
+                peer: head
+                    .extensions
+                    .get::<ConnectInfo>()
+                    .and_then(|info| info.remote),
+                call_type,
+                deadline,
+            };
+            let span = observer.start(&info);
+            head.headers = metadata.into_headers();
+            span
+        });
         Some(ObservedCall {
-            span: Some(span),
+            span,
             start,
+            tally,
             request_ended: Cell::new(false),
             headers_seen: Cell::new(false),
         })
     }
 }
 
-/// A call an observer follows. Ends it exactly once: with `end`, or as
-/// `Cancelled` when dropped before that.
+/// The channelz counters a call bumps.
+#[cfg(feature = "server")]
+struct Tally {
+    calls: Rc<CallCounters>,
+    socket: Option<Rc<SocketCounters>>,
+}
+
+/// A call an observer or channelz follows. Ends it exactly once: with
+/// `end`, or as `Cancelled` when dropped before that.
 #[cfg(feature = "server")]
 pub(crate) struct ObservedCall {
     span: Option<Box<dyn DynSpan>>,
     start: Instant,
+    tally: Option<Tally>,
     request_ended: Cell<bool>,
     headers_seen: Cell<bool>,
 }
@@ -340,6 +422,9 @@ impl ObservedCall {
         if let Some(span) = &self.span {
             span.received(message, size);
         }
+        if let Some(socket) = self.tally.as_ref().and_then(|t| t.socket.as_ref()) {
+            socket.message_received();
+        }
     }
 
     /// A response message of `size` bytes on the wire went out; `message`
@@ -347,6 +432,9 @@ impl ObservedCall {
     pub(crate) fn sent(&self, message: Option<&[u8]>, size: usize) {
         if let Some(span) = &self.span {
             span.sent(message, size);
+        }
+        if let Some(socket) = self.tally.as_ref().and_then(|t| t.socket.as_ref()) {
+            socket.message_sent();
         }
     }
 
@@ -384,6 +472,13 @@ impl ObservedCall {
     }
 
     fn end_with(&mut self, status: &Status) {
+        if let Some(tally) = self.tally.take() {
+            let ok = status.code() == Code::Ok;
+            tally.calls.call_ended(ok);
+            if let Some(socket) = tally.socket {
+                socket.stream_ended(ok);
+            }
+        }
         if let Some(span) = self.span.take() {
             span.end(status, rt::now().saturating_duration_since(self.start));
         }
@@ -393,7 +488,7 @@ impl ObservedCall {
 #[cfg(feature = "server")]
 impl Drop for ObservedCall {
     fn drop(&mut self) {
-        if self.span.is_some() {
+        if self.span.is_some() || self.tally.is_some() {
             self.end_with(&Status::cancelled("the call was dropped"));
         }
     }

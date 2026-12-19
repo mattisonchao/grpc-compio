@@ -15,6 +15,7 @@ use tracing::Instrument;
 
 use super::listener::{Listener, ListenerOptions};
 use super::stream::ServerStream;
+use crate::channelz::SocketNode;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
 use crate::metadata::MetadataMap;
 use crate::request::{CallArrived, ConnectInfo};
@@ -198,7 +199,20 @@ impl Server {
     /// Has `observer` see every call start and end, for metrics and
     /// tracing. See [`CallObserver`].
     pub fn observer(mut self, observer: impl CallObserver) -> Self {
-        self.observer = Observer::new(observer);
+        self.observer.set(observer);
+        self
+    }
+
+    /// Reports this server to `channelz`: the server on each core it
+    /// serves on, with its calls, its listening socket, and its connections
+    /// with their streams and messages. Serve channelz itself with
+    /// `grpc-compio-channelz`. Without this, the server counts nothing.
+    ///
+    /// Calls handed to another core (see [`route_by`](Self::route_by)) count
+    /// on the server of the core that runs them, but not on the connection
+    /// they came in on.
+    pub fn channelz(mut self, channelz: &crate::channelz::Channelz) -> Self {
+        self.observer.set_channelz(channelz);
         self
     }
 
@@ -379,7 +393,7 @@ impl<S: Service> DynService for S {
 #[derive(Default, Clone)]
 pub(super) struct Routes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
-    observer: Observer,
+    pub(super) observer: Observer,
     authz: Vec<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
     pub(super) core: CoreRouting,
 }
@@ -472,6 +486,7 @@ impl Router {
         let port = listener
             .core_addr()
             .and_then(|addr| routes.core.register_port(addr.port()));
+        routes.observer.serve(listener.local_addr().ok());
         (Rc::new(routes), Rc::new(self.config), port)
     }
 }
@@ -524,10 +539,18 @@ pub(super) fn prepare<S: ServerStream>(
     Some((head, start.content_type, timeout.map(|t| arrived + t)))
 }
 
+/// Where a call came from, as far as the server knows: the span of the
+/// hand-off it came through, and its connection in channelz.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CallSource<'a> {
+    pub(super) parent: Option<&'a tracing::Span>,
+    pub(super) socket: Option<&'a SocketNode>,
+}
+
 /// Runs a checked call: on a task of its own when a service serves its
 /// path, otherwise answered `Unimplemented` at once. `open` is called (and
 /// its value kept until the call ends) only when the call runs. The call's
-/// span is a child of `parent` (for a handed call, the span current where
+/// span is a child of `from.parent` (for a handed call, the span current where
 /// it arrived), or else of the current span.
 pub(super) fn start_call<S: ServerStream, G: 'static>(
     mut head: http::request::Parts,
@@ -535,7 +558,7 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
     content_type: HeaderValue,
     deadline: Option<Instant>,
     routes: &Rc<Routes>,
-    parent: Option<&tracing::Span>,
+    from: CallSource<'_>,
     open: impl FnOnce() -> G,
 ) {
     let path = head.uri.path();
@@ -549,8 +572,10 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         .extensions
         .get::<CallArrived>()
         .map(|arrived| arrived.0);
-    let mut trace = CallTrace::server(path, peer, call_type, parent, arrived);
-    let observed = routes.observer.start(&mut head, call_type, deadline);
+    let mut trace = CallTrace::server(path, peer, call_type, from.parent, arrived);
+    let observed = routes
+        .observer
+        .start(&mut head, call_type, deadline, from.socket);
     // The authorization policy comes first: a denied client learns nothing
     // about which methods exist.
     let denied = crate::authz::check(&routes.authz, &head).err();
