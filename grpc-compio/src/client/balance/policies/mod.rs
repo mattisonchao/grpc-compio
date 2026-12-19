@@ -75,8 +75,10 @@
 #![allow(dead_code)]
 
 mod children;
+mod endpoint_sharding;
 mod endpoints;
 mod graceful_switch;
+mod lazy;
 mod least_request;
 mod outlier_detection;
 mod pick_first;
