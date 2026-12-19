@@ -13,3 +13,5 @@ pub mod client;
 pub mod resource;
 
 mod pb;
+#[cfg(test)]
+mod testing;
