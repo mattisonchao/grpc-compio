@@ -40,7 +40,9 @@ use serde_json::{Map, Value};
 
 pub use self::json::ServiceConfigError;
 use self::json::{Errors, field};
-pub use self::policy::{HedgingPolicy, MAX_ATTEMPTS_LIMIT, RetryPolicy, RetryThrottling};
+pub use self::policy::{
+    HedgingPolicy, InvalidRetryPolicy, MAX_ATTEMPTS_LIMIT, RetryPolicy, RetryThrottling,
+};
 pub use self::retry::{HedgingDecision, Pushback, RetryDecision, RetryState};
 pub use self::throttle::RetryThrottler;
 

@@ -65,6 +65,64 @@ pub struct RetryPolicy {
 }
 
 impl RetryPolicy {
+    /// A retry policy built in code, as a service config's `retryPolicy`
+    /// would give it: at most `max_attempts` attempts (counting the
+    /// original; more than [`MAX_ATTEMPTS_LIMIT`] counts as the limit),
+    /// backing off from `initial_backoff` by `backoff_multiplier` each retry
+    /// up to `max_backoff`, after a status in `retryable_status_codes`.
+    ///
+    /// It checks what the JSON parser checks: at least two attempts,
+    /// backoffs above zero, a positive finite multiplier, and at least one
+    /// retryable code.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use grpc_compio::Code;
+    /// use grpc_compio::client::service_config::RetryPolicy;
+    ///
+    /// let policy = RetryPolicy::new(
+    ///     3,
+    ///     Duration::from_millis(100),
+    ///     Duration::from_secs(1),
+    ///     2.0,
+    ///     [Code::Unavailable],
+    /// )?;
+    /// assert!(policy.is_retryable(Code::Unavailable));
+    /// # Ok::<(), grpc_compio::client::service_config::InvalidRetryPolicy>(())
+    /// ```
+    pub fn new(
+        max_attempts: u32,
+        initial_backoff: Duration,
+        max_backoff: Duration,
+        backoff_multiplier: f64,
+        retryable_status_codes: impl IntoIterator<Item = Code>,
+    ) -> Result<Self, InvalidRetryPolicy> {
+        if max_attempts < 2 {
+            return Err(InvalidRetryPolicy::TooFewAttempts(max_attempts));
+        }
+        if initial_backoff.is_zero() {
+            return Err(InvalidRetryPolicy::ZeroInitialBackoff);
+        }
+        if max_backoff.is_zero() {
+            return Err(InvalidRetryPolicy::ZeroMaxBackoff);
+        }
+        if !(backoff_multiplier.is_finite() && backoff_multiplier > 0.0) {
+            return Err(InvalidRetryPolicy::BadMultiplier(backoff_multiplier));
+        }
+        let retryable_status_codes: CodeSet = retryable_status_codes.into_iter().collect();
+        if retryable_status_codes.is_empty() {
+            return Err(InvalidRetryPolicy::NoRetryableCodes);
+        }
+        Ok(RetryPolicy {
+            max_attempts: max_attempts.min(MAX_ATTEMPTS_LIMIT),
+            initial_backoff,
+            max_backoff,
+            backoff_multiplier,
+            retryable_status_codes,
+        })
+    }
+
     /// The most attempts, counting the original call: from 2 up to
     /// [`MAX_ATTEMPTS_LIMIT`].
     pub fn max_attempts(&self) -> u32 {
@@ -95,6 +153,27 @@ impl RetryPolicy {
     pub fn is_retryable(&self, code: Code) -> bool {
         self.retryable_status_codes.contains(code)
     }
+}
+
+/// Why [`RetryPolicy::new`] refused a policy.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum InvalidRetryPolicy {
+    /// A retry policy makes at least two attempts.
+    #[error("a retry policy makes at least 2 attempts, not {0}")]
+    TooFewAttempts(u32),
+    /// The initial backoff must be greater than zero.
+    #[error("the initial backoff must be greater than 0")]
+    ZeroInitialBackoff,
+    /// The largest backoff must be greater than zero.
+    #[error("the largest backoff must be greater than 0")]
+    ZeroMaxBackoff,
+    /// The multiplier must be positive and finite.
+    #[error("the backoff multiplier must be positive and finite, not {0}")]
+    BadMultiplier(f64),
+    /// At least one status code must be retryable.
+    #[error("a retry policy needs at least one retryable status code")]
+    NoRetryableCodes,
 }
 
 /// How a method's calls are hedged: sent again, while earlier attempts are
@@ -323,4 +402,72 @@ fn code_from_name(name: &str) -> Option<Code> {
         .iter()
         .position(|n| n.eq_ignore_ascii_case(name))
         .map(|i| Code::from_i32(i as i32))
+}
+
+#[cfg(test)]
+mod built_in_code {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::client::service_config::ServiceConfig;
+
+    #[test]
+    fn retry_policy_built_in_code() {
+        let ms = Duration::from_millis;
+        let p = RetryPolicy::new(
+            9,
+            ms(100),
+            ms(1000),
+            2.0,
+            [Code::Unavailable, Code::Aborted],
+        )
+        .unwrap();
+        assert_eq!(p.max_attempts(), MAX_ATTEMPTS_LIMIT, "capped as from JSON");
+        assert_eq!((p.initial_backoff(), p.max_backoff()), (ms(100), ms(1000)));
+        assert_eq!(p.backoff_multiplier(), 2.0);
+        assert!(p.is_retryable(Code::Aborted) && !p.is_retryable(Code::Internal));
+        // The same policy as its JSON.
+        let json = ServiceConfig::parse(
+            r#"{"methodConfig": [{"name": [{}], "retryPolicy": {"maxAttempts": 9,
+                "initialBackoff": "0.1s", "maxBackoff": "1s", "backoffMultiplier": 2,
+                "retryableStatusCodes": ["UNAVAILABLE", "ABORTED"]}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            json.method_config("/a.B/C").unwrap().retry_policy(),
+            Some(&p)
+        );
+
+        let bad = |r: Result<RetryPolicy, InvalidRetryPolicy>| r.unwrap_err();
+        let codes = [Code::Unavailable];
+        assert_eq!(
+            bad(RetryPolicy::new(1, ms(1), ms(1), 2.0, codes)),
+            InvalidRetryPolicy::TooFewAttempts(1)
+        );
+        assert_eq!(
+            bad(RetryPolicy::new(2, ms(0), ms(1), 2.0, codes)),
+            InvalidRetryPolicy::ZeroInitialBackoff
+        );
+        assert_eq!(
+            bad(RetryPolicy::new(2, ms(1), ms(0), 2.0, codes)),
+            InvalidRetryPolicy::ZeroMaxBackoff
+        );
+        assert!(matches!(
+            bad(RetryPolicy::new(2, ms(1), ms(1), 0.0, codes)),
+            InvalidRetryPolicy::BadMultiplier(_)
+        ));
+        assert!(matches!(
+            bad(RetryPolicy::new(2, ms(1), ms(1), f64::NAN, codes)),
+            InvalidRetryPolicy::BadMultiplier(_)
+        ));
+        assert_eq!(
+            bad(RetryPolicy::new(2, ms(1), ms(1), 2.0, [])),
+            InvalidRetryPolicy::NoRetryableCodes
+        );
+        assert!(
+            InvalidRetryPolicy::NoRetryableCodes
+                .to_string()
+                .contains("retryable")
+        );
+    }
 }

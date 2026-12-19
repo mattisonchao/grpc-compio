@@ -188,6 +188,7 @@ use grpc_compio::codegen::{BoxStream as _, Pin as _, Rc as _, Stream as _};
 
 #[test]
 fn every_public_path_still_resolves() {}
+use grpc_compio::authz::AuthorizationPolicy as _;
 use grpc_compio::authz::Cidr as _;
 use grpc_compio::authz::HeaderMatch as _;
 use grpc_compio::authz::InvalidCidr as _;
@@ -226,9 +227,10 @@ use grpc_compio::client::ResolverBuilder as _;
 use grpc_compio::client::ResolverRegistry as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::TargetUri as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::service_config::InvalidRetryPolicy as _;
 use grpc_compio::credentials::AuthInfo as _;
 use grpc_compio::credentials::AuthType as _;
-use grpc_compio::credentials::SecurityLevel as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::BearerToken as _;
 #[cfg(feature = "client")]
@@ -239,6 +241,7 @@ use grpc_compio::credentials::CallInfo as _;
 use grpc_compio::credentials::ChannelCredentials as _;
 #[cfg(feature = "client")]
 use grpc_compio::credentials::InvalidToken as _;
+use grpc_compio::credentials::SecurityLevel as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::CertificateProvider as _;
 #[cfg(feature = "tls")]
@@ -257,4 +260,3 @@ use grpc_compio::transport::ServerNameCheck as _;
 use grpc_compio::transport::SubjectAltNames as _;
 #[cfg(all(feature = "tls", feature = "client"))]
 use grpc_compio::transport::TransportSecurity as _;
-use grpc_compio::authz::AuthorizationPolicy as _;
