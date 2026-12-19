@@ -48,19 +48,22 @@ fn split(path: &str) -> (&str, &str) {
 }
 
 impl CallTrace {
-    fn new(span: Span) -> Self {
-        let started = (!span.is_disabled()).then(rt::now);
+    /// `arrived` is when the call started, if not now.
+    fn new(span: Span, arrived: Option<Instant>) -> Self {
+        let started = (!span.is_disabled()).then(|| arrived.unwrap_or_else(rt::now));
         CallTrace { span, started }
     }
 
     /// The span of a server call to `path`. A call handed over from
     /// another core names that core's span (its connection's) as `parent`;
-    /// otherwise the span's parent is the current span.
+    /// otherwise the span's parent is the current span. Its duration counts
+    /// from `arrived`, when the request head arrived (as the deadline).
     pub(crate) fn server(
         path: &str,
         peer: Option<SocketAddr>,
         call_type: Option<CallType>,
         parent: Option<&Span>,
+        arrived: Option<Instant>,
     ) -> Self {
         macro_rules! server_span {
             ($($parent:tt)*) => {
@@ -80,7 +83,7 @@ impl CallTrace {
             Some(parent) => server_span!(parent: parent,),
             None => server_span!(),
         };
-        CallTrace::new(span)
+        CallTrace::new(span, arrived)
     }
 
     /// The span of a client call to `path`. Its target and peer are
@@ -96,7 +99,7 @@ impl CallTrace {
             grpc.code = Empty,
             duration_us = Empty,
         );
-        CallTrace::new(span)
+        CallTrace::new(span, None)
     }
 
     pub(crate) fn span(&self) -> &Span {
@@ -158,7 +161,7 @@ mod tests {
     #[test]
     fn disabled_spans_cost_no_clock_read() {
         // No subscriber: the span is disabled and nothing is recorded.
-        let mut trace = CallTrace::server("/pkg.Echo/Say", None, None, None);
+        let mut trace = CallTrace::server("/pkg.Echo/Say", None, None, None, None);
         assert!(trace.span().is_disabled());
         assert!(trace.started.is_none());
         trace.end(&Status::ok(""));

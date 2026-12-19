@@ -18,7 +18,7 @@ use super::listener::{Listener, ListenerOptions};
 use super::stream::ServerStream;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
 use crate::metadata::MetadataMap;
-use crate::request::ConnectInfo;
+use crate::request::{CallArrived, ConnectInfo};
 use crate::routing::redirect::CoreRouting;
 use crate::routing::{CoreGroup, CoreId, Placement};
 use crate::server::{
@@ -436,7 +436,11 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         .extensions
         .get::<ConnectInfo>()
         .and_then(|info| info.remote);
-    let mut trace = CallTrace::server(path, peer, call_type, parent);
+    let arrived = head
+        .extensions
+        .get::<CallArrived>()
+        .map(|arrived| arrived.0);
+    let mut trace = CallTrace::server(path, peer, call_type, parent, arrived);
     let observed = routes.observer.start(&mut head, call_type);
     match service {
         Some(service) => {

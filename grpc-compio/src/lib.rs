@@ -33,10 +33,12 @@
 //!   transport has one; `target` is the endpoint URI the client dialed.
 //!   When the call ends, `grpc.code` gets the final status code (as
 //!   [`Code`]'s name, such as `DeadlineExceeded`) and `duration_us` the
-//!   time since the call started, in microseconds. That includes calls that
-//!   end at their deadline, are cancelled, or that the client resets
-//!   (`Cancelled` on the server). A call that ends with an error also logs a
-//!   `DEBUG` event `call failed` with `grpc.code` and `grpc.message`.
+//!   time the call took, in microseconds; on the server, from when its
+//!   request head arrived, as its deadline and the `CallObserver` count.
+//!   That includes calls that end at their deadline, are cancelled, or that
+//!   the client resets (`Cancelled` on the server). A call that ends with an
+//!   error also logs a `DEBUG` event `call failed` with `grpc.code` and
+//!   `grpc.message`.
 //! - **Nesting.** A server handler runs inside its call's span, so the
 //!   handler's own events and spans nest under it, also when
 //!   [core routing](crate::routing) runs the call on another core. A server
