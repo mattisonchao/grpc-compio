@@ -274,6 +274,7 @@ async fn serve_connection(
         info: ConnectInfo {
             local: Some(local),
             remote: Some(remote),
+            auth: crate::credentials::AuthInfo::TLS,
         },
         peer_certs,
         routes,

@@ -24,6 +24,7 @@ use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits};
 use super::owner::core::{self as core, ConnId, CoreState};
 use super::shutdown::{Shutdown, Watch};
 use crate::codec::Chunk;
+use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
 use crate::rt;
 use crate::server::redirect::{Dispatched, Parcel};
@@ -245,8 +246,17 @@ async fn connection_task(
 ) {
     let _ended = ended;
     tracing::debug!("connection accepted");
+    let mut info = info;
+    if config.local_only {
+        if !info.is_local() {
+            tracing::debug!(remote = ?info.remote, "refused: local credentials need a local peer");
+            return;
+        }
+        info.auth = AuthInfo::local(info.remote.is_some());
+    }
     #[cfg(feature = "tls")]
     if let Some(tls) = config.tls.clone() {
+        info.auth = AuthInfo::TLS;
         let handshake = rt::timeout(tls.timeout(), tls.accept(stream));
         let (io, certs) = match goaway.until(handshake).await {
             None => {

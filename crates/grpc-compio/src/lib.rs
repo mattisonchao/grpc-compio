@@ -86,6 +86,7 @@ pub mod client;
 pub mod codec;
 #[doc(hidden)]
 pub mod codegen;
+pub mod credentials;
 pub mod routing;
 #[doc(hidden)]
 pub mod rt;

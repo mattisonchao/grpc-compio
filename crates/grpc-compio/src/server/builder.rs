@@ -50,6 +50,8 @@ pub(super) struct Config {
     pub(super) alt_svc: Option<HeaderValue>,
     #[cfg(feature = "tls")]
     pub(super) tls: Option<crate::transport::tls::ServerTls>,
+    /// Local credentials: only peers on this machine.
+    pub(super) local_only: bool,
 }
 
 impl Default for Config {
@@ -71,6 +73,7 @@ impl Default for Config {
             alt_svc: None,
             #[cfg(feature = "tls")]
             tls: None,
+            local_only: false,
         }
     }
 }
@@ -201,6 +204,21 @@ impl Server {
     ) -> Result<Self, Error> {
         self.config.tls = Some(config.build()?);
         Ok(self)
+    }
+
+    /// Local credentials: serves only peers on this machine, over a Unix
+    /// domain socket, an in-process transport or loopback TCP, and closes
+    /// any other connection as soon as it is accepted.
+    ///
+    /// Handlers see [`AuthType::Local`](crate::credentials::AuthType::Local)
+    /// through [`Request::auth_info`](crate::Request::auth_info), with
+    /// privacy and integrity on Unix sockets and in-process transports, and
+    /// no security on loopback TCP, as gRPC rates them. With
+    /// [`tls_config`](Self::tls_config) as well, connections still use TLS
+    /// and report it.
+    pub fn local_credentials(mut self) -> Self {
+        self.config.local_only = true;
+        self
     }
 
     /// Adds a service and returns a router to add more and serve.

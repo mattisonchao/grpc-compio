@@ -188,6 +188,15 @@ impl<T> Request<T> {
         self.extensions.get()
     }
 
+    /// On the server, how the connection this call arrived on is secured:
+    /// plaintext, TLS or local credentials, and the
+    /// [`SecurityLevel`](crate::credentials::SecurityLevel) that gives.
+    ///
+    /// `None` on the client side.
+    pub fn auth_info(&self) -> Option<crate::credentials::AuthInfo> {
+        self.connect_info().map(|info| info.auth)
+    }
+
     /// On a TLS server, the certificate chain the client presented, leaf
     /// certificate first.
     ///
@@ -441,6 +450,19 @@ pub(crate) struct CallArrived(pub(crate) Instant);
 pub(crate) struct ConnectInfo {
     pub(crate) local: Option<SocketAddr>,
     pub(crate) remote: Option<SocketAddr>,
+    /// How the connection is secured.
+    pub(crate) auth: crate::credentials::AuthInfo,
+}
+
+impl ConnectInfo {
+    /// Whether the peer is on this machine: a Unix socket or in-process
+    /// connection (no addresses), or loopback TCP.
+    pub(crate) fn is_local(&self) -> bool {
+        match self.remote {
+            None => true,
+            Some(remote) => remote.ip().is_loopback(),
+        }
+    }
 }
 
 /// The client certificate chain of a TLS connection, put in each request's
@@ -524,11 +546,14 @@ mod tests {
         assert_eq!(request.deadline(), Some(at));
 
         let remote = "10.1.2.3:4444".parse().unwrap();
+        assert!(request.auth_info().is_none());
         request.extensions_mut().insert(ConnectInfo {
             local: None,
             remote: Some(remote),
+            auth: crate::credentials::AuthInfo::TLS,
         });
         assert_eq!(request.remote_addr(), Some(remote));
+        assert_eq!(request.auth_info(), Some(crate::credentials::AuthInfo::TLS));
         assert!(request.local_addr().is_none());
     }
 

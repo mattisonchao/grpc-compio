@@ -261,6 +261,7 @@ impl Listener {
         let info = ConnectInfo {
             local: Some(stream.local_addr()),
             remote: Some(peer),
+            ..ConnectInfo::default()
         };
         Ok((Conn::Tcp(stream), info))
     }

@@ -135,6 +135,15 @@ impl Call {
             .and_then(|i| i.remote)
     }
 
+    /// How the call's connection is secured: as
+    /// [`Request::auth_info`](crate::Request::auth_info).
+    pub fn auth_info(&self) -> Option<crate::credentials::AuthInfo> {
+        self.head
+            .extensions
+            .get::<crate::request::ConnectInfo>()
+            .map(|i| i.auth)
+    }
+
     /// The client's certificate chain, leaf first, on a server with TLS: as
     /// [`Request::peer_certs`](crate::Request::peer_certs).
     #[cfg(feature = "tls")]
