@@ -111,18 +111,10 @@ impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
     }
 
     async fn call(&self, mut call: Call) -> Status {
-        let (headers, extensions) = call.take_parts();
-        let mut request = Request::from_parts(MetadataMap::from_headers(headers), extensions, ());
-        if let Some(deadline) = call.deadline() {
-            request.set_deadline(deadline);
+        match intercept(&*self.interceptor, &mut call).await {
+            Ok(()) => self.inner.call(call).await,
+            Err(status) => status,
         }
-        let request = match self.interceptor.call(request).await {
-            Ok(request) => request,
-            Err(status) => return status,
-        };
-        let (metadata, extensions, ()) = request.into_parts();
-        call.set_parts(metadata.into_headers(), extensions);
-        self.inner.call(call).await
     }
 }
 
@@ -137,4 +129,63 @@ impl<S: GrpcService, I: Interceptor> GrpcService for InterceptedService<S, I> {
         let request = self.interceptor.call(request).await?;
         self.inner.call(path, request, max_response_size).await
     }
+}
+
+/// An [`Interceptor`] as a layer: on a server
+/// ([`Server::layer`](crate::transport::Server::layer)) it checks every
+/// call the router serves, where [`InterceptedService`] wraps one service;
+/// on a channel ([`Channel::layer`](crate::client::Channel::layer)) it
+/// checks every call the channel makes.
+///
+/// ```
+/// use grpc_compio::service::Intercept;
+/// use grpc_compio::{Request, Status};
+///
+/// fn check(request: Request<()>) -> Result<Request<()>, Status> {
+///     match request.metadata().get("authorization") {
+///         Some(_) => Ok(request),
+///         None => Err(Status::unauthenticated("no token")),
+///     }
+/// }
+///
+/// let server = grpc_compio::transport::Server::builder().layer(Intercept(check));
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Intercept<I>(pub I);
+
+#[cfg(feature = "server")]
+impl<I: Interceptor> super::Layer for Intercept<I> {
+    async fn call(&self, mut call: Call, next: super::Next<'_>) -> Status {
+        match intercept(&self.0, &mut call).await {
+            Ok(()) => next.run(call).await,
+            Err(status) => status,
+        }
+    }
+}
+
+#[cfg(feature = "client")]
+impl<I: Interceptor> super::ClientLayer for Intercept<I> {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        next: super::ClientNext<'_>,
+    ) -> Result<ClientStream, Status> {
+        let request = self.0.call(request).await?;
+        next.run(path, request).await
+    }
+}
+
+/// Runs `interceptor` on the metadata, extensions and deadline of `call`,
+/// and puts back what it returns.
+#[cfg(feature = "server")]
+async fn intercept(interceptor: &impl Interceptor, call: &mut Call) -> Result<(), Status> {
+    let (headers, extensions) = call.take_parts();
+    let mut request = Request::from_parts(MetadataMap::from_headers(headers), extensions, ());
+    if let Some(deadline) = call.deadline() {
+        request.set_deadline(deadline);
+    }
+    let (metadata, extensions, ()) = interceptor.call(request).await?.into_parts();
+    call.set_parts(metadata.into_headers(), extensions);
+    Ok(())
 }
