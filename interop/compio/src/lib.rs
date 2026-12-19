@@ -52,6 +52,18 @@ impl Flags {
     }
 }
 
+/// A file of the interop test certificates (gRPC's `ca.pem`, `server1.pem`,
+/// `server1.key`), from the directory `--test_certs_dir` names.
+/// scripts/interop/http3.sh takes them from the grpc-dotnet image.
+pub fn test_cert(flags: &Flags, file: &str) -> Result<Vec<u8>, String> {
+    let dir = flags.str("test_certs_dir", "");
+    if dir.is_empty() {
+        return Err("TLS needs --test_certs_dir with the interop test certificates".into());
+    }
+    let path = std::path::Path::new(dir).join(file);
+    std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// A payload of `size` zero bytes, as the interop cases use.
 pub fn payload(size: i32) -> pb::Payload {
     pb::Payload {

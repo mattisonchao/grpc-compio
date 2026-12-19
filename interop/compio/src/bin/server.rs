@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! interop-server --port=10000 [--max_concurrent_streams=N] [--health_status=NOT_SERVING]
+//!   [--use_tls --test_certs_dir=DIR [--port_http3=PORT]]
 //! ```
 
 use std::collections::VecDeque;
@@ -13,7 +14,7 @@ use std::time::Duration;
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::transport::Server;
+use grpc_compio::transport::{Identity, Router, Server, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status};
 
 use grpc_compio_health::{HealthReporter, HealthServer, ServingStatus};
@@ -23,7 +24,7 @@ use grpc_compio_interop::pb::{
     StreamingInputCallRequest, StreamingInputCallResponse, StreamingOutputCallRequest,
     StreamingOutputCallResponse,
 };
-use grpc_compio_interop::{Flags, payload, pb};
+use grpc_compio_interop::{Flags, payload, pb, test_cert};
 use grpc_compio_reflection::server::Builder;
 
 const ECHO_INITIAL: &str = "x-grpc-test-echo-initial";
@@ -255,10 +256,9 @@ struct Duplex {
 #[compio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let flags = Flags::from_env()?;
-    if flags.bool("use_tls", false) {
-        return Err("--use_tls is not supported".into());
-    }
     let port: u16 = flags.num("port", 10000)?;
+    // HTTP/3 on this UDP port as well (grpc-dotnet's flag); needs --use_tls.
+    let port_http3: u16 = flags.num("port_http3", 0)?;
     // max_concurrent_streams_connection_scaling needs a server that allows
     // two streams per connection (validate.sh passes 2).
     let max_streams: u32 = flags.num("max_concurrent_streams", 0)?;
@@ -276,15 +276,49 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .register_encoded_file_descriptor_set(pb::FILE_DESCRIPTOR_SET)
         .register_encoded_file_descriptor_set(grpc_compio_health::pb::FILE_DESCRIPTOR_SET)
         .build()?;
+    // gRPC's interop servers present the interop test certificate
+    // (server1) with --use_tls.
+    let tls = if flags.bool("use_tls", false) {
+        let identity = Identity::from_pem(
+            test_cert(&flags, "server1.pem")?,
+            test_cert(&flags, "server1.key")?,
+        );
+        Some(ServerTlsConfig::new().identity(identity))
+    } else {
+        None
+    };
+    if port_http3 != 0 && tls.is_none() {
+        return Err("--port_http3 needs --use_tls".into());
+    }
+    let router = || -> Result<Router, Box<dyn std::error::Error>> {
+        let mut server =
+            Server::builder().max_concurrent_streams((max_streams > 0).then_some(max_streams));
+        if let Some(tls) = &tls {
+            server = server.tls_config(tls.clone())?;
+        }
+        Ok(server
+            .add_service(TestServiceServer::new(Interop))
+            .add_service(HealthServer::new(health.service()))
+            .add_service(reflection.v1())
+            .add_service(reflection.v1alpha()))
+    };
     let addr: SocketAddr = format!("[::]:{port}").parse()?;
     eprintln!("grpc-compio interop server listening on {addr}");
-    Server::builder()
-        .max_concurrent_streams((max_streams > 0).then_some(max_streams))
-        .add_service(TestServiceServer::new(Interop))
-        .add_service(HealthServer::new(health.service()))
-        .add_service(reflection.v1())
-        .add_service(reflection.v1alpha())
-        .serve(addr)
-        .await?;
-    Ok(())
+    let h2 = router()?.serve(addr);
+    if port_http3 == 0 {
+        h2.await?;
+        return Ok(());
+    }
+    #[cfg(grpc_compio_sim)]
+    return Err("HTTP/3 is not available under the deterministic simulator".into());
+    #[cfg(not(grpc_compio_sim))]
+    {
+        let udp: SocketAddr = format!("[::]:{port_http3}").parse()?;
+        eprintln!("grpc-compio interop server listening on {udp} (HTTP/3)");
+        let h3 = router()?.serve_http3(udp);
+        let (h2, h3) = futures_util::future::join(h2, h3).await;
+        h2?;
+        h3?;
+        Ok(())
+    }
 }

@@ -14,6 +14,7 @@ use futures_util::future::{Either, select};
 use futures_util::stream;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
+use grpc_compio::transport::{Certificate, ClientTlsConfig};
 use grpc_compio::{Code, Request, Status};
 
 use grpc_compio_interop::pb::test_service_client::TestServiceClient;
@@ -426,9 +427,7 @@ async fn soak(endpoint: &Endpoint, c: &Client, flags: &Flags, new_channel: bool)
 }
 
 async fn run(flags: &Flags) -> CaseResult {
-    if flags.bool("use_tls", false) {
-        return Err("--use_tls is not supported".into());
-    }
+    let tls = flags.bool("use_tls", false);
     let host = flags.str("server_host", "localhost");
     let port: u16 = flags.num("server_port", 10000)?;
     let case = flags.str("test_case", "large_unary");
@@ -437,8 +436,26 @@ async fn run(flags: &Flags) -> CaseResult {
     } else {
         host.to_string()
     };
-    let endpoint =
-        Endpoint::from_shared(format!("http://{host}:{port}")).map_err(|e| e.to_string())?;
+    let scheme = if tls { "https" } else { "http" };
+    let mut endpoint =
+        Endpoint::from_shared(format!("{scheme}://{host}:{port}")).map_err(|e| e.to_string())?;
+    if tls {
+        // gRPC's interop clients trust the interop test CA with
+        // --use_test_ca; ours reads it from --test_certs_dir.
+        if !flags.bool("use_test_ca", false) {
+            return Err("--use_tls needs --use_test_ca (no system roots here)".into());
+        }
+        let ca = grpc_compio_interop::test_cert(flags, "ca.pem")?;
+        let mut config = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(ca));
+        let name = flags.str("server_host_override", "");
+        if !name.is_empty() {
+            config = config.domain_name(name);
+        }
+        endpoint = endpoint.tls_config(config).map_err(|e| e.to_string())?;
+    }
+    if flags.bool("use_http3", false) {
+        endpoint = endpoint.http3(true);
+    }
     let endpoint = match max_connections(flags.str("service_config_json", "")) {
         Some(max) => endpoint.max_connections(max),
         None => endpoint,
