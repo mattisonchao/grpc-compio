@@ -15,7 +15,7 @@ use std::task::{Context, Poll, ready};
 use std::time::Instant;
 
 use bytes::Bytes;
-use http::{HeaderMap, Method, Request, StatusCode, Uri};
+use http::{HeaderMap, Request, StatusCode};
 
 use super::transport::{CallStream, OpenFuture, Reset};
 use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox};
@@ -24,11 +24,13 @@ use crate::request::CancellationHandle;
 use crate::trace::CallTrace;
 use crate::{Code, Status, rt};
 
-/// The most request bytes a call keeps to retry a refused stream; a call
-/// that sends more is not retried.
-const REPLAY_LIMIT: usize = 64 * 1024;
+mod retrying;
 
-/// Opens a call's stream again, for a transparent retry.
+use self::retrying::Retrying;
+pub(crate) use self::retrying::{RetryOptions, Throttle};
+
+/// Opens another attempt of a call: a retry, a hedged attempt, or a
+/// transparent retry.
 pub(crate) trait Reopen {
     fn reopen(&self, head: Request<()>) -> OpenFuture;
 }
@@ -39,9 +41,9 @@ pub(crate) struct CallOptions {
     /// The longest response message.
     pub(crate) max_message_len: usize,
     pub(crate) cancel: Option<CancellationHandle>,
-    /// How to open the stream again if the server refuses it, and the head
-    /// it was opened with.
-    pub(crate) retry: Option<(Rc<dyn Reopen>, Uri, HeaderMap)>,
+    /// How the call makes more attempts (retries, hedging, and transparent
+    /// retries of a refused stream) before it commits to one.
+    pub(crate) retry: Option<RetryOptions>,
     /// The longest request message the call may send.
     pub(crate) max_request_len: Option<usize>,
     /// Sees the response headers before the caller; an error fails the
@@ -86,8 +88,6 @@ enum Sending {
 
 enum Receiving {
     Head,
-    /// Opening the stream again after the server refused it.
-    Reopening(OpenFuture),
     Body,
     Trailers,
     Done,
@@ -95,15 +95,6 @@ enum Receiving {
 
 /// A hook run at the end of the call.
 type Hook = Box<dyn FnOnce(&Status)>;
-
-/// The request, kept for a transparent retry until the response head comes.
-struct Replay {
-    reopen: Rc<dyn Reopen>,
-    uri: Uri,
-    headers: HeaderMap,
-    sent: Vec<(Bytes, bool)>,
-    bytes: usize,
-}
 
 struct Call {
     stream: Box<dyn CallStream>,
@@ -117,7 +108,10 @@ struct Call {
     status: Option<Status>,
     hooks: Vec<Hook>,
     cancel: Option<CancellationHandle>,
-    replay: Option<Replay>,
+    /// Its attempts, until it commits to one.
+    retrying: Option<Retrying>,
+    /// The channel's retry throttling, which a successful call refills.
+    throttle: Option<Throttle>,
     deadline: Option<Instant>,
     max_request_len: Option<usize>,
     on_headers: Option<HeadersHook>,
@@ -130,13 +124,8 @@ struct Call {
 
 impl ClientStream {
     pub(crate) fn new(stream: Box<dyn CallStream>, options: CallOptions) -> Self {
-        let replay = options.retry.map(|(reopen, uri, headers)| Replay {
-            reopen,
-            uri,
-            headers,
-            sent: Vec::new(),
-            bytes: 0,
-        });
+        let throttle = options.retry.as_ref().map(|r| r.throttle.clone());
+        let retrying = options.retry.map(Retrying::new);
         ClientStream {
             deadline: options.deadline,
             call: RefCell::new(Call {
@@ -150,7 +139,8 @@ impl ClientStream {
                 status: None,
                 hooks: Vec::new(),
                 cancel: options.cancel,
-                replay,
+                retrying,
+                throttle,
                 deadline: options.deadline,
                 released_early: 0,
                 trace: None,
@@ -204,8 +194,14 @@ impl ClientStream {
                 ));
                 return Err(call.abort(status, Reset::Cancel));
             }
-            call.record(&message, compressed);
-            call.outbox.push(message, compressed)?;
+            let to_primary = call.buffer_message(&message, compressed);
+            if call.sending != Sending::Open {
+                // The buffer overflowed and the call failed.
+                return Err(call.send_error());
+            }
+            if to_primary {
+                call.outbox.push(message, compressed)?;
+            }
             call.outbox.is_full()
         };
         if full {
@@ -373,31 +369,30 @@ impl Call {
         }
     }
 
-    /// Keeps a sent message for a transparent retry, while it is small.
-    fn record(&mut self, message: &Bytes, compressed: bool) {
-        if let Some(replay) = &mut self.replay {
-            // Each message counts with its prefix, so many empty ones fill it too.
-            replay.bytes += crate::codec::HEADER_SIZE + message.len();
-            if replay.bytes > REPLAY_LIMIT {
-                self.replay = None;
-            } else {
-                replay.sent.push((message.clone(), compressed));
-            }
-        }
-    }
-
     fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Status>> {
         while let Some(len) = self.outbox.next_len() {
+            if self.awaiting_attempt() {
+                // Kept in the replay buffer for the next attempt.
+                self.outbox.clear();
+                break;
+            }
             if self.sending == Sending::Gone {
                 return Poll::Ready(Err(self.send_error()));
             }
-            if ready!(self.stream.poll_capacity(cx, len)).is_err() {
-                self.sending = Sending::Gone;
-                continue;
-            }
-            if let Some(chunk) = self.outbox.pop()
-                && self.stream.send_data(chunk).is_err()
-            {
+            let sent = match ready!(self.stream.poll_capacity(cx, len)) {
+                Ok(()) => self
+                    .outbox
+                    .pop()
+                    .is_none_or(|chunk| self.stream.send_data(chunk).is_ok()),
+                Err(_) => false,
+            };
+            if !sent {
+                if self.retries_sends() {
+                    // Another attempt may replay it; the response side
+                    // learns how this one failed.
+                    self.outbox.clear();
+                    break;
+                }
                 self.sending = Sending::Gone;
             }
         }
@@ -406,6 +401,13 @@ impl Call {
 
     fn close_send(&mut self) {
         if self.sending != Sending::Open {
+            return;
+        }
+        self.close_buffered();
+        if self.awaiting_attempt() {
+            // The next attempt replays the request, ended.
+            self.outbox.clear();
+            self.sending = Sending::Closed;
             return;
         }
         // Back to back: the transport holds what it can't send yet.
@@ -437,7 +439,16 @@ impl Call {
             return ended.clone();
         }
         self.status = Some(status.clone());
-        self.replay = None;
+        self.drop_attempts();
+        if status.code() == Code::Ok
+            && let Some(throttle) = &self.throttle
+        {
+            let mut throttler = throttle.get();
+            if let Some(t) = &mut throttler {
+                t.record_success();
+            }
+            throttle.set(throttler);
+        }
         if let Some(trace) = &mut self.trace {
             trace.end(&status);
         }
@@ -484,70 +495,25 @@ impl Call {
         Some(self.abort(Status::cancelled("the call was cancelled"), Reset::Cancel))
     }
 
-    /// Whether a refused stream can be opened again: once, with the whole
-    /// request kept.
-    fn take_replay(&mut self) -> Option<Replay> {
-        if self.sending == Sending::Closed && self.status.is_none() {
-            self.replay.take()
-        } else {
-            None
-        }
-    }
-
     /// Ready once the response head has been handled.
     fn poll_head(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Status>> {
-        loop {
-            match &mut self.receiving {
-                Receiving::Head => match ready!(self.stream.poll_head(cx, false)) {
-                    Ok(head) => {
-                        self.replay = None;
-                        return Poll::Ready(self.on_head(
-                            head.status,
-                            head.headers,
-                            head.end_stream,
-                        ));
-                    }
-                    Err(status) => {
-                        if self.stream.refused()
-                            && let Some(replay) = self.take_replay()
-                        {
-                            tracing::debug!(%status, "the server refused the stream; opening it again");
-                            let mut head = Request::new(());
-                            *head.method_mut() = Method::POST;
-                            *head.uri_mut() = replay.uri.clone();
-                            *head.headers_mut() = replay.headers.clone();
-                            let reopening = replay.reopen.reopen(head);
-                            // Kept until the new stream is up.
-                            self.replay = Some(replay);
-                            self.receiving = Receiving::Reopening(reopening);
-                            continue;
-                        }
-                        return Poll::Ready(Err(self.fail(status)));
-                    }
-                },
-                Receiving::Reopening(reopening) => match ready!(reopening.as_mut().poll(cx)) {
-                    Ok(stream) => {
-                        self.stream = stream;
-                        self.receiving = Receiving::Head;
-                        if let Some(replay) = self.replay.take() {
-                            self.outbox.clear();
-                            for (message, compressed) in replay.sent {
-                                self.outbox.push(message, compressed)?;
-                            }
-                        }
-                        self.sending = Sending::Open;
-                        self.close_send();
-                    }
-                    Err(status) => return Poll::Ready(Err(self.fail(status))),
-                },
-                Receiving::Body | Receiving::Trailers => return Poll::Ready(Ok(())),
-                Receiving::Done => {
-                    return Poll::Ready(match &self.status {
-                        Some(status) if status.code() != Code::Ok => Err(status.clone()),
-                        _ => Ok(()),
-                    });
-                }
+        match &self.receiving {
+            Receiving::Head => {
+                let head = if self.retrying.is_some() {
+                    ready!(self.poll_attempts(cx))
+                } else {
+                    ready!(self.stream.poll_head(cx, false))
+                };
+                Poll::Ready(match head {
+                    Ok(head) => self.on_head(head.status, head.headers, head.end_stream),
+                    Err(status) => Err(self.fail(status)),
+                })
             }
+            Receiving::Body | Receiving::Trailers => Poll::Ready(Ok(())),
+            Receiving::Done => Poll::Ready(match &self.status {
+                Some(status) if status.code() != Code::Ok => Err(status.clone()),
+                _ => Ok(()),
+            }),
         }
     }
 
@@ -666,7 +632,7 @@ impl Call {
                         _ => Ok(None),
                     });
                 }
-                Receiving::Head | Receiving::Reopening(_) => unreachable!("the head was handled"),
+                Receiving::Head => unreachable!("the head was handled"),
             }
         }
     }

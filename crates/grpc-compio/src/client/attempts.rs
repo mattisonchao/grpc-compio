@@ -41,9 +41,6 @@ pub(crate) enum Policy {
 /// How far a failed attempt got, for transparent retries (gRFC A6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reached {
-    /// The attempt never left the client (no stream was opened): it may be
-    /// retried transparently any number of times.
-    NotSent,
     /// The server refused the stream before its application saw it
     /// (`REFUSED_STREAM`, or a GOAWAY that excludes it): it may be retried
     /// transparently once per call.
@@ -52,13 +49,13 @@ pub(crate) enum Reached {
     Server,
 }
 
-/// How an attempt ended.
+/// How an attempt failed: with `status` (not `OK`), having got as far as
+/// `reached`. (An attempt that ends with `OK` commits the call, through
+/// [`Attempts::on_headers`].)
 #[derive(Clone, Debug)]
-pub(crate) enum Ended {
-    /// With `OK`.
-    Ok,
-    /// With this status (not `OK`), having got as far as `reached`.
-    Failed { status: Status, reached: Reached },
+pub(crate) struct Failure {
+    pub(crate) status: Status,
+    pub(crate) reached: Reached,
 }
 
 /// What the call should do.
@@ -178,11 +175,13 @@ impl Attempts {
     }
 
     /// The attempt the call committed to, if it has.
+    #[cfg(test)]
     pub(crate) fn committed(&self) -> Option<u32> {
         self.committed
     }
 
     /// Attempts started so far, transparent retries included.
+    #[cfg(test)]
     pub(crate) fn started(&self) -> u32 {
         self.attempts.len() as u32
     }
@@ -200,11 +199,11 @@ impl Attempts {
         self.commit(attempt)
     }
 
-    /// Attempt `attempt` ended.
-    pub(crate) fn on_ended(
+    /// Attempt `attempt` failed.
+    pub(crate) fn on_failed(
         &mut self,
         attempt: u32,
-        ended: Ended,
+        failure: Failure,
         now: Instant,
         mut ctx: Ctx<'_>,
     ) -> Vec<Action> {
@@ -212,27 +211,10 @@ impl Attempts {
             return Vec::new();
         }
         self.attempts[attempt as usize] = Phase::Done;
-        if let Some(committed) = self.committed {
-            if committed == attempt
-                && matches!(ended, Ended::Ok)
-                && let Some(t) = ctx.throttler()
-            {
-                t.record_success();
-            }
+        if self.is_settled() {
             return Vec::new();
         }
-        if self.failed {
-            return Vec::new();
-        }
-        let (status, reached) = match ended {
-            Ended::Ok => {
-                if let Some(t) = ctx.throttler() {
-                    t.record_success();
-                }
-                return self.commit(attempt);
-            }
-            Ended::Failed { status, reached } => (status, reached),
-        };
+        let Failure { status, reached } = failure;
 
         if self.transparent_retry(reached) {
             self.last_failure = Some(status);
@@ -344,7 +326,6 @@ impl Attempts {
     /// transparently, using up the one retry of an unprocessed attempt.
     fn transparent_retry(&mut self, reached: Reached) -> bool {
         match reached {
-            Reached::NotSent => true,
             Reached::Unprocessed if !self.used_unprocessed_retry => {
                 self.used_unprocessed_retry = true;
                 true

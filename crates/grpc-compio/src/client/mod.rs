@@ -9,7 +9,6 @@
 // HTTP/3 discovery through alt-svc; sans-IO, so tested on every runtime.
 #[cfg_attr(not(all(feature = "http3", not(grpc_compio_sim))), allow(dead_code))]
 mod alt_svc;
-#[allow(dead_code)] // Drives calls once retries are wired into them.
 mod attempts;
 mod balance;
 mod call;
@@ -27,7 +26,6 @@ mod http2;
 mod http3;
 mod idle;
 mod owner;
-#[allow(dead_code)] // Used by calls once retries are wired in.
 mod replay;
 mod resolver;
 pub mod service_config;

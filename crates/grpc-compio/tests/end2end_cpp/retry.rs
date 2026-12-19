@@ -1,0 +1,410 @@
+//! Retries and hedging (gRFC A6) on real calls, from the service config:
+//! backoff and maxAttempts, the statuses retried, pushback, replay of the
+//! request, commit points, the replay buffer limit, hedged attempts and
+//! retry throttling. Runs on compio and under the deterministic runtime.
+
+mod common;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use common::script::*;
+use common::*;
+use grpc_compio::client::service_config::ServiceConfig;
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
+use grpc_compio::codec::ProstCodec;
+use grpc_compio::server::Call;
+use grpc_compio::transport::Server;
+use grpc_compio::{Code, Request, Status, rt};
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct Blob {
+    #[prost(bytes = "vec", tag = "1")]
+    data: Vec<u8>,
+}
+
+const MS: Duration = Duration::from_millis(1);
+
+/// What one attempt did, as the server saw it.
+#[derive(Clone, Debug, Default)]
+struct Attempt {
+    /// Its `grpc-previous-rpc-attempts`.
+    previous: Option<String>,
+    /// The request messages it read.
+    messages: Vec<Bytes>,
+    /// Whether its handler ran to the end (else it was cancelled).
+    finished: bool,
+}
+
+/// How the server answers attempt `n` (from 0).
+#[derive(Clone, Copy, Debug)]
+enum Answer {
+    /// Read the request, reply with one message, OK.
+    Ok,
+    /// Read the request, fail with this code (Trailers-Only).
+    Fail(Code),
+    /// Fail UNAVAILABLE with this `grpc-retry-pushback-ms`.
+    Pushback(&'static str),
+    /// Send the response headers, then fail UNAVAILABLE.
+    HeadersThenFail,
+    /// Wait this long, then reply OK.
+    SlowOk(Duration),
+}
+
+type Attempts = Rc<RefCell<Vec<Attempt>>>;
+
+/// Serves `e2e.Core`, answering attempt `n` with `script(n)`.
+async fn serve(script_of: impl Fn(usize) -> Answer + 'static) -> (Running, Attempts) {
+    let attempts = Attempts::default();
+    let seen = attempts.clone();
+    let script_of = Rc::new(script_of);
+    let running = start(
+        script(move |call| handle(call, seen.clone(), script_of.clone())),
+        Server::builder(),
+    )
+    .await;
+    (running, attempts)
+}
+
+async fn handle(
+    mut call: Call,
+    attempts: Attempts,
+    script_of: Rc<dyn Fn(usize) -> Answer>,
+) -> Status {
+    let n = {
+        let mut attempts = attempts.borrow_mut();
+        attempts.push(Attempt {
+            previous: call
+                .headers()
+                .get("grpc-previous-rpc-attempts")
+                .map(|v| v.to_str().unwrap().to_owned()),
+            ..Attempt::default()
+        });
+        attempts.len() - 1
+    };
+    let answer = script_of(n);
+    if let Answer::SlowOk(delay) = answer {
+        rt::sleep(delay).await;
+    }
+    if let Answer::HeadersThenFail = answer {
+        call.responses.send_headers();
+        rt::sleep(10 * MS).await;
+        attempts.borrow_mut()[n].finished = true;
+        return Status::unavailable("after the headers");
+    }
+    while let Ok(Some(message)) = call.requests.next().await {
+        attempts.borrow_mut()[n].messages.push(message);
+    }
+    attempts.borrow_mut()[n].finished = true;
+    match answer {
+        Answer::Ok | Answer::SlowOk(_) => {
+            let reply = framed_msg(&Blob {
+                data: vec![n as u8],
+            });
+            let _ = call.responses.send(reply.slice(5..)).await;
+            Status::ok("")
+        }
+        Answer::Fail(code) => Status::new(code, format!("attempt {n}")),
+        Answer::Pushback(ms) => {
+            let mut status = Status::unavailable(format!("attempt {n}"));
+            status
+                .metadata_mut()
+                .insert("grpc-retry-pushback-ms", ms.parse().unwrap());
+            status
+        }
+        Answer::HeadersThenFail => unreachable!(),
+    }
+}
+
+const RETRY: &str = r#""retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.05s",
+    "maxBackoff": "0.2s", "backoffMultiplier": 2,
+    "retryableStatusCodes": ["UNAVAILABLE", "RESOURCE_EXHAUSTED"]}"#;
+
+const HEDGE: &str = r#""hedgingPolicy": {"maxAttempts": 3, "hedgingDelay": "0.05s",
+    "nonFatalStatusCodes": ["UNAVAILABLE"]}"#;
+
+fn with_config(running: &Running, policy: &str, throttling: Option<&str>) -> Channel {
+    with_config_and(running, policy, throttling, |e| e)
+}
+
+fn with_config_and(
+    running: &Running,
+    policy: &str,
+    throttling: Option<&str>,
+    tune: impl FnOnce(Endpoint) -> Endpoint,
+) -> Channel {
+    let throttling = throttling.map_or(String::new(), |t| format!(r#", "retryThrottling": {t}"#));
+    let config = ServiceConfig::parse(&format!(
+        r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {policy}}}]{throttling}}}"#
+    ))
+    .unwrap();
+    let endpoint = Endpoint::from_shared(format!("http://{}", running.addr))
+        .unwrap()
+        .service_config(config);
+    Channel::from_endpoint(tune(endpoint))
+}
+
+/// A unary call sending `len` bytes; the reply's byte is the attempt that
+/// answered.
+async fn unary(channel: &Channel, len: usize) -> Result<u8, Status> {
+    Client::new(channel.clone())
+        .unary(
+            Request::new(Blob { data: vec![7; len] }),
+            &path("Call"),
+            ProstCodec::<Blob, Blob>::default(),
+        )
+        .await
+        .map(|r| r.into_inner().data[0])
+}
+
+fn previous(attempts: &Attempts) -> Vec<Option<String>> {
+    attempts
+        .borrow()
+        .iter()
+        .map(|a| a.previous.clone())
+        .collect()
+}
+
+#[test]
+fn retries_until_an_attempt_succeeds() {
+    rt::test(|| async {
+        let (server, attempts) = serve(|n| {
+            if n < 2 {
+                Answer::Fail(Code::Unavailable)
+            } else {
+                Answer::Ok
+            }
+        })
+        .await;
+        let channel = with_config(&server, RETRY, None);
+        let start = rt::now();
+        assert_eq!(unary(&channel, 100).await.unwrap(), 2);
+        // Two backoffs: about 50 ms, then about 100 ms (±20 %).
+        assert!(rt::now() - start >= 120 * MS, "{:?}", rt::now() - start);
+        assert_eq!(
+            previous(&attempts),
+            [None, Some("1".into()), Some("2".into())]
+        );
+        // Every attempt got the whole request.
+        let attempts = attempts.borrow().clone();
+        assert!(
+            attempts
+                .iter()
+                .all(|a| a.messages.len() == 1 && a.messages[0] == attempts[0].messages[0])
+        );
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn only_retryable_statuses_are_retried() {
+    rt::test(|| async {
+        let (server, attempts) = serve(|_| Answer::Fail(Code::InvalidArgument)).await;
+        let channel = with_config(&server, RETRY, None);
+        let err = unary(&channel, 1).await.unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+        assert_eq!(attempts.borrow().len(), 1);
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn max_attempts_ends_with_the_last_status() {
+    rt::test(|| async {
+        let (server, attempts) = serve(|n| {
+            if n == 2 {
+                Answer::Fail(Code::ResourceExhausted)
+            } else {
+                Answer::Fail(Code::Unavailable)
+            }
+        })
+        .await;
+        let channel = with_config(&server, RETRY, None);
+        let err = unary(&channel, 1).await.unwrap_err();
+        assert_eq!(err.code(), Code::ResourceExhausted);
+        assert_eq!(err.message(), "attempt 2");
+        assert_eq!(attempts.borrow().len(), 3);
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn pushback_stops_or_times_the_retry() {
+    rt::test(|| async {
+        let (server, attempts) = serve(|n| match n {
+            0 => Answer::Pushback("300"),
+            1 => Answer::Pushback("-1"),
+            _ => Answer::Ok,
+        })
+        .await;
+        let channel = with_config(&server, RETRY, None);
+        let start = rt::now();
+        let err = unary(&channel, 1).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert!(
+            rt::now() - start >= 300 * MS,
+            "the server's delay, not ours"
+        );
+        assert_eq!(attempts.borrow().len(), 2, "-1 means no more");
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn no_retry_once_headers_arrive() {
+    rt::test(|| async {
+        let (server, attempts) = serve(|_| Answer::HeadersThenFail).await;
+        let channel = with_config(&server, RETRY, None);
+        let err = unary(&channel, 1).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert_eq!(attempts.borrow().len(), 1, "committed");
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_request_stream_is_replayed() {
+    rt::test(|| async {
+        let (server, attempts) = serve(|n| {
+            if n == 0 {
+                Answer::Fail(Code::Unavailable)
+            } else {
+                Answer::Ok
+            }
+        })
+        .await;
+        let channel = with_config(&server, RETRY, None);
+        let requests = futures_util::stream::iter((0..5u8).map(|i| Blob {
+            data: vec![i; 1000],
+        }));
+        let reply = Client::new(channel.clone())
+            .client_streaming(
+                Request::new(requests),
+                &path("Call"),
+                ProstCodec::<Blob, Blob>::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply.into_inner().data, [1]);
+        let attempts = attempts.borrow().clone();
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[1].messages.len(), 5);
+        assert_eq!(attempts[0].messages, attempts[1].messages);
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_request_over_the_buffer_limit_is_not_retried() {
+    rt::test(|| async {
+        let (server, attempts) = serve(|n| {
+            if n < 2 {
+                Answer::Fail(Code::Unavailable)
+            } else {
+                Answer::Ok
+            }
+        })
+        .await;
+        // 100 bytes per call: the 200-byte request doesn't fit.
+        let channel = with_config_and(&server, RETRY, None, |e| e.retry_buffer_size(100, 1 << 20));
+        let err = unary(&channel, 200).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert_eq!(attempts.borrow().len(), 1);
+        // A small one is retried: its first attempt (the second) fails too.
+        assert_eq!(unary(&channel, 10).await.unwrap(), 2);
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn hedged_attempts_race_and_the_first_answer_wins() {
+    rt::test(|| async {
+        let (server, attempts) = serve(|n| {
+            if n == 0 {
+                Answer::SlowOk(Duration::from_secs(2))
+            } else {
+                Answer::Ok
+            }
+        })
+        .await;
+        let channel = with_config(&server, HEDGE, None);
+        let start = rt::now();
+        assert_eq!(unary(&channel, 10).await.unwrap(), 1);
+        assert!(rt::now() - start < Duration::from_secs(1));
+        assert_eq!(previous(&attempts)[..2], [None, Some("1".into())]);
+        // The slow first attempt is cancelled.
+        rt::sleep(Duration::from_secs(3)).await;
+        let attempts = attempts.borrow().clone();
+        assert!(!attempts[0].finished, "{attempts:?}");
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn hedging_moves_on_at_a_non_fatal_failure_and_stops_at_a_fatal_one() {
+    rt::test(|| async {
+        let (server, attempts) = serve(|n| match n {
+            0 => Answer::Fail(Code::Unavailable),
+            _ => Answer::Ok,
+        })
+        .await;
+        let channel = with_config(&server, HEDGE, None);
+        assert_eq!(unary(&channel, 1).await.unwrap(), 1);
+        assert_eq!(attempts.borrow().len(), 2);
+        drop(channel);
+        server.shutdown().await;
+
+        let (server, attempts) = serve(|_| Answer::Fail(Code::PermissionDenied)).await;
+        let channel = with_config(&server, HEDGE, None);
+        let err = unary(&channel, 1).await.unwrap_err();
+        assert_eq!(err.code(), Code::PermissionDenied);
+        assert_eq!(attempts.borrow().len(), 1);
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn throttling_stops_retries_and_successes_restore_them() {
+    rt::test(|| async {
+        let failing = Rc::new(Cell::new(true));
+        let fail = failing.clone();
+        let (server, attempts) = serve(move |_| {
+            if fail.get() {
+                Answer::Fail(Code::Unavailable)
+            } else {
+                Answer::Ok
+            }
+        })
+        .await;
+        // maxTokens 4: retries stop at 2 tokens or fewer.
+        let channel = with_config(&server, RETRY, Some(r#"{"maxTokens": 4, "tokenRatio": 1}"#));
+        // 4 -> 3 (retry) -> 2 (stop): two attempts.
+        unary(&channel, 1).await.unwrap_err();
+        assert_eq!(attempts.borrow().len(), 2);
+        // 2 -> 1: throttled at once.
+        unary(&channel, 1).await.unwrap_err();
+        assert_eq!(attempts.borrow().len(), 3);
+
+        // Three successes refill to the full 4: one retry again.
+        failing.set(false);
+        for _ in 0..3 {
+            unary(&channel, 1).await.unwrap();
+        }
+        failing.set(true);
+        unary(&channel, 1).await.unwrap_err();
+        assert_eq!(attempts.borrow().len(), 8, "one retry, then throttled");
+        drop(channel);
+        server.shutdown().await;
+    });
+}

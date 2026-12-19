@@ -20,8 +20,11 @@ use bytes::Bytes;
 use http::uri::{PathAndQuery, Scheme};
 use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 
+use super::attempts::Policy as AttemptPolicy;
 use super::balance::{Backend, PickInfo, Picker, Policy, SubchannelId, Target};
-use super::call::{CallOptions, ClientStream, HeadersHook, Reopen, deadline_exceeded};
+use super::call::{
+    CallOptions, ClientStream, HeadersHook, Reopen, RetryOptions, deadline_exceeded,
+};
 use super::config_selector::{
     CallFilter, ConfigSelector, FilterRequest, PickAttributes, start_filters,
 };
@@ -30,7 +33,7 @@ use super::endpoint::Endpoint;
 use super::idle::{ActiveCall, Activity, IdleAction, IdleTimer};
 use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch};
 use super::owner::queue::Queue;
-use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT};
+use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT, ReplayBuffer};
 use super::resolver::Resolver;
 use super::service_config::RetryThrottler;
 use super::subchannel::{self, Command as SubCommand, PickConn, Report, SubchannelHandle};
@@ -103,14 +106,10 @@ pub(crate) struct ChannelShared {
     /// or the application set another selector. Read, never borrowed
     /// across an await.
     selector: RefCell<Rc<dyn ConfigSelector>>,
-    // Read by calls once they retry (the next change).
-    #[allow(dead_code)]
     /// The service config's retry throttling, shared by the channel's calls.
     throttle: Rc<Cell<Option<RetryThrottler>>>,
-    #[allow(dead_code)]
     /// What all of the channel's calls keep for replay.
     buffers: BufferPool,
-    #[allow(dead_code)]
     per_call_buffer: usize,
 }
 
@@ -211,6 +210,11 @@ impl ChannelShared {
             .max_response_message_bytes
             .map_or(max_response_size, |max| max.min(max_response_size));
         let mut attributes = config.pick_attributes.clone();
+        let policy = match (&config.retry_policy, &config.hedging_policy) {
+            (Some(retry), _) => AttemptPolicy::Retry(retry.clone()),
+            (None, Some(hedging)) => AttemptPolicy::Hedging(hedging.clone()),
+            (None, None) => AttemptPolicy::Single,
+        };
 
         let filters = if config.filters.is_empty() {
             None
@@ -275,7 +279,14 @@ impl ChannelShared {
                 deadline,
                 max_message_len: max_response,
                 cancel,
-                retry: Some((reopen, uri, headers)),
+                retry: Some(RetryOptions {
+                    reopen,
+                    uri,
+                    headers,
+                    policy,
+                    buffer: ReplayBuffer::new(self.per_call_buffer, self.buffers.clone()),
+                    throttle: self.throttle.clone(),
+                }),
                 max_request_len: config.max_request_message_bytes,
                 on_headers,
             },

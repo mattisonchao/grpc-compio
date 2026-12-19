@@ -142,6 +142,7 @@ impl ReplayBuffer {
     }
 
     /// Whether the buffer went over a limit.
+    #[cfg(test)]
     pub(crate) fn overflowed(&self) -> bool {
         self.overflowed
     }
