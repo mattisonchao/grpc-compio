@@ -77,6 +77,7 @@
 mod endpoints;
 mod graceful_switch;
 mod least_request;
+mod outlier_detection;
 mod pick_first;
 mod registry;
 mod ring_hash;
