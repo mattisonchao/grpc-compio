@@ -12,10 +12,13 @@ use std::time::Duration;
 use bytes::Bytes;
 use common::script::{open, path, script};
 use common::{call, connect, framed, read_answer, request};
+use grpc_compio::client::service_config::ServiceConfig;
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
+use grpc_compio::codec::ProstCodec;
 use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
 use grpc_compio::server::Call;
 use grpc_compio::transport::{LoadShed, Server};
-use grpc_compio::{Code, Status, rt};
+use grpc_compio::{Code, Request, Status, rt};
 
 /// Echoes the request.
 fn echo() -> common::script::Script {
@@ -400,5 +403,110 @@ fn routed_calls_count_on_the_connection_they_arrived_on() {
         assert_eq!((started_zero.get(), started_one.get()), (0, 2));
         core0.shutdown().await;
         core1.shutdown().await;
+    });
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct Blob {
+    #[prost(bytes = "vec", tag = "1")]
+    data: Vec<u8>,
+}
+
+/// A channel to `server` with `policy` for `e2e.Core`.
+fn channel_with(server: &common::Running, policy: &str) -> Channel {
+    let config = ServiceConfig::parse(&format!(
+        r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {policy}}}]}}"#
+    ))
+    .unwrap();
+    let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
+        .unwrap()
+        .service_config(config);
+    Channel::from_endpoint(endpoint)
+}
+
+async fn echo_call(channel: &Channel) -> Result<Vec<u8>, Status> {
+    Client::new(channel.clone())
+        .unary(
+            Request::new(Blob { data: vec![7] }),
+            &path("Echo"),
+            ProstCodec::<Blob, Blob>::default(),
+        )
+        .await
+        .map(|r| r.into_inner().data)
+}
+
+/// A server shedding past one running call, with a 100 ms pushback, and
+/// that one call held until 30 ms from now.
+async fn busy_for_30ms() -> (common::Running, Rc<Cell<usize>>) {
+    let (service, started) = counted_echo();
+    let shed = LoadShed::new()
+        .max_calls(1)
+        .retry_pushback(Duration::from_millis(100));
+    let server = common::start(service, Server::builder().load_shed(shed)).await;
+    let h2 = connect(server.addr).await;
+    let held = held(&h2).await;
+    rt::sleep(10 * MS).await;
+    rt::spawn(async move {
+        rt::sleep(30 * MS).await;
+        assert_eq!(held.release(b"a").await.code(), Code::Ok);
+        drop(h2);
+    })
+    .detach();
+    (server, started)
+}
+
+#[test]
+fn a_retry_policy_listing_resource_exhausted_waits_out_the_pushback() {
+    rt::test(|| async {
+        let (server, started) = busy_for_30ms().await;
+        let channel = channel_with(
+            &server,
+            r#""retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.01s",
+                "maxBackoff": "0.01s", "backoffMultiplier": 1,
+                "retryableStatusCodes": ["RESOURCE_EXHAUSTED"]}"#,
+        );
+        let sent = rt::now();
+        assert_eq!(echo_call(&channel).await.unwrap(), [7]);
+        // The pushback, not the 10 ms backoff, timed the retry.
+        assert!(rt::now() - sent >= 90 * MS, "{:?}", rt::now() - sent);
+        // The held call, then the retry: the shed attempt never ran.
+        assert_eq!(started.get(), 2);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_policy_without_resource_exhausted_fails_a_shed_call_at_once() {
+    rt::test(|| async {
+        let (server, started) = busy_for_30ms().await;
+        let channel = channel_with(
+            &server,
+            r#""retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.01s",
+                "maxBackoff": "0.01s", "backoffMultiplier": 1,
+                "retryableStatusCodes": ["UNAVAILABLE"]}"#,
+        );
+        let shed = echo_call(&channel).await.unwrap_err();
+        assert_eq!(shed.code(), Code::ResourceExhausted);
+        assert_eq!(started.get(), 1);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn hedging_sends_the_next_attempt_after_the_pushback() {
+    rt::test(|| async {
+        let (server, started) = busy_for_30ms().await;
+        let channel = channel_with(
+            &server,
+            r#""hedgingPolicy": {"maxAttempts": 3, "hedgingDelay": "5s",
+                "nonFatalStatusCodes": ["RESOURCE_EXHAUSTED"]}"#,
+        );
+        let sent = rt::now();
+        assert_eq!(echo_call(&channel).await.unwrap(), [7]);
+        // Not the 5 s hedging delay: the pushback said when.
+        let took = rt::now() - sent;
+        assert!(took >= 90 * MS && took < Duration::from_secs(2), "{took:?}");
+        assert_eq!(started.get(), 2);
+        server.shutdown().await;
     });
 }
