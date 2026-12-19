@@ -1,17 +1,48 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" width="120" alt="grpc-compio logo">
+    <img src="assets/logo.svg" width="160" alt="grpc-compio logo">
   </picture>
 </p>
 
-<h1 align="center">grpc-compio</h1>
+<h2 align="center">grpc-compio</h2>
 
-A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux): handlers run on the core that accepted the call with no `Send` bound, over HTTP/2 ([`h2`]), with experimental HTTP/3. Its API is similar to [tonic]'s and changes where the per-core model needs it.
+A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Handlers run on the core that accepted the call, with no `Send` bound, over HTTP/2 and experimental HTTP/3. The API is similar to [tonic]'s and changes where the per-core model needs it.
 
-> Status: 0.1, the first release. All call kinds on server and client, code generation, deadlines, cancellation, keep-alive, per-stream flow control, serving on every core with core routing, interceptors and call observers, load balancing (pick_first, round_robin), TLS and mutual TLS, compression, Unix and in-process transports, the health and reflection services, and experimental HTTP/3. Interop is tested against gRPC C++, grpc-go and Rust. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works.
+<p align="center">
+  <a href="#getting-started">Getting Started</a> | <a href="https://docs.rs/grpc-compio">Documentation</a> | <a href="ARCHITECTURE.md">Architecture</a> | <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-## Install
+<p align="center">
+  <a href="https://crates.io/crates/grpc-compio"><img src="https://img.shields.io/crates/v/grpc-compio.svg" alt="crates.io"></a>
+  <a href="https://docs.rs/grpc-compio"><img src="https://img.shields.io/docsrs/grpc-compio" alt="docs.rs"></a>
+  <a href="https://github.com/mattisonchao/grpc-compio/actions/workflows/ci.yml"><img src="https://github.com/mattisonchao/grpc-compio/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/mattisonchao/grpc-compio/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-white.svg" alt="License"></a>
+</p>
+
+### Why grpc-compio
+
+tonic needs tokio, hyper, tower and `Send` handlers. Thread-per-core services on compio keep `!Send` state on each core, and need control over HTTP/2 flow control so one held stream doesn't stall a connection. grpc-compio keeps tonic's names (`Request`, `Response`, `Status`, `Streaming`, `Codec`, generated `FooServer`/`FooClient`), but:
+
+- handlers are plain `async fn` with no `Send` bound, and run on the core that accepted the call,
+- every core accepts its own connections (`SO_REUSEPORT`), and core routing runs each call on the core that owns its key,
+- window capacity is released only when the application takes a message.
+
+### Features
+
+- All four call kinds on server and client, deadlines, cancellation, metadata and rich status details.
+- Code generation from `.proto` files (`grpc-compio-build`), with a vendored `protoc`.
+- Keep-alive, max connection idle and age, graceful shutdown, per-stream flow control, message size limits.
+- Serving on every core, and core routing by key.
+- Interceptors and call observers; OpenTelemetry metrics come in a later release.
+- Load balancing (pick_first, round_robin) over static and DNS resolvers, with connection backoff and wait-for-ready.
+- TLS and mutual TLS (rustls), compression (gzip, deflate, zstd), Unix domain sockets and an in-process transport.
+- The health (`grpc-compio-health`) and reflection (`grpc-compio-reflection`) services.
+- Experimental HTTP/3 over QUIC (`http3` feature).
+
+Interop is tested against gRPC C++, grpc-go and Rust implementations, and every test also runs on a deterministic simulator. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works.
+
+### Install
 
 ```toml
 [dependencies]
@@ -23,17 +54,9 @@ prost = "0.14"
 grpc-compio-build = "0.1"
 ```
 
-Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (experimental, implies `tls`). The health and reflection services are in `grpc-compio-health` and `grpc-compio-reflection`.
+Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (experimental, implies `tls`).
 
-## Why
-
-tonic needs tokio, hyper, tower and `Send` handlers. Thread-per-core services on compio keep `!Send` state on each core, and need control over HTTP/2 flow control so one held stream doesn't stall a connection. grpc-compio keeps tonic's names (`Request`, `Response`, `Status`, `Streaming`, `Codec`, generated `FooServer`/`FooClient`), but:
-
-- handlers are plain `async fn` with no `Send` bound, and run on the core that accepted the call,
-- every core accepts its own connections (`SO_REUSEPORT`),
-- window capacity is released only when the application takes a message.
-
-## Example
+### Getting started
 
 `build.rs`:
 
@@ -92,10 +115,14 @@ let reply = client.say_hello(HelloRequest { name: "compio".into() }).await?;
 
 The full helloworld and routeguide examples are in [`examples/`](examples).
 
-## License
 
-Apache-2.0.
+### Contributing
+
+Issues and pull requests are welcome. Every change runs `cargo fmt`, `cargo clippy` and the test suite on compio and on the deterministic simulator (`RUSTFLAGS="--cfg grpc_compio_sim"`), as in [CI](.github/workflows/ci.yml).
+
+### License
+
+Copyright the grpc-compio authors. Licensed under the [Apache License, Version 2.0](LICENSE).
 
 [tonic]: https://github.com/hyperium/tonic
 [compio]: https://github.com/compio-rs/compio
-[`h2`]: https://github.com/hyperium/h2
