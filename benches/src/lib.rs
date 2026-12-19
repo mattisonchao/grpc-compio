@@ -232,6 +232,57 @@ pub fn adaptive_window() -> bool {
     std::env::var("GRPC_COMPIO_ADAPTIVE_WINDOW").is_ok_and(|v| v == "1")
 }
 
+/// Whether grpc-compio runs every call through a layer that does nothing,
+/// on the server and the client, for measuring what a layer costs:
+/// `GRPC_COMPIO_BENCH_LAYER=1` for a bare layer, `=hook` for one that also
+/// attaches a hook that does nothing.
+pub fn bench_layer() -> Option<NoopLayer> {
+    match std::env::var("GRPC_COMPIO_BENCH_LAYER").as_deref() {
+        Ok("1") => Some(NoopLayer { hook: false }),
+        Ok("hook") => Some(NoopLayer { hook: true }),
+        _ => None,
+    }
+}
+
+/// A layer that only passes calls on, and may attach a hook that does
+/// nothing: see [`bench_layer`].
+#[derive(Debug, Clone, Copy)]
+pub struct NoopLayer {
+    hook: bool,
+}
+
+struct NoopHook;
+
+impl grpc_compio::service::CallHook for NoopHook {}
+
+impl grpc_compio::service::Layer for NoopLayer {
+    async fn call(
+        &self,
+        mut call: grpc_compio::server::Call,
+        next: grpc_compio::service::Next<'_>,
+    ) -> grpc_compio::Status {
+        if self.hook {
+            call.hook(NoopHook);
+        }
+        next.run(call).await
+    }
+}
+
+impl grpc_compio::service::ClientLayer for NoopLayer {
+    async fn call(
+        &self,
+        path: &str,
+        request: grpc_compio::Request<()>,
+        next: grpc_compio::service::ClientNext<'_>,
+    ) -> Result<grpc_compio::client::ClientStream, grpc_compio::Status> {
+        let stream = next.run(path, request).await?;
+        if self.hook {
+            stream.hook(NoopHook);
+        }
+        Ok(stream)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

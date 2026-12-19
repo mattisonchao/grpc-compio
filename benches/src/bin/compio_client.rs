@@ -100,7 +100,10 @@ async fn core(core: usize, options: Options, window: Window) -> Recorder {
     let endpoint = Endpoint::from_shared(format!("http://{}", options.addr))
         .expect("endpoint")
         .http2_adaptive_window(benches::adaptive_window());
-    let channel = endpoint.connect().await.expect("connect");
+    let mut channel = endpoint.connect().await.expect("connect");
+    if let Some(layer) = benches::bench_layer() {
+        channel = channel.layer(layer);
+    }
     let client = BenchClient::new(channel);
     let workers: Vec<_> = (0..options.workers_on(core))
         .map(|_| compio::runtime::spawn(worker(client.clone(), options.clone(), window)))

@@ -79,8 +79,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 return;
                             }
                         };
-                        let served = Server::builder()
-                            .http2_adaptive_window(benches::adaptive_window())
+                        let mut server =
+                            Server::builder().http2_adaptive_window(benches::adaptive_window());
+                        if let Some(layer) = benches::bench_layer() {
+                            server = server.layer(layer);
+                        }
+                        let served = server
                             .add_service(BenchServer::new(BenchService))
                             .serve_with_listener(listener, std::future::pending())
                             .await;
