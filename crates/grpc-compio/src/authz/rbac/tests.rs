@@ -129,11 +129,15 @@ fn header_matchers() {
             HeaderMatch::value("x-n", StringMatch::exact("42")).invert(true),
             false,
         ),
-        // An absent header that is inverted matches.
+        // A missing header matches no value test, even inverted (gRFC A41);
+        // an inverted presence test is the other way round.
         (
             HeaderMatch::value("x-missing", StringMatch::present()).invert(true),
-            true,
+            false,
         ),
+        (HeaderMatch::present("x-missing", true).invert(true), true),
+        (HeaderMatch::present("x-n", true).invert(true), false),
+        (HeaderMatch::range("x-missing", 0, 9).invert(true), false),
         // The pseudo-headers are the request's.
         (
             HeaderMatch::value(":path", StringMatch::exact("/pkg.Svc/Get")),

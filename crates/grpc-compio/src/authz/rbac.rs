@@ -177,7 +177,9 @@ impl HeaderMatch {
         Self::of(name, HeaderTest::Range(start, end))
     }
 
-    /// Matches where it otherwise wouldn't, and the other way round.
+    /// Matches where it otherwise wouldn't, and the other way round; but a
+    /// missing header never matches a value or range test, inverted or not
+    /// (gRFC A41).
     pub fn invert(mut self, invert: bool) -> Self {
         self.invert = invert;
         self
@@ -187,7 +189,8 @@ impl HeaderMatch {
         let value = facts.header(&self.name);
         let matched = match (&self.test, &value) {
             (HeaderTest::Present(present), _) => value.is_some() == *present,
-            (_, None) => false,
+            // A missing header matches no value test, inverted or not.
+            (_, None) => return false,
             (HeaderTest::Value(test), Some(value)) => test.matches(value),
             (HeaderTest::Range(start, end), Some(value)) => {
                 value.parse::<i64>().is_ok_and(|n| *start <= n && n < *end)
