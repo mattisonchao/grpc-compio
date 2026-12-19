@@ -59,9 +59,13 @@ CASES_0_4=(orca_per_rpc orca_oob)
 # The ORCA cases read load reports through the client's test LB policy,
 # which is picked by service config, as gRPC's run_interop_tests.py does.
 ORCA_SERVICE_CONFIG='{"loadBalancingConfig":[{"test_backend_metrics_load_balancer":{}}]}'
+# max_concurrent_streams_connection_scaling needs the client to allow two
+# connections per address (gRFC A105), as the test description says.
+SCALING_SERVICE_CONFIG='{"connectionScaling":{"maxConnectionsPerSubchannel":2}}'
 case_args() {
   case "$1" in
     orca_per_rpc|orca_oob) echo "--service_config_json=${ORCA_SERVICE_CONFIG}" ;;
+    max_concurrent_streams_connection_scaling) echo "--service_config_json=${SCALING_SERVICE_CONFIG}" ;;
   esac
 }
 # Needs Google Cloud credentials: a separate job.

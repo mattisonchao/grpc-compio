@@ -19,7 +19,7 @@ use grpc_compio::{Code, Request, Status};
 use grpc_compio_interop::pb::test_service_client::TestServiceClient;
 use grpc_compio_interop::pb::unimplemented_service_client::UnimplementedServiceClient;
 use grpc_compio_interop::pb::{
-    EchoStatus, Empty, ResponseParameters, SimpleRequest, StreamingInputCallRequest,
+    BoolValue, EchoStatus, Empty, ResponseParameters, SimpleRequest, StreamingInputCallRequest,
     StreamingOutputCallRequest, StreamingOutputCallResponse,
 };
 use grpc_compio_interop::{Flags, payload};
@@ -223,9 +223,68 @@ async fn custom_metadata(c: &Client) -> CaseResult {
     echo_metadata(request.metadata_mut());
     let response = c.unary_call(request).await.map_err(err)?;
     check_initial(response.metadata())?;
-    // A unary response carries only the initial metadata: grpc-compio's
-    // client doesn't expose the trailers of a successful unary call yet.
-    check_trailing(None).map_err(|e| format!("unary: {e} (unary trailers are not exposed)"))
+    check_trailing(response.trailers()).map_err(|e| format!("unary: {e}"))
+}
+
+/// max_concurrent_streams_connection_scaling: with the server limited to two
+/// streams per connection and the channel to two connections, the first two
+/// full-duplex calls share a connection and the third opens another.
+async fn connection_scaling(c: &Client) -> CaseResult {
+    let request = StreamingOutputCallRequest {
+        response_parameters: vec![ResponseParameters {
+            fill_peer_socket_address: Some(BoolValue { value: true }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut calls = Vec::new();
+    let mut peers = Vec::new();
+    for i in 1..=3 {
+        let (tx, rx) = mpsc::unbounded();
+        tx.unbounded_send(request.clone())
+            .map_err(|e| e.to_string())?;
+        let mut responses = c.full_duplex_call(rx).await.map_err(err)?.into_inner();
+        let response = responses
+            .message()
+            .await
+            .map_err(err)?
+            .ok_or_else(|| format!("call {i}: no response"))?;
+        ensure!(
+            !response.peer_socket_address.is_empty(),
+            "call {i}: no peer socket address"
+        );
+        peers.push(response.peer_socket_address);
+        calls.push((tx, responses));
+    }
+    ensure!(
+        peers[0] == peers[1],
+        "the first two calls came from {} and {}, want one connection",
+        peers[0],
+        peers[1]
+    );
+    ensure!(
+        peers[2] != peers[0],
+        "the third call came from {}, as the first two did, want another connection",
+        peers[2]
+    );
+    for (i, (tx, mut responses)) in calls.into_iter().enumerate() {
+        drop(tx);
+        let extra = responses.message().await.map_err(err)?;
+        ensure!(extra.is_none(), "call {}: an extra response", i + 1);
+    }
+    Ok(())
+}
+
+/// `maxConnectionsPerSubchannel` from a `--service_config_json` with
+/// `connectionScaling`, if it has one.
+fn max_connections(service_config: &str) -> Option<usize> {
+    let (_, rest) = service_config.split_once("\"maxConnectionsPerSubchannel\"")?;
+    let digits: String = rest
+        .trim_start_matches(|c: char| c == ':' || c.is_whitespace())
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
 }
 
 async fn status_case(c: &Client, message: &str) -> CaseResult {
@@ -380,6 +439,10 @@ async fn run(flags: &Flags) -> CaseResult {
     };
     let endpoint =
         Endpoint::from_shared(format!("http://{host}:{port}")).map_err(|e| e.to_string())?;
+    let endpoint = match max_connections(flags.str("service_config_json", "")) {
+        Some(max) => endpoint.max_connections(max),
+        None => endpoint,
+    };
     let channel = endpoint.connect().await.map_err(|e| e.to_string())?;
     let c = TestServiceClient::new(channel.clone());
     match case {
@@ -405,6 +468,7 @@ async fn run(flags: &Flags) -> CaseResult {
         "timeout_on_sleeping_server" => timeout_on_sleeping_server(&c).await,
         "rpc_soak" => soak(&endpoint, &c, flags, false).await,
         "channel_soak" => soak(&endpoint, &c, flags, true).await,
+        "max_concurrent_streams_connection_scaling" => connection_scaling(&c).await,
         other => Err(format!("not implemented: {other}")),
     }
 }
