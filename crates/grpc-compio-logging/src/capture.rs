@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use grpc_compio::client::{CallTap, ClientStream, GrpcService};
-use grpc_compio::metadata::MetadataMap;
+use grpc_compio::metadata::{KeyAndValueRef, MetadataMap};
 use grpc_compio::service::{CallInfo, CallSpan};
 use grpc_compio::{Code, Request, Status, rt};
 
@@ -72,8 +72,9 @@ pub(crate) fn next_call_id() -> u64 {
 /// request headers, messages both ways, half-close, response headers, and
 /// the trailers or the cancellation that ends it.
 ///
-/// Made by [`BinaryLog::channel`](crate::binarylog::BinaryLog::channel).
-/// Calls the logger does not pick go straight to the inner service. The client side knows
+/// Made by [`BinaryLog::channel`](crate::binarylog::BinaryLog::channel) or
+/// [`CallLog::channel`](crate::calllog::CallLog::channel). Calls the logger
+/// does not pick go straight to the inner service. The client side knows
 /// no peer address and no authority: those fields stay empty in its
 /// entries.
 pub struct LoggedChannel<S> {
@@ -201,7 +202,8 @@ impl CallTap for ClientTap {
 }
 
 /// A server call as a logger follows it: the [`CallSpan`] of
-/// [`BinaryLog`](crate::binarylog::BinaryLog) as a server observer. Calls the
+/// [`BinaryLog`](crate::binarylog::BinaryLog) and
+/// [`CallLog`](crate::calllog::CallLog) as server observers. Calls the
 /// logger does not pick have an empty span.
 pub struct LogSpan {
     record: Option<Box<dyn CallRecord>>,
@@ -306,6 +308,49 @@ pub(crate) fn is_application_key(key: &str) -> bool {
             key,
             "content-type" | "content-encoding" | "user-agent" | "te" | "lb-token"
         ))
+}
+
+/// A metadata entry a log shows: binary values decoded.
+pub(crate) struct Pair {
+    pub(crate) key: String,
+    pub(crate) value: Vec<u8>,
+}
+
+/// The application's entries of `metadata` (see [`is_application_key`]),
+/// in order while they fit in `limit` bytes (key and value lengths), and
+/// `grpc-trace-bin` always, without counting. True when an entry was left
+/// out for the limit; once one is, every later one is too.
+pub(crate) fn metadata_pairs(metadata: &MetadataMap, limit: usize) -> (Vec<Pair>, bool) {
+    let mut left = limit;
+    let mut truncated = false;
+    let mut pairs = Vec::new();
+    for pair in metadata.iter() {
+        let (key, value) = match pair {
+            KeyAndValueRef::Ascii(key, value) => (key.as_str(), value.as_encoded_bytes().to_vec()),
+            KeyAndValueRef::Binary(key, value) => (
+                key.as_str(),
+                value
+                    .to_bytes()
+                    .map_or_else(|_| value.as_encoded_bytes().to_vec(), |v| v.to_vec()),
+            ),
+        };
+        if !is_application_key(key) {
+            continue;
+        }
+        if key != "grpc-trace-bin" {
+            let size = key.len() + value.len();
+            if truncated || size > left {
+                truncated = true;
+                continue;
+            }
+            left -= size;
+        }
+        pairs.push(Pair {
+            key: key.to_owned(),
+            value,
+        });
+    }
+    (pairs, truncated)
 }
 
 #[cfg(test)]

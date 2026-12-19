@@ -43,7 +43,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use grpc_compio::Status;
 use grpc_compio::client::GrpcService;
-use grpc_compio::metadata::{KeyAndValueRef, MetadataMap};
+use grpc_compio::metadata::MetadataMap;
 use grpc_compio::service::{CallInfo, CallObserver};
 
 pub use self::filter::{FILTER_ENV, Filter, FilterError, Limits};
@@ -226,39 +226,16 @@ fn entry_parts(
     }
 }
 
-/// The application's entries of `metadata`, in order while they fit in
-/// `limit` bytes (key and value lengths); `grpc-trace-bin` always, without
-/// counting. True when an entry was left out for the limit.
+/// `metadata` as the log shows it (see [`capture::metadata_pairs`]).
 fn log_metadata(metadata: &MetadataMap, limit: usize) -> (Metadata, bool) {
-    let mut left = limit;
-    let mut truncated = false;
-    let mut entry = Vec::new();
-    for pair in metadata.iter() {
-        let (key, value) = match pair {
-            KeyAndValueRef::Ascii(key, value) => (key.as_str(), value.as_encoded_bytes().to_vec()),
-            KeyAndValueRef::Binary(key, value) => (
-                key.as_str(),
-                value
-                    .to_bytes()
-                    .map_or_else(|_| value.as_encoded_bytes().to_vec(), |v| v.to_vec()),
-            ),
-        };
-        if !capture::is_application_key(key) {
-            continue;
-        }
-        if key != "grpc-trace-bin" {
-            let size = key.len() + value.len();
-            if truncated || size > left {
-                truncated = true;
-                continue;
-            }
-            left -= size;
-        }
-        entry.push(MetadataEntry {
-            key: key.to_owned(),
-            value,
-        });
-    }
+    let (pairs, truncated) = capture::metadata_pairs(metadata, limit);
+    let entry = pairs
+        .into_iter()
+        .map(|pair| MetadataEntry {
+            key: pair.key,
+            value: pair.value,
+        })
+        .collect();
     (Metadata { entry }, truncated)
 }
 

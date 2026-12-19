@@ -3,12 +3,22 @@
 //! - [`binarylog`]: binary logs as gRFC A16 defines them, entries of the
 //!   `grpc.binarylog.v1` proto for each event of a call, chosen by the
 //!   `GRPC_BINARY_LOG_FILTER` syntax and written to a [`binarylog::Sink`].
+//! - [`calllog`]: structured call logs as gRPC observability logging has
+//!   them: rules pick the methods, the events and how much of each payload
+//!   to keep, and each entry goes to a [`calllog::LogSink`] (with a JSON
+//!   form).
 //!
-//! The logger sees calls on both sides: as a server's observer
+//! Both see calls on both sides: as a server's observer
 //! ([`Server::observer`](grpc_compio::transport::Server::observer)), and
-//! through a [`LoggedChannel`] wrapping a client's channel.
+//! through a [`LoggedChannel`] wrapping a client's channel. A call is
+//! logged as a sequence of events: the client header, client messages,
+//! the half-close, the server header, server messages, and the trailer
+//! with the status, or a cancel. When nothing is logged, a server or
+//! channel without a logger pays nothing, and a call the logger does not
+//! pick costs one lookup at its start.
 
 pub mod binarylog;
+pub mod calllog;
 mod capture;
 
 pub use capture::{LogSpan, LoggedChannel};
