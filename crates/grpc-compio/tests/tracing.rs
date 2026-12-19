@@ -651,11 +651,16 @@ fn cancel_and_reset_spans() {
             let server = start(Svc, Server::builder()).await;
             let c = client(server.addr);
 
-            // Cancelled by its handle.
+            // Cancelled by its handle, once the server has the call: a
+            // cancel on a timer can come before a slow machine has sent the
+            // request, and then the server has no span.
             let mut req = Request::new(num(0));
             let handle = req.cancellation_handle();
+            let watching = cap.clone();
             let canceller = rt::spawn(async move {
-                rt::sleep(Duration::from_millis(50)).await;
+                while watching.spans("grpc.server").is_empty() {
+                    rt::sleep(Duration::from_millis(2)).await;
+                }
                 handle.cancel();
             });
             let err = c
