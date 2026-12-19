@@ -2,6 +2,7 @@
 //! timers and commands, feed what happened to the state machines of
 //! [`owner`](super::owner), and carry out the actions those answer with.
 
+use std::cell::Cell;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::pin;
@@ -20,8 +21,9 @@ use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
 use super::http2::H2ServerStream;
 use super::listener::Listener;
-use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits};
+use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits, PingPolicy};
 use super::owner::core::{self as core, ConnId, CoreState};
+use super::ping_watch::PingWatch;
 use super::shutdown::{Shutdown, Watch};
 use crate::channelz::{Security, SocketNode};
 use crate::codec::Chunk;
@@ -295,13 +297,20 @@ async fn connection_task(
 struct CallEnded;
 
 /// Marks a call open on its connection while it lives, when the
-/// connection counts its calls.
-struct OpenCall(Option<CommandSender<CallEnded>>);
+/// connection counts its calls: for idleness, which hears of each end, and
+/// for ping enforcement, which only looks at the count when a ping comes.
+struct OpenCall {
+    ended: Option<CommandSender<CallEnded>>,
+    open: Option<Rc<Cell<usize>>>,
+}
 
 impl Drop for OpenCall {
     fn drop(&mut self) {
-        if let Some(sender) = &self.0 {
+        if let Some(sender) = &self.ended {
             sender.send(CallEnded);
+        }
+        if let Some(open) = &self.open {
+            open.set(open.get() - 1);
         }
     }
 }
@@ -321,6 +330,10 @@ fn limits(config: &Config) -> Limits {
             age.mul_f64(0.9 + 0.2 * unit)
         }),
         age_grace: config.max_connection_age_grace,
+        ping_policy: config.keepalive_min_time.map(|min_time| PingPolicy {
+            min_time,
+            permit_without_stream: config.keepalive_permit_without_stream,
+        }),
     }
 }
 
@@ -371,6 +384,7 @@ async fn run_connection<I>(
     if let Some(size) = config.max_frame_size {
         builder.max_frame_size(size);
     }
+    let (io, seen) = PingWatch::new(io);
     let (io, last_read) = TrackedIo::new(io);
     let bytes_read = io.bytes_read();
     let handshake = {
@@ -431,6 +445,12 @@ async fn run_connection<I>(
     }
     // Calls are counted only when idleness matters.
     let call_ends = limits.max_idle.map(|_| Commands::new());
+    // ...or when pings need a call open to be allowed.
+    let calls_open: Option<Rc<Cell<usize>>> = limits
+        .ping_policy
+        .filter(|p| !p.permit_without_stream)
+        .map(|_| Rc::default());
+    let (mut pings_seen, mut sent_seen) = (seen.pings(), seen.sent());
     let mut ended = Vec::new();
     let mut goaway_seen = false;
     let mut timer = pin!(timer_at(None));
@@ -486,7 +506,13 @@ async fn run_connection<I>(
                     let mut opened = false;
                     serve_request(request, respond, peer, &routes, &config, || {
                         opened = true;
-                        OpenCall(call_ends.as_ref().map(Commands::sender))
+                        if let Some(open) = &calls_open {
+                            open.set(open.get() + 1);
+                        }
+                        OpenCall {
+                            ended: call_ends.as_ref().map(Commands::sender),
+                            open: calls_open.clone(),
+                        }
                     });
                     if opened && call_ends.is_some() {
                         state.handle(conn::Event::CallOpened, now, &mut actions);
@@ -503,6 +529,17 @@ async fn run_connection<I>(
                     return Poll::Ready(());
                 }
                 Poll::Pending => {}
+            }
+            // What h2 read and wrote that it doesn't report.
+            if seen.sent() != sent_seen {
+                sent_seen = seen.sent();
+                state.handle(conn::Event::ResponseSent, now, &mut actions);
+            }
+            while pings_seen < seen.pings() {
+                pings_seen += 1;
+                progressed = true;
+                let calls_open = calls_open.as_ref().is_none_or(|n| n.get() > 0);
+                state.handle(conn::Event::PingReceived { calls_open }, now, &mut actions);
             }
             if let Some(b) = &mut bdp {
                 settle_windows(&mut connection, b);
@@ -543,6 +580,14 @@ async fn run_connection<I>(
                         tracing::debug!(?reason, "sending GOAWAY");
                         connection.graceful_shutdown();
                         // h2 sends the GOAWAY when polled.
+                        progressed = true;
+                    }
+                    conn::Action::TooManyPings => {
+                        tracing::debug!("the client pings too often: sending GOAWAY");
+                        // h2 sends the GOAWAY when polled, and closes once
+                        // it is out; PingWatch has it say why.
+                        seen.calm();
+                        connection.abrupt_shutdown(h2::Reason::ENHANCE_YOUR_CALM);
                         progressed = true;
                     }
                     conn::Action::Close(reason) => {

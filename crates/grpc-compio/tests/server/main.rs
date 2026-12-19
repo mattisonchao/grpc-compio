@@ -16,6 +16,7 @@ mod interceptor;
 mod observer;
 mod observer_events;
 mod per_core;
+mod ping_enforcement;
 mod redirect;
 mod restart;
 mod server_streaming;

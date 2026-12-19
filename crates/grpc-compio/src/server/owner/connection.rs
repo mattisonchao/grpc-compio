@@ -27,6 +27,29 @@ pub(crate) struct KeepAlive {
     pub(crate) timeout: Duration,
 }
 
+/// How often a client may ping before the server sends GOAWAY
+/// ENHANCE_YOUR_CALM ("too_many_pings"), as gRFC A8 enforces it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PingPolicy {
+    /// The least time between two pings.
+    pub(crate) min_time: Duration,
+    /// Whether pings are allowed (every `min_time`) with no call open.
+    /// When not, a ping with no call open may come once every
+    /// [`IDLE_MIN_TIME`].
+    pub(crate) permit_without_stream: bool,
+}
+
+/// The least time between pings with no call open, when pings without
+/// calls aren't permitted (as grpc-go and gRPC C++).
+pub(crate) const IDLE_MIN_TIME: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// Pings too soon allowed before GOAWAY: the next one sends it (as grpc-go
+/// and gRPC C++).
+const MAX_PING_STRIKES: u32 = 2;
+
+/// How long a connection sent GOAWAY for too many pings has to close.
+const CALM_GRACE: Duration = Duration::from_secs(1);
+
 /// The limits one connection runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limits {
@@ -39,6 +62,8 @@ pub(crate) struct Limits {
     pub(crate) max_age: Option<Duration>,
     /// After draining for age, close once this has passed.
     pub(crate) age_grace: Option<Duration>,
+    /// How often the client may ping; `None` lets it ping at will.
+    pub(crate) ping_policy: Option<PingPolicy>,
 }
 
 /// Something that happened on the connection.
@@ -57,6 +82,11 @@ pub(crate) enum Event {
     PongReceived,
     /// HTTP/2 would not send our ping: keep-alive stops.
     PingRefused,
+    /// The client sent a PING. `calls_open` says whether any call was open
+    /// on the connection.
+    PingReceived { calls_open: bool },
+    /// The server sent HEADERS or DATA: the client's pings start afresh.
+    ResponseSent,
     /// The server is shutting down.
     ShutdownRequested,
     /// The deadline from [`ConnState::poll_timeout`] may have passed.
@@ -73,6 +103,9 @@ pub(crate) enum Action {
     SendPing,
     /// Start the graceful close: GOAWAY, then wait for the calls in flight.
     GoAway(DrainReason),
+    /// The client pings too often: GOAWAY ENHANCE_YOUR_CALM
+    /// ("too_many_pings"), and close.
+    TooManyPings,
     /// Close the connection now.
     Close(CloseReason),
 }
@@ -83,6 +116,7 @@ pub(crate) enum DrainReason {
     Shutdown,
     Idle,
     Age,
+    TooManyPings,
 }
 
 /// Why a connection was closed.
@@ -96,6 +130,8 @@ pub(crate) enum CloseReason {
     KeepAliveTimeout,
     #[error("max connection age grace passed")]
     AgeGraceExpired,
+    #[error("the client pinged too often")]
+    TooManyPings,
 }
 
 /// Where the connection is in its life.
@@ -144,6 +180,14 @@ pub(crate) struct ConnState {
     /// When the age grace ends, once it has started.
     grace_deadline: Option<Instant>,
     drain_reason: Option<DrainReason>,
+    /// When the client last pinged, since the server last sent HEADERS or
+    /// DATA.
+    last_ping: Option<Instant>,
+    /// Pings that came too soon, since the server last sent HEADERS or
+    /// DATA.
+    ping_strikes: u32,
+    /// After GOAWAY for too many pings, when to close regardless.
+    calm_deadline: Option<Instant>,
 }
 
 impl ConnState {
@@ -160,6 +204,9 @@ impl ConnState {
             age_deadline: None,
             grace_deadline: None,
             drain_reason: None,
+            last_ping: None,
+            ping_strikes: 0,
+            calm_deadline: None,
         }
     }
 
@@ -212,6 +259,15 @@ impl ConnState {
                 }
             }
             Event::PingRefused => self.pinger = None,
+            Event::PingReceived { calls_open } => {
+                if self.ping_too_soon(calls_open, now) {
+                    return self.too_many_pings(now, out);
+                }
+            }
+            Event::ResponseSent => {
+                self.last_ping = None;
+                self.ping_strikes = 0;
+            }
             Event::ShutdownRequested => match self.phase {
                 Phase::Handshaking => {
                     return self.close(CloseReason::ShutdownBeforeHandshake, out);
@@ -238,6 +294,7 @@ impl ConnState {
                 self.idle_deadline(),
                 self.age_deadline,
                 self.grace_deadline,
+                self.calm_deadline,
             ]
             .into_iter()
             .flatten()
@@ -282,6 +339,11 @@ impl ConnState {
             pinger.ping_sent = Some(now);
             out.push(Action::SendPing);
         }
+        if let Some(calm) = self.calm_deadline
+            && now >= calm
+        {
+            return self.close(CloseReason::TooManyPings, out);
+        }
         if let Some(grace) = self.grace_deadline
             && now >= grace
         {
@@ -300,6 +362,37 @@ impl ConnState {
         {
             self.drain(DrainReason::Idle, out);
         }
+    }
+
+    /// Notes a ping from the client at `now`; whether it makes too many.
+    fn ping_too_soon(&mut self, calls_open: bool, now: Instant) -> bool {
+        let Some(policy) = self.limits.ping_policy else {
+            return false;
+        };
+        if !matches!(self.phase, Phase::Serving | Phase::Draining) || self.calm_deadline.is_some() {
+            return false;
+        }
+        let least = if calls_open || policy.permit_without_stream {
+            policy.min_time
+        } else {
+            IDLE_MIN_TIME
+        };
+        if let Some(last) = self.last_ping
+            && now.saturating_duration_since(last) < least
+        {
+            self.ping_strikes += 1;
+        }
+        self.last_ping = Some(now);
+        self.ping_strikes > MAX_PING_STRIKES
+    }
+
+    /// Sends GOAWAY ENHANCE_YOUR_CALM, and closes soon after.
+    fn too_many_pings(&mut self, now: Instant, out: &mut Vec<Action>) {
+        self.idle_armed = false;
+        self.phase = Phase::Draining;
+        self.drain_reason = Some(DrainReason::TooManyPings);
+        self.calm_deadline = Some(now + CALM_GRACE);
+        out.push(Action::TooManyPings);
     }
 
     fn drain(&mut self, reason: DrainReason, out: &mut Vec<Action>) {
