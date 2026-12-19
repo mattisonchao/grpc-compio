@@ -32,6 +32,7 @@ mod replay;
 mod resolver;
 pub mod service_config;
 mod subchannel;
+mod tap;
 mod transport;
 
 use std::fmt;
@@ -55,6 +56,7 @@ pub use self::registry::{
     BoxResolver, DEFAULT_PORT, Resolution, ResolverBuilder, ResolverRegistry, TargetUri,
 };
 pub use self::resolver::{DnsResolver, ManualResolver, Resolver, StaticResolver};
+pub use self::tap::CallTap;
 use crate::{Request, Status};
 
 /// Something calls can be made on: a [`Channel`], or a channel wrapped by

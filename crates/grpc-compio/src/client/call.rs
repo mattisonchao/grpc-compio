@@ -17,6 +17,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use http::{HeaderMap, Request, StatusCode};
 
+use super::tap::CallTap;
 use super::transport::{CallStream, OpenFuture, Reset};
 use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox};
 use crate::metadata::MetadataMap;
@@ -141,6 +142,7 @@ struct Call {
     status: Option<Status>,
     hooks: Vec<Hook>,
     events: Vec<EventHook>,
+    taps: Vec<Box<dyn CallTap>>,
     cancel: Option<CancellationHandle>,
     /// Its attempts, until it commits to one.
     retrying: Option<Retrying>,
@@ -173,6 +175,7 @@ impl ClientStream {
                 status: None,
                 hooks: Vec::new(),
                 events: Vec::new(),
+                taps: Vec::new(),
                 cancel: options.cancel,
                 retrying,
                 throttle,
@@ -197,23 +200,25 @@ impl ClientStream {
 
     /// Sends one request message (without its prefix).
     pub async fn send_message(&self, message: Bytes) -> Result<(), Status> {
-        self.queue_message(message, false).await?;
+        self.queue_message(message, false, None).await?;
         self.flush().await
     }
 
     /// Sends one request message that is already compressed with the call's
     /// `grpc-encoding`.
     pub async fn send_compressed_message(&self, message: Bytes) -> Result<(), Status> {
-        self.queue_message(message, true).await?;
+        self.queue_message(message, true, None).await?;
         self.flush().await
     }
 
     /// Queues a message; it goes out with the next flush or `close_send`,
-    /// or once the queue fills.
+    /// or once the queue fills. `plain` is a compressed message's bytes
+    /// before compression, for the taps.
     pub(crate) async fn queue_message(
         &self,
         message: Bytes,
         compressed: bool,
+        plain: Option<&Bytes>,
     ) -> Result<(), Status> {
         let full = {
             let mut call = self.call.borrow_mut();
@@ -228,6 +233,13 @@ impl ClientStream {
                     message.len()
                 ));
                 return Err(call.abort(status, Reset::Cancel));
+            }
+            let seen = match compressed {
+                false => Some(&message),
+                true => plain,
+            };
+            if let Some(seen) = seen {
+                call.tap(|tap| tap.on_message_sent(seen));
             }
             let to_primary = call.buffer_message(&message, compressed);
             if call.sending != Sending::Open {
@@ -260,7 +272,11 @@ impl ClientStream {
 
     /// Ends the request: what is queued goes out first.
     pub fn close_send(&self) {
-        self.call.borrow_mut().close_send();
+        let mut call = self.call.borrow_mut();
+        if call.sending == Sending::Open {
+            call.tap(|tap| tap.on_half_close());
+        }
+        call.close_send();
     }
 
     /// The response headers, once they arrive. A response that is only a
@@ -358,6 +374,12 @@ impl ClientStream {
         self.call.borrow().stream.peer().certs
     }
 
+    /// Has `tap` see this call's events from now on, after the taps set
+    /// before it.
+    pub fn tap(&self, tap: impl CallTap) {
+        self.call.borrow_mut().taps.push(Box::new(tap));
+    }
+
     /// The call's deadline, if it has one.
     pub fn deadline(&self) -> Option<Instant> {
         self.deadline
@@ -409,6 +431,13 @@ impl Drop for ClientStream {
 }
 
 impl Call {
+    /// Runs `event` on each tap.
+    fn tap(&self, event: impl Fn(&dyn CallTap)) {
+        for tap in &self.taps {
+            event(tap.as_ref());
+        }
+    }
+
     /// The error of a send on a call that can't send.
     fn send_error(&self) -> Status {
         match &self.status {
@@ -606,6 +635,7 @@ impl Call {
             {
                 return Err(self.abort(status, Reset::Cancel));
             }
+            self.tap(|tap| tap.on_headers(&metadata));
             self.headers = Some(metadata);
             self.receiving = Receiving::Body;
             return Ok(());
@@ -613,8 +643,10 @@ impl Call {
         // Trailers-Only: the head is the whole response.
         let status = grpc_status
             .unwrap_or_else(|| Status::internal("the response ended without a grpc-status"));
-        self.headers = Some(MetadataMap::from_headers(headers.clone()));
-        self.trailers = Some(MetadataMap::from_headers(headers));
+        let trailers = MetadataMap::from_headers(headers);
+        self.tap(|tap| tap.on_trailers(&trailers));
+        self.headers = Some(trailers.clone());
+        self.trailers = Some(trailers);
         self.receiving = Receiving::Done;
         self.stop_sending();
         let status = self.end(status);
@@ -649,6 +681,7 @@ impl Call {
                     self.stream.release_capacity(used - early);
                     let size = self.deframer.last_wire_len();
                     self.emit(&CallEvent::MessageReceived { size });
+                    self.tap(|tap| tap.on_message_received(&message));
                     return Poll::Ready(Ok(Some(message)));
                 }
                 Ok(None) => {}
@@ -679,6 +712,9 @@ impl Call {
                             Status::internal("the response ended without a grpc-status")
                         });
                     self.trailers = trailers.map(MetadataMap::from_headers);
+                    if let Some(trailers) = &self.trailers {
+                        self.tap(|tap| tap.on_trailers(trailers));
+                    }
                     self.receiving = Receiving::Done;
                     self.stop_sending();
                     self.end(status);

@@ -294,7 +294,7 @@ impl Sender {
         encoder: &mut E,
         message: E::Item,
         buf: &mut BytesMut,
-    ) -> Result<bytes::Bytes, Status>
+    ) -> Result<Encoded, Status>
     where
         E: crate::codec::Encoder<Error = Status>,
     {
@@ -307,16 +307,27 @@ impl Sender {
                 self.limit
             )));
         }
-        match self.encoding {
-            None => Ok(bytes),
-            Some(encoding) => compress(encoding, &bytes),
-        }
+        let compressed = match self.encoding {
+            None => None,
+            Some(encoding) => Some(compress(encoding, &bytes)?),
+        };
+        Ok(Encoded {
+            plain: bytes,
+            compressed,
+        })
     }
 
     /// Queues a message from `encode` on `stream`; it goes out with the
     /// next flush or `close_send`, or once the queue fills.
-    async fn send(&self, stream: &ClientStream, bytes: bytes::Bytes) -> Result<(), Status> {
-        stream.queue_message(bytes, self.encoding.is_some()).await
+    async fn send(&self, stream: &ClientStream, message: Encoded) -> Result<(), Status> {
+        match message.compressed {
+            None => stream.queue_message(message.plain, false, None).await,
+            Some(compressed) => {
+                stream
+                    .queue_message(compressed, true, Some(&message.plain))
+                    .await
+            }
+        }
     }
 }
 
@@ -331,6 +342,13 @@ fn extensions_of(stream: &ClientStream) -> Extensions {
         extensions.insert(crate::response::ServerCerts(certs));
     }
     extensions
+}
+
+/// An encoded request message: its plain bytes, and the same compressed
+/// when the call compresses.
+struct Encoded {
+    plain: bytes::Bytes,
+    compressed: Option<bytes::Bytes>,
 }
 
 /// The response of a call whose response isn't a stream: its trailers, without
