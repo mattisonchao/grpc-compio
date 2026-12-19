@@ -5,11 +5,12 @@ mod stream;
 
 use std::future::{Future, poll_fn};
 
+use std::cell::Cell;
 use std::net::SocketAddr;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::task::Poll;
+use std::task::{Context, Poll, Waker};
 
 use compio::quic::crypto::rustls::QuicServerConfig;
 use compio::quic::h3::server::RequestResolver;
@@ -181,6 +182,7 @@ async fn serve_connection(
     });
     // Ends the calls of the connection once it has gone.
     let gone = Shutdown::default();
+    let in_flight = Rc::new(InFlight::default());
     let mut draining = false;
     loop {
         let accepted = {
@@ -188,6 +190,12 @@ async fn serve_connection(
             poll_fn(|cx| {
                 if !draining && waiter.poll_fired(cx).is_ready() {
                     return Poll::Ready(None);
+                }
+                // Draining, with no call left: done, without waiting for
+                // the client to close (it may be gone, and QUIC would wait
+                // out its idle timeout).
+                if draining && in_flight.is_idle(cx) {
+                    return Poll::Ready(Some(Ok(None)));
                 }
                 accept.as_mut().poll(cx).map(Some)
             })
@@ -202,7 +210,8 @@ async fn serve_connection(
                 }
             }
             Some(Ok(Some(resolver))) => {
-                let request = start_request(resolver, shared.clone(), gone.watch());
+                let open = CallOpen::new(&in_flight);
+                let request = start_request(resolver, shared.clone(), gone.watch(), open);
                 rt::spawn(request).detach();
             }
             Some(Ok(None)) => break,
@@ -214,6 +223,44 @@ async fn serve_connection(
     }
     gone.fire();
     connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
+}
+
+/// The calls of one connection that haven't ended, from their request
+/// stream's arrival.
+#[derive(Default)]
+struct InFlight {
+    count: Cell<usize>,
+    waker: Cell<Option<Waker>>,
+}
+
+impl InFlight {
+    /// Whether no call is open; otherwise wakes `cx` when one ends.
+    fn is_idle(&self, cx: &mut Context<'_>) -> bool {
+        if self.count.get() == 0 {
+            return true;
+        }
+        self.waker.set(Some(cx.waker().clone()));
+        false
+    }
+}
+
+/// Counts a call as open on its connection until dropped.
+struct CallOpen(Rc<InFlight>);
+
+impl CallOpen {
+    fn new(in_flight: &Rc<InFlight>) -> Self {
+        in_flight.count.set(in_flight.count.get() + 1);
+        CallOpen(in_flight.clone())
+    }
+}
+
+impl Drop for CallOpen {
+    fn drop(&mut self) {
+        self.0.count.set(self.0.count.get() - 1);
+        if let Some(waker) = self.0.waker.take() {
+            waker.wake();
+        }
+    }
 }
 
 /// What the calls of one connection share.
@@ -229,6 +276,7 @@ async fn start_request(
     resolver: RequestResolver<compio::quic::Connection, Chunk>,
     shared: Rc<Shared>,
     gone: Watch,
+    open: CallOpen,
 ) {
     let (request, stream) = match resolver.resolve_request().await {
         Ok(resolved) => resolved,
@@ -266,6 +314,7 @@ async fn start_request(
             .core
             .hand_off(head, relayed, &content_type, deadline, owner);
         relay::run(end, stream).await;
+        drop(open);
         return;
     }
     start_call(
@@ -275,6 +324,6 @@ async fn start_request(
         deadline,
         &shared.routes,
         None,
-        || (),
+        move || open,
     );
 }

@@ -688,3 +688,34 @@ fn http3_needs_a_udp_endpoint() {
         );
     });
 }
+
+/// A graceful shutdown finishes once the calls in flight have ended, even
+/// when a client went away without closing its connection: the server
+/// doesn't wait out QUIC's idle timeout for it.
+#[test]
+fn shutdown_does_not_wait_for_a_vanished_client() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let endpoint = server.endpoint();
+        // The client runs on a runtime of its own, which ends without
+        // closing its QUIC connection.
+        let client = std::thread::spawn(move || {
+            rt::block_on(async move {
+                let c = Client::new(endpoint.connect_lazy());
+                c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+                    .await
+                    .unwrap();
+            });
+        });
+        // Wait without blocking this core: it serves the call.
+        while !client.is_finished() {
+            rt::sleep(Duration::from_millis(5)).await;
+        }
+        client.join().unwrap();
+        let shutdown = rt::timeout(Duration::from_secs(5), server.shutdown()).await;
+        assert!(
+            shutdown.is_ok(),
+            "the shutdown waited for the vanished client"
+        );
+    });
+}
