@@ -15,7 +15,8 @@ use bytes::Bytes;
 use common::*;
 use futures_util::{FutureExt, StreamExt, stream};
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
-use grpc_compio::codec::{CompressionEncoding, Outgoing, ProstCodec, Streaming, WriteOptions};
+use grpc_compio::codec::CompressionEncoding;
+use grpc_compio::codec::{Outgoing, ProstCodec, Streaming, WriteOptions};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -47,6 +48,26 @@ impl NamedService for Svc {
     const NAME: &'static str = "test.Svc";
 }
 
+/// The encodings the tests try: none, and gzip when built with it.
+fn encodings() -> Vec<Option<CompressionEncoding>> {
+    vec![
+        None,
+        #[cfg(feature = "gzip")]
+        Some(CompressionEncoding::Gzip),
+    ]
+}
+
+/// The service's helper, with gzip both ways when built with it.
+#[allow(clippy::let_and_return)]
+fn svc_grpc() -> Grpc<Codec> {
+    let grpc = Grpc::new(Codec::default());
+    #[cfg(feature = "gzip")]
+    let grpc = grpc
+        .accept_compressed(CompressionEncoding::Gzip)
+        .send_compressed(CompressionEncoding::Gzip);
+    grpc
+}
+
 impl Service for Svc {
     fn call_type(&self, method: &str) -> Option<CallType> {
         Some(match method {
@@ -59,9 +80,7 @@ impl Service for Svc {
 
     async fn call(&self, call: Call) -> Status {
         self.0.borrow_mut().push("handler".into());
-        let mut grpc = Grpc::new(Codec::default())
-            .accept_compressed(CompressionEncoding::Gzip)
-            .send_compressed(CompressionEncoding::Gzip);
+        let mut grpc = svc_grpc();
         match call.method() {
             "/test.Svc/Echo" => {
                 grpc.unary(call, |req: Request<Msg>| async move {
@@ -372,16 +391,14 @@ fn hooks_rewrite_messages_of_every_call_kind() {
             .layer(Tagging(log.clone()))
             .add_service(Svc(Log::default()));
         let server = serve(router).await;
-        for gzip in [false, true] {
+        for encoding in encodings() {
             let mut c = client(server.addr);
-            if gzip {
-                c = c
-                    .send_compressed(CompressionEncoding::Gzip)
-                    .accept_compressed(CompressionEncoding::Gzip);
+            if let Some(encoding) = encoding {
+                c = c.send_compressed(encoding).accept_compressed(encoding);
             }
             let reply = echo(&c, "u", "hi").await.unwrap();
             assert_eq!(reply.metadata().get("x-hooked").unwrap(), "yes");
-            if gzip {
+            if encoding.is_some() {
                 assert_eq!(reply.metadata().get("grpc-encoding").unwrap(), "gzip");
             }
             assert_eq!(reply.into_inner().text, "hi+in+out");
@@ -414,7 +431,10 @@ fn hooks_rewrite_messages_of_every_call_kind() {
             assert_eq!(got, ["P+IN+out", "Q+IN+out"]);
         }
         for id in ["u", "c", "s", "b"] {
-            assert_eq!(settled(&log, id).await, vec![format!("end {id} Ok"); 2]);
+            assert_eq!(
+                settled(&log, id).await,
+                vec![format!("end {id} Ok"); encodings().len()]
+            );
         }
         server.shutdown().await;
     });
@@ -702,6 +722,7 @@ fn an_interceptor_as_a_layer_checks_every_service() {
 /// A response message sent uncompressed by its write options still passes
 /// the hooks as plain bytes, and goes out with the compressed flag off; a
 /// message sent as the last ends the call once.
+#[cfg(feature = "gzip")]
 #[test]
 fn hooks_see_messages_with_write_options() {
     rt::test(|| async {
