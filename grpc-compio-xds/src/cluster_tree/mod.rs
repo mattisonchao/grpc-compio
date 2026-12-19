@@ -138,14 +138,21 @@ impl PriorityNamer {
         };
 
         let mut used = BTreeSet::new();
+        // Why leaves contribute nothing, for the error if none does.
+        let mut reasons: Vec<String> = Vec::new();
         let mut assigned = BTreeMap::new();
         let mut tree = ClusterTree {
             priorities: Vec::new(),
             endpoints: Vec::new(),
         };
         for leaf in &leaves {
-            let Some(Ok(cc)) = config.clusters.get(leaf) else {
-                continue;
+            let cc = match config.clusters.get(leaf) {
+                Some(Ok(cc)) => cc,
+                Some(Err(e)) => {
+                    reasons.push(format!("{leaf}: {e}"));
+                    continue;
+                }
+                None => continue,
             };
             let c = &cc.cluster;
             // (localities with their endpoints) per priority.
@@ -186,7 +193,10 @@ impl PriorityNamer {
                     ),
                     // An EDS cluster without endpoints contributes no
                     // priority.
-                    ClusterChildren::Endpoints(Err(_)) => continue,
+                    ClusterChildren::Endpoints(Err(e)) => {
+                        reasons.push(format!("{leaf}: endpoints: {e}"));
+                        continue;
+                    }
                     ClusterChildren::Dns { .. } => {
                         let eps = dns
                             .get(leaf)
@@ -251,6 +261,9 @@ impl PriorityNamer {
         }
         self.previous = assigned;
         if tree.priorities.is_empty() {
+            if !reasons.is_empty() {
+                return Err(reasons.join("; "));
+            }
             return Err(format!("cluster {cluster:?} has no usable endpoints"));
         }
         Ok(tree)
