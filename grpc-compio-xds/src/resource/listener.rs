@@ -66,6 +66,30 @@ pub struct HttpFilter {
 
 pub use super::filter::HttpFilterConfig;
 
+/// Decodes a listener of either kind: a server-side listener (an `address`
+/// and no `api_listener`, gRFC A36) as a
+/// [`ServerListener`](crate::server::listener::ServerListener), any other as
+/// a client-side [`Listener`].
+pub(crate) fn decode_any(
+    bytes: &[u8],
+    ctx: &DecodeContext,
+) -> VResult<(String, VResult<super::AnyResource>)> {
+    let l: listener_pb::Listener = decode_msg(bytes, "Listener")?;
+    let name = l.name.clone();
+    if l.api_listener.is_none() && l.address.is_some() {
+        let server = crate::server::listener::validate(l, ctx);
+        return Ok((
+            name,
+            server.map(|s| std::rc::Rc::new(s) as super::AnyResource),
+        ));
+    }
+    Ok((
+        name,
+        validate(l, ctx).map(|c| std::rc::Rc::new(c) as super::AnyResource),
+    ))
+}
+
+#[cfg(test)]
 pub(crate) fn decode(bytes: &[u8], ctx: &DecodeContext) -> VResult<(String, VResult<Listener>)> {
     let l: listener_pb::Listener = decode_msg(bytes, "Listener")?;
     let name = l.name.clone();

@@ -158,10 +158,7 @@ impl ResourceType {
             r.map(|t| Rc::new(t) as AnyResource)
         }
         Ok(match self {
-            ResourceType::Listener => {
-                let (n, r) = listener::decode(value, ctx)?;
-                (n, erase(r))
-            }
+            ResourceType::Listener => listener::decode_any(value, ctx)?,
             ResourceType::RouteConfiguration => {
                 let (n, r) = route::decode(value, ctx)?;
                 (n, erase(r))

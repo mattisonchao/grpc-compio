@@ -392,7 +392,15 @@ impl<T: XdsResource> ResourceWatch<T> {
             Some(ev) => Poll::Ready(Some(match ev {
                 Event::Resource(r) => match r.downcast::<T>() {
                     Ok(r) => WatchUpdate::Resource(r),
-                    Err(_) => unreachable!("a watch only receives its own type"),
+                    // One resource type, two kinds: a server-side listener
+                    // watched as a client one, or the other way round.
+                    Err(_) => WatchUpdate::Error(XdsError(Rc::from(format!(
+                        "the resource is not a {}",
+                        std::any::type_name::<T>()
+                            .rsplit("::")
+                            .next()
+                            .unwrap_or("resource")
+                    )))),
                 },
                 Event::DoesNotExist => WatchUpdate::DoesNotExist,
                 Event::Error(m) => WatchUpdate::Error(XdsError(m)),
