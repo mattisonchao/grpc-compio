@@ -1,0 +1,348 @@
+//! Relaying one call's stream between cores.
+//!
+//! An HTTP/2 stream is `Send`, so a call handed to its owner core (core
+//! routing) takes its stream along. An HTTP/3 stream is not: its connection
+//! belongs to the accepting core. So the accepting core keeps the stream and
+//! the owner core gets a [`RelayedStream`], which is `Send`: the two share a
+//! [`Relay`], and a task on the accepting core moves the request data, the
+//! window releases and the response between the relay and the real stream.
+//! As with HTTP/2, every frame of a moved call passes through the accepting
+//! core.
+//!
+//! [`Relay`] is the sans-IO state machine; [`run`] drives it on the
+//! accepting core.
+
+use std::collections::VecDeque;
+use std::future::poll_fn;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
+
+use bytes::Bytes;
+use http::{HeaderMap, Response};
+
+use super::stream::{ServerStream, StreamGone};
+use crate::codec::Chunk;
+
+/// How many response bytes may wait in the relay before the owner core's
+/// sends wait for room: about one HTTP/2 frame window.
+pub(crate) const OUTBOUND_LIMIT: usize = 64 * 1024;
+
+/// A response operation on its way to the real stream.
+#[derive(Debug)]
+pub(crate) enum Out {
+    Headers(Response<()>, bool),
+    Data(Chunk),
+    Trailers(HeaderMap),
+}
+
+impl Out {
+    fn len(&self) -> usize {
+        match self {
+            Out::Data(chunk) => bytes::Buf::remaining(chunk),
+            _ => 0,
+        }
+    }
+}
+
+/// How the request body ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    Done,
+    Failed,
+}
+
+/// The state both sides of a relayed stream share: the request data the
+/// accepting core read, the window the owner released, and the response the
+/// owner sent.
+#[derive(Debug, Default)]
+pub(crate) struct Relay {
+    inbound: VecDeque<Bytes>,
+    inbound_end: Option<End>,
+    to_release: usize,
+    outbound: VecDeque<Out>,
+    outbound_bytes: usize,
+    /// The peer reset the stream or the connection broke.
+    gone: bool,
+    /// The owner core dropped its end: the call is over there.
+    owner_done: bool,
+}
+
+impl Relay {
+    // The owner core's side.
+
+    /// The next piece of the request: `None` when none has arrived yet.
+    pub(crate) fn take_data(&mut self) -> Option<Option<Result<Bytes, StreamGone>>> {
+        if let Some(data) = self.inbound.pop_front() {
+            return Some(Some(Ok(data)));
+        }
+        match self.inbound_end {
+            Some(End::Done) => Some(None),
+            Some(End::Failed) => Some(Some(Err(StreamGone))),
+            None if self.gone => Some(Some(Err(StreamGone))),
+            None => None,
+        }
+    }
+
+    /// The owner took `n` bytes: the accepting core gives them back to the
+    /// peer's window.
+    pub(crate) fn release(&mut self, n: usize) {
+        self.to_release += n;
+    }
+
+    pub(crate) fn is_gone(&self) -> bool {
+        self.gone
+    }
+
+    /// Queues a response operation; fails once the stream is gone.
+    pub(crate) fn send(&mut self, out: Out) -> Result<(), StreamGone> {
+        if self.gone {
+            return Err(StreamGone);
+        }
+        self.outbound_bytes += out.len();
+        self.outbound.push_back(out);
+        Ok(())
+    }
+
+    /// Whether `len` more response bytes fit: always when nothing waits, so
+    /// a message larger than the limit still goes.
+    pub(crate) fn has_room(&self, len: usize) -> Result<bool, StreamGone> {
+        if self.gone {
+            return Err(StreamGone);
+        }
+        Ok(self.outbound.is_empty() || self.outbound_bytes + len <= OUTBOUND_LIMIT)
+    }
+
+    pub(crate) fn owner_dropped(&mut self) {
+        self.owner_done = true;
+    }
+
+    // The accepting core's side.
+
+    /// Whether to read more of the request for the owner.
+    pub(crate) fn wants_data(&self) -> bool {
+        self.inbound_end.is_none() && !self.owner_done && !self.gone
+    }
+
+    pub(crate) fn push_data(&mut self, data: Bytes) {
+        if !self.owner_done {
+            self.inbound.push_back(data);
+        }
+    }
+
+    pub(crate) fn push_end(&mut self, end: End) {
+        self.inbound_end.get_or_insert(end);
+    }
+
+    /// The bytes the owner released since the last call.
+    pub(crate) fn take_release(&mut self) -> usize {
+        std::mem::take(&mut self.to_release)
+    }
+
+    /// The next response operation, without taking it.
+    pub(crate) fn peek_out(&self) -> Option<&Out> {
+        self.outbound.front()
+    }
+
+    pub(crate) fn pop_out(&mut self) -> Option<Out> {
+        let out = self.outbound.pop_front()?;
+        self.outbound_bytes -= out.len();
+        Some(out)
+    }
+
+    pub(crate) fn set_gone(&mut self) {
+        self.gone = true;
+        self.outbound.clear();
+        self.outbound_bytes = 0;
+    }
+
+    /// The relay has nothing left to do: the owner is done and everything it
+    /// sent has gone to the real stream (or the stream is gone).
+    pub(crate) fn finished(&self) -> bool {
+        self.owner_done && (self.outbound.is_empty() || self.gone)
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    relay: Relay,
+    /// The owner core's call task, waiting for data, room or the end.
+    owner: Option<Waker>,
+    /// The relay task on the accepting core.
+    relayer: Option<Waker>,
+}
+
+/// One side's handle on the shared relay.
+#[derive(Clone, Default)]
+struct Handle(Arc<Mutex<Shared>>);
+
+impl Handle {
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The stream a moved call gets on its owner core. `Send`.
+pub(crate) struct RelayedStream(Handle);
+
+/// The accepting core's end, which [`run`] drives.
+pub(crate) struct RelayEnd(Handle);
+
+/// A new relay: the owner core's stream, and the accepting core's end.
+pub(crate) fn pair() -> (RelayedStream, RelayEnd) {
+    let handle = Handle::default();
+    (RelayedStream(handle.clone()), RelayEnd(handle))
+}
+
+impl RelayedStream {
+    /// Changes the relay with `f`, then wakes the relay task.
+    fn change<T>(&mut self, f: impl FnOnce(&mut Relay) -> T) -> T {
+        let mut shared = self.0.lock();
+        let out = f(&mut shared.relay);
+        let relayer = shared.relayer.take();
+        drop(shared);
+        if let Some(relayer) = relayer {
+            relayer.wake();
+        }
+        out
+    }
+}
+
+impl ServerStream for RelayedStream {
+    fn poll_data(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
+        let mut shared = self.0.lock();
+        match shared.relay.take_data() {
+            Some(data) => Poll::Ready(data),
+            None => {
+                shared.owner = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+
+    fn release_capacity(&mut self, n: usize) {
+        self.change(|relay| relay.release(n));
+    }
+
+    fn poll_reset(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let mut shared = self.0.lock();
+        if shared.relay.is_gone() {
+            return Poll::Ready(());
+        }
+        shared.owner = Some(cx.waker().clone());
+        Poll::Pending
+    }
+
+    fn send_headers(&mut self, head: Response<()>, end: bool) -> Result<(), StreamGone> {
+        self.change(|relay| relay.send(Out::Headers(head, end)))
+    }
+
+    fn poll_capacity(&mut self, cx: &mut Context<'_>, len: usize) -> Poll<Result<(), StreamGone>> {
+        let mut shared = self.0.lock();
+        match shared.relay.has_room(len) {
+            Err(gone) => Poll::Ready(Err(gone)),
+            Ok(true) => Poll::Ready(Ok(())),
+            Ok(false) => {
+                shared.owner = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+
+    fn send_data(&mut self, chunk: Chunk) -> Result<(), StreamGone> {
+        self.change(|relay| relay.send(Out::Data(chunk)))
+    }
+
+    fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
+        self.change(|relay| relay.send(Out::Trailers(trailers)))
+    }
+}
+
+impl Drop for RelayedStream {
+    fn drop(&mut self) {
+        self.change(Relay::owner_dropped);
+    }
+}
+
+/// Moves a relayed call between the relay and `stream` on the accepting
+/// core, until the owner core is done with it and its response has gone
+/// out, or the stream is gone. Dropping `stream` then ends it (a reset, if
+/// the response didn't end).
+pub(crate) async fn run<S: ServerStream>(end: RelayEnd, mut stream: S) {
+    let handle = end.0;
+    poll_fn(|cx| {
+        let mut shared = handle.lock();
+        shared.relayer = Some(cx.waker().clone());
+        let mut wake_owner = false;
+        let finished = step(&mut shared.relay, &mut stream, cx, &mut wake_owner);
+        let owner = if wake_owner || finished {
+            shared.owner.take()
+        } else {
+            None
+        };
+        drop(shared);
+        if let Some(owner) = owner {
+            owner.wake();
+        }
+        if finished {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+}
+
+/// One pass of the relay over the real stream; true once it has finished.
+fn step<S: ServerStream>(
+    relay: &mut Relay,
+    stream: &mut S,
+    cx: &mut Context<'_>,
+    wake_owner: &mut bool,
+) -> bool {
+    while relay.wants_data() {
+        match stream.poll_data(cx) {
+            Poll::Ready(Some(Ok(data))) => relay.push_data(data),
+            Poll::Ready(Some(Err(StreamGone))) => relay.push_end(End::Failed),
+            Poll::Ready(None) => relay.push_end(End::Done),
+            Poll::Pending => break,
+        }
+        *wake_owner = true;
+    }
+    let released = relay.take_release();
+    if released > 0 {
+        stream.release_capacity(released);
+    }
+    while let Some(next) = relay.peek_out() {
+        if let Out::Data(chunk) = next {
+            let len = bytes::Buf::remaining(chunk);
+            match stream.poll_capacity(cx, len) {
+                Poll::Pending => break,
+                Poll::Ready(Err(StreamGone)) => {
+                    relay.set_gone();
+                    *wake_owner = true;
+                    break;
+                }
+                Poll::Ready(Ok(())) => {}
+            }
+        }
+        let sent = match relay.pop_out() {
+            Some(Out::Headers(head, end)) => stream.send_headers(head, end),
+            Some(Out::Data(chunk)) => stream.send_data(chunk),
+            Some(Out::Trailers(trailers)) => stream.send_trailers(trailers),
+            None => Ok(()),
+        };
+        *wake_owner = true;
+        if sent.is_err() {
+            relay.set_gone();
+            break;
+        }
+    }
+    if !relay.is_gone() && stream.poll_reset(cx).is_ready() {
+        relay.set_gone();
+        *wake_owner = true;
+    }
+    relay.finished()
+}
+
+#[cfg(test)]
+mod tests;

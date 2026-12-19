@@ -21,6 +21,10 @@ mod owner;
 #[cfg(not(grpc_compio_sim))]
 pub(crate) mod per_core;
 pub(crate) mod redirect;
+// Moves a call's stream between cores for transports whose streams aren't
+// `Send` (HTTP/3).
+#[cfg_attr(not(all(feature = "http3", not(grpc_compio_sim))), allow(dead_code))]
+pub(crate) mod relay;
 mod shutdown;
 pub(crate) mod stream;
 #[cfg(unix)]
