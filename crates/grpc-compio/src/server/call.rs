@@ -26,14 +26,12 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
 use crate::codec::compression::compress;
 use crate::codec::{CompressionEncoding, MessageDeframer, Outbox, ToSend};
+use crate::metadata::MetadataMap;
 use crate::server::stream::ServerStream;
-use crate::service::ObservedCall;
+use crate::service::{HANDLER_PANICKED, Hooks, ObservedCall};
 use crate::trace::CallTrace;
 use crate::transport::header_limits;
 use crate::{Code, Status};
-
-/// What a call whose handler panicked ends with, as gRPC C++ answers it.
-pub(crate) const HANDLER_PANICKED: &str = "Unexpected error in RPC handling";
 
 /// How a call ended.
 #[derive(Debug)]
@@ -114,6 +112,10 @@ pub(crate) struct CallState<S: ServerStream> {
     failed: Option<Status>,
     observed: Option<ObservedCall>,
     trace: Option<CallTrace>,
+    /// The hooks layers attached to the call.
+    hooks: Hooks,
+    /// The response-header hooks ran.
+    headers_hooked: bool,
 }
 
 impl<S: ServerStream> CallState<S> {
@@ -137,6 +139,8 @@ impl<S: ServerStream> CallState<S> {
             failed: None,
             observed: None,
             trace: None,
+            hooks: Hooks::default(),
+            headers_hooked: false,
         }
     }
 
@@ -148,6 +152,29 @@ impl<S: ServerStream> CallState<S> {
     /// Lets the server's observer follow the messages and the end.
     pub(crate) fn observe(&mut self, observed: Option<ObservedCall>) {
         self.observed = observed;
+    }
+
+    /// Has `hook` see the call from now on, after the hooks attached before.
+    pub(crate) fn add_hook(&mut self, hook: Box<dyn crate::service::CallHook>) {
+        self.hooks.push(hook);
+    }
+
+    /// The first panic of one of the call's hooks, if one panicked.
+    pub(crate) fn take_hook_panic(&mut self) -> Option<Box<dyn std::any::Any + Send>> {
+        self.hooks.take_panic()
+    }
+
+    /// Runs the response-header hooks, once, on the metadata about to go
+    /// out. `Err` if one panicked.
+    fn hook_headers(&mut self) -> Result<(), Status> {
+        if self.hooks.is_empty() || std::mem::replace(&mut self.headers_hooked, true) {
+            return Ok(());
+        }
+        let headers = std::mem::take(&mut self.outbound.metadata);
+        let mut metadata = MetadataMap::from_headers(headers);
+        let result = self.hooks.response_headers(&mut metadata);
+        self.outbound.metadata = metadata.into_headers();
+        result
     }
 
     // The handler's side.
@@ -182,6 +209,15 @@ impl<S: ServerStream> CallState<S> {
                 None => observed.request_end(),
             }
         }
+        // The observer saw the message as it arrived; the handler gets it
+        // as the hooks leave it.
+        let message = match message {
+            Some(message) if !self.hooks.is_empty() => match self.hooks.request(message) {
+                Ok(message) => Some(message),
+                Err(status) => return Poll::Ready(Err(self.fail(status))),
+            },
+            message => message,
+        };
         Poll::Ready(Ok(message))
     }
 
@@ -201,9 +237,24 @@ impl<S: ServerStream> CallState<S> {
             self.outbound.sender = Some(cx.waker().clone());
             return Poll::Pending;
         }
-        let Some(message) = message.take() else {
+        let Some(mut message) = message.take() else {
             return Poll::Ready(Ok(()));
         };
+        if !self.hooks.is_empty() {
+            // The headers go out with the first message, before it.
+            let hooked = self.hook_headers().and_then(|()| match message {
+                ToSend::Plain(plain) => self.hooks.response(plain).map(ToSend::Plain),
+                ToSend::Compress(plain, encoding) => self
+                    .hooks
+                    .response(plain)
+                    .map(|plain| ToSend::Compress(plain, encoding)),
+                compressed @ ToSend::Compressed(_) => Ok(compressed),
+            });
+            message = match hooked {
+                Ok(message) => message,
+                Err(status) => return Poll::Ready(Err(self.fail(status))),
+            };
+        }
         // `seen` is the plain message, kept for the observer only (a
         // reference count, not a copy).
         let (bytes, compressed, seen) = match message {
@@ -339,6 +390,9 @@ impl<S: ServerStream> CallState<S> {
     /// client is gone.
     fn send_head(&mut self) -> bool {
         let mut head = Response::new(());
+        if let Err(status) = self.hook_headers() {
+            self.fail(status);
+        }
         if let Some(observed) = &self.observed {
             observed.response_headers(&mut self.outbound.metadata);
         }
@@ -377,6 +431,13 @@ impl<S: ServerStream> CallState<S> {
         }
     }
 
+    /// The call ends with `status` before its status could go out (the
+    /// client is gone): its hooks and span end with it.
+    fn end_early(&mut self, mut status: Status) {
+        self.hooks.end(&mut status);
+        self.end_trace(&status);
+    }
+
     /// Ends the call: what is queued goes out, then the status, in trailers
     /// or as Trailers-Only. Only the first call does anything.
     pub(crate) fn finish(&mut self, outcome: Outcome) {
@@ -384,7 +445,7 @@ impl<S: ServerStream> CallState<S> {
             return;
         }
         self.finished = true;
-        let status = match outcome {
+        let mut status = match outcome {
             Outcome::Done(status) => status,
             Outcome::Panicked(_) => Status::unknown(HANDLER_PANICKED),
             Outcome::Expired => {
@@ -394,6 +455,8 @@ impl<S: ServerStream> CallState<S> {
             }
             Outcome::Gone => {
                 let status = Status::cancelled("the client reset the call");
+                // Nothing more goes out: a change made here has no effect.
+                self.hooks.end(&mut status.clone());
                 if let Some(trace) = &mut self.trace {
                     trace.end(&status);
                 }
@@ -403,27 +466,33 @@ impl<S: ServerStream> CallState<S> {
                 return;
             }
         };
-        let mut status = status;
         let needs_head = match self.outbound.head {
             Head::Sent | Head::Refused => false,
             Head::Wanted => true,
             Head::Pending => !self.outbound.outbox.is_empty(),
         };
+        // The hooks see the response headers before they go out (and count
+        // against what the client takes).
+        if needs_head && let Err(panicked) = self.hook_headers() {
+            status = panicked;
+        }
         if needs_head && !self.send_head() {
             match (&self.outbound.head, &self.failed) {
                 // The headers are too big for the client: the call ends
                 // Trailers-Only, with why.
                 (Head::Refused, Some(failed)) => status = failed.clone(),
-                _ => return self.end_trace(&status),
+                _ => return self.end_early(status),
             }
         }
         // h2 holds data beyond the window until it opens: at most the
         // outbox's limit plus one message.
         while let Some(piece) = self.outbound.outbox.pop() {
             if self.stream.send_data(piece).is_err() {
-                return self.end_trace(&status);
+                return self.end_early(status);
             }
         }
+        // The hooks have the last word on the status that goes out.
+        self.hooks.end(&mut status);
         let limit = self.stream.peer_header_limit();
         let (end, status) = if self.outbound.head == Head::Sent {
             let mut trailers = HeaderMap::new();

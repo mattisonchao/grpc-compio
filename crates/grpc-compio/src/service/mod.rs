@@ -6,10 +6,13 @@
 //! (checking credentials, adding metadata), and a [`CallObserver`] covers
 //! what metrics and tracing need.
 
+mod hook;
 mod intercepted;
 mod interceptor;
 mod observer;
 
+pub use self::hook::CallHook;
+pub(crate) use self::hook::{HANDLER_PANICKED, Hooks, panic_message};
 pub use self::intercepted::InterceptedService;
 pub use self::interceptor::Interceptor;
 pub use self::observer::{CallInfo, CallObserver, CallSpan, CallType, OverloadEvent};

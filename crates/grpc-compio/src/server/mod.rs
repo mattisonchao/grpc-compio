@@ -151,6 +151,26 @@ impl Call {
         &self.head.headers
     }
 
+    /// The request headers, to change before the call goes on: a
+    /// [`Layer`](crate::service::Layer) changes what the service and its
+    /// handler see.
+    pub fn headers_mut(&mut self) -> &mut HeaderMap {
+        &mut self.head.headers
+    }
+
+    /// The kind of method called, when the service knows it (generated
+    /// services do; see [`Service::call_type`]).
+    pub fn call_type(&self) -> Option<CallType> {
+        self.head.extensions.get::<CallType>().copied()
+    }
+
+    /// Has `hook` see this call's messages, response headers and end from
+    /// now on, after the hooks attached before it: see
+    /// [`CallHook`](crate::service::CallHook).
+    pub fn hook(&mut self, hook: impl crate::service::CallHook) {
+        self.requests.call.add_hook(Box::new(hook));
+    }
+
     /// The call's deadline, if the client set one (capped by the server's
     /// timeout).
     pub fn deadline(&self) -> Option<Instant> {
@@ -229,6 +249,7 @@ pub(crate) trait CallHandle {
     fn set_max_message_len(&self, len: usize);
     fn set_encoding(&self, encoding: Option<CompressionEncoding>);
     fn last_compressed(&self) -> bool;
+    fn add_hook(&self, hook: Box<dyn crate::service::CallHook>);
 }
 
 impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
@@ -277,6 +298,10 @@ impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
 
     fn last_compressed(&self) -> bool {
         self.borrow().last_compressed()
+    }
+
+    fn add_hook(&self, hook: Box<dyn crate::service::CallHook>) {
+        self.borrow_mut().add_hook(hook);
     }
 }
 

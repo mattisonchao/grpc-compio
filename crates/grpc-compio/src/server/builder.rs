@@ -26,7 +26,7 @@ use crate::server::redirect::CoreRouting;
 use crate::server::{
     Call, CallHandle, CallState, NamedService, Outcome, Service, drive, head, trailers_only,
 };
-use crate::service::{CallObserver, CallType, Observer, OverloadEvent};
+use crate::service::{CallObserver, CallType, Observer, OverloadEvent, panic_message};
 use crate::trace::CallTrace;
 use crate::transport::Error;
 use crate::transport::TcpKeepalive;
@@ -1004,6 +1004,9 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         .get::<CallArrived>()
         .map(|arrived| arrived.0);
     let mut trace = CallTrace::server(path, peer, call_type, from.parent, arrived);
+    if let Some(call_type) = call_type {
+        head.extensions.insert(call_type);
+    }
     let observed = routes
         .observer
         .start(&mut head, call_type, deadline, from.socket);
@@ -1073,7 +1076,16 @@ async fn run_call<S: ServerStream, G>(
         outcome => {
             // The handler may keep its request stream; from now on it reads
             // an ended call.
-            state.borrow_mut().finish(outcome);
+            let mut state = state.borrow_mut();
+            state.finish(outcome);
+            // A hook that panicked ended the call `Unknown` and was logged;
+            // its panic goes where a handler's would.
+            let (mode, slot) = panics;
+            if let Some(payload) = state.take_hook_panic()
+                && mode == HandlerPanics::Propagate
+            {
+                slot.put(payload);
+            }
             return;
         }
     };
@@ -1087,15 +1099,6 @@ async fn run_call<S: ServerStream, G>(
     if mode == HandlerPanics::Propagate {
         slot.put(payload);
     }
-}
-
-/// The message of a panic payload, when it has one.
-fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
-    payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("(not a string)")
 }
 
 #[cfg(test)]

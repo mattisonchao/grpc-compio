@@ -149,6 +149,7 @@ use grpc_compio::server::Requests as _;
 use grpc_compio::server::Responses as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Service as _;
+use grpc_compio::service::CallHook as _;
 use grpc_compio::service::CallInfo as _;
 use grpc_compio::service::CallObserver as _;
 use grpc_compio::service::CallSpan as _;

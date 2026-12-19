@@ -24,6 +24,7 @@ use crate::codec::compression::compress;
 use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox, ToSend};
 use crate::metadata::MetadataMap;
 use crate::request::CancellationHandle;
+use crate::service::{CallHook, Hooks};
 use crate::trace::CallTrace;
 use crate::transport::header_limits::{self, HeaderLimits};
 use crate::{Code, Status, rt};
@@ -150,6 +151,8 @@ struct Call {
     hooks: Vec<Hook>,
     events: Vec<EventHook>,
     taps: Vec<Box<dyn CallTap>>,
+    /// The hooks layers attached to the call.
+    call_hooks: Hooks,
     cancel: Option<CancellationHandle>,
     /// Its attempts, until it commits to one.
     retrying: Option<Retrying>,
@@ -185,6 +188,7 @@ impl ClientStream {
                 hooks: Vec::new(),
                 events: Vec::new(),
                 taps: Vec::new(),
+                call_hooks: Hooks::default(),
                 cancel: options.cancel,
                 retrying,
                 throttle,
@@ -241,6 +245,22 @@ impl ClientStream {
             if call.sending != Sending::Open {
                 return Err(call.send_error());
             }
+            let message = if call.call_hooks.is_empty() {
+                message
+            } else {
+                let hooked = match message {
+                    ToSend::Plain(plain) => call.call_hooks.request(plain).map(ToSend::Plain),
+                    ToSend::Compress(plain, encoding) => call
+                        .call_hooks
+                        .request(plain)
+                        .map(|plain| ToSend::Compress(plain, encoding)),
+                    compressed @ ToSend::Compressed(_) => Ok(compressed),
+                };
+                match hooked {
+                    Ok(message) => message,
+                    Err(status) => return Err(call.abort(status, Reset::Cancel)),
+                }
+            };
             // `plain` is the message before compression, for the taps.
             let (message, compressed, plain) = match message {
                 ToSend::Plain(message) => (message, false, None),
@@ -437,6 +457,24 @@ impl ClientStream {
         self.call.borrow_mut().taps.push(Box::new(tap));
     }
 
+    /// Has `hook` see, and change, this call's request messages, response
+    /// headers, response messages and final status from now on, after the
+    /// hooks attached before it: see [`CallHook`]. A
+    /// [`ClientLayer`](crate::service::ClientLayer) attaches one to the
+    /// stream its `next` opens. On a call that has ended already, only
+    /// [`on_end`](CallHook::on_end) runs, at once, with the final status
+    /// (a change has no effect then).
+    pub fn hook(&self, hook: impl CallHook) {
+        let mut call = self.call.borrow_mut();
+        if let Some(status) = &call.status {
+            let mut late = Hooks::default();
+            late.push(Box::new(hook));
+            late.end(&mut status.clone());
+            return;
+        }
+        call.call_hooks.push(Box::new(hook));
+    }
+
     /// The call's deadline, if it has one.
     pub fn deadline(&self) -> Option<Instant> {
         self.deadline
@@ -596,6 +634,8 @@ impl Call {
         if let Some(ended) = &self.status {
             return ended.clone();
         }
+        let mut status = status;
+        self.call_hooks.end(&mut status);
         self.status = Some(status.clone());
         self.drop_attempts();
         if status.code() == Code::Ok
@@ -714,6 +754,9 @@ impl Call {
                 return Err(self.abort(status, Reset::Cancel));
             }
             self.tap(|tap| tap.on_headers(&metadata));
+            if let Err(status) = self.call_hooks.response_headers(&mut metadata) {
+                return Err(self.abort(status, Reset::Cancel));
+            }
             self.headers = Some(metadata);
             self.receiving = Receiving::Body;
             return Ok(());
@@ -762,7 +805,15 @@ impl Call {
                     if let Some(socket) = &self.socket {
                         socket.message_received();
                     }
-                    return Poll::Ready(Ok(Some(message)));
+                    // The taps saw it as it arrived; the caller gets it as
+                    // the hooks leave it.
+                    if self.call_hooks.is_empty() {
+                        return Poll::Ready(Ok(Some(message)));
+                    }
+                    return Poll::Ready(match self.call_hooks.response(message) {
+                        Ok(message) => Ok(Some(message)),
+                        Err(status) => Err(self.abort(status, Reset::Cancel)),
+                    });
                 }
                 Ok(None) => {}
                 Err(status) => return Poll::Ready(Err(self.abort(status, Reset::Cancel))),
