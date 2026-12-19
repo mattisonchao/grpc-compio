@@ -262,3 +262,70 @@ fn the_observer_sees_denied_calls() {
         assert_eq!(*statuses.0.borrow(), [Code::Ok, Code::PermissionDenied]);
     });
 }
+
+/// Policies built in code; several on one server must all allow a call, as
+/// a chain of xDS RBAC filters.
+#[test]
+fn chained_policies_built_in_code() {
+    use grpc_compio::authz::{Cidr, HeaderMatch, Permission, Principal, Rule, StringMatch};
+    rt::test(|| async {
+        let loopback = Cidr::new("127.0.0.0".parse().unwrap(), 8).unwrap();
+        // An ALLOW filter: only loopback peers, on the server's own port.
+        let first = |port: u16| {
+            AuthorizationPolicy::new("allow-local").allow_rule(
+                Rule::new("local")
+                    .principal(Principal::SourceIp(loopback))
+                    .permission(Permission::DestinationPort(port)),
+            )
+        };
+        // A DENY filter: no calls flagged as tests, everything else passes.
+        let second = AuthorizationPolicy::new("deny-flagged")
+            .deny_rule(Rule::new("flagged").principal(Principal::Any).permission(
+                Permission::Header(HeaderMatch::value(
+                    "x-flag",
+                    StringMatch::exact("TEST").ignore_case(true),
+                )),
+            ))
+            .allow_rule(
+                Rule::new("rest")
+                    .principal(Principal::Any)
+                    .permission(Permission::Any),
+            );
+        // The server's port is only known once it listens: bind first.
+        let listener = grpc_compio::transport::Listener::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            grpc_compio::transport::ListenerOptions::new(),
+        )
+        .await
+        .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Trigger::default();
+        let mut server = Server::builder()
+            .authorization_policy(first(addr.port()))
+            .authorization_policy(second);
+        let serving = rt::spawn(
+            server
+                .add_service(Svc::default())
+                .serve_with_listener(listener, stop.clone().wait()),
+        );
+        assert_eq!(call(addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+        assert_denied(call(addr, "/test.Svc/Get", &[("x-flag", "test")]).await);
+        assert_eq!(
+            call(addr, "/test.Svc/Get", &[("x-flag", "prod")])
+                .await
+                .unwrap(),
+            7
+        );
+        stop.fire();
+        serving.await.unwrap().unwrap();
+
+        // The same first policy for another port denies everything.
+        let server = start(
+            Svc::default(),
+            Server::builder().authorization_policy(first(1)),
+        )
+        .await;
+        assert_denied(call(server.addr, "/test.Svc/Get", &[]).await);
+        server.shutdown().await;
+    });
+}

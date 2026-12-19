@@ -551,3 +551,43 @@ fn a_pem_file_watcher_picks_up_rotated_files() {
         }
     });
 }
+
+/// `Authenticated(None)` takes any TLS peer, with or without a
+/// certificate, and no plaintext one.
+#[test]
+fn any_tls_peer_is_authenticated() {
+    use grpc_compio::authz::{Permission, Principal, Rule};
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let policy = AuthorizationPolicy::new("tls-only").allow_rule(
+                Rule::new("tls")
+                    .principal(Principal::Authenticated(None))
+                    .permission(Permission::Any),
+            );
+            let tls = ServerTlsConfig::new().identity(pki.server.identity());
+            let server = start(
+                Whoami,
+                Server::builder()
+                    .tls_config(tls)
+                    .unwrap()
+                    .authorization_policy(policy.clone()),
+            )
+            .await;
+            let channel = tls_channel(server.addr, ClientTlsConfig::new().ca_certificate(pki.ca()));
+            assert_eq!(call(channel, "/test.Whoami/Get").await, Code::Ok);
+            server.shutdown().await;
+
+            let plain = start(Whoami, Server::builder().authorization_policy(policy)).await;
+            let channel = Endpoint::from_shared(format!("http://{}", plain.addr))
+                .unwrap()
+                .connect_lazy();
+            assert_eq!(
+                call(channel, "/test.Whoami/Get").await,
+                Code::PermissionDenied
+            );
+            plain.shutdown().await;
+        }
+    });
+}

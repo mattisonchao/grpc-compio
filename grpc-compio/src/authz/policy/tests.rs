@@ -1,7 +1,8 @@
 //! The policy format and its decisions, case by case from gRFC A43.
 
 use super::*;
-use http::HeaderValue;
+use crate::authz::rbac::{Decision, Facts, Peer};
+use http::{HeaderMap, HeaderValue};
 
 fn policy(json: &str) -> AuthorizationPolicy {
     AuthorizationPolicy::from_json(json).unwrap_or_else(|e| panic!("{e}: {json}"))
@@ -28,8 +29,12 @@ fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
 fn decide(policy: &AuthorizationPolicy, path: &str, headers: &HeaderMap, peer: &Peer) -> Decision {
     policy.decide(&Facts {
         path,
+        authority: None,
+        method: "POST",
         headers,
         peer,
+        local: None,
+        remote: None,
     })
 }
 
@@ -73,7 +78,7 @@ fn patterns_match_exactly_by_prefix_suffix_or_presence() {
     ];
     for &(pattern, value, expected) in cases {
         assert_eq!(
-            Pattern::parse(pattern).matches(value),
+            StringMatch::from_pattern(pattern).matches(value),
             expected,
             "{pattern:?} on {value:?}"
         );

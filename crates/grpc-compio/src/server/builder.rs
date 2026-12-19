@@ -94,7 +94,7 @@ impl Default for Config {
 pub struct Server {
     config: Config,
     observer: Observer,
-    authz: Option<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
+    authz: Vec<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
     pub(super) core: CoreRouting,
 }
 
@@ -222,16 +222,17 @@ impl Server {
         self
     }
 
-    /// Checks every call against `policy` (gRFC A43) before its handler
+    /// Checks every call against `policy` before its handler
     /// runs, and fails those it denies with `PermissionDenied`, without
     /// telling the client which rule denied it. The check comes before the
     /// method is looked up, so a denied client can't learn which services
-    /// exist. See [`authz`](crate::authz).
+    /// exist. Call again to add more policies: a call must pass every one,
+    /// as a chain of xDS RBAC filters. See [`authz`](crate::authz).
     ///
     /// Principals match only over TLS, against the client's certificate:
     /// see [`ServerTlsConfig::client_ca_root`](crate::transport::ServerTlsConfig::client_ca_root).
     pub fn authorization_policy(mut self, policy: crate::authz::AuthorizationPolicy) -> Self {
-        self.authz = Some(std::sync::Arc::new(policy));
+        self.authz.push(std::sync::Arc::new(policy));
         self
     }
 
@@ -366,7 +367,7 @@ impl<S: Service> DynService for S {
 pub(super) struct Routes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
     observer: Observer,
-    authz: Option<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
+    authz: Vec<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
     pub(super) core: CoreRouting,
 }
 
@@ -539,10 +540,7 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
     let observed = routes.observer.start(&mut head, call_type);
     // The authorization policy comes first: a denied client learns nothing
     // about which methods exist.
-    let denied = routes
-        .authz
-        .as_ref()
-        .and_then(|policy| crate::authz::check(policy, &head).err());
+    let denied = crate::authz::check(&routes.authz, &head).err();
     let service = if denied.is_some() { None } else { service };
     match service {
         Some(service) => {
