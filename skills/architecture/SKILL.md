@@ -1,101 +1,154 @@
 ---
 name: architecture
-description: How grpc-compio works inside: one runtime per core, the life of a call, flow control, deadlines, shutdown and testing. Use when reasoning about behaviour or performance.
+description: How grpc-compio works inside, in diagrams: cores, the life of a server and a client call, flow control, deadlines and shutdown, the owner model and the crate map. Use when reasoning about behaviour or performance.
 ---
 
 # Architecture
 
 How grpc-compio works, and what you can rely on when you build on it.
 
-## One runtime and one thread per core
+## Cores
 
-compio runs one runtime on each thread, and grpc-compio follows that model:
+```mermaid
+flowchart LR
+  subgraph core0["core 0: thread + compio runtime"]
+    l0["SO_REUSEPORT listener"] --> c0["connections"] --> h0["handlers"]
+  end
+  subgraph core1["core 1: thread + compio runtime"]
+    l1["SO_REUSEPORT listener"] --> c1["connections"] --> h1["handlers"]
+  end
+  kernel["kernel spreads connections"] --> l0
+  kernel --> l1
+  core0 <-->|"inbox (core routing only)"| core1
+```
 
-- Each core accepts its own connections. With `ListenerOptions::reuse_port`, every core binds its own socket on the same port and the kernel spreads connections across them (Linux).
-- A connection stays on the core that accepted it, for its whole life. Its HTTP/2 state, its calls and their handlers all run there.
-- Handlers are plain `async fn` with no `Send` bound, so they can hold per-core state in `Rc` and `RefCell` without locks.
+compio runs one runtime per thread, and `transport::serve_per_core` starts one thread per core, each binding its own socket on the same port with `SO_REUSEPORT` (Linux spreads connections across them; `ListenerOptions::reuse_port` does the same by hand). A connection stays on the core that accepted it for its whole life: its HTTP/2 state, its calls and their handlers all run there. Handlers are plain `async fn` with no `Send` bound, so they can keep per-core state in `Rc` and `RefCell` without locks. Nothing on the request path is shared between cores; they talk only through `routing::CoreGroup` inboxes. `Status` is still `Send + Sync`, so results can cross cores when your application wants. Details: [core routing](../core-routing/SKILL.md).
 
-Nothing on the request path is shared between cores. `Status` stays `Send + Sync`, so results can still be passed between cores when your application wants to.
+## Life of a call on the server
 
-## Crates
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant A as Accepting core
+  participant O as Owner core
+  participant H as Call task
+  C->>A: TCP connect, TLS if set, HTTP/2 handshake
+  C->>A: HEADERS of a new stream
+  A->>A: check head, else Trailers-Only refusal
+  A->>A: deadline = min of grpc-timeout and Server timeout
+  A-->>O: hand-off via inbox when route_by names another core
+  O->>O: find service by /package.Service/ path
+  O->>H: spawn the call on this core
+  H->>H: service checks grpc-encoding and method
+  H->>C: response headers, then messages
+  H->>C: trailers with grpc-status
+```
 
-- `grpc-compio`: the framework. Core types (`Request`, `Response`, `Status`, `MetadataMap`), codecs, the server and the client.
-- `grpc-compio-build`: code generation from `.proto` files, as tonic-build.
+The head checks (`server/head.rs`) run in grpc-go's order, and a bad head gets the HTTP status and gRPC code grpc-go would give: more than one `host`, a missing or non-gRPC `content-type` (415), a malformed `grpc-timeout` or a `-bin` value that isn't base64, no `:authority` or `host`, a method other than `POST` (405), and a zero timeout (`DeadlineExceeded`). Then core routing may hand the call, unread, to the core that owns its key; the connection stays on the accepting core, which passes the frames on. On the core that runs it, an unknown service ends with `Unimplemented` at once; the generated service answers an unknown method with `Unimplemented` and an unsupported `grpc-encoding` itself. The call runs as its own task. A call that ends before sending a message gets one header block (Trailers-Only). Details: [server](../server/SKILL.md), [streaming](../streaming/SKILL.md).
 
-The API is similar to tonic's, so tonic users find the same names, and differs where the per-core model needs it. The main differences:
+## Life of a call on the client
 
-- no `Send` bounds,
-- native `async fn` in service traits,
-- serving is per core,
-- no tower layers.
+```mermaid
+sequenceDiagram
+  participant G as Generated client
+  participant Ch as Channel
+  participant P as Picker snapshot
+  participant S as Subchannel
+  participant N as Connection
+  G->>Ch: call path with metadata
+  Ch->>Ch: deadline from grpc-timeout or Endpoint timeout
+  Ch->>P: pick a ready subchannel, or queue
+  P->>S: picked backend
+  S->>N: pick a connection, or dial and wait
+  N->>N: open a stream, retried once after GOAWAY
+  G->>N: request messages
+  N->>G: response headers and messages
+  N->>G: trailers become the Status
+```
 
-## A call on the server
+A `client::Channel` is an `Rc` that belongs to its core (`!Send`); make one per core. Calls never wait on the channel's owner: they read the latest picker snapshot and pick synchronously, and wait only when it says to queue. A subchannel keeps connections to one address and opens more when every one is at the server's `SETTINGS_MAX_CONCURRENT_STREAMS`, up to `Endpoint::max_connections`. A stream the server refuses is retried transparently while the call has sent at most 64 KiB. Dropping a call resets its stream with `CANCEL`. Details: [client](../client/SKILL.md).
 
-1. The core's listener accepts a TCP connection and starts HTTP/2 on it (h2).
-2. Each new stream's request headers are checked the way grpc-go checks them: method `POST`, a gRPC `content-type`, a valid `grpc-timeout`, valid binary metadata, a supported `grpc-encoding`. A bad request gets the same HTTP status and gRPC code grpc-go would give.
-3. The router picks the service by the `/package.Service/` part of the path. An unknown service or method ends with `Unimplemented`.
-4. The call runs as its own task on the same core.
-5. The response is headers, then messages, then trailers with `grpc-status`. A call that ends before sending a message gets a single header block (Trailers-Only).
+## Flow control
 
-### Flow control
+```mermaid
+flowchart LR
+  net["DATA frames"] -->|"read at once"| buf["call buffer"]
+  buf -->|"handler takes a message"| rel["window given back"]
+  rel -->|"WINDOW_UPDATE"| peer["peer sends more"]
+  buf -.->|"message larger than the window"| rel
+```
 
-Request data is read off the connection as it arrives, but HTTP/2 window space is given back to the client only when your handler takes a message. So:
+Request data is read off the connection as it arrives, but the HTTP/2 window goes back to the peer only when the handler takes a message (the client does the same with responses). So a handler that stops reading holds back only its own stream, after one stream window; other calls on the connection keep flowing. While a handler waits for a message still arriving, that message's bytes are given back too, so a message larger than the window still arrives. Defaults on both `transport::Server::builder()` and `client::Endpoint`: 1 MiB per stream and 16 MiB per connection (`initial_stream_window_size`, `initial_connection_window_size`), so about 15 stalled streams fill a connection.
 
-- a handler that stops reading holds back only its own stream, after one stream window of data,
-- other calls on the same connection keep flowing,
-- a message larger than the window still arrives while your handler is waiting for it.
+## Deadlines, cancellation and shutdown
 
-Defaults: 1 MiB per stream and 16 MiB per connection, so about 15 streams can be held back before a connection stalls. Both are configurable on `Server::builder()`.
+- A server call's deadline is the client's `grpc-timeout`, capped by `Server::timeout` if set; handlers read it with `Request::deadline()`.
+- When it passes, the handler's future is dropped, queued messages are discarded and the client gets `DeadlineExceeded`.
+- When the client resets the call or the connection breaks, the handler's future is dropped. Put cleanup in `Drop`.
+- A client call fails with `DeadlineExceeded` at its deadline and resets the stream.
 
-### Deadlines and cancellation
+```mermaid
+sequenceDiagram
+  participant App
+  participant Core as Server core
+  participant Conn as Each connection
+  App->>Core: shutdown future completes
+  Core->>Core: stop accepting
+  Core->>Conn: GOAWAY
+  Conn->>Conn: calls in flight finish
+  Conn->>Core: connection ended
+  Core->>App: serve returns
+```
 
-- A call's deadline comes from the client's `grpc-timeout`, capped by `Server::timeout` if you set one. Handlers can read it with `Request::deadline()`.
-- When the deadline passes, the handler's future is dropped and the client gets `DeadlineExceeded`.
-- When the client resets the call or the connection breaks, the handler's future is dropped. Put cleanup in `Drop` if a handler holds resources.
+`serve_with_shutdown` and `serve_with_listener` take the shutdown future; `PerCoreServer::shutdown` fires it on every core and `join` waits. A connection drained for `max_connection_age` gets at most `max_connection_age_grace` to finish its calls.
 
-### Shutdown
+## The owner model
 
-`serve_with_shutdown` and `serve_with_listener` take a shutdown future. When it completes:
+```mermaid
+flowchart LR
+  tasks["other tasks on the core"] -->|push| q["command queue"]
+  q --> drv["driver task"]
+  io["I/O and timers"] --> drv
+  drv -->|"events + now"| sm["sans-IO state machine"]
+  sm -->|actions| drv
+  drv -->|publish| snap["snapshot"]
+  calls["calls"] -->|"read, no await"| snap
+```
 
-- the listener closes,
-- every client gets an HTTP/2 GOAWAY,
-- the call returns once the calls in flight have finished.
+Every piece of connection, core, channel and subchannel state has one owner. Its logic is a state machine with no I/O: events and the current time go in, actions come out, and one driver task does the waiting and carries the actions out. Other tasks reach an owner through a core-local command queue (push never waits), and client calls read the snapshots owners publish, so hot paths never wait on an owner. Because the machines never read the clock, their tests drive every case with fake time.
 
-## Transports
+| Owner | State it holds |
+|---|---|
+| `transport/owner/connection.rs` | One server connection: handshaking, serving (keep-alive, idle and age limits), draining, closed |
+| `transport/owner/core.rs` | One server core: accepting (with backoff on accept errors), the connection registry, the shutdown |
+| `client/owner/channel.rs` | One channel: resolver results, subchannels, load-balancing policy; publishes the picker snapshot |
+| `client/owner/subchannel.rs` | One address: dialing with backoff, keep-alive PINGs, GOAWAY drain, extra connections |
 
-HTTP/2 comes from the `h2` crate, over TCP, TLS (rustls), Unix domain sockets, or an in-process pipe. All transport code sits behind one internal interface, so further transports can be added without changing the layers above. HTTP/3 over QUIC (gRFC G2) is available behind the experimental `http3` feature.
+## Crates and modules
 
-## State ownership
+```mermaid
+flowchart TB
+  build["grpc-compio-build"] -.->|"generates code for"| gc
+  health["grpc-compio-health"] --> gc
+  refl["grpc-compio-reflection"] --> gc
+  otel["grpc-compio-otel (not published yet)"] --> gc
+  subgraph gc["grpc-compio"]
+    transport --> server
+    transport --> service
+    transport --> routing
+    client --> transport
+    server --> codec
+    client --> codec
+    codec --> metadata
+    server --> rt
+    client --> rt
+  end
+```
 
-Every piece of connection and core state has one owner. Its logic is a state machine with no I/O: events and the current time go in, actions come out, and a thin task per owner carries them out. Other tasks reach an owner through a small command queue on the same core, or read an immutable snapshot it publishes, so hot paths never wait on it. Cores talk to each other only through their inboxes.
+`transport` holds `Server`, `Router` and `Listener` and drives connections; `server` holds the `Service` trait and the call engine; `client` holds `Channel`, `Endpoint` and balancing (it uses `transport` for TLS config and errors); `service` holds interceptors and call observers; `routing` is core routing; `codec` frames, compresses and encodes messages; `metadata` is `MetadataMap`. `rt` is the runtime seam (compio, or the deterministic simulator) and is not stable API. Health and reflection are built with `grpc-compio-build`. The API follows tonic's names, and differs where the per-core model needs it: no `Send` bounds, native `async fn` in service traits, serving per core, and interceptors and observers instead of tower layers.
+
+HTTP/2 comes from `h2`, over TCP, TLS (rustls), Unix domain sockets or an in-process pipe. HTTP/3 over QUIC (gRFC G2) is the opt-in `http3` feature: `Router::serve_http3` and `Endpoint::http3(true)`. Calls work on internal stream traits, so the layers above don't know which transport carries them.
 
 ## Testing
 
-Every test runs twice:
-
-- on compio with real sockets (both the io_uring and the polling driver in CI),
-- on a deterministic runtime, built with `RUSTFLAGS="--cfg grpc_compio_sim"`. It runs every task on one thread, in an order chosen by a seed. Time is virtual and the network is simulated, with latency, partial reads, partitions and resets.
-
-A failing seed is printed, and `GRPC_COMPIO_SIM_SEED=<seed>` replays it exactly.
-
-Compatibility is checked against the official implementations (C++, Go, Rust) with gRPC's interop test cases.
-
-## Status
-
-| Area | State |
-|---|---|
-| Core types, codec (prost) | Done |
-| Server and client: all call kinds, deadlines, cancellation, keep-alive, shutdown | Done |
-| Code generation | Done |
-| Serving on every core | Done |
-| Interceptors and call observers | Done |
-| Load balancing (static, DNS, pick_first, round_robin) | Done |
-| Unix sockets, in-process transport | Done |
-| Health and reflection services | Done |
-| Interop against C++, Go and Rust | Running |
-| TLS, compression, trailing metadata, connection scaling | Done |
-| Service config parsing and retry rules | Done (not yet applied to calls) |
-| Core routing (placement, server hand-off) | Done |
-| OpenTelemetry metrics | Done |
-| HTTP/3 (experimental) | Done |
-| Retries on calls | In progress |
+Every test runs on compio with real sockets and on a deterministic simulator (`RUSTFLAGS="--cfg grpc_compio_sim"`, replay a seed with `GRPC_COMPIO_SIM_SEED=<seed>`). See [testing](../testing/SKILL.md).
