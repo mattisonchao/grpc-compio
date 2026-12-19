@@ -616,6 +616,10 @@ fn client_deadline_span() {
             cap.clear();
             let server = start(Svc, Server::builder()).await;
             let c = client(server.addr);
+            // Connect first: the deadline is about the call, and a dial that
+            // outlasts it on a slow machine would end the call before the
+            // server saw it, so there would be no server span.
+            c.inner().ready().await.unwrap();
             let mut req = Request::new(num(0));
             req.set_timeout(Duration::from_millis(50));
             let err = c
