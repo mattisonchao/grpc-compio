@@ -112,7 +112,9 @@ pub(crate) struct Http2 {
     /// Set by `close_with`: the status of every call still on it.
     closed: RefCell<Option<Status>>,
     pings: Rc<Pings>,
-    task: RefCell<Option<rt::JoinHandle<()>>>,
+    /// Set when the client lets go: the connection's task then has
+    /// CLOSE_GRACE to end the connection.
+    let_go: Rc<EndSignal>,
     /// The connection's span.
     span: Span,
     /// The endpoint dialed.
@@ -199,15 +201,29 @@ impl Http2 {
         // Set once the server's preface (its SETTINGS frame) arrives: bytes
         // that are not HTTP/2, such as a TLS alert, do not count.
         let spoke = Rc::new(EndSignal::default());
-        let task = {
+        // Set once the client lets go of the connection: the task is
+        // detached, so h2 can still send what it has (a GOAWAY, resets) and
+        // shut the socket down, for at most CLOSE_GRACE. Dropping the task
+        // instead would close the socket with that unsent.
+        let let_go = Rc::new(EndSignal::default());
+        {
             let guard = Ended(ended.clone());
             let noted = noted.clone();
             let spoke = spoke.clone();
             let pings = pings.clone();
+            let let_go = let_go.clone();
             rt::spawn(
                 async move {
                     let _ended = guard;
+                    let mut grace = None;
                     let result = poll_fn(|cx| {
+                        if let_go.poll_set(cx).is_ready() {
+                            let grace =
+                                grace.get_or_insert_with(|| Box::pin(rt::sleep(CLOSE_GRACE)));
+                            if grace.as_mut().poll(cx).is_ready() {
+                                return Poll::Ready(None);
+                            }
+                        }
                         let polled = Pin::new(&mut connection).poll(cx);
                         pings_step(
                             &pings,
@@ -224,9 +240,16 @@ impl Http2 {
                         noted
                             .limit
                             .set((limit < u32::MAX as usize).then_some(limit as u32));
-                        polled
+                        polled.map(Some)
                     })
                     .await;
+                    let Some(result) = result else {
+                        tracing::debug!(
+                            reason = "let go of, and not closed within the grace",
+                            "connection closed"
+                        );
+                        return;
+                    };
                     match result {
                         // While the client holds the connection, h2 ends it
                         // cleanly only after the server's GOAWAY (NO_ERROR).
@@ -258,6 +281,7 @@ impl Http2 {
                 }
                 .instrument(span.clone()),
             )
+            .detach();
         };
         let http2 = Rc::new(Http2 {
             send: RefCell::new(Some(send)),
@@ -272,7 +296,7 @@ impl Http2 {
             going_away: Cell::new(false),
             closed: RefCell::new(None),
             pings,
-            task: RefCell::new(Some(task)),
+            let_go,
             target: endpoint.uri().clone(),
             span,
             #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
@@ -472,13 +496,17 @@ impl ClientTransport for Http2 {
         }
         self.ended.set();
         // A call that is never polled again holds its stream: after a
-        // grace, the connection's task is dropped, which closes the socket.
-        if let Some(task) = self.task.take() {
-            rt::spawn(async move {
-                let _ = rt::timeout(CLOSE_GRACE, task).await;
-            })
-            .detach();
-        }
+        // grace, the connection's task stops, which closes the socket.
+        self.let_go.set();
+    }
+}
+
+impl Drop for Http2 {
+    /// With no handle left, h2 sends what it still has and closes the
+    /// connection on its own; the task gets the grace for that.
+    fn drop(&mut self) {
+        drop(self.pings.ping.borrow_mut().take());
+        self.let_go.set();
     }
 }
 
