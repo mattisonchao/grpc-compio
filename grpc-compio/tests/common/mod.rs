@@ -1,0 +1,186 @@
+//! Helpers shared by the end-to-end tests: starting a server, a raw h2
+//! client, and framing.
+#![allow(dead_code)]
+
+use std::cell::RefCell;
+use std::future::poll_fn;
+use std::net::SocketAddr;
+use std::rc::Rc;
+use std::task::{Poll, Waker};
+
+use bytes::{BufMut, Bytes, BytesMut};
+use grpc_compio::codec::message_prefix;
+use grpc_compio::rt;
+use grpc_compio::server::{NamedService, Service};
+use grpc_compio::transport::{Error, Listener, ListenerOptions, Server};
+use grpc_compio::{Code, Status};
+use http::{HeaderMap, Request};
+
+/// A one-shot signal, for shutting a server down.
+#[derive(Clone, Default)]
+pub struct Trigger(Rc<RefCell<(bool, Option<Waker>)>>);
+
+impl Trigger {
+    pub fn fire(&self) {
+        let mut s = self.0.borrow_mut();
+        s.0 = true;
+        if let Some(w) = s.1.take() {
+            w.wake();
+        }
+    }
+
+    pub async fn wait(self) {
+        poll_fn(|cx| {
+            let mut s = self.0.borrow_mut();
+            if s.0 {
+                Poll::Ready(())
+            } else {
+                s.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+}
+
+/// A running test server.
+pub struct Running {
+    pub addr: SocketAddr,
+    pub stop: Trigger,
+    pub serving: rt::JoinHandle<Result<(), Error>>,
+}
+
+impl Running {
+    /// Shuts the server down and waits for it.
+    pub async fn shutdown(self) {
+        self.stop.fire();
+        self.serving.await.unwrap().unwrap();
+    }
+}
+
+/// Starts `server` serving `service` on a free port.
+pub async fn start<S: NamedService + Service>(service: S, server: Server) -> Running {
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Trigger::default();
+    let mut server = server;
+    let router = server.add_service(service);
+    let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+    Running {
+        addr,
+        stop,
+        serving,
+    }
+}
+
+/// `message` after its gRPC prefix.
+pub fn framed(message: &[u8]) -> Bytes {
+    let mut out = BytesMut::new();
+    out.put_slice(&message_prefix(message.len()).unwrap());
+    out.put_slice(message);
+    out.freeze()
+}
+
+/// A protobuf message, framed.
+pub fn framed_msg<M: prost::Message>(msg: &M) -> Bytes {
+    framed(&msg.encode_to_vec())
+}
+
+/// Opens an h2 connection to `addr` and drives it on its own task.
+pub async fn connect(addr: SocketAddr) -> h2::client::SendRequest<Bytes> {
+    let io = rt::TcpStream::connect(addr).await.unwrap();
+    let (send, conn) = h2::client::handshake(io).await.unwrap();
+    rt::spawn(async move {
+        let _ = conn.await;
+    })
+    .detach();
+    send
+}
+
+/// A gRPC request head for `path`, with extra headers.
+pub fn request(path: &str, extra: &[(&str, &str)]) -> Request<()> {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(format!("http://test{path}"))
+        .header("content-type", "application/grpc")
+        .header("te", "trailers");
+    for (k, v) in extra {
+        req = req.header(*k, *v);
+    }
+    req.body(()).unwrap()
+}
+
+/// A whole response.
+pub struct Answer {
+    pub status: u16,
+    pub headers: HeaderMap,
+    pub data: Bytes,
+    pub trailers: Option<HeaderMap>,
+}
+
+impl Answer {
+    /// The headers that carry the gRPC status.
+    pub fn grpc(&self) -> &HeaderMap {
+        self.trailers.as_ref().unwrap_or(&self.headers)
+    }
+
+    pub fn status(&self) -> Status {
+        Status::from_header_map(self.grpc()).expect("a grpc-status")
+    }
+
+    pub fn code(&self) -> Code {
+        self.status().code()
+    }
+
+    /// The response messages, without their prefixes.
+    pub fn messages(&self) -> Vec<Bytes> {
+        let mut out = Vec::new();
+        let mut data = self.data.clone();
+        while !data.is_empty() {
+            let len = u32::from_be_bytes([data[1], data[2], data[3], data[4]]) as usize;
+            out.push(data.slice(5..5 + len));
+            data = data.slice(5 + len..);
+        }
+        out
+    }
+
+    pub fn decoded<M: prost::Message + Default>(&self) -> Vec<M> {
+        self.messages()
+            .into_iter()
+            .map(|m| M::decode(m).unwrap())
+            .collect()
+    }
+}
+
+/// Reads a whole response.
+pub async fn read_answer(response: h2::client::ResponseFuture) -> Answer {
+    let response = response.await.unwrap();
+    let (parts, mut body) = response.into_parts();
+    let mut data = BytesMut::new();
+    while let Some(chunk) = body.data().await {
+        let chunk = chunk.unwrap();
+        let _ = body.flow_control().release_capacity(chunk.len());
+        data.put(chunk);
+    }
+    let trailers = body.trailers().await.unwrap();
+    Answer {
+        status: parts.status.as_u16(),
+        headers: parts.headers,
+        data: data.freeze(),
+        trailers,
+    }
+}
+
+/// Sends one call with `body` as its whole request and reads the answer.
+pub async fn call(
+    send: &mut h2::client::SendRequest<Bytes>,
+    req: Request<()>,
+    body: Bytes,
+) -> Answer {
+    let mut send = send.clone().ready().await.unwrap();
+    let (response, mut stream) = send.send_request(req, false).unwrap();
+    stream.send_data(body, true).unwrap();
+    read_answer(response).await
+}

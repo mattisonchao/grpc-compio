@@ -42,7 +42,7 @@ libc = "0.2"
 
 [dev-dependencies]
 bytes.workspace = true
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 h2.workspace = true
 http.workspace = true
 prost.workspace = true
