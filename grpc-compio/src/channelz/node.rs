@@ -335,6 +335,7 @@ impl ServerNode {
         &self.calls
     }
 
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
     pub(crate) fn calls_rc(&self) -> &Rc<CallCounters> {
         &self.calls
     }
@@ -450,6 +451,7 @@ impl ChannelNode {
         &self.calls
     }
 
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
     pub(crate) fn calls_rc(&self) -> &Rc<CallCounters> {
         &self.calls
     }

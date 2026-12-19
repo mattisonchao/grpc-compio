@@ -14,7 +14,6 @@ mod balance;
 mod call;
 mod channel;
 mod config_selector;
-mod connectivity;
 mod core_aware;
 mod core_map;
 mod dial;
@@ -47,7 +46,6 @@ pub use self::config_selector::{
     CallConfig, CallFilter, ClientCallFilter, ConfigSelector, FilterRequest, FilterStart,
     PickAttributes,
 };
-pub use self::connectivity::ConnectivityState;
 pub use self::core_aware::CoreAwareChannel;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
@@ -57,6 +55,7 @@ pub use self::registry::{
 };
 pub use self::resolver::{DnsResolver, ManualResolver, Resolver, StaticResolver};
 pub use self::tap::CallTap;
+pub use crate::connectivity::ConnectivityState;
 use crate::{Request, Status};
 
 /// Something calls can be made on: a [`Channel`], or a channel wrapped by

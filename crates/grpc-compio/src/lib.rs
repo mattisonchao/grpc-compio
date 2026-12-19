@@ -100,6 +100,7 @@ pub mod server;
 pub mod service;
 pub mod transport;
 
+mod connectivity;
 mod extensions;
 mod macros;
 mod request;

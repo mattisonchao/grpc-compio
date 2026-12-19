@@ -28,7 +28,6 @@ use super::call::{
 use super::config_selector::{
     CallFilter, ConfigSelector, FilterRequest, PickAttributes, start_filters,
 };
-use super::connectivity::ConnectivityState;
 use super::endpoint::Endpoint;
 use super::idle::{ActiveCall, Activity, IdleAction, IdleTimer};
 use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch};
@@ -39,6 +38,7 @@ use super::service_config::RetryThrottler;
 use super::subchannel::{self, Command as SubCommand, PickConn, Report, SubchannelHandle};
 use super::transport::{CallStream, ClientTransport, OpenFuture};
 use crate::channelz::{CallCounters, ChannelNode, Severity, SocketCounters};
+use crate::connectivity::ConnectivityState;
 use crate::metadata::MetadataMap;
 use crate::request::CancellationHandle;
 use crate::{Code, Request as GrpcRequest, Status, rt};

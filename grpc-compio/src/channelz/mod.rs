@@ -42,6 +42,7 @@
 mod counters;
 mod node;
 mod trace;
+#[cfg(feature = "client")]
 mod tracked;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -55,7 +56,9 @@ pub use self::counters::{CallCounters, CallStats, ConnectivityState, SocketCount
 pub use self::node::{ChannelNode, ServerNode, SocketNode};
 use self::node::{Mailbox, Stats};
 pub use self::trace::{ChannelTrace, Severity, TRACE_EVENTS, TraceChild, TraceEvent};
+#[cfg(feature = "client")]
 pub use self::tracked::TrackedChannel;
+#[cfg(feature = "client")]
 use crate::client::Channel;
 use crate::rt;
 
@@ -374,6 +377,7 @@ impl Channelz {
         ChannelNode::new(self, target.into())
     }
 
+    #[cfg(feature = "client")]
     /// Wraps `channel` so that channelz counts its calls, as a top-level
     /// channel to `target` whose state follows
     /// [`Channel::state`]. Make calls on the result as on the

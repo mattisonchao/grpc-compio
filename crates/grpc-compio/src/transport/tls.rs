@@ -670,6 +670,7 @@ impl ClientTls {
     }
 }
 
+#[cfg(feature = "server")]
 impl<I> TlsIo<tokio_rustls::server::TlsStream<I>> {
     /// The session, for channelz.
     pub(crate) fn security(&self) -> crate::channelz::Security {
@@ -677,6 +678,7 @@ impl<I> TlsIo<tokio_rustls::server::TlsStream<I>> {
     }
 }
 
+#[cfg(feature = "client")]
 impl<I> TlsIo<tokio_rustls::client::TlsStream<I>> {
     /// The session, for channelz.
     pub(crate) fn security(&self) -> crate::channelz::Security {

@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-/// The connectivity state of a [`Channel`](super::Channel), from
-/// [`Channel::state`](super::Channel::state), as in gRPC's connectivity
+/// The connectivity state of a [`Channel`](crate::client::Channel), from
+/// [`Channel::state`](crate::client::Channel::state), as in gRPC's connectivity
 /// semantics.
 ///
 /// A channel to one endpoint, or balanced with `pick_first`, has the state
@@ -17,10 +17,10 @@ use std::fmt;
 #[non_exhaustive]
 pub enum ConnectivityState {
     /// No connection, and none being made: the channel connects when a call
-    /// (or [`Channel::state`](super::Channel::state) with
+    /// (or [`Channel::state`](crate::client::Channel::state) with
     /// `try_to_connect`) asks. A new channel starts here, `pick_first`
     /// comes back here when its connection is lost, and
-    /// [`Channel::close`](super::Channel::close) brings any channel back
+    /// [`Channel::close`](crate::client::Channel::close) brings any channel back
     /// here.
     Idle,
     /// Resolving names or connecting. Calls wait.

@@ -4,9 +4,9 @@
 #[cfg(feature = "server")]
 use std::cell::Cell;
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 #[cfg(feature = "server")]
-use std::{fmt, rc::Rc, time::Instant};
+use std::{fmt, rc::Rc};
 
 use crate::Status;
 #[cfg(feature = "server")]
