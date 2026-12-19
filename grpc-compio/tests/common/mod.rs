@@ -2,6 +2,8 @@
 //! client, and framing.
 #![allow(dead_code)]
 
+pub mod script;
+
 use std::cell::RefCell;
 use std::future::poll_fn;
 use std::net::SocketAddr;
