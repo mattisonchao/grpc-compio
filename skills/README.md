@@ -26,6 +26,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 | [transports](transports/SKILL.md) | Use TCP, Unix domain sockets, the in-process transport or HTTP/3 |
 | [tracing](tracing/SKILL.md) | Follow calls and connections in `tracing` spans |
 | [observability](observability/SKILL.md) | Export OpenTelemetry metrics, inspect live state with channelz, log calls (binary and structured logs), and report backend load with ORCA |
+| [client-metrics](client-metrics/SKILL.md) | Record per-call client metrics by wrapping a channel (go-grpc-prometheus's grpc_client_* names in the example) |
 
 ## Understand and test
 

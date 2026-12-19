@@ -1,0 +1,19 @@
+[package]
+name = "skill-client-metrics"
+description = "The client-metrics skill: go-grpc-prometheus client metrics from grpc-compio's client hooks (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+grpc-compio = { workspace = true, features = ["default"] }
+
+[dev-dependencies]
+futures-util.workspace = true
+prost.workspace = true
+
+[lints]
+workspace = true
