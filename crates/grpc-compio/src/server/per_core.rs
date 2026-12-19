@@ -1,7 +1,7 @@
 //! Serving on every core: one thread and one compio runtime per core, each
 //! with its own listening socket on the same port (`SO_REUSEPORT`).
 
-use std::future::poll_fn;
+use std::future::{Future, poll_fn};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,15 +20,22 @@ pub struct CoreIndex(pub usize);
 /// Servers running on several cores, started by [`serve_per_core`].
 #[derive(Debug)]
 pub struct PerCoreServer {
-    local_addr: SocketAddr,
+    /// The shared address; none when the application made the listeners.
+    local_addr: Option<SocketAddr>,
     shutdown: Arc<Shutdown>,
     threads: Vec<thread::JoinHandle<Result<(), Error>>>,
 }
 
 impl PerCoreServer {
     /// The address every core listens on.
+    ///
+    /// # Panics
+    ///
+    /// For a server started with [`serve_per_core_with`], whose listeners
+    /// the application made: they have no shared address.
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
+            .expect("serve_per_core_with servers have no shared address")
     }
 
     /// Starts a graceful shutdown on every core: no new connections, GOAWAY
@@ -110,7 +117,68 @@ where
         threads.push(thread);
     }
     Ok(PerCoreServer {
-        local_addr,
+        local_addr: Some(local_addr),
+        shutdown,
+        threads,
+    })
+}
+
+/// Starts `cores` server threads, each running its own compio runtime and
+/// serving the router and listener that `factory` makes for it, on its
+/// core: for listeners of your own on every core, such as
+/// [`Listener::from_incoming`] or [`Listener::external`] (keep the
+/// [`ExternalAcceptor`](crate::transport::ExternalAcceptor) on its core,
+/// for example in a task the factory spawns), or Unix sockets.
+///
+/// A connection is served on the core whose listener yielded it, for its
+/// whole life: the server never moves a connection, so how connections
+/// spread across cores is up to how you feed the listeners. Calls can
+/// still move to the core that owns their route key with
+/// [`route_by`](crate::transport::Server::route_by). A factory that fails
+/// stops its core with [`Error::Io`]; the other cores serve on until
+/// [`shutdown`](PerCoreServer::shutdown). The server has no
+/// [`local_addr`](PerCoreServer::local_addr).
+///
+/// ```no_run
+/// # use grpc_compio::transport::{serve_per_core_with, Listener, Server};
+/// # fn run<S>(make: impl Fn() -> S + Send + Sync + 'static) -> Result<(), grpc_compio::transport::Error>
+/// # where S: grpc_compio::server::Service + grpc_compio::server::NamedService {
+/// let server = serve_per_core_with(4, move |core| {
+///     let router = Server::builder().add_service(make());
+///     async move {
+///         let path = format!("/run/my-service/core-{}.sock", core.0);
+///         Ok((router, Listener::bind_unix(path).await?))
+///     }
+/// })?;
+/// server.shutdown();
+/// server.join()
+/// # }
+/// ```
+pub fn serve_per_core_with<F, Fut>(cores: usize, factory: F) -> Result<PerCoreServer, Error>
+where
+    F: Fn(CoreIndex) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = io::Result<(Router, Listener)>>,
+{
+    assert!(cores > 0, "at least one core");
+    let factory = Arc::new(factory);
+    let shutdown = Arc::new(Shutdown::default());
+    let mut threads = Vec::with_capacity(cores);
+    for index in 0..cores {
+        let factory = factory.clone();
+        let shutdown = shutdown.clone();
+        let thread = thread::Builder::new()
+            .name(format!("grpc-compio-core-{index}"))
+            .spawn(move || {
+                crate::rt::block_on(async move {
+                    let (router, listener) = factory(CoreIndex(index)).await.map_err(Error::Io)?;
+                    router.serve_with_listener(listener, shutdown.wait()).await
+                })
+            })
+            .map_err(Error::Io)?;
+        threads.push(thread);
+    }
+    Ok(PerCoreServer {
+        local_addr: None,
         shutdown,
         threads,
     })
