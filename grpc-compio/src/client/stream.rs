@@ -26,14 +26,14 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker, ready};
 use std::time::Instant;
 
-use bytes::{Buf, Bytes};
+use bytes::Bytes;
 use h2::client::ResponseFuture;
 use h2::{Reason, RecvStream, SendStream};
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, Response, StatusCode};
 
 use super::connection::Http2;
-use crate::codec::{Chunk, CompressionEncoding, MessageDeframer, MessageSource};
+use crate::codec::{Chunk, CompressionEncoding, MessageDeframer, MessageSource, Outbox};
 use crate::metadata::MetadataMap;
 use crate::server::head::{content_subtype, is_valid_bin_value};
 use crate::{Code, Status, rt};
@@ -72,6 +72,7 @@ impl ClientStream {
             state: RefCell::new(StreamState {
                 send,
                 send_closed: false,
+                outbox: Outbox::default(),
                 response: ResponseState::Head(response),
                 headers: None,
                 body_ended: false,
@@ -91,18 +92,36 @@ impl ClientStream {
     /// Fails with the call's status once it has ended (which may be `Ok` if
     /// the server ended it first), and with `Internal` after `close_send`.
     pub async fn send_message(&self, message: Bytes) -> Result<(), Status> {
-        self.send_chunk(Chunk::new(message)?).await
+        self.send(message, false, true).await
     }
 
     /// Sends one message, already compressed with the encoding that the
     /// request names in `grpc-encoding`, with the compressed flag.
     pub async fn send_compressed_message(&self, message: Bytes) -> Result<(), Status> {
-        self.send_chunk(Chunk::compressed(message)?).await
+        self.send(message, true, true).await
     }
 
-    async fn send_chunk(&self, chunk: Chunk) -> Result<(), Status> {
-        let mut chunk = Some(chunk);
-        self.with_deadline(|state, cx| state.poll_send(cx, &mut chunk, &self.http2))
+    /// Queues one message (`compressed` or not) behind the ones queued
+    /// before, to go out with them; waits first while the queue is full.
+    /// Queued messages go out on `flush`, `close_send`, or once the queue
+    /// fills.
+    pub(crate) async fn queue_message(
+        &self,
+        message: Bytes,
+        compressed: bool,
+    ) -> Result<(), Status> {
+        self.send(message, compressed, false).await
+    }
+
+    /// Hands every queued message to the transport, as it has room.
+    pub(crate) async fn flush(&self) -> Result<(), Status> {
+        self.with_deadline(|state, cx| state.poll_send(cx, &mut None, true, &self.http2))
+            .await
+    }
+
+    async fn send(&self, message: Bytes, compressed: bool, flush: bool) -> Result<(), Status> {
+        let mut message = Some((message, compressed));
+        self.with_deadline(|state, cx| state.poll_send(cx, &mut message, flush, &self.http2))
             .await
     }
 
@@ -116,8 +135,14 @@ impl ClientStream {
     pub fn close_send(&self) {
         let mut state = self.state.borrow_mut();
         if !state.send_closed && state.status.is_none() {
+            // What is queued goes first; h2 holds it until the window has
+            // room (at most the outbox's limit and one message).
+            while let Some(chunk) = state.outbox.pop() {
+                let _ = state.send.send_data(chunk, false);
+            }
             let _ = state.send.send_data(Chunk::end(), true);
         }
+        state.outbox.clear();
         state.send_closed = true;
     }
 
@@ -294,6 +319,8 @@ impl MessageSource for ResponseSource {
 struct StreamState {
     send: SendStream<Chunk>,
     send_closed: bool,
+    /// Request messages not yet handed to h2.
+    outbox: Outbox,
     response: ResponseState,
     /// The response headers, once they arrived (taken by `headers`).
     headers: Option<HeaderMap>,
@@ -320,32 +347,37 @@ enum ResponseState {
 }
 
 impl StreamState {
+    /// Queues `message`, once the outbox has room, then with `flush` hands
+    /// the outbox to h2 as the stream has window. Ready when done.
     fn poll_send(
         &mut self,
         cx: &mut Context<'_>,
-        chunk: &mut Option<Chunk>,
+        message: &mut Option<(Bytes, bool)>,
+        flush: bool,
         http2: &Http2,
     ) -> Poll<Result<(), Status>> {
         if self.status.is_none() && self.send_closed {
             return Poll::Ready(Err(Status::internal("SendMsg called after CloseSend")));
         }
-        if self.status.is_none()
-            && let Some(pending) = chunk.take()
-        {
-            self.send.reserve_capacity(pending.remaining());
-            if self.send.capacity() == 0 {
-                match self.send.poll_capacity(cx) {
-                    Poll::Ready(Some(Ok(_))) | Poll::Pending => {
-                        *chunk = Some(pending);
-                        self.sender = Some(cx.waker().clone());
-                        return Poll::Pending;
-                    }
-                    Poll::Ready(Some(Err(_)) | None) => {}
-                }
-            } else if self.send.send_data(pending, false).is_ok() {
+        while self.status.is_none() {
+            if !self.outbox.is_full()
+                && let Some((bytes, compressed)) = message.take()
+            {
+                self.outbox.push(bytes, compressed)?;
+            }
+            if message.is_none() && (!flush || self.outbox.is_empty()) {
                 return Poll::Ready(Ok(()));
             }
+            match self.poll_hand_on(cx) {
+                Poll::Pending => {
+                    self.sender = Some(cx.waker().clone());
+                    return Poll::Pending;
+                }
+                Poll::Ready(true) => {}
+                Poll::Ready(false) => break,
+            }
         }
+        self.outbox.clear();
         // The stream is closed: the response tells why.
         loop {
             if let Some(status) = &self.status {
@@ -354,6 +386,23 @@ impl StreamState {
             self.sender = Some(cx.waker().clone());
             ready!(self.poll_response(cx, http2, false));
         }
+    }
+
+    /// Hands the next piece of the outbox to h2 once the stream has window.
+    /// Ready with whether the stream is still open.
+    fn poll_hand_on(&mut self, cx: &mut Context<'_>) -> Poll<bool> {
+        let Some(len) = self.outbox.next_len() else {
+            return Poll::Ready(true);
+        };
+        self.send.reserve_capacity(len);
+        while self.send.capacity() == 0 {
+            match ready!(self.send.poll_capacity(cx)) {
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => return Poll::Ready(false),
+            }
+        }
+        let chunk = self.outbox.pop().expect("checked: next_len");
+        Poll::Ready(self.send.send_data(chunk, false).is_ok())
     }
 
     fn poll_headers(

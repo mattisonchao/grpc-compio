@@ -13,13 +13,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::script::{open, send_body};
+use common::script::{forever, open, send_body};
 use common::*;
+use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::transport::Server;
-use grpc_compio::{Response, Status};
+use grpc_compio::{Request, Response, Status};
 
 /// Counts the bytes allocated and not freed on each thread. The tests run
 /// the server and the client on one thread.
@@ -82,6 +83,15 @@ impl NamedService for Flood {
 
 impl Service for Flood {
     async fn call(&self, call: Call) -> Status {
+        if call.method() == "/test.Flood/Ignore" {
+            // Takes no request message, ever.
+            return Grpc::new(Codec::default())
+                .client_streaming(call, |_req| async move {
+                    forever().await;
+                    Ok(Response::new(Empty {}))
+                })
+                .await;
+        }
         let produced = self.produced.clone();
         // `Flood` never ends; `Thousand` ends after 1000 messages.
         let limit = match call.method() {
@@ -176,6 +186,60 @@ fn small_messages_share_data_frames() {
         // batches, not a frame each.
         assert!(frames <= 10, "1000 messages in {frames} DATA frames");
         drop(h2);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn stalled_client_stream_blocks_the_sender_and_bounds_memory() {
+    rt::test(|| async {
+        let server = start(
+            Flood::default(),
+            Server::builder()
+                .initial_stream_window_size(WINDOW as u32)
+                .initial_connection_window_size(16 * WINDOW as u32),
+        )
+        .await;
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+        let client = Client::new(endpoint.connect().await.unwrap());
+
+        let before = live();
+        let produced = Rc::new(Cell::new(0usize));
+        let messages = {
+            let produced = produced.clone();
+            futures_util::stream::repeat_with(move || {
+                produced.set(produced.get() + 1);
+                Empty {}
+            })
+        };
+        // The server never reads the request.
+        let call = rt::spawn(async move {
+            let _ = client
+                .client_streaming(
+                    Request::new(messages),
+                    "/test.Flood/Ignore",
+                    Codec::default(),
+                )
+                .await;
+        });
+        rt::sleep(Duration::from_millis(200)).await;
+        let first = produced.get();
+        rt::sleep(Duration::from_millis(200)).await;
+        let then = produced.get();
+        let grown = live() - before;
+
+        assert_eq!(first, then, "the sender waits for the window");
+        assert!(
+            then * 5 <= WINDOW + QUEUED,
+            "{then} messages produced for a window of {WINDOW} bytes"
+        );
+        assert!(
+            grown <= 4 * WINDOW as isize,
+            "{grown} bytes held for {then} messages"
+        );
+
+        // Cancels the call.
+        drop(call);
         server.shutdown().await;
     });
 }

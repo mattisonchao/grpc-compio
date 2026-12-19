@@ -4,6 +4,7 @@
 use std::future::poll_fn;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
+use std::task::Poll;
 
 use bytes::BytesMut;
 use futures_core::Stream;
@@ -234,12 +235,10 @@ impl Sender {
         }
     }
 
-    /// Sends a message from `encode`.
+    /// Queues a message from `encode` on `stream`; it goes out with the
+    /// next flush or `close_send`, or once the queue fills.
     async fn send(&self, stream: &ClientStream, bytes: bytes::Bytes) -> Result<(), Status> {
-        match self.encoding {
-            None => stream.send_message(bytes).await,
-            Some(_) => stream.send_compressed_message(bytes).await,
-        }
+        stream.queue_message(bytes, self.encoding.is_some()).await
     }
 }
 
@@ -270,7 +269,21 @@ where
     let mut messages = pin!(messages);
     let mut encoder = codec.encoder();
     let mut buf = BytesMut::new();
-    while let Some(message) = poll_fn(|cx| messages.as_mut().poll_next(cx)).await {
+    loop {
+        // Messages the stream has ready are queued together; when it has
+        // none ready, what is queued goes out before waiting for more.
+        let next = match poll_fn(|cx| Poll::Ready(messages.as_mut().poll_next(cx))).await {
+            Poll::Ready(next) => next,
+            Poll::Pending => {
+                if stream.flush().await.is_err() {
+                    break;
+                }
+                poll_fn(|cx| messages.as_mut().poll_next(cx)).await
+            }
+        };
+        let Some(message) = next else {
+            break;
+        };
         let Ok(bytes) = sender.encode(&mut encoder, message, &mut buf) else {
             break;
         };
