@@ -6,6 +6,9 @@
 //! connection to each of several servers. It belongs to the core that made it
 //! (it is `!Send`); make one per core to call from several cores.
 
+// HTTP/3 discovery through alt-svc; sans-IO, so tested on every runtime.
+#[cfg_attr(not(all(feature = "http3", not(grpc_compio_sim))), allow(dead_code))]
+mod alt_svc;
 mod balance;
 mod call;
 mod channel;
