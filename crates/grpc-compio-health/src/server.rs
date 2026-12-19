@@ -13,7 +13,7 @@
 //! cross-thread wakeup per core rather than one per watcher.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::poll_fn;
 use std::pin::Pin;
@@ -235,8 +235,9 @@ struct Local {
     /// The epoch of `table`.
     epoch: Cell<u64>,
     table: RefCell<Arc<Table>>,
-    /// Wakers of this core's `Watch` streams, by stream key.
-    parked: RefCell<HashMap<u64, Waker>>,
+    /// Wakers of this core's `Watch` streams, by stream key (in the order
+    /// the streams started).
+    parked: RefCell<BTreeMap<u64, Waker>>,
     next_key: Cell<u64>,
     /// Wakes `parked` when the epoch moves; cancelled when dropped.
     pump: RefCell<Option<rt::JoinHandle<()>>>,
@@ -299,7 +300,11 @@ async fn run_pump(registry: Arc<Registry>, local: Weak<Local>, mut since: u64) {
         let Some(local) = local.upgrade() else {
             break;
         };
-        let wakers: Vec<Waker> = local.parked.borrow_mut().drain().map(|(_, w)| w).collect();
+        // In order of stream key: a hash map's order differs from run to run,
+        // and the order of wakes is the order the streams run in.
+        let wakers: Vec<Waker> = std::mem::take(&mut *local.parked.borrow_mut())
+            .into_values()
+            .collect();
         drop(local);
         wakers.into_iter().for_each(Waker::wake);
     }
