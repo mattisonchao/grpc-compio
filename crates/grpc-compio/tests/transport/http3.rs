@@ -76,6 +76,31 @@ impl Service for Svc {
                 })
                 .await
             }
+            // Answers with `x-big` and `x-big-t` as long as `x-header-len`
+            // and `x-trailer-len` ask.
+            "/test.Svc/Big" => {
+                grpc.unary(call, |req| async move {
+                    let len = |key: &str| -> usize {
+                        req.metadata()
+                            .get(key)
+                            .and_then(|v| v.to_str().ok()?.parse().ok())
+                            .unwrap_or(0)
+                    };
+                    let (header, trailer) = (len("x-header-len"), len("x-trailer-len"));
+                    let mut resp = Response::new(req.into_inner());
+                    if header > 0 {
+                        resp.metadata_mut()
+                            .insert("x-big", "v".repeat(header).parse().unwrap());
+                    }
+                    if trailer > 0 {
+                        let mut trailers = grpc_compio::metadata::MetadataMap::new();
+                        trailers.insert("x-big-t", "v".repeat(trailer).parse().unwrap());
+                        resp.set_trailers(trailers);
+                    }
+                    Ok(resp)
+                })
+                .await
+            }
             "/test.Svc/Echo" => {
                 grpc.unary(call, |req| async move {
                     let tag = req.metadata().get("x-tag").cloned();
@@ -1016,5 +1041,80 @@ fn key_logs_cover_http3() {
         server.shutdown().await;
         let _ = std::fs::remove_file(&server_log);
         let _ = std::fs::remove_file(&client_log);
+    });
+}
+
+/// A call to `/test.Svc/Big` with `pad` bytes of request metadata, asking
+/// for `header` and `trailer` bytes back.
+async fn big(c: &Client<Channel>, pad: usize, header: usize, trailer: usize) -> Result<(), Status> {
+    let mut req = Request::new(num(1));
+    if pad > 0 {
+        req.metadata_mut()
+            .insert("x-pad", "v".repeat(pad).parse().unwrap());
+    }
+    req.metadata_mut()
+        .insert("x-header-len", header.to_string().parse().unwrap());
+    req.metadata_mut()
+        .insert("x-trailer-len", trailer.to_string().parse().unwrap());
+    c.unary(req, "/test.Svc/Big", Codec::default())
+        .await
+        .map(drop)
+}
+
+#[test]
+fn request_metadata_over_the_servers_limit_fails() {
+    rt::test(|| async {
+        let builder = Server::builder().http2_max_header_list_size(4096);
+        let server = start(Svc::default(), builder).await;
+        let c = server.client();
+        // Once the server's SETTINGS are in, h3 refuses to send more.
+        big(&c, 100, 0, 0).await.unwrap();
+        let status = big(&c, 5000, 0, 0).await.unwrap_err();
+        assert_eq!(status.code(), Code::ResourceExhausted, "{status:?}");
+        big(&c, 100, 0, 0).await.unwrap();
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn the_server_refuses_some_calls_between_the_limits() {
+    rt::test(|| async {
+        let builder = Server::builder()
+            .http2_soft_max_header_list_size(1000)
+            .http2_max_header_list_size(3000);
+        let server = start(Svc::default(), builder).await;
+        let c = server.client();
+        let mut codes = Vec::new();
+        for _ in 0..64 {
+            codes.push(big(&c, 1800, 0, 0).await.map_err(|s| s.code()));
+        }
+        let ok = codes.iter().filter(|c| c.is_ok()).count();
+        let refused = codes
+            .iter()
+            .filter(|c| **c == Err(Code::ResourceExhausted))
+            .count();
+        assert_eq!(ok + refused, codes.len(), "{codes:?}");
+        assert!(ok > 0 && refused > 0, "{ok} passed, {refused} refused");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn response_metadata_over_the_channels_limit_fails_the_call() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = Client::new(
+            server
+                .endpoint()
+                .http2_max_header_list_size(2048)
+                .connect_lazy(),
+        );
+        big(&c, 0, 0, 0).await.unwrap();
+        for (header, trailer) in [(3000, 0), (0, 3000)] {
+            let status = big(&c, 0, header, trailer).await.unwrap_err();
+            assert_eq!(status.code(), Code::ResourceExhausted, "{status:?}");
+        }
+        big(&c, 0, 1000, 1000).await.unwrap();
+        server.shutdown().await;
     });
 }

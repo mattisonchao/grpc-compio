@@ -400,3 +400,21 @@ mod server_tls_methods {
     const _: fn(ServerTlsConfig, &str) -> ServerTlsConfig =
         |config, path| config.key_log_path(path);
 }
+
+/// The HTTP/2 limits, under the same names on both builders.
+#[cfg(all(feature = "client", feature = "server"))]
+#[test]
+fn http2_limit_options_exist_on_both_builders() {
+    let _ = grpc_compio::transport::Server::builder()
+        .max_frame_size(32 * 1024)
+        .http2_max_header_list_size(16 * 1024)
+        .http2_soft_max_header_list_size(8 * 1024)
+        .http2_header_table_size(4096)
+        .http2_encoder_header_table_size(None);
+    let _ = grpc_compio::client::Endpoint::from_static("http://[::1]:50051")
+        .max_frame_size(32 * 1024)
+        .http2_max_header_list_size(16 * 1024)
+        .http2_soft_max_header_list_size(8 * 1024)
+        .http2_header_table_size(4096)
+        .http2_encoder_header_table_size(None);
+}
