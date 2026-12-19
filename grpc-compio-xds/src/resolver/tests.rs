@@ -308,6 +308,11 @@ fn logical_dns_clusters_resolve_again_on_request() {
 
 /// Routes `/rls/` to the RLS plugin "rls" and everything else to `c1`.
 fn rls_route_config() -> prost_types::Any {
+    rls_route_config_for("rls.example.com:443")
+}
+
+/// The route config with an RLS plugin whose lookup service is `lookup`.
+pub(super) fn rls_route_config_for(lookup: &str) -> prost_types::Any {
     use crate::pb::envoy::config::core::v3 as core_pb;
     use crate::pb::envoy::config::route::v3 as r;
     let route = |prefix: &str, spec: r::route_action::ClusterSpecifier| r::Route {
@@ -341,7 +346,7 @@ fn rls_route_config() -> prost_types::Any {
                 typed_config: Some(prost_types::Any {
                     type_url: "type.googleapis.com/grpc.lookup.v1.RouteLookupClusterSpecifier"
                         .into(),
-                    value: super::rls::tests::spec_bytes("rls.example.com:443"),
+                    value: super::rls::tests::spec_bytes(lookup),
                 }),
             }),
             is_optional: false,

@@ -332,3 +332,6 @@ impl NameResolver for XdsResolver {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod rls_policy_tests;

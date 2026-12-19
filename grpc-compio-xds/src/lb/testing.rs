@@ -182,6 +182,113 @@ pub(crate) struct ChannelSim {
 }
 
 impl ChannelSim {
+    /// A channel over `update` with the policies of `registry`, on the
+    /// runtime's clock (for policies that read it, such as RLS).
+    pub(crate) fn with_registry(
+        update: &grpc_compio::client::ResolverUpdate,
+        registry: &Registry,
+    ) -> Self {
+        let config = Self::config_of(update, registry);
+        let endpoints = Self::endpoints_of(update);
+        let mut lb = config.build(3);
+        let mut out = Output::default();
+        let now = grpc_compio::rt::now();
+        lb.update(
+            Update {
+                endpoints: Ok(endpoints.clone()),
+                config,
+            },
+            now,
+            &mut out,
+        )
+        .expect("the policy takes the update");
+        let mut sim = ChannelSim {
+            lb,
+            state: out.state,
+            endpoints,
+        };
+        sim.all_ready(now);
+        sim
+    }
+
+    /// A later update from the resolver, as the channel applies it.
+    pub(crate) fn apply(
+        &mut self,
+        update: &grpc_compio::client::ResolverUpdate,
+        registry: &Registry,
+    ) {
+        let config = Self::config_of(update, registry);
+        self.endpoints = Self::endpoints_of(update);
+        let mut out = Output::default();
+        let now = grpc_compio::rt::now();
+        self.lb
+            .update(
+                Update {
+                    endpoints: Ok(self.endpoints.clone()),
+                    config,
+                },
+                now,
+                &mut out,
+            )
+            .expect("the policy takes the update");
+        if out.state.is_some() {
+            self.state = out.state;
+        }
+        self.all_ready(now);
+    }
+
+    /// Runs the policy's timer if it is due, as the channel would.
+    pub(crate) fn tick(&mut self) {
+        let now = grpc_compio::rt::now();
+        if self.lb.poll_timeout().is_some_and(|at| at <= now) {
+            let mut out = Output::default();
+            self.lb.timer(now, &mut out);
+            if out.state.is_some() {
+                self.state = out.state;
+            }
+        }
+    }
+
+    fn config_of(
+        update: &grpc_compio::client::ResolverUpdate,
+        registry: &Registry,
+    ) -> Rc<dyn LbConfig> {
+        let sc: serde_json::Value =
+            serde_json::from_str(update.service_config.as_ref().expect("a service config"))
+                .expect("JSON");
+        registry
+            .parse_json(&sc["loadBalancingConfig"].to_string())
+            .expect("a valid config")
+    }
+
+    fn endpoints_of(update: &grpc_compio::client::ResolverUpdate) -> Vec<Endpoint> {
+        update
+            .endpoints
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut e = Endpoint::new(i as u64, r.addresses[0].to_string());
+                e.addresses = r.addresses.clone().into();
+                e.weight = r.weight;
+                e.path = r.path.clone();
+                e.attributes = r.attributes.clone();
+                e
+            })
+            .collect()
+    }
+
+    /// Every endpoint reports ready.
+    fn all_ready(&mut self, now: Instant) {
+        for id in 0..self.endpoints.len() as u64 {
+            let mut out = Output::default();
+            self.lb
+                .endpoint_state(id, &Connectivity::Ready, now, &mut out);
+            if out.state.is_some() {
+                self.state = out.state;
+            }
+        }
+    }
+
     pub(crate) fn new(update: &grpc_compio::client::ResolverUpdate, loads: Rc<LoadStore>) -> Self {
         let sc: serde_json::Value =
             serde_json::from_str(update.service_config.as_ref().expect("a service config"))

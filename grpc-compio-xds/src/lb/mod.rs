@@ -22,11 +22,13 @@ mod cds;
 mod cluster_impl;
 mod cluster_manager;
 mod override_host;
+mod rls;
 #[cfg(test)]
 pub(crate) mod testing;
 
 pub use cluster_impl::{ClusterStats, LoadStore, LocalityStats};
 pub use override_host::{EndpointHealth, status_json};
+pub use rls::rls_policy;
 
 /// The cluster manager child a call's route chose: `cluster:<name>` or
 /// `cluster_specifier_plugin:<name>`. The xDS config selector puts it in
