@@ -123,9 +123,9 @@ impl<T> Response<T> {
     ///
     /// On the client, a call whose response isn't a stream fills these from
     /// the trailers it received, without `grpc-status` and `grpc-message`,
-    /// and, as tonic does, also merges them into [`metadata`]. A streaming
-    /// response's trailers come from [`Streaming::trailers`] once its
-    /// messages have ended.
+    /// and also merges them into [`metadata`], so headers and trailers can be
+    /// read in one place. A streaming response's trailers come from
+    /// [`Streaming::trailers`] once its messages have ended.
     ///
     /// `None` when none were set or received.
     ///
