@@ -113,8 +113,6 @@ impl Service for SendsTooLarge {
 // gRPC fails a send over the limit with RESOURCE_EXHAUSTED, as the helper's
 // own docs say it does.
 #[test]
-#[ignore = "a response over the server's send limit fails with OUT_OF_RANGE, not \
-            RESOURCE_EXHAUSTED"]
 fn cpp_max_message_length_on_server_on_response() {
     rt::test(|| async {
         let server = start(SendsTooLarge, Server::builder()).await;

@@ -57,7 +57,7 @@ fn encode_over_limit_fails() {
         name: "x".repeat(100),
     };
     let err = encode_message(&mut codec.encoder(), big, 10).unwrap_err();
-    assert_eq!(err.code(), Code::OutOfRange);
+    assert_eq!(err.code(), Code::ResourceExhausted);
 }
 
 #[test]

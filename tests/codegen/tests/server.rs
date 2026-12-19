@@ -105,7 +105,7 @@ fn max_encoding_message_size_is_enforced() {
         let server = start(service, Server::builder()).await;
         let mut h2 = connect(server.addr).await;
         let a = call(&mut h2, request("/test.Math/Double", &[]), many([1000])).await;
-        assert_eq!(a.code(), Code::OutOfRange);
+        assert_eq!(a.code(), Code::ResourceExhausted);
         drop(h2);
         server.shutdown().await;
     });

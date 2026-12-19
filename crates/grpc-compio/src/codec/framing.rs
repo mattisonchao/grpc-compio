@@ -42,7 +42,7 @@ pub fn message_prefix(len: usize) -> Result<[u8; PREFIX_LEN], Status> {
 }
 
 /// Encodes `item` (without a prefix) into a buffer of its own. A message
-/// longer than `max_len` fails with `OutOfRange`.
+/// longer than `max_len` fails with `ResourceExhausted`.
 pub fn encode_message<E>(encoder: &mut E, item: E::Item, max_len: usize) -> Result<Bytes, Status>
 where
     E: Encoder<Error = Status>,
@@ -56,7 +56,8 @@ where
 /// buffer settings the first time. `scratch` is empty after, whatever
 /// happened.
 ///
-/// A message longer than `max_len` fails with `OutOfRange`.
+/// A message longer than `max_len` fails with `ResourceExhausted`, as
+/// gRPC C++ and grpc-go fail a send over the limit.
 pub(crate) fn encode_message_in<E>(
     encoder: &mut E,
     item: E::Item,
@@ -78,7 +79,7 @@ where
     encoded?;
     if !fits {
         return Err(Status::new(
-            Code::OutOfRange,
+            Code::ResourceExhausted,
             format!("encoded message is {len} bytes, over the {max_len} byte limit"),
         ));
     }

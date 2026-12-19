@@ -81,7 +81,7 @@ fn encoding_failures_leave_the_buffer_empty() {
     assert_eq!(err.code(), Code::InvalidArgument);
     assert!(scratch.is_empty());
     let err = encode_message_in(&mut Verbatim, b"too long", 7, &mut scratch).unwrap_err();
-    assert_eq!(err.code(), Code::OutOfRange);
+    assert_eq!(err.code(), Code::ResourceExhausted);
     assert!(scratch.is_empty());
     // Exactly at the limit is fine, and the buffer still works.
     let ok = encode_message_in(&mut Verbatim, b"7 bytes", 7, &mut scratch).unwrap();
