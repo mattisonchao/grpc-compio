@@ -26,6 +26,7 @@ mod http2;
 mod http3;
 mod idle;
 mod owner;
+mod registry;
 mod replay;
 mod resolver;
 pub mod service_config;
@@ -48,6 +49,9 @@ pub use self::connectivity::ConnectivityState;
 pub use self::core_aware::CoreAwareChannel;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
+pub use self::registry::{
+    BoxResolver, DEFAULT_PORT, Resolution, ResolverBuilder, ResolverRegistry, TargetUri,
+};
 pub use self::resolver::{DnsResolver, ManualResolver, Resolver, StaticResolver};
 use crate::{Request, Status};
 
@@ -142,6 +146,57 @@ impl Channel {
     /// A channel to `endpoint` that connects when the first call needs it.
     pub fn from_endpoint(endpoint: Endpoint) -> Self {
         Self::new(endpoint)
+    }
+
+    /// A channel to a gRPC target, such as `dns:///my-service:50051`,
+    /// `ipv4:10.0.0.1:50051,10.0.0.2:50051` or `unix:/run/app.sock`,
+    /// resolved by the standard [`ResolverRegistry`]. A target with no
+    /// scheme is a DNS name: `localhost:50051`.
+    ///
+    /// The channel uses pick_first over the addresses, like gRPC; use
+    /// [`from_target_with`](Self::from_target_with) for other settings.
+    ///
+    /// ```
+    /// # use grpc_compio::client::Channel;
+    /// let channel = Channel::from_target("dns:///localhost:50051")?;
+    /// # Ok::<(), grpc_compio::transport::Error>(())
+    /// ```
+    pub fn from_target(target: &str) -> Result<Self, crate::transport::Error> {
+        Self::from_target_with(target, &ResolverRegistry::new(), Policy::default(), |e| e)
+    }
+
+    /// A channel to `target`, resolved by `registry` and balanced by
+    /// `policy`. `configure` sets up the endpoint every connection is made
+    /// with (timeouts, TLS, service config, ...); its authority is the
+    /// target's first address.
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use grpc_compio::client::{Channel, Policy, ResolverRegistry};
+    /// let channel = Channel::from_target_with(
+    ///     "ipv4:10.0.0.1:50051,10.0.0.2:50051",
+    ///     &ResolverRegistry::new(),
+    ///     Policy::RoundRobin,
+    ///     |endpoint| endpoint.connect_timeout(Duration::from_secs(5)),
+    /// )?;
+    /// # Ok::<(), grpc_compio::transport::Error>(())
+    /// ```
+    pub fn from_target_with(
+        target: &str,
+        registry: &ResolverRegistry,
+        policy: Policy,
+        configure: impl FnOnce(Endpoint) -> Endpoint,
+    ) -> Result<Self, crate::transport::Error> {
+        let (target, resolution) = registry.build(target)?;
+        Ok(match resolution {
+            Resolution::Unix(path) => Self::from_endpoint(configure(Endpoint::from_shared(path)?)),
+            Resolution::Resolver(resolver) => {
+                let template =
+                    Endpoint::from_shared(format!("http://{}", registry::authority_of(&target)))
+                        .or_else(|_| Endpoint::from_shared("http://localhost"))?;
+                Self::balance_with(configure(template), resolver, policy)
+            }
+        })
     }
 
     /// Connects now if not connected yet. A balanced channel waits until a
