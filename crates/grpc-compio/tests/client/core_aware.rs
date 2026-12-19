@@ -686,7 +686,8 @@ fn a_restart_with_more_cores_is_learned() {
         until_direct(&client, &second, |k| HashPlacement::new(3).core(k), 0..16).await;
         assert!(
             (0..16).all(|k| channel.core_of(k) == Some(HashPlacement::new(3).core(k))),
-            "routes by the new placement"
+            "routes by the new placement: {channel:?}, owners {:?}",
+            (0..16).map(|k| (k, channel.core_of(k))).collect::<Vec<_>>()
         );
         drop(client);
         drop(channel);
