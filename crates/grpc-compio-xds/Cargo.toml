@@ -1,6 +1,6 @@
 [package]
 name = "grpc-compio-xds"
-description = "The xDS client for grpc-compio: bootstrap, the ADS transport protocol and validated LDS, RDS, CDS and EDS resources"
+description = "xDS for grpc-compio: the xDS client, the xds: resolver and routing, the cluster policies, LRS, CSDS, xDS credentials and xDS-enabled servers"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -9,7 +9,6 @@ license.workspace = true
 repository.workspace = true
 keywords = ["grpc", "xds", "envoy", "compio", "thread-per-core"]
 categories.workspace = true
-publish = false
 
 [features]
 # A small xDS management server (ADS over a store of resources, and JSON
