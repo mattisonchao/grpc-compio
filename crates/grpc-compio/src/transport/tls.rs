@@ -76,6 +76,20 @@ impl<C> Source<C> {
 /// The only application protocol gRPC speaks over TLS.
 const ALPN_H2: &[u8] = b"h2";
 
+/// `protocols` with `ours` first, then the others the config had (an ALPN
+/// list from a user's own rustls config), without gRPC's two. The
+/// handshake must still settle on `ours`: the peer is refused otherwise.
+fn alpn_with(ours: &[u8], protocols: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let mut out = vec![ours.to_vec()];
+    out.extend(
+        protocols
+            .iter()
+            .filter(|p| p.as_slice() != b"h2" && p.as_slice() != b"h3")
+            .cloned(),
+    );
+    out
+}
+
 /// What grpc-go reports when the peer didn't select HTTP/2 with ALPN.
 pub(crate) const MISSING_ALPN: &str =
     "credentials: cannot check peer: missing selected ALPN property";
@@ -190,6 +204,7 @@ pub struct ServerTlsConfig {
     client_auth_optional: bool,
     timeout: Option<Duration>,
     provider: Option<Provider>,
+    rustls: Option<Arc<ServerConfig>>,
 }
 
 #[cfg(feature = "server")]
@@ -197,6 +212,51 @@ impl ServerTlsConfig {
     /// Settings with no identity yet.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Settings from a rustls config built elsewhere, for what the other
+    /// settings can't say: protocol versions, cipher suites, a certificate
+    /// resolver (`cert_resolver`, which can load the key pair on each
+    /// handshake), a client certificate verifier of its own. Build it with
+    /// the [`rustls`](crate::transport::rustls) this crate re-exports.
+    ///
+    /// grpc-compio uses a copy of `config` with only its ALPN list changed:
+    /// `h2` (`h3` for HTTP/3) first, then the protocols `config` had. The
+    /// handshake must still settle on gRPC's protocol, or the connection is
+    /// refused. Peer certificates and the connection's security level are
+    /// reported as with the other settings, and
+    /// [`timeout`](Self::timeout) still applies.
+    ///
+    /// It replaces [`identity`](Self::identity),
+    /// [`client_ca_root`](Self::client_ca_root),
+    /// [`client_auth_optional`](Self::client_auth_optional) and
+    /// [`certificate_provider`](Self::certificate_provider): setting any of
+    /// them too makes
+    /// [`Server::tls_config`](crate::transport::Server::tls_config) fail.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use grpc_compio::transport::rustls;
+    /// use grpc_compio::transport::ServerTlsConfig;
+    ///
+    /// # fn f(resolver: Arc<dyn rustls::server::ResolvesServerCert>) {
+    /// // ring, the provider grpc-compio uses (deprecated in rustls 0.23.48).
+    /// #[allow(deprecated)]
+    /// let provider = Arc::new(rustls::crypto::ring::default_provider());
+    /// let config = rustls::ServerConfig::builder_with_provider(provider)
+    ///     .with_protocol_versions(&[&rustls::version::TLS13])
+    ///     .unwrap()
+    ///     .with_no_client_auth()
+    ///     .with_cert_resolver(resolver);
+    /// let tls = ServerTlsConfig::from_rustls(Arc::new(config));
+    /// # }
+    /// ```
+    pub fn from_rustls(config: Arc<ServerConfig>) -> Self {
+        ServerTlsConfig {
+            rustls: Some(config),
+            ..Self::default()
+        }
     }
 
     /// The certificate and key the server presents. Required.
@@ -240,6 +300,24 @@ impl ServerTlsConfig {
     }
 
     pub(crate) fn build(&self) -> Result<ServerTls, Error> {
+        if let Some(config) = &self.rustls {
+            if self.identity.is_some()
+                || self.client_ca_root.is_some()
+                || self.client_auth_optional
+                || self.provider.is_some()
+            {
+                return Err(tls_error(
+                    "a rustls server config replaces identity, client_ca_root, \
+                     client_auth_optional and certificate_provider",
+                ));
+            }
+            let mut config = ServerConfig::clone(config);
+            config.alpn_protocols = alpn_with(ALPN_H2, &config.alpn_protocols);
+            return Ok(ServerTls {
+                source: Source::Fixed(Arc::new(config)),
+                timeout: self.timeout.unwrap_or(DEFAULT_HANDSHAKE_TIMEOUT),
+            });
+        }
         let source = match &self.provider {
             None => Source::Fixed(Arc::new(
                 self.rustls(self.identity.as_ref(), self.client_ca_root.as_ref())?,
@@ -317,12 +395,12 @@ impl fmt::Debug for ServerTls {
 
 #[cfg(feature = "server")]
 impl ServerTls {
-    /// The rustls configuration, for QUIC, with ALPN `protocol` instead of
-    /// `h2`.
+    /// The rustls configuration, for QUIC, with ALPN `protocol` first instead
+    /// of `h2`.
     #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
     pub(crate) fn rustls_config(&self, protocol: &[u8]) -> ServerConfig {
         let mut config = ServerConfig::clone(&self.source.current());
-        config.alpn_protocols = vec![protocol.to_vec()];
+        config.alpn_protocols = alpn_with(protocol, &config.alpn_protocols);
         config
     }
 
@@ -424,6 +502,7 @@ pub struct ClientTlsConfig {
     identity: Option<Identity>,
     provider: Option<Provider>,
     name_check: Option<NameCheck>,
+    rustls: Option<Arc<ClientConfig>>,
 }
 
 /// A server name check, in a config that is `Debug` and `Clone`.
@@ -498,6 +577,52 @@ impl ClientTlsConfig {
         Self::default()
     }
 
+    /// Settings from a rustls config built elsewhere, for what the other
+    /// settings can't say: protocol versions, cipher suites, a server
+    /// certificate verifier of its own (one that skips verification, for
+    /// tests), a client certificate resolver. Build it with the
+    /// [`rustls`](crate::transport::rustls) this crate re-exports.
+    ///
+    /// grpc-compio uses a copy of `config` with only its ALPN list changed:
+    /// `h2` (`h3` for HTTP/3) first, then the protocols `config` had. The
+    /// server must still select gRPC's protocol, or the dial fails. The
+    /// server name sent as SNI and checked by `config`'s verifier is
+    /// [`domain_name`](Self::domain_name), else the endpoint's host. Peer
+    /// certificates and the connection's security level are reported as with
+    /// the other settings.
+    ///
+    /// It replaces [`ca_certificate`](Self::ca_certificate),
+    /// [`identity`](Self::identity),
+    /// [`certificate_provider`](Self::certificate_provider) and
+    /// [`server_name_check`](Self::server_name_check): setting any of them
+    /// too makes
+    /// [`Endpoint::tls_config`](crate::client::Endpoint::tls_config) fail.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use grpc_compio::transport::rustls;
+    /// use grpc_compio::transport::ClientTlsConfig;
+    ///
+    /// # fn f(roots: rustls::RootCertStore) {
+    /// // ring, the provider grpc-compio uses (deprecated in rustls 0.23.48).
+    /// #[allow(deprecated)]
+    /// let provider = Arc::new(rustls::crypto::ring::default_provider());
+    /// let config = rustls::ClientConfig::builder_with_provider(provider)
+    ///     .with_protocol_versions(&[&rustls::version::TLS12, &rustls::version::TLS13])
+    ///     .unwrap()
+    ///     .with_root_certificates(roots)
+    ///     .with_no_client_auth();
+    /// let tls = ClientTlsConfig::from_rustls(Arc::new(config)).domain_name("example.com");
+    /// # }
+    /// ```
+    pub fn from_rustls(config: Arc<ClientConfig>) -> Self {
+        ClientTlsConfig {
+            rustls: Some(config),
+            ..Self::default()
+        }
+    }
+
     /// The name to verify the server's certificate against, and to send as
     /// SNI. Default: the endpoint's host.
     pub fn domain_name(mut self, domain_name: impl Into<String>) -> Self {
@@ -548,6 +673,21 @@ impl ClientTlsConfig {
 
     /// The rustls config, fixed or reloading.
     fn source(&self) -> Result<Source<ClientConfig>, Error> {
+        if let Some(config) = &self.rustls {
+            if !self.cas.is_empty()
+                || self.identity.is_some()
+                || self.provider.is_some()
+                || self.name_check.is_some()
+            {
+                return Err(tls_error(
+                    "a rustls client config replaces ca_certificate, identity, \
+                     certificate_provider and server_name_check",
+                ));
+            }
+            let mut config = ClientConfig::clone(config);
+            config.alpn_protocols = alpn_with(ALPN_H2, &config.alpn_protocols);
+            return Ok(Source::Fixed(Arc::new(config)));
+        }
         Ok(match &self.provider {
             None => Source::Fixed(Arc::new(self.rustls(None, self.identity.as_ref())?)),
             Some(Provider(provider)) => {
@@ -635,11 +775,11 @@ impl fmt::Debug for ClientTls {
 
 #[cfg(all(feature = "client", feature = "http3", not(grpc_compio_sim)))]
 impl ClientTls {
-    /// The rustls configuration, for QUIC, with ALPN `protocol` instead of
-    /// `h2`.
+    /// The rustls configuration, for QUIC, with ALPN `protocol` first instead
+    /// of `h2`.
     pub(crate) fn rustls_config(&self, protocol: &[u8]) -> ClientConfig {
         let mut config = ClientConfig::clone(&self.source.current());
-        config.alpn_protocols = vec![protocol.to_vec()];
+        config.alpn_protocols = alpn_with(protocol, &config.alpn_protocols);
         config
     }
 
@@ -703,4 +843,24 @@ fn security_of(session: &rustls::CommonState) -> crate::channelz::Security {
         .and_then(|chain| chain.first())
         .map(|cert| cert.as_ref().to_vec());
     crate::channelz::Security::tls(cipher_suite, None, remote)
+}
+
+#[cfg(test)]
+mod alpn_tests {
+    use super::alpn_with;
+
+    #[test]
+    fn ours_first_then_the_configs_others() {
+        let theirs = vec![b"http/1.1".to_vec(), b"h2".to_vec(), b"x".to_vec()];
+        assert_eq!(
+            alpn_with(b"h2", &theirs),
+            [b"h2".to_vec(), b"http/1.1".to_vec(), b"x".to_vec()]
+        );
+        // For QUIC: h3 first, and h2 (which QUIC can't carry) dropped.
+        assert_eq!(
+            alpn_with(b"h3", &[b"h2".to_vec(), b"h3".to_vec()]),
+            [b"h3".to_vec()]
+        );
+        assert_eq!(alpn_with(b"h2", &[]), [b"h2".to_vec()]);
+    }
 }
