@@ -5,6 +5,7 @@
 
 mod error;
 pub(crate) mod http2;
+pub(crate) mod io;
 mod listener;
 mod server;
 mod shutdown;

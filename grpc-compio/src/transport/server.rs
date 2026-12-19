@@ -19,7 +19,7 @@
 //! The server: builder, router, accepting connections and serving their
 //! calls.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
 use std::future::{Future, poll_fn};
@@ -28,7 +28,8 @@ use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 
-use std::time::Duration;
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
 
 use h2::RecvStream;
 use h2::server::SendResponse;
@@ -67,6 +68,11 @@ struct Config {
     max_frame_size: Option<u32>,
     timeout: Option<Duration>,
     handshake_timeout: Duration,
+    keepalive_interval: Option<Duration>,
+    keepalive_timeout: Duration,
+    max_connection_idle: Option<Duration>,
+    max_connection_age: Option<Duration>,
+    max_connection_age_grace: Option<Duration>,
 }
 
 impl Default for Config {
@@ -80,6 +86,11 @@ impl Default for Config {
             max_frame_size: None,
             timeout: None,
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
+            keepalive_interval: None,
+            keepalive_timeout: Duration::from_secs(20),
+            max_connection_idle: None,
+            max_connection_age: None,
+            max_connection_age_grace: None,
         }
     }
 }
@@ -139,6 +150,42 @@ impl Server {
     /// sent one.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.config.timeout = Some(timeout);
+        self
+    }
+
+    /// Pings a client after `interval` without reading anything from it,
+    /// and closes the connection if the client doesn't answer within
+    /// `http2_keepalive_timeout`. Default off.
+    pub fn http2_keepalive_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
+        self.config.keepalive_interval = interval.into();
+        self
+    }
+
+    /// How long to wait for a keep-alive PING's answer. Default 20 s.
+    pub fn http2_keepalive_timeout(mut self, timeout: Duration) -> Self {
+        self.config.keepalive_timeout = timeout;
+        self
+    }
+
+    /// Closes a connection gracefully (GOAWAY) after it has had no open
+    /// calls for this long, as grpc-go's `MaxConnectionIdle`. Default off.
+    pub fn max_connection_idle(mut self, idle: impl Into<Option<Duration>>) -> Self {
+        self.config.max_connection_idle = idle.into();
+        self
+    }
+
+    /// Closes a connection gracefully (GOAWAY) once it is this old, ±10%
+    /// jitter, as grpc-go's `MaxConnectionAge`: clients reconnect, which
+    /// lets load balancers spread them again. Default off.
+    pub fn max_connection_age(mut self, age: impl Into<Option<Duration>>) -> Self {
+        self.config.max_connection_age = age.into();
+        self
+    }
+
+    /// After `max_connection_age`, how long calls in flight get to finish
+    /// before the connection is closed. Default: as long as they need.
+    pub fn max_connection_age_grace(mut self, grace: impl Into<Option<Duration>>) -> Self {
+        self.config.max_connection_age_grace = grace.into();
         self
     }
 
@@ -349,6 +396,7 @@ async fn serve_connection<I>(
     if let Some(size) = config.max_frame_size {
         builder.max_frame_size(size);
     }
+    let (io, last_read) = super::io::TrackedIo::new(io);
     let handshake = rt::timeout(config.handshake_timeout, builder.handshake::<_, Chunk>(io));
     let mut connection = match waiter.unless_closed(handshake).await {
         None => return,
@@ -362,6 +410,8 @@ async fn serve_connection<I>(
             return;
         }
     };
+    let calls = Rc::new(OpenCalls::default());
+    let mut timers = ConnectionTimers::new(&config, &mut connection, last_read);
     let mut draining = false;
     loop {
         let accepted = poll_fn(|cx| {
@@ -369,16 +419,208 @@ async fn serve_connection<I>(
                 connection.graceful_shutdown();
                 draining = true;
             }
-            connection.poll_accept(cx)
+            match timers.poll(cx, &calls) {
+                Poll::Ready(TimerEvent::Drain) if !draining => {
+                    connection.graceful_shutdown();
+                    draining = true;
+                }
+                Poll::Ready(TimerEvent::Close(reason)) => {
+                    return Poll::Ready(Err(reason));
+                }
+                _ => {}
+            }
+            connection.poll_accept(cx).map(Ok)
         })
         .await;
         match accepted {
-            Some(Ok((request, respond))) => serve_request(request, respond, info, &routes, &config),
-            Some(Err(error)) => {
+            Ok(Some(Ok((request, respond)))) => {
+                serve_request(request, respond, info, &routes, &config, &calls)
+            }
+            Ok(Some(Err(error))) => {
                 tracing::debug!(remote = ?info.remote, %error, "connection failed");
                 return;
             }
-            None => return,
+            Ok(None) => return,
+            Err(reason) => {
+                tracing::debug!(remote = ?info.remote, reason, "closing connection");
+                return;
+            }
+        }
+    }
+}
+
+/// The calls open on one connection, for the idle timer.
+struct OpenCalls {
+    count: Cell<usize>,
+    /// When the count last dropped to zero.
+    idle_since: Cell<Instant>,
+    waker: RefCell<Option<Waker>>,
+}
+
+impl Default for OpenCalls {
+    fn default() -> Self {
+        OpenCalls {
+            count: Cell::new(0),
+            idle_since: Cell::new(rt::now()),
+            waker: RefCell::new(None),
+        }
+    }
+}
+
+/// Counts one call as open until dropped.
+struct CallGuard(Rc<OpenCalls>);
+
+impl CallGuard {
+    fn new(calls: &Rc<OpenCalls>) -> Self {
+        calls.count.set(calls.count.get() + 1);
+        CallGuard(calls.clone())
+    }
+}
+
+impl Drop for CallGuard {
+    fn drop(&mut self) {
+        let calls = &self.0;
+        calls.count.set(calls.count.get() - 1);
+        if calls.count.get() == 0 {
+            calls.idle_since.set(rt::now());
+            if let Some(waker) = calls.waker.borrow_mut().take() {
+                waker.wake();
+            }
+        }
+    }
+}
+
+enum TimerEvent {
+    /// Start a graceful shutdown (GOAWAY).
+    Drain,
+    /// Close the connection now.
+    Close(&'static str),
+}
+
+type Timer = Pin<Box<dyn Future<Output = ()>>>;
+
+/// The connection's keep-alive, idle and age timers.
+struct ConnectionTimers {
+    keepalive: Option<Timer>,
+    idle: Option<(Duration, Timer)>,
+    age: Option<Timer>,
+    grace: Option<Duration>,
+    grace_timer: Option<Timer>,
+}
+
+impl ConnectionTimers {
+    fn new<I, B>(
+        config: &Config,
+        connection: &mut h2::server::Connection<I, B>,
+        last_read: Rc<Cell<Instant>>,
+    ) -> Self
+    where
+        I: AsyncRead + AsyncWrite + Unpin,
+        B: bytes::Buf,
+    {
+        let keepalive = match (config.keepalive_interval, connection.ping_pong()) {
+            (Some(interval), Some(ping_pong)) => Some(Box::pin(keepalive(
+                ping_pong,
+                last_read,
+                interval,
+                config.keepalive_timeout,
+            )) as Timer),
+            _ => None,
+        };
+        let idle = config
+            .max_connection_idle
+            .map(|idle| (idle, Box::pin(rt::sleep(idle)) as Timer));
+        let age = config.max_connection_age.map(|age| {
+            // ±10% jitter, as grpc-go, so connections made together don't all
+            // close together.
+            let unit = (rt::random_u64() >> 11) as f64 / (1u64 << 53) as f64;
+            let age = age.mul_f64(0.9 + 0.2 * unit);
+            Box::pin(rt::sleep(age)) as Timer
+        });
+        ConnectionTimers {
+            keepalive,
+            idle,
+            age,
+            grace: config.max_connection_age_grace,
+            grace_timer: None,
+        }
+    }
+
+    fn poll(&mut self, cx: &mut Context<'_>, calls: &OpenCalls) -> Poll<TimerEvent> {
+        if let Some(keepalive) = &mut self.keepalive
+            && keepalive.as_mut().poll(cx).is_ready()
+        {
+            return Poll::Ready(TimerEvent::Close("keepalive ping not acknowledged"));
+        }
+        if let Some(grace) = &mut self.grace_timer
+            && grace.as_mut().poll(cx).is_ready()
+        {
+            return Poll::Ready(TimerEvent::Close("max connection age grace passed"));
+        }
+        if let Some(age) = &mut self.age
+            && age.as_mut().poll(cx).is_ready()
+        {
+            self.age = None;
+            if let Some(grace) = self.grace {
+                let mut timer = Box::pin(rt::sleep(grace)) as Timer;
+                let _ = timer.as_mut().poll(cx);
+                self.grace_timer = Some(timer);
+            }
+            return Poll::Ready(TimerEvent::Drain);
+        }
+        if let Some((idle, timer)) = &mut self.idle {
+            *calls.waker.borrow_mut() = Some(cx.waker().clone());
+            if timer.as_mut().poll(cx).is_ready() {
+                let idle_until = calls.idle_since.get() + *idle;
+                if calls.count.get() == 0 && rt::now() >= idle_until {
+                    self.idle = None;
+                    return Poll::Ready(TimerEvent::Drain);
+                }
+                // Busy, or idle only since recently: check again later.
+                let next = if calls.count.get() == 0 {
+                    idle_until
+                } else {
+                    rt::now() + *idle
+                };
+                *timer = Box::pin(rt::sleep_until(next));
+                let _ = timer.as_mut().poll(cx);
+            }
+        }
+        Poll::Pending
+    }
+}
+
+/// Pings the client once nothing has been read for `interval`; completes
+/// (the connection fails) when nothing is read for `timeout` after a ping.
+async fn keepalive(
+    mut ping_pong: h2::PingPong,
+    last_read: Rc<Cell<Instant>>,
+    interval: Duration,
+    timeout: Duration,
+) {
+    loop {
+        let idle_until = last_read.get() + interval;
+        if rt::now() < idle_until {
+            rt::sleep_until(idle_until).await;
+            continue;
+        }
+        if ping_pong.send_ping(h2::Ping::opaque()).is_err() {
+            return;
+        }
+        let sent = rt::now();
+        loop {
+            let quiet_until = last_read.get().max(sent) + timeout;
+            if rt::now() >= quiet_until {
+                return;
+            }
+            let mut expiry = pin!(rt::sleep_until(quiet_until));
+            let ponged = poll_fn(|cx| match ping_pong.poll_pong(cx) {
+                Poll::Ready(_) => Poll::Ready(true),
+                Poll::Pending => expiry.as_mut().poll(cx).map(|()| false),
+            });
+            if ponged.await {
+                break;
+            }
         }
     }
 }
@@ -390,6 +632,7 @@ fn serve_request(
     info: ConnectInfo,
     routes: &Rc<Routes>,
     config: &Rc<Config>,
+    calls: &Rc<OpenCalls>,
 ) {
     let (mut head, body) = request.into_parts();
     let mut stream = H2ServerStream::new(body, respond);
@@ -424,12 +667,14 @@ fn serve_request(
     };
     let deadline = timeout.map(|timeout| rt::now() + timeout);
     head.extensions.insert(info);
+    let guard = CallGuard::new(calls);
     rt::spawn(run_call(
         service,
         head,
         deadline,
         start.content_type,
         stream,
+        guard,
     ))
     .detach();
 }
@@ -448,6 +693,7 @@ async fn run_call<S: ServerStream>(
     deadline: Option<std::time::Instant>,
     content_type: HeaderValue,
     stream: S,
+    _open: CallGuard,
 ) {
     let state = Rc::new(RefCell::new(CallState::new(
         stream,
