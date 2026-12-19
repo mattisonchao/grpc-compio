@@ -66,6 +66,9 @@ pub(crate) enum Event {
     /// subchannels drain rather than fail anything. The resolver keeps
     /// running.
     EnterIdle,
+    /// `Channel::shutdown`: close every connection, failing their calls,
+    /// and stop the resolver, for good. Every later event is ignored.
+    Shutdown,
 }
 
 /// What the driver must do.
@@ -73,6 +76,8 @@ pub(crate) enum Event {
 pub(crate) enum Action {
     /// Start the resolver (once, on the first call).
     StartResolver,
+    /// Stop the resolver, for good (`Channel::shutdown`).
+    StopResolver,
     /// Ask the resolver to look again.
     RequestResolution,
     /// Create an idle subchannel for `target`.
@@ -82,7 +87,8 @@ pub(crate) enum Action {
     /// The address went away: the subchannel takes no new calls, and closes
     /// once the calls on it end.
     RemoveSubchannel { id: SubchannelId },
-    /// Close a subchannel now, failing its calls (`Channel::close`).
+    /// Close a subchannel now, failing its calls (`Channel::close` and
+    /// `Channel::shutdown`).
     CloseSubchannel { id: SubchannelId },
     /// Publish a new snapshot, from [`ChannelOwner::view`].
     Publish,
@@ -96,6 +102,8 @@ pub(crate) struct View<'a> {
     pub(crate) config_selector: Option<&'a Rc<dyn ConfigSelector>>,
     /// Whether a resolver result has arrived (always, without a resolver).
     pub(crate) resolved: bool,
+    /// Shut down for good: every call fails.
+    pub(crate) shut: bool,
 }
 
 /// Marks the endpoints of `Channel::balance_list` by their index.
@@ -138,6 +146,8 @@ pub(crate) struct ChannelOwner {
     /// The latest resolver result, handed to the policy when it becomes
     /// active.
     latest: Option<Result<ResolverUpdate, Status>>,
+    /// `Shutdown` happened.
+    shut: bool,
     rng: Rng,
     out: Output,
 }
@@ -175,6 +185,7 @@ impl ChannelOwner {
             resolver_started: false,
             wants_connection: false,
             latest: None,
+            shut: false,
             rng,
             out: Output::default(),
         }
@@ -203,6 +214,7 @@ impl ChannelOwner {
             picker: &self.picker,
             config_selector: self.config_selector.as_ref(),
             resolved: self.latest.is_some(),
+            shut: self.shut,
         }
     }
 
@@ -246,6 +258,9 @@ impl ChannelOwner {
 
     /// Handles `event` at time `now`, pushing what to do onto `out`.
     pub(crate) fn handle(&mut self, event: Event, now: Instant, out: &mut Vec<Action>) {
+        if self.shut {
+            return;
+        }
         match event {
             Event::ExitIdle => {
                 if !self.resolver_started {
@@ -316,21 +331,30 @@ impl ChannelOwner {
                     self.drain(out);
                 }
             }
-            Event::Close => {
-                self.active = false;
-                self.wants_connection = false;
-                for id in std::mem::take(&mut self.subchannels).into_keys() {
-                    out.push(Action::CloseSubchannel { id });
+            Event::Close => self.close(out),
+            Event::Shutdown => {
+                self.shut = true;
+                self.close(out);
+                if self.resolver_started {
+                    out.push(Action::StopResolver);
                 }
-                self.by_target.clear();
-                self.lb =
-                    GracefulSwitch::new(BuildContext::new(self.rng.next_u64(), self.waker.clone()));
-                self.out = Output::default();
-                self.state = Connectivity::Idle;
-                self.picker = fixed_picker(&Connectivity::Idle);
-                out.push(Action::Publish);
             }
         }
+    }
+
+    /// Closes every subchannel, failing their calls, and starts over idle.
+    fn close(&mut self, out: &mut Vec<Action>) {
+        self.active = false;
+        self.wants_connection = false;
+        for id in std::mem::take(&mut self.subchannels).into_keys() {
+            out.push(Action::CloseSubchannel { id });
+        }
+        self.by_target.clear();
+        self.lb = GracefulSwitch::new(BuildContext::new(self.rng.next_u64(), self.waker.clone()));
+        self.out = Output::default();
+        self.state = Connectivity::Idle;
+        self.picker = fixed_picker(&Connectivity::Idle);
+        out.push(Action::Publish);
     }
 
     /// The policy config in force: the resolver's service config's, or the
@@ -498,6 +522,9 @@ pub(crate) struct Snapshot<H> {
     ready_ids: Box<[SubchannelId]>,
     config_selector: Option<Rc<dyn ConfigSelector>>,
     resolved: bool,
+    /// The channel was shut down: every call fails, even one that waits
+    /// for ready.
+    shut: bool,
 }
 
 impl<H> std::fmt::Debug for Snapshot<H> {
@@ -545,6 +572,15 @@ impl<H> Snapshot<H> {
             ready_ids: Box::new([]),
             config_selector: None,
             resolved: false,
+            shut: false,
+        }
+    }
+
+    /// Shut down: every call fails.
+    pub(crate) fn shutdown() -> Self {
+        Snapshot {
+            shut: true,
+            ..Self::idle()
         }
     }
 
@@ -563,6 +599,7 @@ impl<H> Snapshot<H> {
             ready_ids,
             config_selector: view.config_selector.cloned(),
             resolved: view.resolved,
+            shut: view.shut,
         }
     }
 
@@ -574,6 +611,9 @@ impl<H> Snapshot<H> {
         wait_for_ready: bool,
         custom: Option<Choose<'_, H>>,
     ) -> Pick<'_, H> {
+        if self.shut {
+            return Pick::Fail(shut_down());
+        }
         if let Some(choose) = custom
             && self.state.is_ready()
             && !self.ready.is_empty()
@@ -614,6 +654,9 @@ impl<H> Snapshot<H> {
     #[allow(dead_code)]
     /// The channel's connectivity state, as this snapshot shows it.
     pub(crate) fn connectivity(&self) -> ConnectivityState {
+        if self.shut {
+            return ConnectivityState::Shutdown;
+        }
         match &self.state {
             Connectivity::Idle => ConnectivityState::Idle,
             Connectivity::Connecting => ConnectivityState::Connecting,
@@ -630,6 +673,11 @@ impl<H> Snapshot<H> {
     pub(crate) fn config_selector(&self) -> Option<&Rc<dyn ConfigSelector>> {
         self.config_selector.as_ref()
     }
+}
+
+/// What a call on a shut-down channel ends with.
+pub(crate) fn shut_down() -> Status {
+    Status::cancelled("grpc: the client connection is closing")
 }
 
 /// The board calls read the channel's snapshot from.

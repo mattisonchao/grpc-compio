@@ -32,7 +32,9 @@ use super::call::{
 use super::config_selector::{CallFilter, ConfigSelector, FilterRequest, start_filters};
 use super::endpoint::Endpoint;
 use super::idle::{ActiveCall, Activity, IdleAction, IdleTimer};
-use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch};
+use super::owner::channel::{
+    Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch, shut_down,
+};
 use super::owner::queue::Queue;
 use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT, ReplayBuffer};
 use super::resolver::{NameResolver, ResolverUpdate};
@@ -55,6 +57,7 @@ enum Command {
     /// A call on this subchannel ended with an ORCA load report.
     LoadReport(SubchannelId, LoadReport),
     Close,
+    Shutdown,
 }
 
 /// Where the addresses come from.
@@ -152,6 +155,8 @@ pub(crate) struct ChannelShared {
     /// How many times `close` ran: a call queued for a pick when it runs
     /// ends CANCELLED. Written only by `close`.
     closes: Cell<u64>,
+    /// `shutdown` ran: every call ends CANCELLED, for good.
+    shut: Cell<bool>,
 }
 
 impl ChannelShared {
@@ -189,6 +194,7 @@ impl ChannelShared {
             per_call_buffer,
             channelz: RefCell::new(None),
             closes: Cell::new(0),
+            shut: Cell::new(false),
         })
     }
 
@@ -221,7 +227,7 @@ impl ChannelShared {
     /// Starts the driver, if not yet.
     fn start(&self) {
         let mut driver = self.driver.borrow_mut();
-        if driver.is_some() {
+        if driver.is_some() || self.shut.get() {
             return;
         }
         let node = self
@@ -263,6 +269,9 @@ impl ChannelShared {
         mut request: GrpcRequest<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
+        if self.shut.get() {
+            return Err(shut_down());
+        }
         let active = self.activity.call_started();
         let cancel = request.remove_cancellation_handle();
         let asked_to_wait = request.wait_for_ready();
@@ -278,9 +287,9 @@ impl ChannelShared {
             let closes = self.closes.get();
             let resolved = async {
                 loop {
-                    // `close` ends the calls waiting here.
-                    if self.closes.get() != closes {
-                        return Err(Status::cancelled("the channel was closed"));
+                    // `close` and `shutdown` end the calls waiting here.
+                    if let Some(ended) = self.ended_since(closes) {
+                        return Err(ended);
                     }
                     let (snapshot, version) = self.board.current();
                     if snapshot.is_resolved() {
@@ -495,9 +504,9 @@ impl ChannelShared {
         let custom = custom.as_ref().map(|f| f as &dyn Fn(&[Backend]) -> usize);
         let closes = self.closes.get();
         loop {
-            // `close` ends the calls waiting here.
-            if self.closes.get() != closes {
-                return Err(Status::cancelled("the channel was closed"));
+            // `close` and `shutdown` end the calls waiting here.
+            if let Some(ended) = self.ended_since(closes) {
+                return Err(ended);
             }
             let (snapshot, version) = self.board.current();
             match snapshot.pick(&args, wait_for_ready, custom) {
@@ -536,8 +545,8 @@ impl ChannelShared {
                                     }
                                 })
                                 .await;
-                                if self.closes.get() != closes {
-                                    return Err(Status::cancelled("the channel was closed"));
+                                if let Some(ended) = self.ended_since(closes) {
+                                    return Err(ended);
                                 }
                             }
                             PickConn::None(conns) => {
@@ -626,7 +635,7 @@ impl ChannelShared {
     /// Closes every connection and starts over on the next call. The
     /// resolver keeps running.
     pub(crate) fn close(&self) {
-        if self.driver.borrow().is_none() {
+        if self.driver.borrow().is_none() || self.shut.get() {
             return;
         }
         self.closes.set(self.closes.get() + 1);
@@ -635,6 +644,29 @@ impl ChannelShared {
         // that is about to close: the driver publishes the same once it has
         // closed them.
         self.board.publish(Snapshot::idle());
+    }
+
+    /// What a call waiting since `closes` ends with, if the channel was
+    /// shut down or closed since.
+    fn ended_since(&self, closes: u64) -> Option<Status> {
+        if self.shut.get() {
+            return Some(shut_down());
+        }
+        (self.closes.get() != closes).then(|| Status::cancelled("the channel was closed"))
+    }
+
+    /// Shuts the channel down for good: closes every connection, failing
+    /// their calls, stops the resolver, and fails every later call, all
+    /// with CANCELLED. Its state is SHUTDOWN from now on.
+    pub(crate) fn shutdown(&self) {
+        if self.shut.replace(true) {
+            return;
+        }
+        if self.driver.borrow().is_some() {
+            self.commands.push(Command::Shutdown);
+        }
+        // Calls waiting for a pick or the resolver wake to this, and fail.
+        self.board.publish(Snapshot::shutdown());
     }
 }
 
@@ -941,6 +973,7 @@ async fn run(
                     Command::Connect(id) => Event::Connect { id },
                     Command::LoadReport(id, report) => Event::LoadReport { id, report },
                     Command::Close => Event::Close,
+                    Command::Shutdown => Event::Shutdown,
                 };
                 owner.handle(event, now, &mut actions);
             }
@@ -951,6 +984,10 @@ async fn run(
                             resolving =
                                 Some(rt::spawn(task(commands.clone(), resolve_now.clone())));
                         }
+                    }
+                    Action::StopResolver => {
+                        resolver = None;
+                        drop(resolving.take());
                     }
                     Action::RequestResolution => resolve_now.push(()),
                     Action::CreateSubchannel { id, target } => {
@@ -1065,6 +1102,9 @@ async fn resolve<R: NameResolver>(
 
 /// A channel's state, as channelz reports it.
 fn connectivity(view: View<'_>) -> ConnectivityState {
+    if view.shut {
+        return ConnectivityState::Shutdown;
+    }
     match view.state {
         Connectivity::Idle => ConnectivityState::Idle,
         Connectivity::Connecting => ConnectivityState::Connecting,

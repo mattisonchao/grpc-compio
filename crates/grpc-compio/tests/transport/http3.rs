@@ -820,3 +820,35 @@ fn close_resets_each_stream_then_sends_goaway() {
         assert_eq!(wire.connection.as_deref(), Some("goaway"));
     });
 }
+
+/// Oxia's case over HTTP/3: shutting the channel down while a stream is
+/// open cancels the server's handler, and its graceful stop finishes
+/// promptly.
+#[test]
+fn shutdown_lets_the_server_stop_gracefully() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let dropped = svc.dropped.clone();
+        let server = start(svc, Server::builder()).await;
+        let c = server.client();
+        let resp = c
+            .server_streaming(Request::new(num(0)), "/test.Svc/Forever", Codec::default())
+            .await
+            .unwrap();
+        let mut s = resp.into_inner();
+        assert_eq!(s.message().await.unwrap().unwrap().value, 0);
+        c.inner().shutdown();
+        let err = loop {
+            match s.message().await {
+                Ok(Some(_)) => continue,
+                Ok(None) => panic!("the stream ended without an error"),
+                Err(err) => break err,
+            }
+        };
+        assert_eq!(err.code(), Code::Cancelled, "{err:?}");
+        assert!(eventually(&dropped).await, "the server handler is dropped");
+        let stopped = rt::timeout(Duration::from_secs(3), server.shutdown()).await;
+        assert!(stopped.is_ok(), "the server's graceful stop waited");
+        drop(s);
+    });
+}

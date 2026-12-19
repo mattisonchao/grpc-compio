@@ -27,6 +27,7 @@ fn owner(policy: Policy) -> ChannelOwner {
 fn show(action: &Action) -> String {
     match action {
         Action::StartResolver => "start resolver".into(),
+        Action::StopResolver => "stop resolver".into(),
         Action::RequestResolution => "resolve now".into(),
         Action::CreateSubchannel { id, target } => match target {
             Target::Addresses(a) => format!("create {id} {}", a[0].ip()),
@@ -67,6 +68,9 @@ impl H {
     }
 
     fn view(&self) -> String {
+        if self.owner.view().shut {
+            return "shutdown".into();
+        }
         match self.owner.view().state {
             Connectivity::Idle => "idle".into(),
             Connectivity::Connecting => "connecting".into(),
@@ -398,6 +402,57 @@ fn ready_snapshot(ids: &[u8]) -> Snapshot<u8> {
         owner.ready_ids().into(),
         ready.into(),
     )
+}
+
+#[test]
+fn shutdown_closes_every_subchannel_and_stops_the_resolver_for_good() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    h.sub(1, SubchannelState::Ready);
+    assert_eq!(
+        h.ev(Event::Shutdown),
+        ["close 1", "close 2", "publish", "stop resolver"]
+    );
+    assert_eq!(h.view(), "shutdown");
+    assert_eq!(h.owner.subchannels().count(), 0);
+    // Nothing starts it again.
+    assert!(h.ev(Event::ExitIdle).is_empty());
+    assert!(h.resolved(&[3]).is_empty());
+    assert!(h.sub(1, SubchannelState::Idle).is_empty());
+    assert!(h.ev(Event::Close).is_empty());
+    assert!(h.ev(Event::Shutdown).is_empty());
+    assert_eq!(h.view(), "shutdown");
+}
+
+#[test]
+fn shutdown_before_the_first_call_has_no_resolver_to_stop() {
+    let mut h = H::new(Policy::PickFirst);
+    assert_eq!(h.ev(Event::Shutdown), ["publish"]);
+    assert_eq!(h.view(), "shutdown");
+    assert!(h.ev(Event::ExitIdle).is_empty());
+}
+
+/// A shut-down snapshot fails every call, even one that waits for ready
+/// or has a custom picker, and shows SHUTDOWN.
+#[test]
+fn a_shut_down_snapshot_fails_every_call() {
+    let md = MetadataMap::new();
+    let mut owner = owner(Policy::RoundRobin);
+    let mut out = Vec::new();
+    owner.handle(Event::Shutdown, Instant::now(), &mut out);
+    let from_view: Snapshot<u8> =
+        Snapshot::new(owner.view(), BTreeMap::new(), Box::new([]), Box::new([]));
+    for shut in [Snapshot::<u8>::shutdown(), from_view] {
+        assert_eq!(shut.connectivity(), ConnectivityState::Shutdown);
+        let choose = |_: &[u8]| 0usize;
+        for (wait_for_ready, custom) in [(false, None), (true, None), (true, Some(&choose as _))] {
+            match shut.pick(&args(&md), wait_for_ready, custom) {
+                Pick::Fail(status) => assert_eq!(status.code(), crate::Code::Cancelled),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
 }
 
 #[test]
