@@ -82,7 +82,11 @@ async fn dial_in(
     }
     #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
     if let Some(transport) = try_http3(endpoint, addresses.first().copied()).await {
-        return Ok(Dialed::new((transport, None), None, addresses.first().copied()));
+        return Ok(Dialed::new(
+            (transport, None),
+            None,
+            addresses.first().copied(),
+        ));
     }
     let uri = endpoint.uri();
     let dialed = match endpoint.target() {

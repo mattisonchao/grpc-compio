@@ -4,7 +4,7 @@
 //! compio (servers on 127.0.0.1 ports) and under the deterministic runtime
 //! (servers on their own simulated hosts).
 
-mod common;
+use crate::common;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};

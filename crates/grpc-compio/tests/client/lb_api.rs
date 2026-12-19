@@ -5,7 +5,7 @@
 //! ring_hash request hashes. Runs on compio and under the deterministic
 //! runtime.
 
-mod common;
+use crate::common;
 
 use std::any::Any;
 use std::cell::RefCell;

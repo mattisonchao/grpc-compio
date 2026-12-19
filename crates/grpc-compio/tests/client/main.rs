@@ -17,6 +17,8 @@ mod core_aware;
 mod credentials;
 mod idle;
 mod keepalive;
+mod lb_api;
+mod lb_policies;
 mod proxy;
 mod resolver;
 mod retry;
