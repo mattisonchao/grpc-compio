@@ -28,6 +28,8 @@ pub mod resource;
 pub mod routing;
 pub mod session;
 
+#[cfg(test)]
+mod full_path_tests;
 mod pb;
 #[cfg(test)]
 mod testing;

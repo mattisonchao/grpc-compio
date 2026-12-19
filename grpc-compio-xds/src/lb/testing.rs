@@ -170,3 +170,90 @@ impl Harness {
         }
     }
 }
+
+/// What a channel does with a resolver update, without the channel: builds
+/// the policy from the update's service config (counting load in a given
+/// store), marks every endpoint ready, and picks for calls the way a
+/// channel would once the config selector has routed them.
+pub(crate) struct ChannelSim {
+    lb: Box<dyn LoadBalancer>,
+    state: Option<PickerUpdate>,
+    endpoints: Vec<Endpoint>,
+}
+
+impl ChannelSim {
+    pub(crate) fn new(update: &grpc_compio::client::ResolverUpdate, loads: Rc<LoadStore>) -> Self {
+        let sc: serde_json::Value =
+            serde_json::from_str(update.service_config.as_ref().expect("a service config"))
+                .expect("JSON");
+        let config = registry(loads)
+            .parse_json(&sc["loadBalancingConfig"].to_string())
+            .expect("a valid config");
+        let endpoints: Vec<Endpoint> = update
+            .endpoints
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut e = Endpoint::new(i as u64, r.addresses[0].to_string());
+                e.addresses = r.addresses.clone().into();
+                e.weight = r.weight;
+                e.path = r.path.clone();
+                e.attributes = r.attributes.clone();
+                e
+            })
+            .collect();
+        let mut lb = config.build(3);
+        let mut out = Output::default();
+        let now = Instant::now();
+        lb.update(
+            Update {
+                endpoints: Ok(endpoints.clone()),
+                config,
+            },
+            now,
+            &mut out,
+        )
+        .expect("the policy takes the update");
+        let mut sim = ChannelSim {
+            lb,
+            state: out.state,
+            endpoints,
+        };
+        for id in 0..sim.endpoints.len() as u64 {
+            let mut out = Output::default();
+            sim.lb
+                .endpoint_state(id, &Connectivity::Ready, now, &mut out);
+            if out.state.is_some() {
+                sim.state = out.state;
+            }
+        }
+        sim
+    }
+
+    /// Routes a call to `path` with `routes`, puts the route's cluster
+    /// choice (and `extra`) in its extensions, and picks: the endpoint's
+    /// address and its tracker, or why the pick failed.
+    pub(crate) fn call(
+        &self,
+        routes: &crate::routing::RouteTable,
+        path: &str,
+        extra: impl FnOnce(&mut http::Extensions),
+    ) -> Result<(String, Picked), String> {
+        let md = MetadataMap::new();
+        let route = routes
+            .route(path, &md, 0, &mut || 0)
+            .map_err(|s| s.message().to_owned())?;
+        let mut ext = http::Extensions::new();
+        ext.insert(ClusterSelection(std::sync::Arc::from(&*route.child)));
+        extra(&mut ext);
+        let picker = &self.state.as_ref().expect("a picker").picker;
+        match picker.pick(&PickArgs::new(path, &md, &ext)) {
+            PickResult::Ready(p) => Ok((
+                self.endpoints[p.endpoint as usize].addresses[0].to_string(),
+                p,
+            )),
+            PickResult::Fail(s) => Err(s.message().to_owned()),
+            other => Err(format!("{other:?}")),
+        }
+    }
+}
