@@ -1,0 +1,49 @@
+# Builds gRPC C++'s interop_client and interop_server (test/cpp/interop) at a
+# pinned tag with Bazel, and ships them in a small runtime image.
+#
+# Built by scripts/interop/build-cpp.sh, which passes the versions from
+# interop/versions.env and tags the image grpc-compio-interop-cpp:<version>.
+#
+#   docker run --rm --network host grpc-compio-interop-cpp:<version> \
+#     interop_server --port=10000
+#   docker run --rm --network host grpc-compio-interop-cpp:<version> \
+#     interop_client --server_port=10000 --test_case=empty_unary
+
+FROM ubuntu:24.04 AS build
+
+ARG GRPC_CPP_VERSION
+ARG BAZELISK_VERSION
+ARG TARGETARCH
+
+ENV DEBIAN_FRONTEND=noninteractive
+# gRPC's tools/bazel.rc sets CC=clang, so clang is required.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential clang ca-certificates curl git python3 python-is-python3 zip unzip \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL -o /usr/local/bin/bazel \
+      "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-${TARGETARCH}" \
+ && chmod +x /usr/local/bin/bazel
+
+RUN git clone --depth 1 --branch "${GRPC_CPP_VERSION}" https://github.com/grpc/grpc /src/grpc
+WORKDIR /src/grpc
+
+# Bazel's output base sits in a cache mount so a rebuild after a Dockerfile
+# change reuses the compiled actions. The binaries are copied out of the
+# mount before the step ends.
+RUN --mount=type=cache,target=/root/.cache/bazel \
+    bazel build -c opt \
+      //test/cpp/interop:interop_client \
+      //test/cpp/interop:interop_server \
+ && mkdir -p /out \
+ && cp bazel-bin/test/cpp/interop/interop_client bazel-bin/test/cpp/interop/interop_server /out/
+
+FROM ubuntu:24.04
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/ /usr/local/bin/
+ARG GRPC_CPP_VERSION
+LABEL org.opencontainers.image.title="grpc-compio interop: gRPC C++ ${GRPC_CPP_VERSION}" \
+      org.opencontainers.image.source="https://github.com/mattisonchao/grpc-compio"
