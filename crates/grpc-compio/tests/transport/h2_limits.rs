@@ -77,6 +77,14 @@ fn client(endpoint: Endpoint) -> Client<Channel> {
     Client::new(endpoint.connect_lazy())
 }
 
+/// A client on a connection that is up: the server has spoken, so its
+/// SETTINGS are in before the first call goes out. HTTP/2 lets a client
+/// send before them, with the protocol's defaults, so tests of what the
+/// SETTINGS change dial this way.
+async fn connected(endpoint: Endpoint) -> Client<Channel> {
+    Client::new(endpoint.connect().await.unwrap())
+}
+
 fn endpoint(addr: SocketAddr) -> Endpoint {
     Endpoint::from_shared(format!("http://{addr}")).unwrap()
 }
@@ -535,7 +543,7 @@ fn request_metadata_over_the_servers_limit_fails_before_it_goes() {
         let svc = Svc::default();
         let builder = Server::builder().http2_max_header_list_size(4096);
         let server = start(svc.clone(), builder).await;
-        let c = client(endpoint(server.addr));
+        let c = connected(endpoint(server.addr)).await;
         let status = echo(&c, 5000, 0, 0).await.unwrap_err();
         assert_eq!(status.code(), Code::ResourceExhausted, "{status:?}");
         assert!(
@@ -854,7 +862,7 @@ fn the_channels_encoder_table_can_be_capped() {
         for (cap, indexes) in [(None, true), (Some(0), false)] {
             let server = start(Svc::default(), Server::builder()).await;
             let (addr, seen) = tap(server.addr).await;
-            let c = client(endpoint(addr).http2_encoder_header_table_size(cap));
+            let c = connected(endpoint(addr).http2_encoder_header_table_size(cap)).await;
             // Two calls with the same 200 bytes of request metadata.
             echo(&c, 200, 0, 0).await.unwrap();
             echo(&c, 200, 0, 0).await.unwrap();
