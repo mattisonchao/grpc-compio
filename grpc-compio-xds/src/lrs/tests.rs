@@ -46,32 +46,32 @@ fn reports_cluster_load() {
             }),
             ..Default::default()
         });
-        // Give the response time to arrive before the next calls.
-        rt::sleep(50 * MS).await;
+        // Reports come only once the response is applied: wait for the
+        // first (it may be empty), then make calls.
+        s.request().await;
         for ok in [true, true, false] {
             match h.pick_with(&http::Extensions::new()) {
                 PickResult::Ready(p) => p.tracker.finish(ok),
                 other => panic!("{other:?}"),
             }
         }
-        let report = loop {
-            let r = s.request().await;
-            if !r.cluster_stats.is_empty() {
-                break r;
+        // The calls may span reports; add them up.
+        let mut totals = (0, 0, 0);
+        for _ in 0..50 {
+            if totals.2 >= 3 {
+                break;
             }
-        };
-        let c = &report.cluster_stats[0];
-        assert_eq!(c.cluster_name, "c");
-        let l = &c.upstream_locality_stats[0];
-        assert_eq!(l.locality.as_ref().unwrap().zone, "z");
-        assert_eq!(
-            (
-                l.total_successful_requests,
-                l.total_error_requests,
-                l.total_issued_requests
-            ),
-            (2, 1, 3)
-        );
+            for c in s.request().await.cluster_stats {
+                assert_eq!(c.cluster_name, "c");
+                for l in c.upstream_locality_stats {
+                    assert_eq!(l.locality.as_ref().unwrap().zone, "z");
+                    totals.0 += l.total_successful_requests;
+                    totals.1 += l.total_error_requests;
+                    totals.2 += l.total_issued_requests;
+                }
+            }
+        }
+        assert_eq!(totals, (2, 1, 3));
 
         // The server restarts: the client reconnects and asks again.
         s.fail();
