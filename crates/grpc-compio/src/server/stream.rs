@@ -42,4 +42,10 @@ pub(crate) trait ServerStream: 'static {
 
     /// Ends the response with trailers.
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone>;
+
+    /// The most metadata the client takes in one header block, if it said:
+    /// its `SETTINGS_MAX_HEADER_LIST_SIZE`.
+    fn peer_header_limit(&self) -> Option<u32> {
+        None
+    }
 }

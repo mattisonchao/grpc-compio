@@ -237,6 +237,7 @@ async fn run_watch(
             max_request_len: None,
             on_headers: None,
             socket: None,
+            header_limits: endpoint.header_limits(),
         },
     );
     // A failed send shows in the response, read next.

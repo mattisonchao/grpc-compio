@@ -16,12 +16,16 @@ use std::task::{Context, Poll, Waker};
 use bytes::{Buf, Bytes};
 use compio::quic::h3::error::{Code, StreamError};
 use compio::quic::h3::server::RequestStream;
-use http::{HeaderMap, Response};
+use http::header::CONTENT_TYPE;
+use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
+use crate::Status;
 use crate::codec::Chunk;
 use crate::rt;
+use crate::server::call::trailers_only;
 use crate::server::shutdown::Watch;
 use crate::server::stream::{ServerStream, StreamGone};
+use crate::transport::header_limits;
 
 /// The sending half of a request stream.
 pub(super) type SendHalf = RequestStream<compio::quic::h3::SendStream<Chunk>, Chunk>;
@@ -236,16 +240,36 @@ impl ServerStream for H3ServerStream {
     }
 
     fn send_headers(&mut self, head: Response<()>, end: bool) -> Result<(), StreamGone> {
+        // h3 refuses headers bigger than the client takes, before sending
+        // anything: the call ends Trailers-Only with why instead.
+        let content_type = head.headers().get(CONTENT_TYPE).cloned();
         if end {
             return self.finish_with(|mut send| async move {
-                if send.send_response(head).await.is_ok() {
+                let sent = match send.send_response(head).await {
+                    Err(error) if too_big(&error).is_some() => {
+                        send.send_response(refusal(content_type, &error)).await
+                    }
+                    sent => sent,
+                };
+                if sent.is_ok() {
                     let _ = send.finish().await;
                 }
             });
         }
         self.then(|mut send| async move {
-            let result = send.send_response(head).await;
-            (send, result)
+            match send.send_response(head).await {
+                Err(error) if too_big(&error).is_some() => {
+                    if send
+                        .send_response(refusal(content_type, &error))
+                        .await
+                        .is_ok()
+                    {
+                        let _ = send.finish().await;
+                    }
+                    (send, Err(error))
+                }
+                result => (send, result),
+            }
         })
     }
 
@@ -264,11 +288,47 @@ impl ServerStream for H3ServerStream {
 
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
         self.finish_with(|mut send| async move {
-            if send.send_trailers(trailers).await.is_ok() {
+            let sent = match send.send_trailers(trailers).await {
+                Err(error) => match too_big(&error) {
+                    Some(status) => {
+                        let mut trailers = HeaderMap::new();
+                        let _ = status.add_header(&mut trailers);
+                        send.send_trailers(trailers).await
+                    }
+                    None => Err(error),
+                },
+                sent => sent,
+            };
+            if sent.is_ok() {
                 let _ = send.finish().await;
             }
         })
     }
+}
+
+/// The status of a call whose headers h3 refused to send for being bigger
+/// than the client takes; `None` for any other error.
+fn too_big(error: &StreamError) -> Option<Status> {
+    match error {
+        StreamError::HeaderTooBig {
+            actual_size,
+            max_size,
+            ..
+        } => {
+            let size = usize::try_from(*actual_size).unwrap_or(usize::MAX);
+            let limit = u32::try_from(*max_size).unwrap_or(u32::MAX);
+            header_limits::check_peer_limit(size, Some(limit), "response metadata").err()
+        }
+        _ => None,
+    }
+}
+
+/// The Trailers-Only answer for headers h3 refused to send: `error`'s
+/// status, and no metadata.
+fn refusal(content_type: Option<HeaderValue>, error: &StreamError) -> Response<()> {
+    let status = too_big(error).unwrap_or_else(|| Status::internal(error.to_string()));
+    let content_type = content_type.unwrap_or_else(|| HeaderValue::from_static("application/grpc"));
+    trailers_only(StatusCode::OK, content_type, &mut HeaderMap::new(), &status)
 }
 
 impl Drop for H3ServerStream {

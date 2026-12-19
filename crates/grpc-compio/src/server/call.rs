@@ -28,6 +28,7 @@ use crate::codec::{CompressionEncoding, MessageDeframer, Outbox};
 use crate::server::stream::ServerStream;
 use crate::service::ObservedCall;
 use crate::trace::CallTrace;
+use crate::transport::header_limits;
 use crate::{Code, Status};
 
 /// What a call whose handler panicked ends with, as gRPC C++ answers it.
@@ -84,6 +85,9 @@ enum Head {
     /// Not sent, but the handler wants them out before any message.
     Wanted,
     Sent,
+    /// Too big for what the client takes: never sent, and the call ends
+    /// Trailers-Only.
+    Refused,
 }
 
 /// The response side.
@@ -292,7 +296,7 @@ impl<S: ServerStream> CallState<S> {
     /// waits on has room now, or the call failed.
     fn poll_outbound(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let must_head = match self.outbound.head {
-            Head::Sent => false,
+            Head::Sent | Head::Refused => false,
             Head::Wanted => true,
             Head::Pending => !self.outbound.outbox.is_empty(),
         };
@@ -336,6 +340,14 @@ impl<S: ServerStream> CallState<S> {
         *head.headers_mut() = std::mem::take(&mut self.outbound.metadata);
         head.headers_mut()
             .insert(CONTENT_TYPE, self.outbound.content_type.clone());
+        let size = header_limits::response_size(head.headers());
+        let limit = self.stream.peer_header_limit();
+        if let Err(status) = header_limits::check_peer_limit(size, limit, "response metadata") {
+            self.outbound.head = Head::Refused;
+            self.outbound.outbox.clear();
+            self.fail(status);
+            return false;
+        }
         if self.stream.send_headers(head, false).is_err() {
             self.fail(Status::cancelled("the client is gone"));
             return false;
@@ -351,6 +363,12 @@ impl<S: ServerStream> CallState<S> {
         if n > 0 {
             self.stream.release_capacity(n);
             self.inbound.held -= n;
+        }
+    }
+
+    fn end_trace(&mut self, status: &Status) {
+        if let Some(trace) = &mut self.trace {
+            trace.end(status);
         }
     }
 
@@ -380,39 +398,66 @@ impl<S: ServerStream> CallState<S> {
                 return;
             }
         };
-        if let Some(trace) = &mut self.trace {
-            trace.end(&status);
-        }
+        let mut status = status;
         let needs_head = match self.outbound.head {
-            Head::Sent => false,
+            Head::Sent | Head::Refused => false,
             Head::Wanted => true,
             Head::Pending => !self.outbound.outbox.is_empty(),
         };
         if needs_head && !self.send_head() {
-            return;
+            match (&self.outbound.head, &self.failed) {
+                // The headers are too big for the client: the call ends
+                // Trailers-Only, with why.
+                (Head::Refused, Some(failed)) => status = failed.clone(),
+                _ => return self.end_trace(&status),
+            }
         }
         // h2 holds data beyond the window until it opens: at most the
         // outbox's limit plus one message.
         while let Some(piece) = self.outbound.outbox.pop() {
             if self.stream.send_data(piece).is_err() {
-                return;
+                return self.end_trace(&status);
             }
         }
-        let end = if self.outbound.head == Head::Sent {
+        let limit = self.stream.peer_header_limit();
+        let (end, status) = if self.outbound.head == Head::Sent {
             let mut trailers = HeaderMap::new();
             put_status(&status, &mut trailers);
-            self.stream.send_trailers(trailers)
+            let size = header_limits::headers_size(&trailers);
+            let (trailers, status) =
+                match header_limits::check_peer_limit(size, limit, "response trailers") {
+                    Ok(()) => (trailers, status),
+                    Err(too_big) => {
+                        let mut trailers = HeaderMap::new();
+                        put_status(&too_big, &mut trailers);
+                        (trailers, too_big)
+                    }
+                };
+            (self.stream.send_trailers(trailers), status)
         } else {
+            let content_type = self.outbound.content_type.clone();
             let answer = trailers_only(
                 StatusCode::OK,
-                self.outbound.content_type.clone(),
+                content_type.clone(),
                 &mut self.outbound.metadata,
                 &status,
             );
-            self.stream.send_headers(answer, true)
+            let size = header_limits::response_size(answer.headers());
+            let (answer, status) =
+                match header_limits::check_peer_limit(size, limit, "response metadata") {
+                    Ok(()) => (answer, status),
+                    Err(too_big) => {
+                        let mut none = HeaderMap::new();
+                        let answer =
+                            trailers_only(StatusCode::OK, content_type, &mut none, &too_big);
+                        (answer, too_big)
+                    }
+                };
+            (self.stream.send_headers(answer, true), status)
         };
         // A client gone by now has nothing more to hear.
         let _ = end;
+        self.end_trace(&status);
         if let Some(observed) = self.observed.take() {
             observed.end(&status);
         }

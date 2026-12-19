@@ -105,7 +105,9 @@ pub(crate) async fn connect(
     for addr in addrs {
         match dial(addr, &server_name, config.clone()).await {
             Ok((quic, connection)) => {
-                return handshake(quic, connection, endpoint.stream_window() as usize).await;
+                let window = endpoint.stream_window() as usize;
+                let header_limit = endpoint.header_limits().hard();
+                return handshake(quic, connection, window, header_limit).await;
             }
             Err(error) => last = format!("dial {uri}: {error}"),
         }
@@ -137,8 +139,10 @@ async fn handshake(
     quic: compio::quic::Endpoint,
     connection: compio::quic::Connection,
     window: usize,
+    header_limit: u32,
 ) -> Result<Rc<dyn ClientTransport>, Status> {
     let (mut driver, send_request) = compio::quic::h3::client::builder()
+        .max_field_section_size(u64::from(header_limit))
         .build::<_, _, Chunk>(connection.clone())
         .await
         .map_err(|e| unavailable(format!("http3 handshake: {e}")))?;
@@ -277,6 +281,7 @@ impl Http3 {
                 )
             }
             StreamError::ConnectionError(_) => unavailable(error.to_string()),
+            StreamError::HeaderTooBig { .. } => too_big(error),
             _ => Status::internal(error.to_string()),
         }
     }
@@ -756,7 +761,16 @@ impl CallStream for H3Call {
         let Receiving::Body(recv) = &mut self.receiving else {
             return Poll::Ready(None);
         };
-        Poll::Ready(ready!(recv.poll_recv_trailers(cx)).ok().flatten())
+        Poll::Ready(match ready!(recv.poll_recv_trailers(cx)) {
+            Ok(trailers) => trailers,
+            // Trailers over the channel's limit: the call ends with why.
+            Err(error @ StreamError::HeaderTooBig { .. }) => {
+                let mut trailers = HeaderMap::new();
+                let _ = too_big(&error).add_header(&mut trailers);
+                Some(trailers)
+            }
+            Err(_) => None,
+        })
     }
 
     fn release_capacity(&mut self, n: usize) {
@@ -768,5 +782,21 @@ impl CallStream for H3Call {
         {
             reader.wake();
         }
+    }
+}
+
+/// The status of a call whose header block h3 refused for its size: a
+/// request bigger than the server takes, or a response bigger than the
+/// channel does.
+fn too_big(error: &StreamError) -> Status {
+    match error {
+        StreamError::HeaderTooBig {
+            actual_size,
+            max_size,
+            ..
+        } => Status::resource_exhausted(format!(
+            "a header block of {actual_size} bytes exceeds the limit of {max_size} bytes"
+        )),
+        _ => Status::internal(error.to_string()),
     }
 }

@@ -28,6 +28,7 @@ use crate::service::{CallObserver, CallType, Observer};
 use crate::trace::CallTrace;
 use crate::transport::Error;
 use crate::transport::TcpKeepalive;
+use crate::transport::header_limits::{self, HeaderLimits};
 use crate::transport::tcp::TcpOptions;
 use crate::{Status, rt};
 
@@ -47,6 +48,9 @@ pub(super) struct Config {
     pub(super) adaptive_window: bool,
     pub(super) max_concurrent_streams: Option<u32>,
     pub(super) max_frame_size: Option<u32>,
+    pub(super) header_limits: HeaderLimits,
+    pub(super) header_table_size: Option<u32>,
+    pub(super) encoder_header_table_size: Option<u32>,
     pub(super) timeout: Option<Duration>,
     pub(super) handshake_timeout: Duration,
     pub(super) keepalive_interval: Option<Duration>,
@@ -86,6 +90,9 @@ impl Default for Config {
             adaptive_window: false,
             max_concurrent_streams: None,
             max_frame_size: None,
+            header_limits: HeaderLimits::default(),
+            header_table_size: None,
+            encoder_header_table_size: None,
             timeout: None,
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             // As gRPC C++ and grpc-go: a ping after 2 h without reading, so a
@@ -183,9 +190,60 @@ impl Server {
         self
     }
 
-    /// The largest HTTP/2 frame the server accepts.
+    /// The largest HTTP/2 frame the server accepts, announced in
+    /// `SETTINGS_MAX_FRAME_SIZE`: a client that sends a bigger one loses
+    /// the connection (`FRAME_SIZE_ERROR`). Default 16 KiB, HTTP/2's; a
+    /// size outside HTTP/2's range (16 KiB to 16 MiB - 1) is moved into it.
     pub fn max_frame_size(mut self, size: impl Into<Option<u32>>) -> Self {
-        self.config.max_frame_size = size.into();
+        self.config.max_frame_size = size.into().map(crate::transport::legal_frame_size);
+        self
+    }
+
+    /// The most request metadata the server takes: the size of a request's
+    /// header block, counted as HTTP/2 counts a header list (each name and
+    /// value plus 32 bytes). Announced in `SETTINGS_MAX_HEADER_LIST_SIZE`
+    /// (on HTTP/3, `SETTINGS_MAX_FIELD_SECTION_SIZE`); a call with more fails
+    /// with `RESOURCE_EXHAUSTED` before any handler sees it (over HTTP/3, and
+    /// past four times the limit over HTTP/2, the server answers HTTP 431
+    /// instead, and past 16 times HTTP/2 closes the connection). This is
+    /// gRPC C++'s hard limit (`GRPC_ARG_ABSOLUTE_MAX_METADATA_SIZE`). Default 16 KiB,
+    /// or 1.25 times a larger
+    /// [`http2_soft_max_header_list_size`](Self::http2_soft_max_header_list_size).
+    ///
+    /// Response metadata too big for what a client announced fails the call
+    /// with `RESOURCE_EXHAUSTED` instead of going out.
+    pub fn http2_max_header_list_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        self.config.header_limits.set_hard(size.into());
+        self
+    }
+
+    /// Request metadata above this size is refused at random with
+    /// `RESOURCE_EXHAUSTED`, more often the closer it comes to
+    /// [`http2_max_header_list_size`](Self::http2_max_header_list_size):
+    /// clients near the limit find out before all their calls fail. This is
+    /// gRPC C++'s soft limit (`GRPC_ARG_MAX_METADATA_SIZE`). Default 8 KiB,
+    /// or 0.8 times a larger hard limit; never above the hard limit.
+    pub fn http2_soft_max_header_list_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        self.config.header_limits.set_soft(size.into());
+        self
+    }
+
+    /// The HPACK table clients may use to compress the headers they send
+    /// the server, announced in `SETTINGS_HEADER_TABLE_SIZE`: a bigger
+    /// table costs memory per connection, a smaller one bytes on the wire.
+    /// Default 4096 bytes, HTTP/2's. HTTP/2 only.
+    pub fn http2_header_table_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        self.config.header_table_size = size.into();
+        self
+    }
+
+    /// The largest HPACK table the server uses to compress the headers it
+    /// sends, whatever a client offers (gRPC C++'s
+    /// `GRPC_ARG_HTTP2_HPACK_TABLE_SIZE_ENCODER`); 0 sends every header in
+    /// full. Default: the table each client offers (4096 bytes unless it
+    /// says). HTTP/2 only.
+    pub fn http2_encoder_header_table_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        self.config.encoder_header_table_size = size.into();
         self
     }
 
@@ -723,6 +781,24 @@ pub(super) fn prepare<S: ServerStream>(
             return None;
         }
     };
+    // HTTP/2 and HTTP/3 refuse a head over the hard limit themselves;
+    // between the limits, some are refused here.
+    let size = header_limits::request_size(&head);
+    if let Err(status) = config
+        .header_limits
+        .check_received(size, "request metadata")
+    {
+        tracing::debug!(size, %status, "refused a call for its metadata");
+        let mut no_metadata = HeaderMap::new();
+        let answer = trailers_only(
+            StatusCode::OK,
+            start.content_type,
+            &mut no_metadata,
+            &status,
+        );
+        let _ = stream.send_headers(answer, true);
+        return None;
+    }
     // Added before the observer starts, so it sees them as well. The
     // deadline and the observed duration both count from `arrived`.
     let arrived = rt::now();

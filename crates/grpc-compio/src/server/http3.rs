@@ -262,6 +262,7 @@ async fn serve_connection(
     let handshake = async {
         let connection = incoming.await.map_err(|e| e.to_string())?;
         let h3 = compio::quic::h3::server::builder()
+            .max_field_section_size(u64::from(config.header_limits.hard()))
             .build::<_, Chunk>(connection.clone())
             .await
             .map_err(|e| e.to_string())?;

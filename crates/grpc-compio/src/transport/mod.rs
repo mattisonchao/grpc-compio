@@ -5,11 +5,13 @@
 
 pub(crate) mod bdp;
 mod error;
+pub(crate) mod header_limits;
 #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
 pub(crate) mod http3;
 #[cfg(all(feature = "client", feature = "server"))]
 pub(crate) mod in_process;
 pub(crate) mod io;
+pub(crate) mod peer_settings;
 pub(crate) mod tcp;
 #[cfg(feature = "tls")]
 pub(crate) mod tls;
@@ -50,3 +52,9 @@ pub use crate::server::per_core::{CoreIndex, PerCoreServer, serve_per_core};
 // The client lives in `crate::client`; tonic also names these here.
 #[cfg(feature = "client")]
 pub use crate::client::{Channel, Endpoint};
+
+/// `size` moved into the range HTTP/2 allows for `SETTINGS_MAX_FRAME_SIZE`
+/// (RFC 9113 6.5.2), which h2 insists on.
+pub(crate) fn legal_frame_size(size: u32) -> u32 {
+    size.clamp(16_384, 16_777_215)
+}

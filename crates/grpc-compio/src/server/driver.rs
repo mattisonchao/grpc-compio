@@ -2,6 +2,7 @@
 //! timers and commands, feed what happened to the state machines of
 //! [`owner`](super::owner), and carry out the actions those answer with.
 
+use std::cell::Cell;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::pin;
@@ -35,6 +36,7 @@ use crate::server::redirect::{Dispatched, Parcel};
 use crate::transport::Error;
 use crate::transport::bdp::Bdp;
 use crate::transport::io::TrackedIo;
+use crate::transport::peer_settings::{Direction, PeerSettings};
 
 /// What other tasks tell a core's driver.
 // Parcels are moved once through the queue; boxing them would cost an
@@ -404,7 +406,16 @@ async fn run_connection<I>(
     if let Some(size) = config.max_frame_size {
         builder.max_frame_size(size);
     }
-    let (io, last_read) = TrackedIo::new(io);
+    let header_limits = &config.header_limits;
+    builder.max_header_list_size(header_limits.h2_limit());
+    if let Some(size) = config.header_table_size {
+        builder.header_table_size(size);
+    }
+    let theirs = PeerSettings::new(Direction::ToServer, config.encoder_header_table_size);
+    let ours = PeerSettings::new(Direction::ToClient, None)
+        .announcing(header_limits.h2_limit(), header_limits.hard());
+    let (io, last_read) = TrackedIo::new(io, theirs, ours);
+    let client_header_limit = io.max_header_list_size();
     let bytes_read = io.bytes_read();
     let handshake = {
         let mut handshake = pin!(builder.handshake::<_, Chunk>(io));
@@ -454,6 +465,7 @@ async fn run_connection<I>(
         certs: peer_certs.as_ref(),
         socket: socket.as_ref(),
         filter: conn.filter.as_deref(),
+        header_limit: &client_header_limit,
     };
 
     let keepalive = limits.keepalive.is_some();
@@ -621,6 +633,8 @@ struct Peer<'a> {
     socket: Option<&'a SocketNode>,
     /// The connection's call filter, from its gate.
     filter: Option<&'a dyn CallFilter>,
+    /// The `SETTINGS_MAX_HEADER_LIST_SIZE` the client announced.
+    header_limit: &'a Cell<Option<u32>>,
 }
 
 /// Starts the call of a request that arrived on an HTTP/2 connection: here,
@@ -635,7 +649,9 @@ fn serve_request<G: 'static>(
     open: impl FnOnce() -> G,
 ) {
     let (head, body) = request.into_parts();
-    let mut stream = H2ServerStream::new(body, respond).advertise(config.alt_svc.clone());
+    let mut stream = H2ServerStream::new(body, respond)
+        .advertise(config.alt_svc.clone())
+        .with_peer_header_limit(peer.header_limit.get());
     let Some((mut head, content_type, deadline)) =
         prepare(head, &mut stream, peer.info, peer.certs, config)
     else {

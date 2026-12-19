@@ -27,7 +27,9 @@ use super::transport::{
 };
 use crate::codec::Chunk;
 use crate::transport::bdp::Bdp;
+use crate::transport::header_limits;
 use crate::transport::io::TrackedIo;
+use crate::transport::peer_settings::{Direction, PeerSettings};
 use crate::{Code, Status, rt};
 
 /// What the connection's task notes for the rest of the connection.
@@ -121,6 +123,8 @@ pub(crate) struct Http2 {
     /// The server advertised HTTP/3: this connection takes no new calls, so
     /// the next one is dialed over HTTP/3.
     moving: Cell<bool>,
+    /// The `SETTINGS_MAX_HEADER_LIST_SIZE` the server announced.
+    server_header_limit: Rc<Cell<Option<u32>>>,
 }
 
 impl Http2 {
@@ -156,24 +160,35 @@ impl Http2 {
     where
         I: AsyncRead + AsyncWrite + Unpin + 'static,
     {
-        let (io, last_read) = TrackedIo::new(io);
+        let limits = endpoint.header_limits();
+        let theirs = PeerSettings::new(Direction::ToClient, endpoint.encoder_header_table_size());
+        let ours = PeerSettings::new(Direction::ToServer, None)
+            .announcing(limits.h2_limit(), limits.hard());
+        let (io, last_read) = TrackedIo::new(io, theirs, ours);
         let has_read = io.has_read();
+        let server_header_limit = io.max_header_list_size();
         let bytes_read = io.bytes_read();
         // Adaptive windows start at the configured sizes and only grow.
         let (stream_window, connection_window) =
             (endpoint.stream_window(), endpoint.connection_window());
         let mut bdp = endpoint.adaptive_window().then(|| Bdp::new(stream_window));
-        let (send, mut connection) = h2::client::Builder::new()
+        let mut builder = h2::client::Builder::new();
+        builder
             // gRPC has no use for server push; as gRPC C++ and tonic, say so.
             .enable_push(false)
             .initial_window_size(stream_window)
             .initial_connection_window_size(connection_window)
-            .handshake::<_, Chunk>(io)
-            .await
-            .map_err(|e| {
-                tracing::debug!(error = %e, "HTTP/2 handshake failed");
-                connection_error(format!("http2 handshake: {e}"))
-            })?;
+            .max_header_list_size(limits.h2_limit());
+        if let Some(size) = endpoint.max_frame_size_value() {
+            builder.max_frame_size(size);
+        }
+        if let Some(size) = endpoint.header_table_size_value() {
+            builder.header_table_size(size);
+        }
+        let (send, mut connection) = builder.handshake::<_, Chunk>(io).await.map_err(|e| {
+            tracing::debug!(error = %e, "HTTP/2 handshake failed");
+            connection_error(format!("http2 handshake: {e}"))
+        })?;
         let pings = Rc::new(Pings {
             ping: RefCell::new(connection.ping_pong()),
             ..Pings::default()
@@ -265,6 +280,7 @@ impl Http2 {
             #[cfg(not(all(feature = "http3", not(grpc_compio_sim))))]
             discovery: None,
             moving: Cell::new(false),
+            server_header_limit,
         });
         // As gRPC, the connection is up only once the server has spoken: one
         // that closes before (not an HTTP/2 server, or one shedding load) is
@@ -360,6 +376,12 @@ impl ClientTransport for Http2 {
 
     fn open(self: Rc<Self>, head: Request<()>) -> OpenFuture {
         Box::pin(async move {
+            // A head too big for the server fails here, the connection fine.
+            let (parts, ()) = head.into_parts();
+            let size = header_limits::request_size(&parts);
+            let limit = self.server_header_limit.get();
+            header_limits::check_peer_limit(size, limit, "request metadata")?;
+            let head = Request::from_parts(parts, ());
             let Some(mut send) = self.send.borrow().clone() else {
                 let closed = self.closed.borrow().clone();
                 return Err(

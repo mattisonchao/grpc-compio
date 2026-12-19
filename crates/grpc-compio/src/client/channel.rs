@@ -45,6 +45,7 @@ use crate::channelz::{CallCounters, ChannelNode, Severity, SocketCounters};
 use crate::connectivity::ConnectivityState;
 use crate::metadata::MetadataMap;
 use crate::request::{CallAuthority, CancellationHandle};
+use crate::transport::header_limits::HeaderLimits;
 use crate::{Code, Request as GrpcRequest, Status, rt};
 
 /// What others ask the channel's driver to do.
@@ -149,6 +150,8 @@ pub(crate) struct ChannelShared {
     /// What all of the channel's calls keep for replay.
     buffers: BufferPool,
     per_call_buffer: usize,
+    /// How much response metadata its calls take.
+    header_limits: HeaderLimits,
     /// The channel in channelz, once started, when its endpoint reports to
     /// channelz.
     channelz: RefCell<Option<Rc<ChannelNode>>>,
@@ -173,6 +176,10 @@ impl ChannelShared {
             .cloned()
             .unwrap_or_default();
         let throttle = config.retry_throttling().copied().map(RetryThrottler::new);
+        let header_limits = source
+            .defaults()
+            .map(Endpoint::header_limits)
+            .unwrap_or_default();
         let (per_call_buffer, channel_buffer) = source.defaults().map_or(
             (DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT),
             Endpoint::buffer_limits,
@@ -192,6 +199,7 @@ impl ChannelShared {
             throttle: Rc::new(Cell::new(throttle)),
             buffers: BufferPool::new(channel_buffer),
             per_call_buffer,
+            header_limits,
             channelz: RefCell::new(None),
             closes: Cell::new(0),
             shut: Cell::new(false),
@@ -402,6 +410,7 @@ impl ChannelShared {
                 max_request_len: config.max_request_message_bytes,
                 on_headers,
                 socket,
+                header_limits: self.header_limits,
             },
         );
         if let Some(filters) = filters {

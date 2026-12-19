@@ -13,6 +13,7 @@ use http::{HeaderValue, Uri};
 use super::Channel;
 use super::owner::backoff::BackoffConfig;
 use crate::rt;
+use crate::transport::header_limits::HeaderLimits;
 use crate::transport::tcp::TcpOptions;
 use crate::transport::{Error, TcpKeepalive};
 
@@ -71,6 +72,10 @@ pub struct Endpoint {
     stream_window: u32,
     connection_window: u32,
     adaptive_window: bool,
+    max_frame_size: Option<u32>,
+    header_limits: HeaderLimits,
+    header_table_size: Option<u32>,
+    encoder_header_table_size: Option<u32>,
     max_connections: usize,
     /// Run connections as a group (core-aware channels).
     connection_group: bool,
@@ -151,6 +156,10 @@ impl Endpoint {
             stream_window: 1024 * 1024,
             connection_window: 16 * 1024 * 1024,
             adaptive_window: false,
+            max_frame_size: None,
+            header_limits: HeaderLimits::default(),
+            header_table_size: None,
+            encoder_header_table_size: None,
             user_agent: default_user_agent(),
             max_connections: 1,
             connection_group: false,
@@ -534,6 +543,78 @@ impl Endpoint {
             self.connection_window = size;
         }
         self
+    }
+
+    /// The largest HTTP/2 frame the channel accepts, announced in
+    /// `SETTINGS_MAX_FRAME_SIZE`: a server that sends a bigger one loses
+    /// the connection (`FRAME_SIZE_ERROR`). Default 16 KiB, HTTP/2's; a
+    /// size outside HTTP/2's range (16 KiB to 16 MiB - 1) is moved into it.
+    pub fn max_frame_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        self.max_frame_size = size.into().map(crate::transport::legal_frame_size);
+        self
+    }
+
+    /// The most response metadata the channel takes: the size of a header
+    /// block (the response headers, or the trailers), counted as HTTP/2
+    /// counts a header list (each name and value plus 32 bytes). Announced
+    /// in `SETTINGS_MAX_HEADER_LIST_SIZE` (on HTTP/3,
+    /// `SETTINGS_MAX_FIELD_SECTION_SIZE`); a call that receives more fails
+    /// with `RESOURCE_EXHAUSTED`. Past four times the limit over HTTP/2, h2
+    /// resets the stream itself, and past 16 times it closes the connection. This is gRPC C++'s hard limit
+    /// (`GRPC_ARG_ABSOLUTE_MAX_METADATA_SIZE`). Default 16 KiB, or 1.25
+    /// times a larger
+    /// [`http2_soft_max_header_list_size`](Self::http2_soft_max_header_list_size).
+    ///
+    /// Request metadata too big for what the server announced fails the
+    /// call with `RESOURCE_EXHAUSTED` before it goes out.
+    pub fn http2_max_header_list_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        self.header_limits.set_hard(size.into());
+        self
+    }
+
+    /// Response metadata above this size fails the call at random with
+    /// `RESOURCE_EXHAUSTED`, more often the closer it comes to
+    /// [`http2_max_header_list_size`](Self::http2_max_header_list_size).
+    /// This is gRPC C++'s soft limit (`GRPC_ARG_MAX_METADATA_SIZE`).
+    /// Default 8 KiB, or 0.8 times a larger hard limit; never above the
+    /// hard limit.
+    pub fn http2_soft_max_header_list_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        self.header_limits.set_soft(size.into());
+        self
+    }
+
+    /// The HPACK table the server may use to compress the headers it sends
+    /// the channel, announced in `SETTINGS_HEADER_TABLE_SIZE`. Default 4096
+    /// bytes, HTTP/2's. HTTP/2 only.
+    pub fn http2_header_table_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        self.header_table_size = size.into();
+        self
+    }
+
+    /// The largest HPACK table the channel uses to compress the headers it
+    /// sends, whatever the server offers (gRPC C++'s
+    /// `GRPC_ARG_HTTP2_HPACK_TABLE_SIZE_ENCODER`); 0 sends every header in
+    /// full. Default: the table the server offers (4096 bytes unless it
+    /// says). HTTP/2 only.
+    pub fn http2_encoder_header_table_size(mut self, size: impl Into<Option<u32>>) -> Self {
+        self.encoder_header_table_size = size.into();
+        self
+    }
+
+    pub(crate) fn max_frame_size_value(&self) -> Option<u32> {
+        self.max_frame_size
+    }
+
+    pub(crate) fn header_limits(&self) -> HeaderLimits {
+        self.header_limits
+    }
+
+    pub(crate) fn header_table_size_value(&self) -> Option<u32> {
+        self.header_table_size
+    }
+
+    pub(crate) fn encoder_header_table_size(&self) -> Option<u32> {
+        self.encoder_header_table_size
     }
 
     /// A user agent, sent before grpc-compio's own.

@@ -24,6 +24,7 @@ use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox};
 use crate::metadata::MetadataMap;
 use crate::request::CancellationHandle;
 use crate::trace::CallTrace;
+use crate::transport::header_limits::{self, HeaderLimits};
 use crate::{Code, Status, rt};
 
 mod retrying;
@@ -53,6 +54,8 @@ pub(crate) struct CallOptions {
     pub(crate) on_headers: Option<HeadersHook>,
     /// The connection's channelz counters, when its channel reports.
     pub(crate) socket: Option<Rc<SocketCounters>>,
+    /// How much response metadata the call takes.
+    pub(crate) header_limits: HeaderLimits,
 }
 
 /// A hook on a call's response headers.
@@ -160,6 +163,7 @@ struct Call {
     /// The call's span, which records the end.
     trace: Option<CallTrace>,
     socket: Option<Rc<SocketCounters>>,
+    header_limits: HeaderLimits,
 }
 
 impl ClientStream {
@@ -189,6 +193,7 @@ impl ClientStream {
                 max_request_len: options.max_request_len,
                 on_headers: options.on_headers,
                 socket: options.socket,
+                header_limits: options.header_limits,
             }),
         }
     }
@@ -693,6 +698,10 @@ impl Call {
                 return Err(self.abort(status, Reset::Cancel));
             }
         }
+        let size = header_limits::response_size(&headers);
+        if let Err(status) = self.header_limits.check_received(size, "response metadata") {
+            return Err(self.abort(status, Reset::Cancel));
+        }
         if !end_stream {
             let mut metadata = MetadataMap::from_headers(headers);
             if let Some(hook) = &mut self.on_headers
@@ -772,6 +781,12 @@ impl Call {
                 },
                 Receiving::Trailers => {
                     let trailers = ready!(self.stream.poll_trailers(cx));
+                    let size = trailers.as_ref().map_or(0, header_limits::headers_size);
+                    if let Err(status) =
+                        self.header_limits.check_received(size, "response trailers")
+                    {
+                        return Poll::Ready(Err(self.abort(status, Reset::Cancel)));
+                    }
                     let status = trailers
                         .as_ref()
                         .and_then(Status::from_header_map)
@@ -807,10 +822,13 @@ fn status_of_http(status: StatusCode) -> Status {
         429 | 502 | 503 | 504 => Code::Unavailable,
         _ => Code::Unknown,
     };
-    Status::new(
-        code,
-        format!("unexpected HTTP status code received from server: {status}"),
-    )
+    let mut message = format!("unexpected HTTP status code received from server: {status}");
+    if status == StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE {
+        // What an HTTP/2 or HTTP/3 server answers a header block over its
+        // limit; the gRPC mapping has no code of its own for it.
+        message.push_str(" (the request metadata is bigger than the server takes)");
+    }
+    Status::new(code, message)
 }
 
 /// The status of a response that ended without a `grpc-status`: UNKNOWN,

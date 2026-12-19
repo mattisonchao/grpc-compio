@@ -436,6 +436,10 @@ impl ServerStream for Box<dyn ServerStream + Send> {
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
         (**self).send_trailers(trailers)
     }
+
+    fn peer_header_limit(&self) -> Option<u32> {
+        (**self).peer_header_limit()
+    }
 }
 
 /// The accepting core's view of a call that moved: ready once it has ended.

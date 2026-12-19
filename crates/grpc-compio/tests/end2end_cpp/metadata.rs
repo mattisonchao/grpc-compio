@@ -233,6 +233,7 @@ fn cpp_large_metadata_under_soft_limit() {
 
 // large_metadata.cc, in the other direction: the client sends the large
 // metadata, which the server must take.
+// As there, the server raises its metadata limits above the 16 KiB default.
 #[test]
 fn cpp_large_metadata_from_the_client() {
     rt::test(|| async {
@@ -244,7 +245,10 @@ fn cpp_large_metadata_from_the_client() {
                 async move { guard.finish(Status::ok("")) }
             })
         };
-        let server = start(service, Server::builder()).await;
+        let server = Server::builder()
+            .http2_max_header_list_size(1024 * 1024)
+            .http2_soft_max_header_list_size(1024 * 1024);
+        let server = start(service, server).await;
         let mut h2 = connect(server.addr).await;
         let value = "a".repeat(32 * 1024);
         for _ in 0..100 {

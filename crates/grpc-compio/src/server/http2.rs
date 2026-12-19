@@ -19,6 +19,8 @@ pub(crate) struct H2ServerStream {
     sending: Option<SendStream<Chunk>>,
     /// What the response headers advertise in `alt-svc`, if anything.
     alt_svc: Option<HeaderValue>,
+    /// The `SETTINGS_MAX_HEADER_LIST_SIZE` the client announced.
+    peer_header_limit: Option<u32>,
 }
 
 impl H2ServerStream {
@@ -28,6 +30,7 @@ impl H2ServerStream {
             respond: Some(respond),
             sending: None,
             alt_svc: None,
+            peer_header_limit: None,
         }
     }
 
@@ -37,9 +40,19 @@ impl H2ServerStream {
         self.alt_svc = alt_svc;
         self
     }
+
+    /// Notes the `SETTINGS_MAX_HEADER_LIST_SIZE` the client announced.
+    pub(crate) fn with_peer_header_limit(mut self, limit: Option<u32>) -> Self {
+        self.peer_header_limit = limit;
+        self
+    }
 }
 
 impl ServerStream for H2ServerStream {
+    fn peer_header_limit(&self) -> Option<u32> {
+        self.peer_header_limit
+    }
+
     fn poll_data(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
         self.body
             .poll_data(cx)
