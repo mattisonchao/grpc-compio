@@ -11,6 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::resource::filter::SessionCookie;
+use grpc_compio::client::lb::OverrideHost;
 
 /// The endpoint and cluster a session cookie names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +64,58 @@ pub fn set_cookie(cookie: &SessionCookie, address: SocketAddr, cluster: &str) ->
     out
 }
 
+/// One call under a stateful session filter (gRFC A55, A60), sans-IO: what
+/// it asks the picker for, and the cookie its response sets. A call filter
+/// makes one when the call starts and asks it again when the response
+/// headers arrive.
+#[derive(Debug, Clone)]
+pub struct SessionCall {
+    cookie: SessionCookie,
+    cluster: String,
+    session: Option<Session>,
+}
+
+impl SessionCall {
+    /// A call routed to `cluster` whose request has these `cookie` header
+    /// values.
+    pub fn start<'a>(
+        cookie: &SessionCookie,
+        cluster: &str,
+        cookies: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        SessionCall {
+            cookie: cookie.clone(),
+            cluster: cluster.to_owned(),
+            session: from_request(cookies, &cookie.name),
+        }
+    }
+
+    /// The session the request's cookie names, when it applies to this
+    /// call: its cluster is the call's, or it names none (gRFC A55
+    /// cookies).
+    fn applying(&self) -> Option<&Session> {
+        self.session
+            .as_ref()
+            .filter(|s| s.cluster.is_empty() || s.cluster == self.cluster)
+    }
+
+    /// The host the picker should send the call to, if the session names
+    /// one: the [`OverrideHost`] pick attribute.
+    pub fn override_host(&self) -> Option<OverrideHost> {
+        self.applying().map(|s| OverrideHost(s.address.to_string()))
+    }
+
+    /// The `set-cookie` value of a response from `served_by`: `None` when
+    /// the request's cookie already names that endpoint in this cluster.
+    pub fn set_cookie(&self, served_by: SocketAddr) -> Option<String> {
+        let current = self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.address == served_by && s.cluster == self.cluster);
+        (!current).then(|| set_cookie(&self.cookie, served_by, &self.cluster))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -113,5 +166,72 @@ mod tests {
             None
         );
         assert_eq!(from_request(["x=1"], "grpc-session"), None);
+    }
+}
+
+#[cfg(test)]
+mod call_tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn cookie() -> SessionCookie {
+        SessionCookie {
+            name: "grpc-session".into(),
+            path: "/".into(),
+            ttl: Some(Duration::from_secs(60)),
+        }
+    }
+
+    fn header(addr: &str, cluster: Option<&str>) -> String {
+        let text = match cluster {
+            Some(c) => format!("{addr};{c}"),
+            None => addr.to_owned(),
+        };
+        format!("grpc-session={}", STANDARD.encode(text))
+    }
+
+    const A: &str = "10.0.0.1:80";
+    const B: &str = "10.0.0.2:80";
+
+    #[test]
+    fn a_first_call_has_no_host_and_sets_a_cookie() {
+        let call = SessionCall::start(&cookie(), "c1", []);
+        assert_eq!(call.override_host(), None);
+        let set = call.set_cookie(A.parse().unwrap()).unwrap();
+        let value = set.split(';').next().unwrap();
+        let next = SessionCall::start(&cookie(), "c1", [value]);
+        assert_eq!(next.override_host(), Some(OverrideHost(A.into())));
+        // The same endpoint answers: no new cookie.
+        assert_eq!(next.set_cookie(A.parse().unwrap()), None);
+    }
+
+    #[test]
+    fn another_endpoint_answering_moves_the_session() {
+        let h = header(A, Some("c1"));
+        let call = SessionCall::start(&cookie(), "c1", [h.as_str()]);
+        assert_eq!(call.override_host(), Some(OverrideHost(A.into())));
+        let set = call.set_cookie(B.parse().unwrap()).unwrap();
+        let moved = SessionCall::start(&cookie(), "c1", [set.split(';').next().unwrap()]);
+        assert_eq!(moved.override_host(), Some(OverrideHost(B.into())));
+    }
+
+    #[test]
+    fn a_cookie_of_another_cluster_is_ignored_and_replaced() {
+        let h = header(A, Some("c2"));
+        let call = SessionCall::start(&cookie(), "c1", [h.as_str()]);
+        assert_eq!(call.override_host(), None);
+        let set = call.set_cookie(A.parse().unwrap()).unwrap();
+        let s = from_request([set.split(';').next().unwrap()], "grpc-session").unwrap();
+        assert_eq!(s.cluster, "c1");
+    }
+
+    #[test]
+    fn a_cookie_without_a_cluster_still_applies_and_gains_one() {
+        let h = header(A, None);
+        let call = SessionCall::start(&cookie(), "c1", [h.as_str()]);
+        assert_eq!(call.override_host(), Some(OverrideHost(A.into())));
+        // Rewritten with the cluster (gRFC A60).
+        assert!(call.set_cookie(A.parse().unwrap()).is_some());
     }
 }
