@@ -28,7 +28,7 @@ grpc-compio-reflection = { version = "0.7.0", path = "crates/grpc-compio-reflect
 grpc-compio-rls = { version = "0.7.0", path = "crates/grpc-compio-rls" }
 grpc-compio-xds = { version = "0.7.0", path = "crates/grpc-compio-xds" }
 
-base64 = "0.22"
+base64 = "0.23"
 bytes = "1"
 compio = { version = "0.19.2", default-features = false, features = ["runtime", "net", "time"] }
 compio-io = { version = "0.10.1", features = ["compat"] }
