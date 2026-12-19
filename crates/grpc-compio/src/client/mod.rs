@@ -14,6 +14,7 @@ mod attempts;
 mod balance;
 mod call;
 mod channel;
+mod config_selector;
 mod connectivity;
 mod core_aware;
 mod core_map;
@@ -38,6 +39,10 @@ pub use self::balance::{Backend, PickInfo, Picker, Policy};
 pub use self::call::ClientStream;
 pub(crate) use self::call::ResponseSource;
 use self::channel::ChannelShared;
+pub use self::config_selector::{
+    CallConfig, CallFilter, ClientCallFilter, ConfigSelector, FilterRequest, FilterStart,
+    PickAttributes,
+};
 pub use self::connectivity::ConnectivityState;
 pub use self::core_aware::CoreAwareChannel;
 pub use self::endpoint::Endpoint;
