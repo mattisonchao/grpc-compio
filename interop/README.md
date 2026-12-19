@@ -1,0 +1,184 @@
+# Interop tests
+
+grpc-compio is tested against the official gRPC implementations with gRPC's
+cross-implementation interop suite
+([interop-test-descriptions.md](https://github.com/grpc/grpc/blob/master/doc/interop-test-descriptions.md)).
+Every case runs in both directions: our client against each official server,
+and each official client against our server.
+
+| Implementation | Source | Client and server |
+| --- | --- | --- |
+| gRPC C++ (the reference) | [grpc/grpc](https://github.com/grpc/grpc) `test/cpp/interop` | `interop_client`, `interop_server` |
+| grpc-go | [grpc/grpc-go](https://github.com/grpc/grpc-go) `interop` | `interop/client`, `interop/server` |
+| tonic | [grpc/grpc-rust](https://github.com/grpc/grpc-rust) `interop` | `client --codec=prost`, `server --codec=prost` |
+| grpc crate | [grpc/grpc-rust](https://github.com/grpc/grpc-rust) `interop` | `client --codec=protobuf`, `server --codec=protobuf` |
+
+All versions are pinned in [versions.env](versions.env).
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `interop/proto/` | gRPC's interop protos, vendored ([proto/README.md](proto/README.md)) |
+| `interop/versions.env` | pinned versions of every implementation and of h2spec |
+| `interop/cpp/Dockerfile` | builds the gRPC C++ interop binaries with Bazel |
+| `interop/rust/Cargo.lock` | lock file for the grpc-rust interop build (upstream has none) |
+| `interop/compio/` | grpc-compio's own interop client and server |
+| `interop/.cache/` | sources, binaries, logs (not in git; `INTEROP_CACHE` moves it) |
+| `scripts/interop/build-{go,rust,cpp}.sh` | build the official clients and servers |
+| `scripts/interop/run.sh` | run interop cases, grouped by release phase, with one client against one server |
+| `scripts/interop/validate.sh` | run every client against every server and print a table |
+| `scripts/interop/fetch-h2spec.sh` | fetch the pinned h2spec for HTTP/2 conformance of our server |
+| `scripts/interop/update-protos.sh` | re-vendor the protos after a version bump |
+| `.github/workflows/interop.yml` | the same, on GitHub Actions (manual runs) |
+
+## Running
+
+```sh
+scripts/interop/build-go.sh      # needs Go
+scripts/interop/build-rust.sh    # needs cargo, cmake and a C++ compiler
+scripts/interop/build-cpp.sh     # needs Docker; the first build takes a long time
+
+# One client against one running server:
+interop/.cache/bin/go-interop-server --port=10000 &
+scripts/interop/run.sh -s localhost:10000 -- interop/.cache/bin/rust-interop-client --codec=prost
+
+# The whole matrix:
+scripts/interop/validate.sh --phase 0.1,0.2,0.4
+```
+
+`run.sh --list` prints the cases of each phase, `--cases` runs chosen cases,
+`--skip` and `--known-fail` take case lists, and `--help` shows the rest.
+The C++ binaries run from the Docker image through wrapper scripts in
+`interop/.cache/bin`, so they are used like the others.
+
+### grpc-compio's own client and server
+
+They live in `interop/compio`, with code generated from the vendored protos
+by grpc-compio-build. Build them with
+`cargo build --release -p grpc-compio-interop`; the scripts find them at
+`target/release/interop-client` and `interop-server`, or wherever
+`COMPIO_INTEROP_CLIENT` and `COMPIO_INTEROP_SERVER` point. They take the same
+flags as the official ones (`--server_host`, `--server_port`, `--test_case`,
+the soak flags; `--port`), and the server also `--max_concurrent_streams`.
+
+```sh
+# Our server, started on the --server port for the run, against the Go client:
+scripts/interop/run.sh -s localhost:10000 --compio-server -- interop/.cache/bin/go-interop-client
+# Our client against a running server:
+scripts/interop/run.sh -s localhost:10000 --compio-client
+# Everything, with grpc-compio as the `compio` implementation:
+scripts/interop/validate.sh
+```
+
+### h2spec
+
+```sh
+h2spec="$(scripts/interop/fetch-h2spec.sh)"
+"${h2spec}" -h 127.0.0.1 -p 10000 --strict
+```
+
+h2spec publishes only amd64 builds. On linux/amd64 and macOS the script
+downloads the release and checks its SHA-256; elsewhere it builds the same tag
+with Go.
+
+## Cases by phase
+
+| Phase | Cases |
+| --- | --- |
+| 0.1 | `empty_unary`, `cacheable_unary`, `large_unary`, `client_streaming`, `server_streaming`, `ping_pong`, `empty_stream`, `custom_metadata`, `status_code_and_message`, `special_status_message`, `unimplemented_method`, `unimplemented_service`, `cancel_after_begin`, `cancel_after_first_response`, `timeout_on_sleeping_server`, `rpc_soak`, `channel_soak`, `max_concurrent_streams_connection_scaling`, `per_rpc_creds` |
+| 0.2 | `client_compressed_unary`, `server_compressed_unary`, `client_compressed_streaming`, `server_compressed_streaming` |
+| 0.4 | `orca_per_rpc`, `orca_oob` |
+| 0.7 | `compute_engine_creds`, `jwt_token_creds`, `oauth2_auth_token`, `google_default_credentials`, `compute_engine_channel_credentials` (need Google Cloud credentials) |
+
+## Results
+
+Run on linux/arm64 on 2026-12-18 with the pinned versions, phases 0.1, 0.2
+and 0.4 (`validate.sh --phase 0.1,0.2,0.4`). "Skipped" cases are ones a side
+does not implement at its pinned version (listed in `validate.sh`), plus
+`per_rpc_creds`, which needs TLS and Google credentials.
+
+### Official implementations against each other
+
+Every pair passes every case both sides implement: 16 pairs, no failures.
+
+| Client \ Server | go | rust-tonic | rust-grpc | cpp |
+| --- | --- | --- | --- | --- |
+| go | 18 passed | 16 passed | 16 passed | 18 passed |
+| rust-tonic | 11 passed | 11 passed | 11 passed | 11 passed |
+| rust-grpc | 12 passed | 12 passed | 12 passed | 12 passed |
+| cpp | 19 passed | 17 passed | 17 passed | 22 passed |
+
+What the official sides lack at these versions:
+
+- grpc-go's client has no `cacheable_unary`,
+  `max_concurrent_streams_connection_scaling` or compression cases.
+- grpc-rust's clients have no `cacheable_unary`, soak,
+  `max_concurrent_streams_connection_scaling`, cancellation, compression or
+  ORCA cases (tonic also no `timeout_on_sleeping_server`).
+- The C++ client has no `cacheable_unary`.
+- Only the C++ server compresses responses on request and checks compressed
+  streaming messages; grpc-rust's servers send no ORCA reports; no official
+  server limits a connection to two streams, as
+  `max_concurrent_streams_connection_scaling` needs.
+- The ORCA cases need the client's `test_backend_metrics_load_balancer`
+  policy, which `run.sh` selects with `--service_config_json`.
+
+### grpc-compio
+
+grpc-compio's client and server (`interop/compio`, generated from the
+vendored protos) run every 0.1 case except `per_rpc_creds`.
+
+Official clients against grpc-compio's server:
+
+| Client | Passed | Failed |
+| --- | --- | --- |
+| go | 15 | `custom_metadata`; `orca_per_rpc`, `orca_oob` |
+| rust-tonic | 10 | `custom_metadata` |
+| rust-grpc | 11 | `custom_metadata` |
+| cpp | 15 | `custom_metadata`, `max_concurrent_streams_connection_scaling`; compression (4); ORCA (2) |
+
+grpc-compio's client against the official servers:
+
+| Server | Passed | Failed |
+| --- | --- | --- |
+| go | 15 | `cacheable_unary`, `custom_metadata`; `client_compressed_unary`; ORCA (2) |
+| rust-tonic | 15 | `cacheable_unary`, `custom_metadata`; `client_compressed_unary` |
+| rust-grpc | 15 | `cacheable_unary`, `custom_metadata`; `client_compressed_unary` |
+| cpp | 15 | `cacheable_unary`, `custom_metadata`; compression (4); ORCA (2) |
+
+Passing in both directions with every implementation: `empty_unary`,
+`large_unary`, `client_streaming`, `server_streaming`, `ping_pong`,
+`empty_stream`, `status_code_and_message`, `special_status_message`,
+`unimplemented_method`, `unimplemented_service`, `cancel_after_begin`,
+`cancel_after_first_response`, `timeout_on_sleeping_server`, `rpc_soak` and
+`channel_soak` (where the official side runs them).
+
+Open 0.1 failures:
+
+- `custom_metadata`: grpc-compio can't yet send trailing metadata with a
+  successful call (server), or read the trailers of a successful unary call
+  (client). Initial metadata and streaming trailers work.
+- `max_concurrent_streams_connection_scaling`: with the server limited to two
+  streams per connection, the C++ client's third call waits instead of
+  opening a second connection; grpc-compio's client doesn't run the case yet.
+- `cacheable_unary`: needs GET requests through a caching proxy; no client
+  here runs it.
+
+The compression (0.2) and ORCA (0.4) cases fail because grpc-compio doesn't
+have those features yet; the server answers a message flagged as compressed
+with `INVALID_ARGUMENT`, as the spec requires of a server without compression.
+
+### h2spec
+
+`h2spec --strict` against grpc-compio's interop server: 138 of 147 passed,
+5 skipped, 4 failed. The failures vary from run to run, among: WINDOW_UPDATE
+and PRIORITY frames on a half-closed (remote) stream, a pseudo-header in
+trailers, a second HEADERS frame without END_STREAM, and a content-length that
+doesn't match the DATA frames.
+
+## Not covered here
+
+- `per_rpc_creds` and the 0.7 cases need TLS and Google Cloud credentials.
+- gRPC C++'s other test programs (`http2_client`, the reconnect, stress and
+  observability clients, xDS) are not wired in yet.
