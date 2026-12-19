@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 grpc-compio = { path = "../../grpc-compio" }
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 prost.workspace = true
 
 [build-dependencies]
@@ -17,7 +18,6 @@ grpc-compio-build = { path = "../../grpc-compio-build" }
 
 [dev-dependencies]
 bytes.workspace = true
-futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 h2.workspace = true
 http.workspace = true
 
