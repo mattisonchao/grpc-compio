@@ -1,0 +1,204 @@
+//! Channel idleness: a channel with no calls for its idle timeout closes
+//! its connections and goes idle, and its next call brings it back.
+//!
+//! [`IdleTimer`] is the sans-IO part. Calls count themselves in and out
+//! through an [`Activity`] (two plain counters, written on the channel's
+//! core); the channel's driver asks the timer what to do when its deadline
+//! comes, and tells it when a call has woken the channel up.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// gRPC's default idle timeout: 30 minutes.
+pub(crate) const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// The calls on a channel, as they start and end.
+#[derive(Debug, Default)]
+pub(crate) struct Activity {
+    /// Calls in progress.
+    active: Cell<usize>,
+    /// Calls ever started: if it moved, the channel wasn't idle.
+    started: Cell<u64>,
+}
+
+impl Activity {
+    pub(crate) fn new() -> Rc<Self> {
+        Rc::default()
+    }
+
+    /// A call started; the returned guard counts it out when dropped.
+    pub(crate) fn call_started(self: &Rc<Self>) -> ActiveCall {
+        self.active.set(self.active.get() + 1);
+        self.started.set(self.started.get().wrapping_add(1));
+        ActiveCall(Rc::clone(self))
+    }
+
+    pub(crate) fn active(&self) -> usize {
+        self.active.get()
+    }
+
+    fn started(&self) -> u64 {
+        self.started.get()
+    }
+}
+
+/// One call in progress on a channel.
+#[derive(Debug)]
+pub(crate) struct ActiveCall(Rc<Activity>);
+
+impl Drop for ActiveCall {
+    fn drop(&mut self) {
+        let active = &self.0.active;
+        active.set(active.get().saturating_sub(1));
+    }
+}
+
+/// What the driver should do when the timer's deadline comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IdleAction {
+    /// Nothing yet; look again at [`IdleTimer::poll_timeout`].
+    Wait,
+    /// No call for the whole timeout: close the connections and go idle.
+    EnterIdle,
+}
+
+/// When a channel goes idle.
+#[derive(Debug)]
+pub(crate) struct IdleTimer {
+    /// `None`: never.
+    timeout: Option<Duration>,
+    idle: bool,
+    /// When the timer looks next.
+    deadline: Option<Instant>,
+    /// The call count when the timer last looked.
+    seen_started: u64,
+}
+
+impl IdleTimer {
+    /// A timer for a channel that has just become active at `now`; `None`
+    /// (or zero) never goes idle.
+    pub(crate) fn new(timeout: Option<Duration>, now: Instant) -> Self {
+        let timeout = timeout.filter(|t| !t.is_zero());
+        IdleTimer {
+            timeout,
+            idle: false,
+            deadline: timeout.map(|t| now + t),
+            seen_started: 0,
+        }
+    }
+
+    /// Whether the channel is idle.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.idle
+    }
+
+    /// When [`on_timer`](Self::on_timer) should run next.
+    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+        if self.idle { None } else { self.deadline }
+    }
+
+    /// The deadline came: idle if no call is in progress and none started
+    /// during the last timeout. Otherwise the timer looks again a timeout
+    /// after now (a call that is still running keeps it waiting, and its
+    /// end starts the countdown on the next look).
+    pub(crate) fn on_timer(&mut self, now: Instant, activity: &Activity) -> IdleAction {
+        let Some(timeout) = self.timeout else {
+            return IdleAction::Wait;
+        };
+        if self.idle || self.deadline.is_some_and(|at| at > now) {
+            return IdleAction::Wait;
+        }
+        let started = activity.started();
+        let quiet = activity.active() == 0 && started == self.seen_started;
+        self.seen_started = started;
+        if quiet {
+            self.idle = true;
+            self.deadline = None;
+            return IdleAction::EnterIdle;
+        }
+        self.deadline = Some(now + timeout);
+        IdleAction::Wait
+    }
+
+    /// A call woke the channel up: count the timeout from `now` again.
+    pub(crate) fn on_exit_idle(&mut self, now: Instant, activity: &Activity) {
+        self.idle = false;
+        self.seen_started = activity.started();
+        self.deadline = self.timeout.map(|t| now + t);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn goes_idle_after_a_quiet_timeout() {
+        let t0 = Instant::now();
+        let activity = Activity::new();
+        let mut timer = IdleTimer::new(Some(MIN), t0);
+        assert_eq!(timer.poll_timeout(), Some(t0 + MIN));
+        assert_eq!(timer.on_timer(t0 + MIN / 2, &activity), IdleAction::Wait);
+        assert_eq!(timer.on_timer(t0 + MIN, &activity), IdleAction::EnterIdle);
+        assert!(timer.is_idle());
+        assert_eq!(timer.poll_timeout(), None);
+        assert_eq!(timer.on_timer(t0 + 5 * MIN, &activity), IdleAction::Wait);
+
+        // A call wakes it.
+        let call = activity.call_started();
+        let t1 = t0 + 10 * MIN;
+        timer.on_exit_idle(t1, &activity);
+        assert!(!timer.is_idle());
+        assert_eq!(timer.poll_timeout(), Some(t1 + MIN));
+        drop(call);
+        // The call was counted before the wake-up: the next quiet
+        // timeout idles it.
+        assert_eq!(timer.on_timer(t1 + MIN, &activity), IdleAction::EnterIdle);
+    }
+
+    #[test]
+    fn a_running_call_keeps_it_awake() {
+        let t0 = Instant::now();
+        let activity = Activity::new();
+        let mut timer = IdleTimer::new(Some(MIN), t0);
+        let call = activity.call_started();
+        assert_eq!(timer.on_timer(t0 + MIN, &activity), IdleAction::Wait);
+        assert_eq!(timer.poll_timeout(), Some(t0 + 2 * MIN));
+        // Still running a timeout later.
+        assert_eq!(timer.on_timer(t0 + 2 * MIN, &activity), IdleAction::Wait);
+        drop(call);
+        assert_eq!(activity.active(), 0);
+        // The countdown runs from the look after the end.
+        assert_eq!(
+            timer.on_timer(t0 + 3 * MIN, &activity),
+            IdleAction::EnterIdle
+        );
+    }
+
+    #[test]
+    fn a_short_call_in_between_restarts_the_countdown() {
+        let t0 = Instant::now();
+        let activity = Activity::new();
+        let mut timer = IdleTimer::new(Some(MIN), t0);
+        drop(activity.call_started());
+        assert_eq!(timer.on_timer(t0 + MIN, &activity), IdleAction::Wait);
+        assert_eq!(
+            timer.on_timer(t0 + 2 * MIN, &activity),
+            IdleAction::EnterIdle
+        );
+    }
+
+    #[test]
+    fn no_timeout_never_idles() {
+        let t0 = Instant::now();
+        let activity = Activity::new();
+        for timeout in [None, Some(Duration::ZERO)] {
+            let mut timer = IdleTimer::new(timeout, t0);
+            assert_eq!(timer.poll_timeout(), None);
+            assert_eq!(timer.on_timer(t0 + 100 * MIN, &activity), IdleAction::Wait);
+        }
+    }
+}

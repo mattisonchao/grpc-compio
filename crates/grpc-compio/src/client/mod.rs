@@ -25,6 +25,8 @@ mod health_check;
 mod http2;
 #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
 mod http3;
+#[allow(dead_code)] // Used by the channel once idleness is wired in.
+mod idle;
 mod owner;
 #[allow(dead_code)] // Used by calls once retries are wired in.
 mod replay;
