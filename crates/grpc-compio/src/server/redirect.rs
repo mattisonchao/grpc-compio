@@ -31,6 +31,7 @@ use crate::codec::Chunk;
 use crate::metadata::MetadataMap;
 use crate::routing::CoreGroup;
 use crate::routing::{CoreId, Placement};
+use crate::routing::service::{self, PlacementService, Stamped};
 use crate::server::stream::{ServerStream, StreamGone};
 use crate::server::trailers_only;
 use crate::{Status, rt};
@@ -130,6 +131,24 @@ impl CoreRouting {
         }
     }
 
+    /// The placement service of this server's core, when it routes calls.
+    pub(crate) fn placement_service(&self) -> Option<PlacementService> {
+        let (route, (group, me)) = (self.route.as_ref()?, self.core.as_ref()?);
+        Some(PlacementService {
+            group: group.clone(),
+            me: *me,
+            placement: route.placement.clone(),
+        })
+    }
+
+    /// Records `port` as the port only this server's core listens on,
+    /// until the returned guard is dropped.
+    pub(crate) fn register_port(&self, port: u16) -> Option<PortGuard> {
+        let (group, me) = self.core.as_ref()?;
+        group.set_core_port(*me, port);
+        Some(PortGuard(group.clone(), *me))
+    }
+
     /// Checks the settings before serving.
     pub(crate) fn check(&self) {
         assert!(
@@ -161,9 +180,13 @@ impl CoreRouting {
             _ => return Dispatched::Here(head, stream),
         };
         let (ended, call_ended) = ended();
+        let stamp = service::stamp(group.len(), route.placement.version());
         let parcel = Parcel(Some(Moving {
             head,
-            stream: Box::new(stream),
+            stream: Box::new(Stamped {
+                inner: stream,
+                stamp,
+            }),
             content_type: content_type.clone(),
             deadline,
             key,
@@ -231,6 +254,15 @@ thread_local! {
     /// core. Under the deterministic runtime every core lives on one thread.
     static RECEIVERS: RefCell<HashMap<(usize, CoreId), Receiver>> =
         RefCell::new(HashMap::new());
+}
+
+/// Clears a core's port in its group when its server stops.
+pub(crate) struct PortGuard(CoreGroup, CoreId);
+
+impl Drop for PortGuard {
+    fn drop(&mut self) {
+        self.0.set_core_port(self.1, 0);
+    }
 }
 
 /// A server taking handed-off calls for its core, until dropped.

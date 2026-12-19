@@ -394,8 +394,20 @@ impl Router {
         listener: Listener,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        self.routes.core.check();
-        let routes = Rc::new(self.routes);
+        let mut routes = self.routes;
+        routes.core.check();
+        // A server that routes calls tells clients how, unless the
+        // application serves its own placement service.
+        if let Some(service) = routes.core.placement_service() {
+            routes
+                .services
+                .entry(crate::routing::service::SERVICE)
+                .or_insert_with(|| Rc::new(service));
+        }
+        let _port = listener
+            .core_addr()
+            .and_then(|addr| routes.core.register_port(addr.port()));
+        let routes = Rc::new(routes);
         let config = Rc::new(self.config);
         super::driver::run_core(listener, signal, routes, config).await
     }

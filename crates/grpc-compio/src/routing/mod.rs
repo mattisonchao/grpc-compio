@@ -21,6 +21,7 @@
 mod bucket;
 mod group;
 mod placement;
+pub(crate) mod service;
 
 pub use bucket::{BucketPlacement, BucketTable};
 pub use group::{CoreGroup, CoreHandle, Inbox, Job, SendError};

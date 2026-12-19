@@ -1,10 +1,16 @@
 //! A per-core listener with socket options.
 
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::fmt;
+use std::future::poll_fn;
 use std::io;
 use std::net::SocketAddr;
 #[cfg(unix)]
 use std::path::Path;
+use std::rc::Rc;
+use std::task::{Poll, Waker};
+use std::time::Duration;
 
 use super::conn::Conn;
 #[cfg(feature = "client")]
@@ -22,6 +28,7 @@ type Configure = Box<dyn FnOnce(&socket2::Socket) -> io::Result<()>>;
 #[derive(Default)]
 pub struct ListenerOptions {
     reuse_port: bool,
+    core_port: Option<u16>,
     configure: Option<Configure>,
 }
 
@@ -29,6 +36,7 @@ impl fmt::Debug for ListenerOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ListenerOptions")
             .field("reuse_port", &self.reuse_port)
+            .field("core_port", &self.core_port)
             .field("configure", &self.configure.is_some())
             .finish()
     }
@@ -46,6 +54,22 @@ impl ListenerOptions {
     /// use still fails.
     pub fn reuse_port(mut self, enabled: bool) -> Self {
         self.reuse_port = enabled;
+        self
+    }
+
+    /// Also listens on `port` (same IP address), for connections meant for
+    /// this core alone; 0 picks a free port.
+    ///
+    /// With `reuse_port`, the kernel picks which core accepts a connection
+    /// to the shared port. A connection to a core port always lands on the
+    /// core that bound it. A server that serves as a core of a
+    /// [`CoreGroup`](crate::routing::CoreGroup) records its core port
+    /// there, and its placement service reports it, so a
+    /// [`CoreAwareChannel`](crate::client::CoreAwareChannel) can send each
+    /// call straight to the core that owns its route key. With one port per
+    /// core from a fixed base, pass `base + core`.
+    pub fn core_port(mut self, port: u16) -> Self {
+        self.core_port = Some(port);
         self
     }
 
@@ -69,6 +93,8 @@ pub struct Listener {
 #[derive(Debug)]
 enum Inner {
     Tcp(rt::TcpListener),
+    /// A shared port and this core's own port.
+    Cored(Box<Cored>),
     #[cfg(unix)]
     Unix(super::unix::UnixListener),
     #[cfg(feature = "client")]
@@ -78,6 +104,20 @@ enum Inner {
 impl Listener {
     /// Binds `addr` with `options`.
     pub async fn bind(addr: SocketAddr, options: ListenerOptions) -> io::Result<Listener> {
+        let core_port = options.core_port;
+        let shared = Self::bind_one(addr, options).await?;
+        let Some(port) = core_port else {
+            return Ok(Listener {
+                inner: Inner::Tcp(shared),
+            });
+        };
+        let core = Self::bind_one(SocketAddr::new(addr.ip(), port), ListenerOptions::new()).await?;
+        Ok(Listener {
+            inner: Inner::Cored(Box::new(Cored::new(shared, core))),
+        })
+    }
+
+    async fn bind_one(addr: SocketAddr, options: ListenerOptions) -> io::Result<rt::TcpListener> {
         #[cfg(not(grpc_compio_sim))]
         {
             let socket = socket2::Socket::new(
@@ -99,17 +139,13 @@ impl Listener {
             socket.bind(&addr.into())?;
             socket.listen(BACKLOG)?;
             socket.set_nonblocking(true)?;
-            Ok(Listener {
-                inner: Inner::Tcp(rt::TcpListener::from_std(socket.into())?),
-            })
+            rt::TcpListener::from_std(socket.into())
         }
         #[cfg(grpc_compio_sim)]
         {
             // The simulated network has no socket options.
             let _ = (options, BACKLOG);
-            Ok(Listener {
-                inner: Inner::Tcp(rt::TcpListener::bind(addr).await?),
-            })
+            rt::TcpListener::bind(addr).await
         }
     }
 
@@ -173,6 +209,7 @@ impl Listener {
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         match &self.inner {
             Inner::Tcp(listener) => listener.local_addr(),
+            Inner::Cored(cored) => cored.shared.local_addr(),
             #[cfg(unix)]
             Inner::Unix(_) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -195,26 +232,112 @@ impl Listener {
         }
     }
 
+    /// The address of this core's own port, when it was bound with
+    /// [`ListenerOptions::core_port`].
+    pub fn core_addr(&self) -> Option<SocketAddr> {
+        match &self.inner {
+            Inner::Cored(cored) => cored.core.local_addr().ok(),
+            _ => None,
+        }
+    }
+
     /// Accepts a connection, with the addresses it has.
     pub(crate) async fn accept(&self) -> io::Result<(Conn, ConnectInfo)> {
-        match &self.inner {
-            Inner::Tcp(listener) => {
-                let (stream, peer) = listener.accept().await?;
-                let info = ConnectInfo {
-                    local: Some(stream.local_addr()),
-                    remote: Some(peer),
-                };
-                Ok((Conn::Tcp(stream), info))
-            }
+        let (stream, peer) = match &self.inner {
+            Inner::Tcp(listener) => listener.accept().await?,
+            Inner::Cored(cored) => cored.accept().await?,
             #[cfg(unix)]
             Inner::Unix(listener) => {
-                Ok((Conn::Unix(listener.accept().await?), ConnectInfo::default()))
+                return Ok((Conn::Unix(listener.accept().await?), ConnectInfo::default()));
             }
             #[cfg(feature = "client")]
-            Inner::InProcess(listener) => Ok((
-                Conn::InProcess(listener.accept().await?),
-                ConnectInfo::default(),
-            )),
+            Inner::InProcess(listener) => {
+                return Ok((
+                    Conn::InProcess(listener.accept().await?),
+                    ConnectInfo::default(),
+                ));
+            }
+        };
+        let info = ConnectInfo {
+            local: Some(stream.local_addr()),
+            remote: Some(peer),
+        };
+        Ok((Conn::Tcp(stream), info))
+    }
+}
+
+type Accepted = io::Result<(rt::TcpStream, SocketAddr)>;
+
+/// A shared port and a core's own port, each accepted on a task of its own
+/// so that neither accept is ever dropped half done (which could lose a
+/// connection), feeding one queue.
+struct Cored {
+    shared: Rc<rt::TcpListener>,
+    core: Rc<rt::TcpListener>,
+    queue: Rc<AcceptQueue>,
+    /// The accept tasks, started by the first accept and stopped with the
+    /// listener.
+    tasks: RefCell<Vec<rt::JoinHandle<()>>>,
+}
+
+#[derive(Default)]
+struct AcceptQueue {
+    accepted: RefCell<VecDeque<Accepted>>,
+    waker: Cell<Option<Waker>>,
+}
+
+impl fmt::Debug for Cored {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Cored")
+            .field("shared", &self.shared.local_addr().ok())
+            .field("core", &self.core.local_addr().ok())
+            .finish()
+    }
+}
+
+impl Cored {
+    fn new(shared: rt::TcpListener, core: rt::TcpListener) -> Self {
+        Cored {
+            shared: Rc::new(shared),
+            core: Rc::new(core),
+            queue: Rc::default(),
+            tasks: RefCell::new(Vec::new()),
+        }
+    }
+
+    async fn accept(&self) -> Accepted {
+        {
+            let mut tasks = self.tasks.borrow_mut();
+            if tasks.is_empty() {
+                for listener in [&self.shared, &self.core] {
+                    let task = accept_into(listener.clone(), self.queue.clone());
+                    tasks.push(rt::spawn(task));
+                }
+            }
+        }
+        poll_fn(|cx| match self.queue.accepted.borrow_mut().pop_front() {
+            Some(accepted) => Poll::Ready(accepted),
+            None => {
+                self.queue.waker.set(Some(cx.waker().clone()));
+                Poll::Pending
+            }
+        })
+        .await
+    }
+}
+
+/// Accepts connections on `listener` into `queue`, until dropped.
+async fn accept_into(listener: Rc<rt::TcpListener>, queue: Rc<AcceptQueue>) {
+    loop {
+        let accepted = listener.accept().await;
+        let failed = accepted.is_err();
+        queue.accepted.borrow_mut().push_back(accepted);
+        if let Some(waker) = queue.waker.take() {
+            waker.wake();
+        }
+        if failed {
+            // The server backs off as well; don't spin meanwhile.
+            rt::sleep(Duration::from_millis(5)).await;
         }
     }
 }

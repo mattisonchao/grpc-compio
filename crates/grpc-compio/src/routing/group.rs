@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Poll, Waker};
 
@@ -66,6 +66,8 @@ struct Mailbox {
     state: Mutex<MailState>,
     /// The [`Inbox`] has been taken.
     taken: AtomicBool,
+    /// The port only this core listens on, or 0.
+    port: AtomicU32,
 }
 
 #[derive(Default)]
@@ -108,6 +110,7 @@ impl CoreGroup {
             .map(|_| Mailbox {
                 state: Mutex::new(MailState::default()),
                 taken: AtomicBool::new(false),
+                port: AtomicU32::new(0),
             })
             .collect();
         CoreGroup {
@@ -167,6 +170,32 @@ impl CoreGroup {
         for mailbox in self.inner.mailboxes.iter() {
             mailbox.close();
         }
+    }
+
+    /// The port only core `id` listens on, if its server has one (see
+    /// [`ListenerOptions::core_port`](crate::transport::ListenerOptions::core_port)).
+    /// A client connecting there reaches that core directly.
+    ///
+    /// # Panics
+    ///
+    /// If `id` is not below [`len`](Self::len).
+    pub fn core_port(&self, id: CoreId) -> Option<u16> {
+        self.check(id);
+        match self.inner.mailboxes[id.index()]
+            .port
+            .load(Ordering::Acquire)
+        {
+            0 => None,
+            port => u16::try_from(port).ok(),
+        }
+    }
+
+    /// Records the port only core `id` listens on; 0 when it stops.
+    pub(crate) fn set_core_port(&self, id: CoreId, port: u16) {
+        self.check(id);
+        self.inner.mailboxes[id.index()]
+            .port
+            .store(u32::from(port), Ordering::Release);
     }
 
     /// Identifies the group: the same for every clone, different from any
