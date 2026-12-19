@@ -301,6 +301,9 @@ async fn serve_connection(
     let gone = Shutdown::default();
     let in_flight = Rc::new(InFlight::default());
     let mut draining = false;
+    // Draining with no call left: how long the client still has to close
+    // the connection itself.
+    let mut grace: Option<std::pin::Pin<Box<dyn Future<Output = ()>>>> = None;
     loop {
         let accepted = {
             let mut accept = pin!(h3.accept());
@@ -308,11 +311,19 @@ async fn serve_connection(
                 if !draining && waiter.poll_fired(cx).is_ready() {
                     return Poll::Ready(None);
                 }
-                // Draining, with no call left: done, without waiting for
-                // the client to close (it may be gone, and QUIC would wait
-                // out its idle timeout).
+                // Draining, with no call left: the client closes the
+                // connection once it has the responses. Closing it here
+                // (CONNECTION_CLOSE) would drop what QUIC hasn't delivered
+                // yet, a response's tail or a request still being drained;
+                // so give the client a moment, then close, without waiting
+                // out QUIC's idle timeout for one that has gone.
                 if draining && in_flight.is_idle(cx) {
-                    return Poll::Ready(Some(Ok(None)));
+                    let grace = grace.get_or_insert_with(|| Box::pin(rt::sleep(stream::DRAIN_FOR)));
+                    if grace.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(Some(Ok(None)));
+                    }
+                } else {
+                    grace = None;
                 }
                 accept.as_mut().poll(cx).map(Some)
             })

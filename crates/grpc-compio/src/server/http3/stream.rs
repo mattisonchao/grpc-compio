@@ -306,7 +306,7 @@ impl Drop for H3ServerStream {
 
 /// How long, and how much, the rest of a request is read after its
 /// response has gone out whole.
-const DRAIN_FOR: std::time::Duration = std::time::Duration::from_secs(1);
+pub(super) const DRAIN_FOR: std::time::Duration = std::time::Duration::from_secs(1);
 const DRAIN_BYTES: usize = 64 * 1024;
 
 /// Reads and drops what is left of a request whose response is whole, for
