@@ -2,6 +2,7 @@
 //!
 //! - [`bootstrap`]: the bootstrap configuration (gRFC A27, A47).
 //! - [`client`]: the xDS client, which watches resources over ADS.
+//! - [`cluster_tree`]: the priority and locality tree of a cluster.
 //! - [`config`]: a channel's complete xDS configuration, kept up to date.
 //! - [`routing`]: routing calls by a configuration (the config selector).
 //! - [`resource`]: LDS, RDS, CDS and EDS resources, validated into our own
@@ -12,6 +13,7 @@
 
 pub mod bootstrap;
 pub mod client;
+pub mod cluster_tree;
 pub mod config;
 pub mod resource;
 pub mod routing;
