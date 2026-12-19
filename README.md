@@ -7,7 +7,7 @@
 
 <h2 align="center">grpc-compio</h2>
 
-A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Handlers run on the core that accepted the call, with no `Send` bound, over HTTP/2 and experimental HTTP/3. The API is similar to [tonic]'s and changes where the per-core model needs it.
+A gRPC framework for [compio]'s thread-per-core runtime (io_uring on Linux). Handlers run on the core that accepted the call, with no `Send` bound, over HTTP/2 and experimental HTTP/3.
 
 <p align="center">
   <a href="#getting-started">Getting Started</a> | <a href="https://docs.rs/grpc-compio">Documentation</a> | <a href="ARCHITECTURE.md">Architecture</a> | <a href="CHANGELOG.md">Changelog</a>
