@@ -13,6 +13,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::service::CallType;
 use grpc_compio::transport::{Error, Listener, ListenerOptions, Server};
 use grpc_compio::{Response, Status, rt};
 use opentelemetry::metrics::{Meter, MeterProvider};
@@ -39,8 +40,19 @@ impl NamedService for Svc {
 }
 
 impl Service for Svc {
+    fn call_type(&self, method: &str) -> Option<CallType> {
+        match method {
+            "/test.Svc/Echo" | "/test.Svc/Fail" | "/test.Svc/Sleep" => Some(CallType::Unary),
+            "/test.Svc/Sum" => Some(CallType::ClientStreaming),
+            "/test.Svc/Count" | "/test.Svc/Forever" => Some(CallType::ServerStreaming),
+            "/test.Svc/Double" => Some(CallType::BidiStreaming),
+            _ => None,
+        }
+    }
+
     async fn call(&self, call: Call) -> Status {
-        let mut grpc = Grpc::new(Codec::default());
+        let mut grpc = Grpc::new(Codec::default())
+            .accept_compressed(grpc_compio::codec::CompressionEncoding::Gzip);
         match call.method() {
             "/test.Svc/Echo" => {
                 grpc.unary(
@@ -205,6 +217,18 @@ impl Metrics {
         points(last, name)
     }
 
+    /// The unit of the instrument `name`.
+    pub fn unit(&self, name: &str) -> String {
+        self.provider.force_flush().unwrap();
+        let exported = self.exporter.get_finished_metrics().unwrap();
+        let last = exported.last().expect("metrics exported");
+        last.scope_metrics()
+            .flat_map(|scope| scope.metrics())
+            .find(|m| m.name() == name)
+            .map(|m| m.unit().to_owned())
+            .unwrap_or_else(|| panic!("no {name}"))
+    }
+
     /// The points of `name` with every attribute of `wanted`.
     pub fn matching(&self, name: &str, wanted: &[(&str, &str)]) -> Vec<Point> {
         self.points(name)
@@ -271,6 +295,16 @@ fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
                         });
                     }
                 }
+                AggregatedMetrics::U64(MetricData::Histogram(hist)) => {
+                    for p in hist.data_points() {
+                        out.push(Point {
+                            attributes: attrs(&mut p.attributes()),
+                            value: 0,
+                            count: p.count(),
+                            sum: p.sum() as f64,
+                        });
+                    }
+                }
                 AggregatedMetrics::F64(MetricData::Histogram(hist)) => {
                     for p in hist.data_points() {
                         out.push(Point {
@@ -286,4 +320,52 @@ fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
         }
     }
     out
+}
+
+/// A server that refuses each connection's first stream (REFUSED_STREAM),
+/// which the client retries transparently, and answers the others with
+/// their request messages and `OK`.
+pub async fn refuse_first() -> SocketAddr {
+    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt::spawn(async move {
+        while let Ok((io, _)) = listener.accept().await {
+            rt::spawn(async move {
+                let Ok(mut conn) = h2::server::handshake(io).await else {
+                    return;
+                };
+                let mut first = true;
+                while let Some(Ok((request, mut respond))) = conn.accept().await {
+                    if std::mem::take(&mut first) {
+                        respond.send_reset(h2::Reason::REFUSED_STREAM);
+                        continue;
+                    }
+                    rt::spawn(async move {
+                        let mut body = request.into_body();
+                        let mut data = Vec::new();
+                        while let Some(Ok(chunk)) = body.data().await {
+                            let _ = body.flow_control().release_capacity(chunk.len());
+                            data.extend_from_slice(&chunk);
+                        }
+                        let response = http::Response::builder()
+                            .status(200)
+                            .header("content-type", "application/grpc")
+                            .body(())
+                            .unwrap();
+                        let mut send = respond.send_response(response, false).unwrap();
+                        let _ = send.send_data(bytes::Bytes::from(data), false);
+                        let mut trailers = http::HeaderMap::new();
+                        trailers.insert("grpc-status", "0".parse().unwrap());
+                        let _ = send.send_trailers(trailers);
+                    })
+                    .detach();
+                }
+            })
+            .detach();
+        }
+    })
+    .detach();
+    addr
 }

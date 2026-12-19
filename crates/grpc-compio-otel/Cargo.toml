@@ -16,8 +16,11 @@ grpc-compio = { workspace = true, features = ["client", "server"] }
 opentelemetry = { workspace = true, features = ["metrics"] }
 
 [dev-dependencies]
+bytes.workspace = true
 futures-util.workspace = true
-grpc-compio = { workspace = true, features = ["default"] }
+grpc-compio = { workspace = true, features = ["default", "gzip"] }
+h2.workspace = true
+http.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["metrics", "testing"] }
 prost.workspace = true
 

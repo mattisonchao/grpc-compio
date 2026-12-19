@@ -938,8 +938,11 @@ dependencies = [
 name = "grpc-compio-otel"
 version = "0.3.0"
 dependencies = [
+ "bytes",
  "futures-util",
  "grpc-compio",
+ "h2",
+ "http",
  "opentelemetry",
  "opentelemetry_sdk",
  "prost",

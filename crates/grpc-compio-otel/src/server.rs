@@ -21,16 +21,21 @@ use crate::attributes::{self, Methods};
 /// | `grpc.server.call.sent_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.status` |
 /// | `grpc.server.call.rcvd_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.status` |
 ///
-/// `grpc.method` is the full method name without the leading `/`
-/// (`package.Service/Method`). A core keeps up to 1024 distinct names;
-/// calls to others are recorded as `other`. `grpc.status` is the code's
-/// name, as `OK` or `DEADLINE_EXCEEDED`: the status the client was sent, or
-/// `CANCELLED` when the client reset the call.
-///
-/// **The two size histograms record message counts, not bytes, for now:**
-/// a [`CallSpan`] learns that a message was sent or received but not its
-/// size, so each call records how many messages went each way. They will
-/// record compressed bytes once the observer hooks carry sizes.
+/// - `grpc.method` is the full method name without the leading `/`
+///   (`package.Service/Method`) for methods the server registers (generated
+///   services do: their [`Service::call_type`] knows them), and `other` for
+///   the rest, as A66 asks, so that clients sending arbitrary paths can't
+///   grow the metrics. [`record_all_methods`](Self::record_all_methods)
+///   names every method instead. A core keeps up to 1024 distinct names;
+///   past that, calls are recorded as `other`.
+/// - `grpc.status` is the code's name, as `OK` or `DEADLINE_EXCEEDED`: the
+///   status the client was sent, or `CANCELLED` when the client reset the
+///   call.
+/// - The sizes are each call's total of message bytes on the wire:
+///   compressed when the call compresses, without the 5-byte prefixes,
+///   metadata or HTTP/2 framing.
+/// - The duration runs from when the call's request head arrived until
+///   its status went out (or it was reset).
 ///
 /// Build one per core (it is `!Send`), from a [`Meter`] shared by all
 /// cores:
@@ -44,17 +49,19 @@ use crate::attributes::{self, Methods};
 /// ```
 ///
 /// [gRFC A66]: https://github.com/grpc/proposal/blob/master/A66-otel-stats.md
+/// [`Service::call_type`]: grpc_compio::server::Service::call_type
 #[derive(Debug, Clone)]
 pub struct OtelObserver {
     inner: Rc<Instruments>,
+    all_methods: bool,
 }
 
 #[derive(Debug)]
 struct Instruments {
     started: Counter<u64>,
     duration: Histogram<f64>,
-    sent: Histogram<f64>,
-    rcvd: Histogram<f64>,
+    sent: Histogram<u64>,
+    rcvd: Histogram<u64>,
     methods: Methods,
 }
 
@@ -63,7 +70,7 @@ impl OtelObserver {
     pub fn new(meter: &Meter) -> Self {
         let sizes = |name, description| {
             meter
-                .f64_histogram(name)
+                .u64_histogram(name)
                 .with_description(description)
                 .with_unit("By")
                 .with_boundaries(attributes::size_buckets())
@@ -73,28 +80,39 @@ impl OtelObserver {
             inner: Rc::new(Instruments {
                 started: meter
                     .u64_counter("grpc.server.call.started")
-                    .with_description("Calls this server has begun to serve.")
+                    .with_description(
+                        "The total number of RPCs started, including those that have not completed.",
+                    )
                     .with_unit("{call}")
                     .build(),
                 duration: meter
                     .f64_histogram("grpc.server.call.duration")
                     .with_description(
-                        "How long each call took, from its request head arriving to its status going out.",
+                        "End-to-end time an RPC takes from the server transport's perspective.",
                     )
                     .with_unit("s")
                     .with_boundaries(attributes::latency_buckets())
                     .build(),
                 sent: sizes(
                     "grpc.server.call.sent_total_compressed_message_size",
-                    "What each call sent: for now a message count, as message sizes are not observed yet.",
+                    "Compressed message bytes sent per RPC, without gRPC or transport framing.",
                 ),
                 rcvd: sizes(
                     "grpc.server.call.rcvd_total_compressed_message_size",
-                    "What each call received: for now a message count, as message sizes are not observed yet.",
+                    "Compressed message bytes received per RPC, without gRPC or transport framing.",
                 ),
                 methods: Methods::default(),
             }),
+            all_methods: false,
         }
+    }
+
+    /// Names every method in `grpc.method`, also those the server doesn't
+    /// register, instead of recording those as `other`. Only for servers
+    /// whose callers can't send arbitrary method names.
+    pub fn record_all_methods(mut self, all: bool) -> Self {
+        self.all_methods = all;
+        self
     }
 }
 
@@ -102,7 +120,11 @@ impl CallObserver for OtelObserver {
     type Span = OtelSpan;
 
     fn on_start(&self, call: &CallInfo<'_>) -> OtelSpan {
-        let method = self.inner.methods.get(call.method());
+        let method = if self.all_methods || call.call_type().is_some() {
+            self.inner.methods.get(call.method())
+        } else {
+            attributes::other_method()
+        };
         self.inner.started.add(1, std::slice::from_ref(&method));
         OtelSpan {
             instruments: self.inner.clone(),
@@ -123,12 +145,12 @@ pub struct OtelSpan {
 }
 
 impl CallSpan for OtelSpan {
-    fn on_message_received(&self) {
-        self.received.set(self.received.get() + 1);
+    fn on_message_received_bytes(&self, size: usize) {
+        self.received.set(self.received.get() + size as u64);
     }
 
-    fn on_message_sent(&self) {
-        self.sent.set(self.sent.get() + 1);
+    fn on_message_sent_bytes(&self, size: usize) {
+        self.sent.set(self.sent.get() + size as u64);
     }
 
     fn on_end(self, status: &Status, elapsed: Duration) {
@@ -137,9 +159,7 @@ impl CallSpan for OtelSpan {
         instruments
             .duration
             .record(elapsed.as_secs_f64(), &attributes);
-        instruments.sent.record(self.sent.get() as f64, &attributes);
-        instruments
-            .rcvd
-            .record(self.received.get() as f64, &attributes);
+        instruments.sent.record(self.sent.get(), &attributes);
+        instruments.rcvd.record(self.received.get(), &attributes);
     }
 }

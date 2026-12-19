@@ -63,10 +63,11 @@ fn unary_ok_and_error() {
         for p in metrics.points(STARTED) {
             assert_eq!(p.attributes.len(), 1, "{p:?}");
         }
-        // Message counts: one each way per Echo, none sent by Fail.
-        assert_eq!(metrics.histogram(RCVD, &echo), (3, 3.0));
-        assert_eq!(metrics.histogram(SENT, &echo), (3, 3.0));
-        assert_eq!(metrics.histogram(RCVD, &fail), (1, 1.0));
+        // Bytes on the wire: `value: 0` encodes to nothing, 1 and 2 to two
+        // bytes each; Fail sends nothing back.
+        assert_eq!(metrics.histogram(RCVD, &echo), (3, 4.0));
+        assert_eq!(metrics.histogram(SENT, &echo), (3, 4.0));
+        assert_eq!(metrics.histogram(RCVD, &fail), (1, 2.0));
         assert_eq!(metrics.histogram(SENT, &fail), (1, 0.0));
         c.inner().close();
         server.shutdown().await;
@@ -96,9 +97,11 @@ fn every_call_kind() {
         assert_eq!(resp.into_inner().count().await, 5);
 
         for (name, received, sent) in [
-            ("test.Svc/Sum", 10.0, 1.0),
-            ("test.Svc/Count", 1.0, 3.0),
-            ("test.Svc/Double", 5.0, 5.0),
+            // Two bytes per non-zero message: ten in, the sum 55 out; 3 in,
+            // 0, 1, 2 out; five in, five doubled out.
+            ("test.Svc/Sum", 20.0, 2.0),
+            ("test.Svc/Count", 2.0, 4.0),
+            ("test.Svc/Double", 10.0, 10.0),
         ] {
             let attrs = [method(name), status("OK")];
             metrics.settle(DURATION, &attrs, 1).await;
@@ -122,8 +125,15 @@ fn unimplemented_method() {
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::Unimplemented);
-        let attrs = [method("test.Svc/Nope"), status("UNIMPLEMENTED")];
+        // Not a registered method: recorded as `other` (gRFC A66).
+        let attrs = [method("other"), status("UNIMPLEMENTED")];
         assert_eq!(metrics.settle(DURATION, &attrs, 1).await.0, 1);
+        assert_eq!(metrics.counter(STARTED, &[method("other")]), 1);
+        assert!(
+            metrics
+                .matching(STARTED, &[method("test.Svc/Nope")])
+                .is_empty()
+        );
         c.inner().close();
         server.shutdown().await;
     });
@@ -169,9 +179,87 @@ fn cancelled_by_the_client() {
         let attrs = [method("test.Svc/Forever"), status("CANCELLED")];
         assert_eq!(metrics.settle(DURATION, &attrs, 1).await.0, 1);
         assert_eq!(metrics.counter(STARTED, &[method("test.Svc/Forever")]), 1);
-        let (calls, sent) = metrics.histogram(SENT, &attrs);
-        assert_eq!(calls, 1);
-        assert!(sent >= 1.0, "{sent}");
+        assert_eq!(metrics.histogram(SENT, &attrs).0, 1);
+        assert_eq!(metrics.histogram(RCVD, &attrs).0, 1);
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn record_all_methods_names_unregistered_ones() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let observer = OtelObserver::new(&metrics.meter()).record_all_methods(true);
+        let server = start(Server::builder().observer(observer)).await;
+        let c = client(server.addr);
+        let err = c
+            .unary(Request::new(num(1)), "/test.Svc/Nope", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unimplemented);
+        let attrs = [method("test.Svc/Nope"), status("UNIMPLEMENTED")];
+        assert_eq!(metrics.settle(DURATION, &attrs, 1).await.0, 1);
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// Every instrument has A66's unit, and the attributes it names.
+#[test]
+fn units_and_attributes() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let server = serve(&metrics, Server::builder()).await;
+        let c = client(server.addr);
+        c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        let echo = [method("test.Svc/Echo"), status("OK")];
+        metrics.settle(DURATION, &echo, 1).await;
+        assert_eq!(metrics.unit(STARTED), "{call}");
+        assert_eq!(metrics.unit(DURATION), "s");
+        assert_eq!(metrics.unit(SENT), "By");
+        assert_eq!(metrics.unit(RCVD), "By");
+        let keys = |name| -> Vec<Vec<String>> {
+            metrics
+                .points(name)
+                .into_iter()
+                .map(|p| p.attributes.into_iter().map(|(k, _)| k).collect())
+                .collect()
+        };
+        assert_eq!(keys(STARTED), [["grpc.method"]]);
+        for name in [DURATION, SENT, RCVD] {
+            assert_eq!(keys(name), [["grpc.method", "grpc.status"]], "{name}");
+        }
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// With compression, the sizes are the compressed bytes.
+#[test]
+fn sizes_are_compressed_bytes() {
+    use grpc_compio::codec::CompressionEncoding;
+
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let server = serve(&metrics, Server::builder()).await;
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+        let c = Client::new(endpoint.connect_lazy())
+            .send_compressed(CompressionEncoding::Gzip)
+            .accept_compressed(CompressionEncoding::Gzip);
+        // 2000 messages of 2 bytes, or ~4 kB; the server's sum comes back.
+        let input = futures_util::stream::iter((0..2000).map(|_| num(1)));
+        c.client_streaming(Request::new(input), "/test.Svc/Sum", Codec::default())
+            .await
+            .unwrap();
+        let attrs = [method("test.Svc/Sum"), status("OK")];
+        metrics.settle(DURATION, &attrs, 1).await;
+        let (_, rcvd) = metrics.histogram(RCVD, &attrs);
+        // Each compressed message is bigger than its two bytes (gzip's
+        // header), so a total over 4000 shows these are compressed sizes.
+        assert!(rcvd > 4000.0, "{rcvd}");
         c.inner().close();
         server.shutdown().await;
     });
