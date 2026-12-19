@@ -12,5 +12,5 @@ mod observer;
 
 pub use self::intercepted::InterceptedService;
 pub use self::interceptor::Interceptor;
-pub use self::observer::{CallInfo, CallObserver, CallSpan};
+pub use self::observer::{CallInfo, CallObserver, CallSpan, CallType};
 pub(crate) use self::observer::{ObservedCall, Observer};

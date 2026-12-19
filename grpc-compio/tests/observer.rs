@@ -16,7 +16,7 @@ use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::service::{CallInfo, CallObserver, CallSpan, InterceptedService};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan, CallType, InterceptedService};
 use grpc_compio::transport::Server;
 use grpc_compio::{Code, Request, Response, Status};
 
@@ -39,6 +39,16 @@ impl NamedService for Svc {
 }
 
 impl Service for Svc {
+    fn call_type(&self, method: &str) -> Option<CallType> {
+        match method {
+            "/test.Svc/Sum" => Some(CallType::ClientStreaming),
+            "/test.Svc/Count" | "/test.Svc/Forever" => Some(CallType::ServerStreaming),
+            "/test.Svc/Double" => Some(CallType::BidiStreaming),
+            "/test.Svc/Nope" => None,
+            _ => Some(CallType::Unary),
+        }
+    }
+
     async fn call(&self, call: Call) -> Status {
         let mut grpc = Grpc::new(Codec::default());
         match call.method() {
@@ -109,6 +119,7 @@ struct Seen {
     method: String,
     tag: Option<String>,
     peer: Option<SocketAddr>,
+    kind: Option<CallType>,
     received: usize,
     sent: usize,
     /// The code it ended with, and how many times it ended.
@@ -138,6 +149,7 @@ impl CallObserver for Recorder {
                 .get("x-tag")
                 .map(|v| v.to_str().unwrap().to_owned()),
             peer: call.peer(),
+            kind: call.call_type(),
             received: 0,
             sent: 0,
             ends: Vec::new(),
@@ -221,6 +233,7 @@ fn unary_start_and_end() {
         let seen = rec.one("/test.Svc/Echo").await;
         assert_eq!(seen.ends, [Code::Ok]);
         assert_eq!(seen.tag.as_deref(), Some("abc"));
+        assert_eq!(seen.kind, Some(CallType::Unary));
         assert_eq!(seen.peer.unwrap().ip(), server.addr.ip());
         assert_eq!((seen.received, seen.sent), (1, 1));
         let err = c
@@ -256,13 +269,14 @@ fn streaming_message_counts() {
             .await
             .unwrap();
         assert_eq!(resp.into_inner().count().await, 5);
-        for (method, received, sent) in [
-            ("/test.Svc/Sum", 10, 1),
-            ("/test.Svc/Count", 1, 3),
-            ("/test.Svc/Double", 5, 5),
+        for (method, kind, received, sent) in [
+            ("/test.Svc/Sum", CallType::ClientStreaming, 10, 1),
+            ("/test.Svc/Count", CallType::ServerStreaming, 1, 3),
+            ("/test.Svc/Double", CallType::BidiStreaming, 5, 5),
         ] {
             let seen = rec.one(method).await;
             assert_eq!(seen.ends, [Code::Ok], "{method}");
+            assert_eq!(seen.kind, Some(kind), "{method}");
             assert_eq!((seen.received, seen.sent), (received, sent), "{method}");
         }
         c.inner().close();
@@ -283,6 +297,7 @@ fn unknown_service_and_method() {
             assert_eq!(err.code(), Code::Unimplemented);
             let seen = rec.one(path).await;
             assert_eq!(seen.ends, [Code::Unimplemented]);
+            assert_eq!(seen.kind, None, "{path}");
             assert_eq!(seen.sent, 0);
         }
         c.inner().close();
@@ -367,6 +382,11 @@ fn interceptor_rejection_is_observed() {
         assert_eq!(err.code(), Code::Unauthenticated);
         let seen = rec.one("/test.Svc/Echo").await;
         assert_eq!(seen.ends, [Code::Unauthenticated]);
+        assert_eq!(
+            seen.kind,
+            Some(CallType::Unary),
+            "InterceptedService passes it on"
+        );
         assert_eq!((seen.received, seen.sent), (0, 0));
         c.inner().close();
         server.shutdown().await;

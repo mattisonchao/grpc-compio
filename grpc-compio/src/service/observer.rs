@@ -78,6 +78,7 @@ pub struct CallInfo<'a> {
     method: &'a str,
     metadata: &'a MetadataMap,
     peer: Option<SocketAddr>,
+    call_type: Option<CallType>,
 }
 
 impl<'a> CallInfo<'a> {
@@ -94,6 +95,41 @@ impl<'a> CallInfo<'a> {
     /// The client's address, when the transport has one.
     pub fn peer(&self) -> Option<SocketAddr> {
         self.peer
+    }
+
+    /// The kind of method called, when the service knows it (generated
+    /// services do; see [`Service::call_type`]).
+    ///
+    /// [`Service::call_type`]: crate::server::Service::call_type
+    pub fn call_type(&self) -> Option<CallType> {
+        self.call_type
+    }
+}
+
+/// The kind of a method: whether its requests and responses stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CallType {
+    /// One request message, one response message.
+    Unary,
+    /// A stream of request messages, one response message.
+    ClientStreaming,
+    /// One request message, a stream of response messages.
+    ServerStreaming,
+    /// Streams both ways.
+    BidiStreaming,
+}
+
+impl CallType {
+    /// The kind of a method whose requests (`client_streaming`) and
+    /// responses (`server_streaming`) stream or not.
+    pub fn new(client_streaming: bool, server_streaming: bool) -> Self {
+        match (client_streaming, server_streaming) {
+            (false, false) => CallType::Unary,
+            (true, false) => CallType::ClientStreaming,
+            (false, true) => CallType::ServerStreaming,
+            (true, true) => CallType::BidiStreaming,
+        }
     }
 }
 
@@ -148,7 +184,11 @@ impl Observer {
     }
 
     /// Starts following the call of `head`, if there is an observer.
-    pub(crate) fn start(&self, head: &mut http::request::Parts) -> Option<ObservedCall> {
+    pub(crate) fn start(
+        &self,
+        head: &mut http::request::Parts,
+        call_type: Option<CallType>,
+    ) -> Option<ObservedCall> {
         let observer = self.0.as_ref()?;
         let start = rt::now();
         let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
@@ -159,6 +199,7 @@ impl Observer {
                 .extensions
                 .get::<ConnectInfo>()
                 .and_then(|info| info.remote),
+            call_type,
         };
         let span = observer.start(&info);
         head.headers = metadata.into_headers();

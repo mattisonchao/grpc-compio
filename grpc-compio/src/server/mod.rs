@@ -23,6 +23,7 @@ pub(crate) use self::call::{CallState, drive, trailers_only};
 pub use self::grpc::Grpc;
 use crate::Status;
 use crate::codec::Chunk;
+use crate::service::CallType;
 use crate::transport::stream::ServerStream;
 
 /// A service with a gRPC name, as generated code gives it: `package.Service`.
@@ -43,6 +44,15 @@ pub trait NamedService {
 pub trait Service: 'static {
     /// Serves `call` and returns the status it ends with.
     fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a;
+
+    /// The kind of `method` (`/package.Service/Method`), if the service
+    /// knows it. Generated services do; a [`CallObserver`] sees it.
+    ///
+    /// [`CallObserver`]: crate::service::CallObserver
+    fn call_type(&self, method: &str) -> Option<CallType> {
+        let _ = method;
+        None
+    }
 }
 
 /// One call, as the router hands it to a [`Service`]: the request head, and

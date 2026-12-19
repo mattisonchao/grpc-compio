@@ -47,7 +47,7 @@ use crate::request::ConnectInfo;
 use crate::server::{
     Call, CallHandle, CallState, NamedService, Service, drive, head, trailers_only,
 };
-use crate::service::{CallObserver, ObservedCall, Observer};
+use crate::service::{CallObserver, CallType, ObservedCall, Observer};
 use crate::{Status, rt};
 
 /// How long a client has to start HTTP/2 on a new connection: grpc-go's
@@ -222,11 +222,16 @@ impl Server {
 /// a router.
 trait DynService {
     fn call<'a>(&'a self, call: Call) -> Pin<Box<dyn Future<Output = Status> + 'a>>;
+    fn call_type(&self, method: &str) -> Option<CallType>;
 }
 
 impl<S: Service> DynService for S {
     fn call<'a>(&'a self, call: Call) -> Pin<Box<dyn Future<Output = Status> + 'a>> {
         Box::pin(Service::call(self, call))
+    }
+
+    fn call_type(&self, method: &str) -> Option<CallType> {
+        Service::call_type(self, method)
     }
 }
 
@@ -659,8 +664,10 @@ fn serve_request(
         }
     };
     head.extensions.insert(info);
-    let observed = routes.observer.start(&mut head);
-    let Some(service) = routes.route(head.uri.path()).cloned() else {
+    let service = routes.route(head.uri.path()).cloned();
+    let call_type = service.as_ref().and_then(|s| s.call_type(head.uri.path()));
+    let observed = routes.observer.start(&mut head, call_type);
+    let Some(service) = service else {
         let status =
             Status::unimplemented(format!("unknown service {}", service_name(head.uri.path())));
         let answer = trailers_only(

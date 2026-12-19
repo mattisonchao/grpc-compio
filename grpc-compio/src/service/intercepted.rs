@@ -3,7 +3,7 @@
 use std::fmt;
 use std::rc::Rc;
 
-use super::Interceptor;
+use super::{CallType, Interceptor};
 use crate::client::{ClientStream, GrpcService};
 use crate::metadata::MetadataMap;
 use crate::server::{Call, NamedService, Service};
@@ -99,6 +99,10 @@ impl<S: NamedService, I> NamedService for InterceptedService<S, I> {
 }
 
 impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
+    fn call_type(&self, method: &str) -> Option<CallType> {
+        self.inner.call_type(method)
+    }
+
     async fn call(&self, mut call: Call) -> Status {
         let (headers, extensions) = call.take_parts();
         let mut request = Request::from_parts(MetadataMap::from_headers(headers), extensions, ());
