@@ -1,8 +1,14 @@
 # Build, test and release tasks for grpc-compio. Run `just` to list them.
+# CI runs these same recipes.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 sim_flags := "--cfg grpc_compio_sim"
+# The deterministic runtime builds every optional feature; HTTP/3 builds
+# there but its suites run on compio only (the simulator has no QUIC).
+sim_features := "grpc-compio/tls,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3"
+# The crates published to crates.io, in dependency order.
+published := "grpc-compio-build grpc-compio grpc-compio-health grpc-compio-reflection"
 
 # List the recipes.
 default:
@@ -20,39 +26,72 @@ fmt-check:
 build:
     cargo build --workspace --all-targets --all-features
 
+# Type-check everything with the default features (as the MSRV job does).
+check-default:
+    cargo check --workspace --all-targets
+
 # Lint with clippy, warnings as errors.
 lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+# Lint with the default features only.
+lint-default:
+    cargo clippy --workspace --all-targets -- -D warnings
 
 # Run the tests on compio.
 test *args:
     cargo test --workspace --all-features {{args}}
 
+# Run the tests on compio with the default features only.
+test-default *args:
+    cargo test --workspace {{args}}
+
+# Run grpc-compio's tests on compio's polling driver alone.
+test-polling:
+    cargo test -p grpc-compio --no-default-features --features client,server,prost,polling
+
+# Build, lint and test with only the client, then with only the server.
+features-check:
+    for side in client server; do \
+        echo "== $side only"; \
+        cargo clippy -p grpc-compio --lib --no-default-features --features "$side,prost,io-uring,polling,tls,gzip,deflate,zstd,http3" -- -D warnings; \
+        cargo clippy -p grpc-compio --lib --no-default-features --features "$side,prost,io-uring,polling" -- -D warnings; \
+        cargo test -p grpc-compio --lib --no-default-features --features "$side,prost,io-uring,polling"; \
+        for crate in codegen-tests grpc-compio-health grpc-compio-reflection; do \
+            cargo clippy -p "$crate" --all-targets --no-default-features --features "$side" -- -D warnings; \
+        done; \
+    done
+
 # Lint under the deterministic simulator.
 sim-lint:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         cargo clippy --workspace --all-targets -- -D warnings
+    RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        cargo clippy --workspace --all-targets --features {{sim_features}} -- -D warnings
 
 # Run the tests under the deterministic simulator; `just sim-test 1000` runs 1000 seeds.
 sim-test seeds="64" *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        GRPC_COMPIO_SIM_SEEDS={{seeds}} cargo test --workspace {{args}}
+        GRPC_COMPIO_SIM_SEEDS={{seeds}} cargo test --workspace --features {{sim_features}} {{args}}
 
 # Replay one simulator seed, e.g. `just sim-replay 10 keepalive`.
 sim-replay seed *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        GRPC_COMPIO_SIM_SEED={{seed}} cargo test --workspace {{args}}
+        GRPC_COMPIO_SIM_SEED={{seed}} cargo test --workspace --features {{sim_features}} {{args}}
 
 # Build the API docs, warnings as errors.
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 
 # Everything a change must pass before it lands.
-check: fmt-check lint test sim-lint sim-test doc
+check: fmt-check lint test features-check sim-lint sim-test doc
+
+# Build grpc-compio's interop client and server.
+interop-build:
+    cargo build --release -p grpc-compio-interop
 
 # Run the interop matrix against gRPC C++, grpc-go, tonic and grpc-rust.
-interop *args:
-    cargo build --release -p grpc-compio-interop
+interop *args: interop-build
     scripts/interop/validate.sh {{args}}
 
 # Run the benchmarks against tonic.
@@ -62,6 +101,10 @@ bench *args:
 # Check that every published crate packages and builds.
 publish-check:
     cargo publish --dry-run --workspace --exclude grpc-compio-otel
+
+# Publish the crates to crates.io, in dependency order (needs CARGO_REGISTRY_TOKEN).
+publish:
+    for crate in {{published}}; do cargo publish -p "$crate"; done
 
 # Everything a release must pass: the full check, more simulator seeds, interop and packaging.
 release-check: check (sim-test "1000") interop publish-check
