@@ -39,7 +39,7 @@ use std::rc::Rc;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio_xds::bootstrap::Bootstrap;
 use grpc_compio_xds::client::XdsClient;
-use grpc_compio_xds::lb::{self, LoadStore};
+use grpc_compio_xds::lb::LoadStore;
 use grpc_compio_xds::lrs::LrsClient;
 use grpc_compio_xds::resolver::XdsResolver;
 
@@ -51,12 +51,13 @@ let client = XdsClient::new(Bootstrap::from_env()?);
 let loads = Rc::new(LoadStore::default());
 let _lrs = LrsClient::start(&client, loads.clone());
 
-let channel = Channel::balanced(
-    Endpoint::from_static("http://my-service"),
-    XdsResolver::new(&client, "xds:///my-service")?,
-)
-.registry(lb::registry(loads))
-.build();
+// The resolver gives the policies its channel needs: the xDS ones, and RLS
+// for routes to a route lookup plugin.
+let resolver = XdsResolver::new(&client, "xds:///my-service")?;
+let policies = resolver.registry(loads);
+let channel = Channel::balanced(Endpoint::from_static("http://my-service"), resolver)
+    .registry(policies)
+    .build();
 # let _ = channel;
 # Ok(())
 # }

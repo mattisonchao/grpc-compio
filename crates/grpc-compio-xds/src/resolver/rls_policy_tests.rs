@@ -18,8 +18,8 @@ use grpc_compio_rls::pb::{RouteLookupRequest, RouteLookupResponse};
 
 use super::XdsResolver;
 use super::tests::rls_route_config_for;
+use crate::lb::LoadStore;
 use crate::lb::testing::ChannelSim;
-use crate::lb::{LoadStore, registry, rls_policy};
 use crate::resource::ResourceType;
 use crate::testing::*;
 
@@ -77,8 +77,7 @@ fn a_lookup_subscribes_its_cluster_and_calls_reach_it() {
         let mut resolver = XdsResolver::new(&client, "xds:///svc").unwrap();
         let update = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
 
-        let mut registry = registry(Rc::new(LoadStore::default()));
-        registry.register(rls_policy(resolver.dynamic_clusters(), "svc"));
+        let registry = resolver.registry(Rc::new(LoadStore::default()));
         let mut sim = ChannelSim::with_registry(&update, &registry);
         let routes = resolver.routes.clone().unwrap();
         // Nothing is known yet: the call waits for the lookup.

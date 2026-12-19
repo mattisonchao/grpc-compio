@@ -24,7 +24,7 @@ use std::rc::{Rc, Weak};
 use std::task::Poll;
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::Locality;
+use grpc_compio::client::lb::{Locality, Registry};
 use grpc_compio::client::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::rt;
 use serde_json::{Value, json};
@@ -57,6 +57,8 @@ type DnsAnswers = BTreeMap<String, Vec<SocketAddr>>;
 /// The resolver of one `xds:` channel.
 pub struct XdsResolver {
     watcher: ConfigWatcher,
+    /// The service name: the channel's host, for RLS keys.
+    service: String,
     namers: BTreeMap<String, PriorityNamer>,
     providers: crate::certs::Providers,
     /// Whether clusters' TLS secures their endpoints (gRFC A29).
@@ -94,6 +96,20 @@ impl XdsResolver {
         self.watcher.dynamic_clusters()
     }
 
+    /// The load-balancing policies for this resolver's channel:
+    /// [`lb::registry`](crate::lb::registry)'s, and `rls_experimental` for
+    /// routes to a route lookup cluster specifier plugin, subscribing the
+    /// clusters it names through this resolver (gRFC A74). Clusters that
+    /// report load report it to `loads`.
+    pub fn registry(&self, loads: Rc<crate::lb::LoadStore>) -> Registry {
+        let mut registry = crate::lb::registry(loads);
+        registry.register(crate::lb::rls_policy(
+            self.dynamic_clusters(),
+            &self.service,
+        ));
+        registry
+    }
+
     /// A resolver for `target` (`xds:///service` or
     /// `xds://authority/service`) on `client`.
     pub fn new(client: &XdsClient, target: &str) -> Result<Self, TargetError> {
@@ -117,6 +133,7 @@ impl XdsResolver {
             .map_err(|e| err(&e.to_string()))?;
         Ok(XdsResolver {
             watcher: ConfigWatcher::new(client, &listener, service),
+            service: service.to_owned(),
             namers: BTreeMap::new(),
             providers: crate::certs::Providers::new(client.bootstrap().clone()),
             xds_credentials: false,

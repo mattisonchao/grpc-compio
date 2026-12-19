@@ -22,7 +22,7 @@ use grpc_compio_channelz::admin::AdminServices;
 use grpc_compio_xds::bootstrap::Bootstrap;
 use grpc_compio_xds::client::XdsClient;
 use grpc_compio_xds::csds::CsdsServer;
-use grpc_compio_xds::lb::{self, LoadStore};
+use grpc_compio_xds::lb::LoadStore;
 use grpc_compio_xds::lrs::LrsClient;
 use grpc_compio_xds::resolver::XdsResolver;
 
@@ -171,9 +171,7 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
     let resolver = XdsResolver::new(&client, &target)?.xds_credentials(secure);
     // Routes to a route lookup (RLS) cluster specifier plugin need the
     // rls_experimental policy, which subscribes the clusters RLS names.
-    let mut registry = lb::registry(loads);
-    let host = target.rsplit('/').next().unwrap_or(&target);
-    registry.register(lb::rls_policy(resolver.dynamic_clusters(), host));
+    let registry = resolver.registry(loads);
     let channel = Channel::balanced(Endpoint::from_static("http://xds.invalid"), resolver)
         .registry(registry)
         .build();

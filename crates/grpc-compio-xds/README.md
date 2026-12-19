@@ -17,16 +17,15 @@ own) instead of DNS.
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio_xds::bootstrap::Bootstrap;
 use grpc_compio_xds::client::XdsClient;
-use grpc_compio_xds::lb::{self, LoadStore};
+use grpc_compio_xds::lb::LoadStore;
 use grpc_compio_xds::resolver::XdsResolver;
 
 let client = XdsClient::new(Bootstrap::from_env()?);
-let channel = Channel::balanced(
-    Endpoint::from_static("http://my-service"),
-    XdsResolver::new(&client, "xds:///my-service")?,
-)
-.registry(lb::registry(Rc::new(LoadStore::default())))
-.build();
+let resolver = XdsResolver::new(&client, "xds:///my-service")?;
+let policies = resolver.registry(Rc::new(LoadStore::default()));
+let channel = Channel::balanced(Endpoint::from_static("http://my-service"), resolver)
+    .registry(policies)
+    .build();
 ```
 
 See the `xds` skill in the repository for a walkthrough.
