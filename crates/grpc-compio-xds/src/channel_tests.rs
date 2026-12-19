@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::rc::Rc;
+use std::time::Duration;
 
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::metadata::MetadataValue;
@@ -94,6 +95,8 @@ fn scenario(a: SocketAddr, b: SocketAddr) -> Scenario {
               "weighted_clusters": {{"a": 1, "b": 3}}}},
             {{"prefix": "/", "headers": [{{"name": "x-route", "exact": "fault"}}], "cluster": "a",
               "fault": {{"abort": {{"grpc_status": 14, "percent": 100}}}}}},
+            {{"prefix": "/", "headers": [{{"name": "x-route", "exact": "delay"}}], "cluster": "a",
+              "fault": {{"delay": {{"fixed_ms": 1000, "percent": 100}}}}}},
             {{"prefix": "/", "cluster": "b"}}
           ]}}]}}],
           "clusters": [{{"name": "a"}}, {{"name": "b"}}],
@@ -141,6 +144,25 @@ fn calls_follow_the_xds_routes() {
             who(&health, &[("x-route", "fault")]).await,
             Err(Code::Unavailable)
         );
+
+        // A fault delay holds the call, then lets it through ...
+        let start = rt::now();
+        assert_eq!(who(&health, &[("x-route", "delay")]).await, Ok("a"));
+        assert!(rt::now() - start >= Duration::from_secs(1));
+        // ... and counts against its deadline (gRFC A33).
+        let mut req = Request::new(HealthCheckRequest {
+            service: "who".into(),
+        });
+        req.metadata_mut()
+            .insert("x-route", MetadataValue::try_from("delay").unwrap());
+        req.set_timeout(Duration::from_millis(300));
+        let start = rt::now();
+        let err = rt::timeout(WAIT, health.check(req))
+            .await
+            .expect("in time")
+            .unwrap_err();
+        assert_eq!(err.code(), Code::DeadlineExceeded);
+        assert!(rt::now() - start < Duration::from_secs(1));
 
         drop((health, client));
         fake.shutdown().await;
