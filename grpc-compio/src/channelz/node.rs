@@ -17,14 +17,17 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-use super::counters::{CallCounters, CallStats, ConnectivityState, SocketCounters, SocketStats};
-use super::{Channelz, Kind, NewEntry};
+use super::counters::{
+    CallCounters, CallStats, Clock, ConnectivityState, SocketCounters, SocketStats,
+};
+use super::trace::{ChannelTrace, Severity, Trace, TraceChild};
+use super::{Channelz, EntityRef, Kind, NewEntry, Security};
 use crate::rt;
 
 /// What a pump reports for one entity.
 #[derive(Debug, Clone)]
 pub(super) enum Stats {
-    Calls(CallStats, ConnectivityState),
+    Calls(CallStats, ConnectivityState, ChannelTrace),
     Socket(SocketStats),
 }
 
@@ -141,16 +144,28 @@ impl Reply {
 
 /// How a scope reads one entity's counters.
 enum Probe {
-    Calls(Rc<CallCounters>, Rc<StateSource>),
+    Calls(Rc<CallCounters>, Rc<StateSource>, Rc<Trace>),
     Socket(Rc<SocketCounters>),
 }
 
+enum Source {
+    Fixed(ConnectivityState),
+    From(Box<dyn Fn() -> ConnectivityState>),
+}
+
 /// Where a channel's connectivity state comes from.
-struct StateSource(RefCell<Box<dyn Fn() -> ConnectivityState>>);
+struct StateSource(RefCell<Source>);
 
 impl StateSource {
     fn fixed(state: ConnectivityState) -> Rc<Self> {
-        Rc::new(StateSource(RefCell::new(Box::new(move || state))))
+        Rc::new(StateSource(RefCell::new(Source::Fixed(state))))
+    }
+
+    fn get(&self) -> ConnectivityState {
+        match &*self.0.borrow() {
+            Source::Fixed(state) => *state,
+            Source::From(state) => state(),
+        }
     }
 }
 
@@ -175,7 +190,9 @@ impl Scope {
 
     fn read(&self, id: u64) -> Option<Stats> {
         Some(match self.probes.borrow().get(&id)? {
-            Probe::Calls(calls, state) => Stats::Calls(calls.stats(), (state.0.borrow())()),
+            Probe::Calls(calls, state, trace) => {
+                Stats::Calls(calls.stats(), state.get(), trace.snapshot(&Clock::now()))
+            }
             Probe::Socket(socket) => Stats::Socket(socket.stats()),
         })
     }
@@ -215,30 +232,40 @@ async fn pump(scope: Weak<Scope>, mailbox: Arc<Mailbox>) {
 /// One registered entity: removed from channelz when dropped.
 struct Node {
     id: u64,
+    name: String,
     scope: Rc<Scope>,
 }
 
 impl Node {
     fn add(scope: &Rc<Scope>, entry: NewEntry, probe: Probe) -> Node {
+        let name = entry.name.clone();
         let id = scope.channelz.add(entry, scope.mailbox.clone());
         scope.probes.borrow_mut().insert(id, probe);
         Node {
             id,
+            name,
             scope: scope.clone(),
+        }
+    }
+
+    fn entity(&self) -> EntityRef {
+        EntityRef {
+            id: self.id,
+            name: self.name.clone(),
         }
     }
 
     fn socket(&self, local: Option<SocketAddr>, remote: Option<SocketAddr>) -> SocketNode {
         let counters = Rc::new(SocketCounters::default());
         let name = remote.map(|remote| remote.to_string()).unwrap_or_default();
-        let entry = NewEntry {
-            kind: Kind::Socket,
-            parent: Some(self.id),
+        let entry = NewEntry::new(
+            Kind::Socket,
+            Some(self.id),
             name,
-            target: String::new(),
+            String::new(),
             local,
             remote,
-        };
+        );
         SocketNode {
             node: Node::add(&self.scope, entry, Probe::Socket(counters.clone())),
             counters,
@@ -265,28 +292,36 @@ impl fmt::Debug for Node {
 /// [`Server::channelz`](crate::transport::Server::channelz) makes one for
 /// each core a server serves on: applications only need this for servers
 /// of their own.
-#[derive(Debug)]
 pub struct ServerNode {
     node: Node,
     calls: Rc<CallCounters>,
+    trace: Rc<Trace>,
+}
+
+impl fmt::Debug for ServerNode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ServerNode")
+            .field("id", &self.node.id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ServerNode {
     pub(super) fn new(channelz: &Channelz, name: String) -> Self {
         let scope = Scope::start(channelz);
         let calls = Rc::new(CallCounters::default());
-        let entry = NewEntry {
-            kind: Kind::Server,
-            parent: None,
-            name,
-            target: String::new(),
-            local: None,
-            remote: None,
-        };
-        let probe = Probe::Calls(calls.clone(), StateSource::fixed(ConnectivityState::Ready));
+        let trace = Rc::new(Trace::new());
+        trace.add(Severity::Info, "Server created".into(), None);
+        let entry = NewEntry::new(Kind::Server, None, name, String::new(), None, None);
+        let probe = Probe::Calls(
+            calls.clone(),
+            StateSource::fixed(ConnectivityState::Ready),
+            trace.clone(),
+        );
         ServerNode {
             node: Node::add(&scope, entry, probe),
             calls,
+            trace,
         }
     }
 
@@ -304,16 +339,22 @@ impl ServerNode {
         &self.calls
     }
 
+    /// Adds an event to the server's trace.
+    pub fn trace(&self, severity: Severity, description: impl Into<String>) {
+        self.trace.add(severity, description.into(), None);
+    }
+
     /// Registers a socket the server listens on.
     pub fn listen_socket(&self, local: Option<SocketAddr>) -> SocketNode {
-        let entry = NewEntry {
-            kind: Kind::ListenSocket,
-            parent: Some(self.node.id),
-            name: local.map(|local| local.to_string()).unwrap_or_default(),
-            target: String::new(),
+        let name = local.map(|local| local.to_string()).unwrap_or_default();
+        let entry = NewEntry::new(
+            Kind::ListenSocket,
+            Some(self.node.id),
+            name,
+            String::new(),
             local,
-            remote: None,
-        };
+            None,
+        );
         let counters = Rc::new(SocketCounters::default());
         SocketNode {
             node: Node::add(&self.node.scope, entry, Probe::Socket(counters.clone())),
@@ -327,13 +368,28 @@ impl ServerNode {
     }
 }
 
+fn state_name(state: ConnectivityState) -> &'static str {
+    match state {
+        ConnectivityState::Unknown => "UNKNOWN",
+        ConnectivityState::Idle => "IDLE",
+        ConnectivityState::Connecting => "CONNECTING",
+        ConnectivityState::Ready => "READY",
+        ConnectivityState::TransientFailure => "TRANSIENT_FAILURE",
+        ConnectivityState::Shutdown => "SHUTDOWN",
+    }
+}
+
 /// A channel or subchannel, as channelz sees it. Made by
 /// [`Channelz::channel`] or [`ChannelNode::subchannel`]; removed from
 /// channelz when dropped.
 pub struct ChannelNode {
     node: Node,
+    kind: Kind,
     calls: Rc<CallCounters>,
     state: Rc<StateSource>,
+    trace: Rc<Trace>,
+    /// The parent's trace, which hears of this one's removal.
+    parent: Option<Rc<Trace>>,
 }
 
 impl fmt::Debug for ChannelNode {
@@ -345,22 +401,49 @@ impl fmt::Debug for ChannelNode {
 }
 
 impl ChannelNode {
-    fn add(scope: &Rc<Scope>, kind: Kind, parent: Option<u64>, target: String) -> Self {
+    fn add(scope: &Rc<Scope>, kind: Kind, parent: Option<&ChannelNode>, target: String) -> Self {
         let calls = Rc::new(CallCounters::default());
         let state = StateSource::fixed(ConnectivityState::Idle);
-        let entry = NewEntry {
-            kind,
-            parent,
-            name: target.clone(),
-            target,
-            local: None,
-            remote: None,
+        let trace = Rc::new(Trace::new());
+        let what = if kind == Kind::Subchannel {
+            "Subchannel"
+        } else {
+            "Channel"
         };
-        let probe = Probe::Calls(calls.clone(), state.clone());
-        ChannelNode {
+        trace.add(Severity::Info, format!("{what} created"), None);
+        let entry = NewEntry::new(
+            kind,
+            parent.map(|p| p.node.id),
+            target.clone(),
+            target,
+            None,
+            None,
+        );
+        let probe = Probe::Calls(calls.clone(), state.clone(), trace.clone());
+        let node = ChannelNode {
             node: Node::add(scope, entry, probe),
+            kind,
             calls,
             state,
+            trace,
+            parent: parent.map(|p| p.trace.clone()),
+        };
+        if let Some(parent) = parent {
+            let child = node.as_child();
+            parent.trace.add(
+                Severity::Info,
+                format!("Child {} created", what.to_lowercase()),
+                Some(child),
+            );
+        }
+        node
+    }
+
+    fn as_child(&self) -> TraceChild {
+        if self.kind == Kind::Subchannel {
+            TraceChild::Subchannel(self.node.entity())
+        } else {
+            TraceChild::Channel(self.node.entity())
         }
     }
 
@@ -382,15 +465,33 @@ impl ChannelNode {
         &self.calls
     }
 
-    /// Sets the connectivity state channelz reports.
+    /// Sets the connectivity state channelz reports, and traces the change.
     pub fn set_state(&self, state: ConnectivityState) {
-        *self.state.0.borrow_mut() = Box::new(move || state);
+        let before = std::mem::replace(&mut *self.state.0.borrow_mut(), Source::Fixed(state));
+        if matches!(before, Source::Fixed(old) if old == state) {
+            return;
+        }
+        let severity = if state == ConnectivityState::TransientFailure {
+            Severity::Warning
+        } else {
+            Severity::Info
+        };
+        self.trace.add(
+            severity,
+            format!("Connectivity state changed to {}", state_name(state)),
+            None,
+        );
     }
 
     /// Has channelz ask `state` for the connectivity state each time it
     /// reports it. `state` runs on this core.
     pub fn state_from(&self, state: impl Fn() -> ConnectivityState + 'static) {
-        *self.state.0.borrow_mut() = Box::new(state);
+        *self.state.0.borrow_mut() = Source::From(Box::new(state));
+    }
+
+    /// Adds an event to the channel's trace.
+    pub fn trace(&self, severity: Severity, description: impl Into<String>) {
+        self.trace.add(severity, description.into(), None);
     }
 
     /// Registers a subchannel this channel balances over.
@@ -398,24 +499,36 @@ impl ChannelNode {
         ChannelNode::add(
             &self.node.scope,
             Kind::Subchannel,
-            Some(self.node.id),
+            Some(self),
             target.into(),
         )
     }
 
     /// Registers a channel nested under this one.
     pub fn channel(&self, target: impl Into<String>) -> ChannelNode {
-        ChannelNode::add(
-            &self.node.scope,
-            Kind::Channel,
-            Some(self.node.id),
-            target.into(),
-        )
+        ChannelNode::add(&self.node.scope, Kind::Channel, Some(self), target.into())
     }
 
     /// Registers a connection of this (sub)channel.
     pub fn socket(&self, local: Option<SocketAddr>, remote: Option<SocketAddr>) -> SocketNode {
         self.node.socket(local, remote)
+    }
+}
+
+impl Drop for ChannelNode {
+    fn drop(&mut self) {
+        if let Some(parent) = &self.parent {
+            let what = if self.kind == Kind::Subchannel {
+                "subchannel"
+            } else {
+                "channel"
+            };
+            parent.add(
+                Severity::Info,
+                format!("Child {what} deleted"),
+                Some(self.as_child()),
+            );
+        }
     }
 }
 
@@ -440,5 +553,13 @@ impl SocketNode {
 
     pub(crate) fn counters_rc(&self) -> &Rc<SocketCounters> {
         &self.counters
+    }
+
+    /// Records the socket's security: its TLS session.
+    pub fn set_security(&self, security: Security) {
+        self.node
+            .scope
+            .channelz
+            .set_security(self.node.id, security);
     }
 }

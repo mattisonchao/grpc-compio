@@ -31,6 +31,7 @@
 
 mod counters;
 mod node;
+mod trace;
 mod tracked;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -43,6 +44,7 @@ use std::time::Duration;
 pub use self::counters::{CallCounters, CallStats, ConnectivityState, SocketCounters, SocketStats};
 pub use self::node::{ChannelNode, ServerNode, SocketNode};
 use self::node::{Mailbox, Stats};
+pub use self::trace::{ChannelTrace, Severity, TRACE_EVENTS, TraceChild, TraceEvent};
 pub use self::tracked::TrackedChannel;
 use crate::client::Channel;
 use crate::rt;
@@ -115,6 +117,55 @@ struct NewEntry {
     target: String,
     local: Option<SocketAddr>,
     remote: Option<SocketAddr>,
+    security: Option<Security>,
+}
+
+impl NewEntry {
+    fn new(
+        kind: Kind,
+        parent: Option<u64>,
+        name: String,
+        target: String,
+        local: Option<SocketAddr>,
+        remote: Option<SocketAddr>,
+    ) -> Self {
+        NewEntry {
+            kind,
+            parent,
+            name,
+            target,
+            local,
+            remote,
+            security: None,
+        }
+    }
+}
+
+/// The security of a socket: its TLS session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Security {
+    /// The negotiated cipher suite, by its standard name.
+    pub cipher_suite: String,
+    /// The certificate this end presented (DER), when known.
+    pub local_certificate: Option<Vec<u8>>,
+    /// The certificate the peer presented (DER), if it did.
+    pub remote_certificate: Option<Vec<u8>>,
+}
+
+impl Security {
+    /// A TLS session with `cipher_suite`.
+    pub fn tls(
+        cipher_suite: impl Into<String>,
+        local_certificate: Option<Vec<u8>>,
+        remote_certificate: Option<Vec<u8>>,
+    ) -> Self {
+        Security {
+            cipher_suite: cipher_suite.into(),
+            local_certificate,
+            remote_certificate,
+        }
+    }
 }
 
 struct Entry {
@@ -143,6 +194,8 @@ pub struct ServerInfo {
     pub calls: CallStats,
     /// The sockets it listens on.
     pub listen_sockets: Vec<EntityRef>,
+    /// Its recent events.
+    pub trace: ChannelTrace,
 }
 
 /// A channel or subchannel, as channelz reports it.
@@ -163,6 +216,8 @@ pub struct ChannelInfo {
     pub subchannels: Vec<EntityRef>,
     /// Its connections.
     pub sockets: Vec<EntityRef>,
+    /// Its recent events.
+    pub trace: ChannelTrace,
 }
 
 /// A socket, as channelz reports it.
@@ -177,6 +232,8 @@ pub struct SocketInfo {
     pub remote: Option<SocketAddr>,
     /// Its streams and messages.
     pub stats: SocketStats,
+    /// Its TLS session, when it has one.
+    pub security: Option<Security>,
 }
 
 /// One page of a listing.
@@ -197,6 +254,7 @@ struct Plan {
     target: String,
     local: Option<SocketAddr>,
     remote: Option<SocketAddr>,
+    security: Option<Security>,
     children: Vec<(Kind, EntityRef)>,
     mailbox: Arc<Mailbox>,
 }
@@ -225,6 +283,7 @@ impl Plan {
             target: entry.new.target.clone(),
             local: entry.new.local,
             remote: entry.new.remote,
+            security: entry.new.security.clone(),
             children,
             mailbox: entry.mailbox.clone(),
         })
@@ -247,9 +306,10 @@ impl Plan {
 
     fn server(&self, stats: Stats) -> Option<ServerInfo> {
         match (self.kind, stats) {
-            (Kind::Server, Stats::Calls(calls, _)) => Some(ServerInfo {
+            (Kind::Server, Stats::Calls(calls, _, trace)) => Some(ServerInfo {
                 id: self.entity(),
                 calls,
+                trace,
                 listen_sockets: self.children(Kind::ListenSocket),
             }),
             _ => None,
@@ -258,7 +318,8 @@ impl Plan {
 
     fn channel(&self, kind: Kind, stats: Stats) -> Option<ChannelInfo> {
         match stats {
-            Stats::Calls(calls, state) if self.kind == kind => Some(ChannelInfo {
+            Stats::Calls(calls, state, trace) if self.kind == kind => Some(ChannelInfo {
+                trace,
                 id: self.entity(),
                 target: self.target.clone(),
                 state,
@@ -277,6 +338,7 @@ impl Plan {
                 id: self.entity(),
                 local: self.local,
                 remote: self.remote,
+                security: self.security.clone(),
                 stats,
             }),
             _ => None,
@@ -343,6 +405,12 @@ impl Channelz {
             },
         );
         id
+    }
+
+    fn set_security(&self, id: u64, security: Security) {
+        if let Some(entry) = self.shared.lock().entries.get_mut(&id) {
+            entry.new.security = Some(security);
+        }
     }
 
     fn remove(&self, id: u64) {

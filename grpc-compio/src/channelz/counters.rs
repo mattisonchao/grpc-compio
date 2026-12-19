@@ -63,6 +63,10 @@ pub struct SocketStats {
     pub last_message_sent: Option<SystemTime>,
     /// When a message was last received.
     pub last_message_received: Option<SystemTime>,
+    /// The most concurrent streams the peer allows, once it has said.
+    pub peer_max_concurrent_streams: Option<u32>,
+    /// The HTTP/2 error code of the GOAWAY the peer sent, if it sent one.
+    pub received_goaway: Option<u32>,
 }
 
 /// The call counters of one server, channel or subchannel.
@@ -122,6 +126,8 @@ pub struct SocketCounters {
     last_remote_stream: Cell<Option<Instant>>,
     last_sent: Cell<Option<Instant>>,
     last_received: Cell<Option<Instant>>,
+    peer_max_streams: Cell<Option<u32>>,
+    goaway: Cell<Option<u32>>,
 }
 
 impl SocketCounters {
@@ -167,6 +173,16 @@ impl SocketCounters {
         bump(&self.keepalives_sent);
     }
 
+    /// The peer allows at most `max` concurrent streams.
+    pub fn set_peer_max_concurrent_streams(&self, max: Option<u32>) {
+        self.peer_max_streams.set(max);
+    }
+
+    /// The peer sent a GOAWAY with this HTTP/2 error code.
+    pub fn goaway_received(&self, code: u32) {
+        self.goaway.set(Some(code));
+    }
+
     /// The counters as they are now.
     pub fn stats(&self) -> SocketStats {
         let clock = Clock::now();
@@ -181,6 +197,8 @@ impl SocketCounters {
             last_remote_stream_created: clock.wall(self.last_remote_stream.get()),
             last_message_sent: clock.wall(self.last_sent.get()),
             last_message_received: clock.wall(self.last_received.get()),
+            peer_max_concurrent_streams: self.peer_max_streams.get(),
+            received_goaway: self.goaway.get(),
         }
     }
 }
@@ -191,20 +209,20 @@ fn bump(counter: &Cell<u64>) {
 
 /// The runtime's clock and the wall clock read together, to turn runtime
 /// instants into wall-clock times.
-struct Clock {
+pub(crate) struct Clock {
     now: Instant,
     wall: SystemTime,
 }
 
 impl Clock {
-    fn now() -> Self {
+    pub(crate) fn now() -> Self {
         Clock {
             now: rt::now(),
             wall: SystemTime::now(),
         }
     }
 
-    fn wall(&self, at: Option<Instant>) -> Option<SystemTime> {
+    pub(crate) fn wall(&self, at: Option<Instant>) -> Option<SystemTime> {
         let ago = self.now.saturating_duration_since(at?);
         Some(self.wall.checked_sub(ago).unwrap_or(SystemTime::UNIX_EPOCH))
     }

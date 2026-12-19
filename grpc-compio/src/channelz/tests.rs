@@ -165,3 +165,73 @@ fn answers_from_another_thread() {
         });
     }
 }
+
+#[test]
+fn traces_creation_state_changes_and_children() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let channel = channelz.channel("dns:///t");
+        channel.set_state(ConnectivityState::Connecting);
+        channel.set_state(ConnectivityState::Connecting);
+        channel.set_state(ConnectivityState::TransientFailure);
+        let sub = channel.subchannel("10.0.0.1:1");
+        let sub_id = sub.id();
+        drop(sub);
+        channel.trace(Severity::Error, "resolver failed");
+
+        let info = channelz.get_channel(channel.id()).await.unwrap();
+        let events: Vec<_> = info
+            .trace
+            .events
+            .iter()
+            .map(|e| (e.description.as_str(), e.severity))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                ("Channel created", Severity::Info),
+                ("Connectivity state changed to CONNECTING", Severity::Info),
+                (
+                    "Connectivity state changed to TRANSIENT_FAILURE",
+                    Severity::Warning
+                ),
+                ("Child subchannel created", Severity::Info),
+                ("Child subchannel deleted", Severity::Info),
+                ("resolver failed", Severity::Error),
+            ]
+        );
+        assert_eq!(info.trace.events_logged, 6);
+        match &info.trace.events[3].child {
+            Some(TraceChild::Subchannel(child)) => assert_eq!(child.id, sub_id),
+            other => panic!("{other:?}"),
+        }
+
+        let server = channelz.server("s");
+        server.trace(Severity::Info, "serving");
+        let info = channelz.get_server(server.id()).await.unwrap();
+        assert_eq!(info.trace.events.len(), 2);
+        assert_eq!(info.trace.events[0].description, "Server created");
+    });
+}
+
+#[test]
+fn sockets_report_security_and_peer_limits() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let server = channelz.server("s");
+        let socket = server.socket(None, None);
+        socket.set_security(Security::tls(
+            "TLS13_AES_128_GCM_SHA256",
+            None,
+            Some(vec![1, 2, 3]),
+        ));
+        socket.counters().set_peer_max_concurrent_streams(Some(100));
+        socket.counters().goaway_received(0);
+        let info = channelz.get_socket(socket.id()).await.unwrap();
+        let security = info.security.unwrap();
+        assert_eq!(security.cipher_suite, "TLS13_AES_128_GCM_SHA256");
+        assert_eq!(security.remote_certificate, Some(vec![1, 2, 3]));
+        assert_eq!(info.stats.peer_max_concurrent_streams, Some(100));
+        assert_eq!(info.stats.received_goaway, Some(0));
+    });
+}
