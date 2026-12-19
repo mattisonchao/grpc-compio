@@ -94,6 +94,37 @@ while let Some(note) = replies.message().await? { /* ... */ }
 - In a bidi call the request stream is sent by its own task on the same core, so you can read replies while it sends. It stops when the response `Streaming` is dropped.
 - A streaming response's trailers come from `replies.trailers().await` once the messages have ended.
 
+## Per-message options
+
+A stream item can carry `WriteOptions`, as gRPC C++'s `Write(msg, options)` and `WriteLast`: send `Outgoing::new(message, options)` where you would send the message. Every message converts into an `Outgoing` with the defaults, so plain streams need nothing, and a stream can mix both (`.map(Outgoing::from)`). The options are part of the item, so they survive `.map`, boxing and any other wrapping.
+
+| Option | Effect |
+|---|---|
+| `with_no_compression()` | The message goes uncompressed (flag off) in a call that compresses |
+| `with_last_message()` | Nothing after it is read. On a client the request ends with it, END_STREAM on its DATA frame; on a server the call ends with OK, the message going out with the trailers |
+
+```rust
+use futures_util::StreamExt;
+use grpc_compio::codec::{Outgoing, WriteOptions};
+use grpc_compio::codegen::BoxStream;
+
+// Client: the stream stays open, the last message still ends the request.
+let last = WriteOptions::new().with_last_message();
+let notes = futures_util::stream::iter([Outgoing::from(first), Outgoing::new(bye, last)])
+    .chain(futures_util::stream::pending());
+let mut replies = client.route_chat(notes).await?.into_inner();
+
+// Server: a response stream of `Result<Outgoing<RouteNote>, Status>`,
+// boxed or not.
+type RouteChatStream = BoxStream<Outgoing<RouteNote>>;
+Ok(Response::new(Box::pin(answers))) // items: Ok(Outgoing::new(note, options))
+```
+
+- A request stream that is already at its end when its last message is sent ends on that message's DATA frame anyway, as does a unary request.
+- Generated servers with default stubs return `BoxStream<Resp>`, whose items can't carry options: declare the stream type (`type AStream = BoxStream<Outgoing<Resp>>`) to use them.
+- Give an empty stream its item type (`stream::empty::<Result<Resp, Status>>()`): it is no longer inferred from the method.
+- On a raw `ClientStream`, `send_last_message(bytes)` sends a message and ends the request on its frame.
+
 ## Flow control
 
 Request data is read off the connection as it arrives, but its HTTP/2 window is given back only when the handler takes a message. The same holds on the client for response messages.

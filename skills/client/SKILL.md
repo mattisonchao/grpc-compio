@@ -45,8 +45,27 @@ let (a, b) = futures_util::join!(
 | `user_agent` | `grpc-compio/<version>` | Prefix for the user agent |
 | `tls_config` | none | TLS with a `ClientTlsConfig` (`tls` feature) |
 | `http3` | false | Calls over HTTP/3 (`http3` feature, TLS only) |
+| `authority` | the URI's | `:authority` every call carries (see [Authority](#authority)) |
 
 A server GOAWAY with `too_many_pings` doubles the keep-alive interval, as gRFC A8 asks.
+
+## Authority
+
+Calls carry the target's `host:port` as `:authority` (a resolver target's first address). Behind a proxy or ingress that routes by virtual host, change it per channel or per call, as gRPC C++'s default authority and `ClientContext::set_authority`, and tonic's `Endpoint::origin` and `with_origin`:
+
+```rust
+let endpoint = Endpoint::from_static("http://10.0.0.7:8080")
+    .authority("api.example.com".parse()?); // every call on the channel
+
+let mut request = Request::new(HelloRequest { name: "x".into() });
+request.set_authority("tenant-a.example.com".parse()?); // this call only
+```
+
+- Only the header changes: connections go to the URI's address, and over TLS the server name sent and checked stays `ClientTlsConfig::domain_name`, else the URI's host. Set `domain_name` too when the certificate names the authority.
+- Over TLS, a call's own authority must be that checked name or one the server's certificate is valid for; any other fails with `Unauthenticated` before it is sent, as in gRPC C++. The channel's default is not checked.
+- The default applies on HTTP/3 and to a resolver's template endpoint. A `CoreAwareChannel`'s calls to core ports keep the channel's authority, not the core port.
+- Call credentials name the service by the channel's authority. With xDS, `XdsResolver::with_authority` matches virtual hosts by the same authority.
+- The server reads it with `Call::authority()`.
 
 ## Balancing and resolvers
 

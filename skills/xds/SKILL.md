@@ -63,6 +63,8 @@ let channel = Channel::balanced(Endpoint::from_static("http://my-service"), reso
 # }
 ```
 
+Virtual hosts are matched against the service name (`my-service`). A channel whose calls carry another authority (`Endpoint::authority`) matches by that one instead with `XdsResolver::with_authority(&client, target, "api.example.com")`, as gRPC uses the channel's default authority.
+
 A minimal bootstrap:
 
 ```json

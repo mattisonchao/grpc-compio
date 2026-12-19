@@ -75,7 +75,7 @@ Compression is per message: each message carries its own compressed flag, so a s
 | Corrupt compressed data | `INTERNAL` |
 | Compressed flag set but no `grpc-encoding` | `INTERNAL` |
 
-## Sending one response plain
+## Sending one message plain
 
 A handler can skip compression for its single reply (unary and client-streaming methods):
 
@@ -85,6 +85,19 @@ reply.disable_compression();
 Ok(reply)
 ```
 
-Messages of a server stream follow the server's setting.
+In a stream, each message can go plain on its own, as gRPC C++'s `WriteOptions::set_no_compression`: send it as `Outgoing::new(message, options)`, an item that pairs the message with its `WriteOptions`. It works in request streams on a client and response streams on a server, generated code and boxed streams included; see the `streaming` skill.
+
+```rust
+use grpc_compio::codec::{Outgoing, WriteOptions};
+
+let plain = WriteOptions::new().with_no_compression();
+let replies = futures_util::stream::iter([
+    Ok(Outgoing::new(already_compressed_blob, plain)),
+    Ok(Outgoing::from(summary)),
+]);
+Ok(Response::new(replies))
+```
+
+The message goes out with its compressed flag off; the call's `grpc-encoding` stays, which gRPC allows. Other messages follow the client's or server's setting.
 
 API: [`CompressionEncoding`](https://docs.rs/grpc-compio/latest/grpc_compio/codec/enum.CompressionEncoding.html).
