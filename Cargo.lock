@@ -885,7 +885,7 @@ dependencies = [
 name = "grpc-compio"
 version = "0.7.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "compio",
  "compio-io",
@@ -981,7 +981,7 @@ dependencies = [
 name = "grpc-compio-logging"
 version = "0.7.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "grpc-compio",
  "grpc-compio-build",
@@ -1053,7 +1053,7 @@ version = "0.7.0"
 name = "grpc-compio-xds"
 version = "0.7.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "futures-core",
  "grpc-compio",
