@@ -151,7 +151,13 @@ impl LoadBalancer for GracefulSwitch {
         let name = update.config.name();
         let ids: Vec<EndpointId> = match &update.endpoints {
             Ok(list) => list.iter().map(|e| e.id).collect(),
-            Err(_) => self.states.keys().copied().collect(),
+            Err(_) => {
+                // In order: a new child hears the states in this order, and
+                // a map's own order differs from run to run.
+                let mut ids: Vec<EndpointId> = self.states.keys().copied().collect();
+                ids.sort_unstable();
+                ids
+            }
         };
         if update.endpoints.is_ok() {
             self.states.retain(|id, _| ids.contains(id));
