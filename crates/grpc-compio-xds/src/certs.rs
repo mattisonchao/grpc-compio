@@ -95,7 +95,10 @@ impl Providers {
         tls: &crate::resource::cluster::UpstreamTls,
     ) -> Result<TransportSecurity, String> {
         use crate::resource::cluster::RootCerts;
-        // System roots are the OS trust store.
+        // System roots are gRPC's default roots (the OS trust store, unless
+        // GRPC_DEFAULT_SSL_ROOTS_FILE_PATH names others), as in gRPC C++. A
+        // provider's roots are the only ones: never the defaults, even while
+        // it has none.
         let (roots, system) = match &tls.roots {
             RootCerts::Provider(p) => (Some(self.get(&p.instance_name)?), false),
             RootCerts::System => (None, true),
@@ -113,7 +116,7 @@ impl Providers {
         let matchers = SanMatchers::new(tls.san_matchers.iter().map(san_matcher));
         let config = ClientTlsConfig::new()
             .certificate_provider(combined)
-            .native_roots(system)
+            .default_roots(system)
             .server_name_check(matchers);
         TransportSecurity::new(config).map_err(|e| e.to_string())
     }

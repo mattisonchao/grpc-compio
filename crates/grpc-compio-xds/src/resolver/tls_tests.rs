@@ -322,8 +322,8 @@ fn a_cluster_whose_tls_cannot_be_built_is_an_error() {
     });
 }
 
-/// System root certificates are the OS trust store: the endpoints get TLS
-/// that trusts it, and so not the test CA.
+/// System root certificates are gRPC's default roots (here the OS trust
+/// store): the endpoints get TLS that trusts them, and so not the test CA.
 #[test]
 fn system_root_certificates_are_the_os_trust_store() {
     let pki = pki("system");
