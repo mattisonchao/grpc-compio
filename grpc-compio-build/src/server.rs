@@ -47,6 +47,7 @@ pub(crate) fn generate_internal<T: Service>(
     let server_trait = quote::format_ident!("{}", service.name());
     let server_mod = quote::format_ident!("{}_server", naive_snake_case(service.name()));
     let methods = generate_methods(service, emit_package, &server_trait);
+    let call_types = generate_call_types(service, emit_package);
     let trait_attributes = attributes.for_trait(service.name());
     let generated_trait = generate_trait(
         service,
@@ -144,6 +145,13 @@ pub(crate) fn generate_internal<T: Service>(
             }
 
             impl<T: #server_trait> grpc_compio::server::Service for #server_service<T> {
+                fn call_type(&self, method: &str) -> Option<grpc_compio::service::CallType> {
+                    match method {
+                        #call_types
+                        _ => None,
+                    }
+                }
+
                 async fn call(&self, call: grpc_compio::server::Call) -> grpc_compio::Status {
                     match call.method() {
                         #methods
@@ -337,5 +345,25 @@ fn generate_methods<T: Service>(
         });
     }
 
+    stream
+}
+
+/// The match arms of the generated `Service::call_type`: each method's
+/// kind.
+fn generate_call_types<T: Service>(service: &T, emit_package: bool) -> TokenStream {
+    let mut stream = TokenStream::new();
+    for method in service.methods() {
+        let path = format_method_path(service, method, emit_package);
+        let method_path = Lit::Str(LitStr::new(&path, Span::call_site()));
+        let kind = match (method.client_streaming(), method.server_streaming()) {
+            (false, false) => quote!(Unary),
+            (false, true) => quote!(ServerStreaming),
+            (true, false) => quote!(ClientStreaming),
+            (true, true) => quote!(BidiStreaming),
+        };
+        stream.extend(quote! {
+            #method_path => Some(grpc_compio::service::CallType::#kind),
+        });
+    }
     stream
 }
