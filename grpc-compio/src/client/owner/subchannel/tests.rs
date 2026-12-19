@@ -354,8 +354,11 @@ fn drain_while_backing_off_stays_idle() {
 #[test]
 fn keep_alive_sleeps_while_no_call_is_open() {
     let mut h = H::ready(keep_alive(false));
-    assert_eq!(h.timeout(), None);
-    assert!(h.advance(60 * SEC).is_empty());
+    // It looks every interval, and sends nothing while no call is open.
+    for n in 1..=6 {
+        assert_eq!(h.timeout(), Some(n * 10 * SEC));
+        assert!(h.advance(10 * SEC).is_empty());
+    }
 }
 
 #[test]
@@ -394,17 +397,71 @@ fn an_unanswered_ping_closes_the_connection_with_the_keep_alive_reason() {
 }
 
 #[test]
-fn keep_alive_goes_dormant_when_the_last_call_ends() {
+fn keep_alive_stops_pinging_when_the_last_call_ends() {
     let mut h = H::ready(keep_alive(false));
     h.open(1);
     h.end(1);
-    // Due at 10 s, but nothing is open then: no ping, and no timer after.
+    // Due at 10 s, but nothing is open then: no ping.
     assert!(h.advance(10 * SEC).is_empty());
-    assert_eq!(h.timeout(), None);
-    // The next call starts it again.
+    assert_eq!(h.timeout(), Some(20 * SEC));
+    // A call opened since: the next look pings.
     h.now += 5 * SEC;
     h.open(1);
-    assert_eq!(h.timeout(), Some(25 * SEC));
+    assert_eq!(h.advance(5 * SEC), ["ping 1"]);
+}
+
+#[test]
+fn reads_push_the_next_ping_back() {
+    let mut h = H::ready(keep_alive(false));
+    h.open(1);
+    h.now += 7 * SEC;
+    let at = h.now;
+    assert!(h.ev(Event::Activity { conn: 1, at }).is_empty());
+    assert_eq!(h.timeout(), Some(17 * SEC));
+    // An older read changes nothing.
+    let at = h.start + SEC;
+    h.ev(Event::Activity { conn: 1, at });
+    assert_eq!(h.timeout(), Some(17 * SEC));
+    assert!(h.advance(10 * SEC - MS).is_empty());
+    assert_eq!(h.advance(MS), ["ping 1"]);
+    // While a ping is out, reads don't move its deadline.
+    let at = h.now;
+    h.ev(Event::Activity { conn: 1, at });
+    assert_eq!(h.timeout(), Some(22 * SEC));
+}
+
+#[test]
+fn load_sets_the_stream_count() {
+    let mut h = H::ready(scaling(2));
+    h.limit(1, 2);
+    assert!(
+        h.ev(Event::Load {
+            conn: 1,
+            streams: 2
+        })
+        .is_empty()
+    );
+    assert_eq!(h.sc.load(1), Some((2, 2)));
+    assert_eq!(h.ev(Event::StreamWanted), ["dial 2"]);
+    h.done(2);
+    h.ev(Event::GoAway {
+        conn: 1,
+        too_many_pings: false,
+    });
+    assert!(
+        h.ev(Event::Load {
+            conn: 1,
+            streams: 1
+        })
+        .is_empty()
+    );
+    assert_eq!(
+        h.ev(Event::Load {
+            conn: 1,
+            streams: 0
+        }),
+        ["close 1: Unavailable the connection drained"]
+    );
 }
 
 #[test]

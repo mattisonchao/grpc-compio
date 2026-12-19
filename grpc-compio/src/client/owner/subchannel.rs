@@ -62,6 +62,12 @@ pub(crate) enum Event {
     StreamOpened { conn: ConnId },
     /// A stream on `conn` ended.
     StreamClosed { conn: ConnId },
+    /// `conn` has `streams` open now: for a driver that reads the count
+    /// from its transport instead of seeing each stream.
+    Load { conn: ConnId, streams: u32 },
+    /// Something was last read on `conn` at `at`: the next keep-alive PING
+    /// waits a full interval from then.
+    Activity { conn: ConnId, at: Instant },
     /// The answer to the last PING on `conn` came.
     PingAcked { conn: ConnId },
     /// The server sent GOAWAY on `conn`: no new streams there. With
@@ -159,9 +165,6 @@ struct Up {
 enum Ping {
     /// No keep-alive.
     Off,
-    /// Keep-alive is on, but nothing to keep alive: no calls, and not
-    /// `while_idle`. The next stream starts the timer.
-    Dormant,
     /// The next PING goes out at this time.
     Due(Instant),
     /// A PING is out; its answer must come by this time.
@@ -240,7 +243,7 @@ impl Subchannel {
             Phase::Dialing { deadline } => Some(*deadline),
             Phase::Up(up) => match up.ping {
                 Ping::Due(at) | Ping::Awaiting(at) => Some(at),
-                Ping::Off | Ping::Dormant => None,
+                Ping::Off => None,
             },
         });
         conns
@@ -267,28 +270,28 @@ impl Subchannel {
                 }
             }
             Event::StreamOpened { conn } => {
-                let interval = self.keep_alive_interval;
                 if let Some(up) = self.up_mut(conn) {
                     up.streams = up.streams.saturating_add(1);
-                    if let (Ping::Dormant, Some(interval)) = (up.ping, interval) {
-                        up.ping = Ping::Due(now + interval);
-                    }
                 }
             }
             Event::StreamClosed { conn } => {
-                let drained = match self.up_mut(conn) {
-                    Some(up) => {
-                        up.streams = up.streams.saturating_sub(1);
-                        up.draining && up.streams == 0
-                    }
-                    None => false,
-                };
-                if drained {
-                    self.remove(conn);
-                    out.push(Action::Close {
-                        conn,
-                        status: drained_status(),
-                    });
+                if let Some(up) = self.up_mut(conn) {
+                    up.streams = up.streams.saturating_sub(1);
+                }
+                self.close_if_drained(conn, out);
+            }
+            Event::Load { conn, streams } => {
+                if let Some(up) = self.up_mut(conn) {
+                    up.streams = streams;
+                }
+                self.close_if_drained(conn, out);
+            }
+            Event::Activity { conn, at } => {
+                let interval = self.keep_alive_interval;
+                if let (Some(up), Some(interval)) = (self.up_mut(conn), interval)
+                    && let Ping::Due(due) = up.ping
+                {
+                    up.ping = Ping::Due(due.max(at + interval));
                 }
             }
             Event::PingAcked { conn } => {
@@ -317,6 +320,20 @@ impl Subchannel {
             Event::Tick => self.tick(now, out),
         }
         self.settle(now, out);
+    }
+
+    /// Closes `conn` if it is draining and its last stream has ended.
+    fn close_if_drained(&mut self, conn: ConnId, out: &mut Vec<Action>) {
+        if self
+            .up_mut(conn)
+            .is_some_and(|up| up.draining && up.streams == 0)
+        {
+            self.remove(conn);
+            out.push(Action::Close {
+                conn,
+                status: drained_status(),
+            });
+        }
     }
 
     fn connect(&mut self, now: Instant, out: &mut Vec<Action>) {
@@ -369,10 +386,9 @@ impl Subchannel {
     }
 
     fn dial_succeeded(&mut self, conn: ConnId, now: Instant, out: &mut Vec<Action>) {
-        let ping = match (self.config.keep_alive, self.keep_alive_interval) {
-            (Some(k), Some(interval)) if k.while_idle => Ping::Due(now + interval),
-            (Some(_), _) => Ping::Dormant,
-            (None, _) => Ping::Off,
+        let ping = match self.keep_alive_interval {
+            Some(interval) => Ping::Due(now + interval),
+            None => Ping::Off,
         };
         let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) else {
             // Dialed after it was given up (closed, or timed out).
@@ -501,7 +517,11 @@ impl Subchannel {
                             up.ping = Ping::Awaiting(now + wait);
                             out.push(Action::SendPing { conn: id });
                         } else {
-                            up.ping = Ping::Dormant;
+                            // Nothing to keep alive: look again an interval
+                            // later. (A driver can't cheaply see each
+                            // stream open, so there is no waking on one.)
+                            let interval = self.keep_alive_interval.unwrap_or_default();
+                            up.ping = Ping::Due(now + interval);
                         }
                     }
                     Ping::Awaiting(at) if at <= now => {
