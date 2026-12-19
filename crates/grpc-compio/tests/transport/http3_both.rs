@@ -288,13 +288,14 @@ impl grpc_compio::service::ClientLayer for ClientAdds {
 /// Layers and hooks work the same on HTTP/3 as on h2, on both sides.
 #[test]
 fn layers_and_hooks_work_over_http3() {
-    rt::block_on(async {
+    rt::test(|| async {
         let pki = certs::Pki::new();
         let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
             .await
             .unwrap();
         let addr = listener.local_addr().unwrap();
-        let socket = std::net::UdpSocket::bind(addr).unwrap();
+        // A compio socket, which compio-sim can simulate.
+        let socket = compio::net::UdpSocket::bind(addr).await.unwrap();
         let stop = Trigger::default();
         let server_ends = Rc::default();
         let mut server = Server::builder()
@@ -302,8 +303,11 @@ fn layers_and_hooks_work_over_http3() {
             .unwrap()
             .layer(ServerAdds(Rc::clone(&server_ends)));
         let router = server.add_service(Svc::default());
-        let serving =
-            rt::spawn(router.serve_with_http3_listeners(listener, socket, stop.clone().wait()));
+        let serving = rt::spawn(router.serve_with_http3_compio_listeners(
+            listener,
+            socket,
+            stop.clone().wait(),
+        ));
         let running = Running {
             addr,
             client_tls: pki.client(),
