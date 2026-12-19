@@ -8,7 +8,7 @@
 //! PROTOCOL-HTTP2.md. gRPC C++, grpc-go and tonic were seen to give the same
 //! codes, except where a test says otherwise.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -308,3 +308,76 @@ fn a_call_lost_to_goaway_is_unavailable() {
         assert_eq!(calls.get(), 1, "the call was not sent again");
         c.inner().close();
     });
+}
+/// What [`record_streams`] saw: the `grpc-timeout` of each stream.
+type Streams = Rc<RefCell<Vec<Option<String>>>>;
+
+/// A server that records each stream it gets and answers it OK, with an
+/// empty message.
+async fn record_streams(streams: Streams) -> std::net::SocketAddr {
+    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt::spawn(async move {
+        while let Ok((io, _)) = listener.accept().await {
+            let streams = streams.clone();
+            rt::spawn(async move {
+                let Ok(mut conn) = h2::server::handshake(io).await else {
+                    return;
+                };
+                while let Some(Ok((request, mut respond))) = conn.accept().await {
+                    let timeout = request.headers().get("grpc-timeout");
+                    let timeout = timeout.map(|v| v.to_str().unwrap().to_owned());
+                    streams.borrow_mut().push(timeout);
+                    let response = http::Response::builder()
+                        .status(200)
+                        .header("content-type", "application/grpc")
+                        .body(())
+                        .unwrap();
+                    // The client may have reset the stream already.
+                    let Ok(mut send) = respond.send_response(response, false) else {
+                        continue;
+                    };
+                    let _ = send.send_data(common::framed(&[]), false);
+                    let mut trailers = http::HeaderMap::new();
+                    trailers.insert("grpc-status", "0".parse().unwrap());
+                    let _ = send.send_trailers(trailers);
+                }
+            })
+            .detach();
+        }
+    })
+    .detach();
+    addr
+}
+
+/// A call whose deadline has passed before it starts fails with
+/// DEADLINE_EXCEEDED and should send nothing, even on a ready connection.
+///
+/// grpc-compio fails the call, but on a ready connection it still opens a
+/// stream (with `grpc-timeout: 0n`), which the server then refuses.
+#[test]
+#[ignore = "a call whose deadline has passed still opens a stream on a ready connection"]
+fn a_passed_deadline_sends_no_stream() {
+    rt::test(|| async {
+        let streams = Streams::default();
+        let c = client(record_streams(streams.clone()).await);
+        let call = |timeout: Duration| {
+            let mut request = Request::new(Msg::default());
+            request.set_timeout(timeout);
+            c.unary(request, "/test.Wire/ok", Codec::default())
+        };
+        call(Duration::from_secs(5)).await.unwrap();
+        assert_eq!(streams.borrow().len(), 1);
+        let status = call(Duration::ZERO).await.unwrap_err();
+        assert_eq!(status.code(), Code::DeadlineExceeded, "{status:?}");
+        rt::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            streams.borrow().len(),
+            1,
+            "no stream for the expired call: {streams:?}"
+        );
+        c.inner().close();
+    });
+}
