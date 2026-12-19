@@ -35,6 +35,8 @@ More in [the architecture overview](skills/architecture/SKILL.md).
 
 grpc-compio speaks the standard gRPC protocol over HTTP/2, and HTTP/3 (gRFC G2) where both sides support it. Every release runs gRPC's interop test cases in both directions against gRPC C++, grpc-go, tonic and grpc-rust. See [compatibility](skills/reference/compatibility.md) for the matrix.
 
+Platforms: Linux (x86_64 and arm64, io_uring with a polling fallback) and macOS (kqueue). Windows isn't supported yet: serving on every core relies on `SO_REUSEPORT`, and some transports are Unix-only.
+
 ### Features
 
 Grouped as in gRPC's own guides.
@@ -79,7 +81,7 @@ prost = "0.14"
 grpc-compio-build = "0.1"
 ```
 
-Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use.
+Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use. `client` and `server` are on by default; to build one side only, set `default-features = false` and list `client` or `server` with `prost`, `io-uring` and `polling`. See [cargo features](skills/reference/cargo-features.md).
 
 Next: [getting started](skills/getting-started/SKILL.md) builds a server and a client, and every [skill](skills/README.md) comes with runnable code.
 
