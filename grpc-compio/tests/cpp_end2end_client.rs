@@ -246,8 +246,6 @@ fn cpp_max_concurrent_streams_timeout_on_second() {
 // server's SETTINGS. The server refuses it (REFUSED_STREAM), which gRPC
 // retries transparently, since the server never saw it.
 #[test]
-#[ignore = "a stream the server refuses (REFUSED_STREAM) fails the call UNAVAILABLE \
-            instead of being retried; under the simulator, seed 10"]
 fn cpp_max_concurrent_streams_timeout_on_second_before_settings() {
     rt::test(|| timeout_on_second(false));
 }
