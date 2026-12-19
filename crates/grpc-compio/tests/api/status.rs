@@ -24,18 +24,41 @@ fn message_bad_percent_is_lenient() {
     assert_eq!(Status::from_header_map(&h).unwrap().message(), "%zz");
 }
 
+/// As gRPC C++ reads `grpc-status`: a number gRPC doesn't define is
+/// UNKNOWN and keeps the peer's message; a value that isn't a valid number
+/// is INTERNAL with a message of its own; a number written with a sign,
+/// leading zeros or spaces is still that code.
 #[test]
 fn unknown_status_code_maps_to_unknown_and_a_non_number_to_internal() {
     for (v, code) in [
         ("99", Code::Unknown),
-        ("01", Code::Unknown),
+        ("01", Code::Cancelled),
+        ("+5", Code::NotFound),
+        (" 7 ", Code::PermissionDenied),
         ("abc", Code::Internal),
         ("-1", Code::Internal),
         ("", Code::Internal),
+        ("2147483647", Code::Internal),
     ] {
         let mut h = http::HeaderMap::new();
         h.insert("grpc-status", v.parse().unwrap());
-        assert_eq!(Status::from_header_map(&h).unwrap().code(), code, "{v:?}");
+        h.insert("grpc-message", "why".parse().unwrap());
+        h.insert("grpc-status-details-bin", "AQI=".parse().unwrap());
+        h.insert("x-other", "1".parse().unwrap());
+        let status = Status::from_header_map(&h).unwrap();
+        assert_eq!(status.code(), code, "{v:?}");
+        assert_eq!(status.metadata().get("x-other").unwrap(), "1", "{v:?}");
+        if code == Code::Internal {
+            assert_ne!(status.message(), "why", "{v:?}");
+            assert!(
+                status.message().contains("grpc-status"),
+                "{v:?}: {status:?}"
+            );
+            assert!(status.details().is_empty(), "{v:?}");
+        } else {
+            assert_eq!(status.message(), "why", "{v:?}");
+            assert_eq!(status.details(), [1, 2], "{v:?}");
+        }
     }
 }
 

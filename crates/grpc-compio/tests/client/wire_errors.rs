@@ -39,7 +39,9 @@ type Codec = ProstCodec<Msg, Msg>;
 ///   `grpc-status`, as Trailers-Only or in trailers after a message;
 /// - `content-type-none`, `content-type-html`: a message and an OK status,
 ///   under no content type or `text/html`;
-/// - `status-<v>`: Trailers-Only with `grpc-status: <v>`;
+/// - `status-<v>`: Trailers-Only with `grpc-status: <v>` and
+///   `grpc-message: why`; `trailers-status-<v>` the same in trailers after a
+///   message;
 /// - `reset-<n>`: RST_STREAM with error code n.
 fn answer(method: &str, respond: &mut h2::server::SendResponse<Bytes>) {
     let head = |status: u16, headers: &[(&str, &str)]| {
@@ -73,7 +75,17 @@ fn answer(method: &str, respond: &mut h2::server::SendResponse<Bytes>) {
         return;
     }
     if let Some(value) = method.strip_prefix("status-") {
-        let _ = respond.send_response(head(200, &[GRPC, ("grpc-status", value)]), true);
+        let headers = [GRPC, ("grpc-status", value), ("grpc-message", "why")];
+        let _ = respond.send_response(head(200, &headers), true);
+        return;
+    }
+    if let Some(value) = method.strip_prefix("trailers-status-") {
+        let mut send = respond.send_response(head(200, &[GRPC]), false).unwrap();
+        let _ = send.send_data(common::framed(&[]), false);
+        let mut trailers = http::HeaderMap::new();
+        trailers.insert("grpc-status", value.parse().unwrap());
+        trailers.insert("grpc-message", "why".parse().unwrap());
+        let _ = send.send_trailers(trailers);
         return;
     }
     match method {
@@ -245,10 +257,13 @@ fn a_response_content_type_not_grpcs_is_unknown() {
     });
 }
 
-/// A `grpc-status` that is a number but no code gRPC defines is UNKNOWN;
-/// one that isn't a number is INTERNAL, as gRPC C++ was seen to read `17`
-/// and `abc`. (tonic gives UNKNOWN for both; grpc-go UNKNOWN for `abc` and
-/// code 17 as is.)
+/// `grpc-status` is read as gRPC C++ 1.86.1 was seen to read it. A number
+/// gRPC doesn't define is UNKNOWN with the peer's message; a number with
+/// leading zeros or a `+` is that code; a value that isn't a number, is
+/// negative or is 2147483647 or more is INTERNAL with a message of
+/// grpc-compio's own. (tonic gives UNKNOWN with the peer's message for all
+/// but the plain codes; grpc-go UNKNOWN for a non-number, and numbers
+/// outside the defined codes as they are.)
 #[test]
 fn an_unknown_grpc_status_is_unknown_and_an_unparseable_one_internal() {
     rt::test(|| async {
