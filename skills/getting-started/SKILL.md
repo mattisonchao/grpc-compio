@@ -24,12 +24,12 @@ cargo run -p skill-getting-started --bin helloworld-client   # in a second termi
 
 ```toml
 [dependencies]
-grpc-compio = "0.5"
+grpc-compio = "0.6"
 compio = { version = "0.19", features = ["macros"] }
 prost = "0.14"
 
 [build-dependencies]
-grpc-compio-build = "0.5"
+grpc-compio-build = "0.6"
 ```
 
 Optional features: `tls`, `gzip`, `deflate`, `zstd`, `http3`. See [cargo features](../reference/cargo-features.md).

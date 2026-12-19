@@ -164,7 +164,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "benches"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "compio",
  "futures-channel",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "codegen-tests"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -913,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-build"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "prettyplease 0.2.37",
  "proc-macro2",
@@ -926,7 +926,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-channelz"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "grpc-compio",
  "grpc-compio-build",
@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-fault"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "grpc-compio",
  "prost",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-health"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "futures-core",
  "futures-util",
@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-interop"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "compio",
@@ -977,7 +977,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-logging"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -991,7 +991,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-orca"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "futures-core",
  "futures-util",
@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-otel"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-reflection"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "futures-core",
  "futures-util",
@@ -1032,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-rls"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "grpc-compio",
  "grpc-compio-build",
@@ -1045,11 +1045,11 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-sim"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "grpc-compio-xds"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1073,7 +1073,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-xds-interop"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "compio",
  "grpc-compio",
@@ -2191,7 +2191,7 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "skill-client-metrics"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "futures-util",
  "grpc-compio",
@@ -2200,7 +2200,7 @@ dependencies = [
 
 [[package]]
 name = "skill-getting-started"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "compio",
  "grpc-compio",
@@ -2210,7 +2210,7 @@ dependencies = [
 
 [[package]]
 name = "skill-load-balancing"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "compio",
  "grpc-compio",
@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "skill-streaming"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "compio",
  "futures-util",

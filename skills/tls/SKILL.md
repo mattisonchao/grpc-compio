@@ -8,7 +8,7 @@ description: Serve and call over TLS and mutual TLS with rustls, and read the cl
 TLS is the opt-in `tls` cargo feature: rustls with the ring provider, TLS 1.2 and 1.3.
 
 ```toml
-grpc-compio = { version = "0.5", features = ["tls"] }
+grpc-compio = { version = "0.6", features = ["tls"] }
 ```
 
 The types live in `grpc_compio::transport`:
