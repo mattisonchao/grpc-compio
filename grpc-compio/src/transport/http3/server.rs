@@ -1,0 +1,249 @@
+//! Serving calls over HTTP/3: a QUIC endpoint on the current core, its
+//! connections, and their request streams.
+
+use std::future::{Future, poll_fn};
+use std::io;
+use std::net::SocketAddr;
+use std::pin::pin;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::task::Poll;
+
+use compio::quic::crypto::rustls::QuicServerConfig;
+use compio::quic::h3::server::RequestResolver;
+use compio::quic::{Endpoint, EndpointConfig, Incoming, ServerConfig, TransportConfig, VarInt};
+
+use super::stream::H3ServerStream;
+use crate::codec::Chunk;
+use crate::request::ConnectInfo;
+use crate::rt;
+use crate::transport::Error;
+use crate::transport::server::{Config, PeerCerts, Router, Routes, prepare, start_call};
+use crate::transport::shutdown::{Closing, Waiter};
+
+/// HTTP/3's code for closing a connection without an error.
+const H3_NO_ERROR: u32 = 0x100;
+
+impl Router {
+    /// Serves over HTTP/3 on UDP `addr`, on the current core, until the
+    /// process ends. Experimental.
+    ///
+    /// `tls` must allow TLS 1.3, which QUIC requires; with no ALPN protocols
+    /// set, `h3` is used.
+    pub async fn serve_http3(
+        self,
+        addr: SocketAddr,
+        tls: rustls::ServerConfig,
+    ) -> Result<(), Error> {
+        self.serve_http3_with_shutdown(addr, tls, std::future::pending())
+            .await
+    }
+
+    /// Serves over HTTP/3 on UDP `addr` until `signal` completes, then shuts
+    /// down gracefully. Experimental.
+    pub async fn serve_http3_with_shutdown(
+        self,
+        addr: SocketAddr,
+        tls: rustls::ServerConfig,
+        signal: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
+        let socket =
+            std::net::UdpSocket::bind(addr).map_err(|source| Error::Bind { addr, source })?;
+        self.serve_http3_with_socket(socket, tls, signal).await
+    }
+
+    /// Serves over HTTP/3 on a UDP socket the application bound itself (for
+    /// example with `SO_REUSEPORT`, one per core), until `signal` completes.
+    /// Experimental.
+    ///
+    /// Then it stops accepting connections, tells every client to open no
+    /// more calls (GOAWAY), and returns once the calls in flight have ended.
+    pub async fn serve_http3_with_socket(
+        self,
+        socket: std::net::UdpSocket,
+        tls: rustls::ServerConfig,
+        signal: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
+        let quic = quic_config(&self.config, tls)?;
+        socket.set_nonblocking(true)?;
+        let socket = compio::net::UdpSocket::from_std(socket)?;
+        let endpoint = Endpoint::new(socket, EndpointConfig::default(), Some(quic), None)?;
+        let local = endpoint.local_addr()?;
+
+        let closing = Rc::<Closing>::default();
+        let routes = Rc::new(self.routes);
+        let config = Rc::new(self.config);
+        {
+            let waiter = Closing::waiter(&closing);
+            let mut signal = pin!(signal);
+            let mut accepting = pin!(async {
+                while let Some(Some(incoming)) =
+                    waiter.unless_closed(endpoint.wait_incoming()).await
+                {
+                    let connection = serve_connection(
+                        incoming,
+                        local,
+                        routes.clone(),
+                        config.clone(),
+                        Closing::waiter(&closing),
+                    );
+                    rt::spawn(connection).detach();
+                }
+            });
+            poll_fn(|cx| {
+                if signal.as_mut().poll(cx).is_ready() {
+                    closing.close();
+                }
+                accepting.as_mut().poll(cx)
+            })
+            .await;
+        }
+        closing.close();
+        closing.ended().await;
+        endpoint.close(VarInt::from_u32(H3_NO_ERROR), b"");
+        let _ = rt::timeout(config.handshake_timeout, endpoint.shutdown()).await;
+        Ok(())
+    }
+}
+
+/// The QUIC settings of the endpoint, from the server's.
+fn quic_config(config: &Config, tls: rustls::ServerConfig) -> Result<ServerConfig, Error> {
+    let tls = super::with_alpn(tls);
+    let crypto = QuicServerConfig::try_from(tls)
+        .map_err(|e| Error::Io(io::Error::new(io::ErrorKind::InvalidInput, e)))?;
+    let mut transport = TransportConfig::default();
+    transport
+        .stream_receive_window(VarInt::from_u32(config.initial_stream_window_size))
+        .receive_window(VarInt::from_u32(config.initial_connection_window_size));
+    if let Some(max) = config.max_concurrent_streams {
+        transport.max_concurrent_bidi_streams(VarInt::from_u32(max));
+    }
+    if let Some(interval) = config.keepalive_interval {
+        transport.keep_alive_interval(Some(interval));
+    }
+    let mut quic = ServerConfig::with_crypto(Arc::new(crypto));
+    quic.transport_config(Arc::new(transport));
+    Ok(quic)
+}
+
+/// Serves the calls of one QUIC connection until the client closes it, or
+/// the shutdown starts and its calls end.
+async fn serve_connection(
+    incoming: Incoming,
+    local: SocketAddr,
+    routes: Rc<Routes>,
+    config: Rc<Config>,
+    waiter: Waiter,
+) {
+    let remote = incoming.remote_address();
+    let handshake = async {
+        let connection = incoming.await.map_err(|e| e.to_string())?;
+        let h3 = compio::quic::h3::server::builder()
+            .build::<_, Chunk>(connection.clone())
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((connection, h3))
+    };
+    let (connection, mut h3) = match waiter
+        .unless_closed(rt::timeout(config.handshake_timeout, handshake))
+        .await
+    {
+        None => return,
+        Some(Ok(Ok(connected))) => connected,
+        Some(Ok(Err(error))) => {
+            tracing::debug!(%remote, %error, "HTTP/3 handshake failed");
+            return;
+        }
+        Some(Err(_)) => {
+            tracing::debug!(%remote, "no HTTP/3 handshake in time");
+            return;
+        }
+    };
+    // The client's certificates, when the TLS configuration asks for them.
+    let peer_certs = connection
+        .peer_identity()
+        .map(|certs| std::sync::Arc::new(*certs));
+    let shared = Rc::new(Shared {
+        info: ConnectInfo {
+            local: Some(local),
+            remote: Some(remote),
+        },
+        peer_certs,
+        routes,
+        config,
+    });
+    // Ends the calls of the connection once it has gone.
+    let gone = Rc::<Closing>::default();
+    let mut draining = false;
+    loop {
+        let accepted = {
+            let mut accept = pin!(h3.accept());
+            poll_fn(|cx| {
+                if !draining && waiter.poll_closed(cx).is_ready() {
+                    return Poll::Ready(None);
+                }
+                accept.as_mut().poll(cx).map(Some)
+            })
+            .await
+        };
+        match accepted {
+            None => {
+                draining = true;
+                if let Err(error) = h3.shutdown(0).await {
+                    tracing::debug!(%remote, %error, "HTTP/3 GOAWAY failed");
+                    break;
+                }
+            }
+            Some(Ok(Some(resolver))) => {
+                let request = start_request(resolver, shared.clone(), Closing::waiter(&gone));
+                rt::spawn(request).detach();
+            }
+            Some(Ok(None)) => break,
+            Some(Err(error)) => {
+                tracing::debug!(%remote, %error, "HTTP/3 connection ended");
+                break;
+            }
+        }
+    }
+    gone.close();
+    connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
+}
+
+/// What the calls of one connection share.
+struct Shared {
+    info: ConnectInfo,
+    peer_certs: Option<PeerCerts>,
+    routes: Rc<Routes>,
+    config: Rc<Config>,
+}
+
+/// Reads the head of a request and starts its call.
+async fn start_request(
+    resolver: RequestResolver<compio::quic::Connection, Chunk>,
+    shared: Rc<Shared>,
+    gone: Waiter,
+) {
+    let (request, stream) = match resolver.resolve_request().await {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            tracing::debug!(remote = ?shared.info.remote, %error, "bad HTTP/3 request");
+            return;
+        }
+    };
+    let (send, recv) = stream.split();
+    let window = shared.config.initial_stream_window_size as usize;
+    let mut stream = H3ServerStream::new(send, recv, window, gone);
+    let (head, ()) = request.into_parts();
+    let Some((head, content_type, deadline)) = prepare(
+        head,
+        &mut stream,
+        shared.info,
+        shared.peer_certs.as_ref(),
+        &shared.config,
+    ) else {
+        return;
+    };
+    // HTTP/3 calls run on the core whose connection they came on: they are
+    // not handed to another core (their streams are not `Send`).
+    start_call(head, stream, content_type, deadline, &shared.routes, || ());
+}

@@ -6,6 +6,8 @@
 mod conn;
 mod error;
 pub(crate) mod http2;
+#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+pub(crate) mod http3;
 pub(crate) mod in_process;
 pub(crate) mod io;
 mod listener;

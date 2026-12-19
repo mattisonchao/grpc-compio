@@ -65,20 +65,20 @@ const MAX_ACCEPT_DELAY: Duration = Duration::from_secs(1);
 
 /// Server settings, copied into every connection.
 #[derive(Debug, Clone)]
-struct Config {
-    initial_stream_window_size: u32,
-    initial_connection_window_size: u32,
-    max_concurrent_streams: Option<u32>,
+pub(super) struct Config {
+    pub(super) initial_stream_window_size: u32,
+    pub(super) initial_connection_window_size: u32,
+    pub(super) max_concurrent_streams: Option<u32>,
     max_frame_size: Option<u32>,
     timeout: Option<Duration>,
-    handshake_timeout: Duration,
-    keepalive_interval: Option<Duration>,
+    pub(super) handshake_timeout: Duration,
+    pub(super) keepalive_interval: Option<Duration>,
     keepalive_timeout: Duration,
     max_connection_idle: Option<Duration>,
     max_connection_age: Option<Duration>,
     max_connection_age_grace: Option<Duration>,
     #[cfg(feature = "tls")]
-    tls: Option<super::tls::ServerTls>,
+    pub(super) tls: Option<super::tls::ServerTls>,
 }
 
 impl Default for Config {
@@ -324,7 +324,7 @@ impl<S: Service> DynService for S {
 }
 
 #[derive(Default, Clone)]
-struct Routes {
+pub(super) struct Routes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
     observer: Observer,
     core: CoreRouting,
@@ -341,8 +341,8 @@ impl Routes {
 /// Services to serve, and the server settings: what `Server::add_service`
 /// returns.
 pub struct Router {
-    config: Config,
-    routes: Routes,
+    pub(super) config: Config,
+    pub(super) routes: Routes,
 }
 
 impl fmt::Debug for Router {
@@ -492,9 +492,9 @@ fn is_temporary(error: &io::Error) -> bool {
 
 /// The client's certificates of a TLS connection: never any without TLS.
 #[cfg(feature = "tls")]
-type PeerCerts = super::tls::PeerCerts;
+pub(super) type PeerCerts = super::tls::PeerCerts;
 #[cfg(not(feature = "tls"))]
-type PeerCerts = std::convert::Infallible;
+pub(super) type PeerCerts = std::convert::Infallible;
 
 /// Runs the TLS handshake on a new connection, within the TLS timeout, then
 /// serves its calls.
@@ -792,8 +792,42 @@ fn serve_request(
     config: &Rc<Config>,
     calls: &Rc<OpenCalls>,
 ) {
-    let (mut head, body) = request.into_parts();
+    let (head, body) = request.into_parts();
     let mut stream = H2ServerStream::new(body, respond);
+    let Some((head, content_type, deadline)) = prepare(head, &mut stream, info, peer_certs, config)
+    else {
+        return;
+    };
+    let (head, stream) = match routes.core.dispatch(head, stream, &content_type, deadline) {
+        Dispatched::Here(head, stream) => (head, stream),
+        Dispatched::Moved(ended) => {
+            // The call runs on its owner core, but its stream is open on
+            // this connection until it ends there.
+            let open = CallGuard::new(calls);
+            rt::spawn(async move {
+                ended.await;
+                drop(open);
+            })
+            .detach();
+            return;
+        }
+    };
+    start_call(head, stream, content_type, deadline, routes, || {
+        CallGuard::new(calls)
+    });
+}
+
+/// Checks the head of a request that arrived on `stream`, whatever the
+/// transport, and gives it the connection's details. Returns the head, the
+/// response's content type and the call's deadline, or `None` once it has
+/// refused the request.
+pub(super) fn prepare<S: ServerStream>(
+    mut head: http::request::Parts,
+    stream: &mut S,
+    info: ConnectInfo,
+    peer_certs: Option<&PeerCerts>,
+    config: &Config,
+) -> Option<(http::request::Parts, HeaderValue, Option<Instant>)> {
     let start = match head::check(&head) {
         Ok(start) => start,
         Err(refusal) => {
@@ -804,7 +838,7 @@ fn serve_request(
                 &refusal.status,
             );
             let _ = stream.send_headers(answer, true);
-            return;
+            return None;
         }
     };
     head.extensions.insert(info);
@@ -821,26 +855,7 @@ fn serve_request(
         (a, b) => a.or(b),
     };
     let deadline = timeout.map(|timeout| rt::now() + timeout);
-    let (head, stream) = match routes
-        .core
-        .dispatch(head, stream, &start.content_type, deadline)
-    {
-        Dispatched::Here(head, stream) => (head, stream),
-        Dispatched::Moved(ended) => {
-            // The call runs on its owner core, but its stream is open on
-            // this connection until it ends there.
-            let open = CallGuard::new(calls);
-            rt::spawn(async move {
-                ended.await;
-                drop(open);
-            })
-            .detach();
-            return;
-        }
-    };
-    start_call(head, stream, start.content_type, deadline, routes, || {
-        CallGuard::new(calls)
-    });
+    Some((head, start.content_type, deadline))
 }
 
 /// Takes the calls other cores hand to this server's core.
@@ -868,7 +883,7 @@ fn receive_handed(routes: &Rc<Routes>) -> impl Fn(Parcel) + 'static {
 /// Starts a call whose head was checked: on a task of its own, or answered
 /// at once when no service serves it. `open` marks the call open until it
 /// ends.
-fn start_call<S: ServerStream, G: 'static>(
+pub(super) fn start_call<S: ServerStream, G: 'static>(
     mut head: http::request::Parts,
     mut stream: S,
     content_type: HeaderValue,

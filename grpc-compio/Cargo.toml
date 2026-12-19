@@ -75,3 +75,7 @@ workspace = true
 [[test]]
 name = "tls"
 required-features = ["tls"]
+
+[[test]]
+name = "http3_server"
+required-features = ["http3"]
