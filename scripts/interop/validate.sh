@@ -27,12 +27,13 @@ ALL_IMPLS=(go rust-tonic rust-grpc cpp compio)
 
 # Cases a client does not implement at its pinned version: it rejects the
 # case name, or reports the case as "not implemented". They are skipped, not
-# failed; see interop/README.md.
+# failed; see interop/README.md. per_call_creds is grpc-compio's
+# own case, which the official clients don't have.
 declare -A UNSUPPORTED=(
-  [go]="cacheable_unary,max_concurrent_streams_connection_scaling,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,oauth2_auth_token"
-  [rust-tonic]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response,timeout_on_sleeping_server,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
-  [rust-grpc]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
-  [cpp]="cacheable_unary"
+  [go]="cacheable_unary,max_concurrent_streams_connection_scaling,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,oauth2_auth_token,per_call_creds"
+  [rust-tonic]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response,timeout_on_sleeping_server,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob,per_call_creds"
+  [rust-grpc]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob,per_call_creds"
+  [cpp]="cacheable_unary,per_call_creds"
   [compio]="cacheable_unary"
 )
 # Cases a server cannot serve at its pinned version. None of the official
@@ -51,10 +52,12 @@ declare -A SERVER_UNSUPPORTED=(
   [cpp]="max_concurrent_streams_connection_scaling"
   [compio]=""
 )
-# Cases that need TLS and Google service-account credentials with every
-# official client, which a plaintext CI run doesn't have. grpc-compio runs
-# per_rpc_creds with a bearer token through an interceptor instead.
-NEEDS_CREDS="per_rpc_creds"
+# Not applicable here, as in other implementations' CI: per_rpc_creds and
+# the 0.7 cases need a Google service-account key, from which the client
+# gets an OAuth token from Google, and per_rpc_creds needs TLS too. They
+# run only where GCP credentials are. grpc-compio's own per_call_creds
+# (phase 0.3) checks per-call credentials against any server instead.
+NEEDS_CREDS="per_rpc_creds,compute_engine_creds,jwt_token_creds,oauth2_auth_token,google_default_credentials,compute_engine_channel_credentials"
 
 # Known upstream failures, per "client>server" pair: they run, report XFAIL
 # and do not fail the matrix. See interop/README.md for why each is here.

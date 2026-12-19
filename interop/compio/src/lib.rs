@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 pub mod behavior;
+pub mod creds_case;
 
 #[allow(missing_docs, clippy::all)]
 pub mod pb {

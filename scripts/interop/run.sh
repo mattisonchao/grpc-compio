@@ -12,7 +12,7 @@
 # Options:
 #   -s, --server HOST:PORT   server to test against (default localhost:10000)
 #   -p, --phase LIST         comma-separated release phases whose cases run:
-#                            0.1, 0.2, 0.4, 0.7 or all (default 0.1)
+#                            0.1, 0.2, 0.3, 0.4, 0.7 or all (default 0.1)
 #   -c, --cases LIST         run exactly these cases (overrides --phase)
 #   -x, --skip LIST          leave these cases out
 #   -k, --known-fail LIST    cases expected to fail (known upstream issues):
@@ -55,6 +55,9 @@ CASES_0_2=(
   client_compressed_unary server_compressed_unary
   client_compressed_streaming server_compressed_streaming
 )
+# grpc-compio's own per-call credentials case, in place of per_rpc_creds
+# (see validate.sh); its client runs it against any server.
+CASES_0_3=(per_call_creds)
 CASES_0_4=(orca_per_rpc orca_oob)
 # The ORCA cases read load reports through the client's test LB policy,
 # which is picked by service config, as gRPC's run_interop_tests.py does.
@@ -73,7 +76,7 @@ CASES_0_7=(
   compute_engine_creds jwt_token_creds oauth2_auth_token
   google_default_credentials compute_engine_channel_credentials
 )
-PHASES=(0.1 0.2 0.4 0.7)
+PHASES=(0.1 0.2 0.3 0.4 0.7)
 
 usage() { sed -n '2,/^set -uo/{/^set -uo/d;s/^# \{0,1\}//;p}' "$0"; }
 

@@ -93,8 +93,26 @@ with Go.
 | --- | --- |
 | 0.1 | `empty_unary`, `cacheable_unary`, `large_unary`, `client_streaming`, `server_streaming`, `ping_pong`, `empty_stream`, `custom_metadata`, `status_code_and_message`, `special_status_message`, `unimplemented_method`, `unimplemented_service`, `cancel_after_begin`, `cancel_after_first_response`, `timeout_on_sleeping_server`, `rpc_soak`, `channel_soak`, `max_concurrent_streams_connection_scaling`, `per_rpc_creds` |
 | 0.2 | `client_compressed_unary`, `server_compressed_unary`, `client_compressed_streaming`, `server_compressed_streaming`; with 0.2, `validate.sh` also runs `introspect.sh` (health `Check`, `Watch`, `List`, reflection v1 and v1alpha, client-side health checks) and `http3.sh` (the 0.1 cases over HTTP/3) |
+| 0.3 | `per_call_creds` (grpc-compio's own case; the retry and hedging scenarios are in `retry.sh`, below) |
 | 0.4 | `orca_per_rpc`, `orca_oob` |
 | 0.7 | `compute_engine_creds`, `jwt_token_creds`, `oauth2_auth_token`, `google_default_credentials`, `compute_engine_channel_credentials` (need Google Cloud credentials) |
+
+`per_rpc_creds` and the 0.7 cases are not applicable here, as in other
+implementations' CI. They need a Google service-account key, from which the
+client gets an OAuth token from Google, and `per_rpc_creds` needs TLS too.
+`validate.sh` always skips them.
+
+Instead, grpc-compio's client runs `per_call_creds` against every server. It
+checks three things:
+
+- A bearer token refuses a plaintext channel (`UNAUTHENTICATED`, never sent).
+- A plugin credential's metadata reaches the server on the call: the server
+  echoes `x-grpc-test-echo-initial`, set to the service URL the plugin saw.
+- A server that reports the token as `username` reports the one sent.
+  grpc-compio's server does, with `fill_username`.
+
+The official clients don't have the case. It passes against the Go, C++,
+tonic, grpc-rust and grpc-compio servers (2026-12-18).
 
 ## Retry and hedging (0.3)
 

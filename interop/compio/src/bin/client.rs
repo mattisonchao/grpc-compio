@@ -504,6 +504,9 @@ async fn run(flags: &Flags) -> CaseResult {
         "server_compressed_unary" => server_compressed_unary(&c).await,
         "client_compressed_streaming" => client_compressed_streaming(&channel).await,
         "server_compressed_streaming" => server_compressed_streaming(&c).await,
+        "per_call_creds" => {
+            grpc_compio_interop::creds_case::run(endpoint.clone(), &format!("{host}:{port}")).await
+        }
         other => Err(format!("not implemented: {other}")),
     }
 }

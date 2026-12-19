@@ -97,6 +97,12 @@ fn echo_metadata<T>(request: &MetadataMap, response: &mut Response<T>) {
     }
 }
 
+/// The token of the call's `authorization: Bearer <token>` header.
+fn bearer_token(metadata: &MetadataMap) -> Option<String> {
+    let value = metadata.get("authorization")?.to_str().ok()?;
+    Some(value.strip_prefix("Bearer ")?.to_owned())
+}
+
 /// The status a request asks the server to end with, if any. It carries the
 /// echo-trailing header, as a failed call sends only its status's metadata.
 fn requested_status(status: Option<&EchoStatus>, request: &MetadataMap) -> Option<Status> {
@@ -171,6 +177,13 @@ impl TestService for Interop {
         }
         let mut response = Response::new(SimpleResponse {
             payload: Some(payload(req.response_size)),
+            // No Google credentials here: the username is the bearer token, for
+            // the per_call_creds case.
+            username: if req.fill_username {
+                bearer_token(&metadata).unwrap_or_default()
+            } else {
+                String::new()
+            },
             ..Default::default()
         });
         echo_metadata(&metadata, &mut response);
