@@ -1,7 +1,7 @@
 //! `tracing` spans and events: one span per call on each side, with its
 //! fields and final code, connection spans with their events, and handler
 //! events nested under the call's span, also across a core hand-off. Runs
-//! on compio and under the deterministic runtime.
+//! on compio, on compio-sim and under the deterministic runtime.
 //!
 //! A subscriber of the test's own captures everything. It is the global
 //! default (core threads need it too), so the tests take turns.
@@ -789,10 +789,17 @@ async fn serve_core(
     addr: Arc<Mutex<Option<SocketAddr>>>,
     stop: Arc<Mutex<bool>>,
 ) {
-    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-        .await
-        .unwrap();
-    *addr.lock().unwrap() = Some(listener.local_addr().unwrap());
+    // On compio-sim the server is a machine of its own, which the test
+    // reaches at its address.
+    #[cfg(not(compio_sim))]
+    let any = "127.0.0.1:0".parse().unwrap();
+    #[cfg(compio_sim)]
+    let any = "0.0.0.0:0".parse().unwrap();
+    let listener = Listener::bind(any, ListenerOptions::new()).await.unwrap();
+    let local = listener.local_addr().unwrap();
+    #[cfg(compio_sim)]
+    let local = SocketAddr::new(compio_sim::machine::current().unwrap().ip(), local.port());
+    *addr.lock().unwrap() = Some(local);
     let stopped = async move {
         while !*stop.lock().unwrap() {
             rt::sleep(Duration::from_millis(5)).await;
@@ -834,11 +841,32 @@ fn handed_call_nests(placement: AllOnOne) {
                     let stop = stop.clone();
                     move || serve_core(core, placement, addr, stop)
                 };
-                #[cfg(not(grpc_compio_sim))]
+                #[cfg(not(any(grpc_compio_sim, compio_sim)))]
                 runners.push(std::thread::spawn(move || rt::block_on(make())));
                 #[cfg(grpc_compio_sim)]
                 runners.push(rt::spawn(make()));
+                #[cfg(compio_sim)]
+                runners.push(make);
             }
+            // On compio-sim, one process whose core `i` serves core `i`.
+            #[cfg(compio_sim)]
+            let runners = {
+                let finished = Arc::new(Mutex::new(false));
+                let done = finished.clone();
+                let process = compio_sim::process::Builder::new("server").cores(2);
+                common::on_process(process, async move {
+                    let serving: Vec<_> = runners
+                        .into_iter()
+                        .enumerate()
+                        .map(|(core, make)| compio_sim::process::spawn_on_core(core, make()))
+                        .collect();
+                    for core in serving {
+                        core.await.unwrap();
+                    }
+                    *done.lock().unwrap() = true;
+                });
+                [finished]
+            };
             let mut ready = Vec::new();
             for addr in addrs {
                 loop {
@@ -868,7 +896,7 @@ fn handed_call_nests(placement: AllOnOne) {
             c.inner().close();
             *stop.lock().unwrap() = true;
             for runner in runners {
-                #[cfg(not(grpc_compio_sim))]
+                #[cfg(not(any(grpc_compio_sim, compio_sim)))]
                 {
                     // Joined off this thread: its runtime must keep going.
                     while !runner.is_finished() {
@@ -878,6 +906,10 @@ fn handed_call_nests(placement: AllOnOne) {
                 }
                 #[cfg(grpc_compio_sim)]
                 runner.await.unwrap();
+                #[cfg(compio_sim)]
+                while !*runner.lock().unwrap() {
+                    rt::sleep(Duration::from_millis(1)).await;
+                }
             }
         }
     });
