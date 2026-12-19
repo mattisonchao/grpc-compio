@@ -4,6 +4,7 @@
 //! service mostly means changing imports.
 
 pub(crate) mod bdp;
+pub(crate) mod custom;
 mod error;
 pub(crate) mod header_limits;
 #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
@@ -20,6 +21,9 @@ pub(crate) mod tls;
 pub use crate::server::gate::{
     Admission, CallFilter, ConnectionGate, Drain, IncomingCall, IncomingConnection,
 };
+#[cfg(not(grpc_compio_sim))]
+pub use custom::CompioIo;
+pub use custom::{AsyncRead, AsyncWrite, ReadBuf};
 pub use error::Error;
 /// The rustls grpc-compio's TLS is built on, for configs made with
 /// [`ServerTlsConfig::from_rustls`] and [`ClientTlsConfig::from_rustls`]:
@@ -51,7 +55,7 @@ pub use crate::server::per_core::{CoreIndex, PerCoreServer, serve_per_core};
 
 // The client lives in `crate::client`; tonic also names these here.
 #[cfg(feature = "client")]
-pub use crate::client::{Channel, Endpoint};
+pub use crate::client::{Channel, Connector, DialTarget, Endpoint, TcpConnector};
 
 /// `size` moved into the range HTTP/2 allows for `SETTINGS_MAX_FRAME_SIZE`
 /// (RFC 9113 6.5.2), which h2 insists on.

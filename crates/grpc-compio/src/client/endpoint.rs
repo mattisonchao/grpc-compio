@@ -44,6 +44,8 @@ pub(crate) enum Target {
     /// The in-process listener with this id, on the current thread.
     #[cfg(feature = "server")]
     InProcess(u64),
+    /// Whatever the application's connector opens.
+    Custom(super::connector::ConnectorSource),
     /// Nothing: every dial fails, with this reason.
     #[cfg(feature = "tls")]
     Unusable(&'static str),
@@ -803,7 +805,7 @@ impl Endpoint {
     /// in-process; none otherwise.
     pub(crate) fn security_level(&self) -> crate::credentials::SecurityLevel {
         use crate::credentials::SecurityLevel;
-        let on_machine = !matches!(self.target, Target::Tcp);
+        let on_machine = !matches!(self.target, Target::Tcp | Target::Custom(_));
         // A TLS config, not the `https` scheme: without a config the dial
         // fails, and nothing is private.
         #[cfg(feature = "tls")]
@@ -840,6 +842,52 @@ impl Endpoint {
     /// A channel that connects when the first call needs it.
     pub fn connect_lazy(&self) -> Channel {
         Channel::new(self.clone())
+    }
+
+    /// Dials with `connector` instead of grpc-compio's own TCP, Unix socket
+    /// or in-process dialing: see [`Connector`](super::Connector). TLS (with
+    /// a [`tls_config`](Self::tls_config)) and HTTP/2 run over the streams
+    /// it opens; the URI still names the server (its authority goes in
+    /// every call, its host is the TLS server name). The endpoint's proxy
+    /// and TCP options don't apply. HTTP/3 needs UDP and doesn't run over a
+    /// connector: [`http3(true)`](Self::http3) fails every dial, and the
+    /// endpoint never moves to HTTP/3 on a server's advertisement.
+    ///
+    /// The connector stays on this thread: channels made from the endpoint
+    /// on another thread fail their calls with `UNAVAILABLE`. For channels
+    /// on several cores, use [`connector_with`](Self::connector_with).
+    pub fn connector<C: super::Connector>(mut self, connector: C) -> Self {
+        self.target = Target::Custom(super::connector::ConnectorSource::local(connector));
+        self
+    }
+
+    /// Dials with a connector that `make` makes on the core that dials,
+    /// once for each connection attempt: for channels on several cores,
+    /// since only `make` needs to be `Send`. Otherwise as
+    /// [`connector`](Self::connector).
+    pub fn connector_with<C, F>(mut self, make: F) -> Self
+    where
+        C: super::Connector,
+        F: Fn() -> C + Send + Sync + 'static,
+    {
+        self.target = Target::Custom(super::connector::ConnectorSource::make(make));
+        self
+    }
+
+    /// Connects now with `connector`, as [`connector`](Self::connector) and
+    /// [`connect`](Self::connect).
+    pub async fn connect_with_connector<C: super::Connector>(
+        &self,
+        connector: C,
+    ) -> Result<Channel, Error> {
+        self.clone().connector(connector).connect().await
+    }
+
+    /// A channel that dials with `connector` when the first call needs it,
+    /// as [`connector`](Self::connector) and
+    /// [`connect_lazy`](Self::connect_lazy).
+    pub fn connect_with_connector_lazy<C: super::Connector>(&self, connector: C) -> Channel {
+        self.clone().connector(connector).connect_lazy()
     }
 
     pub(crate) async fn resolve(&self) -> io::Result<Vec<SocketAddr>> {

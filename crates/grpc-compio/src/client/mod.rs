@@ -14,6 +14,7 @@ mod balance;
 mod call;
 mod channel;
 mod config_selector;
+mod connector;
 mod core_aware;
 mod core_map;
 mod dial;
@@ -46,6 +47,7 @@ use self::channel::ChannelShared;
 pub use self::config_selector::{
     CallConfig, CallFilter, ClientCallFilter, ConfigSelector, FilterRequest, FilterStart,
 };
+pub use self::connector::{Connector, DialTarget, TcpConnector};
 pub use self::core_aware::CoreAwareChannel;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;

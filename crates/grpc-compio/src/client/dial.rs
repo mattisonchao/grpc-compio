@@ -8,6 +8,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::field::{Empty, display};
 use tracing::{Instrument, Span};
 
+use super::connector::{ConnectorSource, DialTarget};
 use super::endpoint::{Endpoint, Target};
 use super::http2::Http2;
 use super::proxy::{self, Proxy};
@@ -65,6 +66,9 @@ async fn dial_in(
     addresses: &[SocketAddr],
     span: &Span,
 ) -> Result<Dialed, Status> {
+    if let Target::Custom(source) = endpoint.target() {
+        return through_connector(endpoint, source, addresses).await;
+    }
     #[cfg(feature = "http3")]
     if endpoint.is_http3() {
         #[cfg(not(grpc_compio_sim))]
@@ -148,8 +152,43 @@ async fn dial_in(
         }
         #[cfg(feature = "tls")]
         Target::Unusable(reason) => return Err(unavailable(format!("cannot dial: {reason}"))),
+        Target::Custom(_) => unreachable!("connectors dial above"),
     };
     Ok(dialed)
+}
+
+/// Dials `endpoint` with the application's connector, and starts TLS and
+/// HTTP/2 on the stream it opens.
+async fn through_connector(
+    endpoint: &Endpoint,
+    source: &ConnectorSource,
+    addresses: &[SocketAddr],
+) -> Result<Dialed, Status> {
+    let uri = endpoint.uri();
+    #[cfg(feature = "http3")]
+    if endpoint.is_http3() {
+        return Err(unavailable(format!(
+            "dial {uri}: HTTP/3 needs UDP and doesn't run over a connector"
+        )));
+    }
+    let connector = source
+        .get()
+        .map_err(|e| unavailable(format!("dial {uri}: {e}")))?;
+    let target = DialTarget::new(uri.clone(), addresses.to_vec(), endpoint.is_tls());
+    tracing::debug!("connecting with the endpoint's connector");
+    let io = connector
+        .connect_boxed(target)
+        .await
+        .map_err(|e| unavailable(format!("dial {uri} with the connector: {e}")))?;
+    tracing::debug!("connected");
+    // The stream has no address grpc-compio knows; a resolved one is the
+    // peer the connector was asked for.
+    let remote = addresses.first().copied();
+    Ok(Dialed::new(
+        secure(io, endpoint, remote).await?,
+        None,
+        remote,
+    ))
 }
 
 /// Dials `endpoint` through `proxy`: connects to the proxy, asks it for a
