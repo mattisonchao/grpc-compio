@@ -1,21 +1,3 @@
-// Copyright 2026 The Oxia Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-// Connection and call handling adapted from Oxia
-// crates/oxia-common/src/rpc/grpc_server.rs and grpc_server/listener.rs (at
-// f07ffb00) for grpc-compio.
-
 //! The server: builder, router, accepting connections and serving their
 //! calls.
 
@@ -318,7 +300,7 @@ pub(super) struct Routes {
 impl Routes {
     /// The service of a `/package.Service/Method` path.
     fn route(&self, path: &str) -> Option<&Rc<dyn DynService>> {
-        let name = path.strip_prefix('/')?.rsplit_once('/')?.0;
+        let (name, _) = split_path(path)?;
         self.services.get(name)
     }
 }
@@ -389,10 +371,10 @@ pub(super) type PeerCerts = super::tls::PeerCerts;
 #[cfg(not(feature = "tls"))]
 pub(super) type PeerCerts = std::convert::Infallible;
 
-/// Checks the head of a request that arrived on `stream`, whatever the
-/// transport, and gives it the connection's details. Returns the head, the
-/// response's content type and the call's deadline, or `None` once it has
-/// refused the request.
+/// Checks the head of a request that arrived on `stream` (over any
+/// transport) and adds what the connection knows to it. Gives back the
+/// head, the response's content type and the call's deadline; `None` when
+/// the request was refused, its answer already sent.
 pub(super) fn prepare<S: ServerStream>(
     mut head: http::request::Parts,
     stream: &mut S,
@@ -403,18 +385,19 @@ pub(super) fn prepare<S: ServerStream>(
     let start = match head::check(&head) {
         Ok(start) => start,
         Err(refusal) => {
+            let mut no_metadata = HeaderMap::new();
             let answer = trailers_only(
                 refusal.http_status,
                 refusal.content_type,
-                &mut HeaderMap::new(),
+                &mut no_metadata,
                 &refusal.status,
             );
             let _ = stream.send_headers(answer, true);
             return None;
         }
     };
+    // Added before the observer starts, so it sees them as well.
     head.extensions.insert(info);
-    // Before the observer starts, so it sees them too.
     #[cfg(feature = "tls")]
     if let Some(certs) = peer_certs {
         head.extensions
@@ -422,17 +405,14 @@ pub(super) fn prepare<S: ServerStream>(
     }
     #[cfg(not(feature = "tls"))]
     let _ = peer_certs;
-    let timeout = match (start.timeout, config.timeout) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    };
-    let deadline = timeout.map(|timeout| rt::now() + timeout);
-    Some((head, start.content_type, deadline))
+    // The server's cap applies whether or not the client set a timeout.
+    let timeout = [start.timeout, config.timeout].into_iter().flatten().min();
+    Some((head, start.content_type, timeout.map(|t| rt::now() + t)))
 }
 
-/// Starts a call whose head was checked: on a task of its own, or answered
-/// at once when no service serves it. `open` marks the call open until it
-/// ends.
+/// Runs a checked call: on a task of its own when a service serves its
+/// path, otherwise answered `Unimplemented` at once. `open` is called (and
+/// its value kept until the call ends) only when the call runs.
 pub(super) fn start_call<S: ServerStream, G: 'static>(
     mut head: http::request::Parts,
     mut stream: S,
@@ -441,59 +421,66 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
     routes: &Rc<Routes>,
     open: impl FnOnce() -> G,
 ) {
-    let service = routes.route(head.uri.path()).cloned();
-    let call_type = service.as_ref().and_then(|s| s.call_type(head.uri.path()));
+    let path = head.uri.path();
+    let service = routes.route(path).cloned();
+    let call_type = service.as_ref().and_then(|service| service.call_type(path));
     let observed = routes.observer.start(&mut head, call_type);
-    let Some(service) = service else {
-        let status =
-            Status::unimplemented(format!("unknown service {}", service_name(head.uri.path())));
-        let answer = trailers_only(StatusCode::OK, content_type, &mut HeaderMap::new(), &status);
-        let _ = stream.send_headers(answer, true);
-        if let Some(observed) = observed {
-            observed.end(&status);
+    match service {
+        Some(service) => {
+            let open = open();
+            let task = run_call(
+                service,
+                head,
+                observed,
+                deadline,
+                content_type,
+                stream,
+                open,
+            );
+            rt::spawn(task).detach();
         }
-        return;
-    };
-    rt::spawn(run_call(
-        service,
-        head,
-        observed,
-        deadline,
-        content_type,
-        stream,
-        open(),
-    ))
-    .detach();
+        None => {
+            let status =
+                Status::unimplemented(format!("unknown service {}", service_name(head.uri.path())));
+            let mut no_metadata = HeaderMap::new();
+            let answer = trailers_only(StatusCode::OK, content_type, &mut no_metadata, &status);
+            let _ = stream.send_headers(answer, true);
+            if let Some(observed) = observed {
+                observed.end(&status);
+            }
+        }
+    }
 }
 
-/// The service part of a path, for error messages.
+/// `package.Service` of `/package.Service/Method`; the whole path when it
+/// has no such shape.
 fn service_name(path: &str) -> &str {
-    path.strip_prefix('/')
-        .and_then(|p| p.rsplit_once('/'))
-        .map_or(path, |(service, _)| service)
+    split_path(path).map_or(path, |(service, _)| service)
 }
 
-/// Runs one call until it ends.
+/// `/package.Service/Method` as (`package.Service`, `Method`).
+fn split_path(path: &str) -> Option<(&str, &str)> {
+    path.strip_prefix('/')?.rsplit_once('/')
+}
+
+/// One call, from the handler's start to the status going out. `_open`
+/// lives as long as the call.
 async fn run_call<S: ServerStream, G>(
     service: Rc<dyn DynService>,
     head: http::request::Parts,
     observed: Option<ObservedCall>,
-    deadline: Option<std::time::Instant>,
+    deadline: Option<Instant>,
     content_type: HeaderValue,
     stream: S,
-    // Marks the call open on its connection until it ends.
     _open: G,
 ) {
-    let state = Rc::new(RefCell::new(CallState::new(
-        stream,
-        content_type,
-        DEFAULT_MAX_RECV_MESSAGE_SIZE,
-    )));
-    state.borrow_mut().observe(observed);
-    let handle: Rc<dyn CallHandle> = state.clone();
-    let call = Call::new(head, deadline, handle);
+    let mut state = CallState::new(stream, content_type, DEFAULT_MAX_RECV_MESSAGE_SIZE);
+    state.observe(observed);
+    let state = Rc::new(RefCell::new(state));
+    let call = Call::new(head, deadline, state.clone() as Rc<dyn CallHandle>);
     let outcome = drive(&state, deadline, service.call(call)).await;
-    // The handler may still hold its request stream; it sees the call ended.
+    // The handler may keep its request stream; from now on it reads an
+    // ended call.
     state.borrow_mut().finish(outcome);
 }
 
