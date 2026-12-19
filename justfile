@@ -114,6 +114,10 @@ interop-build:
 interop *args: interop-build
     scripts/interop/validate.sh {{args}}
 
+# Run the retry and hedging scenarios against grpc-compio's interop server.
+interop-retry *args: interop-build
+    scripts/interop/retry.sh {{args}}
+
 # Run the benchmarks against tonic.
 bench *args:
     benches/run.sh {{args}}

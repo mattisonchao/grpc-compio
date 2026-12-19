@@ -96,6 +96,42 @@ with Go.
 | 0.4 | `orca_per_rpc`, `orca_oob` |
 | 0.7 | `compute_engine_creds`, `jwt_token_creds`, `oauth2_auth_token`, `google_default_credentials`, `compute_engine_channel_credentials` (need Google Cloud credentials) |
 
+## Retry and hedging (0.3)
+
+gRPC's interop test descriptions have no retry case, so `scripts/interop/retry.sh`
+(`just interop-retry`) runs gRFC A6 scenarios. Each client retries or hedges
+`empty_unary` under a service config (`--service_config_json`), against
+grpc-compio's server started with `--default_rpc_behavior`. That flag applies
+the [`rpc-behavior`](https://github.com/grpc/grpc/blob/master/doc/xds-test-descriptions.md)
+header of gRPC's xDS test server to every call, for example
+`succeed-on-retry-attempt-2,error-code-14`: fail with `UNAVAILABLE` until the call's
+`grpc-previous-rpc-attempts` is 2.
+
+| Scenario | Policy | Server behavior | Expect |
+| --- | --- | --- | --- |
+| `retry_succeeds` | retry, 3 attempts | `succeed-on-retry-attempt-2,error-code-14` | pass |
+| `retry_max_attempts` | retry, 2 attempts | `succeed-on-retry-attempt-2,error-code-14` | fail (a 3rd attempt would pass) |
+| `retry_non_retryable` | retry, 3 attempts | `succeed-on-retry-attempt-1,error-code-3` | fail (a retry would pass) |
+| `hedging_non_fatal` | hedge, 3 attempts, 10 s delay | `succeed-on-retry-attempt-2,error-code-14` | pass within 5 s |
+| `hedging_delay` | hedge, 2 attempts, 0.5 s delay | `succeed-on-retry-attempt-1,sleep-30` | pass within 10 s |
+| `hedging_fatal` | hedge, 3 attempts, 10 s delay | `succeed-on-retry-attempt-1,error-code-3` | fail (a hedge would pass) |
+
+Results (2026-12-18, pinned versions): the compio, Go and C++ clients pass
+every retry scenario, and the compio client passes every hedging scenario.
+
+Limits of the official implementations at their pinned versions, as observed:
+
+- **No hedging in Go or C++.** grpc-go has no hedging. gRPC C++ accepts a
+  `hedgingPolicy` but makes a single attempt. The hedging scenarios are
+  skipped for both.
+- **The official xDS test servers can't serve these scenarios.** That is why
+  the server is always grpc-compio's:
+  - gRPC C++'s `xds_interop_server` refuses `succeed-on-retry-attempt-N`
+    (`INVALID_ARGUMENT`, "Unsupported rpc behavior header").
+  - grpc-go's `interop/xds/server` panics on a call that carries
+    `succeed-on-retry-attempt-N` but no `grpc-previous-rpc-attempts`: every
+    first attempt.
+
 ## Results
 
 Run on linux/arm64 on 2026-12-18 with the pinned versions, phases 0.1, 0.2

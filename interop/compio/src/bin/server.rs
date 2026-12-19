@@ -9,7 +9,9 @@
 //!
 //! Besides the interop test descriptions, it follows the `rpc-behavior`
 //! header of gRPC's xDS test server on `EmptyCall` and `UnaryCall`, for the
-//! retry and hedging cases (see `grpc_compio_interop::behavior`).
+//! retry and hedging scenarios (see `grpc_compio_interop::behavior`).
+//! `--default_rpc_behavior=<value>` applies to calls without the header, so
+//! clients that can't send it (the official ones) can be tested too.
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -42,16 +44,26 @@ type ResponseStream = LocalBoxStream<'static, Result<StreamingOutputCallResponse
 /// The test service; `hostname` is matched by `rpc-behavior`'s `hostname=`.
 struct Interop {
     hostname: String,
+    /// The `rpc-behavior` of calls that carry none (`--default_rpc_behavior`),
+    /// so clients that can't set the header still meet it.
+    default_behavior: Option<String>,
 }
 
 /// Carries out the call's `rpc-behavior` header, if any: sleeps, hangs,
 /// or fails with the code asked for.
-async fn behave(metadata: &MetadataMap, hostname: &str) -> Result<(), Status> {
-    let values: Vec<&str> = metadata
+async fn behave(
+    metadata: &MetadataMap,
+    hostname: &str,
+    default: Option<&str>,
+) -> Result<(), Status> {
+    let mut values: Vec<&str> = metadata
         .get_all(behavior::RPC_BEHAVIOR)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .collect();
+    if values.is_empty() {
+        values.extend(default);
+    }
     if values.is_empty() {
         return Ok(());
     }
@@ -130,7 +142,12 @@ async fn pause(params: &ResponseParameters) {
 
 impl TestService for Interop {
     async fn empty_call(&self, request: Request<Empty>) -> Result<Response<Empty>, Status> {
-        behave(request.metadata(), &self.hostname).await?;
+        behave(
+            request.metadata(),
+            &self.hostname,
+            self.default_behavior.as_deref(),
+        )
+        .await?;
         let mut response = Response::new(Empty {});
         echo_metadata(request.metadata(), &mut response);
         Ok(response)
@@ -140,7 +157,12 @@ impl TestService for Interop {
         &self,
         request: Request<SimpleRequest>,
     ) -> Result<Response<SimpleResponse>, Status> {
-        behave(request.metadata(), &self.hostname).await?;
+        behave(
+            request.metadata(),
+            &self.hostname,
+            self.default_behavior.as_deref(),
+        )
+        .await?;
         let metadata = request.metadata().clone();
         let req = request.into_inner();
         check_not_expecting_compression(req.expect_compressed.as_ref())?;
@@ -339,6 +361,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_default(),
         name => name.to_owned(),
     };
+    let default_behavior =
+        Some(flags.str("default_rpc_behavior", "").to_owned()).filter(|b| !b.is_empty());
     let router = || -> Result<Router, Box<dyn std::error::Error>> {
         let mut server =
             Server::builder().max_concurrent_streams((max_streams > 0).then_some(max_streams));
@@ -349,8 +373,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .add_service(WithCompression(
                 TestServiceServer::new(Interop {
                     hostname: hostname.clone(),
+                    default_behavior: default_behavior.clone(),
                 }),
-                hostname.clone(),
+                RpcBehavior {
+                    hostname: hostname.clone(),
+                    default: default_behavior.clone(),
+                },
             ))
             .add_service(HealthServer::new(health.service()))
             .add_service(reflection.v1())
@@ -382,9 +410,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// need to know which request messages arrived compressed, and to compress
 /// some response messages and not others. The other methods go to the
 /// generated service.
-///
-/// The string is the host name `rpc-behavior`'s `hostname=` matches.
-struct WithCompression(TestServiceServer<Interop>, String);
+struct WithCompression(TestServiceServer<Interop>, RpcBehavior);
+
+/// What `rpc-behavior` needs on the raw `UnaryCall`: the host name its
+/// `hostname=` matches, and the behavior of calls without the header.
+struct RpcBehavior {
+    hostname: String,
+    default: Option<String>,
+}
 
 impl NamedService for WithCompression {
     const NAME: &'static str = <TestServiceServer<Interop> as NamedService>::NAME;
@@ -479,10 +512,15 @@ async fn send(
     }
 }
 
-async fn raw_unary(mut call: Call, hostname: &str) -> Status {
+async fn raw_unary(mut call: Call, rpc_behavior: &RpcBehavior) -> Status {
     let result = async {
         let metadata = MetadataMap::from_headers(call.headers().clone());
-        behave(&metadata, hostname).await?;
+        behave(
+            &metadata,
+            &rpc_behavior.hostname,
+            rpc_behavior.default.as_deref(),
+        )
+        .await?;
         let accepts_gzip = start_raw(&mut call)?;
         let bytes = call.requests.single().await?;
         let compressed = call.requests.last_message_compressed();

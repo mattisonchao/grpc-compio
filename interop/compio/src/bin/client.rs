@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use futures_channel::mpsc;
 use futures_util::future::{Either, select};
 use futures_util::stream;
+use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{Channel, Endpoint, GrpcService};
 use grpc_compio::codec::CompressionEncoding;
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
@@ -461,6 +462,17 @@ async fn run(flags: &Flags) -> CaseResult {
     let endpoint = match max_connections(flags.str("service_config_json", "")) {
         Some(max) => endpoint.max_connections(max),
         None => endpoint,
+    };
+    // Method configs (timeouts, retry and hedging policies) apply as the
+    // official clients apply them. Configs used only for their other parts
+    // (the connection scaling and ORCA ones) may not parse here.
+    let service_config = flags.str("service_config_json", "");
+    let endpoint = match ServiceConfig::parse(service_config) {
+        Ok(config) if service_config.contains("methodConfig") => endpoint.service_config(config),
+        Err(e) if service_config.contains("methodConfig") => {
+            return Err(format!("bad --service_config_json: {e}"));
+        }
+        _ => endpoint,
     };
     let channel = endpoint.connect().await.map_err(|e| e.to_string())?;
     let c = TestServiceClient::new(channel.clone());
