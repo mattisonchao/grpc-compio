@@ -50,6 +50,7 @@ use crate::resource::{DecodeContext, ResourceType, XdsResource};
 mod state;
 
 use state::{Action, AdsState, BackoffConfig, Config, Event, WatcherId};
+pub use state::{ResourceDump, ResourceStatus};
 
 /// How long a subscribed resource may go unanswered before it is reported
 /// as not existing (gRFC A27).
@@ -181,6 +182,38 @@ impl XdsClient {
             does_not_exist_timeout: DEFAULT_DOES_NOT_EXIST_TIMEOUT,
             initial_backoff: BackoffConfig::default().initial,
         }
+    }
+
+    /// Every resource subscribed on any server and where it stands, for
+    /// CSDS.
+    pub async fn dump(&self) -> Vec<ResourceDump> {
+        let servers: Vec<Rc<Shared>> = self
+            .inner
+            .servers
+            .borrow()
+            .values()
+            .map(|s| s.shared.clone())
+            .collect();
+        let mut out = Vec::new();
+        for shared in servers {
+            let reply = Rc::new(DumpReply::default());
+            shared.command(Command::Dump(reply.clone()));
+            let dump = poll_fn(|cx| match reply.value.borrow_mut().take() {
+                Some(v) => Poll::Ready(v),
+                None => {
+                    *reply.waker.borrow_mut() = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            })
+            .await;
+            out.extend(dump);
+        }
+        out
+    }
+
+    /// The node sent to the management servers.
+    pub(crate) fn node_pb(&self) -> &core_pb::Node {
+        &self.inner.node
     }
 
     /// The bootstrap the client was built from.
@@ -424,6 +457,14 @@ enum Command {
         generation: u64,
         reason: String,
     },
+    Dump(Rc<DumpReply>),
+}
+
+/// Where the driver puts a dump.
+#[derive(Default)]
+struct DumpReply {
+    value: RefCell<Option<Vec<ResourceDump>>>,
+    waker: RefCell<Option<Waker>>,
 }
 
 /// The driver's command queue and the watchers it delivers to.
@@ -506,6 +547,12 @@ async fn run_driver(shared: Rc<Shared>, mut state: AdsState, channel: Channel) {
                 Command::Closed { generation, reason } => {
                     tracing::debug!(%reason, "xDS stream closed");
                     state.on_stream_closed(generation, &reason, now, rt::random_u64())
+                }
+                Command::Dump(reply) => {
+                    *reply.value.borrow_mut() = Some(state.dump());
+                    if let Some(w) = reply.waker.borrow_mut().take() {
+                        w.wake();
+                    }
                 }
             }
         }

@@ -103,6 +103,43 @@ struct Entry {
     does_not_exist: bool,
     /// When it is reported as not existing, if still unanswered.
     dne_deadline: Option<Instant>,
+    /// The version of the response the cached resource came in.
+    version: String,
+    /// The last rejection of this resource: (details, version), cleared
+    /// when a valid version arrives.
+    nack: Option<(String, String)>,
+}
+
+/// The client's view of one subscribed resource, for CSDS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ResourceDump {
+    /// Its type.
+    pub resource_type: ResourceType,
+    /// Its name.
+    pub name: String,
+    /// The version it was accepted in; empty if never.
+    pub version: String,
+    /// Where it stands.
+    pub status: ResourceStatus,
+    /// The accepted resource as serialized on the wire, if any.
+    pub raw: Option<Vec<u8>>,
+    /// The last rejection: details and the version that was rejected.
+    pub nack: Option<(String, String)>,
+}
+
+/// Where a subscribed resource stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ResourceStatus {
+    /// Asked for, no answer yet.
+    Requested,
+    /// The server does not have it.
+    DoesNotExist,
+    /// Accepted.
+    Acked,
+    /// The last version was rejected.
+    Nacked,
 }
 
 #[derive(Debug, Default)]
@@ -260,6 +297,8 @@ impl AdsState {
                 Ok(res) => {
                     entry.dne_deadline = None;
                     entry.does_not_exist = false;
+                    entry.nack = None;
+                    entry.version = resp.version_info.clone();
                     let unchanged = entry
                         .cached
                         .as_ref()
@@ -279,6 +318,7 @@ impl AdsState {
                     // A rejected resource does not exist as far as the
                     // timer is concerned: the server did answer.
                     entry.dne_deadline = None;
+                    entry.nack = Some((msg.clone(), resp.version_info.clone()));
                     let event = Event::Error(Rc::from(msg.as_str()));
                     for w in &entry.watchers {
                         self.actions.push(Action::Notify {
@@ -317,6 +357,33 @@ impl AdsState {
         let version = state.version.clone();
         let nonce = state.nonce.clone();
         self.push_request(ty, names, version, nonce, error_detail);
+    }
+
+    /// Every subscribed resource and where it stands.
+    pub(crate) fn dump(&self) -> Vec<ResourceDump> {
+        let mut out = Vec::new();
+        for (ty, state) in &self.types {
+            for (name, e) in &state.resources {
+                let status = if e.nack.is_some() {
+                    ResourceStatus::Nacked
+                } else if e.cached.is_some() {
+                    ResourceStatus::Acked
+                } else if e.does_not_exist {
+                    ResourceStatus::DoesNotExist
+                } else {
+                    ResourceStatus::Requested
+                };
+                out.push(ResourceDump {
+                    resource_type: *ty,
+                    name: name.clone(),
+                    version: e.version.clone(),
+                    status,
+                    raw: e.cached.as_ref().map(|(_, b)| b.clone()),
+                    nack: e.nack.clone(),
+                });
+            }
+        }
+        out
     }
 
     /// The stream of `generation` ended, with `reason`. `random` (any
@@ -979,6 +1046,51 @@ mod tests {
         assert_eq!(out(&mut s).starts, vec![6]);
         s.on_stream_closed(6, "x", t4, mid);
         assert_eq!(s.poll_timeout(), Some(t4 + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn dump_reports_each_resource() {
+        let t0 = Instant::now();
+        let mut s = AdsState::new(config(false));
+        for (i, n) in ["acked", "nacked", "missing", "waiting"].iter().enumerate() {
+            s.watch(LDS, n, i as u64, t0);
+        }
+        s.on_response(
+            1,
+            response(
+                LDS,
+                "v1",
+                "n1",
+                vec![listener("acked", "r"), listener("nacked", "r")],
+            ),
+            t0,
+        );
+        s.on_response(
+            1,
+            response(
+                LDS,
+                "v2",
+                "n2",
+                vec![listener("acked", "r"), bad_listener("nacked")],
+            ),
+            t0,
+        );
+        s.on_timer(t0 + DNE);
+        s.watch(LDS, "waiting", 9, t0 + DNE);
+        s.unwatch(3, t0 + DNE);
+        let d: BTreeMap<_, _> = s.dump().into_iter().map(|d| (d.name.clone(), d)).collect();
+        assert_eq!(d["acked"].status, ResourceStatus::Acked);
+        assert_eq!(d["acked"].version, "v2");
+        assert!(d["acked"].raw.is_some());
+        assert_eq!(d["nacked"].status, ResourceStatus::Nacked);
+        let (details, version) = d["nacked"].nack.clone().unwrap();
+        assert!(details.contains("no api_listener"));
+        assert_eq!(version, "v2");
+        // The last good version is still cached.
+        assert_eq!(d["nacked"].version, "v1");
+        assert_eq!(d["missing"].status, ResourceStatus::DoesNotExist);
+        assert_eq!(d["waiting"].status, ResourceStatus::DoesNotExist);
+        assert_eq!(d.len(), 4);
     }
 
     #[test]
