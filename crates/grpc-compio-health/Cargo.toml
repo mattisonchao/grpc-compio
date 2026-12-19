@@ -31,6 +31,11 @@ grpc-compio-build.workspace = true
 [dev-dependencies]
 futures-util.workspace = true
 
+# Under `--cfg compio_sim`, tests reach compio-sim: processes, and threads
+# outside the simulation.
+[target.'cfg(compio_sim)'.dev-dependencies]
+compio-sim.workspace = true
+
 [lints]
 workspace = true
 

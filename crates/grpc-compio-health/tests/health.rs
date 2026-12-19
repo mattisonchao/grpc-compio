@@ -270,9 +270,17 @@ fn update_from_another_thread() {
 
         // The reporter is Send + Sync: another thread updates it.
         let remote = reporter.clone();
-        std::thread::spawn(move || remote.set_service_status("svc", ServingStatus::Serving))
-            .join()
-            .unwrap();
+        let update = move || {
+            std::thread::spawn(move || remote.set_service_status("svc", ServingStatus::Serving))
+                .join()
+                .unwrap()
+        };
+        // compio-sim does not simulate threads: the thread runs outside the
+        // simulation, and is joined before the test goes on.
+        #[cfg(not(compio_sim))]
+        update();
+        #[cfg(compio_sim)]
+        compio_sim::outside_simulation(update);
         assert_eq!(next(&mut watch).await, Wire::Serving);
         assert_eq!(check(&client, "svc").await.unwrap(), Wire::Serving);
 
@@ -282,7 +290,8 @@ fn update_from_another_thread() {
 }
 
 /// A thread that sets the status while the watcher is parked, so the wakeup
-/// crosses threads. Real threads only.
+/// crosses threads (on compio-sim, an updater process: the wakeup crosses
+/// runtimes).
 #[cfg(not(grpc_compio_sim))]
 #[test]
 fn concurrent_update_wakes_a_parked_watcher() {
@@ -295,10 +304,23 @@ fn concurrent_update_wakes_a_parked_watcher() {
         assert_eq!(next(&mut watch).await, Wire::Serving);
 
         let remote = reporter.clone();
+        #[cfg(not(compio_sim))]
         let thread = std::thread::spawn(move || {
             for status in [ServingStatus::NotServing, ServingStatus::Serving] {
                 std::thread::sleep(Duration::from_millis(50));
                 remote.set_service_status("", status);
+            }
+        });
+        // On compio-sim the updater is a process of its own: its own
+        // runtime, so the wakeup crosses runtimes.
+        #[cfg(compio_sim)]
+        compio_sim::process::spawn("updater", move || {
+            let remote = remote.clone();
+            async move {
+                for status in [ServingStatus::NotServing, ServingStatus::Serving] {
+                    rt::sleep(Duration::from_millis(50)).await;
+                    remote.set_service_status("", status);
+                }
             }
         });
         // Each change may be seen on its own or coalesced with the next, but
@@ -308,6 +330,7 @@ fn concurrent_update_wakes_a_parked_watcher() {
                 break;
             }
         }
+        #[cfg(not(compio_sim))]
         thread.join().unwrap();
 
         drop(watch);
@@ -317,7 +340,7 @@ fn concurrent_update_wakes_a_parked_watcher() {
 
 /// Two cores (two runtimes on two threads) serve one reporter, and see a
 /// change made on a third thread. Real threads only.
-#[cfg(not(grpc_compio_sim))]
+#[cfg(not(any(grpc_compio_sim, compio_sim)))]
 #[test]
 fn two_cores_share_one_reporter() {
     use std::sync::mpsc;
@@ -369,6 +392,68 @@ fn two_cores_share_one_reporter() {
     });
     stop_tx.send(()).unwrap();
     other.join().unwrap();
+}
+
+/// Two servers on two simulated machines share one reporter and see a
+/// change made by a thread outside the simulation (compio-sim's take on the
+/// test above).
+#[cfg(compio_sim)]
+#[test]
+fn two_machines_share_one_reporter() {
+    rt::test(|| async {
+        let reporter = HealthReporter::new();
+        // The other server: a process on a machine of its own.
+        let (addr, stop) = (
+            std::rc::Rc::new(std::cell::Cell::new(None)),
+            Trigger::default(),
+        );
+        compio_sim::process::spawn("other", {
+            let (reporter, addr, stop) = (reporter.clone(), addr.clone(), stop.clone());
+            move || {
+                let (reporter, addr, stop) = (reporter.clone(), addr.clone(), stop.clone());
+                async move {
+                    let listener =
+                        Listener::bind("0.0.0.0:50051".parse().unwrap(), ListenerOptions::new())
+                            .await
+                            .unwrap();
+                    let ip = compio_sim::machine::current().unwrap().ip();
+                    addr.set(Some(SocketAddr::new(ip, 50051)));
+                    let router = Server::builder().add_service(reporter.service().into_server());
+                    let _ = router.serve_with_listener(listener, stop.wait()).await;
+                }
+            }
+        });
+        let other_addr = loop {
+            if let Some(addr) = addr.get() {
+                break addr;
+            }
+            rt::sleep(Duration::from_millis(1)).await;
+        };
+
+        let here = start(&reporter).await;
+        let a = here.client();
+        let endpoint = Endpoint::from_shared(format!("http://{other_addr}")).unwrap();
+        let b = HealthClient::new(endpoint.connect_lazy());
+        let mut wa = a.watch(req("svc")).await.unwrap().into_inner();
+        let mut wb = b.watch(req("svc")).await.unwrap().into_inner();
+        assert_eq!(next(&mut wa).await, Wire::ServiceUnknown);
+        assert_eq!(next(&mut wb).await, Wire::ServiceUnknown);
+
+        let remote = reporter.clone();
+        compio_sim::outside_simulation(move || {
+            std::thread::spawn(move || remote.set_service_status("svc", ServingStatus::Serving))
+                .join()
+                .unwrap()
+        });
+        assert_eq!(next(&mut wa).await, Wire::Serving);
+        assert_eq!(next(&mut wb).await, Wire::Serving);
+        assert_eq!(check(&a, "svc").await.unwrap(), Wire::Serving);
+        assert_eq!(check(&b, "svc").await.unwrap(), Wire::Serving);
+
+        drop((wa, wb));
+        here.shutdown().await;
+        stop.fire();
+    });
 }
 
 /// Two servers on one runtime, each with its own per-core service, as two

@@ -1182,6 +1182,7 @@ dependencies = [
 name = "grpc-compio-health"
 version = "0.7.0"
 dependencies = [
+ "compio-sim",
  "futures-core",
  "futures-util",
  "grpc-compio",
@@ -1229,6 +1230,7 @@ dependencies = [
 name = "grpc-compio-orca"
 version = "0.7.0"
 dependencies = [
+ "compio-sim",
  "futures-core",
  "futures-util",
  "grpc-compio",
