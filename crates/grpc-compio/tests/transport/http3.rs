@@ -382,6 +382,32 @@ fn the_end_of_a_late_request_goes_out() {
     });
 }
 
+/// A streaming response's headers go out before the first request message:
+/// a client may wait for them before it sends one.
+#[test]
+fn response_headers_before_the_first_message() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = server.client();
+        let input = futures_util::stream::once(async {
+            rt::sleep(Duration::from_secs(1)).await;
+            num(1)
+        });
+        let resp = rt::timeout(
+            Duration::from_millis(500),
+            c.streaming(Request::new(input), "/test.Svc/Double", Codec::default()),
+        )
+        .await
+        .expect("the response headers waited for a request message")
+        .unwrap();
+        let mut s = resp.into_inner();
+        assert_eq!(s.message().await.unwrap().unwrap().value, 2);
+        assert!(s.message().await.unwrap().is_none());
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
 /// Each request goes out only after the answer to the one before: the
 /// server must send a response while its handler waits for the next
 /// request (found by grpc-dotnet's ping_pong interop case).
