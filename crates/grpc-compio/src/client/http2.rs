@@ -7,6 +7,7 @@
 //! so they keep it (and its task) alive after the channel lets go of it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -88,7 +89,16 @@ impl Pings {
 
 /// An HTTP/2 connection to a server.
 pub(crate) struct Http2 {
-    send: SendRequest<Chunk>,
+    /// Opens streams; taken by `close_with`, so h2 can end the connection
+    /// once the calls let their streams go.
+    send: RefCell<Option<SendRequest<Chunk>>>,
+    /// Set by `close_with`, which wakes every call so each resets its
+    /// stream.
+    closing: Cell<bool>,
+    /// The waker of each open call, by its id: one slot per call, removed
+    /// when the call goes.
+    call_wakers: RefCell<BTreeMap<u64, Waker>>,
+    next_call: Cell<u64>,
     /// The server: its address and certificates, when known.
     peer: Peer,
     ended: Rc<EndSignal>,
@@ -233,7 +243,10 @@ impl Http2 {
             )
         };
         let http2 = Rc::new(Http2 {
-            send,
+            send: RefCell::new(Some(send)),
+            closing: Cell::new(false),
+            call_wakers: RefCell::new(BTreeMap::new()),
+            next_call: Cell::new(0),
             peer,
             ended,
             noted,
@@ -318,6 +331,10 @@ impl Http2 {
     }
 }
 
+/// How long a closed connection waits for its calls to reset their streams
+/// (and h2 to send GOAWAY) before its socket is closed anyway.
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// A connection-level failure, worded as gRPC's.
 fn connection_error(message: String) -> Status {
     Status::unavailable(format!("connection error: desc = \"transport: {message}\""))
@@ -337,7 +354,12 @@ impl ClientTransport for Http2 {
 
     fn open(self: Rc<Self>, head: Request<()>) -> OpenFuture {
         Box::pin(async move {
-            let mut send = self.send.clone();
+            let Some(mut send) = self.send.borrow().clone() else {
+                let closed = self.closed.borrow().clone();
+                return Err(
+                    closed.unwrap_or_else(|| connection_error("the connection is closed".into()))
+                );
+            };
             // A connection that can't open a stream takes no new calls: the
             // call, which never went out, is tried once more on another.
             let failed = |e: h2::Error| {
@@ -409,17 +431,36 @@ impl ClientTransport for Http2 {
             tracing::debug!(reason = %status, "closing connection");
         }
         self.closed.borrow_mut().get_or_insert(status);
-        // Dropping the connection's task drops the connection: every stream
-        // on it fails, with the status above.
-        drop(self.task.take());
+        // On the wire, as grpc-go's Close: each call resets its stream
+        // (RST_STREAM with CANCEL) as it wakes, and once no stream and no
+        // `SendRequest` or ping handle is left, h2 sends GOAWAY (NO_ERROR)
+        // and closes the connection, so the server sees every call end.
+        drop(self.send.borrow_mut().take());
+        drop(self.pings.ping.borrow_mut().take());
+        self.closing.set(true);
+        let wakers = std::mem::take(&mut *self.call_wakers.borrow_mut());
+        for waker in wakers.into_values() {
+            waker.wake();
+        }
         self.ended.set();
+        // A call that is never polled again holds its stream: after a
+        // grace, the connection's task is dropped, which closes the socket.
+        if let Some(task) = self.task.take() {
+            rt::spawn(async move {
+                let _ = rt::timeout(CLOSE_GRACE, task).await;
+            })
+            .detach();
+        }
     }
 }
 
 /// One call's h2 stream, on the client.
 pub(crate) struct H2Call {
     http2: Rc<Http2>,
-    send: SendStream<Chunk>,
+    /// Its slot in the connection's wakers.
+    id: u64,
+    /// Let go (after a reset) once the connection is closed.
+    send: Option<SendStream<Chunk>>,
     response: Response,
     refused: bool,
 }
@@ -427,22 +468,51 @@ pub(crate) struct H2Call {
 enum Response {
     Head(ResponseFuture),
     Body(RecvStream),
+    /// Let go once the connection is closed.
+    Gone,
 }
 
 impl H2Call {
     fn new(http2: Rc<Http2>, response: ResponseFuture, send: SendStream<Chunk>) -> Self {
         http2.calls.set(http2.calls.get() + 1);
+        let id = http2.next_call.get();
+        http2.next_call.set(id + 1);
         H2Call {
             http2,
-            send,
+            id,
+            send: Some(send),
             response: Response::Head(response),
             refused: false,
         }
+    }
+
+    /// When the connection was closed on purpose: resets the stream with
+    /// CANCEL and lets go of it, so h2 can send GOAWAY and close the
+    /// connection, and gives the status the call ends with. Otherwise
+    /// registers to be woken when it is.
+    fn closed_now(&mut self, cx: &mut Context<'_>) -> Option<Status> {
+        if !self.http2.closing.get() {
+            let mut wakers = self.http2.call_wakers.borrow_mut();
+            match wakers.get_mut(&self.id) {
+                Some(waker) if waker.will_wake(cx.waker()) => {}
+                Some(waker) => waker.clone_from(cx.waker()),
+                None => {
+                    wakers.insert(self.id, cx.waker().clone());
+                }
+            }
+            return None;
+        }
+        if let Some(mut send) = self.send.take() {
+            send.send_reset(Reason::CANCEL);
+        }
+        self.response = Response::Gone;
+        self.http2.closed.borrow().clone()
     }
 }
 
 impl Drop for H2Call {
     fn drop(&mut self) {
+        self.http2.call_wakers.borrow_mut().remove(&self.id);
         let calls = &self.http2.calls;
         calls.set(calls.get().saturating_sub(1));
     }
@@ -462,9 +532,15 @@ impl CallStream for H2Call {
         cx: &mut Context<'_>,
         len: usize,
     ) -> Poll<Result<(), StreamClosed>> {
-        self.send.reserve_capacity(len);
-        while self.send.capacity() == 0 {
-            match ready!(self.send.poll_capacity(cx)) {
+        if self.closed_now(cx).is_some() {
+            return Poll::Ready(Err(StreamClosed));
+        }
+        let Some(send) = &mut self.send else {
+            return Poll::Ready(Err(StreamClosed));
+        };
+        send.reserve_capacity(len);
+        while send.capacity() == 0 {
+            match ready!(send.poll_capacity(cx)) {
                 Some(Ok(_)) => {}
                 Some(Err(_)) | None => return Poll::Ready(Err(StreamClosed)),
             }
@@ -473,18 +549,28 @@ impl CallStream for H2Call {
     }
 
     fn send_data(&mut self, chunk: Chunk) -> Result<(), StreamClosed> {
-        self.send.send_data(chunk, false).map_err(|_| StreamClosed)
+        let Some(send) = &mut self.send else {
+            return Err(StreamClosed);
+        };
+        send.send_data(chunk, false).map_err(|_| StreamClosed)
     }
 
     fn close_send(&mut self) {
-        let _ = self.send.send_data(Chunk::end(), true);
+        if let Some(send) = &mut self.send {
+            let _ = send.send_data(Chunk::end(), true);
+        }
     }
 
     fn reset(&mut self, reset: Reset) {
-        self.send.send_reset(reason(reset));
+        if let Some(send) = &mut self.send {
+            send.send_reset(reason(reset));
+        }
     }
 
     fn poll_head(&mut self, cx: &mut Context<'_>, expired: bool) -> Poll<Result<Head, Status>> {
+        if let Some(status) = self.closed_now(cx) {
+            return Poll::Ready(Err(status));
+        }
         let Response::Head(response) = &mut self.response else {
             return Poll::Ready(Err(Status::internal("the response head was taken")));
         };
@@ -518,6 +604,9 @@ impl CallStream for H2Call {
         cx: &mut Context<'_>,
         expired: bool,
     ) -> Poll<Option<Result<Bytes, Status>>> {
+        if let Some(status) = self.closed_now(cx) {
+            return Poll::Ready(Some(Err(status)));
+        }
         let Response::Body(body) = &mut self.response else {
             return Poll::Ready(None);
         };
@@ -526,6 +615,9 @@ impl CallStream for H2Call {
     }
 
     fn poll_trailers(&mut self, cx: &mut Context<'_>) -> Poll<Option<HeaderMap>> {
+        if self.closed_now(cx).is_some() {
+            return Poll::Ready(None);
+        }
         let Response::Body(body) = &mut self.response else {
             return Poll::Ready(None);
         };
