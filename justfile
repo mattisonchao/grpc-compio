@@ -50,13 +50,15 @@ test-default *args:
 test-polling:
     cargo test -p grpc-compio --no-default-features --features client,server,prost,polling
 
-# Build, lint and test with only the client, then with only the server.
+# Build, lint and test with only the client, then with only the server (the
+# test binaries that need both sides are skipped; so are doctests, which
+# often show both).
 features-check:
     for side in client server; do \
         echo "== $side only"; \
-        cargo clippy -p grpc-compio --lib --no-default-features --features "$side,prost,io-uring,polling,tls,gzip,deflate,zstd,http3" -- -D warnings; \
-        cargo clippy -p grpc-compio --lib --no-default-features --features "$side,prost,io-uring,polling" -- -D warnings; \
-        cargo test -p grpc-compio --lib --no-default-features --features "$side,prost,io-uring,polling"; \
+        cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling,tls,gzip,deflate,zstd,http3" -- -D warnings; \
+        cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling" -- -D warnings; \
+        cargo test -p grpc-compio --lib --tests --no-default-features --features "$side,prost,io-uring,polling"; \
         for crate in codegen-tests grpc-compio-health grpc-compio-reflection; do \
             cargo clippy -p "$crate" --all-targets --no-default-features --features "$side" -- -D warnings; \
         done; \
