@@ -13,7 +13,7 @@ use super::RetryThrottling;
 /// It is plain state with no locking: the client keeps one per server on
 /// each core and updates it there. Tokens are kept in thousandths, so the
 /// arithmetic is exact.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetryThrottler {
     policy: RetryThrottling,
     milli_tokens: u32,

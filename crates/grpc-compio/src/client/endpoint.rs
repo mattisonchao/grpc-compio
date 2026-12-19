@@ -68,6 +68,9 @@ pub struct Endpoint {
     health_check_service: Option<std::sync::Arc<str>>,
     backoff: BackoffConfig,
     idle_timeout: Option<Duration>,
+    service_config: Option<super::service_config::ServiceConfig>,
+    per_call_buffer: usize,
+    channel_buffer: usize,
     user_agent: HeaderValue,
     #[cfg(feature = "tls")]
     tls: Option<crate::transport::tls::ClientTls>,
@@ -134,6 +137,9 @@ impl Endpoint {
             health_check_service: None,
             backoff: BackoffConfig::default(),
             idle_timeout: Some(super::idle::DEFAULT_IDLE_TIMEOUT),
+            service_config: None,
+            per_call_buffer: super::replay::DEFAULT_PER_CALL_LIMIT,
+            channel_buffer: super::replay::DEFAULT_PER_CHANNEL_LIMIT,
             #[cfg(feature = "tls")]
             tls: None,
             #[cfg(feature = "http3")]
@@ -205,6 +211,42 @@ impl Endpoint {
     /// (`http://localhost`).
     pub fn uri(&self) -> &Uri {
         &self.uri
+    }
+
+    /// The service config the channel's calls follow: each call's timeout,
+    /// wait-for-ready, message size limits, and retry or hedging policy
+    /// come from its method's config, and its `retryThrottling` limits the
+    /// retries of all of them. A resolver that supplies its own
+    /// [`ConfigSelector`](super::ConfigSelector) takes its place, as does
+    /// [`Channel::set_config_selector`](super::Channel::set_config_selector).
+    ///
+    /// ```
+    /// # use grpc_compio::client::Endpoint;
+    /// use grpc_compio::client::service_config::ServiceConfig;
+    ///
+    /// let config = ServiceConfig::parse(r#"{"methodConfig": [{
+    ///     "name": [{"service": "echo.Echo"}],
+    ///     "retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.1s",
+    ///         "maxBackoff": "1s", "backoffMultiplier": 2,
+    ///         "retryableStatusCodes": ["UNAVAILABLE"]}
+    /// }]}"#)?;
+    /// let endpoint = Endpoint::from_static("http://127.0.0.1:50051").service_config(config);
+    /// # Ok::<(), grpc_compio::client::service_config::ServiceConfigError>(())
+    /// ```
+    pub fn service_config(mut self, config: super::service_config::ServiceConfig) -> Self {
+        self.service_config = Some(config);
+        self
+    }
+
+    /// How many request bytes a call keeps so that a retry or hedged attempt
+    /// can send them again (`per_call`, default 256 KiB), and how many all
+    /// of the channel's calls keep together (`per_channel`, default 16 MiB).
+    /// A call that sends more commits to the attempt it has, and is not
+    /// retried after that. Each message counts with its 5-byte prefix.
+    pub fn retry_buffer_size(mut self, per_call: usize, per_channel: usize) -> Self {
+        self.per_call_buffer = per_call;
+        self.channel_buffer = per_channel;
+        self
     }
 
     /// How long the channel may go without calls before it goes idle: it
@@ -623,6 +665,15 @@ impl Endpoint {
 
     pub(crate) fn idle_timeout_value(&self) -> Option<Duration> {
         self.idle_timeout
+    }
+
+    pub(crate) fn service_config_value(&self) -> Option<&super::service_config::ServiceConfig> {
+        self.service_config.as_ref()
+    }
+
+    /// The replay buffer limits: per call, and for all the channel's calls.
+    pub(crate) fn buffer_limits(&self) -> (usize, usize) {
+        (self.per_call_buffer, self.channel_buffer)
     }
 
     pub(crate) fn keep_alive(&self) -> Option<KeepAlive> {

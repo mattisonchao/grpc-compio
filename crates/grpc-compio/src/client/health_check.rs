@@ -234,6 +234,8 @@ async fn run_watch(
             max_message_len: MAX_ANSWER,
             cancel: None,
             retry: None,
+            max_request_len: None,
+            on_headers: None,
         },
     );
     // A failed send shows in the response, read next.

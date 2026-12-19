@@ -173,6 +173,34 @@ impl Channel {
         self.shared.state(try_to_connect)
     }
 
+    /// Configures every new call on this channel (and its clones) with
+    /// `selector`, in place of the service config from
+    /// [`Endpoint::service_config`]. Calls already started keep their
+    /// config. The service config's retry throttling still applies.
+    ///
+    /// ```
+    /// use grpc_compio::Status;
+    /// use grpc_compio::client::{CallConfig, Channel, ConfigSelector, Endpoint};
+    /// use grpc_compio::metadata::MetadataMap;
+    ///
+    /// struct DenyAdmin;
+    ///
+    /// impl ConfigSelector for DenyAdmin {
+    ///     fn select(&self, path: &str, _md: &MetadataMap) -> Result<CallConfig, Status> {
+    ///         if path.starts_with("/admin.") {
+    ///             return Err(Status::permission_denied("no admin calls here"));
+    ///         }
+    ///         Ok(CallConfig::default())
+    ///     }
+    /// }
+    ///
+    /// let channel = Channel::from_endpoint(Endpoint::from_static("http://[::1]:50051"));
+    /// channel.set_config_selector(DenyAdmin);
+    /// ```
+    pub fn set_config_selector(&self, selector: impl ConfigSelector) {
+        self.shared.set_config_selector(Rc::new(selector));
+    }
+
     /// Waits until the channel's state is no longer `from`, and returns the
     /// new one, as gRPC's `WaitForStateChange`. Returns at once when the
     /// state already differs. It doesn't make the channel connect: ask

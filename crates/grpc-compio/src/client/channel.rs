@@ -6,7 +6,7 @@
 //! and pick a connection without awaiting anyone; only a snapshot that says
 //! to queue makes them wait for the next one.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::{Future, poll_fn};
@@ -21,15 +21,20 @@ use http::uri::{PathAndQuery, Scheme};
 use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 
 use super::balance::{Backend, PickInfo, Picker, Policy, SubchannelId, Target};
-use super::call::{CallOptions, ClientStream, Reopen, deadline_exceeded};
+use super::call::{CallOptions, ClientStream, HeadersHook, Reopen, deadline_exceeded};
+use super::config_selector::{
+    CallFilter, ConfigSelector, FilterRequest, PickAttributes, start_filters,
+};
 use super::connectivity::ConnectivityState;
 use super::endpoint::Endpoint;
 use super::idle::{ActiveCall, Activity, IdleAction, IdleTimer};
 use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch};
 use super::owner::queue::Queue;
+use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT};
 use super::resolver::Resolver;
+use super::service_config::RetryThrottler;
 use super::subchannel::{self, Command as SubCommand, PickConn, Report, SubchannelHandle};
-use super::transport::{ClientTransport, OpenFuture};
+use super::transport::{CallStream, ClientTransport, OpenFuture};
 use crate::metadata::MetadataMap;
 use crate::request::CancellationHandle;
 use crate::{Request as GrpcRequest, Status, rt};
@@ -94,11 +99,34 @@ pub(crate) struct ChannelShared {
     default_timeout: Option<Duration>,
     /// The calls in progress, for idleness.
     activity: Rc<Activity>,
+    /// Chooses each call's config: the service config, unless a resolver
+    /// or the application set another selector. Read, never borrowed
+    /// across an await.
+    selector: RefCell<Rc<dyn ConfigSelector>>,
+    // Read by calls once they retry (the next change).
+    #[allow(dead_code)]
+    /// The service config's retry throttling, shared by the channel's calls.
+    throttle: Rc<Cell<Option<RetryThrottler>>>,
+    #[allow(dead_code)]
+    /// What all of the channel's calls keep for replay.
+    buffers: BufferPool,
+    #[allow(dead_code)]
+    per_call_buffer: usize,
 }
 
 impl ChannelShared {
     fn new(source: Source, policy: Policy, resolver: Option<ResolverTask>) -> Rc<Self> {
         let default_timeout = source.defaults().and_then(Endpoint::timeout_value);
+        let config = source
+            .defaults()
+            .and_then(Endpoint::service_config_value)
+            .cloned()
+            .unwrap_or_default();
+        let throttle = config.retry_throttling().copied().map(RetryThrottler::new);
+        let (per_call_buffer, channel_buffer) = source.defaults().map_or(
+            (DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT),
+            Endpoint::buffer_limits,
+        );
         Rc::new(ChannelShared {
             source: Rc::new(source),
             picker: policy.build().1,
@@ -109,6 +137,10 @@ impl ChannelShared {
             resolver: RefCell::new(resolver),
             default_timeout,
             activity: Activity::new(),
+            selector: RefCell::new(Rc::new(config)),
+            throttle: Rc::new(Cell::new(throttle)),
+            buffers: BufferPool::new(channel_buffer),
+            per_call_buffer,
         })
     }
 
@@ -153,7 +185,8 @@ impl ChannelShared {
         )));
     }
 
-    /// Opens a call on a connection the picker chooses.
+    /// Opens a call on a connection the picker chooses, as the call's
+    /// [`CallConfig`](super::CallConfig) from the channel's selector says.
     pub(crate) async fn call(
         self: &Rc<Self>,
         path: &str,
@@ -162,53 +195,135 @@ impl ChannelShared {
     ) -> Result<ClientStream, Status> {
         let active = self.activity.call_started();
         let cancel = request.remove_cancellation_handle();
-        let wait_for_ready = request.wait_for_ready();
-        let (metadata, _extensions, ()) = request.into_parts();
-        let (deadline, timeout_header) = deadline_of(&metadata, self.default_timeout);
-        let work = async {
-            let info = PickInfo::new(path, &metadata);
-            let (subchannel, transport) = self.pick(Some(&info), wait_for_ready).await?;
-            Ok::<_, Status>((subchannel, transport))
+        let asked_to_wait = request.wait_for_ready();
+        let (mut metadata, _extensions, ()) = request.into_parts();
+        let selector = Rc::clone(&self.selector.borrow());
+        let config = selector.select(path, &metadata)?;
+        // The earliest of the call's own timeout, the endpoint's and the
+        // config's wins.
+        let default_timeout = match (self.default_timeout, config.timeout) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         };
-        let (subchannel, mut transport) = bounded(deadline, cancel.as_ref(), work).await?;
-        let (uri, headers) = head_of(&subchannel.endpoint, path, metadata, timeout_header)?;
-        let mut tried = false;
-        let stream = loop {
-            let opened = transport
-                .clone()
-                .open(request_head(uri.clone(), headers.clone()));
-            match bounded(deadline, cancel.as_ref(), opened).await {
-                Ok(stream) => break stream,
-                // The server is closing the connection (GOAWAY): the stream
-                // never went out, so try once more on another.
-                Err(status) if !tried && transport.is_ended() => {
-                    tracing::debug!(%status, "the connection went away; picking again");
-                    tried = true;
-                    let info = MetadataMap::from_headers(headers.clone());
-                    let info = PickInfo::new(path, &info);
-                    let repick = self.pick(Some(&info), wait_for_ready);
-                    transport = bounded(deadline, cancel.as_ref(), repick).await?.1;
+        let (deadline, timeout_header) = deadline_of(&metadata, default_timeout);
+        let wait_for_ready = asked_to_wait || config.wait_for_ready == Some(true);
+        let max_response = config
+            .max_response_message_bytes
+            .map_or(max_response_size, |max| max.min(max_response_size));
+        let mut attributes = config.pick_attributes.clone();
+
+        let filters = if config.filters.is_empty() {
+            None
+        } else {
+            let (calls, start) = start_filters(
+                &config.filters,
+                &mut FilterRequest::new(path, &mut metadata, &mut attributes),
+            );
+            let filters = Filters(Rc::new(RefCell::new(calls)));
+            let delay = start.delay();
+            let waited = if delay.is_zero() {
+                Ok(())
+            } else {
+                let sleep = async {
+                    rt::sleep(delay).await;
+                    Ok(())
+                };
+                bounded(deadline, cancel.as_ref(), sleep).await
+            };
+            let started = waited
+                .and(start.into_outcome())
+                .and_then(|()| filters.request_headers(&mut metadata));
+            if let Err(status) = started {
+                filters.end(&status);
+                return Err(status);
+            }
+            Some(filters)
+        };
+
+        let target = PickTarget {
+            path,
+            attributes: &attributes,
+            request_hash: config.request_hash,
+            wait_for_ready,
+        };
+        let opened = self
+            .open(&target, metadata, deadline, cancel.as_ref(), timeout_header)
+            .await;
+        let (stream, uri, headers) = match opened {
+            Ok(opened) => opened,
+            Err(status) => {
+                if let Some(filters) = &filters {
+                    filters.end(&status);
                 }
-                Err(status) => return Err(status),
+                return Err(status);
             }
         };
         let reopen = Rc::new(Retry {
             channel: self.clone(),
             path: path.into(),
             wait_for_ready,
+            attributes: attributes.clone(),
+            request_hash: config.request_hash,
+            filters: filters.clone(),
+        });
+        let on_headers = filters.clone().map(|filters| -> HeadersHook {
+            Box::new(move |headers: &mut MetadataMap| filters.response_headers(headers))
         });
         let stream = ClientStream::new(
             stream,
             CallOptions {
                 deadline,
-                max_message_len: max_response_size,
+                max_message_len: max_response,
                 cancel,
                 retry: Some((reopen, uri, headers)),
+                max_request_len: config.max_request_message_bytes,
+                on_headers,
             },
         );
+        if let Some(filters) = filters {
+            stream.on_end(move |status| filters.end(status));
+        }
         // The call counts as activity until it ends.
         stream.on_end(move |_| drop::<ActiveCall>(active));
         Ok(stream)
+    }
+
+    /// Picks a connection for `target` and opens the call's stream on it,
+    /// trying once more on another if the first is going away.
+    async fn open(
+        &self,
+        target: &PickTarget<'_>,
+        metadata: MetadataMap,
+        deadline: Option<Instant>,
+        cancel: Option<&CancellationHandle>,
+        timeout_header: Option<Duration>,
+    ) -> Result<(Box<dyn CallStream>, Uri, HeaderMap), Status> {
+        let work = async {
+            let info = target.info(&metadata);
+            self.pick(Some(&info), target.wait_for_ready).await
+        };
+        let (subchannel, mut transport) = bounded(deadline, cancel, work).await?;
+        let (uri, headers) = head_of(&subchannel.endpoint, target.path, metadata, timeout_header)?;
+        let mut tried = false;
+        loop {
+            let opened = transport
+                .clone()
+                .open(request_head(uri.clone(), headers.clone()));
+            match bounded(deadline, cancel, opened).await {
+                Ok(stream) => return Ok((stream, uri, headers)),
+                // The server is closing the connection (GOAWAY): the stream
+                // never went out, so try once more on another.
+                Err(status) if !tried && transport.is_ended() => {
+                    tracing::debug!(%status, "the connection went away; picking again");
+                    tried = true;
+                    let metadata = MetadataMap::from_headers(headers.clone());
+                    let info = target.info(&metadata);
+                    let repick = self.pick(Some(&info), target.wait_for_ready);
+                    transport = bounded(deadline, cancel, repick).await?.1;
+                }
+                Err(status) => return Err(status),
+            }
+        }
     }
 
     /// Waits until a subchannel is ready, and picks a connection of it for
@@ -263,6 +378,11 @@ impl ChannelShared {
                 Pick::Fail(status) => return Err(status),
             }
         }
+    }
+
+    /// Replaces the selector that configures each new call.
+    pub(crate) fn set_config_selector(&self, selector: Rc<dyn ConfigSelector>) {
+        *self.selector.borrow_mut() = selector;
     }
 
     /// Connects now if no connection is ready.
@@ -331,24 +451,84 @@ impl fmt::Debug for ChannelShared {
     }
 }
 
-/// Opens a refused call's stream again, on a connection picked anew.
+/// Opens another attempt of a call (a retry, a hedged attempt, or a refused
+/// stream again), on a connection picked anew.
 struct Retry {
     channel: Rc<ChannelShared>,
     path: Box<str>,
     wait_for_ready: bool,
+    attributes: PickAttributes,
+    request_hash: Option<u64>,
+    filters: Option<Filters>,
 }
 
 impl Reopen for Retry {
-    fn reopen(&self, head: Request<()>) -> OpenFuture {
+    fn reopen(&self, mut head: Request<()>) -> OpenFuture {
+        // The filters see each attempt's headers.
+        if let Some(filters) = &self.filters {
+            let mut metadata = MetadataMap::from_headers(std::mem::take(head.headers_mut()));
+            if let Err(status) = filters.request_headers(&mut metadata) {
+                return Box::pin(async move { Err(status) });
+            }
+            *head.headers_mut() = metadata.into_headers();
+        }
         let channel = self.channel.clone();
         let path = self.path.clone();
         let wait_for_ready = self.wait_for_ready;
+        let attributes = self.attributes.clone();
+        let request_hash = self.request_hash;
         Box::pin(async move {
             let metadata = MetadataMap::from_headers(head.headers().clone());
-            let info = PickInfo::new(&path, &metadata);
+            let info = PickInfo::with_config(&path, &metadata, &attributes, request_hash);
             let (_, transport) = channel.pick(Some(&info), wait_for_ready).await?;
             transport.open(head).await
         })
+    }
+}
+
+/// What a call's pick needs besides its metadata.
+struct PickTarget<'a> {
+    path: &'a str,
+    attributes: &'a PickAttributes,
+    request_hash: Option<u64>,
+    wait_for_ready: bool,
+}
+
+impl PickTarget<'_> {
+    fn info<'a>(&'a self, metadata: &'a MetadataMap) -> PickInfo<'a> {
+        PickInfo::with_config(self.path, metadata, self.attributes, self.request_hash)
+    }
+}
+
+/// The filters of one call, shared by the hooks that run them. Each hook
+/// runs to its end before the next can start, so the cell is never
+/// borrowed twice.
+#[derive(Clone)]
+struct Filters(Rc<RefCell<Vec<Box<dyn CallFilter>>>>);
+
+impl Filters {
+    /// An attempt's request headers, through each filter in order.
+    fn request_headers(&self, headers: &mut MetadataMap) -> Result<(), Status> {
+        for filter in self.0.borrow_mut().iter_mut() {
+            filter.on_request_headers(headers)?;
+        }
+        Ok(())
+    }
+
+    /// The response headers, through each filter in reverse order.
+    fn response_headers(&self, headers: &mut MetadataMap) -> Result<(), Status> {
+        for filter in self.0.borrow_mut().iter_mut().rev() {
+            filter.on_response_headers(headers)?;
+        }
+        Ok(())
+    }
+
+    /// The call's end, through each filter in reverse order, once.
+    fn end(&self, status: &Status) {
+        let filters = std::mem::take(&mut *self.0.borrow_mut());
+        for mut filter in filters.into_iter().rev() {
+            filter.on_end(status);
+        }
     }
 }
 

@@ -21,6 +21,7 @@ use http::Uri;
 
 use self::pick_first::PickFirst;
 use self::round_robin::RoundRobin;
+use super::PickAttributes;
 use super::subchannel::SubchannelHandle;
 use crate::metadata::MetadataMap;
 use crate::{Status, rt};
@@ -202,11 +203,37 @@ pub trait Picker: 'static {
 pub struct PickInfo<'a> {
     path: &'a str,
     metadata: &'a MetadataMap,
+    attributes: Option<&'a PickAttributes>,
+    request_hash: Option<u64>,
 }
 
 impl<'a> PickInfo<'a> {
-    pub(crate) fn new(path: &'a str, metadata: &'a MetadataMap) -> Self {
-        PickInfo { path, metadata }
+    /// The call's pick, with what its [`CallConfig`](crate::client::CallConfig)
+    /// gives the picker.
+    pub(crate) fn with_config(
+        path: &'a str,
+        metadata: &'a MetadataMap,
+        attributes: &'a PickAttributes,
+        request_hash: Option<u64>,
+    ) -> Self {
+        PickInfo {
+            path,
+            metadata,
+            attributes: Some(attributes),
+            request_hash,
+        }
+    }
+
+    /// The values the call's [`ConfigSelector`](crate::client::ConfigSelector)
+    /// or its filters set for the picker, if any.
+    pub fn attributes(&self) -> Option<&'a PickAttributes> {
+        self.attributes.filter(|a| !a.is_empty())
+    }
+
+    /// The hash of the request, for hash-based policies, if the call's
+    /// config has one.
+    pub fn request_hash(&self) -> Option<u64> {
+        self.request_hash
     }
 
     /// The method: `/package.Service/Method`.

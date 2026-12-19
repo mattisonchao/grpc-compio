@@ -42,7 +42,15 @@ pub(crate) struct CallOptions {
     /// How to open the stream again if the server refuses it, and the head
     /// it was opened with.
     pub(crate) retry: Option<(Rc<dyn Reopen>, Uri, HeaderMap)>,
+    /// The longest request message the call may send.
+    pub(crate) max_request_len: Option<usize>,
+    /// Sees the response headers before the caller; an error fails the
+    /// call.
+    pub(crate) on_headers: Option<HeadersHook>,
 }
+
+/// A hook on a call's response headers.
+pub(crate) type HeadersHook = Box<dyn FnMut(&mut MetadataMap) -> Result<(), Status>>;
 
 /// The client side of a call: send request messages, then read the
 /// response's headers, messages and trailers.
@@ -111,6 +119,8 @@ struct Call {
     cancel: Option<CancellationHandle>,
     replay: Option<Replay>,
     deadline: Option<Instant>,
+    max_request_len: Option<usize>,
+    on_headers: Option<HeadersHook>,
     /// Bytes at the front of the deframer whose window went back already:
     /// the start of a message longer than what has arrived.
     released_early: usize,
@@ -144,6 +154,8 @@ impl ClientStream {
                 deadline: options.deadline,
                 released_early: 0,
                 trace: None,
+                max_request_len: options.max_request_len,
+                on_headers: options.on_headers,
             }),
         }
     }
@@ -182,6 +194,15 @@ impl ClientStream {
             let mut call = self.call.borrow_mut();
             if call.sending != Sending::Open {
                 return Err(call.send_error());
+            }
+            if let Some(max) = call.max_request_len
+                && message.len() > max
+            {
+                let status = Status::resource_exhausted(format!(
+                    "trying to send message larger than max ({} vs. {max})",
+                    message.len()
+                ));
+                return Err(call.abort(status, Reset::Cancel));
             }
             call.record(&message, compressed);
             call.outbox.push(message, compressed)?;
@@ -558,7 +579,13 @@ impl Call {
             }
         }
         if !end_stream {
-            self.headers = Some(MetadataMap::from_headers(headers));
+            let mut metadata = MetadataMap::from_headers(headers);
+            if let Some(hook) = &mut self.on_headers
+                && let Err(status) = hook(&mut metadata)
+            {
+                return Err(self.abort(status, Reset::Cancel));
+            }
+            self.headers = Some(metadata);
             self.receiving = Receiving::Body;
             return Ok(());
         }
