@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::rc::Rc;
-use std::task::{Context, Poll, ready};
+use std::task::{Context, Poll, Waker, ready};
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -25,6 +25,7 @@ use super::transport::{
     CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Peer, Reset, StreamClosed,
 };
 use crate::codec::Chunk;
+use crate::transport::bdp::{self, Bdp};
 use crate::transport::io::TrackedIo;
 use crate::{Code, Status, rt};
 
@@ -35,6 +36,52 @@ struct Noted {
     limit: Cell<Option<u32>>,
     /// The connection ended on a GOAWAY with ENHANCE_YOUR_CALM.
     too_many_pings: Cell<bool>,
+}
+
+/// The connection's one PING at a time, shared by keep-alive (asked from
+/// the subchannel's task) and the BDP estimator (in the connection's
+/// task). Only the connection's task polls for the ACK, and wakes
+/// keep-alive when it comes.
+#[derive(Default)]
+struct Pings {
+    ping: RefCell<Option<PingPong>>,
+    /// Keep-alive waits for an ACK.
+    keepalive_out: Cell<bool>,
+    /// The ACK keep-alive waited for came.
+    keepalive_acked: Cell<bool>,
+    keepalive_waker: Cell<Option<Waker>>,
+    /// A BDP ping is out.
+    bdp_out: Cell<bool>,
+    /// The connection's task, to poll for the ACK of a keep-alive ping.
+    task_waker: Cell<Option<Waker>>,
+}
+
+impl Pings {
+    fn out(&self) -> bool {
+        self.keepalive_out.get() || self.bdp_out.get()
+    }
+
+    fn send(&self) -> bool {
+        self.ping
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|p| p.send_ping(Ping::opaque()).is_ok())
+    }
+
+    /// In the connection's task: polls for the ACK of the ping out; true
+    /// when it came.
+    fn poll_ack(&self, cx: &mut Context<'_>) -> bool {
+        self.task_waker.set(Some(cx.waker().clone()));
+        if !self.out() {
+            return false;
+        }
+        let mut ping = self.ping.borrow_mut();
+        let Some(ping) = ping.as_mut() else {
+            return false;
+        };
+        // An error is the connection's, which ends it.
+        matches!(ping.poll_pong(cx), Poll::Ready(Ok(_)))
+    }
 }
 
 /// An HTTP/2 connection to a server.
@@ -50,8 +97,7 @@ pub(crate) struct Http2 {
     going_away: Cell<bool>,
     /// Set by `close_with`: the status of every call still on it.
     closed: RefCell<Option<Status>>,
-    ping: RefCell<Option<PingPong>>,
-    ping_out: Cell<bool>,
+    pings: Rc<Pings>,
     task: RefCell<Option<rt::JoinHandle<()>>>,
     /// The connection's span.
     span: Span,
@@ -100,16 +146,28 @@ impl Http2 {
     {
         let (io, last_read) = TrackedIo::new(io);
         let has_read = io.has_read();
+        let bytes_read = io.bytes_read();
+        let (stream_window, connection_window) = if endpoint.adaptive_window() {
+            (bdp::INITIAL_WINDOW, endpoint.connection_window())
+        } else {
+            (endpoint.stream_window(), endpoint.connection_window())
+        };
+        let mut bdp = endpoint
+            .adaptive_window()
+            .then(|| Bdp::new(bdp::INITIAL_WINDOW));
         let (send, mut connection) = h2::client::Builder::new()
-            .initial_window_size(endpoint.stream_window())
-            .initial_connection_window_size(endpoint.connection_window())
+            .initial_window_size(stream_window)
+            .initial_connection_window_size(connection_window)
             .handshake::<_, Chunk>(io)
             .await
             .map_err(|e| {
                 tracing::debug!(error = %e, "HTTP/2 handshake failed");
                 connection_error(format!("http2 handshake: {e}"))
             })?;
-        let ping = connection.ping_pong();
+        let pings = Rc::new(Pings {
+            ping: RefCell::new(connection.ping_pong()),
+            ..Pings::default()
+        });
         let span = Span::current();
         let ended = Rc::new(EndSignal::default());
         let noted = Rc::new(Noted::default());
@@ -120,11 +178,20 @@ impl Http2 {
             let guard = Ended(ended.clone());
             let noted = noted.clone();
             let spoke = spoke.clone();
+            let pings = pings.clone();
             rt::spawn(
                 async move {
                     let _ended = guard;
                     let result = poll_fn(|cx| {
                         let polled = Pin::new(&mut connection).poll(cx);
+                        pings_step(
+                            &pings,
+                            bdp.as_mut(),
+                            &bytes_read,
+                            connection_window,
+                            &mut connection,
+                            cx,
+                        );
                         if has_read.get() && !spoke.is_set() {
                             spoke.set();
                         }
@@ -173,8 +240,7 @@ impl Http2 {
             calls: Cell::new(0),
             going_away: Cell::new(false),
             closed: RefCell::new(None),
-            ping: RefCell::new(ping),
-            ping_out: Cell::new(false),
+            pings,
             task: RefCell::new(Some(task)),
             target: endpoint.uri().clone(),
             span,
@@ -282,34 +348,32 @@ impl ClientTransport for Http2 {
     }
 
     fn send_ping(&self) -> bool {
-        if self.ping_out.get() {
+        let pings = &self.pings;
+        if pings.keepalive_out.get() {
             return false;
         }
-        let mut ping = self.ping.borrow_mut();
-        let Some(ping) = ping.as_mut() else {
-            return false;
-        };
-        let sent = ping.send_ping(Ping::opaque()).is_ok();
-        self.ping_out.set(sent);
+        // A BDP ping out answers for keep-alive too.
+        let sent = pings.bdp_out.get() || pings.send();
+        if sent {
+            pings.keepalive_out.set(true);
+            pings.keepalive_acked.set(false);
+            // The connection's task polls for the ACK.
+            if let Some(task) = pings.task_waker.take() {
+                task.wake();
+            }
+        }
         sent
     }
 
     fn poll_pong(&self, cx: &mut Context<'_>) -> Poll<()> {
-        if !self.ping_out.get() {
-            return Poll::Pending;
+        let pings = &self.pings;
+        if pings.keepalive_acked.replace(false) {
+            return Poll::Ready(());
         }
-        let mut ping = self.ping.borrow_mut();
-        let Some(ping) = ping.as_mut() else {
-            return Poll::Pending;
-        };
-        match ping.poll_pong(cx) {
-            Poll::Ready(Ok(_)) => {
-                self.ping_out.set(false);
-                Poll::Ready(())
-            }
-            // The connection failed; its end comes through `poll_ended`.
-            Poll::Ready(Err(_)) | Poll::Pending => Poll::Pending,
-        }
+        // A failed connection never ACKs; its end comes through
+        // `poll_ended`.
+        pings.keepalive_waker.set(Some(cx.waker().clone()));
+        Poll::Pending
     }
 
     fn too_many_pings(&self) -> bool {
@@ -465,5 +529,57 @@ impl CallStream for H2Call {
 
     fn target(&self) -> Option<&Uri> {
         Some(&self.http2.target)
+    }
+}
+
+/// In the connection's task, after each poll of the connection: takes the
+/// ACK of the ping out (for keep-alive, the BDP estimator or both), grows
+/// the windows when the estimate says so, and starts a BDP ping when data
+/// came and no ping is out.
+fn pings_step<T>(
+    pings: &Pings,
+    bdp: Option<&mut Bdp>,
+    bytes_read: &Cell<u64>,
+    connection_window: u32,
+    connection: &mut h2::client::Connection<T, Chunk>,
+    cx: &mut Context<'_>,
+) where
+    T: AsyncRead + AsyncWrite + Unpin,
+{
+    let now = rt::now();
+    let mut bdp = bdp;
+    if pings.poll_ack(cx) {
+        if pings.bdp_out.replace(false)
+            && let Some(window) = bdp.as_mut().and_then(|b| b.on_pong(now))
+        {
+            tracing::trace!(window, "growing the HTTP/2 windows");
+            if window > connection_window {
+                connection.set_target_window_size(window);
+            }
+        }
+        if pings.keepalive_out.replace(false) {
+            pings.keepalive_acked.set(true);
+            if let Some(waker) = pings.keepalive_waker.take() {
+                waker.wake();
+            }
+        }
+    }
+    // The streams' window goes out as SETTINGS, one change at a time.
+    if let Some(bdp) = bdp.as_mut()
+        && let Some(window) = bdp.unsettled()
+        && connection.set_initial_window_size(window).is_ok()
+    {
+        bdp.settled();
+    }
+    if let Some(bdp) = bdp
+        && bdp.on_read(bytes_read.get(), now, !pings.out())
+    {
+        if pings.send() {
+            pings.bdp_out.set(true);
+            // Register for its ACK.
+            pings.poll_ack(cx);
+        } else {
+            bdp.cancel();
+        }
     }
 }

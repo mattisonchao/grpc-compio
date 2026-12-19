@@ -145,6 +145,128 @@ fn keepalive_and_bdp_pings_share_the_connection() {
     });
 }
 
+// The client's windows, seen from a raw h2 server.
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct Blob {
+    #[prost(bytes = "vec", tag = "1")]
+    data: Vec<u8>,
+}
+
+type BlobCodec = grpc_compio::codec::ProstCodec<Blob, Blob>;
+
+/// A raw h2 server that answers each call with `sizes[i]` bytes of 16 KiB
+/// messages, and records how much it could send on each new stream at
+/// first: the client's window.
+async fn window_server(
+    sizes: Vec<usize>,
+    seen: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
+) -> std::net::SocketAddr {
+    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt::spawn(async move {
+        let (io, _) = listener.accept().await.unwrap();
+        let mut conn = h2::server::handshake(io).await.unwrap();
+        let mut sizes = sizes.into_iter();
+        while let Some(Ok((request, mut respond))) = conn.accept().await {
+            let size = sizes.next().unwrap_or(0);
+            let seen = seen.clone();
+            rt::spawn(async move {
+                let mut body = request.into_body();
+                while let Some(Ok(data)) = body.data().await {
+                    let _ = body.flow_control().release_capacity(data.len());
+                }
+                let head = http::Response::builder()
+                    .header("content-type", "application/grpc")
+                    .body(())
+                    .unwrap();
+                let mut tx = respond.send_response(head, false).unwrap();
+                let window = send_window(&mut tx).await;
+                seen.borrow_mut().push(window);
+                let message = framed_msg(&Blob {
+                    data: vec![9; 16 * 1024 - 8],
+                });
+                let mut sent = 0;
+                while sent < size {
+                    tx.reserve_capacity(message.len());
+                    while tx.capacity() < message.len() {
+                        poll_fn(|cx| tx.poll_capacity(cx)).await.unwrap().unwrap();
+                    }
+                    tx.send_data(message.clone(), false).unwrap();
+                    sent += message.len();
+                }
+                let mut trailers = http::HeaderMap::new();
+                trailers.insert("grpc-status", "0".parse().unwrap());
+                tx.send_trailers(trailers).unwrap();
+            })
+            .detach();
+        }
+    })
+    .detach();
+    addr
+}
+
+async fn download(client: &grpc_compio::client::Grpc<grpc_compio::client::Channel>) -> usize {
+    let resp = client
+        .server_streaming(
+            grpc_compio::Request::new(Blob::default()),
+            "/test.Blob/Get",
+            BlobCodec::default(),
+        )
+        .await
+        .unwrap();
+    let mut stream = resp.into_inner();
+    let mut bytes = 0;
+    while let Some(blob) = stream.message().await.unwrap() {
+        bytes += blob.data.len();
+    }
+    bytes
+}
+
+#[test]
+fn client_windows_start_small_and_grow() {
+    rt::test(|| async {
+        let seen = std::rc::Rc::default();
+        let server = window_server(vec![0, 4 * 1024 * 1024, 0], std::rc::Rc::clone(&seen)).await;
+        let link = delaying_relay(server, Duration::from_millis(20)).await;
+        let endpoint = grpc_compio::client::Endpoint::from_shared(format!("http://{link}"))
+            .unwrap()
+            .http2_adaptive_window(true);
+        let client =
+            grpc_compio::client::Grpc::new(grpc_compio::client::Channel::from_endpoint(endpoint));
+        download(&client).await;
+        assert!(download(&client).await >= 4 * 1024 * 1024 - 16 * 1024);
+        download(&client).await;
+        let seen = seen.borrow();
+        assert!(seen[1] <= 65_535, "{seen:?}");
+        assert!(seen[2] > 4 * 65_535, "{seen:?}");
+    });
+}
+
+#[test]
+fn client_keepalive_and_bdp_pings_share_the_connection() {
+    rt::test(|| async {
+        let seen = std::rc::Rc::default();
+        let server = window_server(vec![256 * 1024; 4], seen).await;
+        let link = delaying_relay(server, Duration::from_millis(5)).await;
+        let endpoint = grpc_compio::client::Endpoint::from_shared(format!("http://{link}"))
+            .unwrap()
+            .http2_adaptive_window(true)
+            .http2_keep_alive_interval(Duration::from_millis(30))
+            .keep_alive_timeout(Duration::from_secs(1))
+            .keep_alive_while_idle(true);
+        let client =
+            grpc_compio::client::Grpc::new(grpc_compio::client::Channel::from_endpoint(endpoint));
+        for _ in 0..4 {
+            assert!(download(&client).await > 0);
+            // Keep-alive pings, answered, while idle.
+            rt::sleep(Duration::from_millis(100)).await;
+        }
+    });
+}
+
 /// A TCP relay on a free local port that forwards every connection to
 /// `target`, holding each direction's bytes back by `delay`: a long link,
 /// for tests that need round trips to take time. Throughput is not

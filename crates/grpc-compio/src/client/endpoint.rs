@@ -63,6 +63,7 @@ pub struct Endpoint {
     keep_alive_while_idle: bool,
     stream_window: u32,
     connection_window: u32,
+    adaptive_window: bool,
     max_connections: usize,
     /// The service whose health each connection checks (gRFC A17).
     health_check_service: Option<std::sync::Arc<str>>,
@@ -132,6 +133,7 @@ impl Endpoint {
             keep_alive_while_idle: false,
             stream_window: 1024 * 1024,
             connection_window: 16 * 1024 * 1024,
+            adaptive_window: false,
             user_agent: default_user_agent(),
             max_connections: 1,
             health_check_service: None,
@@ -413,6 +415,21 @@ impl Endpoint {
             self.stream_window = size;
         }
         self
+    }
+
+    /// Sizes the HTTP/2 windows to the connection's bandwidth-delay
+    /// product, as gRPC does: stream windows start at 64 KiB and grow, up
+    /// to 16 MiB, while the server sends faster than they allow; the
+    /// connection window keeps its configured size, and grows past it if
+    /// the estimate does. It replaces the fixed stream window size. Off by
+    /// default.
+    pub fn http2_adaptive_window(mut self, enabled: impl Into<Option<bool>>) -> Self {
+        self.adaptive_window = enabled.into().unwrap_or(false);
+        self
+    }
+
+    pub(crate) fn adaptive_window(&self) -> bool {
+        self.adaptive_window
     }
 
     /// The HTTP/2 window of the connection. Default 16 MiB.
