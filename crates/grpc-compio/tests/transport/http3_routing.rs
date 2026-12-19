@@ -5,7 +5,7 @@
 
 #![cfg(not(grpc_compio_sim))]
 
-mod certs;
+use crate::certs;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

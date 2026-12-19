@@ -409,7 +409,7 @@ impl Router {
     ) -> (
         Rc<Routes>,
         Rc<Config>,
-        Option<crate::routing::redirect::PortGuard>,
+        Option<crate::server::redirect::PortGuard>,
     ) {
         let mut routes = self.routes;
         routes.core.check();

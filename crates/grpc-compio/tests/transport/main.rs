@@ -14,6 +14,12 @@ mod compression_server;
 #[cfg(feature = "http3")]
 mod http3;
 #[cfg(feature = "http3")]
+mod http3_both;
+#[cfg(feature = "http3")]
+mod http3_discovery;
+#[cfg(feature = "http3")]
+mod http3_routing;
+#[cfg(feature = "http3")]
 mod http3_server;
 #[cfg(feature = "tls")]
 mod tls;

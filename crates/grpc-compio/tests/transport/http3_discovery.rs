@@ -9,8 +9,8 @@
 
 #![cfg(not(grpc_compio_sim))]
 
-mod certs;
-mod common;
+use crate::certs;
+use crate::common;
 
 use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};

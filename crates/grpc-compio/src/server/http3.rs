@@ -70,7 +70,7 @@ impl Router {
             let weak = Rc::downgrade(&routes);
             routes.core.serve(move |parcel| {
                 if let Some(routes) = weak.upgrade() {
-                    crate::transport::driver::start_handed(parcel, &routes);
+                    crate::server::driver::start_handed(parcel, &routes);
                 }
             })
         };
@@ -128,7 +128,7 @@ impl Router {
             let _ = watch.until(std::future::pending::<()>()).await;
         };
         // h2's core driver takes the calls other cores hand this one.
-        let mut h2 = pin!(crate::transport::driver::run_core(
+        let mut h2 = pin!(crate::server::driver::run_core(
             listener,
             fired(stop.watch()),
             routes.clone(),
