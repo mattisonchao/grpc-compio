@@ -573,3 +573,106 @@ fn recorder_is_absent_without_the_wrapper() {
         server.shutdown().await;
     });
 }
+
+/// Runs the vendored `protoc` on the ORCA load report proto with `args`,
+/// feeding it `input`.
+fn protoc(args: &[&str], input: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/proto");
+    let mut child = Command::new(protoc_bin_vendored::protoc_bin_path().unwrap())
+        .arg(format!("--proto_path={dir}"))
+        .args(args)
+        .arg("xds/data/orca/v3/orca_load_report.proto")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("protoc runs");
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "protoc failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+}
+
+const MESSAGE: &str = "--decode=xds.data.orca.v3.OrcaLoadReport";
+
+/// The trailer a real call sends is the proto's `OrcaLoadReport`, as
+/// `protoc` itself reads it.
+#[test]
+fn trailer_decodes_with_protoc() {
+    rt::test(|| async {
+        let calls = Calls::default();
+        let server = start(&calls, |mut s| {
+            s.add_service(BackendMetrics::new(EchoServer::new(Recording)))
+        })
+        .await;
+        let response = EchoClient::new(server.channel())
+            .unary(echo("hi"))
+            .await
+            .unwrap();
+        let bytes = response
+            .trailers()
+            .unwrap()
+            .get_bin(grpc_compio_orca::LOAD_REPORT_TRAILER)
+            .expect("the trailer")
+            .to_bytes()
+            .unwrap();
+        server.shutdown().await;
+
+        let text = String::from_utf8(protoc(&[MESSAGE], &bytes)).unwrap();
+        assert_eq!(
+            text,
+            "cpu_utilization: 0.5\n\
+             mem_utilization: 0.25\n\
+             request_cost {\n  key: \"db_rows\"\n  value: 1234\n}\n\
+             utilization {\n  key: \"disk\"\n  value: 0.75\n}\n\
+             rps_fractional: 100\n\
+             eps: 2\n\
+             named_metrics {\n  key: \"queue\"\n  value: 7\n}\n\
+             application_utilization: 1.5\n"
+        );
+    });
+}
+
+/// A report `protoc` encodes, every field set, reads back field for field.
+#[test]
+fn protoc_encoded_report_reads_back() {
+    let text = "cpu_utilization: 1.25\n\
+                mem_utilization: 0.5\n\
+                rps: 17\n\
+                request_cost { key: \"bytes\" value: 4096 }\n\
+                request_cost { key: \"rows\" value: 3 }\n\
+                utilization { key: \"gpu\" value: 0.125 }\n\
+                rps_fractional: 17.5\n\
+                eps: 0.25\n\
+                named_metrics { key: \"queue\" value: -2 }\n\
+                application_utilization: 2.75\n";
+    let bytes = protoc(
+        &["--encode=xds.data.orca.v3.OrcaLoadReport"],
+        text.as_bytes(),
+    );
+    let mut trailers = grpc_compio::metadata::MetadataMap::new();
+    trailers.insert_bin(
+        grpc_compio_orca::LOAD_REPORT_TRAILER,
+        grpc_compio::metadata::MetadataValue::from_bytes(&bytes),
+    );
+    #[allow(deprecated)]
+    let want = OrcaLoadReport {
+        cpu_utilization: 1.25,
+        mem_utilization: 0.5,
+        rps: 17,
+        request_cost: named(&[("bytes", 4096.0), ("rows", 3.0)]),
+        utilization: named(&[("gpu", 0.125)]),
+        rps_fractional: 17.5,
+        eps: 0.25,
+        named_metrics: named(&[("queue", -2.0)]),
+        application_utilization: 2.75,
+    };
+    assert_eq!(load_report(&trailers).unwrap(), Some(want));
+}
