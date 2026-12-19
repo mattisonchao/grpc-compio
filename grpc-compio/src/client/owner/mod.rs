@@ -4,9 +4,10 @@
 //! and carries out its actions; calls read what they need from snapshots
 //! the owners publish.
 
-// The drivers that use these come in a later change.
+// The drivers that use these come in the next change.
 #![cfg_attr(not(test), allow(dead_code))]
 
 pub(crate) mod backoff;
 pub(crate) mod channel;
+pub(crate) mod queue;
 pub(crate) mod subchannel;

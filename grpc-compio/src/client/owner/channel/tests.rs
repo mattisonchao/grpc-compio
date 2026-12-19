@@ -305,7 +305,7 @@ impl Wake for Count {
 
 #[test]
 fn publishing_wakes_queued_calls_once() {
-    let board: Board<u8> = Board::new();
+    let board: Board<u8> = Watch::new(Snapshot::Idle);
     let (first, version) = board.current();
     assert!(matches!(*first, Snapshot::Idle));
 

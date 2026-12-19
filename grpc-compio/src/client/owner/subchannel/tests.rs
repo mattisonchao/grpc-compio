@@ -616,6 +616,27 @@ fn a_full_connection_opens_another_up_to_the_max() {
 }
 
 #[test]
+fn calls_wait_for_another_connection_only_while_one_may_come() {
+    let mut h = H::ready(scaling(2));
+    assert!(h.sc.may_grow(h.now));
+    h.limit(1, 1);
+    h.open(1);
+    h.ev(Event::StreamWanted);
+    assert!(h.sc.may_grow(h.now), "dialing");
+    h.fail(2, "refused");
+    assert!(!h.sc.may_grow(h.now), "backing off");
+    h.now += SEC;
+    assert!(h.sc.may_grow(h.now));
+    h.ev(Event::StreamWanted);
+    h.done(3);
+    assert!(!h.sc.may_grow(h.now), "at the max");
+    assert!(
+        !H::ready(config()).sc.may_grow(h.now),
+        "one connection by default"
+    );
+}
+
+#[test]
 fn one_connection_by_default() {
     let mut h = H::ready(config());
     h.limit(1, 1);

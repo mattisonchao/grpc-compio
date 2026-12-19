@@ -59,8 +59,10 @@ pub(crate) enum Event {
     /// no limit.
     StreamLimit { conn: ConnId, limit: Option<u32> },
     /// A call opened a stream on `conn`.
+    #[cfg(test)]
     StreamOpened { conn: ConnId },
     /// A stream on `conn` ended.
+    #[cfg(test)]
     StreamClosed { conn: ConnId },
     /// `conn` has `streams` open now: for a driver that reads the count
     /// from its transport instead of seeing each stream.
@@ -212,8 +214,25 @@ impl Subchannel {
     }
 
     /// The connectivity state.
+    #[cfg(test)]
     pub(crate) fn state(&self) -> &SubchannelState {
         &self.state
+    }
+
+    /// Whether a call that finds every connection full should wait for
+    /// another: one is being dialed, or one may be. When not, it waits on
+    /// the least busy connection for a stream.
+    pub(crate) fn may_grow(&self, now: Instant) -> bool {
+        if self.drained {
+            return false;
+        }
+        let dialing = self
+            .conns
+            .iter()
+            .any(|c| matches!(c.phase, Phase::Dialing { .. }));
+        dialing
+            || (self.conns.len() < self.config.max_connections
+                && self.scale_after.is_none_or(|after| now >= after))
     }
 
     /// The connections that take new calls, oldest first.
@@ -225,6 +244,7 @@ impl Subchannel {
     }
 
     /// The open streams and the stream limit of an open connection.
+    #[cfg(test)]
     pub(crate) fn load(&self, conn: ConnId) -> Option<(u32, u32)> {
         match &self.find(conn)?.phase {
             Phase::Up(up) => Some((up.streams, up.limit)),
@@ -233,6 +253,7 @@ impl Subchannel {
     }
 
     /// The keep-alive interval now.
+    #[cfg(test)]
     pub(crate) fn keep_alive_interval(&self) -> Option<Duration> {
         self.keep_alive_interval
     }
@@ -269,11 +290,13 @@ impl Subchannel {
                     up.limit = limit.unwrap_or(u32::MAX);
                 }
             }
+            #[cfg(test)]
             Event::StreamOpened { conn } => {
                 if let Some(up) = self.up_mut(conn) {
                     up.streams = up.streams.saturating_add(1);
                 }
             }
+            #[cfg(test)]
             Event::StreamClosed { conn } => {
                 if let Some(up) = self.up_mut(conn) {
                     up.streams = up.streams.saturating_sub(1);
@@ -579,6 +602,7 @@ impl Subchannel {
         self.failure.as_ref().is_some_and(|(until, _)| now < *until)
     }
 
+    #[cfg(test)]
     fn find(&self, conn: ConnId) -> Option<&Conn> {
         self.conns.iter().find(|c| c.id == conn)
     }

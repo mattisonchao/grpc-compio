@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::future::poll_fn;
 use std::rc::Rc;
-use std::task::{Poll, Waker};
+use std::task::{Context, Poll, Waker};
 
 use crate::Status;
 use crate::client::balance::{
@@ -122,6 +122,7 @@ impl ChannelOwner {
     }
 
     /// The subchannels, with their last known state.
+    #[cfg(test)]
     pub(crate) fn subchannels(&self) -> impl Iterator<Item = (SubchannelId, &SubchannelState)> {
         self.subchannels.iter().map(|(id, state)| (*id, state))
     }
@@ -309,34 +310,38 @@ impl<H> Snapshot<H> {
     }
 }
 
-/// Where the owner publishes snapshots and calls read them. Only the owner's
-/// driver publishes; readers clone the current `Rc` and hold no borrow.
-pub(crate) struct Board<H> {
-    current: RefCell<Rc<Snapshot<H>>>,
+/// The board calls read the channel's snapshot from.
+pub(crate) type Board<H> = Watch<Snapshot<H>>;
+
+/// A value one owner publishes and others read: the channel's snapshot, or
+/// a subchannel's connections. Only the owner's driver publishes; readers
+/// clone the current `Rc` and hold no borrow.
+pub(crate) struct Watch<T> {
+    current: RefCell<Rc<T>>,
     version: Cell<u64>,
     waiters: RefCell<Vec<Waker>>,
 }
 
-impl<H> Board<H> {
-    pub(crate) fn new() -> Self {
-        Board {
-            current: RefCell::new(Rc::new(Snapshot::Idle)),
+impl<T> Watch<T> {
+    pub(crate) fn new(initial: T) -> Self {
+        Watch {
+            current: RefCell::new(Rc::new(initial)),
             version: Cell::new(0),
             waiters: RefCell::new(Vec::new()),
         }
     }
 
-    /// The latest snapshot and its version.
-    pub(crate) fn current(&self) -> (Rc<Snapshot<H>>, u64) {
+    /// The latest value and its version.
+    pub(crate) fn current(&self) -> (Rc<T>, u64) {
         (self.current.borrow().clone(), self.version.get())
     }
 
-    /// Replaces the snapshot and wakes every queued call.
-    pub(crate) fn publish(&self, snapshot: Snapshot<H>) {
-        let old = self.current.replace(Rc::new(snapshot));
+    /// Replaces the value and wakes everyone waiting for a change.
+    pub(crate) fn publish(&self, value: T) {
+        let old = self.current.replace(Rc::new(value));
         self.version.set(self.version.get() + 1);
-        // Wake outside any borrow; the old snapshot may hold the last
-        // reference to a handle.
+        // Wake outside any borrow; the old value may hold the last
+        // reference to something with a destructor.
         let waiters = self.waiters.take();
         drop(old);
         for waker in waiters {
@@ -344,19 +349,21 @@ impl<H> Board<H> {
         }
     }
 
-    /// Waits until a snapshot newer than `version` is published.
+    /// Ready once a value newer than `version` is published.
+    pub(crate) fn poll_changed(&self, cx: &mut Context<'_>, version: u64) -> Poll<()> {
+        if self.version.get() != version {
+            return Poll::Ready(());
+        }
+        let mut waiters = self.waiters.borrow_mut();
+        if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
+            waiters.push(cx.waker().clone());
+        }
+        Poll::Pending
+    }
+
+    /// Waits until a value newer than `version` is published.
     pub(crate) async fn changed(&self, version: u64) {
-        poll_fn(|cx| {
-            if self.version.get() != version {
-                return Poll::Ready(());
-            }
-            let mut waiters = self.waiters.borrow_mut();
-            if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
-                waiters.push(cx.waker().clone());
-            }
-            Poll::Pending
-        })
-        .await
+        poll_fn(|cx| self.poll_changed(cx, version)).await
     }
 }
 
