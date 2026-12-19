@@ -216,21 +216,23 @@ fn a_response_content_type_not_grpcs_is_unknown() {
     });
 }
 
-/// A `grpc-status` that isn't a code gRPC defines is UNKNOWN. Seen
-/// elsewhere: tonic gives UNKNOWN for `abc` and `17`; grpc-go UNKNOWN for
-/// `abc` and code 17 as is; gRPC C++ INTERNAL for `abc` and UNKNOWN for
-/// `17`.
+/// A `grpc-status` that is a number but no code gRPC defines is UNKNOWN;
+/// one that isn't a number is INTERNAL, as gRPC C++ was seen to read `17`
+/// and `abc`. (tonic gives UNKNOWN for both; grpc-go UNKNOWN for `abc` and
+/// code 17 as is.)
 #[test]
-fn an_unknown_or_unparseable_grpc_status_is_unknown() {
+fn an_unknown_grpc_status_is_unknown_and_an_unparseable_one_internal() {
     rt::test(|| async {
         let c = client(serve().await);
-        for value in ["abc", "17", "-1", "01"] {
+        let table = [
+            ("17", Code::Unknown),
+            ("01", Code::Unknown),
+            ("abc", Code::Internal),
+            ("-1", Code::Internal),
+        ];
+        for (value, code) in table {
             let status = fails(&c, &format!("status-{value}")).await;
-            assert_eq!(
-                status.code(),
-                Code::Unknown,
-                "grpc-status {value}: {status:?}"
-            );
+            assert_eq!(status.code(), code, "grpc-status {value}: {status:?}");
         }
         c.inner().close();
     });

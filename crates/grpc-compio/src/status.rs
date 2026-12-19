@@ -341,8 +341,18 @@ impl Status {
     /// `grpc-message` is percent-decoded; escapes that are not valid are
     /// kept as they are. Headers other than the three status headers become
     /// the status's metadata.
+    ///
+    /// A `grpc-status` that is a number but no code gRPC defines reads as
+    /// `Unknown`; one that isn't a number at all as `Internal`, as gRPC C++
+    /// reads them.
     pub fn from_header_map(header_map: &HeaderMap) -> Option<Status> {
-        let mut code = Code::from_bytes(header_map.get(Self::GRPC_STATUS)?.as_bytes());
+        let raw = header_map.get(Self::GRPC_STATUS)?.as_bytes();
+        let mut code = if !raw.is_empty() && raw.iter().all(u8::is_ascii_digit) {
+            Code::from_bytes(raw)
+        } else {
+            tracing::debug!(value = ?raw, "grpc-status is not a number");
+            Code::Internal
+        };
 
         let message = match header_map.get(Self::GRPC_MESSAGE) {
             None => String::new(),

@@ -25,15 +25,17 @@ fn message_bad_percent_is_lenient() {
 }
 
 #[test]
-fn unknown_status_code_maps_to_unknown() {
-    for v in ["99", "abc", "-1", ""] {
+fn unknown_status_code_maps_to_unknown_and_a_non_number_to_internal() {
+    for (v, code) in [
+        ("99", Code::Unknown),
+        ("01", Code::Unknown),
+        ("abc", Code::Internal),
+        ("-1", Code::Internal),
+        ("", Code::Internal),
+    ] {
         let mut h = http::HeaderMap::new();
         h.insert("grpc-status", v.parse().unwrap());
-        assert_eq!(
-            Status::from_header_map(&h).unwrap().code(),
-            Code::Unknown,
-            "{v:?}"
-        );
+        assert_eq!(Status::from_header_map(&h).unwrap().code(), code, "{v:?}");
     }
 }
 
