@@ -283,6 +283,12 @@ impl Http2 {
             self.going_away.set(true);
             if let Some(reason) = error.reason() {
                 self.noted.goaway.set(Some(u32::from(reason)));
+                // The connection's task may be dropped before it sees the
+                // reason: a call that sees it notes it, so the subchannel can
+                // slow its pings down (gRFC A8).
+                if reason == Reason::ENHANCE_YOUR_CALM {
+                    self.noted.too_many_pings.set(true);
+                }
             }
         }
         if error.is_io() || self.ended.is_set() {

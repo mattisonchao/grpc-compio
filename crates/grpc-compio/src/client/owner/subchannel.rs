@@ -254,8 +254,7 @@ impl Subchannel {
         }
     }
 
-    /// The keep-alive interval now.
-    #[cfg(test)]
+    /// The keep-alive interval now: doubled for each "too many pings".
     pub(crate) fn keep_alive_interval(&self) -> Option<Duration> {
         self.keep_alive_interval
     }

@@ -2,12 +2,13 @@
 //! (`owner::subchannel`), dials, watches its connections, and publishes the
 //! ones calls may use.
 
+use std::cell::Cell;
 use std::future::{Future, poll_fn};
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::balance::{SubchannelId, SubchannelState};
 use super::dial::{Dialed, dial};
@@ -70,6 +71,9 @@ pub(crate) struct SubchannelHandle {
     pub(crate) commands: Queue<Command>,
     /// The subchannel in channelz, when the channel reports to it.
     pub(crate) channelz: Option<ChannelNode>,
+    /// The channel's keep-alive interval after a server's "too many
+    /// pings": at least what new connections use.
+    pub(crate) keep_alive: Rc<Cell<Option<Duration>>>,
 }
 
 impl SubchannelHandle {
@@ -77,11 +81,13 @@ impl SubchannelHandle {
         endpoint: Endpoint,
         address: Option<SocketAddr>,
         channelz: Option<ChannelNode>,
+        keep_alive: Rc<Cell<Option<Duration>>>,
     ) -> Rc<Self> {
         Rc::new(SubchannelHandle {
             endpoint,
             address,
             channelz,
+            keep_alive,
             conns: Watch::new(Conns {
                 open: Box::new([]),
                 sockets: Box::new([]),
@@ -126,12 +132,14 @@ impl SubchannelHandle {
 }
 
 /// The subchannel's settings, from its endpoint.
-fn config(endpoint: &Endpoint) -> SubchannelConfig {
+/// The subchannel's settings, from its endpoint; the keep-alive interval no
+/// shorter than `floor`, the channel's after a "too many pings".
+fn config(endpoint: &Endpoint, floor: Option<Duration>) -> SubchannelConfig {
     SubchannelConfig {
         target: endpoint.uri().to_string().into(),
         connect_timeout: endpoint.connect_timeout_value(),
         keep_alive: endpoint.keep_alive().map(|k| KeepAliveConfig {
-            interval: k.interval,
+            interval: floor.map_or(k.interval, |floor| floor.max(k.interval)),
             timeout: k.timeout,
             while_idle: k.while_idle,
         }),
@@ -153,6 +161,10 @@ struct Open {
     transport: Rc<dyn ClientTransport>,
     /// Told the state machine about the server's GOAWAY.
     going_away: bool,
+    /// Told the state machine that the GOAWAY was for too many pings. Apart
+    /// from `going_away`: a call can see the GOAWAY (making the connection
+    /// ended) before the connection's task learns its reason.
+    calmed: bool,
     pinging: bool,
     load: u32,
     limit: Option<u32>,
@@ -163,7 +175,10 @@ struct Open {
 /// Runs the subchannel `id` until it is drained and its connections are
 /// gone, reporting to its channel.
 pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: Rc<Queue<Report>>) {
-    let mut sm = Subchannel::new(config(&handle.endpoint), rt::random_u64());
+    let mut sm = Subchannel::new(
+        config(&handle.endpoint, handle.keep_alive.get()),
+        rt::random_u64(),
+    );
     let mut open: Vec<Open> = Vec::new();
     let mut dials: Vec<(ConnId, Dialing)> = Vec::new();
     let mut commands = Vec::new();
@@ -205,6 +220,7 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                             id: conn,
                             transport,
                             going_away: false,
+                            calmed: false,
                             pinging: false,
                             load: 0,
                             limit: None,
@@ -259,6 +275,12 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
             }
             for event in events.drain(..) {
                 sm.handle(event, now, &mut actions);
+            }
+            // A doubled interval holds for the channel's later connections.
+            if let Some(interval) = sm.keep_alive_interval()
+                && handle.keep_alive.get().is_none_or(|known| interval > known)
+            {
+                handle.keep_alive.set(Some(interval));
             }
             for action in actions.drain(..) {
                 if let (Some(_), Action::State(state)) = (&health, &action) {
@@ -367,7 +389,8 @@ fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool
         socket.counters().goaway_received(code);
     }
     if conn.transport.poll_ended(cx).is_ready() {
-        if conn.transport.too_many_pings() && !conn.going_away {
+        if conn.transport.too_many_pings() && !conn.calmed {
+            conn.calmed = true;
             conn.going_away = true;
             events.push(Event::GoAway {
                 conn: id,
@@ -382,9 +405,11 @@ fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool
     }
     if conn.transport.is_ended() && !conn.going_away {
         conn.going_away = true;
+        let too_many_pings = conn.transport.too_many_pings();
+        conn.calmed |= too_many_pings;
         events.push(Event::GoAway {
             conn: id,
-            too_many_pings: false,
+            too_many_pings,
         });
     }
     if conn.pinging && conn.transport.poll_pong(cx).is_ready() {
