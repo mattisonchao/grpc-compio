@@ -134,6 +134,7 @@ pub(crate) trait ClientTransport {
 
     /// The server, as far as the connection knows: for checking a call's
     /// authority against its certificate before the call opens.
+    #[cfg_attr(not(feature = "tls"), allow(dead_code))]
     fn peer(&self) -> Peer {
         Peer::default()
     }

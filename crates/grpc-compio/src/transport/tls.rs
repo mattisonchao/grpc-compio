@@ -1006,15 +1006,15 @@ impl ClientTls {
         config.alpn_protocols = alpn_with(protocol, &config.alpn_protocols);
         config
     }
-}
 
-#[cfg(feature = "client")]
-impl ClientTls {
     /// The name the server's certificate must have.
     pub(crate) fn server_name(&self) -> &ServerName<'static> {
         &self.server_name
     }
+}
 
+#[cfg(feature = "client")]
+impl ClientTls {
     /// Whether a call may name `host` (its `:authority`'s host) on a
     /// connection this TLS secured, whose server sent `certs`: `host` is
     /// the name the handshake checked, or the server's certificate is valid
