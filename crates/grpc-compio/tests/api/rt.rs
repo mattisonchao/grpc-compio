@@ -107,6 +107,10 @@ fn connect_to_nothing_is_refused() {
         };
         #[cfg(not(grpc_compio_sim))]
         let addr = held.local_addr().unwrap().as_socket().unwrap();
+        // Only Linux refuses a dial to a bound socket that doesn't listen;
+        // macOS drops it and the dial times out, so there the port is freed.
+        #[cfg(all(not(grpc_compio_sim), not(target_os = "linux")))]
+        drop(held);
         // The simulated network has no other process: a port a listener
         // bound and dropped stays free.
         #[cfg(grpc_compio_sim)]
