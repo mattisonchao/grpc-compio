@@ -16,6 +16,7 @@ struct H {
 
 fn config() -> SubchannelConfig {
     SubchannelConfig {
+        target: "10.0.0.1:50051".into(),
         connect_timeout: 20 * SEC,
         keep_alive: None,
         max_connections: 1,
@@ -29,6 +30,7 @@ fn config() -> SubchannelConfig {
 
 fn keep_alive(while_idle: bool) -> SubchannelConfig {
     SubchannelConfig {
+        target: "10.0.0.1:50051".into(),
         keep_alive: Some(KeepAliveConfig {
             interval: 10 * SEC,
             timeout: 5 * SEC,
@@ -40,6 +42,7 @@ fn keep_alive(while_idle: bool) -> SubchannelConfig {
 
 fn scaling(max: usize) -> SubchannelConfig {
     SubchannelConfig {
+        target: "10.0.0.1:50051".into(),
         max_connections: max,
         ..config()
     }
@@ -234,7 +237,7 @@ fn a_dial_that_takes_too_long_is_given_up() {
         h.advance(MS),
         [
             "cancel 1",
-            "state failure: timed out connecting after 20000 ms"
+            "state failure: timed out connecting to 10.0.0.1:50051 after 20000 ms"
         ]
     );
     // It finishes after all: closed, not used.

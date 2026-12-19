@@ -145,6 +145,7 @@ impl SubchannelHandle {
 /// The subchannel's settings, from its endpoint.
 fn config(endpoint: &Endpoint) -> SubchannelConfig {
     SubchannelConfig {
+        target: endpoint.uri().to_string().into(),
         connect_timeout: endpoint.connect_timeout_value(),
         keep_alive: endpoint.keep_alive().map(|k| KeepAliveConfig {
             interval: k.interval,

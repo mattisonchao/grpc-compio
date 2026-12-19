@@ -40,6 +40,8 @@ pub(crate) struct KeepAliveConfig {
 /// How a subchannel connects.
 #[derive(Debug, Clone)]
 pub(crate) struct SubchannelConfig {
+    /// What the subchannel dials, for error messages.
+    pub(crate) target: std::rc::Rc<str>,
     /// How long one dial may take.
     pub(crate) connect_timeout: Duration,
     pub(crate) keep_alive: Option<KeepAliveConfig>,
@@ -639,7 +641,8 @@ impl Subchannel {
                     self.conns.remove(i);
                     out.push(Action::CancelDial { conn: id });
                     let status = Status::unavailable(format!(
-                        "timed out connecting after {} ms",
+                        "timed out connecting to {} after {} ms",
+                        self.config.target,
                         timeout.as_millis()
                     ));
                     self.dial_failed(status, now);
