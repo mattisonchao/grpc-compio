@@ -376,12 +376,15 @@ use grpc_compio::transport::SubjectAltNames as _;
 #[cfg(all(feature = "tls", feature = "client"))]
 use grpc_compio::transport::TransportSecurity as _;
 
-// Methods whose signatures are part of the API: TLS key logs.
+// Methods whose signatures are part of the API: TLS trust roots and key logs.
 #[cfg(all(feature = "tls", feature = "client"))]
 mod client_tls_methods {
     use grpc_compio::transport::ClientTlsConfig;
 
+    const _: fn(ClientTlsConfig, bool) -> ClientTlsConfig = ClientTlsConfig::default_roots;
     const _: fn(ClientTlsConfig, bool) -> ClientTlsConfig = ClientTlsConfig::native_roots;
+    #[cfg(feature = "tls-webpki-roots")]
+    const _: fn(ClientTlsConfig) -> ClientTlsConfig = ClientTlsConfig::with_webpki_roots;
     const _: fn(ClientTlsConfig) -> ClientTlsConfig = ClientTlsConfig::use_key_log;
     const _: fn(ClientTlsConfig, &str) -> ClientTlsConfig =
         |config, path| config.key_log_path(path);

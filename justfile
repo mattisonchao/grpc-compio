@@ -6,7 +6,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 sim_flags := "--cfg grpc_compio_sim"
 # The deterministic runtime builds every optional feature; HTTP/3 builds
 # there but its suites run on compio only (the simulator has no QUIC).
-sim_features := "grpc-compio/tls,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3"
+sim_features := "grpc-compio/tls,grpc-compio/tls-webpki-roots,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3"
 # The crates published to crates.io, in dependency order.
 published := "grpc-compio-build grpc-compio grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-xds"
 
@@ -67,7 +67,7 @@ test-polling:
 features-check:
     for side in client server; do \
         echo "== $side only"; \
-        cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling,tls,gzip,deflate,zstd,http3" -- -D warnings; \
+        cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling,tls,tls-webpki-roots,gzip,deflate,zstd,http3" -- -D warnings; \
         cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling" -- -D warnings; \
         cargo test -p grpc-compio --lib --tests --no-default-features --features "$side,prost,io-uring,polling"; \
         for crate in codegen-tests grpc-compio-health grpc-compio-reflection; do \

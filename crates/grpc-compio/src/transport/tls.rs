@@ -32,6 +32,8 @@ use super::Error;
 mod key_log;
 mod reload;
 #[cfg(feature = "client")]
+mod roots;
+#[cfg(feature = "client")]
 mod verify;
 
 use key_log::KeyLogTo;
@@ -565,12 +567,34 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for TlsIo<S> {
 ///     .domain_name("example.com");
 /// # }
 /// ```
+///
+/// # Trust roots
+///
+/// The client trusts the roots it is given:
+/// [`ca_certificate`](Self::ca_certificate), [`native_roots`](Self::native_roots),
+/// `with_webpki_roots` (the `tls-webpki-roots` feature) and a
+/// [`certificate_provider`](Self::certificate_provider)'s roots. Given none,
+/// it trusts gRPC's default roots, as gRPC C++ does: the first of
+///
+/// 1. the PEM file named by the `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`
+///    environment variable,
+/// 2. the operating system's trust store, unless
+///    `GRPC_NOT_USE_SYSTEM_SSL_ROOTS` is `true`,
+/// 3. Mozilla's roots bundled by the `tls-webpki-roots` feature,
+///
+/// that has certificates, chosen once per process.
+/// [`default_roots(false)`](Self::default_roots) turns this off: a client
+/// given no roots then fails to build.
 #[cfg(feature = "client")]
 #[derive(Debug, Clone, Default)]
 pub struct ClientTlsConfig {
     domain_name: Option<String>,
     cas: Vec<Certificate>,
     native_roots: bool,
+    #[cfg(feature = "tls-webpki-roots")]
+    webpki_roots: bool,
+    /// `default_roots(false)`.
+    no_default_roots: bool,
     key_log: Option<KeyLogTo>,
     identity: Option<Identity>,
     provider: Option<Provider>,
@@ -653,7 +677,8 @@ impl TransportSecurity {
 
 #[cfg(feature = "client")]
 impl ClientTlsConfig {
-    /// Settings that trust no CA yet.
+    /// Settings with no roots given yet: the client trusts the
+    /// [default roots](Self#trust-roots) until it is given some.
     pub fn new() -> Self {
         Self::default()
     }
@@ -674,7 +699,8 @@ impl ClientTlsConfig {
     /// [`key_log_path`](Self::key_log_path) still apply.
     ///
     /// It replaces [`ca_certificate`](Self::ca_certificate),
-    /// [`identity`](Self::identity),
+    /// [`native_roots`](Self::native_roots), `with_webpki_roots`, the
+    /// default roots, [`identity`](Self::identity),
     /// [`certificate_provider`](Self::certificate_provider) and
     /// [`server_name_check`](Self::server_name_check): setting any of them
     /// too makes
@@ -712,8 +738,9 @@ impl ClientTlsConfig {
         self
     }
 
-    /// Trusts the CA certificates in `ca`. Call again to add more. At least
-    /// one is required.
+    /// Trusts the CA certificates in `ca`. Call again to add more. The
+    /// client then trusts only the roots it is given, not the
+    /// [default roots](Self#trust-roots).
     pub fn ca_certificate(mut self, ca: Certificate) -> Self {
         self.cas.push(ca);
         self
@@ -733,6 +760,28 @@ impl ClientTlsConfig {
     /// can't be read, or has no certificates and no other CA is given.
     pub fn native_roots(mut self, enabled: bool) -> Self {
         self.native_roots = enabled;
+        self
+    }
+
+    /// Also trusts Mozilla's root certificates, bundled into the binary by
+    /// the `tls-webpki-roots` feature: for hosts without an OS trust store,
+    /// such as minimal containers. They are as current as the
+    /// `webpki-roots` crate the binary was built with.
+    #[cfg(feature = "tls-webpki-roots")]
+    pub fn with_webpki_roots(mut self) -> Self {
+        self.webpki_roots = true;
+        self
+    }
+
+    /// Whether a client given no roots trusts gRPC's
+    /// [default roots](Self#trust-roots). Default `true`. With `false`, the
+    /// client trusts only the roots it is given, and building it fails with
+    /// [`Error::Tls`] when there are none (or, with a
+    /// [`certificate_provider`](Self::certificate_provider), when the
+    /// provider's material has none): for a client that must never fall
+    /// back to public CAs.
+    pub fn default_roots(mut self, enabled: bool) -> Self {
+        self.no_default_roots = !enabled;
         self
     }
 
@@ -801,12 +850,16 @@ impl ClientTlsConfig {
             .flatten();
         if let Some(config) = &self.rustls {
             if !self.cas.is_empty()
+                || self.native_roots
+                || self.webpki_roots()
+                || self.no_default_roots
                 || self.identity.is_some()
                 || self.provider.is_some()
                 || self.name_check.is_some()
             {
                 return Err(tls_error(
-                    "a rustls client config replaces ca_certificate, identity, \
+                    "a rustls client config replaces ca_certificate, native_roots, \
+                     with_webpki_roots, default_roots, identity, \
                      certificate_provider and server_name_check",
                 ));
             }
@@ -842,8 +895,8 @@ impl ClientTlsConfig {
         })
     }
 
-    /// The rustls config trusting the configured CAs and `more_roots`, and
-    /// presenting `identity`.
+    /// The rustls config trusting the configured roots and `more_roots` (or
+    /// the default roots, given none), and presenting `identity`.
     fn rustls(
         &self,
         more_roots: Option<&Certificate>,
@@ -860,8 +913,21 @@ impl ClientTlsConfig {
                 let _ = roots.add(cert.clone());
             }
         }
+        #[cfg(feature = "tls-webpki-roots")]
+        if self.webpki_roots {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        }
+        let given = !self.cas.is_empty()
+            || more_roots.is_some()
+            || self.native_roots
+            || self.webpki_roots();
+        if !given && !self.no_default_roots {
+            roots.extend(roots::default_roots()?.roots.iter().cloned());
+        }
         if roots.is_empty() {
-            return Err(tls_error("a client needs a CA certificate"));
+            return Err(tls_error(
+                "a client needs a CA certificate (default roots are off)",
+            ));
         }
         let builder = ClientConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
@@ -897,6 +963,20 @@ impl ClientTlsConfig {
             config.key_log = key_log.clone();
         }
         Ok(config)
+    }
+}
+
+#[cfg(feature = "client")]
+impl ClientTlsConfig {
+    fn webpki_roots(&self) -> bool {
+        #[cfg(feature = "tls-webpki-roots")]
+        {
+            self.webpki_roots
+        }
+        #[cfg(not(feature = "tls-webpki-roots"))]
+        {
+            false
+        }
     }
 }
 

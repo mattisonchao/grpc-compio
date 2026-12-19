@@ -664,7 +664,9 @@ fn client_https_without_a_tls_config_fails() {
 fn bad_client_configs_are_refused_up_front() {
     let pki = Pki::new();
     let endpoint = Endpoint::from_static("https://localhost:1");
-    let no_ca = endpoint.clone().tls_config(ClientTlsConfig::new());
+    let no_ca = endpoint
+        .clone()
+        .tls_config(ClientTlsConfig::new().default_roots(false));
     assert!(matches!(no_ca, Err(Error::Tls(_))));
     let bad_ca = endpoint
         .clone()
@@ -676,6 +678,59 @@ fn bad_client_configs_are_refused_up_front() {
     assert!(matches!(bad_identity, Err(Error::Tls(_))));
     let bad_name = endpoint.tls_config(client_tls(&pki).domain_name("not a name"));
     assert!(matches!(bad_name, Err(Error::Tls(_))));
+}
+
+// --- Trust roots ------------------------------------------------------------
+
+#[test]
+fn a_client_without_default_roots_needs_roots() {
+    let endpoint = Endpoint::from_static("https://localhost:1");
+    let Err(err) = endpoint
+        .clone()
+        .tls_config(ClientTlsConfig::new().default_roots(false))
+    else {
+        panic!("a client with no roots at all was built");
+    };
+    assert!(err.to_string().contains("default roots are off"), "{err}");
+    // The provider's roots are the only ones: one with none fails too.
+    let store = Arc::new(
+        grpc_compio::transport::CertificateStore::new(grpc_compio::transport::KeyMaterial::new())
+            .unwrap(),
+    );
+    let provider_only = endpoint.clone().tls_config(
+        ClientTlsConfig::new()
+            .certificate_provider(store)
+            .default_roots(false),
+    );
+    assert!(matches!(provider_only, Err(Error::Tls(_))));
+    // A rustls config of one's own says which roots it trusts.
+    let pki = Pki::new();
+    let own = ClientTlsConfig::from_rustls(Arc::new(client_config(&pki.ca, None, &[b"h2"])));
+    for conflicting in [own.clone().native_roots(true), own.default_roots(false)] {
+        let err = endpoint.clone().tls_config(conflicting).unwrap_err();
+        assert!(err.to_string().contains("replaces"), "{err}");
+    }
+}
+
+/// Mozilla's roots don't include the test CA: alone they refuse the test
+/// server, and next to its CA they change nothing.
+#[cfg(feature = "tls-webpki-roots")]
+#[test]
+fn webpki_roots_are_added_to_the_given_ones() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = start_tls(tls_server(&pki)).await;
+            let webpki_only = client(server.addr, ClientTlsConfig::new().with_webpki_roots());
+            let err = echo(&webpki_only).await.unwrap_err();
+            assert_eq!(err.code(), Code::Unavailable);
+            assert!(err.message().contains("UnknownIssuer"), "{err:?}");
+            let both = client(server.addr, client_tls(&pki).with_webpki_roots());
+            assert_eq!(echo(&both).await.unwrap().into_inner().value, -1);
+            server.shutdown().await;
+        }
+    });
 }
 
 // --- Key logs ---------------------------------------------------------------
@@ -765,4 +820,104 @@ fn an_unopenable_key_log_path_is_refused_up_front() {
         .tls_config(tls_server(&pki).key_log_path(&path))
         .unwrap_err();
     assert!(err.to_string().contains("key log"), "{err}");
+}
+
+// --- The environment: default roots and SSLKEYLOGFILE -----------------------
+//
+// The environment is read once per process, so these run in a child process
+// of this test binary with the variables set.
+
+/// Set in the child: its test runs only there.
+const CHILD: &str = "GRPC_COMPIO_TEST_TLS_ENV_CHILD";
+const SERVER_CERT: &str = "GRPC_COMPIO_TEST_SERVER_CERT";
+const SERVER_KEY: &str = "GRPC_COMPIO_TEST_SERVER_KEY";
+
+/// Runs the test `name` of this module in a child process with `env`.
+fn run_child(name: &str, env: &[(&str, &std::path::Path)]) {
+    let module = module_path!().split_once("::").map_or("", |(_, m)| m);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([&format!("{module}::{name}"), "--exact", "--nocapture"])
+        .env(CHILD, "1")
+        .env_remove("SSLKEYLOGFILE")
+        .env_remove("GRPC_NOT_USE_SYSTEM_SSL_ROOTS")
+        .envs(env.iter().map(|(k, v)| (k, v.as_os_str())))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "the child failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("1 passed"),
+        "the child ran no test:\n{stdout}"
+    );
+}
+
+/// The default roots come from `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, ahead of
+/// the OS trust store; `SSLKEYLOGFILE` is used only when asked.
+#[test]
+fn the_environment_sets_default_roots_and_the_key_log() {
+    let pki = Pki::new();
+    let files = [
+        (temp_file("env-ca.pem"), &pki.ca),
+        (temp_file("env-server.pem"), &pki.server.cert),
+        (temp_file("env-server.key"), &pki.server.key),
+    ];
+    for (path, pem) in &files {
+        std::fs::write(path, pem).unwrap();
+    }
+    let key_log = temp_file("env-keys.log");
+    run_child(
+        "environment_child",
+        &[
+            ("GRPC_DEFAULT_SSL_ROOTS_FILE_PATH", &files[0].0),
+            (SERVER_CERT, &files[1].0),
+            (SERVER_KEY, &files[2].0),
+            ("SSLKEYLOGFILE", &key_log),
+        ],
+    );
+    for (path, _) in &files {
+        let _ = std::fs::remove_file(path);
+    }
+    let _ = std::fs::remove_file(&key_log);
+}
+
+#[test]
+fn environment_child() {
+    if std::env::var_os(CHILD).is_none() {
+        return;
+    }
+    let read = |var: &str| std::fs::read_to_string(std::env::var_os(var).unwrap()).unwrap();
+    let identity = Identity::from_pem(read(SERVER_CERT), read(SERVER_KEY));
+    let key_log = std::path::PathBuf::from(std::env::var_os("SSLKEYLOGFILE").unwrap());
+    let other = Pki::new();
+    rt::test(|| {
+        let (identity, key_log, other) = (identity.clone(), key_log.clone(), other.clone());
+        async move {
+            let _ = std::fs::remove_file(&key_log);
+            let server = start_tls(ServerTlsConfig::new().identity(identity.clone())).await;
+            // No roots given: the file's, which trust the server.
+            let defaults = client(server.addr, ClientTlsConfig::new());
+            assert_eq!(echo(&defaults).await.unwrap().into_inner().value, -1);
+            // Given roots replace the defaults.
+            let given = client(server.addr, client_tls(&other));
+            assert_eq!(echo(&given).await.unwrap_err().code(), Code::Unavailable);
+            // SSLKEYLOGFILE is set, but nothing asked for a key log.
+            assert!(!key_log.exists(), "keys were logged without use_key_log");
+            server.shutdown().await;
+
+            let server = start_tls(ServerTlsConfig::new().identity(identity).use_key_log()).await;
+            let logged = client(server.addr, ClientTlsConfig::new().use_key_log());
+            assert_eq!(echo(&logged).await.unwrap().into_inner().value, -1);
+            // Both sides logged the one handshake's secrets.
+            let secrets = traffic_secrets(&key_log_lines(&key_log));
+            assert_eq!(secrets.len(), 4, "{secrets:?}");
+            assert_eq!(secrets[0], secrets[1]);
+            assert_eq!(secrets[2], secrets[3]);
+            server.shutdown().await;
+        }
+    });
+    let _ = std::fs::remove_file(&key_log);
 }

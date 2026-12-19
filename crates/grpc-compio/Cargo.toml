@@ -25,13 +25,17 @@ polling = ["compio/polling"]
 prost = ["dep:prost"]
 # TLS on rustls (ring provider), with ALPN `h2`; x509-parser reads client
 # certificates for authorization policies. rustls-native-certs reads the
-# OS trust store, for ClientTlsConfig::native_roots.
+# OS trust store: ClientTlsConfig::native_roots, and the default roots.
 tls = [
     "dep:rustls",
     "dep:rustls-native-certs",
     "dep:tokio-rustls",
     "dep:x509-parser",
 ]
+# Mozilla's root certificates, bundled (webpki-roots), as tonic's feature of
+# the same name: ClientTlsConfig::with_webpki_roots, and the last fallback
+# of the default roots.
+tls-webpki-roots = ["tls", "dep:webpki-roots"]
 # Message compression (grpc-encoding), as tonic's features of the same names.
 gzip = ["dep:flate2"]
 deflate = ["dep:flate2"]
@@ -59,6 +63,7 @@ tokio-rustls = { workspace = true, optional = true }
 tracing.workspace = true
 x509-parser = { workspace = true, optional = true }
 rustls-native-certs = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
 zstd = { workspace = true, optional = true }
 
 # The real runtime. Builds with `--cfg grpc_compio_sim` use the deterministic
