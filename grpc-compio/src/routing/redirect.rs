@@ -135,6 +135,7 @@ impl CoreRouting {
             origin: *me,
             handoffs: 0,
             ended: call_ended,
+            span: tracing::Span::current(),
         }));
         forward(group, owner, parcel);
         Dispatched::Moved(ended)
@@ -278,6 +279,9 @@ pub(crate) struct Moving {
     handoffs: u32,
     /// Tells the accepting core when the call ends.
     pub(crate) ended: CallEnded,
+    /// The span current where the call arrived (its connection's): the
+    /// parent of the call's span on the owner core.
+    pub(crate) span: tracing::Span,
 }
 
 impl Parcel {

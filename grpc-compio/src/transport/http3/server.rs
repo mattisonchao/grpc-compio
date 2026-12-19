@@ -241,5 +241,13 @@ async fn start_request(
     };
     // HTTP/3 calls run on the core whose connection they came on: they are
     // not handed to another core (their streams are not `Send`).
-    start_call(head, stream, content_type, deadline, &shared.routes, || ());
+    start_call(
+        head,
+        stream,
+        content_type,
+        deadline,
+        &shared.routes,
+        None,
+        || (),
+    );
 }

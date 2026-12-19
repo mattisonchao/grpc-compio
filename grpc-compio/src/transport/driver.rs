@@ -221,6 +221,7 @@ fn start_handed(parcel: Parcel, routes: &Rc<Routes>) {
             call.content_type,
             call.deadline,
             routes,
+            Some(&call.span),
             || ended,
         );
     }
@@ -492,7 +493,7 @@ fn serve_request<G: 'static>(
     };
     match routes.core.dispatch(head, stream, &content_type, deadline) {
         Dispatched::Here(head, stream) => {
-            start_call(head, stream, content_type, deadline, routes, open);
+            start_call(head, stream, content_type, deadline, routes, None, open);
         }
         Dispatched::Moved(ended) => {
             // The call runs on its owner core, but its stream is open on

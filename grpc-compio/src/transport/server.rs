@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use http::{HeaderMap, HeaderValue, StatusCode};
+use tracing::Instrument;
 
 use super::error::Error;
 use super::listener::{Listener, ListenerOptions};
@@ -23,7 +24,8 @@ use crate::routing::{CoreGroup, CoreId, Placement};
 use crate::server::{
     Call, CallHandle, CallState, NamedService, Service, drive, head, trailers_only,
 };
-use crate::service::{CallObserver, CallType, ObservedCall, Observer};
+use crate::service::{CallObserver, CallType, Observer};
+use crate::trace::CallTrace;
 use crate::{Status, rt};
 
 /// How long a client has to start HTTP/2 on a new connection: grpc-go's
@@ -415,32 +417,36 @@ pub(super) fn prepare<S: ServerStream>(
 
 /// Runs a checked call: on a task of its own when a service serves its
 /// path, otherwise answered `Unimplemented` at once. `open` is called (and
-/// its value kept until the call ends) only when the call runs.
+/// its value kept until the call ends) only when the call runs. The call's
+/// span is a child of `parent` (for a handed call, the span current where
+/// it arrived), or else of the current span.
 pub(super) fn start_call<S: ServerStream, G: 'static>(
     mut head: http::request::Parts,
     mut stream: S,
     content_type: HeaderValue,
     deadline: Option<Instant>,
     routes: &Rc<Routes>,
+    parent: Option<&tracing::Span>,
     open: impl FnOnce() -> G,
 ) {
     let path = head.uri.path();
     let service = routes.route(path).cloned();
     let call_type = service.as_ref().and_then(|service| service.call_type(path));
+    let peer = head
+        .extensions
+        .get::<ConnectInfo>()
+        .and_then(|info| info.remote);
+    let mut trace = CallTrace::server(path, peer, call_type, parent);
     let observed = routes.observer.start(&mut head, call_type);
     match service {
         Some(service) => {
             let open = open();
-            let task = run_call(
-                service,
-                head,
-                observed,
-                deadline,
-                content_type,
-                stream,
-                open,
-            );
-            rt::spawn(task).detach();
+            let mut state = CallState::new(stream, content_type, DEFAULT_MAX_RECV_MESSAGE_SIZE);
+            state.observe(observed);
+            let span = trace.span().clone();
+            state.trace(trace);
+            let task = run_call(service, head, state, deadline, open);
+            rt::spawn(task.instrument(span)).detach();
         }
         None => {
             let status =
@@ -448,6 +454,7 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
             let mut no_metadata = HeaderMap::new();
             let answer = trailers_only(StatusCode::OK, content_type, &mut no_metadata, &status);
             let _ = stream.send_headers(answer, true);
+            trace.end(&status);
             if let Some(observed) = observed {
                 observed.end(&status);
             }
@@ -471,14 +478,10 @@ fn split_path(path: &str) -> Option<(&str, &str)> {
 async fn run_call<S: ServerStream, G>(
     service: Rc<dyn DynService>,
     head: http::request::Parts,
-    observed: Option<ObservedCall>,
+    state: CallState<S>,
     deadline: Option<Instant>,
-    content_type: HeaderValue,
-    stream: S,
     _open: G,
 ) {
-    let mut state = CallState::new(stream, content_type, DEFAULT_MAX_RECV_MESSAGE_SIZE);
-    state.observe(observed);
     let state = Rc::new(RefCell::new(state));
     let call = Call::new(head, deadline, state.clone() as Rc<dyn CallHandle>);
     let outcome = drive(&state, deadline, service.call(call)).await;

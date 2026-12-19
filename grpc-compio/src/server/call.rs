@@ -26,6 +26,7 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
 use crate::codec::{CompressionEncoding, MessageDeframer, Outbox};
 use crate::service::ObservedCall;
+use crate::trace::CallTrace;
 use crate::transport::stream::ServerStream;
 use crate::{Code, Status};
 
@@ -101,6 +102,7 @@ pub(crate) struct CallState<S: ServerStream> {
     /// The first failure of a read or a send; it becomes the call's status.
     failed: Option<Status>,
     observed: Option<ObservedCall>,
+    trace: Option<CallTrace>,
 }
 
 impl<S: ServerStream> CallState<S> {
@@ -123,7 +125,13 @@ impl<S: ServerStream> CallState<S> {
             finished: false,
             failed: None,
             observed: None,
+            trace: None,
         }
+    }
+
+    /// Records the call's end on its span.
+    pub(crate) fn trace(&mut self, trace: CallTrace) {
+        self.trace = Some(trace);
     }
 
     /// Lets the server's observer follow the messages and the end.
@@ -330,12 +338,19 @@ impl<S: ServerStream> CallState<S> {
                 Status::deadline_exceeded("deadline exceeded")
             }
             Outcome::Gone => {
+                let status = Status::cancelled("the client reset the call");
+                if let Some(trace) = &mut self.trace {
+                    trace.end(&status);
+                }
                 if let Some(observed) = self.observed.take() {
-                    observed.end(&Status::cancelled("the client reset the call"));
+                    observed.end(&status);
                 }
                 return;
             }
         };
+        if let Some(trace) = &mut self.trace {
+            trace.end(&status);
+        }
         let needs_head = match self.outbound.head {
             Head::Sent => false,
             Head::Wanted => true,

@@ -43,6 +43,7 @@ mod response;
 mod status;
 #[allow(dead_code)] // Includes client-side helpers.
 mod timeout;
+mod trace;
 mod util;
 
 pub use extensions::GrpcMethod;
