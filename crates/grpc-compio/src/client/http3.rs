@@ -7,9 +7,10 @@
 //! only while it holds less than a window of unreleased bytes.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::future::{Future, poll_fn};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker, ready};
@@ -33,11 +34,18 @@ use crate::{Code, Status, rt};
 
 type SendHalf = RequestStream<SendStream<Chunk>, Chunk>;
 type RecvHalf = RequestStream<compio::quic::RecvStream, Chunk>;
-type SendOp = Pin<Box<dyn Future<Output = (SendHalf, Result<(), StreamError>)>>>;
-type HeadOp = Pin<Box<dyn Future<Output = (RecvHalf, Result<Response<()>, StreamError>)>>>;
+/// A send in flight; `false` once the request can't send any more.
+type SendOp = Pin<Box<dyn Future<Output = (SendHalf, bool)>>>;
+/// The wait for the response head; `None` if the call was stopped first.
+type HeadOp = Pin<Box<dyn Future<Output = (RecvHalf, Option<Result<Response<()>, StreamError>>)>>>;
 
 /// HTTP/3's code for closing a connection without an error.
 const H3_NO_ERROR: u32 = 0x100;
+
+/// How long a closed connection waits at each step of its close (for its
+/// calls to reset their streams, for GOAWAY to go out, for the server to
+/// close) before closing the QUIC connection anyway.
+const CLOSE_GRACE: Duration = Duration::from_secs(1);
 
 /// QUIC keep-alive when the endpoint sets none: half QUIC's default idle
 /// timeout.
@@ -140,30 +148,56 @@ async fn handshake(
     let draining = send_request.clone();
     let open_calls = calls.clone();
     let quic_connection = connection.clone();
+    // The close on the wire outlives the `Http3`, and needs its endpoint.
+    let endpoint = quic.clone();
     let driver = rt::spawn(async move {
         let _ended = guard;
-        let closed = poll_fn(|cx| {
+        let _endpoint = endpoint;
+        let ended = poll_fn(|cx| {
             if let Poll::Ready(error) = driver.poll_close(cx) {
-                return Poll::Ready(Some(error));
+                return Poll::Ready(End::Failed(error));
+            }
+            *open_calls.driver.borrow_mut() = Some(cx.waker().clone());
+            if open_calls.closing.get() {
+                return Poll::Ready(End::Closing);
             }
             // After the server's GOAWAY, the connection ends with its last
             // call, as gRPC clients drain.
-            if draining.is_closing() {
-                *open_calls.driver.borrow_mut() = Some(cx.waker().clone());
-                if open_calls.count.get() == 0 {
-                    return Poll::Ready(None);
-                }
+            if draining.is_closing() && open_calls.count.get() == 0 {
+                return Poll::Ready(End::Drained);
             }
             Poll::Pending
         })
         .await;
-        match closed {
-            Some(error) if !error.is_h3_no_error() => {
-                tracing::debug!(%error, "HTTP/3 client connection failed");
+        match ended {
+            End::Failed(error) => {
+                if !error.is_h3_no_error() {
+                    tracing::debug!(%error, "HTTP/3 client connection failed");
+                }
+                return;
             }
-            Some(_) => {}
-            None => quic_connection.close(VarInt::from_u32(H3_NO_ERROR), b""),
+            End::Drained => {}
+            End::Closing => {
+                // On the wire, as for HTTP/2: each call resets its stream
+                // as it wakes (RESET_STREAM and STOP_SENDING with
+                // H3_REQUEST_CANCELLED), then GOAWAY, then the close.
+                let reset = poll_fn(|cx| {
+                    if driver.poll_close(cx).is_ready() || open_calls.live.get() == 0 {
+                        return Poll::Ready(());
+                    }
+                    *open_calls.driver.borrow_mut() = Some(cx.waker().clone());
+                    Poll::Pending
+                });
+                let _ = rt::timeout(CLOSE_GRACE, reset).await;
+                if rt::timeout(CLOSE_GRACE, driver.shutdown(0)).await.is_ok() {
+                    // A QUIC close discards what isn't sent yet: give the
+                    // resets and GOAWAY the grace to go out, and the server
+                    // the chance to close first.
+                    let _ = rt::timeout(CLOSE_GRACE, driver.wait_idle()).await;
+                }
+            }
         }
+        quic_connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
     });
     Ok(Rc::new(Http3 {
         send_request,
@@ -171,18 +205,42 @@ async fn handshake(
         _quic: quic,
         ended,
         calls,
-        closing: Cell::new(false),
         driver: RefCell::new(Some(driver)),
         window,
     }))
 }
 
-/// The calls open on a connection, for draining it.
+/// How a connection's driver stopped driving it.
+enum End {
+    /// The connection failed, or the server closed it.
+    Failed(compio::quic::h3::error::ConnectionError),
+    /// The server sent GOAWAY and the last call ended.
+    Drained,
+    /// The client closed it.
+    Closing,
+}
+
+/// The calls open on a connection, for draining and closing it.
 #[derive(Default)]
 struct Calls {
     count: Cell<usize>,
+    /// The calls that haven't reset their stream or ended yet.
+    live: Cell<usize>,
+    /// The client closed the connection.
+    closing: Cell<bool>,
     /// The connection's driver, woken when the last call ends.
     driver: RefCell<Option<Waker>>,
+    /// The calls waiting on the connection, woken when it closes.
+    waiting: RefCell<BTreeMap<u64, Waker>>,
+    next: Cell<u64>,
+}
+
+impl Calls {
+    fn wake_driver(&self) {
+        if let Some(driver) = self.driver.borrow_mut().take() {
+            driver.wake();
+        }
+    }
 }
 
 /// An HTTP/3 connection to the server, and the task that drives it.
@@ -193,7 +251,6 @@ pub(crate) struct Http3 {
     _quic: compio::quic::Endpoint,
     ended: Rc<EndSignal>,
     calls: Rc<Calls>,
-    closing: Cell<bool>,
     driver: RefCell<Option<rt::JoinHandle<()>>>,
     /// The most response bytes a call reads ahead of its handler.
     window: usize,
@@ -202,8 +259,8 @@ pub(crate) struct Http3 {
 impl Http3 {
     /// The status of a call h3 failed with `error`, as for HTTP/2.
     fn status_of(&self, error: &StreamError, expired: bool) -> Status {
-        if self.closing.get() {
-            return Status::cancelled("grpc: the client connection is closing");
+        if let Some(closed) = self.closed() {
+            return closed;
         }
         match error {
             StreamError::RemoteTerminate { code, .. } => {
@@ -223,18 +280,31 @@ impl Http3 {
             _ => Status::internal(error.to_string()),
         }
     }
+
+    /// Why the connection can't carry calls any more, if the client closed
+    /// it.
+    fn closed(&self) -> Option<Status> {
+        self.calls
+            .closing
+            .get()
+            .then(|| Status::cancelled("grpc: the client connection is closing"))
+    }
 }
 
 impl Drop for Http3 {
     fn drop(&mut self) {
-        self.connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
+        // A closed connection's driver closes it once the close is on the
+        // wire.
+        if !self.calls.closing.get() {
+            self.connection.close(VarInt::from_u32(H3_NO_ERROR), b"");
+        }
     }
 }
 
 impl ClientTransport for Http3 {
     fn is_ended(&self) -> bool {
         // A connection the server is closing (GOAWAY) takes no new calls.
-        self.ended.is_set() || self.send_request.is_closing()
+        self.ended.is_set() || self.calls.closing.get() || self.send_request.is_closing()
     }
 
     fn poll_ended(&self, cx: &mut Context<'_>) -> Poll<()> {
@@ -249,6 +319,9 @@ impl ClientTransport for Http3 {
     // reached, so it reports no limit and one connection takes every call.
     fn open(self: Rc<Self>, head: Request<()>) -> OpenFuture {
         Box::pin(async move {
+            if let Some(closed) = self.closed() {
+                return Err(closed);
+            }
             let head = with_https(head);
             let mut send_request = self.send_request.clone();
             let stream = send_request
@@ -262,10 +335,20 @@ impl ClientTransport for Http3 {
     }
 
     fn close(&self) {
-        self.closing.set(true);
-        drop(self.driver.take());
-        self.connection
-            .close(VarInt::from_u32(H3_NO_ERROR), b"grpc: closing");
+        if self.calls.closing.replace(true) {
+            return;
+        }
+        let waiting = std::mem::take(&mut *self.calls.waiting.borrow_mut());
+        for waker in waiting.into_values() {
+            waker.wake();
+        }
+        self.ended.set();
+        // The driver puts the close on the wire, even once the connection
+        // is dropped.
+        if let Some(driver) = self.driver.take() {
+            driver.detach();
+        }
+        self.calls.wake_driver();
     }
 }
 
@@ -291,9 +374,60 @@ enum Receiving {
     Gone,
 }
 
+/// Tells an operation in flight on one side of a call's stream (a send, or
+/// the wait for the response head) to stop that side with a code: the
+/// operation owns the stream half, so only it can.
+#[derive(Default)]
+struct Stop {
+    code: Cell<Option<H3Code>>,
+    wakers: RefCell<Vec<Waker>>,
+}
+
+impl Stop {
+    fn set(&self, code: H3Code) {
+        if self.code.get().is_none() {
+            self.code.set(Some(code));
+            for waker in self.wakers.take() {
+                waker.wake();
+            }
+        }
+    }
+
+    fn poll(&self, cx: &mut Context<'_>) -> Poll<H3Code> {
+        if let Some(code) = self.code.get() {
+            return Poll::Ready(code);
+        }
+        let mut wakers = self.wakers.borrow_mut();
+        if !wakers.iter().any(|waker| waker.will_wake(cx.waker())) {
+            wakers.push(cx.waker().clone());
+        }
+        Poll::Pending
+    }
+}
+
+/// `op`'s output, or the code `stop` was set with if that comes first.
+async fn unless_stopped<T>(stop: &Stop, op: impl Future<Output = T>) -> Result<T, H3Code> {
+    let mut op = pin!(op);
+    poll_fn(|cx| {
+        if let Poll::Ready(code) = stop.poll(cx) {
+            return Poll::Ready(Err(code));
+        }
+        op.as_mut().poll(cx).map(Ok)
+    })
+    .await
+}
+
 /// One call's HTTP/3 request stream, on the client.
 struct H3Call {
     http3: Rc<Http3>,
+    /// The call's slot among the connection's waiting calls.
+    id: u64,
+    /// The call still counts among the connection's live calls.
+    live: bool,
+    /// Stops the send in flight.
+    stop_send: Rc<Stop>,
+    /// Stops the wait for the response head.
+    stop_head: Rc<Stop>,
     sending: Sending,
     /// The request has been finished (or is being, after the send in
     /// flight).
@@ -310,13 +444,28 @@ struct H3Call {
 impl H3Call {
     fn new(http3: Rc<Http3>, send: SendHalf, recv: RecvHalf) -> Self {
         let mut recv = recv;
+        let stop_head = Rc::new(Stop::default());
+        let stop = stop_head.clone();
         let head: HeadOp = Box::pin(async move {
-            let response = recv.recv_response().await;
-            (recv, response)
+            match unless_stopped(&stop, recv.recv_response()).await {
+                Ok(response) => (recv, Some(response)),
+                Err(code) => {
+                    recv.stop_sending(code);
+                    (recv, None)
+                }
+            }
         });
-        http3.calls.count.set(http3.calls.count.get() + 1);
+        let calls = &http3.calls;
+        calls.count.set(calls.count.get() + 1);
+        calls.live.set(calls.live.get() + 1);
+        let id = calls.next.get();
+        calls.next.set(id + 1);
         H3Call {
             http3,
+            id,
+            live: true,
+            stop_send: Rc::new(Stop::default()),
+            stop_head,
             sending: Sending::Idle(Box::new(send)),
             send_finished: false,
             send_waiter: None,
@@ -335,11 +484,11 @@ impl H3Call {
                 _ => Ok(()),
             });
         };
-        let (send, result) = ready!(op.as_mut().poll(cx));
+        let (send, sent) = ready!(op.as_mut().poll(cx));
         if let Some(waiter) = self.send_waiter.take() {
             waiter.wake();
         }
-        if result.is_ok() {
+        if sent {
             self.sending = Sending::Idle(Box::new(send));
             Poll::Ready(Ok(()))
         } else {
@@ -352,29 +501,70 @@ impl H3Call {
     fn then<F, Fut>(&mut self, op: F)
     where
         F: FnOnce(SendHalf) -> Fut + 'static,
-        Fut: Future<Output = (SendHalf, Result<(), StreamError>)> + 'static,
+        Fut: Future<Output = (SendHalf, bool)> + 'static,
     {
         self.sending = match std::mem::replace(&mut self.sending, Sending::Done) {
             Sending::Idle(send) => Sending::Busy(Box::pin(op(*send))),
             Sending::Busy(earlier) => Sending::Busy(Box::pin(async move {
                 match earlier.await {
-                    (send, Ok(())) => op(send).await,
+                    (send, true) => op(send).await,
                     failed => failed,
                 }
             })),
             Sending::Done => Sending::Done,
         };
     }
+
+    /// No longer counts among the connection's live calls.
+    fn done(&mut self) {
+        if std::mem::replace(&mut self.live, false) {
+            let calls = &self.http3.calls;
+            calls.live.set(calls.live.get() - 1);
+            if calls.live.get() == 0 {
+                calls.wake_driver();
+            }
+        }
+    }
+
+    /// If the client closed the connection: resets the stream, and the
+    /// status the call ends with. Otherwise the call is woken when it does.
+    fn closed_now(&mut self, cx: &mut Context<'_>) -> Option<Status> {
+        let Some(closed) = self.http3.closed() else {
+            let mut waiting = self.http3.calls.waiting.borrow_mut();
+            match waiting.get_mut(&self.id) {
+                Some(waker) if waker.will_wake(cx.waker()) => {}
+                Some(waker) => waker.clone_from(cx.waker()),
+                None => {
+                    waiting.insert(self.id, cx.waker().clone());
+                }
+            }
+            return None;
+        };
+        self.reset(Reset::Cancel);
+        Some(closed)
+    }
 }
 
 impl Drop for H3Call {
     fn drop(&mut self) {
+        self.done();
         let calls = &self.http3.calls;
+        calls.waiting.borrow_mut().remove(&self.id);
         calls.count.set(calls.count.get().saturating_sub(1));
-        if calls.count.get() == 0
-            && let Some(driver) = calls.driver.borrow_mut().take()
-        {
-            driver.wake();
+        if calls.count.get() == 0 {
+            calls.wake_driver();
+        }
+    }
+}
+
+/// Whether a send on `send` that `unless_stopped` ran went through; if the
+/// call was stopped first, the request is reset with the stop's code.
+fn sent(send: &mut SendHalf, result: Result<Result<(), StreamError>, H3Code>) -> bool {
+    match result {
+        Ok(result) => result.is_ok(),
+        Err(code) => {
+            send.stop_stream(code);
+            false
         }
     }
 }
@@ -389,10 +579,7 @@ fn code(reset: Reset) -> H3Code {
 
 impl CallStream for H3Call {
     fn closed(&self) -> Option<Status> {
-        self.http3
-            .closing
-            .get()
-            .then(|| Status::cancelled("grpc: the client connection is closing"))
+        self.http3.closed()
     }
 
     fn peer(&self) -> Peer {
@@ -412,6 +599,9 @@ impl CallStream for H3Call {
         cx: &mut Context<'_>,
         _len: usize,
     ) -> Poll<Result<(), StreamClosed>> {
+        if self.closed_now(cx).is_some() {
+            return Poll::Ready(Err(StreamClosed));
+        }
         let sent = self.drive(cx);
         if sent.is_pending() {
             self.send_waiter = Some(cx.waker().clone());
@@ -425,9 +615,11 @@ impl CallStream for H3Call {
         if matches!(self.sending, Sending::Done) {
             return Err(StreamClosed);
         }
+        let stop = self.stop_send.clone();
         self.then(|mut send| async move {
-            let result = send.send_data(chunk).await;
-            (send, result)
+            let result = unless_stopped(&stop, send.send_data(chunk)).await;
+            let sent = sent(&mut send, result);
+            (send, sent)
         });
         Ok(())
     }
@@ -436,40 +628,56 @@ impl CallStream for H3Call {
         if std::mem::replace(&mut self.send_finished, true) {
             return;
         }
+        let stop = self.stop_send.clone();
         self.then(|mut send| async move {
-            let result = send.finish().await;
-            (send, result)
+            let result = unless_stopped(&stop, send.finish()).await;
+            let sent = sent(&mut send, result);
+            (send, sent)
         });
     }
 
+    /// Stops each side of the stream with `reset`'s code. An operation in
+    /// flight on a side owns its half, so it is stopped and left to finish
+    /// (at once) on a task of its own.
     fn reset(&mut self, reset: Reset) {
         let code = code(reset);
-        if let Receiving::Body(recv) = &mut self.receiving {
-            recv.stop_sending(code);
+        self.done();
+        match std::mem::replace(&mut self.receiving, Receiving::Gone) {
+            Receiving::Body(mut recv) => recv.stop_sending(code),
+            Receiving::Head(op) => {
+                self.stop_head.set(code);
+                rt::spawn(op).detach();
+            }
+            Receiving::Gone => {}
         }
-        self.receiving = Receiving::Gone;
         if reset == Reset::NoError && self.send_finished {
             return;
         }
         match std::mem::replace(&mut self.sending, Sending::Done) {
             Sending::Idle(mut send) => send.stop_stream(code),
-            Sending::Busy(op) => rt::spawn(async move {
-                let (mut send, _) = op.await;
-                send.stop_stream(code);
-            })
-            .detach(),
+            Sending::Busy(op) => {
+                self.stop_send.set(code);
+                rt::spawn(op).detach();
+            }
             Sending::Done => {}
         }
     }
 
     fn poll_head(&mut self, cx: &mut Context<'_>, expired: bool) -> Poll<Result<Head, Status>> {
+        if let Some(closed) = self.closed_now(cx) {
+            return Poll::Ready(Err(closed));
+        }
         let _ = self.drive(cx);
         let Receiving::Head(op) = &mut self.receiving else {
             return Poll::Ready(Err(Status::cancelled("the call has ended")));
         };
         let (recv, response) = ready!(op.as_mut().poll(cx));
         match response {
-            Ok(response) => {
+            None => {
+                self.receiving = Receiving::Gone;
+                Poll::Ready(Err(Status::cancelled("the call has ended")))
+            }
+            Some(Ok(response)) => {
                 self.receiving = Receiving::Body(Box::new(recv));
                 let (head, ()) = response.into_parts();
                 // A response head with a status is the whole response
@@ -481,7 +689,7 @@ impl CallStream for H3Call {
                     end_stream,
                 }))
             }
-            Err(error) => {
+            Some(Err(error)) => {
                 self.receiving = Receiving::Gone;
                 Poll::Ready(Err(self.http3.status_of(&error, expired)))
             }
@@ -493,6 +701,9 @@ impl CallStream for H3Call {
         cx: &mut Context<'_>,
         expired: bool,
     ) -> Poll<Option<Result<Bytes, Status>>> {
+        if let Some(closed) = self.closed_now(cx) {
+            return Poll::Ready(Some(Err(closed)));
+        }
         let _ = self.drive(cx);
         let Receiving::Body(recv) = &mut self.receiving else {
             return Poll::Ready(None);
@@ -513,6 +724,9 @@ impl CallStream for H3Call {
     }
 
     fn poll_trailers(&mut self, cx: &mut Context<'_>) -> Poll<Option<HeaderMap>> {
+        if self.closed_now(cx).is_some() {
+            return Poll::Ready(None);
+        }
         let _ = self.drive(cx);
         let Receiving::Body(recv) = &mut self.receiving else {
             return Poll::Ready(None);

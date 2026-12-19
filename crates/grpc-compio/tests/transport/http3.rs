@@ -753,3 +753,104 @@ fn shutdown_does_not_wait_for_a_vanished_client() {
         );
     });
 }
+
+/// What a raw h3 server saw of a client's call and connection.
+#[derive(Default)]
+struct Wire {
+    /// How the call's request stream ended.
+    stream: Option<String>,
+    /// How the connection ended.
+    connection: Option<String>,
+}
+
+/// An h3 server that answers one call's headers and then records how its
+/// request stream and the connection end.
+async fn h3_observer(pki: &certs::Pki) -> (SocketAddr, Rc<RefCell<Wire>>) {
+    let quic = compio::quic::ServerBuilder::new_with_rustls_server_config(pki.rustls_server())
+        .bind("127.0.0.1:0")
+        .await
+        .unwrap();
+    let addr = quic.local_addr().unwrap();
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    let seen = wire.clone();
+    rt::spawn(async move {
+        let incoming = quic.wait_incoming().await.unwrap();
+        let connection = incoming.await.unwrap();
+        let mut h3 = compio::quic::h3::server::Connection::<_, Bytes>::new(connection)
+            .await
+            .unwrap();
+        let ended = loop {
+            match h3.accept().await {
+                Ok(Some(resolver)) => {
+                    let (_, mut stream) = resolver.resolve_request().await.unwrap();
+                    let head = http::Response::builder()
+                        .header("content-type", "application/grpc")
+                        .body(())
+                        .unwrap();
+                    stream.send_response(head).await.unwrap();
+                    let seen = seen.clone();
+                    rt::spawn(async move {
+                        let ended = loop {
+                            match stream.recv_data().await {
+                                Ok(Some(_)) => continue,
+                                Ok(None) => break "end".to_owned(),
+                                Err(compio::quic::h3::error::StreamError::RemoteTerminate {
+                                    code,
+                                }) => break format!("reset {code:?}"),
+                                Err(e) => break format!("error {e}"),
+                            }
+                        };
+                        seen.borrow_mut().stream = Some(ended);
+                    })
+                    .detach();
+                }
+                // The client's GOAWAY, once its calls have ended.
+                Ok(None) => break "goaway".to_owned(),
+                Err(e) => break format!("error {e}"),
+            }
+        };
+        seen.borrow_mut().connection = Some(ended);
+        drop(quic);
+    })
+    .detach();
+    (addr, wire)
+}
+
+/// On the wire, as over HTTP/2: closing resets each open stream with
+/// H3_REQUEST_CANCELLED, then sends GOAWAY, so the server sees every call
+/// end.
+#[test]
+fn close_resets_each_stream_then_sends_goaway() {
+    rt::test(|| async {
+        let pki = certs::Pki::new();
+        let (addr, wire) = h3_observer(&pki).await;
+        let channel = Endpoint::from_shared(format!("https://{addr}"))
+            .unwrap()
+            .http3(true)
+            .tls_config(pki.client())
+            .unwrap()
+            .connect_lazy();
+        let stream: ClientStream = channel
+            .call("/test.Svc/Hold", Request::new(()), 1024)
+            .await
+            .unwrap();
+        stream.headers().await.unwrap();
+        let reading = rt::spawn(async move { stream.message().await });
+        rt::sleep(Duration::from_millis(50)).await;
+        channel.close();
+        let read = rt::timeout(Duration::from_secs(3), reading)
+            .await
+            .expect("the read ends promptly")
+            .unwrap();
+        assert_eq!(read.unwrap_err().code(), Code::Cancelled);
+        for _ in 0..300 {
+            if wire.borrow().connection.is_some() {
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        let wire = wire.borrow();
+        assert_eq!(wire.stream.as_deref(), Some("reset H3_REQUEST_CANCELLED"));
+        assert_eq!(wire.connection.as_deref(), Some("goaway"));
+    });
+}
