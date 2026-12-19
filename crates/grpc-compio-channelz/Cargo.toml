@@ -23,6 +23,8 @@ grpc-compio-build = { version = "0.1.0", path = "../grpc-compio-build" }
 [features]
 # Runs the TLS tests (channelz reports each connection's TLS session).
 tls = ["grpc-compio/tls"]
+# Runs the HTTP/3 tests.
+http3 = ["tls", "grpc-compio/http3"]
 
 [dev-dependencies]
 rcgen.workspace = true
@@ -30,6 +32,10 @@ rcgen.workspace = true
 [[test]]
 name = "tls"
 required-features = ["tls"]
+
+[[test]]
+name = "http3"
+required-features = ["http3"]
 
 [lints]
 workspace = true
