@@ -224,3 +224,27 @@ impl AsyncWrite for TcpStream {
         futures_io::AsyncWrite::poll_close(self.io.as_mut(), cx)
     }
 }
+
+/// Looks up `host`, returning its addresses with `port`. Runs `getaddrinfo`
+/// on compio's blocking pool, so the core isn't blocked.
+pub async fn lookup_host(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+    use compio::net::ToSocketAddrsAsync;
+    Ok((host, port).to_socket_addrs_async().await?.collect())
+}
+
+/// A random number, for jitter. Not for anything that needs to be secure.
+pub fn random_u64() -> u64 {
+    use std::cell::Cell;
+    use std::hash::{BuildHasher, RandomState};
+    thread_local! {
+        static STATE: Cell<u64> = Cell::new(RandomState::new().hash_one(0u8));
+    }
+    STATE.with(|state| {
+        // SplitMix64.
+        let mut z = state.get().wrapping_add(0x9e37_79b9_7f4a_7c15);
+        state.set(z);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    })
+}

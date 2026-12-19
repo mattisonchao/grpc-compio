@@ -32,6 +32,7 @@ pub(crate) struct Net {
     next_port: HashMap<IpAddr, u16>,
     partitions: HashSet<(IpAddr, IpAddr)>,
     pipes: Vec<Weak<RefCell<Pipe>>>,
+    dns: HashMap<String, Vec<IpAddr>>,
 }
 
 impl Net {
@@ -465,5 +466,35 @@ impl Drop for TcpStream {
         let mut inc = self.incoming.borrow_mut();
         inc.reader_gone = true;
         inc.wake_all();
+    }
+}
+
+/// Makes `name` resolve to `ips` on the simulated network. `localhost`
+/// resolves to 127.0.0.1 without this.
+pub fn register_host(name: &str, ips: Vec<IpAddr>) {
+    executor::with(|sim| {
+        sim.net.borrow_mut().dns.insert(name.to_owned(), ips);
+    });
+}
+
+/// Looks `host` up on the simulated network.
+pub async fn lookup_host(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+    let ips = executor::with(|sim| sim.net.borrow().dns.get(host).cloned());
+    match ips {
+        Some(ips) => Ok(ips
+            .into_iter()
+            .map(|ip| SocketAddr::new(ip, port))
+            .collect()),
+        None if host == "localhost" => Ok(vec![SocketAddr::new(
+            IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            port,
+        )]),
+        None => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no such host {host}"),
+        )),
     }
 }

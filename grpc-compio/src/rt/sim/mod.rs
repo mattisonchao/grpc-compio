@@ -115,6 +115,11 @@ pub fn random(bound: u64) -> u64 {
 /// The runtime API, under the same names as the compio backend.
 pub mod api {
     pub use super::executor::{JoinHandle, block_on, spawn, yield_now};
-    pub use super::net::{TcpListener, TcpStream};
+    pub use super::net::{TcpListener, TcpStream, lookup_host};
+
+    /// A random number from the run's generator.
+    pub fn random_u64() -> u64 {
+        super::executor::with(|sim| sim.rng.borrow_mut().next_u64())
+    }
     pub use super::time::{now, sleep, sleep_until, timeout, timeout_at};
 }
