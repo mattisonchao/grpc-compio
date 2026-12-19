@@ -17,6 +17,7 @@
 //! grpc-compio's per-core types.
 
 pub mod bootstrap;
+pub(crate) mod certs;
 pub mod client;
 pub mod cluster_tree;
 pub mod config;

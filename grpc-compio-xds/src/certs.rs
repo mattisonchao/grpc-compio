@@ -13,12 +13,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use grpc_compio::authz::StringMatch;
 use grpc_compio::transport::{
-    CertificateProvider, KeyMaterial, PemFileWatcher, ServerTlsConfig, ServerTransportSecurity,
+    CertificateProvider, ClientTlsConfig, KeyMaterial, PemFileWatcher, SanMatchers,
+    ServerTlsConfig, ServerTransportSecurity, TransportSecurity,
 };
 
-use super::listener::DownstreamTls;
 use crate::bootstrap::Bootstrap;
+use crate::server::listener::DownstreamTls;
 
 /// The default time between looks at a `file_watcher`'s files.
 const DEFAULT_REFRESH: Duration = Duration::from_secs(600);
@@ -73,7 +75,7 @@ impl Providers {
             .map(|r| self.get(&r.instance_name))
             .transpose()?;
         let combined = Arc::new(Combined {
-            identity,
+            identity: Some(identity),
             roots,
             last: Mutex::new(None),
         });
@@ -82,6 +84,54 @@ impl Providers {
             .client_auth_optional(!tls.require_client_certificate);
         ServerTransportSecurity::new(config).map_err(|e| e.to_string())
     }
+}
+
+impl Providers {
+    /// The client TLS of a cluster (gRFC A29): the roots and optional
+    /// identity from the bootstrap's providers, and the server's
+    /// certificate checked by the SAN matchers instead of the host name.
+    pub(crate) fn client_tls(
+        &self,
+        tls: &crate::resource::cluster::UpstreamTls,
+    ) -> Result<TransportSecurity, String> {
+        use crate::resource::cluster::RootCerts;
+        let roots = match &tls.roots {
+            RootCerts::Provider(p) => self.get(&p.instance_name)?,
+            RootCerts::System => return Err("system root certificates are not supported".into()),
+        };
+        let identity = tls
+            .identity
+            .as_ref()
+            .map(|i| self.get(&i.instance_name))
+            .transpose()?;
+        let combined = Arc::new(Combined {
+            identity,
+            roots: Some(roots),
+            last: Mutex::new(None),
+        });
+        let matchers = SanMatchers::new(tls.san_matchers.iter().map(san_matcher));
+        let config = ClientTlsConfig::new()
+            .certificate_provider(combined)
+            .server_name_check(matchers);
+        TransportSecurity::new(config).map_err(|e| e.to_string())
+    }
+}
+
+/// An xDS string matcher as a SAN matcher: exact ones stay exact, so they
+/// match wildcard DNS names.
+fn san_matcher(m: &crate::resource::matcher::StringMatcher) -> StringMatch {
+    use crate::resource::matcher::StringMatch as M;
+    let matcher = match &m.pattern {
+        M::Exact(s) => StringMatch::exact(s.clone()),
+        M::Prefix(s) => StringMatch::prefix(s.clone()),
+        M::Suffix(s) => StringMatch::suffix(s.clone()),
+        M::Contains(s) => StringMatch::contains(s.clone()),
+        M::Regex(r) => {
+            let r = r.clone();
+            return StringMatch::custom(move |s| r.is_match(s));
+        }
+    };
+    matcher.ignore_case(m.ignore_case)
 }
 
 /// A `file_watcher` config: the files and the refresh interval.
@@ -117,32 +167,40 @@ fn parse_duration(s: &str) -> Option<Duration> {
 
 /// The identity of one provider with the roots of another.
 struct Combined {
-    identity: Arc<dyn CertificateProvider>,
+    identity: Option<Arc<dyn CertificateProvider>>,
     roots: Option<Arc<dyn CertificateProvider>>,
     /// The parts the last answer was made of, and the answer: the same
     /// `Arc` while neither part changes.
     last: Mutex<Option<Last>>,
 }
 
-type Last = (Arc<KeyMaterial>, Option<Arc<KeyMaterial>>, Arc<KeyMaterial>);
+type Last = (
+    Option<Arc<KeyMaterial>>,
+    Option<Arc<KeyMaterial>>,
+    Arc<KeyMaterial>,
+);
+
+fn same(a: &Option<Arc<KeyMaterial>>, b: &Option<Arc<KeyMaterial>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
 
 impl CertificateProvider for Combined {
     fn material(&self) -> Arc<KeyMaterial> {
-        let identity = self.identity.material();
+        let identity = self.identity.as_ref().map(|i| i.material());
         let roots = self.roots.as_ref().map(|r| r.material());
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((i, r, combined)) = &*last
-            && Arc::ptr_eq(i, &identity)
-            && match (r, &roots) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
+            && same(i, &identity)
+            && same(r, &roots)
         {
             return combined.clone();
         }
         let mut material = KeyMaterial::new();
-        if let Some(id) = identity.identity_ref() {
+        if let Some(id) = identity.as_ref().and_then(|i| i.identity_ref()) {
             material = material.identity(id.clone());
         }
         if let Some(ca) = roots.as_ref().and_then(|r| r.roots_ref()) {

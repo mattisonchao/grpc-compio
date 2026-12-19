@@ -33,6 +33,8 @@ use crate::client::XdsClient;
 use crate::cluster_tree::PriorityNamer;
 use crate::config::{ClusterChildren, ConfigWatcher, XdsConfig};
 use crate::lb::EndpointHealth;
+use crate::resource::cluster::UpstreamTls;
+use grpc_compio::transport::TransportSecurity;
 use crate::routing::{CLUSTER_PREFIX, ChildToken, PLUGIN_PREFIX, Released, RouteTable};
 
 /// A target that is not an `xds:` URI, or whose authority the bootstrap
@@ -56,6 +58,12 @@ type DnsAnswers = BTreeMap<String, Vec<SocketAddr>>;
 pub struct XdsResolver {
     watcher: ConfigWatcher,
     namers: BTreeMap<String, PriorityNamer>,
+    providers: crate::certs::Providers,
+    /// Whether clusters' TLS secures their endpoints (gRFC A29).
+    xds_credentials: bool,
+    /// The TLS of each leaf cluster, kept while its config is the same so
+    /// its subchannels are too.
+    tls: BTreeMap<String, (UpstreamTls, TransportSecurity)>,
     /// The routes of the last update.
     pub(crate) routes: Option<RouteTable>,
     /// The config and DNS answers of the last update.
@@ -110,6 +118,9 @@ impl XdsResolver {
         Ok(XdsResolver {
             watcher: ConfigWatcher::new(client, &listener, service),
             namers: BTreeMap::new(),
+            providers: crate::certs::Providers::new(client.bootstrap().clone()),
+            xds_credentials: false,
+            tls: BTreeMap::new(),
             routes: None,
             last: None,
             cache: BTreeMap::new(),
@@ -118,6 +129,61 @@ impl XdsResolver {
             channel_id: rt::random_u64(),
             refresh_dns: false,
         })
+    }
+
+    /// Secures each cluster's endpoints with the TLS of its
+    /// `UpstreamTlsContext` (gRFC A29): roots and an optional identity from
+    /// the bootstrap's certificate providers, and the server certificate
+    /// checked by its SAN matchers. Off by default: endpoints then use the
+    /// channel's own TLS or plaintext (the fallback credentials), as
+    /// clusters without TLS do either way.
+    pub fn xds_credentials(mut self, on: bool) -> Self {
+        self.xds_credentials = on;
+        self
+    }
+
+    /// The TLS of the leaf cluster `cluster`, built once per config.
+    fn cluster_tls(
+        &mut self,
+        cluster: &str,
+        tls: &UpstreamTls,
+    ) -> Result<TransportSecurity, String> {
+        if let Some((config, built)) = self.tls.get(cluster)
+            && config == tls
+        {
+            return Ok(built.clone());
+        }
+        let built = self
+            .providers
+            .client_tls(tls)
+            .map_err(|e| format!("cluster {cluster:?}: {e}"))?;
+        self.tls
+            .insert(cluster.to_owned(), (tls.clone(), built.clone()));
+        Ok(built)
+    }
+
+    /// The tree of `cluster`, with the TLS of each of its priorities when
+    /// xDS credentials are on.
+    fn secured_tree(
+        &mut self,
+        config: &XdsConfig,
+        cluster: &str,
+        dns: &BTreeMap<String, Vec<SocketAddr>>,
+    ) -> Result<(crate::cluster_tree::ClusterTree, Tls), String> {
+        let tree = self
+            .namers
+            .entry(cluster.to_owned())
+            .or_default()
+            .build(config, cluster, dns)?;
+        let mut tls = Tls::new();
+        if self.xds_credentials {
+            for p in &tree.priorities {
+                if let Some(upstream) = &p.upstream_tls {
+                    tls.insert(p.name.clone(), self.cluster_tls(&p.cluster, upstream)?);
+                }
+            }
+        }
+        Ok((tree, tls))
     }
 
     /// The channel update for `config`, with LOGICAL_DNS clusters resolved
@@ -133,11 +199,10 @@ impl XdsResolver {
         let current = routes.children();
         for child in &current {
             let entry = if let Some(cluster) = child.strip_prefix(CLUSTER_PREFIX) {
-                let namer = self.namers.entry(cluster.to_owned()).or_default();
                 let mut endpoints = Vec::new();
-                let cds = match namer.build(&config, cluster, dns) {
-                    Ok(tree) => {
-                        endpoints = endpoints_of(&tree, std::slice::from_ref(child));
+                let cds = match self.secured_tree(&config, cluster, dns) {
+                    Ok((tree, tls)) => {
+                        endpoints = endpoints_of(&tree, std::slice::from_ref(child), &tls);
                         json!({"cluster": cluster, "childPolicy": [tree.to_json()]})
                     }
                     Err(e) => json!({"cluster": cluster, "error": e}),
@@ -225,12 +290,12 @@ impl XdsResolver {
                 // Not answered yet: its cds child waits.
                 continue;
             }
-            let namer = self.namers.entry(name.clone()).or_default();
-            let tree = match namer.build(config, name, dns) {
-                Ok(tree) => {
+            let tree = match self.secured_tree(config, name, dns) {
+                Ok((tree, tls)) => {
                     endpoints.extend(endpoints_of(
                         &tree,
                         &[child.clone(), Rc::from(name.as_str())],
+                        &tls,
                     ));
                     json!({"childPolicy": [tree.to_json()]})
                 }
@@ -247,21 +312,30 @@ impl XdsResolver {
     }
 }
 
-/// The endpoints of a cluster tree, under `prefix`.
+/// The TLS of a tree's priorities, by priority name.
+type Tls = BTreeMap<String, TransportSecurity>;
+
+/// The endpoints of a cluster tree, under `prefix`, each with the TLS of
+/// its priority if it has one.
 fn endpoints_of(
     tree: &crate::cluster_tree::ClusterTree,
     prefix: &[Rc<str>],
+    tls: &Tls,
 ) -> Vec<ResolvedEndpoint> {
     tree.endpoints
         .iter()
         .map(|e| {
             let mut path: Vec<Rc<str>> = prefix.to_vec();
             path.extend(e.path.iter().cloned());
-            ResolvedEndpoint::new(e.addresses.iter().copied())
+            let endpoint = ResolvedEndpoint::new(e.addresses.iter().copied())
                 .with_weight(e.weight)
                 .with_path(path)
                 .with_attribute(Locality::new(e.locality.0.clone(), e.locality.1))
-                .with_attribute(EndpointHealth(e.health))
+                .with_attribute(EndpointHealth(e.health));
+            match e.path.first().and_then(|p| tls.get(&**p)) {
+                Some(tls) => endpoint.with_attribute(tls.clone()),
+                None => endpoint,
+            }
         })
         .collect()
 }
@@ -335,3 +409,6 @@ mod tests;
 
 #[cfg(test)]
 mod rls_policy_tests;
+
+#[cfg(test)]
+mod tls_tests;

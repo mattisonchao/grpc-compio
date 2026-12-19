@@ -4,7 +4,6 @@
 //!
 //! [gRFC A36]: https://github.com/grpc/proposal/blob/master/A36-xds-for-servers.md
 
-pub(crate) mod certs;
 pub mod chain;
 pub(crate) mod filter;
 pub mod listener;
