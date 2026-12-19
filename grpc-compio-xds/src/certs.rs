@@ -95,9 +95,10 @@ impl Providers {
         tls: &crate::resource::cluster::UpstreamTls,
     ) -> Result<TransportSecurity, String> {
         use crate::resource::cluster::RootCerts;
-        let roots = match &tls.roots {
-            RootCerts::Provider(p) => self.get(&p.instance_name)?,
-            RootCerts::System => return Err("system root certificates are not supported".into()),
+        // System roots are the OS trust store.
+        let (roots, system) = match &tls.roots {
+            RootCerts::Provider(p) => (Some(self.get(&p.instance_name)?), false),
+            RootCerts::System => (None, true),
         };
         let identity = tls
             .identity
@@ -106,12 +107,13 @@ impl Providers {
             .transpose()?;
         let combined = Arc::new(Combined {
             identity,
-            roots: Some(roots),
+            roots,
             last: Mutex::new(None),
         });
         let matchers = SanMatchers::new(tls.san_matchers.iter().map(san_matcher));
         let config = ClientTlsConfig::new()
             .certificate_provider(combined)
+            .native_roots(system)
             .server_name_check(matchers);
         TransportSecurity::new(config).map_err(|e| e.to_string())
     }

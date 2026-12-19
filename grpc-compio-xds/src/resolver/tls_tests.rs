@@ -295,12 +295,18 @@ fn without_xds_credentials_endpoints_use_the_fallback() {
 
 #[test]
 fn a_cluster_whose_tls_cannot_be_built_is_an_error() {
-    let pki = pki("system");
+    let pki = pki("gone");
+    // The provider's file is gone before the client first needs it.
+    let _ = std::fs::remove_file(&pki.ca_file);
     rt::test(|| {
         let pki = pki.clone();
         async move {
             let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
-            let fake = Fake::serving(store_for(addr, tls_cluster("c1", None, ""))).await;
+            let fake = Fake::serving(store_for(
+                addr,
+                tls_cluster("c1", Some("roots"), "spiffe://td/backend"),
+            ))
+            .await;
             let update = resolve(&fake, &pki, true).await;
             assert!(update.endpoints.is_empty());
             let sc: serde_json::Value =
@@ -308,9 +314,45 @@ fn a_cluster_whose_tls_cannot_be_built_is_an_error() {
             let error = &sc["loadBalancingConfig"][0]["xds_cluster_manager_experimental"]["children"]
                 ["cluster:c1"]["childPolicy"][0]["cds_experimental"]["error"];
             assert!(
-                error.as_str().unwrap().contains("system root certificates"),
+                error.as_str().unwrap().contains("cluster \"c1\""),
                 "{error}"
             );
+            fake.shutdown().await;
+        }
+    });
+}
+
+/// System root certificates are the OS trust store: the endpoints get TLS
+/// that trusts it, and so not the test CA.
+#[test]
+fn system_root_certificates_are_the_os_trust_store() {
+    let pki = pki("system");
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let (addr, _backend) = backend(&pki).await;
+            let fake = Fake::serving(store_for(addr, tls_cluster("c1", None, ""))).await;
+            let update = resolve(&fake, &pki, true).await;
+            let sc: serde_json::Value =
+                serde_json::from_str(update.service_config.as_ref().unwrap()).unwrap();
+            let error = sc["loadBalancingConfig"][0]["xds_cluster_manager_experimental"]
+                ["children"]["cluster:c1"]["childPolicy"][0]["cds_experimental"]["error"]
+                .as_str()
+                .map(str::to_owned);
+            match error {
+                // A machine without a trust store can't build it, and says so.
+                Some(error) => assert!(error.contains("trust store"), "{error}"),
+                None => {
+                    assert!(
+                        update
+                            .endpoints
+                            .iter()
+                            .all(|e| e.attributes.get::<TransportSecurity>().is_some())
+                    );
+                    let err = echo(channel_over(update)).await.unwrap_err();
+                    assert_eq!(err.code(), Code::Unavailable, "{err:?}");
+                }
+            }
             fake.shutdown().await;
         }
     });
