@@ -100,7 +100,8 @@ async fn backend(id: i64) -> TestServer {
 
 /// Backend `id`, listening on `addr`.
 async fn backend_at(id: i64, addr: SocketAddr) -> TestServer {
-    let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+    // `addr` may be one a test released earlier: wait for it.
+    let listener = common::rebind(addr).await;
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let mut server = Server::builder();

@@ -22,7 +22,7 @@ use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::{BucketPlacement, CoreGroup, CoreId, HashPlacement, Placement};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::transport::{ListenerOptions, Server};
 use grpc_compio::{Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -271,11 +271,12 @@ async fn serve_core(
     slot: Arc<Mutex<Option<SocketAddr>>>,
     stop: Arc<Stop>,
 ) {
-    let mut options = ListenerOptions::new();
-    if let Some(port) = core_port {
-        options = options.core_port(port);
-    }
-    let listener = Listener::bind(shared, options).await.unwrap();
+    // A restart binds the ports the cluster had: wait for them.
+    let options = || match core_port {
+        Some(port) => ListenerOptions::new().core_port(port),
+        None => ListenerOptions::new(),
+    };
+    let listener = crate::common::rebind_with(shared, options).await;
     assert_eq!(listener.core_addr().is_some(), core_port.is_some());
     *slot.lock().unwrap() = Some(listener.local_addr().unwrap());
     let me = CoreId::new(core);

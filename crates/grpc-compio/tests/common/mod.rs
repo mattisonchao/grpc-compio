@@ -83,9 +83,14 @@ pub async fn start<S: NamedService + Service>(service: S, server: Server) -> Run
 /// outgoing connection, so another test can hold it for a moment. Our
 /// listener sets SO_REUSEADDR, so connections in TIME_WAIT never block it.
 pub async fn rebind(addr: SocketAddr) -> Listener {
+    rebind_with(addr, ListenerOptions::new).await
+}
+
+/// As [`rebind`], with the options `options` makes (once per attempt).
+pub async fn rebind_with(addr: SocketAddr, options: impl Fn() -> ListenerOptions) -> Listener {
     let until = rt::now() + std::time::Duration::from_secs(5);
     loop {
-        match Listener::bind(addr, ListenerOptions::new()).await {
+        match Listener::bind(addr, options()).await {
             Ok(listener) => return listener,
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && rt::now() < until => {
                 rt::sleep(std::time::Duration::from_millis(50)).await;
