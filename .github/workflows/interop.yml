@@ -63,6 +63,9 @@ jobs:
           go-version: "1.26.x"
           cache: false
       - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
       - name: Cache interop builds
         uses: actions/cache@v4
         with:
@@ -76,7 +79,7 @@ jobs:
       - name: Build grpc-rust interop (tonic and grpc crate)
         run: scripts/interop/build-rust.sh
       - name: Build grpc-compio's interop client and server
-        run: cargo build --release -p grpc-compio-interop
+        run: just interop-build
       - name: Load gRPC C++ interop image
         if: ${{ inputs.cpp }}
         uses: actions/download-artifact@v4
@@ -91,7 +94,7 @@ jobs:
 
       - name: Run the matrix
         run: |
-          scripts/interop/validate.sh --phase "${{ inputs.phase }}" --report "${{ runner.temp }}/report.md"
+          just interop --phase "${{ inputs.phase }}" --report "${{ runner.temp }}/report.md"
       - name: Summary
         if: ${{ always() }}
         run: |

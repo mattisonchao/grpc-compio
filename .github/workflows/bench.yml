@@ -21,9 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
       - uses: Swatinem/rust-cache@v2
       - name: Run
-        run: benches/run.sh
+        run: just bench
         env:
           THREADS: ${{ inputs.threads }}
           DURATION: ${{ inputs.duration }}
