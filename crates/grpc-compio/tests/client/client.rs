@@ -617,7 +617,7 @@ fn wait_for_ready_waits_for_the_server() {
         // A server that starts later is reached.
         let starter = rt::spawn(async move {
             rt::sleep(Duration::from_millis(200)).await;
-            let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+            let listener = common::rebind(addr).await;
             let mut server = Server::builder();
             let stop = Trigger::default();
             let serving = rt::spawn(
@@ -655,7 +655,7 @@ fn reconnects_after_the_server_restarts() {
         c.inner().close();
         server.shutdown().await;
         // A new server on the same port.
-        let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+        let listener = common::rebind(addr).await;
         let stop = Trigger::default();
         let mut builder = Server::builder();
         let serving = rt::spawn(

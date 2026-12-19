@@ -117,7 +117,7 @@ fn cpp_disappearing_server() {
             .unwrap();
         let addr = first.local_addr().unwrap();
         one_request_and_shutdown_server(first).await;
-        let second = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+        let second = common::rebind(addr).await;
         one_request_and_shutdown_server(second).await;
     });
 }

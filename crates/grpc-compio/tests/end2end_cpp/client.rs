@@ -74,7 +74,7 @@ async fn free_addr() -> SocketAddr {
 
 /// Starts a server for `service` on `addr`.
 async fn start_on(addr: SocketAddr, service: Script) -> Running {
-    let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+    let listener = common::rebind(addr).await;
     let stop = Trigger::default();
     let mut builder = Server::builder();
     let router = builder.add_service(service);

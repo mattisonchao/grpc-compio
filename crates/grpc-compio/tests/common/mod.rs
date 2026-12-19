@@ -77,6 +77,24 @@ pub async fn start<S: NamedService + Service>(service: S, server: Server) -> Run
     }
 }
 
+/// Binds `addr`, a port this test had (a server it stopped, or a port it
+/// found free and let go): waits up to 5 s while the port is in use. Tests
+/// run in parallel, and the kernel hands a freed ephemeral port to the next
+/// outgoing connection, so another test can hold it for a moment. Our
+/// listener sets SO_REUSEADDR, so connections in TIME_WAIT never block it.
+pub async fn rebind(addr: SocketAddr) -> Listener {
+    let until = rt::now() + std::time::Duration::from_secs(5);
+    loop {
+        match Listener::bind(addr, ListenerOptions::new()).await {
+            Ok(listener) => return listener,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && rt::now() < until => {
+                rt::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            Err(e) => panic!("binding {addr}: {e}"),
+        }
+    }
+}
+
 /// `message` after its gRPC prefix.
 pub fn framed(message: &[u8]) -> Bytes {
     let mut out = BytesMut::new();

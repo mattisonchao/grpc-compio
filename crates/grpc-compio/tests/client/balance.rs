@@ -21,7 +21,7 @@ use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{Error, Listener, ListenerOptions, Server};
+use grpc_compio::transport::{Error, Server};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -93,7 +93,7 @@ fn spawn_on(
 
 /// Starts backend `id` on `addr`.
 async fn serve(id: i64, addr: SocketAddr) -> TestServer {
-    let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+    let listener = common::rebind(addr).await;
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let mut server = Server::builder();

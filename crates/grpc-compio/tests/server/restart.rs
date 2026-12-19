@@ -78,7 +78,7 @@ fn a_server_restarts_on_its_port_right_after_serving() {
             .unwrap();
         let addr = first.local_addr().unwrap();
         serve_one_call(first).await;
-        let again = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+        let again = crate::common::rebind(addr).await;
         serve_one_call(again).await;
     });
 }

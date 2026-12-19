@@ -34,7 +34,7 @@ async fn free_addr() -> SocketAddr {
 
 /// Serves `e2e.Core` at `addr`, answering every call UNIMPLEMENTED.
 async fn serve_at(addr: SocketAddr) -> Running {
-    let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+    let listener = common::rebind(addr).await;
     let stop = Trigger::default();
     let mut server = Server::builder();
     let router = server.add_service(script(|_call| async { Status::unimplemented("xyz") }));
