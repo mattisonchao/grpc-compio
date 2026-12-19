@@ -32,11 +32,11 @@ use std::pin::{Pin, pin};
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
-use bytes::{Buf, Bytes};
+use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
-use crate::codec::{Chunk, MessageDeframer};
+use crate::codec::{MessageDeframer, Outbox};
 use crate::service::ObservedCall;
 use crate::transport::stream::ServerStream;
 use crate::{Code, Status};
@@ -77,9 +77,9 @@ pub(crate) struct CallState<S: ServerStream> {
     /// Metadata for the response headers, set by the handler before its
     /// first message.
     initial_metadata: HeaderMap,
-    /// The message the handler sends, until the task hands it on.
-    outgoing: Option<Chunk>,
-    /// The waker of the handler's send, woken when its message has gone.
+    /// The messages the handler has sent, until the task hands them on.
+    outbox: Outbox,
+    /// The waker of the handler's send, woken when the outbox has room.
     sender: Option<Waker>,
     /// The call has ended: reads and sends fail from now on.
     finished: bool,
@@ -101,7 +101,7 @@ impl<S: ServerStream> CallState<S> {
             headers_requested: false,
             content_type,
             initial_metadata: HeaderMap::new(),
-            outgoing: None,
+            outbox: Outbox::default(),
             sender: None,
             finished: false,
             failed: None,
@@ -136,38 +136,44 @@ impl<S: ServerStream> CallState<S> {
         Poll::Pending
     }
 
-    /// Hands the handler's message to the transport once there is room,
-    /// after the response headers for the first one. Ready when the handler
-    /// should be polled again.
+    /// Hands the handler's messages to the transport as it has room, after
+    /// the response headers for the first one. Ready when the handler
+    /// should be polled again: it waits for room in the outbox, and there is
+    /// room now, or the call failed.
     fn poll_outgoing(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         if self.headers_requested && !self.headers_sent && !self.send_head() {
             return Poll::Ready(());
         }
-        let Some(chunk) = self.outgoing.take() else {
+        if self.outbox.is_empty() {
             return Poll::Pending;
-        };
+        }
         if !self.headers_sent && !self.send_head() {
             return Poll::Ready(());
         }
-        match self.stream.poll_capacity(cx, chunk.remaining()) {
-            Poll::Pending => {
-                self.outgoing = Some(chunk);
-                Poll::Pending
-            }
-            Poll::Ready(Err(_)) => {
-                self.fail(Status::cancelled("the client is gone"));
-                Poll::Ready(())
-            }
-            Poll::Ready(Ok(())) => {
-                if self.stream.send_data(chunk).is_err() {
-                    self.fail(Status::cancelled("the client is gone"));
-                } else if let Some(observed) = &self.observed {
-                    observed.sent();
+        while let Some(len) = self.outbox.next_len() {
+            match self.stream.poll_capacity(cx, len) {
+                Poll::Pending => break,
+                Poll::Ready(Ok(())) => {
+                    let chunk = self.outbox.pop().expect("checked: next_len");
+                    if self.stream.send_data(chunk).is_err() {
+                        return self.client_gone();
+                    }
                 }
-                wake(&mut self.sender, cx);
-                Poll::Ready(())
+                Poll::Ready(Err(_)) => return self.client_gone(),
             }
         }
+        if self.sender.is_some() && !self.outbox.is_full() {
+            wake(&mut self.sender, cx);
+            return Poll::Ready(());
+        }
+        Poll::Pending
+    }
+
+    /// Fails the call: the client is gone. Ready, to poll the handler.
+    fn client_gone(&mut self) -> Poll<()> {
+        self.outbox.clear();
+        self.fail(Status::cancelled("the client is gone"));
+        Poll::Ready(())
     }
 
     /// The next request message, for the handler.
@@ -199,21 +205,32 @@ impl<S: ServerStream> CallState<S> {
         Poll::Ready(next)
     }
 
-    /// Queues the handler's message for the task, once the previous one has
-    /// gone. Ready when it has gone too.
+    /// Queues the handler's message (`compressed` or not) for the task, once
+    /// the outbox has room. Fails for a message that is too long. After the
+    /// call has failed or ended, the message is dropped.
     pub(crate) fn poll_send(
         &mut self,
         cx: &mut Context<'_>,
-        chunk: &mut Option<Chunk>,
-    ) -> Poll<()> {
-        if self.outgoing.is_none() {
-            match chunk.take() {
-                Some(chunk) => self.outgoing = Some(chunk),
-                None => return Poll::Ready(()),
-            }
+        message: &mut Option<(Bytes, bool)>,
+    ) -> Poll<Result<(), Status>> {
+        if self.finished || self.failed.is_some() {
+            *message = None;
+            return Poll::Ready(Ok(()));
         }
-        self.sender = Some(cx.waker().clone());
-        Poll::Pending
+        if self.outbox.is_full() {
+            self.sender = Some(cx.waker().clone());
+            return Poll::Pending;
+        }
+        let Some((bytes, compressed)) = message.take() else {
+            return Poll::Ready(Ok(()));
+        };
+        if let Err(status) = self.outbox.push(bytes, compressed) {
+            return Poll::Ready(Err(self.fail(status)));
+        }
+        if let Some(observed) = &self.observed {
+            observed.sent();
+        }
+        Poll::Ready(Ok(()))
     }
 
     /// Records `status` as the one that ends the call, unless one was
@@ -285,7 +302,11 @@ impl<S: ServerStream> CallState<S> {
         }
         let status = match outcome {
             Outcome::Done(status) => status,
-            Outcome::Expired => Status::deadline_exceeded("deadline exceeded"),
+            Outcome::Expired => {
+                // What the handler queued is dropped: the call is over.
+                self.outbox.clear();
+                Status::deadline_exceeded("deadline exceeded")
+            }
             Outcome::Gone => {
                 if let Some(observed) = self.observed.take() {
                     observed.end(&Status::cancelled("the client reset the call"));
@@ -293,10 +314,21 @@ impl<S: ServerStream> CallState<S> {
                 return;
             }
         };
-        // A streaming response asked for its headers first: send them now,
-        // so the status goes in trailers even with no message.
-        if self.headers_requested && !self.headers_sent && !self.send_head() {
+        // A streaming response asked for its headers first, or messages wait
+        // to go: send the headers now, so the status goes in trailers.
+        if (self.headers_requested || !self.outbox.is_empty())
+            && !self.headers_sent
+            && !self.send_head()
+        {
             return;
+        }
+        // The messages still queued go before the trailers: h2 holds them
+        // until the window has room (at most the outbox's limit and one
+        // message).
+        while let Some(chunk) = self.outbox.pop() {
+            if self.stream.send_data(chunk).is_err() {
+                return;
+            }
         }
         if self.headers_sent {
             let mut trailers = HeaderMap::new();

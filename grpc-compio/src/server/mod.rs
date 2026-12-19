@@ -22,7 +22,7 @@ use http::{Extensions, HeaderMap, request};
 pub(crate) use self::call::{CallState, drive, trailers_only};
 pub use self::grpc::Grpc;
 use crate::Status;
-use crate::codec::{Chunk, CompressionEncoding};
+use crate::codec::CompressionEncoding;
 use crate::service::CallType;
 use crate::transport::stream::ServerStream;
 
@@ -155,8 +155,8 @@ pub(crate) trait CallHandle {
     fn poll_send(
         &self,
         cx: &mut std::task::Context<'_>,
-        chunk: &mut Option<Chunk>,
-    ) -> std::task::Poll<()>;
+        message: &mut Option<(Bytes, bool)>,
+    ) -> std::task::Poll<Result<(), Status>>;
     fn fail(&self, status: Status) -> Status;
     fn request_headers(&self);
     fn set_initial_metadata(&self, metadata: HeaderMap);
@@ -183,9 +183,9 @@ impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
     fn poll_send(
         &self,
         cx: &mut std::task::Context<'_>,
-        chunk: &mut Option<Chunk>,
-    ) -> std::task::Poll<()> {
-        self.borrow_mut().poll_send(cx, chunk)
+        message: &mut Option<(Bytes, bool)>,
+    ) -> std::task::Poll<Result<(), Status>> {
+        self.borrow_mut().poll_send(cx, message)
     }
 
     fn request_headers(&self) {
@@ -291,23 +291,23 @@ impl Responses {
         self.call.set_initial_metadata(metadata);
     }
 
-    /// Sends `message` (encoded, without its prefix) once the transport has
-    /// room for it.
+    /// Sends `message` (encoded, without its prefix). It is queued with the
+    /// call's other unsent messages, which go out together as the
+    /// transport has room, and before the call's status; this waits while
+    /// about 32 KiB is queued.
     pub async fn send(&mut self, message: Bytes) -> Result<(), Status> {
-        self.send_chunk(Chunk::new(message)).await
+        self.send_message(message, false).await
     }
 
     /// Sends `message`, already compressed with the encoding that the
     /// response metadata names in `grpc-encoding`, with the compressed flag.
     pub async fn send_compressed(&mut self, message: Bytes) -> Result<(), Status> {
-        self.send_chunk(Chunk::compressed(message)).await
+        self.send_message(message, true).await
     }
 
-    async fn send_chunk(&mut self, chunk: Result<Chunk, Status>) -> Result<(), Status> {
-        let chunk = chunk.map_err(|status| self.call.fail(status))?;
-        let mut chunk = Some(chunk);
-        poll_fn(|cx| self.call.poll_send(cx, &mut chunk)).await;
-        Ok(())
+    async fn send_message(&mut self, message: Bytes, compressed: bool) -> Result<(), Status> {
+        let mut message = Some((message, compressed));
+        poll_fn(|cx| self.call.poll_send(cx, &mut message)).await
     }
 }
 

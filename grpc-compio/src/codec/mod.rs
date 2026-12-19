@@ -33,6 +33,7 @@ mod buffer;
 pub(crate) mod compression;
 #[allow(dead_code)] // Includes client-side helpers.
 mod framing;
+mod outbox;
 #[cfg(feature = "prost")]
 mod prost;
 mod streaming;
@@ -51,6 +52,7 @@ pub use self::framing::{
     MAX_SEND_MESSAGE_LEN, MessageDeframer, PREFIX_LEN, decode_message, encode_message,
     message_prefix,
 };
+pub(crate) use self::outbox::Outbox;
 #[cfg(feature = "prost")]
 pub use self::prost::{ProstCodec, ProstDecoder, ProstEncoder};
 

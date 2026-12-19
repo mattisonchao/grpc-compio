@@ -133,6 +133,24 @@ impl Chunk {
         })
     }
 
+    /// `message` after `prefix`.
+    pub(crate) fn with_prefix(prefix: [u8; PREFIX_LEN], message: Bytes) -> Self {
+        Chunk {
+            prefix,
+            sent: 0,
+            message,
+        }
+    }
+
+    /// Bytes that already hold their framing (or none, to end a stream).
+    pub(crate) fn raw(bytes: Bytes) -> Self {
+        Chunk {
+            prefix: [0; PREFIX_LEN],
+            sent: PREFIX_LEN,
+            message: bytes,
+        }
+    }
+
     /// `message`, compressed with the call's encoding, after its prefix with
     /// the compressed flag.
     pub(crate) fn compressed(message: Bytes) -> Result<Self, Status> {
@@ -143,11 +161,7 @@ impl Chunk {
 
     /// No bytes, to end a stream with no message.
     pub(crate) fn end() -> Self {
-        Chunk {
-            prefix: [0; PREFIX_LEN],
-            sent: PREFIX_LEN,
-            message: Bytes::new(),
-        }
+        Chunk::raw(Bytes::new())
     }
 }
 
