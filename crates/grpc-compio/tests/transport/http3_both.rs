@@ -1,6 +1,7 @@
 //! One router serving h2 (TCP) and HTTP/3 (UDP) together on one port: the
 //! same service instances, `alt-svc` on h2 responses, and one shutdown that
-//! drains both. On compio only: the deterministic runtime has no UDP.
+//! drains both. On compio and compio-sim; the deterministic runtime has no
+//! UDP.
 
 #![cfg(not(grpc_compio_sim))]
 
@@ -115,7 +116,7 @@ async fn count(c: &Client<Channel>) -> Result<Response<Num>, Status> {
 
 #[test]
 fn both_transports_serve_one_router_on_one_port() {
-    rt::block_on(async {
+    rt::test(|| async {
         let svc = Svc::default();
         let server = start(svc.clone()).await;
         let h2 = server.client(false);
@@ -144,7 +145,7 @@ fn both_transports_serve_one_router_on_one_port() {
 
 #[test]
 fn one_shutdown_drains_both_transports() {
-    rt::block_on(async {
+    rt::test(|| async {
         let server = start(Svc::default()).await;
         let h2 = server.client(false);
         let h3 = server.client(true);
@@ -196,17 +197,29 @@ fn server_client_again(addr: &SocketAddr, tls: &ClientTlsConfig, http3: bool) ->
 
 #[test]
 fn http3_needs_tls() {
-    rt::block_on(async {
+    rt::test(|| async {
         let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
             .await
             .unwrap();
-        let socket = std::net::UdpSocket::bind(listener.local_addr().unwrap()).unwrap();
+        let addr = listener.local_addr().unwrap();
         let mut server = Server::builder();
-        let err = server
-            .add_service(Svc::default())
-            .serve_with_http3_listeners(listener, socket, std::future::ready(()))
-            .await
-            .unwrap_err();
+        let router = server.add_service(Svc::default());
+        // The std form on compio; a simulated compio socket on compio-sim.
+        #[cfg(not(compio_sim))]
+        let served = {
+            let socket = std::net::UdpSocket::bind(addr).unwrap();
+            router
+                .serve_with_http3_listeners(listener, socket, std::future::ready(()))
+                .await
+        };
+        #[cfg(compio_sim)]
+        let served = {
+            let socket = compio::net::UdpSocket::bind(addr).await.unwrap();
+            router
+                .serve_with_http3_compio_listeners(listener, socket, std::future::ready(()))
+                .await
+        };
+        let err = served.unwrap_err();
         assert!(matches!(err, Error::Tls(_)), "{err:?}");
         let _ = Code::Ok;
     });
