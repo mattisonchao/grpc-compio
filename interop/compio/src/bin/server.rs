@@ -6,6 +6,10 @@
 //! interop-server --port=10000 [--max_concurrent_streams=N] [--health_status=NOT_SERVING]
 //!   [--use_tls --test_certs_dir=DIR [--port_http3=PORT]]
 //! ```
+//!
+//! Besides the interop test descriptions, it follows the `rpc-behavior`
+//! header of gRPC's xDS test server on `EmptyCall` and `UnaryCall`, for the
+//! retry and hedging cases (see `grpc_compio_interop::behavior`).
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -17,9 +21,10 @@ use grpc_compio::metadata::MetadataMap;
 use grpc_compio::server::{Call, NamedService, Service};
 use grpc_compio::service::CallType;
 use grpc_compio::transport::{Identity, Router, Server, ServerTlsConfig};
-use grpc_compio::{Code, Request, Response, Status};
+use grpc_compio::{Code, Request, Response, Status, rt};
 
 use grpc_compio_health::{HealthReporter, HealthServer, ServingStatus};
+use grpc_compio_interop::behavior::{self, Step};
 use grpc_compio_interop::pb::test_service_server::{TestService, TestServiceServer};
 use grpc_compio_interop::pb::{
     BoolValue, EchoStatus, Empty, ResponseParameters, SimpleRequest, SimpleResponse,
@@ -34,7 +39,40 @@ const ECHO_TRAILING: &str = "x-grpc-test-echo-trailing-bin";
 
 type ResponseStream = LocalBoxStream<'static, Result<StreamingOutputCallResponse, Status>>;
 
-struct Interop;
+/// The test service; `hostname` is matched by `rpc-behavior`'s `hostname=`.
+struct Interop {
+    hostname: String,
+}
+
+/// Carries out the call's `rpc-behavior` header, if any: sleeps, hangs,
+/// or fails with the code asked for.
+async fn behave(metadata: &MetadataMap, hostname: &str) -> Result<(), Status> {
+    let values: Vec<&str> = metadata
+        .get_all(behavior::RPC_BEHAVIOR)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    if values.is_empty() {
+        return Ok(());
+    }
+    let previous = metadata
+        .get(behavior::PREVIOUS_ATTEMPTS)
+        .and_then(|v| v.to_str().ok()?.parse().ok())
+        .unwrap_or(0);
+    for step in behavior::plan(values, previous, hostname) {
+        match step {
+            Step::Sleep(d) => rt::sleep(d).await,
+            Step::KeepOpen => std::future::pending::<()>().await,
+            Step::Fail(code) => {
+                return Err(Status::new(
+                    Code::from(code),
+                    format!("failed as rpc-behavior asked (attempt {previous})"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Echoes the headers the client asked for: echo-initial in `response`'s
 /// metadata, echo-trailing in its trailers.
@@ -92,6 +130,7 @@ async fn pause(params: &ResponseParameters) {
 
 impl TestService for Interop {
     async fn empty_call(&self, request: Request<Empty>) -> Result<Response<Empty>, Status> {
+        behave(request.metadata(), &self.hostname).await?;
         let mut response = Response::new(Empty {});
         echo_metadata(request.metadata(), &mut response);
         Ok(response)
@@ -101,6 +140,7 @@ impl TestService for Interop {
         &self,
         request: Request<SimpleRequest>,
     ) -> Result<Response<SimpleResponse>, Status> {
+        behave(request.metadata(), &self.hostname).await?;
         let metadata = request.metadata().clone();
         let req = request.into_inner();
         check_not_expecting_compression(req.expect_compressed.as_ref())?;
@@ -292,6 +332,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if port_http3 != 0 && tls.is_none() {
         return Err("--port_http3 needs --use_tls".into());
     }
+    // What rpc-behavior's `hostname=` prefix matches.
+    let hostname = match flags.str("hostname", "") {
+        "" => std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .map(|h| h.trim().to_owned())
+            .unwrap_or_default(),
+        name => name.to_owned(),
+    };
     let router = || -> Result<Router, Box<dyn std::error::Error>> {
         let mut server =
             Server::builder().max_concurrent_streams((max_streams > 0).then_some(max_streams));
@@ -299,7 +346,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             server = server.tls_config(tls.clone())?;
         }
         Ok(server
-            .add_service(WithCompression(TestServiceServer::new(Interop)))
+            .add_service(WithCompression(
+                TestServiceServer::new(Interop {
+                    hostname: hostname.clone(),
+                }),
+                hostname.clone(),
+            ))
             .add_service(HealthServer::new(health.service()))
             .add_service(reflection.v1())
             .add_service(reflection.v1alpha()))
@@ -330,7 +382,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// need to know which request messages arrived compressed, and to compress
 /// some response messages and not others. The other methods go to the
 /// generated service.
-struct WithCompression(TestServiceServer<Interop>);
+///
+/// The string is the host name `rpc-behavior`'s `hostname=` matches.
+struct WithCompression(TestServiceServer<Interop>, String);
 
 impl NamedService for WithCompression {
     const NAME: &'static str = <TestServiceServer<Interop> as NamedService>::NAME;
@@ -339,7 +393,7 @@ impl NamedService for WithCompression {
 impl Service for WithCompression {
     async fn call(&self, call: Call) -> Status {
         match call.method() {
-            "/grpc.testing.TestService/UnaryCall" => raw_unary(call).await,
+            "/grpc.testing.TestService/UnaryCall" => raw_unary(call, &self.1).await,
             "/grpc.testing.TestService/StreamingInputCall" => raw_streaming_input(call).await,
             "/grpc.testing.TestService/StreamingOutputCall" => raw_streaming_output(call).await,
             _ => self.0.call(call).await,
@@ -425,13 +479,14 @@ async fn send(
     }
 }
 
-async fn raw_unary(mut call: Call) -> Status {
+async fn raw_unary(mut call: Call, hostname: &str) -> Status {
     let result = async {
+        let metadata = MetadataMap::from_headers(call.headers().clone());
+        behave(&metadata, hostname).await?;
         let accepts_gzip = start_raw(&mut call)?;
         let bytes = call.requests.single().await?;
         let compressed = call.requests.last_message_compressed();
         let req: SimpleRequest = decode(bytes)?;
-        let metadata = MetadataMap::from_headers(call.headers().clone());
         check_compressed(req.expect_compressed.as_ref(), compressed)?;
         if let Some(status) = requested_status(req.response_status.as_ref(), &metadata) {
             return Err(status);

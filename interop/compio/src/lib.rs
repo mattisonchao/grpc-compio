@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+pub mod behavior;
+
 #[allow(missing_docs, clippy::all)]
 pub mod pb {
     grpc_compio::include_proto!("grpc.testing");
