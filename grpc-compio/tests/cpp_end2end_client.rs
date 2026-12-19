@@ -258,8 +258,6 @@ const MAX: usize = 1024;
 // request over the client's send limit fails RESOURCE_EXHAUSTED without
 // reaching the server.
 #[test]
-#[ignore = "a request over the client's send limit fails with OUT_OF_RANGE, not \
-            RESOURCE_EXHAUSTED"]
 fn cpp_max_message_length_on_client_on_request() {
     rt::test(|| async {
         let seen = Seen::default();

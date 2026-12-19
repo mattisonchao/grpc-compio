@@ -80,8 +80,9 @@ impl<T: GrpcService> Grpc<T> {
         &self.inner
     }
 
-    async fn open<M>(&self, path: &str, request: Request<M>) -> Result<(ClientStream, M), Status> {
-        let (metadata, extensions, message) = request.into_parts();
+    /// Opens a call with the metadata and options of `request`.
+    async fn open(&self, path: &str, request: Request<()>) -> Result<ClientStream, Status> {
+        let (metadata, extensions, ()) = request.into_parts();
         let mut headers = metadata.into_headers();
         headers.remove(ENCODING_HEADER);
         headers.remove(ACCEPT_ENCODING_HEADER);
@@ -95,11 +96,9 @@ impl<T: GrpcService> Grpc<T> {
             headers.insert(ACCEPT_ENCODING_HEADER, accepted);
         }
         let head = Request::from_parts(MetadataMap::from_headers(headers), extensions, ());
-        let stream = self
-            .inner
+        self.inner
             .call(path, head, self.max_decoding_message_size)
-            .await?;
-        Ok((stream, message))
+            .await
     }
 
     /// The response headers, once they arrive. Their `grpc-encoding` must be
@@ -130,10 +129,13 @@ impl<T: GrpcService> Grpc<T> {
         path: &str,
         mut codec: C,
     ) -> Result<Response<C::Decode>, Status> {
-        let (stream, message) = self.open(path, request).await?;
+        // Encoded first: a message over the limit fails the call before it
+        // reaches the server.
+        let (request, message) = split(request);
         let bytes = self
             .sender()
             .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
+        let stream = self.open(path, request).await?;
         // A failed send means the call has ended; its status comes below.
         let _ = self.sender().send(&stream, bytes).await;
         stream.close_send();
@@ -155,7 +157,8 @@ impl<T: GrpcService> Grpc<T> {
         S: Stream<Item = C::Encode>,
         C: Codec,
     {
-        let (stream, messages) = self.open(path, request).await?;
+        let (request, messages) = split(request);
+        let stream = self.open(path, request).await?;
         send_all(&stream, messages, &mut codec, self.sender()).await;
         let headers = self.headers(&stream).await?;
         let bytes = stream.single_message().await?;
@@ -172,10 +175,13 @@ impl<T: GrpcService> Grpc<T> {
         path: &str,
         mut codec: C,
     ) -> Result<Response<Streaming<C::Decode>>, Status> {
-        let (stream, message) = self.open(path, request).await?;
+        // Encoded first: a message over the limit fails the call before it
+        // reaches the server.
+        let (request, message) = split(request);
         let bytes = self
             .sender()
             .encode(&mut codec.encoder(), message, &mut BytesMut::new())?;
+        let stream = self.open(path, request).await?;
         let _ = self.sender().send(&stream, bytes).await;
         stream.close_send();
         let headers = self.headers(&stream).await?;
@@ -196,7 +202,8 @@ impl<T: GrpcService> Grpc<T> {
         S: Stream<Item = C::Encode> + 'static,
         C: Codec + Clone + 'static,
     {
-        let (stream, messages) = self.open(path, request).await?;
+        let (request, messages) = split(request);
+        let stream = self.open(path, request).await?;
         let stream = Rc::new(stream);
         let sender = {
             let stream = stream.clone();
@@ -208,6 +215,12 @@ impl<T: GrpcService> Grpc<T> {
         let streaming = response_streaming(stream, Some(sender), codec);
         Ok(Response::from_parts(headers, streaming, Extensions::new()))
     }
+}
+
+/// `request`'s message, and the rest of it.
+fn split<M>(request: Request<M>) -> (Request<()>, M) {
+    let (metadata, extensions, message) = request.into_parts();
+    (Request::from_parts(metadata, extensions, ()), message)
 }
 
 /// How request messages go out: their size limit and their encoding.
@@ -228,7 +241,15 @@ impl Sender {
     where
         E: crate::codec::Encoder<Error = Status>,
     {
-        let bytes = encode_message_in(encoder, message, self.limit, buf)?;
+        let bytes = encode_message_in(encoder, message, usize::MAX, buf)?;
+        // As gRPC's max_send_message_length: RESOURCE_EXHAUSTED.
+        if bytes.len() > self.limit {
+            return Err(Status::resource_exhausted(format!(
+                "trying to send a message larger than the limit ({} vs. {} bytes)",
+                bytes.len(),
+                self.limit
+            )));
+        }
         match self.encoding {
             None => Ok(bytes),
             Some(encoding) => compress(encoding, &bytes),
