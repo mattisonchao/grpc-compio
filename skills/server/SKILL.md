@@ -47,7 +47,11 @@ let router = Server::builder()
 | `initial_stream_window_size` | 1 MiB | HTTP/2 window of each stream |
 | `initial_connection_window_size` | 16 MiB | HTTP/2 window of each connection |
 | `max_concurrent_streams` | not set (no limit) | Most calls a client may have open on one connection |
-| `max_frame_size` | h2's default | Largest HTTP/2 frame accepted |
+| `max_frame_size` | 16 KiB | Largest HTTP/2 frame accepted (`SETTINGS_MAX_FRAME_SIZE`) |
+| `http2_max_header_list_size` | 16 KiB | Most request metadata a call may carry, announced in `SETTINGS_MAX_HEADER_LIST_SIZE`; more fails `RESOURCE_EXHAUSTED` before the handler (gRPC C++'s hard limit) |
+| `http2_soft_max_header_list_size` | 8 KiB | Above this, some calls fail `RESOURCE_EXHAUSTED` at random, more the closer to the hard limit (gRPC C++'s soft limit) |
+| `http2_header_table_size` | 4096 | HPACK table clients may use for what they send (`SETTINGS_HEADER_TABLE_SIZE`) |
+| `http2_encoder_header_table_size` | the client's offer | Cap on the HPACK table the server compresses its headers with; 0 turns indexing off |
 | `timeout` | none | Cap on every call's deadline, whether or not the client sent one |
 | `handshake_timeout` | 120 s | Time a new connection has to start HTTP/2 |
 | `http2_keepalive_interval` | 2 h (as gRPC C++ and grpc-go) | Ping a client after this long without reading from it; `None` turns it off |
@@ -60,6 +64,8 @@ let router = Server::builder()
 | `observer` | none | A `CallObserver` that sees every call start and end |
 | `tls_config` | plain h2c | Serve TLS (`tls` feature); clients must pick HTTP/2 with ALPN |
 | `core_group` / `route_by` | none | Run each call on the core that owns its key (see [docs.rs](https://docs.rs/grpc-compio)) |
+
+Metadata limits follow gRPC C++: a call's metadata is measured as HTTP/2 measures a header list (each name and value plus 32 bytes). Over the hard limit a call always fails `RESOURCE_EXHAUSTED`, between the soft and the hard limit a random share does, so clients near the limit find out early. The server announces the hard limit, and response headers or trailers bigger than what a client announced fail the call `RESOURCE_EXHAUSTED` instead of going out. Over HTTP/3, h3 answers a request over the hard limit with HTTP 431 itself.
 
 Message size limits are set on each generated service, as in tonic:
 

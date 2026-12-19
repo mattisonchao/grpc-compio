@@ -42,12 +42,19 @@ let (a, b) = futures_util::join!(
 | `tcp_keepalive` | off | TCP keep-alive (`TcpKeepalive`: idle, interval, retries): the kernel finds a vanished server even with no call open and no PINGs |
 | `max_connections` | 1 (max 10) | Connections per address when the server's `MAX_CONCURRENT_STREAMS` is reached (gRFC A105) |
 | `initial_stream_window_size` / `initial_connection_window_size` | 1 MiB / 16 MiB | HTTP/2 windows |
+| `max_frame_size` | 16 KiB | Largest HTTP/2 frame accepted (`SETTINGS_MAX_FRAME_SIZE`) |
+| `http2_max_header_list_size` | 16 KiB | Most response metadata (headers, or trailers) a call takes, announced in `SETTINGS_MAX_HEADER_LIST_SIZE`; more fails `RESOURCE_EXHAUSTED` (gRPC C++'s hard limit) |
+| `http2_soft_max_header_list_size` | 8 KiB | Above this, some responses fail `RESOURCE_EXHAUSTED` at random, more the closer to the hard limit (gRPC C++'s soft limit) |
+| `http2_header_table_size` | 4096 | HPACK table the server may use for what it sends (`SETTINGS_HEADER_TABLE_SIZE`) |
+| `http2_encoder_header_table_size` | the server's offer | Cap on the HPACK table the channel compresses its headers with; 0 turns indexing off |
 | `user_agent` | `grpc-compio/<version>` | Prefix for the user agent |
 | `tls_config` | none | TLS with a `ClientTlsConfig` (`tls` feature) |
 | `http3` | false | Calls over HTTP/3 (`http3` feature, TLS only) |
 | `authority` | the URI's | `:authority` every call carries (see [Authority](#authority)) |
 
 A server GOAWAY with `too_many_pings` doubles the keep-alive interval, as gRFC A8 asks.
+
+Request metadata bigger than what the server announced (`SETTINGS_MAX_HEADER_LIST_SIZE`) fails the call `RESOURCE_EXHAUSTED` before it is sent; the connection is fine for other calls. A server that answers HTTP 431 (as tonic does over its limit) ends the call `UNKNOWN`, as gRPC's HTTP status mapping says, with a message that names the metadata size as the cause.
 
 ## Authority
 
