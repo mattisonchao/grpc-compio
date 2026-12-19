@@ -9,7 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-grpc-compio = { path = "../../grpc-compio" }
+grpc-compio = { path = "../../grpc-compio", features = ["gzip", "zstd"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 prost.workspace = true
 

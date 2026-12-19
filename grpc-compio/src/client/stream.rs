@@ -33,7 +33,7 @@ use http::header::CONTENT_TYPE;
 use http::{HeaderMap, Response, StatusCode};
 
 use super::connection::Http2;
-use crate::codec::{Chunk, MessageDeframer, MessageSource};
+use crate::codec::{Chunk, CompressionEncoding, MessageDeframer, MessageSource};
 use crate::metadata::MetadataMap;
 use crate::server::head::{content_subtype, is_valid_bin_value};
 use crate::{Code, Status, rt};
@@ -90,9 +90,25 @@ impl ClientStream {
     /// Fails with the call's status once it has ended (which may be `Ok` if
     /// the server ended it first), and with `Internal` after `close_send`.
     pub async fn send_message(&self, message: Bytes) -> Result<(), Status> {
-        let mut chunk = Some(Chunk::new(message)?);
+        self.send_chunk(Chunk::new(message)?).await
+    }
+
+    /// Sends one message, already compressed with the encoding that the
+    /// request names in `grpc-encoding`, with the compressed flag.
+    pub async fn send_compressed_message(&self, message: Bytes) -> Result<(), Status> {
+        self.send_chunk(Chunk::compressed(message)?).await
+    }
+
+    async fn send_chunk(&self, chunk: Chunk) -> Result<(), Status> {
+        let mut chunk = Some(chunk);
         self.with_deadline(|state, cx| state.poll_send(cx, &mut chunk, &self.http2))
             .await
+    }
+
+    /// Sets the encoding of the compressed response messages, from the
+    /// response's `grpc-encoding`.
+    pub(crate) fn set_encoding(&self, encoding: Option<CompressionEncoding>) {
+        self.state.borrow_mut().deframer.set_encoding(encoding);
     }
 
     /// Ends the request. Does nothing once the request or the call has ended.
