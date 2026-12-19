@@ -24,6 +24,9 @@ tls = ["dep:rustls", "dep:tokio-rustls"]
 gzip = ["dep:flate2"]
 deflate = ["dep:flate2"]
 zstd = ["dep:zstd"]
+# Experimental: gRPC over HTTP/3 (QUIC on compio-quic and h3), with the
+# TLS of the `tls` feature.
+http3 = ["tls", "compio/h3", "compio/ring"]
 
 [dependencies]
 base64.workspace = true
