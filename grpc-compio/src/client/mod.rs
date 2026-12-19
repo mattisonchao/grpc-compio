@@ -5,6 +5,7 @@
 //! first call needs it and again after it ends. It belongs to the core that
 //! made it (it is `!Send`); make one per core to call from several cores.
 
+mod balance;
 mod connection;
 mod endpoint;
 mod grpc;
@@ -16,6 +17,7 @@ use std::future::Future;
 use std::rc::Rc;
 use std::time::Instant;
 
+pub use self::balance::{Backend, PickInfo, Picker, Policy};
 use self::connection::Connection;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
