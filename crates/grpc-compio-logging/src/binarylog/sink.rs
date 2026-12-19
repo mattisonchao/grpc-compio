@@ -60,7 +60,9 @@ impl std::fmt::Debug for FileSink {
 impl FileSink {
     /// A sink writing to a new file at `path` (truncated if it exists).
     pub fn create(path: impl AsRef<Path>) -> io::Result<FileSink> {
-        Ok(FileSink::from_file(File::create(path)?))
+        // A log on the host's disk (outside compio-sim's simulation).
+        let file = grpc_compio::rt::on_the_real_disk(|| File::create(path))?;
+        Ok(FileSink::from_file(file))
     }
 
     /// A sink writing to `file`.
@@ -80,7 +82,15 @@ impl FileSink {
         if let Some(error) = state.failed.take() {
             return Err(error);
         }
-        state.out.flush()
+        grpc_compio::rt::on_the_real_disk(|| state.out.flush())
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        // The buffered tail goes out here, on the host's disk, so the
+        // `BufWriter` finds nothing left to write when it drops.
+        let _ = grpc_compio::rt::on_the_real_disk(|| self.out.flush());
     }
 }
 
@@ -94,10 +104,12 @@ impl Sink for FileSink {
         if state.failed.is_some() {
             return;
         }
-        let written = state
-            .out
-            .write_all(&len.to_be_bytes())
-            .and_then(|()| state.out.write_all(&bytes));
+        let out = &mut state.out;
+        // A full buffer writes to the host's disk.
+        let written = grpc_compio::rt::on_the_real_disk(|| {
+            out.write_all(&len.to_be_bytes())
+                .and_then(|()| out.write_all(&bytes))
+        });
         if let Err(error) = written {
             state.failed = Some(error);
         }
