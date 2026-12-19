@@ -9,6 +9,7 @@
 //! - [`lb`]: the xDS load-balancing policies.
 //! - [`lrs`]: load reporting to the management server.
 //! - [`resolver`]: the `xds:` name resolver.
+//! - [`session`]: stateful session cookies.
 //! - [`resource`]: LDS, RDS, CDS and EDS resources, validated into our own
 //!   types.
 //!
@@ -25,6 +26,7 @@ pub mod lrs;
 pub mod resolver;
 pub mod resource;
 pub mod routing;
+pub mod session;
 
 mod pb;
 #[cfg(test)]

@@ -12,6 +12,7 @@ categories.workspace = true
 publish = false
 
 [dependencies]
+base64.workspace = true
 bytes.workspace = true
 futures-core.workspace = true
 grpc-compio = { version = "0.1.0", path = "../grpc-compio" }
