@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use common::*;
-use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::client::{Channel, Endpoint, GrpcService};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
@@ -497,7 +497,20 @@ fn client_round_trip_over_tls() {
         async move {
             let server = start_tls(tls_server(&pki)).await;
             let c = client(server.addr, client_tls(&pki));
-            assert_eq!(echo(&c).await.unwrap().into_inner().value, -1);
+            let resp = echo(&c).await.unwrap();
+            // The client sees the certificate the server presented.
+            let chain = resp.peer_certs().expect("the server's certificates");
+            assert_eq!(chain[0].as_ref(), pki.server.der().as_ref());
+            assert_eq!(resp.remote_addr(), Some(server.addr));
+            assert_eq!(resp.into_inner().value, -1);
+            // A wrapper around the channel sees them on the call.
+            let stream =
+                GrpcService::call(c.inner(), "/test.Svc/Echo", Request::new(()), usize::MAX)
+                    .await
+                    .unwrap();
+            let chain = stream.peer_certs().unwrap();
+            assert_eq!(chain[0].as_ref(), pki.server.der().as_ref());
+            drop(stream);
             // Again, on the same connection.
             assert_eq!(echo(&c).await.unwrap().into_inner().value, -1);
             server.shutdown().await;
@@ -517,6 +530,9 @@ fn client_mutual_tls_with_peer_certs() {
                 client_tls(&pki).identity(pki.client.identity()),
             );
             let resp = echo(&c).await.unwrap();
+            // Each side sees the other's certificate.
+            let chain = resp.peer_certs().expect("the server's certificates");
+            assert_eq!(chain[0].as_ref(), pki.server.der().as_ref());
             let leaf = resp.metadata().get_bin("x-peer-cert-bin").unwrap();
             assert_eq!(leaf.to_bytes().unwrap().as_ref(), pki.client.der().as_ref());
             assert_eq!(resp.into_inner().value, 1);

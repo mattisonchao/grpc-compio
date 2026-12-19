@@ -230,6 +230,7 @@ fn unary_with_metadata_both_ways() {
             Some(server.addr),
             "QUIC knows the server"
         );
+        assert!(resp.peer_certs().is_some(), "QUIC knows its certificates");
         assert_eq!(resp.into_inner().value, 7);
         c.inner().close();
         server.shutdown().await;

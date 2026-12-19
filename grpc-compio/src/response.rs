@@ -170,6 +170,18 @@ impl<T> Response<T> {
         self.extensions.get::<RemoteAddr>().map(|a| a.0)
     }
 
+    /// On the client over TLS, the certificate chain the server that
+    /// answered presented, leaf first. `None` on plaintext connections and
+    /// on the server: see [`Request::peer_certs`].
+    ///
+    /// [`Request::peer_certs`]: crate::Request::peer_certs
+    #[cfg(feature = "tls")]
+    pub fn peer_certs(
+        &self,
+    ) -> Option<std::sync::Arc<Vec<crate::transport::CertificateDer<'static>>>> {
+        self.extensions.get::<ServerCerts>().map(|c| c.0.clone())
+    }
+
     /// Typed values attached to this response.
     pub fn extensions(&self) -> &Extensions {
         &self.extensions
@@ -199,6 +211,12 @@ struct Trailers(MetadataMap);
 /// The server a client call went to, in a [`Response`]'s extensions.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RemoteAddr(pub(crate) SocketAddr);
+
+/// The certificates of the server a client call went to, in a
+/// [`Response`]'s extensions.
+#[cfg(feature = "tls")]
+#[derive(Debug, Clone)]
+pub(crate) struct ServerCerts(pub(crate) crate::transport::tls::PeerCerts);
 
 /// Takes the trailing metadata out of a response's `extensions`.
 pub(crate) fn take_trailers(extensions: &mut Extensions) -> Option<MetadataMap> {

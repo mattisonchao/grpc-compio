@@ -320,11 +320,15 @@ impl Sender {
     }
 }
 
-/// The extensions of a client call's response: the server it went to.
+/// The extensions of a client call's response: the server it went to, and its certificates.
 fn extensions_of(stream: &ClientStream) -> Extensions {
     let mut extensions = Extensions::new();
     if let Some(addr) = stream.remote_addr() {
         extensions.insert(RemoteAddr(addr));
+    }
+    #[cfg(feature = "tls")]
+    if let Some(certs) = stream.peer_certs() {
+        extensions.insert(crate::response::ServerCerts(certs));
     }
     extensions
 }

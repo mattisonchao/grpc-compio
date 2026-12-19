@@ -151,7 +151,7 @@ impl ClientStream {
     /// Records where the call went on its span, and its end once known.
     pub(crate) fn trace(&self, mut trace: CallTrace) {
         let mut call = self.call.borrow_mut();
-        trace.connected(call.stream.target(), call.stream.remote_addr());
+        trace.connected(call.stream.target(), call.stream.peer().addr);
         match &call.status {
             Some(status) => trace.end(status),
             None => call.trace = Some(trace),
@@ -281,7 +281,16 @@ impl ClientStream {
     /// one (TCP and QUIC do; Unix sockets and in-process ones don't). After a
     /// transparent retry, the server of the retry.
     pub fn remote_addr(&self) -> Option<SocketAddr> {
-        self.call.borrow().stream.remote_addr()
+        self.call.borrow().stream.peer().addr
+    }
+
+    /// On TLS, the certificate chain the server presented, leaf first. After
+    /// a transparent retry, the server of the retry's.
+    #[cfg(feature = "tls")]
+    pub fn peer_certs(
+        &self,
+    ) -> Option<std::sync::Arc<Vec<crate::transport::CertificateDer<'static>>>> {
+        self.call.borrow().stream.peer().certs
     }
 
     /// The call's deadline, if it has one.

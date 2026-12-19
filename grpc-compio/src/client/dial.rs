@@ -10,7 +10,7 @@ use tracing::{Instrument, Span};
 
 use super::endpoint::{Endpoint, Target};
 use super::http2::Http2;
-use super::transport::ClientTransport;
+use super::transport::{ClientTransport, Peer};
 use crate::{Status, rt};
 
 fn unavailable(message: String) -> Status {
@@ -105,12 +105,16 @@ where
 {
     #[cfg(feature = "tls")]
     if let Some(tls) = endpoint.tls() {
-        let io = tls.connect(io).await.map_err(|e| {
+        let (io, certs) = tls.connect(io).await.map_err(|e| {
             tracing::debug!(error = %e, "TLS handshake failed");
             unavailable(format!("authentication handshake failed: {e}"))
         })?;
         tracing::debug!("TLS handshake done");
-        return Ok(Http2::handshake(io, endpoint, remote).await?);
+        let peer = Peer {
+            addr: remote,
+            certs,
+        };
+        return Ok(Http2::handshake(io, endpoint, peer).await?);
     }
     if endpoint.is_tls() {
         return Err(unavailable(format!(
@@ -118,5 +122,11 @@ where
             endpoint.uri()
         )));
     }
-    Ok(Http2::handshake(io, endpoint, remote).await?)
+    // Without TLS, `addr` is the only field.
+    #[allow(clippy::needless_update)]
+    let peer = Peer {
+        addr: remote,
+        ..Peer::default()
+    };
+    Ok(Http2::handshake(io, endpoint, peer).await?)
 }

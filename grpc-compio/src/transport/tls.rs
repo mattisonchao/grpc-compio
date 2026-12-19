@@ -242,13 +242,14 @@ impl ServerTls {
         let stream = self.acceptor.accept(io).await?;
         let session = stream.get_ref().1;
         require_h2(session.alpn_protocol())?;
-        let certs = session.peer_certificates().map(|chain| {
-            let owned: Vec<CertificateDer<'static>> =
-                chain.iter().map(|cert| cert.clone().into_owned()).collect();
-            Arc::new(owned)
-        });
+        let certs = session.peer_certificates().map(owned_chain);
         Ok((TlsIo { inner: stream }, certs))
     }
+}
+
+/// A certificate chain the peer sent, kept past its TLS session.
+pub(crate) fn owned_chain(chain: &[CertificateDer<'_>]) -> PeerCerts {
+    Arc::new(chain.iter().map(|cert| cert.clone().into_owned()).collect())
 }
 
 /// Fails unless the handshake settled on HTTP/2.
@@ -413,16 +414,19 @@ impl ClientTls {
 
 impl ClientTls {
     /// The client's half of the handshake on `io`, then the ALPN check: a
-    /// server that did not pick HTTP/2 fails the dial, as in grpc-go.
+    /// server that did not pick HTTP/2 fails the dial, as in grpc-go. Also
+    /// returns the server's certificates.
     pub(crate) async fn connect<I>(
         &self,
         io: I,
-    ) -> io::Result<TlsIo<tokio_rustls::client::TlsStream<I>>>
+    ) -> io::Result<(TlsIo<tokio_rustls::client::TlsStream<I>>, Option<PeerCerts>)>
     where
         I: AsyncRead + AsyncWrite + Unpin,
     {
         let stream = self.connector.connect(self.server_name.clone(), io).await?;
-        require_h2(stream.get_ref().1.alpn_protocol())?;
-        Ok(TlsIo { inner: stream })
+        let session = stream.get_ref().1;
+        require_h2(session.alpn_protocol())?;
+        let certs = session.peer_certificates().map(owned_chain);
+        Ok((TlsIo { inner: stream }, certs))
     }
 }

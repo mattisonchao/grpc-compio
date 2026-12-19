@@ -26,7 +26,7 @@ use http::{HeaderMap, Request, Response, Uri};
 
 use super::endpoint::{Endpoint, Target};
 use super::transport::{
-    CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Reset, StreamClosed,
+    CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Peer, Reset, StreamClosed,
 };
 use crate::codec::Chunk;
 use crate::{Code, Status, rt};
@@ -382,8 +382,14 @@ fn code(reset: Reset) -> H3Code {
 }
 
 impl CallStream for H3Call {
-    fn remote_addr(&self) -> Option<SocketAddr> {
-        Some(self.http3.connection.remote_address())
+    fn peer(&self) -> Peer {
+        let connection = &self.http3.connection;
+        Peer {
+            addr: Some(connection.remote_address()),
+            certs: connection
+                .peer_identity()
+                .map(|chain| std::sync::Arc::new(*chain)),
+        }
     }
 
     /// The send in flight is the back-pressure: QUIC takes it once the

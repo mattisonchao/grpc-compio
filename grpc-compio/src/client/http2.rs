@@ -8,7 +8,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};
-use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, ready};
@@ -23,7 +22,7 @@ use tracing::{Instrument, Span};
 
 use super::endpoint::Endpoint;
 use super::transport::{
-    CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Reset, StreamClosed,
+    CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Peer, Reset, StreamClosed,
 };
 use crate::codec::Chunk;
 use crate::transport::io::TrackedIo;
@@ -41,8 +40,8 @@ struct Noted {
 /// An HTTP/2 connection to a server.
 pub(crate) struct Http2 {
     send: SendRequest<Chunk>,
-    /// The server's address, for a TCP connection.
-    remote: Option<SocketAddr>,
+    /// The server: its address and certificates, when known.
+    peer: Peer,
     ended: Rc<EndSignal>,
     noted: Rc<Noted>,
     last_read: Rc<Cell<Instant>>,
@@ -61,13 +60,13 @@ pub(crate) struct Http2 {
 }
 
 impl Http2 {
-    /// Starts HTTP/2 on `io` with `endpoint`'s settings. `remote` is the
-    /// server's address, when `io` has one. The connection's task runs in
+    /// Starts HTTP/2 on `io` with `endpoint`'s settings. `peer` is who
+    /// `io` is connected to, as far as known. The connection's task runs in
     /// the current span.
     pub(crate) async fn handshake<I>(
         io: I,
         endpoint: &Endpoint,
-        remote: Option<SocketAddr>,
+        peer: Peer,
     ) -> Result<Rc<Self>, Status>
     where
         I: AsyncRead + AsyncWrite + Unpin + 'static,
@@ -140,7 +139,7 @@ impl Http2 {
         };
         let http2 = Rc::new(Http2 {
             send,
-            remote,
+            peer,
             ended,
             noted,
             last_read,
@@ -424,8 +423,8 @@ impl CallStream for H2Call {
         self.refused
     }
 
-    fn remote_addr(&self) -> Option<SocketAddr> {
-        self.http2.remote
+    fn peer(&self) -> Peer {
+        self.http2.peer.clone()
     }
 
     fn target(&self) -> Option<&Uri> {

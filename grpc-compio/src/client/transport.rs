@@ -80,16 +80,26 @@ pub(crate) trait CallStream {
         false
     }
 
-    /// The address of the server the stream goes to, when the connection
-    /// has one (TCP and QUIC do; Unix sockets and in-process ones don't).
-    fn remote_addr(&self) -> Option<SocketAddr> {
-        None
+    /// The server the stream goes to, as far as its connection knows.
+    fn peer(&self) -> Peer {
+        Peer::default()
     }
 
     /// The endpoint the connection was dialed for: for tracing.
     fn target(&self) -> Option<&Uri> {
         None
     }
+}
+
+/// Who is at the other end of a client connection.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Peer {
+    /// The server's address: TCP and QUIC connections have one, Unix
+    /// sockets and in-process ones don't.
+    pub(crate) addr: Option<SocketAddr>,
+    /// The certificate chain the server presented, on TLS.
+    #[cfg(feature = "tls")]
+    pub(crate) certs: Option<crate::transport::tls::PeerCerts>,
 }
 
 /// The request stream can't send any more.

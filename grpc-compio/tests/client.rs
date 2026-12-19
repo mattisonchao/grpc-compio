@@ -259,6 +259,11 @@ fn every_call_kind_names_the_server() {
             .await
             .unwrap();
         assert_eq!(unary.remote_addr(), Some(server.addr));
+        #[cfg(feature = "tls")]
+        assert!(
+            unary.peer_certs().is_none(),
+            "plaintext has no certificates"
+        );
         let input = futures_util::stream::iter((1..=3).map(num));
         let sum = c
             .client_streaming(Request::new(input), "/test.Svc/Sum", Codec::default())
