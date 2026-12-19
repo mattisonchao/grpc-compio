@@ -55,6 +55,8 @@ let router = Server::builder()
 | `max_connection_idle` | off | GOAWAY after this long with no open calls |
 | `max_connection_age` | off | GOAWAY once the connection is this old, ±10% jitter |
 | `max_connection_age_grace` | unlimited | After the age GOAWAY, how long calls get before the connection closes |
+| `tcp_nodelay` | on | `TCP_NODELAY` on each connection, when the server binds its own listener (`serve`, `serve_per_core`); otherwise `ListenerOptions::tcp_nodelay` |
+| `tcp_keepalive` | off | TCP keep-alive (`TcpKeepalive`: idle, interval, retries) on each connection, likewise; otherwise `ListenerOptions::tcp_keepalive` |
 | `observer` | none | A `CallObserver` that sees every call start and end |
 | `tls_config` | plain h2c | Serve TLS (`tls` feature); clients must pick HTTP/2 with ALPN |
 | `core_group` / `route_by` | none | Run each call on the core that owns its key (see [docs.rs](https://docs.rs/grpc-compio)) |
@@ -146,6 +148,7 @@ flowchart LR
 - **Keep-alive** pings only a quiet client: any bytes read push the next ping back, and while a ping is out, a busy client's reads also count. It keeps running while draining.
 - **Idle** counts from the last call ending (or from the handshake). It closes connections clients forgot.
 - **Age** makes clients reconnect so load balancers can spread them again; the ±10% jitter keeps connections made together from going together. Grace (if set) then bounds the drain.
+- **TCP keep-alive** (`tcp_keepalive`, off by default as in tonic and gRPC C++) is the kernel's own probe: it finds a client that vanished, a killed node or a partition, on a connection that is idle, without HTTP/2 PINGs. `TcpKeepalive::new(Duration::from_secs(15)).interval(Duration::from_secs(15)).retries(9)` matches grpc-go's server. The simulator ignores it.
 
 ## When a handler panics
 

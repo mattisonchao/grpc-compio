@@ -38,6 +38,8 @@ let (a, b) = futures_util::join!(
 | `http2_keep_alive_interval` | off | PING after this long without reading |
 | `keep_alive_timeout` | 20 s | Close if the PING isn't answered in time |
 | `keep_alive_while_idle` | false | Also ping with no call open |
+| `tcp_nodelay` | on | `TCP_NODELAY` on each connection |
+| `tcp_keepalive` | off | TCP keep-alive (`TcpKeepalive`: idle, interval, retries): the kernel finds a vanished server even with no call open and no PINGs |
 | `max_connections` | 1 (max 10) | Connections per address when the server's `MAX_CONCURRENT_STREAMS` is reached (gRFC A105) |
 | `initial_stream_window_size` / `initial_connection_window_size` | 1 MiB / 16 MiB | HTTP/2 windows |
 | `user_agent` | `grpc-compio/<version>` | Prefix for the user agent |
