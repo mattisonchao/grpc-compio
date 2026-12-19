@@ -20,6 +20,12 @@ fn main() -> std::io::Result<()> {
         "envoy/extensions/load_balancing_policies/client_side_weighted_round_robin/v3/client_side_weighted_round_robin.proto",
         "xds/type/v3/typed_struct.proto",
         "udpa/type/v1/typed_struct.proto",
+        "envoy/service/status/v3/csds.proto",
+        "envoy/service/load_stats/v3/lrs.proto",
+        "envoy/extensions/filters/http/fault/v3/fault.proto",
+        "envoy/extensions/filters/http/rbac/v3/rbac.proto",
+        "envoy/extensions/filters/http/stateful_session/v3/stateful_session.proto",
+        "envoy/extensions/http/stateful_session/cookie/v3/cookie.proto",
         "google/rpc/status.proto",
     ];
     // The protos' comments are not valid rustdoc (some would even run as
