@@ -1,0 +1,111 @@
+name: Interop
+
+# Cross-implementation interop matrix: the official C++, Go and Rust (tonic
+# and grpc crate) interop clients run against each other's servers through
+# scripts/interop/validate.sh, which validates the harness itself.
+# grpc-compio's own interop client and server join the matrix once they
+# exist. Manual runs only for now.
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Release phases whose cases run (run.sh --phase)
+        default: "0.1"
+      cpp:
+        description: Include gRPC C++ (a long Bazel build when not cached)
+        type: boolean
+        default: true
+
+env:
+  INTEROP_CACHE: ${{ github.workspace }}/interop/.cache
+
+jobs:
+  cpp-image:
+    name: gRPC C++ interop image
+    if: ${{ inputs.cpp }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read pinned versions
+        run: cat interop/versions.env | grep -v '^#' | grep . >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      # The Bazel build is cached as image layers in the Actions cache, keyed
+      # by the Dockerfile and the pinned versions, so it only runs again when
+      # one of them changes.
+      - uses: docker/build-push-action@v6
+        with:
+          context: interop/cpp
+          build-args: |
+            GRPC_CPP_VERSION=${{ env.GRPC_CPP_VERSION }}
+            BAZELISK_VERSION=${{ env.BAZELISK_VERSION }}
+          tags: grpc-compio-interop-cpp:${{ env.GRPC_CPP_VERSION }}
+          outputs: type=docker,dest=${{ runner.temp }}/cpp-image.tar
+          cache-from: type=gha,scope=interop-cpp-${{ env.GRPC_CPP_VERSION }}
+          cache-to: type=gha,mode=max,scope=interop-cpp-${{ env.GRPC_CPP_VERSION }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpp-image
+          path: ${{ runner.temp }}/cpp-image.tar
+          retention-days: 1
+
+  matrix:
+    name: interop matrix
+    needs: cpp-image
+    # Run without C++ when the C++ job was skipped.
+    if: ${{ !cancelled() && (needs.cpp-image.result == 'success' || needs.cpp-image.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache interop builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            interop/.cache/bin
+            interop/.cache/src
+          key: interop-${{ runner.os }}-${{ hashFiles('interop/versions.env', 'interop/rust/Cargo.lock', 'scripts/interop/build-*.sh') }}
+
+      - name: Build grpc-go interop
+        run: scripts/interop/build-go.sh
+      - name: Build grpc-rust interop (tonic and grpc crate)
+        run: scripts/interop/build-rust.sh
+      - name: Load gRPC C++ interop image
+        if: ${{ inputs.cpp }}
+        uses: actions/download-artifact@v4
+        with:
+          name: cpp-image
+          path: ${{ runner.temp }}
+      - name: Install gRPC C++ wrappers
+        if: ${{ inputs.cpp }}
+        run: |
+          docker load -i "${{ runner.temp }}/cpp-image.tar"
+          scripts/interop/build-cpp.sh
+
+      - name: Run the matrix
+        run: |
+          scripts/interop/validate.sh --phase "${{ inputs.phase }}" --report "${{ runner.temp }}/report.md"
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### Interop matrix (phase ${{ inputs.phase }})"
+            echo
+            cat "${{ runner.temp }}/report.md" 2>/dev/null || echo "no report"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-logs
+          path: interop/.cache/logs
+
+      - name: Fetch h2spec
+        run: |
+          h2spec="$(scripts/interop/fetch-h2spec.sh)"
+          "${h2spec}" --version
