@@ -221,9 +221,10 @@ pub async fn call(
 /// grab.) Other systems, macOS among them, drop a dial to a bound socket that
 /// doesn't listen, so the dial times out; there the port is freed instead.
 /// Under the deterministic runtime, `sim_ip` is an address nothing binds.
+/// On compio-sim it is a loopback port nothing binds, which refuses a dial.
 pub struct Refusing {
     pub addr: SocketAddr,
-    #[cfg(not(grpc_compio_sim))]
+    #[cfg(not(any(grpc_compio_sim, compio_sim)))]
     _held: Option<socket2::Socket>,
 }
 
@@ -235,7 +236,17 @@ impl Refusing {
                 addr: format!("{sim_ip}:50051").parse().unwrap(),
             }
         }
-        #[cfg(not(grpc_compio_sim))]
+        #[cfg(all(compio_sim, not(grpc_compio_sim)))]
+        {
+            let _ = sim_ip;
+            // Below compio-sim's ephemeral ports (32768 on), from the run's
+            // generator, so no socket of the test takes it by chance.
+            let port = 20_000 + compio_sim::rand::below(10_000) as u16;
+            Refusing {
+                addr: SocketAddr::from(([127, 0, 0, 1], port)),
+            }
+        }
+        #[cfg(not(any(grpc_compio_sim, compio_sim)))]
         {
             let _ = sim_ip;
             let socket =
