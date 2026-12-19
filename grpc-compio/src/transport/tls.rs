@@ -218,7 +218,7 @@ impl fmt::Debug for ServerTls {
 impl ServerTls {
     /// The rustls configuration, for QUIC, with ALPN `protocol` instead of
     /// `h2`.
-    #[cfg(feature = "http3")]
+    #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
     pub(crate) fn rustls_config(&self, protocol: &[u8]) -> ServerConfig {
         let mut config = ServerConfig::clone(self.acceptor.config());
         config.alpn_protocols = vec![protocol.to_vec()];
@@ -396,7 +396,7 @@ impl fmt::Debug for ClientTls {
     }
 }
 
-#[cfg(feature = "http3")]
+#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
 impl ClientTls {
     /// The rustls configuration, for QUIC, with ALPN `protocol` instead of
     /// `h2`.

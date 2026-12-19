@@ -333,7 +333,7 @@ impl Endpoint {
         self.uri.scheme_str() == Some("https")
     }
 
-    /// Makes calls over HTTP/3 (QUIC) instead of HTTP/2. Experimental.
+    /// Makes calls over HTTP/3 (QUIC) instead of HTTP/2.
     ///
     /// HTTP/3 runs over TLS only: set the client's TLS with
     /// [`tls_config`](Self::tls_config), as for HTTP/2 over TLS; the server
@@ -341,6 +341,9 @@ impl Endpoint {
     /// windows apply to QUIC, and QUIC pings keep the connection alive:
     /// every keep-alive interval, or every 15 s without one, since QUIC
     /// closes a connection that is quiet for 30 s.
+    ///
+    /// The deterministic simulator has no QUIC: under it, calls on an
+    /// HTTP/3 endpoint fail with `UNAVAILABLE`.
     #[cfg(feature = "http3")]
     pub fn http3(mut self, enabled: bool) -> Self {
         self.http3 = enabled;

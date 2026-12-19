@@ -736,3 +736,24 @@ fn bidi_call_returns_before_the_first_message() {
         server.shutdown().await;
     });
 }
+
+/// The simulator has no QUIC: an HTTP/3 endpoint fails its calls
+/// UNAVAILABLE instead of falling back to HTTP/2.
+#[cfg(all(feature = "http3", grpc_compio_sim))]
+#[test]
+fn http3_endpoint_is_unavailable_under_the_simulator() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .http3(true);
+        let c = Client::new(endpoint.connect_lazy());
+        let err = c
+            .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert!(err.message().contains("HTTP/3"), "{}", err.message());
+        server.shutdown().await;
+    });
+}

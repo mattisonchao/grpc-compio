@@ -43,9 +43,16 @@ async fn dial_in(
     address: Option<SocketAddr>,
     span: &Span,
 ) -> Result<Rc<dyn ClientTransport>, Status> {
-    #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+    #[cfg(feature = "http3")]
     if endpoint.is_http3() {
+        #[cfg(not(grpc_compio_sim))]
         return super::http3::connect(endpoint, address).await;
+        // The simulator has no QUIC.
+        #[cfg(grpc_compio_sim)]
+        return Err(unavailable(format!(
+            "dial {}: HTTP/3 is not available under the simulator",
+            endpoint.uri()
+        )));
     }
     let uri = endpoint.uri();
     let http2 = match endpoint.target() {

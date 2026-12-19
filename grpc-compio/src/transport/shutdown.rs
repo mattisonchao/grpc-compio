@@ -89,7 +89,7 @@ impl Shutdown {
     }
 
     /// Completes once no watch is left.
-    #[cfg_attr(not(feature = "http3"), allow(dead_code))]
+    #[cfg_attr(not(all(feature = "http3", not(grpc_compio_sim))), allow(dead_code))]
     pub(crate) async fn drained(&self) {
         poll_fn(|cx| {
             if self.0.watches.borrow().live == 0 {
