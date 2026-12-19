@@ -133,10 +133,11 @@ interop-obs *args: interop-build
 interop-lb *args: interop-build
     scripts/interop/lb.sh {{args}}
 
-# Run the xDS interop cases: grpc-go xDS clients through grpc-compio's control plane.
+# Run the xDS interop cases through grpc-compio's control plane: grpc-go and
+# grpc-compio xDS clients, then grpc-go clients against grpc-compio xDS servers.
 interop-xds *args:
     scripts/interop/xds/build.sh
-    scripts/interop/xds/run.sh {{args}}
+    scripts/interop/xds/run-all.sh {{args}}
 
 # Run the benchmarks against tonic.
 bench *args:
