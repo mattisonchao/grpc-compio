@@ -506,8 +506,11 @@ fn chains_are_picked_by_the_connection() {
 // --- TLS from xDS credentials (gRFC A29) --------------------------------------
 
 /// A CA and a server certificate it signed, written to files.
+#[derive(Clone)]
 struct Files {
     ca: String,
+    /// A client certificate and key the CA signed.
+    client: (String, String),
     dir: std::path::PathBuf,
 }
 
@@ -533,7 +536,16 @@ fn files(test: &str) -> Files {
     std::fs::write(dir.join("cert.pem"), leaf.pem()).unwrap();
     std::fs::write(dir.join("key.pem"), leaf_key.serialize_pem()).unwrap();
     std::fs::write(dir.join("ca.pem"), ca.pem()).unwrap();
-    Files { ca: ca.pem(), dir }
+    let client_key = key();
+    let client = CertificateParams::new(vec!["client".to_owned()])
+        .unwrap()
+        .signed_by(&client_key, &ca)
+        .unwrap();
+    Files {
+        ca: ca.pem(),
+        client: (client.pem(), client_key.serialize_pem()),
+        dir,
+    }
 }
 
 impl Files {
@@ -646,4 +658,151 @@ fn no_template_no_server() {
         assert!(matches!(err, XdsServerError::NoListenerTemplate), "{err}");
         let _: Option<Error> = None;
     });
+}
+
+/// A TLS chain on the server under test, with these TLS settings.
+fn tls_listener(
+    server: &Running,
+    socket: crate::pb::envoy::config::core::v3::TransportSocket,
+) -> listener_pb::Listener {
+    let mut secure = chain(
+        "secure",
+        None,
+        &hcm_inline(route_config("rc", vec![serve_prefix("/")]), vec![router()]),
+    );
+    secure.transport_socket = Some(socket);
+    server_listener(
+        "x",
+        "127.0.0.1",
+        u32::from(server.addr.port()),
+        vec![],
+        Some(secure),
+    )
+}
+
+fn tls_channel(addr: SocketAddr, files: &Files, with_cert: bool) -> Channel {
+    let mut tls = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(&files.ca));
+    if with_cert {
+        tls = tls.identity(grpc_compio::transport::Identity::from_pem(
+            &files.client.0,
+            &files.client.1,
+        ));
+    }
+    Endpoint::from_shared(format!("https://{addr}"))
+        .unwrap()
+        .tls_config(tls)
+        .unwrap()
+        .connect_lazy()
+}
+
+/// `require_client_certificate`: clients without a certificate the
+/// chain's CA signed are refused.
+#[test]
+fn a_chain_can_require_client_certificates() {
+    let files = files("mtls");
+    rt::test(|| {
+        let files = files.clone();
+        async move {
+            let store = Rc::new(Store::default());
+            let fake = Fake::serving(store.clone()).await;
+            let server = start(&fake, &files.providers(), |x| x.xds_credentials(true)).await;
+            set_listener(
+                &store,
+                &server.name,
+                tls_listener(&server, tls_socket(Some("certs"), Some("certs"), true)),
+            );
+            server.serving().await;
+            assert_eq!(
+                call(&tls_channel(server.addr, &files, true), "/test.Svc/Get")
+                    .await
+                    .unwrap(),
+                7
+            );
+            assert_eq!(
+                code(&tls_channel(server.addr, &files, false), "/test.Svc/Get").await,
+                Code::Unavailable
+            );
+            // Not required: both are served.
+            set_listener(
+                &store,
+                &server.name,
+                tls_listener(&server, tls_socket(Some("certs"), Some("certs"), false)),
+            );
+            let until = rt::now() + WAIT;
+            while code(&tls_channel(server.addr, &files, false), "/test.Svc/Get").await != Code::Ok
+            {
+                assert!(
+                    rt::now() < until,
+                    "the optional client certificate never applied"
+                );
+                rt::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(
+                code(&tls_channel(server.addr, &files, true), "/test.Svc/Get").await,
+                Code::Ok
+            );
+            server.shutdown().await;
+            fake.shutdown().await;
+        }
+    });
+    let _ = std::fs::remove_dir_all(&files.dir);
+}
+
+/// A chain whose certificates can't be loaded closes its connections
+/// (gRFC A29: errors never fall back to plaintext); the server still
+/// serves.
+#[test]
+fn a_chain_whose_certificates_cannot_load_refuses_connections() {
+    let files = files("broken");
+    rt::test(|| {
+        let files = files.clone();
+        async move {
+            let store = Rc::new(Store::default());
+            let fake = Fake::serving(store.clone()).await;
+            let providers = format!(
+                r#"{}, "gone": {{"plugin_name": "file_watcher", "config": {{"certificate_file": "/no/such/cert.pem", "private_key_file": "/no/such/key.pem"}}}}"#,
+                files.providers()
+            );
+            let server = start(&fake, &providers, |x| x.xds_credentials(true)).await;
+            set_listener(
+                &store,
+                &server.name,
+                tls_listener(&server, tls_socket(Some("gone"), None, false)),
+            );
+            server.serving().await;
+            assert_eq!(
+                code(&channel(server.addr), "/test.Svc/Get").await,
+                Code::Unavailable
+            );
+            assert_eq!(
+                code(&tls_channel(server.addr, &files, false), "/test.Svc/Get").await,
+                Code::Unavailable
+            );
+            assert_eq!(server.status(), Some(ServingStatus::Serving));
+            server.shutdown().await;
+            fake.shutdown().await;
+        }
+    });
+    let _ = std::fs::remove_dir_all(&files.dir);
+}
+
+#[test]
+fn listener_names_bracket_ipv6() {
+    assert_eq!(
+        listener_name(TEMPLATE, "0.0.0.0:50051".parse().unwrap()),
+        "grpc/server?xds.resource.listening_address=0.0.0.0:50051"
+    );
+    assert_eq!(
+        listener_name(TEMPLATE, "[::]:50051".parse().unwrap()),
+        "grpc/server?xds.resource.listening_address=[::]:50051"
+    );
+    // Every %s, and a template without one is the name.
+    assert_eq!(
+        listener_name("%s/%s", "1.2.3.4:5".parse().unwrap()),
+        "1.2.3.4:5/1.2.3.4:5"
+    );
+    assert_eq!(
+        listener_name("fixed", "1.2.3.4:5".parse().unwrap()),
+        "fixed"
+    );
 }

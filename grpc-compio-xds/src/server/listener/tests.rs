@@ -549,3 +549,140 @@ fn routes_keep_rbac_overrides_and_the_non_forwarding_action() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn filters_a_server_cannot_run_are_refused() {
+    let routes = || route_config("rc", vec![serve_prefix("/")]);
+    let with = |filter: hcm_pb::HttpFilter| {
+        server_listener(
+            "l",
+            "0.0.0.0",
+            1,
+            vec![chain(
+                "c",
+                None,
+                &hcm_inline(routes(), vec![filter, router()]),
+            )],
+            None,
+        )
+    };
+    // A client-only filter (fault injection) is unknown to servers.
+    let fault = hcm_pb::HttpFilter {
+        name: "fault".into(),
+        config_type: Some(hcm_pb::http_filter::ConfigType::TypedConfig(any(
+            crate::resource::filter::FAULT_TYPE,
+            &crate::pb::envoy::extensions::filters::http::fault::v3::HttpFault::default(),
+        ))),
+        ..Default::default()
+    };
+    check_err(with(fault), "unsupported filter type");
+    // Config discovery: refused unless optional.
+    let discovered = hcm_pb::HttpFilter {
+        name: "ecds".into(),
+        config_type: Some(hcm_pb::http_filter::ConfigType::ConfigDiscovery(
+            Default::default(),
+        )),
+        ..Default::default()
+    };
+    check_err(with(discovered.clone()), "config_discovery");
+    let optional = hcm_pb::HttpFilter {
+        is_optional: true,
+        ..discovered
+    };
+    assert_eq!(
+        check(with(optional)).unwrap().filter_chains[0]
+            .http
+            .http_filters
+            .len(),
+        1
+    );
+    // An RBAC filter whose config is invalid is refused even when optional.
+    let mut bad = rbac_filter("authz", false, &["/x"]);
+    if let Some(hcm_pb::http_filter::ConfigType::TypedConfig(a)) = &mut bad.config_type {
+        a.value = vec![0xff, 0xff];
+    }
+    bad.is_optional = true;
+    check_err(with(bad), "cannot decode RBAC");
+    // A network filter other than the connection manager.
+    let mut two = chain("c", None, &hcm_inline(routes(), vec![router()]));
+    two.filters.insert(
+        0,
+        listener_pb::Filter {
+            name: "proxy".into(),
+            config_type: two.filters[0].config_type.clone(),
+        },
+    );
+    check_err(
+        server_listener("l", "0.0.0.0", 1, vec![two], None),
+        "exactly one HttpConnectionManager",
+    );
+}
+
+#[test]
+fn chains_that_overlap_once_normalized_are_refused() {
+    let prefix = |ip: &str, len: u32| {
+        Some(listener_pb::FilterChainMatch {
+            prefix_ranges: vec![core_pb::CidrRange {
+                address_prefix: ip.into(),
+                prefix_len: Some(len),
+            }],
+            ..Default::default()
+        })
+    };
+    let l = server_listener(
+        "l",
+        "0.0.0.0",
+        1,
+        vec![
+            chain("a", prefix("10.1.2.3", 8), &simple()),
+            chain("b", prefix("10.0.0.0", 8), &simple()),
+        ],
+        None,
+    );
+    check_err(l, "overlapping");
+    // An out-of-range prefix length is clamped: /40 is /32.
+    let l = server_listener(
+        "l",
+        "0.0.0.0",
+        1,
+        vec![
+            chain("a", prefix("10.0.0.1", 40), &simple()),
+            chain("b", prefix("10.0.0.1", 32), &simple()),
+        ],
+        None,
+    );
+    check_err(l, "overlapping");
+    // A missing prefix length is 0, which is not the same as no prefix.
+    let none = Some(listener_pb::FilterChainMatch {
+        prefix_ranges: vec![core_pb::CidrRange {
+            address_prefix: "0.0.0.0".into(),
+            prefix_len: None,
+        }],
+        ..Default::default()
+    });
+    check(server_listener(
+        "l",
+        "0.0.0.0",
+        1,
+        vec![chain("a", none, &simple()), chain("b", None, &simple())],
+        None,
+    ))
+    .unwrap();
+}
+
+#[test]
+fn ipv6_listeners() {
+    let s = check(server_listener(
+        "l",
+        "::",
+        443,
+        vec![chain("a", None, &simple())],
+        None,
+    ))
+    .unwrap();
+    assert_eq!(s.address, "::".parse::<IpAddr>().unwrap());
+    check_err(
+        server_listener("l", "[::]", 443, vec![], None),
+        "invalid IP",
+    );
+}

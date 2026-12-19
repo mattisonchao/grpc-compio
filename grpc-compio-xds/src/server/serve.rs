@@ -201,12 +201,18 @@ impl XdsServer {
             .clone()
             .ok_or(XdsServerError::NoListenerTemplate)?;
         let local = listener.local_addr().map_err(XdsServerError::NotTcp)?;
-        let name = template.replace("%s", &local.to_string());
+        let name = listener_name(&template, local);
         let watching = rt::spawn(watch(self.client.clone(), self.inner.clone(), name, local));
         let served = router.serve_with_listener(listener, signal).await;
         drop(watching);
         Ok(served?)
     }
+}
+
+/// The listener resource name for `local`: the template with every `%s`
+/// replaced by `ip:port` (`[ip]:port` for IPv6), as gRFC A36 says.
+pub(crate) fn listener_name(template: &str, local: SocketAddr) -> String {
+    template.replace("%s", &local.to_string())
 }
 
 /// How the server takes a new connection.

@@ -466,4 +466,198 @@ mod tests {
         assert!(allowed(&c(sni("")), "/a.S/M", &[]));
         assert!(!allowed(&c(sni("a.example")), "/a.S/M", &[]));
     }
+
+    fn header_matcher(
+        name: &str,
+        spec: route_pb::header_matcher::HeaderMatchSpecifier,
+        invert: bool,
+    ) -> rbac_pb::Principal {
+        rbac_pb::Principal {
+            identifier: Some(rbac_pb::principal::Identifier::Header(
+                route_pb::HeaderMatcher {
+                    name: name.into(),
+                    header_match_specifier: Some(spec),
+                    invert_match: invert,
+                    ..Default::default()
+                },
+            )),
+        }
+    }
+
+    fn any_permission() -> rbac_pb::Permission {
+        rbac_pb::Permission {
+            rule: Some(rbac_pb::permission::Rule::Any(true)),
+        }
+    }
+
+    fn by_header(action: rbac_pb::rbac::Action, principal: rbac_pb::Principal) -> RbacConfig {
+        validate_filter(
+            &config(
+                action,
+                vec![("p", policy(vec![any_permission()], vec![principal]))],
+            ),
+            "r",
+        )
+        .unwrap()
+    }
+
+    /// A header the request doesn't have matches no value test, inverted or
+    /// not; only presence tests see it absent (gRFC A41).
+    #[test]
+    fn a_header_the_request_lacks() {
+        use route_pb::header_matcher::HeaderMatchSpecifier as S;
+        let allow = |spec, invert| {
+            by_header(
+                rbac_pb::rbac::Action::Allow,
+                header_matcher("x-unknown", spec, invert),
+            )
+        };
+        let deny = |spec, invert| {
+            by_header(
+                rbac_pb::rbac::Action::Deny,
+                header_matcher("x-unknown", spec, invert),
+            )
+        };
+        let exact = || S::ExactMatch("v".into());
+        assert!(!allowed(&allow(exact(), false), "/a.S/M", &[]));
+        assert!(!allowed(&allow(exact(), true), "/a.S/M", &[]));
+        assert!(allowed(&deny(exact(), false), "/a.S/M", &[]));
+        assert!(allowed(&deny(exact(), true), "/a.S/M", &[]));
+        // Presence: absent matches present_match == invert_match.
+        assert!(!allowed(
+            &allow(S::PresentMatch(true), false),
+            "/a.S/M",
+            &[]
+        ));
+        assert!(allowed(&allow(S::PresentMatch(true), true), "/a.S/M", &[]));
+        assert!(allowed(
+            &allow(S::PresentMatch(false), false),
+            "/a.S/M",
+            &[]
+        ));
+        assert!(allowed(
+            &allow(exact(), false),
+            "/a.S/M",
+            &[("x-unknown", "v")]
+        ));
+    }
+
+    /// `te` is the transport's: RBAC never sees it (gRFC A41).
+    #[test]
+    fn te_is_never_seen() {
+        use route_pb::header_matcher::HeaderMatchSpecifier as S;
+        let c = by_header(
+            rbac_pb::rbac::Action::Deny,
+            header_matcher("te", S::PresentMatch(true), false),
+        );
+        assert!(allowed(&c, "/a.S/M", &[("te", "trailers")]));
+    }
+
+    /// `:authority` and `host` are one header to RBAC.
+    #[test]
+    fn authority_and_host_are_the_same() {
+        use route_pb::header_matcher::HeaderMatchSpecifier as S;
+        for name in [":authority", "host"] {
+            let c = by_header(
+                rbac_pb::rbac::Action::Allow,
+                header_matcher(name, S::ExactMatch("svc".into()), false),
+            );
+            assert!(allowed(&c, "/a.S/M", &[]), "{name}");
+        }
+    }
+
+    #[test]
+    fn shadow_rules_are_ignored() {
+        let mut filter = filter_pb::Rbac::decode(
+            config(
+                rbac_pb::rbac::Action::Allow,
+                vec![("p", policy(vec![any_permission()], vec![any_principal()]))],
+            )
+            .as_slice(),
+        )
+        .unwrap();
+        filter.shadow_rules = Some(rbac_rules_deny_all());
+        let c = validate_filter(&filter.encode_to_vec(), "r").unwrap();
+        assert!(allowed(&c, "/a.S/M", &[]));
+    }
+
+    fn rbac_rules_deny_all() -> rbac_pb::Rbac {
+        rbac_pb::Rbac {
+            action: rbac_pb::rbac::Action::Deny as i32,
+            policies: [(
+                "all".to_owned(),
+                policy(vec![any_permission()], vec![any_principal()]),
+            )]
+            .into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn deny_with_no_policies_allows_everything() {
+        let c = validate_filter(&config(rbac_pb::rbac::Action::Deny, vec![]), "r").unwrap();
+        assert!(allowed(&c, "/a.S/M", &[]));
+    }
+
+    #[test]
+    fn port_ranges_must_be_ranges() {
+        let range = |start, end| rbac_pb::Permission {
+            rule: Some(rbac_pb::permission::Rule::DestinationPortRange(
+                crate::pb::envoy::r#type::v3::Int32Range { start, end },
+            )),
+        };
+        let check = |p| {
+            validate_filter(
+                &config(
+                    rbac_pb::rbac::Action::Allow,
+                    vec![("p", policy(vec![p], vec![any_principal()]))],
+                ),
+                "r",
+            )
+        };
+        assert!(check(range(80, 90)).is_ok());
+        assert!(check(range(90, 80)).is_err());
+        assert!(check(range(-1, 80)).is_err());
+        assert!(check(range(1, 70000)).is_err());
+        let port = rbac_pb::Permission {
+            rule: Some(rbac_pb::permission::Rule::DestinationPort(70000)),
+        };
+        assert!(check(port).is_err());
+    }
+
+    #[test]
+    fn unsupported_matchers_are_refused() {
+        let unsupported = rbac_pb::Principal {
+            identifier: Some(rbac_pb::principal::Identifier::FilterState(
+                Default::default(),
+            )),
+        };
+        let bytes = config(
+            rbac_pb::rbac::Action::Allow,
+            vec![("p", policy(vec![any_permission()], vec![unsupported]))],
+        );
+        assert!(validate_filter(&bytes, "r").is_err());
+        let matcher = filter_pb::Rbac {
+            matcher: Some(Default::default()),
+            ..Default::default()
+        };
+        assert!(validate_filter(&matcher.encode_to_vec(), "r").is_err());
+    }
+}
+
+/// Configs for other modules' tests.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+
+    /// A DENY config for these paths.
+    pub(crate) fn deny(paths: &[&str]) -> RbacConfig {
+        let rules = crate::server::listener::tests::rbac_rules(true, paths);
+        let bytes = filter_pb::Rbac {
+            rules: Some(rules),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        validate_filter(&bytes, "authz").unwrap()
+    }
 }
