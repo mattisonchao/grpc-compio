@@ -1,50 +1,43 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic 0.14.11 src/util.rs for grpc-compio.
+//! Helpers used by several modules.
 
-//! Small helpers shared across the crate.
-
+/// Base64 engines for binary metadata and `grpc-status-details-bin`.
+///
+/// gRPC writes binary header values unpadded, but peers may send them either
+/// way, so both engines accept padded and unpadded input when decoding.
 pub(crate) mod base64 {
-    use base64::{
-        alphabet,
-        engine::{
-            DecodePaddingMode,
-            general_purpose::{GeneralPurpose, GeneralPurposeConfig},
-        },
-    };
+    use base64::alphabet::STANDARD as ALPHABET;
+    use base64::engine::DecodePaddingMode;
+    use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 
-    pub(crate) const STANDARD: GeneralPurpose = GeneralPurpose::new(
-        &alphabet::STANDARD,
-        GeneralPurposeConfig::new()
-            .with_encode_padding(true)
-            .with_decode_padding_mode(DecodePaddingMode::Indifferent),
-    );
+    const fn engine(pad_output: bool) -> GeneralPurpose {
+        let config = GeneralPurposeConfig::new()
+            .with_encode_padding(pad_output)
+            .with_decode_padding_mode(DecodePaddingMode::Indifferent);
+        GeneralPurpose::new(&ALPHABET, config)
+    }
 
-    pub(crate) const STANDARD_NO_PAD: GeneralPurpose = GeneralPurpose::new(
-        &alphabet::STANDARD,
-        GeneralPurposeConfig::new()
-            .with_encode_padding(false)
-            .with_decode_padding_mode(DecodePaddingMode::Indifferent),
-    );
+    /// Writes `=` padding; reads input with or without it.
+    pub(crate) const STANDARD: GeneralPurpose = engine(true);
+
+    /// Writes no padding; reads input with or without it.
+    pub(crate) const STANDARD_NO_PAD: GeneralPurpose = engine(false);
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use base64::Engine as _;
+
+        #[test]
+        fn padding_only_differs_on_output() {
+            let raw = b"\x00\xffgrpc";
+            assert_eq!(STANDARD.encode(raw), "AP9ncnBj");
+            assert_eq!(STANDARD.encode(b"ab"), "YWI=");
+            assert_eq!(STANDARD_NO_PAD.encode(b"ab"), "YWI");
+            for engine in [&STANDARD, &STANDARD_NO_PAD] {
+                assert_eq!(engine.decode("YWI=").unwrap(), b"ab");
+                assert_eq!(engine.decode("YWI").unwrap(), b"ab");
+                assert!(engine.decode("Y$I").is_err());
+            }
+        }
+    }
 }
