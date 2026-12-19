@@ -76,6 +76,32 @@ scripts/interop/run.sh -s localhost:10000 --compio-client
 just interop
 ```
 
+### Observability (metrics)
+
+```sh
+just interop-obs                  # or: scripts/interop/obs.sh [--cases a,b] [--out DIR]
+```
+
+gRPC C++'s observability interop client and xDS interop server
+(`interop/cpp/observability.Dockerfile`) record gRFC A66 metrics with gRPC's
+OpenTelemetry plugin and export them to Prometheus, on a port `obs.sh` finds
+from the sockets they listen on. `obs.sh` compares, as metric families and
+label sets:
+
+- grpc-compio's client (`interop-client --metrics_file`) against the C++
+  client, both calling the C++ server, for each case;
+- grpc-compio's server (`interop-server --metrics_file`) against what the C++
+  client saw of the same calls: the same methods and statuses, with the
+  client's sent bytes as the server's received ones;
+- grpc-compio's server against the C++ xDS server, both called by
+  grpc-compio's client, for the cases that server implements (EmptyCall,
+  UnaryCall and an unimplemented method). The xDS server takes 10-15 s to
+  start serving.
+
+`grpc.client.call.duration` is listed, not compared: the C++ plugin leaves it
+off by default. Observability logging exports only to Google Cloud Logging in
+every official implementation, so it isn't covered here.
+
 ### h2spec
 
 ```sh

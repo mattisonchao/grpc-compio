@@ -122,6 +122,12 @@ interop-retry *args: interop-build
 interop-proxy *args: interop-build
     scripts/interop/proxy.sh {{args}}
 
+# Compare the gRFC A66 metrics of grpc-compio's client and server with gRPC C++'s (Docker).
+interop-obs *args: interop-build
+    scripts/interop/build-cpp.sh
+    scripts/interop/build-cpp-observability.sh
+    scripts/interop/obs.sh {{args}}
+
 # Run the benchmarks against tonic.
 bench *args:
     benches/run.sh {{args}}
