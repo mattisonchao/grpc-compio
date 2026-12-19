@@ -1,0 +1,551 @@
+//! Client-side core routing: a `CoreAwareChannel` sends each call to the
+//! port of the core that owns its route key, so the server runs it where it
+//! arrives, with no hop between cores. The server's redirect stays the
+//! fallback.
+//!
+//! On compio every core is a thread with its own runtime; under the
+//! deterministic runtime every core is a task in one simulation. Each core
+//! listens on a shared address and on its own core port. The route-key
+//! function each core runs counts the calls that arrived on a core that
+//! doesn't own their key: the hops.
+
+mod common;
+
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use grpc_compio::client::{CoreAwareChannel, Endpoint, Grpc as Client, GrpcService};
+use grpc_compio::codec::{ProstCodec, Streaming};
+use grpc_compio::metadata::MetadataMap;
+use grpc_compio::routing::{BucketPlacement, CoreGroup, CoreId, HashPlacement, Placement};
+use grpc_compio::rt;
+use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::transport::{Listener, ListenerOptions, Server};
+use grpc_compio::{Request, Response, Status};
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct Msg {
+    /// Who answered: `core/thread`.
+    #[prost(string, tag = "1")]
+    text: String,
+    #[prost(int64, tag = "2")]
+    value: i64,
+}
+
+type Codec = ProstCodec<Msg, Msg>;
+
+/// The test service, built on each core; every answer names that core.
+struct Shard {
+    core: u32,
+}
+
+impl NamedService for Shard {
+    const NAME: &'static str = "test.Shard";
+}
+
+fn who(core: u32) -> String {
+    let thread = std::thread::current().name().unwrap_or("?").to_owned();
+    format!("{core}/{thread}")
+}
+
+impl Service for Shard {
+    async fn call(&self, call: Call) -> Status {
+        let core = self.core;
+        let mut grpc = Grpc::new(Codec::default());
+        match call.method() {
+            "/test.Shard/Where" => {
+                grpc.unary(call, move |req| async move {
+                    Ok(Response::new(Msg {
+                        text: who(core),
+                        value: req.into_inner().value,
+                    }))
+                })
+                .await
+            }
+            "/test.Shard/Echo" => {
+                grpc.streaming(call, move |req| async move {
+                    let s: Streaming<Msg> = req.into_inner();
+                    Ok(Response::new(s.map(move |m| {
+                        m.map(|m| Msg {
+                            text: who(core),
+                            ..m
+                        })
+                    })))
+                })
+                .await
+            }
+            _ => Status::unimplemented("no such method"),
+        }
+    }
+}
+
+/// A shutdown signal that crosses threads.
+#[derive(Default)]
+struct Stop {
+    fired: AtomicBool,
+    waiters: Mutex<Vec<Waker>>,
+}
+
+impl Stop {
+    fn fire(&self) {
+        self.fired.store(true, Ordering::SeqCst);
+        for waker in std::mem::take(&mut *self.waiters.lock().unwrap()) {
+            waker.wake();
+        }
+    }
+
+    async fn wait(self: Arc<Self>) {
+        std::future::poll_fn(|cx| {
+            self.waiters.lock().unwrap().push(cx.waker().clone());
+            if self.fired.load(Ordering::SeqCst) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+}
+
+/// The route key: the `shard-id` header.
+fn shard_id(_method: &str, metadata: &MetadataMap) -> Option<u64> {
+    metadata.get("shard-id")?.to_str().ok()?.parse().ok()
+}
+
+#[cfg(not(grpc_compio_sim))]
+type Runner = std::thread::JoinHandle<()>;
+#[cfg(grpc_compio_sim)]
+type Runner = rt::JoinHandle<()>;
+
+type MakePlacement = Arc<dyn Fn() -> Arc<dyn Placement> + Send + Sync>;
+
+/// `n` cores, each with a shared address and, unless `core_ports` is off,
+/// its own core port.
+struct Cluster {
+    group: CoreGroup,
+    addrs: Vec<SocketAddr>,
+    hops: Arc<AtomicUsize>,
+    keyed: Arc<AtomicUsize>,
+    stops: Vec<Arc<Stop>>,
+    runners: Vec<Runner>,
+}
+
+impl Cluster {
+    async fn start(n: u32, placement: MakePlacement, core_ports: bool) -> Self {
+        let group = CoreGroup::new(n);
+        let all = group.clone();
+        let hops = Arc::new(AtomicUsize::new(0));
+        let keyed = Arc::new(AtomicUsize::new(0));
+        let mut slots = Vec::new();
+        let mut stops = Vec::new();
+        let mut runners = Vec::new();
+        for core in 0..n {
+            let slot = Arc::new(Mutex::new(None));
+            let stop = Arc::new(Stop::default());
+            let (group, placement, counts) = (
+                group.clone(),
+                placement.clone(),
+                (hops.clone(), keyed.clone()),
+            );
+            let (slot2, stop2) = (slot.clone(), stop.clone());
+            let serve =
+                move || serve_core(core, group, placement, core_ports, counts, slot2, stop2);
+            #[cfg(not(grpc_compio_sim))]
+            let runner = std::thread::Builder::new()
+                .name(format!("core-{core}"))
+                .spawn(move || rt::block_on(serve()))
+                .unwrap();
+            #[cfg(grpc_compio_sim)]
+            let runner = rt::spawn(serve());
+            slots.push(slot);
+            stops.push(stop);
+            runners.push(runner);
+        }
+        let mut addrs = Vec::new();
+        for slot in slots {
+            loop {
+                if let Some(addr) = *slot.lock().unwrap() {
+                    addrs.push(addr);
+                    break;
+                }
+                rt::sleep(Duration::from_millis(1)).await;
+            }
+        }
+        // Each server records its core port as it starts serving.
+        while core_ports && group.ids().any(|id| group.core_port(id).is_none()) {
+            rt::sleep(Duration::from_millis(1)).await;
+        }
+        Cluster {
+            group: all,
+            addrs,
+            hops,
+            keyed,
+            stops,
+            runners,
+        }
+    }
+
+    async fn hashed(n: u32) -> Self {
+        Cluster::start(
+            n,
+            Arc::new(move || Arc::new(HashPlacement::new(n)) as Arc<dyn Placement>),
+            true,
+        )
+        .await
+    }
+
+    /// A core-aware channel that knows only core 0's shared address.
+    fn channel(&self) -> CoreAwareChannel {
+        let endpoint = Endpoint::from_shared(format!("http://{}", self.addrs[0])).unwrap();
+        CoreAwareChannel::new(endpoint, shard_id)
+    }
+
+    fn hops(&self) -> usize {
+        self.hops.load(Ordering::SeqCst)
+    }
+
+    async fn stop(self) {
+        for stop in &self.stops {
+            stop.fire();
+        }
+        for runner in self.runners {
+            #[cfg(not(grpc_compio_sim))]
+            {
+                while !runner.is_finished() {
+                    rt::sleep(Duration::from_millis(1)).await;
+                }
+                runner.join().unwrap();
+            }
+            #[cfg(grpc_compio_sim)]
+            runner.await.unwrap();
+        }
+        self.group.close();
+    }
+}
+
+async fn serve_core(
+    core: u32,
+    group: CoreGroup,
+    placement: MakePlacement,
+    core_ports: bool,
+    (hops, keyed): (Arc<AtomicUsize>, Arc<AtomicUsize>),
+    slot: Arc<Mutex<Option<SocketAddr>>>,
+    stop: Arc<Stop>,
+) {
+    let mut options = ListenerOptions::new();
+    if core_ports {
+        options = options.core_port(0);
+    }
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), options)
+        .await
+        .unwrap();
+    assert_eq!(listener.core_addr().is_some(), core_ports);
+    *slot.lock().unwrap() = Some(listener.local_addr().unwrap());
+    let me = CoreId::new(core);
+    let placement = placement();
+    let key = {
+        let placement = placement.clone();
+        move |method: &str, metadata: &MetadataMap| {
+            let key = shard_id(method, metadata)?;
+            keyed.fetch_add(1, Ordering::SeqCst);
+            if placement.core_of(key).is_some_and(|owner| owner != me) {
+                hops.fetch_add(1, Ordering::SeqCst);
+            }
+            Some(key)
+        }
+    };
+    let mut server = Server::builder()
+        .core_group(&group, me)
+        .route_by(placement, key);
+    server
+        .add_service(Shard { core })
+        .serve_with_listener(listener, stop.wait())
+        .await
+        .unwrap();
+}
+
+fn keyed<T>(message: T, key: u64) -> Request<T> {
+    let mut req = Request::new(message);
+    req.metadata_mut()
+        .insert("shard-id", key.to_string().parse().unwrap());
+    req
+}
+
+/// Checks a `core/thread` answer came from `core`, on its own thread on
+/// compio.
+fn assert_from(text: &str, core: CoreId) {
+    let (answered, thread) = text.split_once('/').unwrap();
+    assert_eq!(answered, core.to_string(), "answered by {text}");
+    if cfg!(not(grpc_compio_sim)) {
+        assert_eq!(thread, format!("core-{core}"), "answered by {text}");
+    }
+}
+
+async fn where_is<S: GrpcService>(c: &Client<S>, key: u64) -> String {
+    let reply = c
+        .unary(
+            keyed(Msg::default(), key),
+            "/test.Shard/Where",
+            Codec::default(),
+        )
+        .await
+        .unwrap();
+    reply.into_inner().text
+}
+
+#[test]
+fn calls_go_straight_to_the_owner_core() {
+    rt::test(|| async {
+        let n = 4;
+        let cluster = Cluster::hashed(n).await;
+        let channel = cluster.channel();
+        channel.ready().await.unwrap();
+        let client = Client::new(channel.clone());
+        let placement = HashPlacement::new(n);
+        for key in 0..64 {
+            let owner = placement.core(key);
+            assert_eq!(channel.core_of(key), Some(owner));
+            assert_from(&where_is(&client, key).await, owner);
+        }
+        assert_eq!(cluster.keyed.load(Ordering::SeqCst), 64);
+        assert_eq!(cluster.hops(), 0, "every call arrived on its owner");
+        drop(client);
+        drop(channel);
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn streams_go_straight_to_the_owner_core() {
+    rt::test(|| async {
+        let n = 3;
+        let cluster = Cluster::hashed(n).await;
+        let channel = cluster.channel();
+        channel.ready().await.unwrap();
+        let client = Client::new(channel.clone());
+        let placement = HashPlacement::new(n);
+        for key in 0..6 {
+            let owner = placement.core(key);
+            let messages = futures_util::stream::iter((0..3).map(|value| Msg {
+                text: String::new(),
+                value,
+            }));
+            let replies = client
+                .streaming(keyed(messages, key), "/test.Shard/Echo", Codec::default())
+                .await
+                .unwrap();
+            let mut replies = replies.into_inner();
+            let mut values = Vec::new();
+            while let Some(reply) = replies.message().await.unwrap() {
+                assert_from(&reply.text, owner);
+                values.push(reply.value);
+            }
+            assert_eq!(values, [0, 1, 2]);
+        }
+        assert_eq!(cluster.hops(), 0);
+        drop(client);
+        drop(channel);
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn first_calls_before_the_placement_is_known_are_redirected() {
+    rt::test(|| async {
+        let n = 4;
+        let cluster = Cluster::hashed(n).await;
+        let channel = cluster.channel();
+        let client = Client::new(channel.clone());
+        let placement = HashPlacement::new(n);
+        // No `ready`: the first call goes to core 0's shared port while the
+        // placement is fetched, and core 0 redirects it if need be.
+        let away = (0..)
+            .find(|&k| placement.core(k) != CoreId::new(0))
+            .unwrap();
+        assert_from(&where_is(&client, away).await, placement.core(away));
+        rt::timeout(Duration::from_secs(10), async {
+            while channel.core_of(away).is_none() {
+                rt::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the placement was fetched");
+        let before = cluster.hops();
+        for key in 0..32 {
+            assert_from(&where_is(&client, key).await, placement.core(key));
+        }
+        assert_eq!(
+            cluster.hops(),
+            before,
+            "no hops once the placement is known"
+        );
+        drop(client);
+        drop(channel);
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn without_core_ports_the_server_redirects() {
+    rt::test(|| async {
+        let n = 3;
+        let cluster = Cluster::start(
+            n,
+            Arc::new(move || Arc::new(HashPlacement::new(n)) as Arc<dyn Placement>),
+            false,
+        )
+        .await;
+        let channel = cluster.channel();
+        channel.ready().await.unwrap();
+        let client = Client::new(channel.clone());
+        let placement = HashPlacement::new(n);
+        for key in 0..16 {
+            assert_eq!(channel.core_of(key), None);
+            assert_from(&where_is(&client, key).await, placement.core(key));
+        }
+        // Every call landed on core 0 and was redirected when core 0
+        // doesn't own it.
+        let away = (0..16)
+            .filter(|&k| placement.core(k) != CoreId::new(0))
+            .count();
+        assert_eq!(cluster.hops(), away);
+        drop(client);
+        drop(channel);
+        cluster.stop().await;
+    });
+}
+
+/// A placement only the server can compute.
+struct Custom(HashPlacement);
+
+impl Placement for Custom {
+    fn core_of(&self, key: u64) -> Option<CoreId> {
+        self.0.core_of(key)
+    }
+}
+
+#[test]
+fn custom_placement_goes_through_the_shared_port() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = Cluster::start(
+            n,
+            Arc::new(move || Arc::new(Custom(HashPlacement::new(n))) as Arc<dyn Placement>),
+            true,
+        )
+        .await;
+        let channel = cluster.channel();
+        channel.ready().await.unwrap();
+        let client = Client::new(channel.clone());
+        let placement = HashPlacement::new(n);
+        for key in 0..8 {
+            assert_eq!(channel.core_of(key), None);
+            assert_from(&where_is(&client, key).await, placement.core(key));
+        }
+        drop(client);
+        drop(channel);
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn a_moved_bucket_is_learned_from_the_redirect_stamp() {
+    rt::test(|| async {
+        let n = 2;
+        // Every core shares one table.
+        let buckets = BucketPlacement::new(n, 16);
+        let shared = buckets.clone();
+        let cluster = Cluster::start(
+            n,
+            Arc::new(move || Arc::new(shared.clone()) as Arc<dyn Placement>),
+            true,
+        )
+        .await;
+        let channel = cluster.channel();
+        channel.ready().await.unwrap();
+        let client = Client::new(channel.clone());
+        let key = 5;
+        let old = buckets.core(key);
+        assert_eq!(channel.core_of(key), Some(old));
+        assert_from(&where_is(&client, key).await, old);
+        assert_eq!(cluster.hops(), 0);
+
+        // The application moves the key's bucket to the other core.
+        let new = CoreId::new(1 - old.get());
+        let bucket = buckets.table().bucket_of(key);
+        buckets.reassign([(bucket, new)]);
+        // The channel still sends it to the old core, which redirects it
+        // and stamps the answer with the new version.
+        assert_from(&where_is(&client, key).await, new);
+        assert_eq!(cluster.hops(), 1);
+        rt::timeout(Duration::from_secs(10), async {
+            while channel.core_of(key) != Some(new) {
+                rt::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the channel fetched the new placement");
+        for _ in 0..8 {
+            assert_from(&where_is(&client, key).await, new);
+        }
+        assert_eq!(cluster.hops(), 1, "straight to the new owner");
+        drop(client);
+        drop(channel);
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn calls_without_a_key_go_to_the_shared_port() {
+    rt::test(|| async {
+        let cluster = Cluster::hashed(2).await;
+        let channel = cluster.channel();
+        channel.ready().await.unwrap();
+        let client = Client::new(channel.clone());
+        let reply = client
+            .unary(
+                Request::new(Msg::default()),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+        // It ran where it arrived: core 0, whose address the channel has.
+        assert_from(&reply.into_inner().text, CoreId::new(0));
+        drop(client);
+        drop(channel);
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn group_reports_core_ports_while_serving() {
+    rt::test(|| async {
+        let cluster = Cluster::hashed(2).await;
+        // The ports appear once each server is serving.
+        rt::timeout(Duration::from_secs(10), async {
+            while cluster
+                .group
+                .ids()
+                .any(|id| cluster.group.core_port(id).is_none())
+            {
+                rt::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let ports: Vec<_> = cluster
+            .group
+            .ids()
+            .map(|id| cluster.group.core_port(id))
+            .collect();
+        assert_ne!(ports[0], ports[1]);
+        let group = cluster.group.clone();
+        cluster.stop().await;
+        assert!(group.ids().all(|id| group.core_port(id).is_none()));
+    });
+}

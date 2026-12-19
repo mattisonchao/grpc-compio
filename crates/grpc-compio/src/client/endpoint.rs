@@ -93,6 +93,22 @@ impl Endpoint {
         Ok(Self::with_target(uri, Target::Tcp))
     }
 
+    /// This endpoint on another port of the same host, with the same
+    /// settings. `None` for an endpoint that isn't dialed over TCP.
+    pub(crate) fn with_port(&self, port: u16) -> Option<Endpoint> {
+        if !matches!(self.target, Target::Tcp) {
+            return None;
+        }
+        // `host` keeps the brackets of an IPv6 address.
+        let host = self.uri.host()?;
+        let mut parts = self.uri.clone().into_parts();
+        parts.authority = Some(format!("{host}:{port}").parse().ok()?);
+        Some(Endpoint {
+            uri: Uri::from_parts(parts).ok()?,
+            ..self.clone()
+        })
+    }
+
     fn with_target(uri: Uri, target: Target) -> Self {
         Endpoint {
             uri,

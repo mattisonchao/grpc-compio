@@ -1,0 +1,44 @@
+// The placement service of a grpc-compio server that routes calls by key:
+// how the server places route keys on its cores, and which port reaches
+// each core directly. A client that computes the same placement sends each
+// call to the port of the core that owns its key.
+//
+// A server stamps each call it had to redirect to another core with the
+// response trailer `grpc-compio-placement: <cores>.<version>`, its current
+// placement. A client routing by another number of cores, or an older
+// version, fetches the placement again.
+
+syntax = "proto3";
+
+package grpc_compio.v1;
+
+service Placement {
+  rpc Get(GetPlacementRequest) returns (PlacementReport);
+}
+
+message GetPlacementRequest {}
+
+message PlacementReport {
+  enum Kind {
+    // A placement only the server can compute: send every call to the
+    // shared port.
+    UNKNOWN = 0;
+    // core = jump_hash(mix64(key), cores), as the grpc-compio crate
+    // documents them.
+    HASH = 1;
+    // core = bucket_owners[mix64(key) % len(bucket_owners)].
+    BUCKETS = 2;
+  }
+
+  // The number of cores, N.
+  uint32 cores = 1;
+  // The core that answered.
+  uint32 core = 2;
+  // Each core's own port, by core; 0 for a core without one.
+  repeated uint32 ports = 3;
+  Kind kind = 4;
+  // Changes whenever the placement does.
+  uint64 version = 5;
+  // BUCKETS: the core of each bucket.
+  repeated uint32 bucket_owners = 6;
+}

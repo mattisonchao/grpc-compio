@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! message GetPlacementRequest {}
-//! message Placement {
+//! message PlacementReport {
 //!   uint32 cores = 1;                   // N
 //!   uint32 core = 2;                    // the core that answered
 //!   repeated uint32 ports = 3;          // each core's own port, 0 if none
@@ -16,9 +16,6 @@
 //!   repeated uint32 bucket_owners = 6;  // buckets: the core of each bucket
 //! }
 //! ```
-
-// Until the client side reads reports and stamps.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::sync::Arc;
 use std::task::{Context, Poll};
