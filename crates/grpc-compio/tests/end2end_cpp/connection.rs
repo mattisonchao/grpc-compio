@@ -153,36 +153,33 @@ fn cpp_max_connection_idle() {
 
 /// keep-alive needs a peer that stops answering pings, which only the
 /// simulated network can arrange (a partition).
-#[cfg(grpc_compio_sim)]
+#[cfg(compio_sim)]
 mod sim_only {
-    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::net::{Ipv4Addr, SocketAddr};
 
-    use grpc_compio::rt::sim;
+    use compio_sim::{machine, net};
     use grpc_compio::server::{Listener, ListenerOptions};
 
     use super::*;
-
-    const SERVER: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
-    const CLIENT: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
 
     /// keepalive_timeout.cc: KeepaliveTimeout. The server stops answering
     /// the client's pings; the call fails UNAVAILABLE long before its
     /// deadline. Returns that status.
     async fn keepalive_timeout() -> Status {
         let seen = Seen::default();
-        let addr = SocketAddr::new(SERVER, 50051);
         let service = answers(&seen, Some(Trigger::default()));
-        sim::spawn_on_host(SERVER, async move {
-            let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
+        let server = crate::common::on_host("server", async move {
+            let any = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 50051);
+            let listener = Listener::bind(any, ListenerOptions::new()).await.unwrap();
             let mut builder = Server::builder();
             let _ = builder
                 .add_service(service)
                 .serve_with_listener(listener, std::future::pending())
                 .await;
-        })
-        .detach();
+        });
+        let (addr, server) = (SocketAddr::new(server.ip(), 50051), server.machine());
         rt::sleep(Duration::from_millis(1)).await;
-        sim::spawn_on_host(CLIENT, async move {
+        crate::common::on_host("client", async move {
             let endpoint = Endpoint::from_shared(format!("http://{addr}"))
                 .unwrap()
                 .http2_keep_alive_interval(Duration::from_millis(10))
@@ -195,7 +192,7 @@ mod sim_only {
             while seen.calls.get() == 0 {
                 rt::sleep(Duration::from_millis(1)).await;
             }
-            sim::net::partition(CLIENT, SERVER);
+            net::partition(machine::current().unwrap(), server);
             let started = rt::now();
             let err = calling.await.unwrap().unwrap_err();
             assert_eq!(err.code(), Code::Unavailable, "{err:?}");
@@ -203,8 +200,8 @@ mod sim_only {
             client.inner().close();
             err
         })
+        .join()
         .await
-        .unwrap()
     }
 
     // keepalive_timeout.cc: KeepaliveTimeout
