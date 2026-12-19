@@ -1,0 +1,16 @@
+[package]
+name = "grpc-compio"
+description = "A gRPC framework for the compio runtime (thread-per-core, io_uring), on h2, with an API similar to tonic's"
+readme = "../README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

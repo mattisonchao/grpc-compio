@@ -313,6 +313,7 @@ Plus `grpc_compio::include_proto!("helloworld")`, as in tonic.
 
 - RPC failures are always `Status`, as in tonic.
 - Setup and transport failures (bind, connect, TLS config) are `grpc_compio::transport::Error`, which wraps the source and implements `std::error::Error`.
+- All error types are built with `thiserror`. Each error enum is `#[non_exhaustive]`, so new variants are not breaking changes.
 
 ## Coming in 0.2 (core routing, section 9 of DESIGN.md)
 
