@@ -1,166 +1,126 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic 0.14.11 src/metadata/key.rs for grpc-compio.
-
-use bytes::Bytes;
-use http::header::HeaderName;
 use std::borrow::Borrow;
 use std::error::Error;
 use std::fmt;
 use std::marker::PhantomData;
 use std::str::FromStr;
 
+use bytes::Bytes;
+use http::header::HeaderName;
+
 use super::encoding::{Ascii, Binary, ValueEncoding};
 
-/// Represents a custom metadata field name.
+/// The name of a metadata entry.
 ///
-/// `MetadataKey` is used as the [`MetadataMap`] key.
-///
-/// [`HeaderMap`]: struct.HeaderMap.html
-/// [`MetadataMap`]: struct.MetadataMap.html
+/// Names are lowercase header names. The type parameter fixes which kind of
+/// value the name may carry: names of [`Binary`] entries end in `-bin`,
+/// names of [`Ascii`] entries do not.
 #[derive(Clone, Eq, PartialEq, Hash)]
 #[repr(transparent)]
 pub struct MetadataKey<VE: ValueEncoding> {
-    // Note: There are unsafe transmutes that assume that the memory layout
-    // of MetadataValue is identical to HeaderName
-    pub(crate) inner: http::header::HeaderName,
-    phantom: PhantomData<VE>,
+    // Must stay the only non-zero-sized field: references to a `HeaderName`
+    // are reinterpreted as references to `Self` below.
+    name: HeaderName,
+    encoding: PhantomData<VE>,
 }
 
-/// A possible error when converting a `MetadataKey` from another type.
+/// Returned when bytes are not a valid metadata name for the requested
+/// kind of entry.
 #[derive(Debug, Default)]
 pub struct InvalidMetadataKey {
-    _priv: (),
+    _private: (),
 }
 
-/// An ascii metadata key.
+/// The name of a text entry.
 pub type AsciiMetadataKey = MetadataKey<Ascii>;
-/// A binary metadata key.
+/// The name of a binary (`-bin`) entry.
 pub type BinaryMetadataKey = MetadataKey<Binary>;
 
 impl<VE: ValueEncoding> MetadataKey<VE> {
-    /// Converts a slice of bytes to a `MetadataKey`.
-    ///
-    /// This function normalizes the input.
-    pub fn from_bytes(src: &[u8]) -> Result<Self, InvalidMetadataKey> {
-        match HeaderName::from_bytes(src) {
-            Ok(name) => {
-                if !VE::is_valid_key(name.as_str()) {
-                    return Err(InvalidMetadataKey::new());
-                }
-
-                Ok(MetadataKey {
-                    inner: name,
-                    phantom: PhantomData,
-                })
-            }
-            Err(_) => Err(InvalidMetadataKey::new()),
+    fn from_name(name: HeaderName) -> Self {
+        MetadataKey {
+            name,
+            encoding: PhantomData,
         }
     }
 
-    /// Converts a static string to a `MetadataKey`.
+    /// Parses a name. Uppercase letters are folded to lowercase.
     ///
-    /// This function panics when the static string is a invalid metadata key.
-    ///
-    /// This function requires the static string to only contain lowercase
-    /// characters, numerals and symbols, as per the HTTP/2.0 specification
-    /// and header names internal representation within this library.
-    ///
-    ///
-    /// # Examples
+    /// Fails if the bytes are not a valid header name, or if the `-bin`
+    /// suffix does not match the kind of entry.
     ///
     /// ```
     /// # use grpc_compio::metadata::*;
-    /// // Parsing a metadata key
-    /// let CUSTOM_KEY: &'static str = "custom-key";
+    /// let key = AsciiMetadataKey::from_bytes(b"X-Request-Id").unwrap();
+    /// assert_eq!(key.as_str(), "x-request-id");
     ///
-    /// let a = AsciiMetadataKey::from_bytes(b"custom-key").unwrap();
-    /// let b = AsciiMetadataKey::from_static(CUSTOM_KEY);
-    /// assert_eq!(a, b);
+    /// assert!(AsciiMetadataKey::from_bytes(b"trace-bin").is_err());
+    /// assert!(BinaryMetadataKey::from_bytes(b"trace-bin").is_ok());
+    /// assert!(BinaryMetadataKey::from_bytes(b"has space-bin").is_err());
     /// ```
+    pub fn from_bytes(src: &[u8]) -> Result<Self, InvalidMetadataKey> {
+        match HeaderName::from_bytes(src) {
+            Ok(name) if VE::is_valid_key(name.as_str()) => Ok(Self::from_name(name)),
+            _ => Err(InvalidMetadataKey::new()),
+        }
+    }
+
+    /// Makes a key from a string constant, without allocating.
     ///
-    /// ```should_panic
-    /// # use grpc_compio::metadata::*;
-    /// // Parsing a metadata key that contains invalid symbols(s):
-    /// AsciiMetadataKey::from_static("content{}{}length"); // This line panics!
+    /// # Panics
+    ///
+    /// Panics if `src` is not a valid lowercase header name, or if the
+    /// `-bin` suffix does not match the kind of entry.
+    ///
     /// ```
-    ///
-    /// ```should_panic
     /// # use grpc_compio::metadata::*;
-    /// // Parsing a metadata key that contains invalid uppercase characters.
-    /// let a = AsciiMetadataKey::from_static("foobar");
-    /// let b = AsciiMetadataKey::from_static("FOOBAR"); // This line panics!
-    /// ```
-    ///
-    /// ```should_panic
-    /// # use grpc_compio::metadata::*;
-    /// // Parsing a -bin metadata key as an Ascii key.
-    /// let b = AsciiMetadataKey::from_static("hello-bin"); // This line panics!
+    /// let key = BinaryMetadataKey::from_static("checksum-bin");
+    /// assert_eq!(key, "checksum-bin");
     /// ```
     ///
     /// ```should_panic
     /// # use grpc_compio::metadata::*;
-    /// // Parsing a non-bin metadata key as an Binary key.
-    /// let b = BinaryMetadataKey::from_static("hello"); // This line panics!
+    /// let wrong_kind = AsciiMetadataKey::from_static("checksum-bin");
     /// ```
     pub fn from_static(src: &'static str) -> Self {
         let name = HeaderName::from_static(src);
-        if !VE::is_valid_key(name.as_str()) {
-            panic!("invalid metadata key")
-        }
-
-        MetadataKey {
-            inner: name,
-            phantom: PhantomData,
-        }
+        assert!(
+            VE::is_valid_key(name.as_str()),
+            "metadata key {src:?} does not fit this kind of entry"
+        );
+        Self::from_name(name)
     }
 
-    /// Returns a `str` representation of the metadata key.
-    ///
-    /// The returned string will always be lower case.
+    /// Returns the name as a string slice.
     #[inline]
     pub fn as_str(&self) -> &str {
-        self.inner.as_str()
+        self.name.as_str()
     }
 
-    /// Converts a HeaderName reference to a MetadataKey. This method assumes
-    /// that the caller has made sure that the header name has the correct
-    /// "-bin" or non-"-bin" suffix, it does not validate its input.
+    /// Views a header name as a metadata key without checking the suffix.
     #[inline]
+    #[allow(unsafe_code)]
     pub(crate) fn unchecked_from_header_name_ref(header_name: &HeaderName) -> &Self {
+        // SAFETY: `Self` is `repr(transparent)` over `HeaderName` (the other
+        // field is zero-sized), so both types share one layout.
         unsafe { &*(header_name as *const HeaderName as *const Self) }
     }
 
-    /// Converts a HeaderName reference to a MetadataKey. This method assumes
-    /// that the caller has made sure that the header name has the correct
-    /// "-bin" or non-"-bin" suffix, it does not validate its input.
+    /// Wraps a header name without checking the suffix.
     #[inline]
     pub(crate) fn unchecked_from_header_name(name: HeaderName) -> Self {
-        MetadataKey {
-            inner: name,
-            phantom: PhantomData,
-        }
+        Self::from_name(name)
+    }
+
+    /// Unwraps the underlying header name.
+    #[inline]
+    pub(crate) fn into_header_name(self) -> HeaderName {
+        self.name
+    }
+
+    /// Borrows the underlying header name.
+    #[inline]
+    pub(crate) fn as_header_name(&self) -> &HeaderName {
+        &self.name
     }
 }
 
@@ -168,7 +128,7 @@ impl<VE: ValueEncoding> FromStr for MetadataKey<VE> {
     type Err = InvalidMetadataKey;
 
     fn from_str(s: &str) -> Result<Self, InvalidMetadataKey> {
-        MetadataKey::from_bytes(s.as_bytes()).map_err(|_| InvalidMetadataKey::new())
+        Self::from_bytes(s.as_bytes())
     }
 }
 
@@ -191,112 +151,94 @@ impl<VE: ValueEncoding> Borrow<str> for MetadataKey<VE> {
 }
 
 impl<VE: ValueEncoding> fmt::Debug for MetadataKey<VE> {
-    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.as_str(), fmt)
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
     }
 }
 
 impl<VE: ValueEncoding> fmt::Display for MetadataKey<VE> {
-    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self.as_str(), fmt)
-    }
-}
-
-impl InvalidMetadataKey {
-    #[doc(hidden)]
-    pub fn new() -> InvalidMetadataKey {
-        Self::default()
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
 impl<'a, VE: ValueEncoding> From<&'a MetadataKey<VE>> for MetadataKey<VE> {
-    fn from(src: &'a MetadataKey<VE>) -> MetadataKey<VE> {
-        src.clone()
+    fn from(key: &'a MetadataKey<VE>) -> Self {
+        key.clone()
     }
 }
 
 impl<VE: ValueEncoding> From<MetadataKey<VE>> for Bytes {
     #[inline]
-    fn from(name: MetadataKey<VE>) -> Bytes {
-        Bytes::copy_from_slice(name.inner.as_ref())
+    fn from(key: MetadataKey<VE>) -> Bytes {
+        Bytes::copy_from_slice(key.as_str().as_bytes())
     }
 }
 
 impl<'a, VE: ValueEncoding> PartialEq<&'a MetadataKey<VE>> for MetadataKey<VE> {
     #[inline]
     fn eq(&self, other: &&'a MetadataKey<VE>) -> bool {
-        *self == **other
+        self == *other
     }
 }
 
 impl<VE: ValueEncoding> PartialEq<MetadataKey<VE>> for &MetadataKey<VE> {
     #[inline]
     fn eq(&self, other: &MetadataKey<VE>) -> bool {
-        *other == *self
+        *self == other
     }
 }
 
+/// Compares with a string the way header names compare: ASCII case is
+/// ignored.
+///
+/// ```
+/// # use grpc_compio::metadata::*;
+/// let key = AsciiMetadataKey::from_static("x-tenant");
+/// assert!(key == *"X-Tenant");
+/// assert!(key != *"x-tenant-id");
+/// ```
 impl<VE: ValueEncoding> PartialEq<str> for MetadataKey<VE> {
-    /// Performs a case-insensitive comparison of the string against the header
-    /// name
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let content_length = AsciiMetadataKey::from_static("content-length");
-    ///
-    /// assert_eq!(content_length, "content-length");
-    /// assert_eq!(content_length, "Content-Length");
-    /// assert_ne!(content_length, "content length");
-    /// ```
     #[inline]
     fn eq(&self, other: &str) -> bool {
-        self.inner.eq(other)
+        self.name == *other
     }
 }
 
+/// See the comparison of a key with `str`.
 impl<VE: ValueEncoding> PartialEq<MetadataKey<VE>> for str {
-    /// Performs a case-insensitive comparison of the string against the header
-    /// name
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use grpc_compio::metadata::*;
-    /// let content_length = AsciiMetadataKey::from_static("content-length");
-    ///
-    /// assert_eq!(content_length, "content-length");
-    /// assert_eq!(content_length, "Content-Length");
-    /// assert_ne!(content_length, "content length");
-    /// ```
     #[inline]
     fn eq(&self, other: &MetadataKey<VE>) -> bool {
-        other.inner == *self
+        other == self
     }
 }
 
+/// See the comparison of a key with `str`.
 impl<'a, VE: ValueEncoding> PartialEq<&'a str> for MetadataKey<VE> {
-    /// Performs a case-insensitive comparison of the string against the header
-    /// name
     #[inline]
     fn eq(&self, other: &&'a str) -> bool {
         *self == **other
     }
 }
 
+/// See the comparison of a key with `str`.
 impl<VE: ValueEncoding> PartialEq<MetadataKey<VE>> for &str {
-    /// Performs a case-insensitive comparison of the string against the header
-    /// name
     #[inline]
     fn eq(&self, other: &MetadataKey<VE>) -> bool {
-        *other == *self
+        *other == **self
+    }
+}
+
+impl InvalidMetadataKey {
+    /// Makes a new error value.
+    pub fn new() -> InvalidMetadataKey {
+        InvalidMetadataKey { _private: () }
     }
 }
 
 impl fmt::Display for InvalidMetadataKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid gRPC metadata key name")
+        f.write_str("invalid gRPC metadata key")
     }
 }
 
@@ -304,27 +246,48 @@ impl Error for InvalidMetadataKey {}
 
 #[cfg(test)]
 mod tests {
-    use super::{AsciiMetadataKey, BinaryMetadataKey};
+    use super::*;
 
     #[test]
-    fn test_from_bytes_binary() {
-        assert!(BinaryMetadataKey::from_bytes(b"").is_err());
-        assert!(BinaryMetadataKey::from_bytes(b"\xFF").is_err());
-        assert!(BinaryMetadataKey::from_bytes(b"abc").is_err());
-        assert_eq!(
-            BinaryMetadataKey::from_bytes(b"abc-bin").unwrap().as_str(),
-            "abc-bin"
-        );
+    fn text_keys_reject_bad_names_and_the_bin_suffix() {
+        for bad in [&b""[..], b"\x80", b"a:b", b"tab\tname", b"blob-bin"] {
+            assert!(AsciiMetadataKey::from_bytes(bad).is_err(), "{bad:?}");
+        }
+        let key = AsciiMetadataKey::from_bytes(b"blob").unwrap();
+        assert_eq!(key.as_str(), "blob");
     }
 
     #[test]
-    fn test_from_bytes_ascii() {
-        assert!(AsciiMetadataKey::from_bytes(b"").is_err());
-        assert!(AsciiMetadataKey::from_bytes(b"\xFF").is_err());
-        assert_eq!(
-            AsciiMetadataKey::from_bytes(b"abc").unwrap().as_str(),
-            "abc"
-        );
-        assert!(AsciiMetadataKey::from_bytes(b"abc-bin").is_err());
+    fn binary_keys_need_the_bin_suffix() {
+        for bad in [&b""[..], b"\x80-bin", b"blob", b"blob-binary"] {
+            assert!(BinaryMetadataKey::from_bytes(bad).is_err(), "{bad:?}");
+        }
+        let key = BinaryMetadataKey::from_bytes(b"Blob-Bin").unwrap();
+        assert_eq!(key.as_str(), "blob-bin");
+    }
+
+    #[test]
+    fn parsing_and_display_agree() {
+        let key: AsciiMetadataKey = "x-zone".parse().unwrap();
+        assert_eq!(key.to_string(), "x-zone");
+        assert_eq!(format!("{key:?}"), "\"x-zone\"");
+        assert_eq!(Bytes::from(key.clone()), Bytes::from_static(b"x-zone"));
+        assert_eq!(AsciiMetadataKey::from(&key), key);
+        assert!("x-zone" == key);
+        let by_ref = &key;
+        assert!(by_ref == key);
+        assert!(key == by_ref);
+    }
+
+    #[test]
+    #[should_panic]
+    fn static_binary_key_needs_suffix() {
+        BinaryMetadataKey::from_static("plain");
+    }
+
+    #[test]
+    fn errors_are_printable() {
+        let err = "bad key".parse::<AsciiMetadataKey>().unwrap_err();
+        assert!(!err.to_string().is_empty());
     }
 }

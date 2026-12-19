@@ -2076,14 +2076,15 @@ mod into_metadata_key {
             val: MetadataValue<VE>,
         ) -> Option<MetadataValue<VE>> {
             map.headers
-                .insert(self.inner, val.into_header_value())
+                .insert(self.into_header_name(), val.into_header_value())
                 .map(MetadataValue::unchecked_from_header_value)
         }
 
         #[doc(hidden)]
         #[inline]
         fn append(self, map: &mut MetadataMap, val: MetadataValue<VE>) -> bool {
-            map.headers.append(self.inner, val.into_header_value())
+            map.headers
+                .append(self.into_header_name(), val.into_header_value())
         }
     }
 
@@ -2098,13 +2099,14 @@ mod into_metadata_key {
             val: MetadataValue<VE>,
         ) -> Option<MetadataValue<VE>> {
             map.headers
-                .insert(&self.inner, val.into_header_value())
+                .insert(self.as_header_name(), val.into_header_value())
                 .map(MetadataValue::unchecked_from_header_value)
         }
         #[doc(hidden)]
         #[inline]
         fn append(self, map: &mut MetadataMap, val: MetadataValue<VE>) -> bool {
-            map.headers.append(&self.inner, val.into_header_value())
+            map.headers
+                .append(self.as_header_name(), val.into_header_value())
         }
     }
 
@@ -2122,7 +2124,7 @@ mod into_metadata_key {
             let key = MetadataKey::<VE>::from_static(self);
 
             map.headers
-                .insert(key.inner, val.into_header_value())
+                .insert(key.into_header_name(), val.into_header_value())
                 .map(MetadataValue::unchecked_from_header_value)
         }
         #[doc(hidden)]
@@ -2131,7 +2133,8 @@ mod into_metadata_key {
             // Perform name validation
             let key = MetadataKey::<VE>::from_static(self);
 
-            map.headers.append(key.inner, val.into_header_value())
+            map.headers
+                .append(key.into_header_name(), val.into_header_value())
         }
     }
 
@@ -2180,7 +2183,7 @@ mod as_metadata_key {
         #[inline]
         fn get(self, map: &MetadataMap) -> Option<&MetadataValue<VE>> {
             map.headers
-                .get(self.inner)
+                .get(self.into_header_name())
                 .map(MetadataValue::unchecked_from_header_value_ref)
         }
 
@@ -2188,14 +2191,14 @@ mod as_metadata_key {
         #[inline]
         fn get_mut(self, map: &mut MetadataMap) -> Option<&mut MetadataValue<VE>> {
             map.headers
-                .get_mut(self.inner)
+                .get_mut(self.into_header_name())
                 .map(MetadataValue::unchecked_from_mut_header_value_ref)
         }
 
         #[doc(hidden)]
         #[inline]
         fn get_all(self, map: &MetadataMap) -> Option<GetAll<'_, HeaderValue>> {
-            Some(map.headers.get_all(self.inner))
+            Some(map.headers.get_all(self.into_header_name()))
         }
 
         #[doc(hidden)]
@@ -2204,14 +2207,14 @@ mod as_metadata_key {
             self,
             map: &mut MetadataMap,
         ) -> Result<Entry<'_, HeaderValue>, InvalidMetadataKey> {
-            Ok(map.headers.entry(self.inner))
+            Ok(map.headers.entry(self.into_header_name()))
         }
 
         #[doc(hidden)]
         #[inline]
         fn remove(self, map: &mut MetadataMap) -> Option<MetadataValue<VE>> {
             map.headers
-                .remove(self.inner)
+                .remove(self.into_header_name())
                 .map(MetadataValue::unchecked_from_header_value)
         }
     }
@@ -2223,7 +2226,7 @@ mod as_metadata_key {
         #[inline]
         fn get(self, map: &MetadataMap) -> Option<&MetadataValue<VE>> {
             map.headers
-                .get(&self.inner)
+                .get(self.as_header_name())
                 .map(MetadataValue::unchecked_from_header_value_ref)
         }
 
@@ -2231,14 +2234,14 @@ mod as_metadata_key {
         #[inline]
         fn get_mut(self, map: &mut MetadataMap) -> Option<&mut MetadataValue<VE>> {
             map.headers
-                .get_mut(&self.inner)
+                .get_mut(self.as_header_name())
                 .map(MetadataValue::unchecked_from_mut_header_value_ref)
         }
 
         #[doc(hidden)]
         #[inline]
         fn get_all(self, map: &MetadataMap) -> Option<GetAll<'_, HeaderValue>> {
-            Some(map.headers.get_all(&self.inner))
+            Some(map.headers.get_all(self.as_header_name()))
         }
 
         #[doc(hidden)]
@@ -2247,14 +2250,14 @@ mod as_metadata_key {
             self,
             map: &mut MetadataMap,
         ) -> Result<Entry<'_, HeaderValue>, InvalidMetadataKey> {
-            Ok(map.headers.entry(&self.inner))
+            Ok(map.headers.entry(self.as_header_name()))
         }
 
         #[doc(hidden)]
         #[inline]
         fn remove(self, map: &mut MetadataMap) -> Option<MetadataValue<VE>> {
             map.headers
-                .remove(&self.inner)
+                .remove(self.as_header_name())
                 .map(MetadataValue::unchecked_from_header_value)
         }
     }
@@ -2474,7 +2477,7 @@ mod as_encoding_agnostic_metadata_key {
         #[doc(hidden)]
         #[inline]
         fn contains_key(&self, map: &MetadataMap) -> bool {
-            map.headers.contains_key(&self.inner)
+            map.headers.contains_key(self.as_header_name())
         }
     }
 
@@ -2484,7 +2487,7 @@ mod as_encoding_agnostic_metadata_key {
         #[doc(hidden)]
         #[inline]
         fn contains_key(&self, map: &MetadataMap) -> bool {
-            map.headers.contains_key(&self.inner)
+            map.headers.contains_key(self.as_header_name())
         }
     }
 
