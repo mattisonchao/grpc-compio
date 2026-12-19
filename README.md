@@ -66,7 +66,7 @@ Grouped as in gRPC's own guides.
 | Client core routing (`CoreAwareChannel`) | Supported |
 | Service config, retry, hedging, retry throttling, channel idle | Supported |
 | Call, composite and local credentials, certificate reloading, authorization policy (static RBAC) | Supported |
-| OpenTelemetry metrics, channelz, binary logging, custom backend metrics (ORCA) | Planned |
+| Observability: OpenTelemetry metrics (gRFC A66, `grpc-compio-otel`), logging and binary logging (`grpc-compio-logging`), channelz and the admin service (`grpc-compio-channelz`), custom backend metrics (ORCA, `grpc-compio-orca`) | Supported |
 | More load-balancing policies (weighted round robin, ring hash, least request, outlier detection) | Planned |
 | xDS | Planned |
 
@@ -74,12 +74,12 @@ Grouped as in gRPC's own guides.
 
 ```toml
 [dependencies]
-grpc-compio = "0.3"
+grpc-compio = "0.4"
 compio = { version = "0.19", features = ["macros"] }
 prost = "0.14"
 
 [build-dependencies]
-grpc-compio-build = "0.3"
+grpc-compio-build = "0.4"
 ```
 
 Optional features of `grpc-compio`: `tls` (rustls), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use. `client` and `server` are on by default; to build one side only, set `default-features = false` and list `client` or `server` with `prost`, `io-uring` and `polling`. See [cargo features](skills/reference/cargo-features.md).
