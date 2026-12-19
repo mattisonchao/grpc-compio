@@ -666,6 +666,7 @@ impl Builder {
             }
         }
         let _defer_guard = self.setup(&mut config)?;
+        use_vendored_protoc(&mut config)?;
         config.compile_protos(protos, includes)?;
         Ok(())
     }
@@ -823,4 +824,20 @@ impl Drop for Defer {
     fn drop(&mut self) {
         NON_PATH_TYPE_ALLOWLIST.set(DEFAULT_NON_PATH_TYPE_ALLOWLIST);
     }
+}
+
+/// Points `config` at the `protoc` bundled with this crate, unless the
+/// `PROTOC` environment variable names one.
+fn use_vendored_protoc(config: &mut Config) -> io::Result<()> {
+    if std::env::var_os("PROTOC").is_some() {
+        return Ok(());
+    }
+    let protoc = protoc_bin_vendored::protoc_bin_path().map_err(io::Error::other)?;
+    let include = protoc_bin_vendored::include_path().map_err(io::Error::other)?;
+    config.protoc_executable(protoc);
+    // The well-known types, such as `google/protobuf/empty.proto`.
+    let mut arg = OsString::from("--proto_path=");
+    arg.push(include);
+    config.protoc_arg(arg);
+    Ok(())
 }

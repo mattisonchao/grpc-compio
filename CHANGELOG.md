@@ -10,3 +10,4 @@ All notable changes are recorded here. The crates share one version.
 - Core types forked from tonic 0.14.11 without `Send` bounds, tower, hyper or a tokio runtime: `MetadataMap` and friends, `Status`/`Code`, `Request`/`Response`/`Extensions`, `CancellationHandle`. New on `Request`: `deadline`, `set_wait_for_ready`/`wait_for_ready`, and transport-neutral `local_addr`/`remote_addr`.
 - `include_proto!` and the `codegen` module of re-exports used by generated code.
 - `grpc-compio-build`, forked from tonic-build and tonic-prost-build 0.14.11: `configure().build_server(..).codec_path(..).compile_protos(..)` generates, per service, a trait of native `async fn` methods with no `Send` bounds (associated stream types for streaming responses) and a `FooServer<T>` implementing `NamedService` and `Service`.
+- `grpc-compio-build` uses a vendored `protoc` (`protoc-bin-vendored`), so no system `protoc` is needed; `PROTOC` overrides it.

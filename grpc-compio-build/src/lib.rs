@@ -60,6 +60,13 @@
 //!
 //! Client generation is not supported yet.
 //!
+//! # `protoc`
+//!
+//! A `protoc` binary from the [`protoc-bin-vendored`] crate is used, so no
+//! system `protoc` is needed. Set the `PROTOC` environment variable to use
+//! another one. The vendored binary covers Linux (x86, x86_64, aarch64, ppc64le,
+//! s390x), macOS and Windows.
+//!
 //! # Other codecs
 //!
 //! The generated code uses `grpc_compio::codec::ProstCodec` unless
@@ -69,6 +76,7 @@
 //!
 //! [grpc-compio]: https://docs.rs/grpc-compio
 //! [`prost-build`]: https://docs.rs/prost-build
+//! [`protoc-bin-vendored`]: https://docs.rs/protoc-bin-vendored
 
 #![recursion_limit = "256"]
 
