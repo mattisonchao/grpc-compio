@@ -21,6 +21,7 @@
 mod bucket;
 mod group;
 mod placement;
+#[cfg(feature = "server")]
 pub(crate) mod redirect;
 
 pub use bucket::{BucketPlacement, BucketTable};

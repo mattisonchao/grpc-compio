@@ -43,6 +43,7 @@ impl Outbox {
         self.queued >= QUEUE_LIMIT
     }
 
+    #[cfg(any(feature = "server", test))]
     pub(crate) fn is_empty(&self) -> bool {
         self.queued == 0
     }

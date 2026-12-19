@@ -123,6 +123,7 @@ impl CompressionEncoding {
     /// Chooses how to compress what we send: the first encoding in the
     /// peer's `grpc-accept-encoding` list that we have enabled. `None` means
     /// send uncompressed.
+    #[cfg(any(feature = "server", test))]
     pub(crate) fn from_accept_encoding_header(
         headers: &HeaderMap,
         enabled: EnabledCompressionEncodings,

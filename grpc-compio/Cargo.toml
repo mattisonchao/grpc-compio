@@ -11,7 +11,12 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-default = ["prost", "io-uring", "polling"]
+default = ["client", "server", "prost", "io-uring", "polling"]
+# The client (channels, endpoints, balancing, generated clients) and the
+# server (listeners, the server builder, generated servers). Shared types
+# (Status, metadata, codecs, Request and Response) build with either.
+client = ["dep:serde_json"]
+server = []
 # compio drivers. With both on Linux, compio uses io_uring and falls back to
 # polling where io_uring is unavailable. macOS uses polling (kqueue).
 io-uring = ["compio/io-uring"]
@@ -38,7 +43,7 @@ http.workspace = true
 percent-encoding.workspace = true
 prost = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
-serde_json.workspace = true
+serde_json = { workspace = true, optional = true }
 socket2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

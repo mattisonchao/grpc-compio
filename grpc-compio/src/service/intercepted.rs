@@ -3,9 +3,14 @@
 use std::fmt;
 use std::rc::Rc;
 
-use super::{CallType, Interceptor};
+#[cfg(feature = "server")]
+use super::CallType;
+use super::Interceptor;
+#[cfg(feature = "client")]
 use crate::client::{ClientStream, GrpcService};
+#[cfg(feature = "server")]
 use crate::metadata::MetadataMap;
+#[cfg(feature = "server")]
 use crate::server::{Call, NamedService, Service};
 use crate::{Request, Status};
 
@@ -94,10 +99,12 @@ impl<S: fmt::Debug, I> fmt::Debug for InterceptedService<S, I> {
     }
 }
 
+#[cfg(feature = "server")]
 impl<S: NamedService, I> NamedService for InterceptedService<S, I> {
     const NAME: &'static str = S::NAME;
 }
 
+#[cfg(feature = "server")]
 impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
     fn call_type(&self, method: &str) -> Option<CallType> {
         self.inner.call_type(method)
@@ -119,6 +126,7 @@ impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
     }
 }
 
+#[cfg(feature = "client")]
 impl<S: GrpcService, I: Interceptor> GrpcService for InterceptedService<S, I> {
     async fn call(
         &self,

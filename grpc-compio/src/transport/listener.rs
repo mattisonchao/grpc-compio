@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 use super::conn::Conn;
+#[cfg(feature = "client")]
 use crate::client::Endpoint;
 use crate::request::ConnectInfo;
 use crate::rt;
@@ -70,6 +71,7 @@ enum Inner {
     Tcp(rt::TcpListener),
     #[cfg(unix)]
     Unix(super::unix::UnixListener),
+    #[cfg(feature = "client")]
     InProcess(super::in_process::InProcessListener),
 }
 
@@ -144,6 +146,7 @@ impl Listener {
     /// let channel = endpoint.connect_lazy();
     /// # }
     /// ```
+    #[cfg(feature = "client")]
     pub fn in_process() -> (Listener, Endpoint) {
         let listener = super::in_process::InProcessListener::new();
         let endpoint = Endpoint::in_process(listener.id());
@@ -171,6 +174,7 @@ impl Listener {
                 io::ErrorKind::Unsupported,
                 "a Unix socket listener has no socket address",
             )),
+            #[cfg(feature = "client")]
             Inner::InProcess(_) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "an in-process listener has no socket address",
@@ -202,6 +206,7 @@ impl Listener {
             Inner::Unix(listener) => {
                 Ok((Conn::Unix(listener.accept().await?), ConnectInfo::default()))
             }
+            #[cfg(feature = "client")]
             Inner::InProcess(listener) => Ok((
                 Conn::InProcess(listener.accept().await?),
                 ConnectInfo::default(),

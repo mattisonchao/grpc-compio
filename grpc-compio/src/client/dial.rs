@@ -91,6 +91,7 @@ async fn dial_in(
                 .map_err(|e| unavailable(format!("dial unix:{}: {e}", path.display())))?;
             secure(stream, endpoint, None).await?
         }
+        #[cfg(feature = "server")]
         Target::InProcess(id) => {
             let stream = crate::transport::in_process::connect(*id)
                 .map_err(|e| unavailable(format!("dial in-process listener {id}: {e}")))?;

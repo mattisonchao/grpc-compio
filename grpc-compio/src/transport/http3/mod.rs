@@ -5,7 +5,9 @@
 //! request stream implements the crate's server-stream boundary. TLS comes
 //! from the `tls` feature's configurations, with ALPN `h3`.
 
+#[cfg(feature = "server")]
 mod server;
+#[cfg(feature = "server")]
 mod stream;
 
 /// The ALPN protocol of HTTP/3.

@@ -9,12 +9,20 @@ use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, ready};
+#[cfg(feature = "server")]
 use std::time::Duration;
 
+#[cfg(feature = "client")]
+use rustls::ClientConfig;
+use rustls::RootCertStore;
+#[cfg(feature = "server")]
+use rustls::ServerConfig;
+#[cfg(feature = "client")]
+use rustls::pki_types::ServerName;
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+#[cfg(feature = "server")]
 use rustls::server::WebPkiClientVerifier;
-use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::Error;
@@ -27,6 +35,7 @@ pub(crate) const MISSING_ALPN: &str =
     "credentials: cannot check peer: missing selected ALPN property";
 
 /// How long a client has to finish the TLS handshake. Default 10 s.
+#[cfg(feature = "server")]
 const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The peer's certificate chain, leaf first, as the server got it in the TLS
@@ -127,6 +136,7 @@ impl Identity {
 /// let tls = ServerTlsConfig::new().identity(Identity::from_pem(cert, key));
 /// # }
 /// ```
+#[cfg(feature = "server")]
 #[derive(Debug, Clone, Default)]
 pub struct ServerTlsConfig {
     identity: Option<Identity>,
@@ -135,6 +145,7 @@ pub struct ServerTlsConfig {
     timeout: Option<Duration>,
 }
 
+#[cfg(feature = "server")]
 impl ServerTlsConfig {
     /// Settings with no identity yet.
     pub fn new() -> Self {
@@ -201,12 +212,14 @@ impl ServerTlsConfig {
 }
 
 /// A server's TLS, ready to accept.
+#[cfg(feature = "server")]
 #[derive(Clone)]
 pub(crate) struct ServerTls {
     acceptor: tokio_rustls::TlsAcceptor,
     timeout: Duration,
 }
 
+#[cfg(feature = "server")]
 impl fmt::Debug for ServerTls {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ServerTls")
@@ -215,6 +228,7 @@ impl fmt::Debug for ServerTls {
     }
 }
 
+#[cfg(feature = "server")]
 impl ServerTls {
     /// The rustls configuration, for QUIC, with ALPN `protocol` instead of
     /// `h2`.
@@ -314,6 +328,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for TlsIo<S> {
 ///     .domain_name("example.com");
 /// # }
 /// ```
+#[cfg(feature = "client")]
 #[derive(Debug, Clone, Default)]
 pub struct ClientTlsConfig {
     domain_name: Option<String>,
@@ -321,6 +336,7 @@ pub struct ClientTlsConfig {
     identity: Option<Identity>,
 }
 
+#[cfg(feature = "client")]
 impl ClientTlsConfig {
     /// Settings that trust no CA yet.
     pub fn new() -> Self {
@@ -382,12 +398,14 @@ impl ClientTlsConfig {
 }
 
 /// A client's TLS, ready to dial.
+#[cfg(feature = "client")]
 #[derive(Clone)]
 pub(crate) struct ClientTls {
     connector: tokio_rustls::TlsConnector,
     server_name: ServerName<'static>,
 }
 
+#[cfg(feature = "client")]
 impl fmt::Debug for ClientTls {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ClientTls")
@@ -396,7 +414,7 @@ impl fmt::Debug for ClientTls {
     }
 }
 
-#[cfg(all(feature = "http3", not(grpc_compio_sim)))]
+#[cfg(all(feature = "client", feature = "http3", not(grpc_compio_sim)))]
 impl ClientTls {
     /// The rustls configuration, for QUIC, with ALPN `protocol` instead of
     /// `h2`.
@@ -412,6 +430,7 @@ impl ClientTls {
     }
 }
 
+#[cfg(feature = "client")]
 impl ClientTls {
     /// The client's half of the handshake on `io`, then the ALPN check: a
     /// server that did not pick HTTP/2 fails the dial, as in grpc-go. Also

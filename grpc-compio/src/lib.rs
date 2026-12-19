@@ -67,6 +67,7 @@
 #[allow(dead_code)] // Includes client-side helpers.
 pub mod metadata;
 
+#[cfg(feature = "client")]
 pub mod client;
 pub mod codec;
 #[doc(hidden)]
@@ -74,6 +75,7 @@ pub mod codegen;
 pub mod routing;
 #[doc(hidden)]
 pub mod rt;
+#[cfg(feature = "server")]
 pub mod server;
 pub mod service;
 pub mod transport;

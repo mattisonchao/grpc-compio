@@ -1,14 +1,17 @@
 //! Call observers: sync hooks at the start and end of each call on a
 //! server, for metrics and tracing.
 
-use std::fmt;
 use std::net::SocketAddr;
-use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(feature = "server")]
+use std::{fmt, rc::Rc, time::Instant};
 
+use crate::Status;
 use crate::metadata::MetadataMap;
+#[cfg(feature = "server")]
 use crate::request::{CallArrived, ConnectInfo};
-use crate::{Status, rt};
+#[cfg(feature = "server")]
+use crate::rt;
 
 /// Sees every call a server serves start, and makes a [`CallSpan`] that
 /// sees its messages and its end. Set with
@@ -134,22 +137,26 @@ impl CallType {
 }
 
 /// A `CallObserver` behind a pointer, so the server isn't generic over it.
+#[cfg(feature = "server")]
 trait DynObserver {
     fn start(&self, call: &CallInfo<'_>) -> Box<dyn DynSpan>;
 }
 
+#[cfg(feature = "server")]
 impl<O: CallObserver> DynObserver for O {
     fn start(&self, call: &CallInfo<'_>) -> Box<dyn DynSpan> {
         Box::new(self.on_start(call))
     }
 }
 
+#[cfg(feature = "server")]
 trait DynSpan {
     fn received(&self);
     fn sent(&self);
     fn end(self: Box<Self>, status: &Status, elapsed: Duration);
 }
 
+#[cfg(feature = "server")]
 impl<S: CallSpan> DynSpan for S {
     fn received(&self) {
         self.on_message_received();
@@ -165,9 +172,11 @@ impl<S: CallSpan> DynSpan for S {
 }
 
 /// A server's observer, if it has one.
+#[cfg(feature = "server")]
 #[derive(Clone, Default)]
 pub(crate) struct Observer(Option<Rc<dyn DynObserver>>);
 
+#[cfg(feature = "server")]
 impl fmt::Debug for Observer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(if self.0.is_some() {
@@ -178,6 +187,7 @@ impl fmt::Debug for Observer {
     }
 }
 
+#[cfg(feature = "server")]
 impl Observer {
     pub(crate) fn new(observer: impl CallObserver) -> Self {
         Observer(Some(Rc::new(observer)))
@@ -218,11 +228,13 @@ impl Observer {
 
 /// A call an observer follows. Ends it exactly once: with `end`, or as
 /// `Cancelled` when dropped before that.
+#[cfg(feature = "server")]
 pub(crate) struct ObservedCall {
     span: Option<Box<dyn DynSpan>>,
     start: Instant,
 }
 
+#[cfg(feature = "server")]
 impl ObservedCall {
     pub(crate) fn received(&self) {
         if let Some(span) = &self.span {
@@ -247,6 +259,7 @@ impl ObservedCall {
     }
 }
 
+#[cfg(feature = "server")]
 impl Drop for ObservedCall {
     fn drop(&mut self) {
         if self.span.is_some() {

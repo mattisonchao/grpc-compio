@@ -32,6 +32,7 @@ impl<I> TrackedIo<I> {
     }
 
     /// Set once anything has been read: the peer has spoken.
+    #[cfg(feature = "client")]
     pub(crate) fn has_read(&self) -> Rc<Cell<bool>> {
         self.has_read.clone()
     }

@@ -39,6 +39,7 @@ pub(crate) enum Target {
     #[cfg(unix)]
     Unix(PathBuf),
     /// The in-process listener with this id, on the current thread.
+    #[cfg(feature = "server")]
     InProcess(u64),
 }
 
@@ -135,6 +136,7 @@ impl Endpoint {
     }
 
     /// The endpoint of the in-process listener `id`.
+    #[cfg(feature = "server")]
     pub(crate) fn in_process(id: u64) -> Self {
         Self::with_target(Uri::from_static("http://in-process"), Target::InProcess(id))
     }

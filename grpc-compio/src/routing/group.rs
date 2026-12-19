@@ -171,6 +171,7 @@ impl CoreGroup {
 
     /// Identifies the group: the same for every clone, different from any
     /// other group alive at the same time.
+    #[cfg(feature = "server")]
     pub(crate) fn id(&self) -> usize {
         Arc::as_ptr(&self.inner) as usize
     }
