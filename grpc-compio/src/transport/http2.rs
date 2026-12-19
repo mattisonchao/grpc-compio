@@ -4,7 +4,7 @@ use std::task::{Context, Poll, ready};
 
 use bytes::Bytes;
 use h2::server::SendResponse;
-use h2::{Reason, RecvStream, SendStream};
+use h2::{RecvStream, SendStream};
 use http::{HeaderMap, Response};
 
 use super::stream::{ServerStream, StreamGone};
@@ -81,13 +81,5 @@ impl ServerStream for H2ServerStream {
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
         let sending = self.sending.as_mut().ok_or(StreamGone)?;
         sending.send_trailers(trailers).map_err(|_| StreamGone)
-    }
-
-    fn cancel(&mut self) {
-        match (&mut self.sending, &mut self.respond) {
-            (Some(sending), _) => sending.send_reset(Reason::CANCEL),
-            (None, Some(respond)) => respond.send_reset(Reason::CANCEL),
-            (None, None) => {}
-        }
     }
 }

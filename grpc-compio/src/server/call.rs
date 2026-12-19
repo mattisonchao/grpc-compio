@@ -78,6 +78,8 @@ pub(crate) struct CallState<S: ServerStream> {
     outgoing: Option<Chunk>,
     /// The waker of the handler's send, woken when its message has gone.
     sender: Option<Waker>,
+    /// The call has ended: reads and sends fail from now on.
+    finished: bool,
     /// The status of the first read or send that failed; it ends the call.
     failed: Option<Status>,
 }
@@ -95,6 +97,7 @@ impl<S: ServerStream> CallState<S> {
             initial_metadata: HeaderMap::new(),
             outgoing: None,
             sender: None,
+            finished: false,
             failed: None,
         }
     }
@@ -160,6 +163,9 @@ impl<S: ServerStream> CallState<S> {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Option<Bytes>, Status>> {
+        if self.finished {
+            return Poll::Ready(Err(Status::cancelled("the call has ended")));
+        }
         let next = match self.deframer.take_message() {
             Ok(None) if !self.body_ended => {
                 self.release(true);
@@ -208,6 +214,16 @@ impl<S: ServerStream> CallState<S> {
         self.initial_metadata = metadata;
     }
 
+    /// Request bytes received and not yet taken by the handler.
+    pub(crate) fn buffered(&self) -> usize {
+        self.deframer.buffered()
+    }
+
+    /// The client has sent its last message and every message has been taken.
+    pub(crate) fn is_end_stream(&self) -> bool {
+        self.body_ended && self.deframer.buffered() == 0
+    }
+
     pub(crate) fn set_max_message_len(&mut self, len: usize) {
         self.deframer.set_max_len(len);
     }
@@ -228,7 +244,10 @@ impl<S: ServerStream> CallState<S> {
     }
 
     /// Ends the call with `outcome`.
-    pub(crate) fn finish(mut self, outcome: Outcome) {
+    pub(crate) fn finish(&mut self, outcome: Outcome) {
+        if std::mem::replace(&mut self.finished, true) {
+            return;
+        }
         let status = match outcome {
             Outcome::Done(status) => status,
             Outcome::Expired => Status::deadline_exceeded("deadline exceeded"),
@@ -249,13 +268,6 @@ impl<S: ServerStream> CallState<S> {
             );
             let _ = self.stream.send_headers(answer, true);
         }
-    }
-
-    /// Resets the stream (used when the handler panicked or the server is
-    /// dropping the call).
-    #[allow(dead_code)]
-    pub(crate) fn cancel(mut self) {
-        self.stream.cancel();
     }
 }
 

@@ -43,7 +43,9 @@ use super::shutdown::{Closing, Waiter};
 use super::stream::ServerStream;
 use crate::codec::{Chunk, DEFAULT_MAX_RECV_MESSAGE_SIZE};
 use crate::request::ConnectInfo;
-use crate::server::{Call, CallState, NamedService, Service, drive, head, trailers_only};
+use crate::server::{
+    Call, CallHandle, CallState, NamedService, Service, drive, head, trailers_only,
+};
 use crate::{Status, rt};
 
 /// How long a client has to start HTTP/2 on a new connection: grpc-go's
@@ -160,11 +162,11 @@ impl Server {
 /// The calls a service gets, boxed so services of different types can share
 /// a router.
 trait DynService {
-    fn call<'a>(&'a self, call: Call<'a>) -> Pin<Box<dyn Future<Output = Status> + 'a>>;
+    fn call<'a>(&'a self, call: Call) -> Pin<Box<dyn Future<Output = Status> + 'a>>;
 }
 
 impl<S: Service> DynService for S {
-    fn call<'a>(&'a self, call: Call<'a>) -> Pin<Box<dyn Future<Output = Status> + 'a>> {
+    fn call<'a>(&'a self, call: Call) -> Pin<Box<dyn Future<Output = Status> + 'a>> {
         Box::pin(Service::call(self, call))
     }
 }
@@ -447,16 +449,16 @@ async fn run_call<S: ServerStream>(
     content_type: HeaderValue,
     stream: S,
 ) {
-    let state = RefCell::new(CallState::new(
+    let state = Rc::new(RefCell::new(CallState::new(
         stream,
         content_type,
         DEFAULT_MAX_RECV_MESSAGE_SIZE,
-    ));
-    let outcome = {
-        let call = Call::new(head, deadline, &state);
-        drive(&state, deadline, service.call(call)).await
-    };
-    state.into_inner().finish(outcome);
+    )));
+    let handle: Rc<dyn CallHandle> = state.clone();
+    let call = Call::new(head, deadline, handle);
+    let outcome = drive(&state, deadline, service.call(call)).await;
+    // The handler may still hold its request stream; it sees the call ended.
+    state.borrow_mut().finish(outcome);
 }
 
 #[cfg(test)]
@@ -467,7 +469,7 @@ mod tests {
     fn routes_by_service_name() {
         struct Echo;
         impl Service for Echo {
-            async fn call<'a>(&'a self, _call: Call<'a>) -> Status {
+            async fn call(&self, _call: Call) -> Status {
                 Status::ok("")
             }
         }

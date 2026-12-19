@@ -42,7 +42,4 @@ pub(crate) trait ServerStream: 'static {
 
     /// Ends the response with trailers.
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone>;
-
-    /// Resets the stream with CANCEL.
-    fn cancel(&mut self);
 }

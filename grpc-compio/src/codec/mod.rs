@@ -34,10 +34,13 @@ mod buffer;
 mod framing;
 #[cfg(feature = "prost")]
 mod prost;
+mod streaming;
 use crate::Status;
 use std::io;
 
 pub use self::buffer::{DecodeBuf, EncodeBuf};
+pub(crate) use self::streaming::MessageSource;
+pub use self::streaming::Streaming;
 
 pub(crate) use self::framing::Chunk;
 pub use self::framing::{

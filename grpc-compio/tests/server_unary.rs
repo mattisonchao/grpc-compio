@@ -46,7 +46,7 @@ impl NamedService for Echo {
 }
 
 impl Service for Echo {
-    async fn call<'a>(&'a self, call: Call<'a>) -> Status {
+    async fn call(&self, call: Call) -> Status {
         let mut grpc = Grpc::new(ProstCodec::<Msg, Msg>::default());
         match call.method() {
             "/test.Echo/Say" => {

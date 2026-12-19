@@ -13,6 +13,7 @@ pub(crate) mod head;
 use std::cell::RefCell;
 use std::future::{Future, poll_fn};
 use std::net::SocketAddr;
+use std::rc::Rc;
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -41,21 +42,21 @@ pub trait NamedService {
 /// passes, or a read or send fails.
 pub trait Service: 'static {
     /// Serves `call` and returns the status it ends with.
-    fn call<'a>(&'a self, call: Call<'a>) -> impl Future<Output = Status> + 'a;
+    fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a;
 }
 
 /// One call, as the router hands it to a [`Service`]: the request head, and
 /// the handles for reading and sending messages.
-pub struct Call<'a> {
+pub struct Call {
     head: request::Parts,
     deadline: Option<Instant>,
     /// The request messages.
-    pub requests: Requests<'a>,
+    pub requests: Requests,
     /// The response messages.
-    pub responses: Responses<'a>,
+    pub responses: Responses,
 }
 
-impl std::fmt::Debug for Call<'_> {
+impl std::fmt::Debug for Call {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Call")
             .field("method", &self.method())
@@ -64,16 +65,18 @@ impl std::fmt::Debug for Call<'_> {
     }
 }
 
-impl<'a> Call<'a> {
+impl Call {
     pub(crate) fn new(
         head: request::Parts,
         deadline: Option<Instant>,
-        state: &'a dyn CallHandle,
+        state: Rc<dyn CallHandle>,
     ) -> Self {
         Call {
             head,
             deadline,
-            requests: Requests { call: state },
+            requests: Requests {
+                call: state.clone(),
+            },
             responses: Responses { call: state },
         }
     }
@@ -114,6 +117,8 @@ impl<'a> Call<'a> {
 /// The calls a handle can make on a running call: object-safe, so `Call`
 /// doesn't carry the transport type.
 pub(crate) trait CallHandle {
+    fn buffered(&self) -> usize;
+    fn is_end_stream(&self) -> bool;
     fn poll_next(
         &self,
         cx: &mut std::task::Context<'_>,
@@ -129,6 +134,14 @@ pub(crate) trait CallHandle {
 }
 
 impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
+    fn buffered(&self) -> usize {
+        self.borrow().buffered()
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.borrow().is_end_stream()
+    }
+
     fn poll_next(
         &self,
         cx: &mut std::task::Context<'_>,
@@ -158,17 +171,17 @@ impl<S: ServerStream> CallHandle for RefCell<CallState<S>> {
 }
 
 /// The request messages of a call.
-pub struct Requests<'a> {
-    call: &'a dyn CallHandle,
+pub struct Requests {
+    call: Rc<dyn CallHandle>,
 }
 
-impl std::fmt::Debug for Requests<'_> {
+impl std::fmt::Debug for Requests {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Requests")
     }
 }
 
-impl Requests<'_> {
+impl Requests {
     /// The next request message, or `None` once the client has sent them
     /// all.
     ///
@@ -202,17 +215,17 @@ impl Requests<'_> {
 }
 
 /// The response messages of a call.
-pub struct Responses<'a> {
-    call: &'a dyn CallHandle,
+pub struct Responses {
+    call: Rc<dyn CallHandle>,
 }
 
-impl std::fmt::Debug for Responses<'_> {
+impl std::fmt::Debug for Responses {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Responses")
     }
 }
 
-impl Responses<'_> {
+impl Responses {
     /// Sets the metadata sent in the response headers. Takes effect only
     /// before the first message (or, with no message, in the Trailers-Only
     /// response).
@@ -227,5 +240,45 @@ impl Responses<'_> {
         let mut chunk = Some(chunk);
         poll_fn(|cx| self.call.poll_send(cx, &mut chunk)).await;
         Ok(())
+    }
+}
+
+impl Requests {
+    /// Turns the request messages into a stream of decoded messages, for a
+    /// client-streaming or bidirectional method.
+    pub fn into_streaming<T>(
+        self,
+        decoder: impl crate::codec::Decoder<Item = T, Error = Status> + 'static,
+    ) -> crate::codec::Streaming<T> {
+        crate::codec::Streaming::new(Box::new(ServerSource(self.call)), decoder)
+    }
+}
+
+/// The server side of a call, as a source of request messages.
+struct ServerSource(Rc<dyn CallHandle>);
+
+impl crate::codec::MessageSource for ServerSource {
+    fn poll_message(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<Option<Bytes>, Status>> {
+        self.0.poll_next(cx)
+    }
+
+    fn buffered(&self) -> usize {
+        self.0.buffered()
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.0.is_end_stream()
+    }
+}
+
+impl Requests {
+    /// Another handle to the same call's request messages.
+    pub(crate) fn handle(&self) -> Requests {
+        Requests {
+            call: self.call.clone(),
+        }
     }
 }
