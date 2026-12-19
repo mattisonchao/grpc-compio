@@ -29,6 +29,7 @@
 mod duration;
 mod json;
 mod policy;
+mod retry;
 mod throttle;
 
 use std::collections::HashMap;
@@ -40,6 +41,7 @@ use serde_json::{Map, Value};
 pub use self::json::ServiceConfigError;
 use self::json::{Errors, field};
 pub use self::policy::{HedgingPolicy, MAX_ATTEMPTS_LIMIT, RetryPolicy, RetryThrottling};
+pub use self::retry::{HedgingDecision, Pushback, RetryDecision, RetryState};
 pub use self::throttle::RetryThrottler;
 
 /// A parsed and validated service config.
