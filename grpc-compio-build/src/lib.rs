@@ -91,6 +91,7 @@ mod client;
 mod code_gen;
 /// Service code generation for servers.
 mod server;
+mod shared;
 
 pub use builder::{Builder, compile_fds, compile_protos, configure};
 pub use code_gen::CodeGenBuilder;

@@ -113,15 +113,15 @@ impl CodeGenBuilder {
     /// This takes some `Service` and will generate a `TokenStream` that contains
     /// a public module with the service trait and its server.
     pub fn generate_server(&self, service: &impl Service, proto_path: &str) -> TokenStream {
-        crate::server::generate_internal(
-            service,
-            self.emit_package,
+        let settings = crate::shared::Settings {
+            emit_package: self.emit_package,
             proto_path,
-            self.compile_well_known_types,
-            &self.attributes,
-            &self.disable_comments,
-            self.generate_default_stubs,
-        )
+            compile_well_known_types: self.compile_well_known_types,
+            default_stubs: self.generate_default_stubs,
+            attributes: &self.attributes,
+            disable_comments: &self.disable_comments,
+        };
+        crate::server::generate(service, &settings)
     }
 }
 
