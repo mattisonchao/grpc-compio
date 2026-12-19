@@ -33,6 +33,7 @@ let (a, b) = futures_util::join!(
 |---|---|---|
 | `from_static` / `from_shared` | | `http://host:port`, `https://...`, or `unix:path` / `unix:///abs/path` |
 | `connect_timeout` | 20 s | Longest a dial may take |
+| `connect_backoff(base, multiplier, max)` | 1 s, x1.6, 120 s | Delay between failed connection attempts (with ±20% jitter) |
 | `timeout` | none | Default deadline for every call |
 | `http2_keep_alive_interval` | off | PING after this long without reading |
 | `keep_alive_timeout` | 20 s | Close if the PING isn't answered in time |
@@ -86,7 +87,7 @@ impl Picker for ByShard {
 let policy = Policy::custom(ByShard);
 ```
 
-Resolvers: `StaticResolver` yields its list once. `DnsResolver` looks up again every 30 s (`refresh_interval`), soon after a connection fails (at most once a second), and retries failures after 1 s doubling to 30 s. Implement `Resolver` (`async fn next`, cancel safe, and optional `resolve_now`) for a registry such as Kubernetes or Consul. An error or an empty list fails calls with `Unavailable` until a list arrives.
+Resolvers: `StaticResolver` yields its list once. `ManualResolver` is fed by hand: keep a clone, then `update(addresses)` or `fail(message)`; tests use it to move a channel through every state. `DnsResolver` looks up again every 30 s (`refresh_interval`), soon after a connection fails (at most once a second), and retries failures after 1 s doubling to 30 s. Implement `Resolver` (`async fn next`, cancel safe, and optional `resolve_now`) for a registry such as Kubernetes or Consul. An error or an empty list fails calls with `Unavailable` until a list arrives.
 
 ## How a call finds a connection
 
@@ -112,8 +113,8 @@ The channel's driver task starts on the first call, runs the resolver and the po
 stateDiagram-v2
     [*] --> Idle: subchannel created
     Idle --> Connecting: policy connects it
-    Connecting --> Ready: HTTP/2 handshake done
-    Connecting --> TransientFailure: dial failed or connect_timeout
+    Connecting --> Ready: server sent its SETTINGS
+    Connecting --> TransientFailure: dial failed, closed early or timed out
     TransientFailure --> Idle: backoff over
     Ready --> Idle: last usable connection closed or sent GOAWAY
     Idle --> Shutdown: address removed or channel dropped
@@ -121,7 +122,7 @@ stateDiagram-v2
     Shutdown --> [*]
 ```
 
-Each subchannel moves through these states; backoff is 1 s, then x1.6 up to 120 s, ±20% jitter. round_robin and a failing pick_first reconnect an `Idle` subchannel at once; pick_first goes `Idle` when its connection ends and the next call starts a new pass. `Shutdown` (not a named enum state) is reached from any state when the address is removed, which lets its calls finish first, or when the last channel clone is dropped. The channel's own state is the policy's: `Idle` before the first call (and after `close`), `Connecting`, `Ready` when a subchannel is, `TransientFailure` when every address failed (round_robin stays there until one is ready).
+Each subchannel moves through these states; the backoff is `Endpoint::connect_backoff`. round_robin and a failing pick_first reconnect an `Idle` subchannel at once; pick_first goes `Idle` when its connection ends and the next call starts a new pass. A subchannel shuts down when its address is removed, which lets its calls finish first, or when the last channel clone is dropped. The channel's own state is the policy's: `Idle` before the first call (and after `close`), `Connecting`, `Ready` when a subchannel is, `TransientFailure` when every address failed (round_robin stays there until one is ready).
 
 | Channel state | A new call |
 |---|---|
@@ -129,6 +130,19 @@ Each subchannel moves through these states; backoff is 1 s, then x1.6 up to 120 
 | Connecting | waits |
 | Ready | goes to the picked connection |
 | TransientFailure | fails with the last error (usually `Unavailable`), or with wait-for-ready waits |
+
+The channel publishes its state as a `ConnectivityState`, as gRPC's connectivity semantics define it. `Channel::state(try_to_connect)` reads it without waiting (with `true`, an `Idle` channel starts connecting), and `wait_for_state_change(from)` returns once it differs from `from`:
+
+```rust
+use grpc_compio::client::ConnectivityState;
+
+let mut state = channel.state(true);
+while state != ConnectivityState::Ready {
+    state = channel.wait_for_state_change(state).await;
+}
+```
+
+`Shutdown` is in the enum for gRPC's full set of states, but a channel you can still ask is never in it: it shuts down only when its last clone is dropped. To give up after a while, race the wait against a timer.
 
 ## Deadlines, wait-for-ready, cancellation
 
