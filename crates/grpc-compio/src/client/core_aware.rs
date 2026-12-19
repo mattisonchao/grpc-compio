@@ -15,7 +15,7 @@ use bytes::Bytes;
 use super::core_map::{Action, CoreMap, Event, Route, Routes, Settings};
 use super::owner::channel::Watch;
 use super::owner::queue::Queue;
-use super::{Channel, ClientStream, Endpoint, GrpcService};
+use super::{Channel, ClientStream, ConnectivityState, Endpoint, GrpcService};
 use crate::metadata::MetadataMap;
 use crate::routing::CoreId;
 use crate::routing::service::{GET, Report, STAMP, parse_stamp};
@@ -139,6 +139,22 @@ impl CoreAwareChannel {
             }
             self.shared.published.changed(version).await;
         }
+    }
+
+    /// The connectivity state of the connection to `endpoint`, the shared
+    /// port every call can fall back to, as [`Channel::state`]; with
+    /// `try_to_connect`, it connects (and fetches the placement) if idle.
+    pub fn state(&self, try_to_connect: bool) -> ConnectivityState {
+        if try_to_connect {
+            self.shared.start();
+        }
+        self.shared.base.state(try_to_connect)
+    }
+
+    /// Waits until [`state`](Self::state) is no longer `from`, as
+    /// [`Channel::wait_for_state_change`].
+    pub async fn wait_for_state_change(&self, from: ConnectivityState) -> ConnectivityState {
+        self.shared.base.wait_for_state_change(from).await
     }
 
     /// The core a call with route key `key` goes to now, if the channel

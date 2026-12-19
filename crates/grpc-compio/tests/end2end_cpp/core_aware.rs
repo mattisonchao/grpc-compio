@@ -549,3 +549,31 @@ fn group_reports_core_ports_while_serving() {
         assert!(group.ids().all(|id| group.core_port(id).is_none()));
     });
 }
+
+#[test]
+fn state_follows_the_shared_port() {
+    use grpc_compio::client::ConnectivityState;
+    rt::test(|| async {
+        let cluster = Cluster::hashed(2).await;
+        let channel = cluster.channel();
+        assert_eq!(channel.state(false), ConnectivityState::Idle);
+        rt::timeout(Duration::from_secs(10), async {
+            let mut state = channel.state(true);
+            while state != ConnectivityState::Ready {
+                state = channel.wait_for_state_change(state).await;
+            }
+        })
+        .await
+        .unwrap();
+        // Asking to connect also fetched the placement.
+        rt::timeout(Duration::from_secs(10), async {
+            while channel.core_of(0).is_none() {
+                rt::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(channel);
+        cluster.stop().await;
+    });
+}
