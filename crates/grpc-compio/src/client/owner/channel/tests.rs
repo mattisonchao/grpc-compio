@@ -253,6 +253,23 @@ fn close_closes_every_subchannel_and_starts_over_on_the_next_call() {
 }
 
 #[test]
+fn entering_idle_drains_every_subchannel_and_starts_over_on_the_next_call() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    h.sub(1, SubchannelState::Ready);
+    assert_eq!(h.ev(Event::EnterIdle), ["remove 1", "remove 2", "publish"]);
+    assert_eq!(h.view(), "idle");
+    assert_eq!(h.owner.subchannels().count(), 0);
+    // A list that comes while idle waits for the next call.
+    assert!(h.resolved(&[3]).is_empty());
+    assert_eq!(
+        h.ev(Event::ExitIdle),
+        ["create 3 10.0.0.3", "connect 3", "publish"]
+    );
+}
+
+#[test]
 fn updates_after_close_wait_for_the_next_call() {
     let mut h = H::new(Policy::RoundRobin);
     h.ev(Event::ExitIdle);

@@ -38,6 +38,11 @@ pub(crate) enum Event {
     /// `Channel::close`: close every connection, failing their calls, and
     /// start over on the next call. The resolver keeps running.
     Close,
+    /// No call has run for the idle timeout: let the connections go, and
+    /// start over on the next call. No call is in progress, so the
+    /// subchannels drain rather than fail anything. The resolver keeps
+    /// running.
+    EnterIdle,
 }
 
 /// What the driver must do.
@@ -171,6 +176,15 @@ impl ChannelOwner {
                 {
                     out.push(Action::Publish);
                 }
+            }
+            Event::EnterIdle => {
+                self.active = false;
+                for id in std::mem::take(&mut self.subchannels).into_keys() {
+                    out.push(Action::RemoveSubchannel { id });
+                }
+                self.policy = self.kind.build().0;
+                self.lb = LbState::Idle;
+                out.push(Action::Publish);
             }
             Event::Close => {
                 self.active = false;

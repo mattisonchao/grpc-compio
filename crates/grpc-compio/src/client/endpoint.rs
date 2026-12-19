@@ -67,6 +67,7 @@ pub struct Endpoint {
     /// The service whose health each connection checks (gRFC A17).
     health_check_service: Option<std::sync::Arc<str>>,
     backoff: BackoffConfig,
+    idle_timeout: Option<Duration>,
     user_agent: HeaderValue,
     #[cfg(feature = "tls")]
     tls: Option<crate::transport::tls::ClientTls>,
@@ -132,6 +133,7 @@ impl Endpoint {
             max_connections: 1,
             health_check_service: None,
             backoff: BackoffConfig::default(),
+            idle_timeout: Some(super::idle::DEFAULT_IDLE_TIMEOUT),
             #[cfg(feature = "tls")]
             tls: None,
             #[cfg(feature = "http3")]
@@ -203,6 +205,25 @@ impl Endpoint {
     /// (`http://localhost`).
     pub fn uri(&self) -> &Uri {
         &self.uri
+    }
+
+    /// How long the channel may go without calls before it goes idle: it
+    /// closes its connections, and the next call (or
+    /// [`Channel::state`](super::Channel::state) with `try_to_connect`)
+    /// connects again. A call that runs longer keeps the channel awake.
+    /// Default 30 minutes, as gRPC's; `None` never goes idle.
+    ///
+    /// The name resolver keeps running while the channel is idle.
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use grpc_compio::client::Endpoint;
+    /// let endpoint = Endpoint::from_static("http://127.0.0.1:50051")
+    ///     .idle_timeout(Duration::from_secs(300));
+    /// ```
+    pub fn idle_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.idle_timeout = timeout.into();
+        self
     }
 
     /// How long to wait before dialing again after a dial fails, as gRPC's
@@ -598,6 +619,10 @@ impl Endpoint {
 
     pub(crate) fn timeout_value(&self) -> Option<Duration> {
         self.timeout
+    }
+
+    pub(crate) fn idle_timeout_value(&self) -> Option<Duration> {
+        self.idle_timeout
     }
 
     pub(crate) fn keep_alive(&self) -> Option<KeepAlive> {

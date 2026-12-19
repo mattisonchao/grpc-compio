@@ -24,6 +24,7 @@ use super::balance::{Backend, PickInfo, Picker, Policy, SubchannelId, Target};
 use super::call::{CallOptions, ClientStream, Reopen, deadline_exceeded};
 use super::connectivity::ConnectivityState;
 use super::endpoint::Endpoint;
+use super::idle::{ActiveCall, Activity, IdleAction, IdleTimer};
 use super::owner::channel::{Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch};
 use super::owner::queue::Queue;
 use super::resolver::Resolver;
@@ -71,6 +72,9 @@ impl Source {
     }
 }
 
+/// A timer armed for a deadline.
+type Sleep = Pin<Box<dyn Future<Output = ()>>>;
+
 type ResolverTask =
     Box<dyn FnOnce(Rc<Queue<Command>>, Rc<Queue<()>>) -> Pin<Box<dyn Future<Output = ()>>>>;
 
@@ -88,6 +92,8 @@ pub(crate) struct ChannelShared {
     /// The resolver, until the driver takes it.
     resolver: RefCell<Option<ResolverTask>>,
     default_timeout: Option<Duration>,
+    /// The calls in progress, for idleness.
+    activity: Rc<Activity>,
 }
 
 impl ChannelShared {
@@ -102,6 +108,7 @@ impl ChannelShared {
             driver: RefCell::new(None),
             resolver: RefCell::new(resolver),
             default_timeout,
+            activity: Activity::new(),
         })
     }
 
@@ -139,6 +146,10 @@ impl ChannelShared {
             self.board.clone(),
             self.commands.clone(),
             self.resolver.take(),
+            self.activity.clone(),
+            self.source
+                .defaults()
+                .and_then(Endpoint::idle_timeout_value),
         )));
     }
 
@@ -149,6 +160,7 @@ impl ChannelShared {
         mut request: GrpcRequest<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
+        let active = self.activity.call_started();
         let cancel = request.remove_cancellation_handle();
         let wait_for_ready = request.wait_for_ready();
         let (metadata, _extensions, ()) = request.into_parts();
@@ -185,7 +197,7 @@ impl ChannelShared {
             path: path.into(),
             wait_for_ready,
         });
-        Ok(ClientStream::new(
+        let stream = ClientStream::new(
             stream,
             CallOptions {
                 deadline,
@@ -193,7 +205,10 @@ impl ChannelShared {
                 cancel,
                 retry: Some((reopen, uri, headers)),
             },
-        ))
+        );
+        // The call counts as activity until it ends.
+        stream.on_end(move |_| drop::<ActiveCall>(active));
+        Ok(stream)
     }
 
     /// Waits until a subchannel is ready, and picks a connection of it for
@@ -441,6 +456,8 @@ async fn run(
     board: Rc<Board<Backend>>,
     commands: Rc<Queue<Command>>,
     mut resolver: Option<ResolverTask>,
+    activity: Rc<Activity>,
+    idle_timeout: Option<Duration>,
 ) {
     let reports: Rc<Queue<Report>> = Rc::default();
     let resolve_now: Rc<Queue<()>> = Rc::default();
@@ -450,11 +467,28 @@ async fn run(
     let mut taken = Vec::new();
     let mut reported = Vec::new();
     let mut actions = Vec::new();
+    let mut idle = IdleTimer::new(idle_timeout, rt::now());
+    let mut idle_sleep: Option<(Instant, Sleep)> = None;
     poll_fn(|cx| {
         loop {
             let _ = commands.poll_drain(cx, &mut taken);
             let _ = reports.poll_drain(cx, &mut reported);
-            if taken.is_empty() && reported.is_empty() {
+            // The idle timer: armed at its deadline, which moves on each look.
+            while let Some(at) = idle.poll_timeout() {
+                if idle_sleep.as_ref().is_none_or(|(armed, _)| *armed != at) {
+                    idle_sleep = Some((at, Box::pin(rt::sleep_until(at))));
+                }
+                let (_, sleep) = idle_sleep.as_mut().expect("armed");
+                if sleep.as_mut().poll(cx).is_pending() {
+                    break;
+                }
+                idle_sleep = None;
+                if idle.on_timer(rt::now(), &activity) == IdleAction::EnterIdle {
+                    tracing::debug!("no calls for the idle timeout; the channel goes idle");
+                    owner.handle(Event::EnterIdle, &mut actions);
+                }
+            }
+            if taken.is_empty() && reported.is_empty() && actions.is_empty() {
                 return Poll::<()>::Pending;
             }
             for report in reported.drain(..) {
@@ -466,7 +500,12 @@ async fn run(
             }
             for command in taken.drain(..) {
                 let event = match command {
-                    Command::ExitIdle => Event::ExitIdle,
+                    Command::ExitIdle => {
+                        if idle.is_idle() {
+                            idle.on_exit_idle(rt::now(), &activity);
+                        }
+                        Event::ExitIdle
+                    }
                     Command::Resolved(update) => Event::Resolved(update),
                     Command::Close => Event::Close,
                 };
