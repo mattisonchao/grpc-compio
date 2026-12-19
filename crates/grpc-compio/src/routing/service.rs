@@ -18,20 +18,37 @@
 //! ```
 
 use std::sync::Arc;
+#[cfg(feature = "server")]
 use std::task::{Context, Poll};
 
-use bytes::{Buf, BufMut, Bytes, BytesMut};
+#[cfg(feature = "client")]
+use bytes::Buf;
+use bytes::Bytes;
+#[cfg(feature = "server")]
+use bytes::{BufMut, BytesMut};
+#[cfg(feature = "server")]
 use http::{HeaderMap, HeaderValue, Response};
 
+#[cfg(feature = "client")]
 use super::bucket::BucketTable;
+#[cfg(feature = "server")]
 use super::group::CoreGroup;
-use super::placement::{CoreId, HashPlacement, Placement, PlacementSpec};
+#[cfg(feature = "client")]
+use super::placement::HashPlacement;
+#[cfg(feature = "server")]
+use super::placement::Placement;
+use super::placement::{CoreId, PlacementSpec};
+#[cfg(feature = "server")]
 use crate::Status;
+#[cfg(feature = "server")]
 use crate::codec::Chunk;
+#[cfg(feature = "server")]
 use crate::server::{Call, NamedService, Service};
+#[cfg(feature = "server")]
 use crate::transport::stream::{ServerStream, StreamGone};
 
 /// The placement service's name.
+#[cfg(feature = "server")]
 pub(crate) const SERVICE: &str = "grpc_compio.v1.Placement";
 
 /// The path of its one method.
@@ -59,6 +76,7 @@ const KIND_HASH: u64 = 1;
 const KIND_BUCKETS: u64 = 2;
 
 impl Report {
+    #[cfg(feature = "server")]
     pub(crate) fn encode(&self) -> Bytes {
         let mut out = BytesMut::new();
         put_field(&mut out, 1, u64::from(self.cores));
@@ -85,6 +103,7 @@ impl Report {
     }
 
     /// Decodes and checks a report.
+    #[cfg(feature = "client")]
     pub(crate) fn decode(mut buf: Bytes) -> Result<Report, String> {
         let (mut cores, mut core, mut kind, mut version) = (0u64, 0u64, 0u64, 0u64);
         let mut ports = Vec::new();
@@ -146,6 +165,7 @@ impl Report {
     }
 }
 
+#[cfg(feature = "server")]
 fn put_varint(out: &mut BytesMut, mut v: u64) {
     while v >= 0x80 {
         out.put_u8((v as u8) | 0x80);
@@ -154,6 +174,7 @@ fn put_varint(out: &mut BytesMut, mut v: u64) {
     out.put_u8(v as u8);
 }
 
+#[cfg(feature = "server")]
 fn put_field(out: &mut BytesMut, field: u64, v: u64) {
     if v != 0 {
         put_varint(out, field << 3);
@@ -161,6 +182,7 @@ fn put_field(out: &mut BytesMut, field: u64, v: u64) {
     }
 }
 
+#[cfg(feature = "server")]
 fn put_packed(out: &mut BytesMut, field: u64, values: impl Iterator<Item = u64> + Clone) {
     let mut body = BytesMut::new();
     for v in values {
@@ -173,6 +195,7 @@ fn put_packed(out: &mut BytesMut, field: u64, values: impl Iterator<Item = u64> 
     }
 }
 
+#[cfg(feature = "client")]
 fn get_varint(buf: &mut Bytes) -> Result<u64, String> {
     let mut v = 0u64;
     for shift in (0..64).step_by(7) {
@@ -188,6 +211,7 @@ fn get_varint(buf: &mut Bytes) -> Result<u64, String> {
     Err("a varint is too long".into())
 }
 
+#[cfg(feature = "client")]
 fn get_len(buf: &mut Bytes) -> Result<Bytes, String> {
     let len = usize::try_from(get_varint(buf)?).map_err(|_| "a field is too long")?;
     if len > buf.remaining() {
@@ -196,6 +220,7 @@ fn get_len(buf: &mut Bytes) -> Result<Bytes, String> {
     Ok(buf.split_to(len))
 }
 
+#[cfg(feature = "client")]
 fn get_packed(buf: &mut Bytes, out: &mut Vec<u64>) -> Result<(), String> {
     let mut body = get_len(buf)?;
     while body.has_remaining() {
@@ -204,6 +229,7 @@ fn get_packed(buf: &mut Bytes, out: &mut Vec<u64>) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(feature = "client")]
 fn skip(buf: &mut Bytes, wire: u64) -> Result<(), String> {
     let n = match wire {
         0 => return get_varint(buf).map(drop),
@@ -220,11 +246,13 @@ fn skip(buf: &mut Bytes, wire: u64) -> Result<(), String> {
 }
 
 /// The stamp of a placement: `<cores>.<version>`.
+#[cfg(feature = "server")]
 pub(crate) fn stamp(cores: u32, version: u64) -> HeaderValue {
     HeaderValue::try_from(format!("{cores}.{version}")).expect("digits and a dot")
 }
 
 /// Reads a stamp.
+#[cfg(feature = "client")]
 pub(crate) fn parse_stamp(value: &[u8]) -> Option<(u32, u64)> {
     let text = std::str::from_utf8(value).ok()?;
     let (cores, version) = text.split_once('.')?;
@@ -232,12 +260,14 @@ pub(crate) fn parse_stamp(value: &[u8]) -> Option<(u32, u64)> {
 }
 
 /// Answers `grpc_compio.v1.Placement/Get` for one core of a group.
+#[cfg(feature = "server")]
 pub(crate) struct PlacementService {
     pub(crate) group: CoreGroup,
     pub(crate) me: CoreId,
     pub(crate) placement: Arc<dyn Placement>,
 }
 
+#[cfg(feature = "server")]
 impl PlacementService {
     pub(crate) fn report(&self) -> Report {
         let spec = self.placement.spec();
@@ -257,10 +287,12 @@ impl PlacementService {
     }
 }
 
+#[cfg(feature = "server")]
 impl NamedService for PlacementService {
     const NAME: &'static str = SERVICE;
 }
 
+#[cfg(feature = "server")]
 impl Service for PlacementService {
     async fn call(&self, mut call: Call) -> Status {
         if call.method() != GET {
@@ -278,11 +310,13 @@ impl Service for PlacementService {
 
 /// A redirected call's stream: its answer carries the server's placement
 /// stamp, so a client routing by an older placement fetches it again.
+#[cfg(feature = "server")]
 pub(crate) struct Stamped<S> {
     pub(crate) inner: S,
     pub(crate) stamp: HeaderValue,
 }
 
+#[cfg(feature = "server")]
 impl<S: ServerStream> ServerStream for Stamped<S> {
     fn poll_data(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
         self.inner.poll_data(cx)
@@ -317,7 +351,7 @@ impl<S: ServerStream> ServerStream for Stamped<S> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "client", feature = "server"))]
 mod tests {
     use super::*;
     use crate::routing::BucketPlacement;

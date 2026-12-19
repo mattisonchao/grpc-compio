@@ -191,6 +191,7 @@ impl CoreGroup {
     }
 
     /// Records the port only core `id` listens on; 0 when it stops.
+    #[cfg(feature = "server")]
     pub(crate) fn set_core_port(&self, id: CoreId, port: u16) {
         self.check(id);
         self.inner.mailboxes[id.index()]

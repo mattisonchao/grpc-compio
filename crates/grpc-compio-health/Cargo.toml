@@ -33,3 +33,7 @@ workspace = true
 [[test]]
 name = "health"
 required-features = ["client", "server"]
+
+[[test]]
+name = "client_checks"
+required-features = ["client", "server"]
