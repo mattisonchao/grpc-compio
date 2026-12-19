@@ -85,6 +85,7 @@ pub mod metadata;
 // the server's.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub mod authz;
+pub mod channelz;
 #[cfg(feature = "client")]
 pub mod client;
 pub mod codec;
