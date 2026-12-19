@@ -909,7 +909,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-channelz"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "grpc-compio",
  "grpc-compio-build",
@@ -952,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-logging"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -966,7 +966,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-orca"
-version = "0.1.1"
+version = "0.3.0"
 dependencies = [
  "futures-core",
  "futures-util",
