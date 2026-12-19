@@ -93,7 +93,7 @@ with Go.
 | --- | --- |
 | 0.1 | `empty_unary`, `cacheable_unary`, `large_unary`, `client_streaming`, `server_streaming`, `ping_pong`, `empty_stream`, `custom_metadata`, `status_code_and_message`, `special_status_message`, `unimplemented_method`, `unimplemented_service`, `cancel_after_begin`, `cancel_after_first_response`, `timeout_on_sleeping_server`, `rpc_soak`, `channel_soak`, `max_concurrent_streams_connection_scaling`, `per_rpc_creds` |
 | 0.2 | `client_compressed_unary`, `server_compressed_unary`, `client_compressed_streaming`, `server_compressed_streaming`; with 0.2, `validate.sh` also runs `introspect.sh` (health `Check`, `Watch`, `List`, reflection v1 and v1alpha, client-side health checks) and `http3.sh` (the 0.1 cases over HTTP/3) |
-| 0.3 | `per_call_creds` (grpc-compio's own case; the retry and hedging scenarios are in `retry.sh`, below) |
+| 0.3 | `per_call_creds` (grpc-compio's own case; the retry, hedging and retry throttling scenarios are in `retry.sh`, and the proxy cases in `proxy.sh`, below) |
 | 0.4 | `orca_per_rpc`, `orca_oob` |
 | 0.7 | `compute_engine_creds`, `jwt_token_creds`, `oauth2_auth_token`, `google_default_credentials`, `compute_engine_channel_credentials` (need Google Cloud credentials) |
 
@@ -133,9 +133,13 @@ header of gRPC's xDS test server to every call, for example
 | `hedging_non_fatal` | hedge, 3 attempts, 10 s delay | `succeed-on-retry-attempt-2,error-code-14` | pass within 5 s |
 | `hedging_delay` | hedge, 2 attempts, 0.5 s delay | `succeed-on-retry-attempt-1,sleep-30` | pass within 10 s |
 | `hedging_fatal` | hedge, 3 attempts, 10 s delay | `succeed-on-retry-attempt-1,error-code-3` | fail (a hedge would pass) |
+| `retry_throttle_allows` | retry, 3 attempts; throttling, 10 tokens | `succeed-on-retry-attempt-1,error-code-14` | pass (one failure leaves 9 tokens, above 10/2) |
+| `retry_throttled` | retry, 3 attempts; throttling, 2 tokens | `succeed-on-retry-attempt-1,error-code-14` | fail (one failure leaves 1 token, not above 2/2, so the retry that would pass is never sent) |
 
 Results (2026-12-18, pinned versions): the compio, Go and C++ clients pass
 every retry scenario, and the compio client passes every hedging scenario.
+The compio, Go and C++ clients pass both throttling scenarios (2026-12-19);
+in `retry_throttled` each fails on attempt 0, with no retry sent.
 
 Limits of the official implementations at their pinned versions, as observed:
 
@@ -149,6 +153,23 @@ Limits of the official implementations at their pinned versions, as observed:
   - grpc-go's `interop/xds/server` panics on a call that carries
     `succeed-on-retry-attempt-N` but no `grpc-previous-rpc-attempts`: every
     first attempt.
+
+## HTTP CONNECT proxy (0.3)
+
+`scripts/interop/proxy.sh` (`just interop-proxy`) sends `large_unary` to grpc-go's
+interop server through our own CONNECT proxy, `interop/go/connect-proxy`
+(standard library only, built by `build-go.sh` as `go-connect-proxy`). The proxy
+logs one `CONNECT host:port` line per tunnel, and each case checks that line,
+so a client that bypasses the proxy fails even when its call succeeds.
+
+| Case | Proxy setting | Target |
+| --- | --- | --- |
+| `compio` | `grpc_proxy=http://127.0.0.1:<port>` | `localhost` |
+| `go` (the control) | `HTTPS_PROXY=http://127.0.0.1:<port>` | this machine's first non-loopback address |
+
+grpc-go never sends loopback targets through a proxy, so its case dials a
+non-loopback address, and is skipped when the machine has none. Both pass
+(2026-12-19).
 
 ## Results
 
