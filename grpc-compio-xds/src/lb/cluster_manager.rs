@@ -8,8 +8,9 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    ChildManager, ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
-    LoadReport, Output, PickArgs, PickResult, PolicyBuilder, Registry, Update, config_of,
+    BuildContext, ChildManager, ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig,
+    LoadBalancer, LoadReport, Output, PickArgs, PickResult, PolicyBuilder, Registry, Update,
+    config_of,
 };
 use serde_json::{Map, Value};
 
@@ -66,9 +67,9 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(ClusterManager {
-            children: ChildManager::new(seed),
+            children: ChildManager::new(ctx.clone()),
         })
     }
 

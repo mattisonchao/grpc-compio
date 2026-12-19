@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    Connectivity, Endpoint, EndpointId, LbConfig, LoadBalancer, Output, PickArgs, PickResult,
-    Picked, PickerUpdate, Registry, Update,
+    BuildContext, Connectivity, Endpoint, EndpointId, LbConfig, LoadBalancer, Output, PickArgs,
+    PickResult, Picked, PickerUpdate, Registry, Update,
 };
 use grpc_compio::metadata::MetadataMap;
 
@@ -47,7 +47,7 @@ impl Harness {
     pub(crate) fn with_loads(json: &str, loads: Rc<LoadStore>) -> Self {
         let registry = registry(loads.clone());
         let config = registry.parse_json(json).expect("a valid config");
-        let lb = config.build(7);
+        let lb = config.build(&BuildContext::detached(7));
         Harness {
             registry,
             config,
@@ -202,7 +202,7 @@ impl ChannelSim {
                 e
             })
             .collect();
-        let mut lb = config.build(3);
+        let mut lb = config.build(&BuildContext::detached(3));
         let mut out = Output::default();
         let now = Instant::now();
         lb.update(

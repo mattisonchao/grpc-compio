@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    ConfigErrors, Connectivity, EndpointId, GracefulSwitch, LbConfig, LoadBalancer, LoadReport,
-    Output, PolicyBuilder, Registry, Update, config_of,
+    BuildContext, ConfigErrors, Connectivity, EndpointId, GracefulSwitch, LbConfig, LoadBalancer,
+    LoadReport, Output, PolicyBuilder, Registry, Update, config_of,
 };
 use serde_json::{Map, Value};
 
@@ -87,9 +87,10 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(Cds {
-            child: GracefulSwitch::new(seed),
+            ctx: ctx.clone(),
+            child: GracefulSwitch::new(ctx.clone()),
         })
     }
 
@@ -99,6 +100,7 @@ impl LbConfig for Config {
 }
 
 struct Cds {
+    ctx: BuildContext,
     child: GracefulSwitch,
 }
 
@@ -115,14 +117,14 @@ impl LoadBalancer for Cds {
                 out,
             ),
             Child::Error(e) => {
-                self.child = GracefulSwitch::new(0);
+                self.child = GracefulSwitch::new(self.ctx.clone());
                 out.publish_fixed(Connectivity::TransientFailure(Status::unavailable(
                     format!("cluster {}: {e}", config.cluster),
                 )));
                 Ok(())
             }
             Child::Pending => {
-                self.child = GracefulSwitch::new(0);
+                self.child = GracefulSwitch::new(self.ctx.clone());
                 out.publish_fixed(Connectivity::Connecting);
                 Ok(())
             }

@@ -11,9 +11,9 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    CallCounter, ConfigErrors, Connectivity, EndpointId, EndpointPicker, GracefulSwitch, LbConfig,
-    LoadBalancer, LoadReport, Locality, Output, PickArgs, PickResult, Picked, PolicyBuilder,
-    Registry, Update, config_of,
+    BuildContext, CallCounter, ConfigErrors, Connectivity, EndpointId, EndpointPicker,
+    GracefulSwitch, LbConfig, LoadBalancer, LoadReport, Locality, Output, PickArgs, PickResult,
+    Picked, PolicyBuilder, Registry, Update, config_of,
 };
 use serde_json::{Map, Value};
 
@@ -228,12 +228,12 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(ClusterImpl {
-            child: GracefulSwitch::new(seed),
+            child: GracefulSwitch::new(ctx.clone()),
             config: None,
             localities: HashMap::new(),
-            rng: Rc::new(Cell::new(seed | 1)),
+            rng: Rc::new(Cell::new(ctx.seed() | 1)),
         })
     }
 
