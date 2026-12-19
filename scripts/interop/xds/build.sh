@@ -9,7 +9,8 @@ GO="${GO:-$(command -v go || echo "${HOME}/.nix-profile/bin/go")}"
 [[ -x "${GO}" ]] || die "go not found; set GO=/path/to/go"
 
 log "building grpc-compio xds-interop"
-(cd "${INTEROP_ROOT}" && cargo build --release -p grpc-compio-xds-interop)
+# CARGO_PREFIX runs cargo through a wrapper (a shared build slot, say).
+(cd "${INTEROP_ROOT}" && ${CARGO_PREFIX:-} cargo build --release -p grpc-compio-xds-interop)
 
 stamp="${INTEROP_BIN}/.go-xds-${GRPC_GO_VERSION}"
 if [[ -f "${stamp}" && -x "${INTEROP_BIN}/go-xds-client" && -x "${INTEROP_BIN}/go-xds-server" ]]; then

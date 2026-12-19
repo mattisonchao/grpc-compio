@@ -3,14 +3,13 @@
 #
 #   scripts/interop/xds/run.sh [--base-port PORT] [CASE...]
 #
-# Cases (all by default):
-#   go-to-go-round-robin       grpc-go xDS client -> 2 grpc-go backends (checks the control plane)
-#   go-to-compio-round-robin   grpc-go xDS client -> 2 grpc-compio backends
-#   go-to-compio-weighted      weighted clusters 1:3
-#   go-to-compio-header-route  a route by header
-#   go-to-compio-fault         fault injection (abort with UNAVAILABLE)
-#   compio-*                   grpc-compio's xDS client: PENDING until the
-#                              channel consults the resolver's config selector
+# Cases are <client>-to-<backends>-<scenario>, client and backends each go
+# (grpc-go's xDS interop client and server) or compio (ours); all by default:
+#   go-to-go-round-robin       checks the control plane with Go alone
+#   go-to-compio-{round-robin,weighted,header-route,fault}
+#   compio-to-go-{round-robin,weighted,header-route,fault}
+# Scenarios: round robin over 2 backends, weighted clusters 1:3, a route by
+# header, and fault injection (abort with UNAVAILABLE).
 #
 # Build first: scripts/interop/xds/build.sh. Logs: $INTEROP_CACHE/logs/xds.
 set -uo pipefail
@@ -27,7 +26,7 @@ while [[ $# -gt 0 ]]; do
 done
 ALL_CASES=(go-to-go-round-robin go-to-compio-round-robin go-to-compio-weighted
   go-to-compio-header-route go-to-compio-fault
-  compio-round-robin compio-weighted compio-header-route compio-fault)
+  compio-to-go-round-robin compio-to-go-weighted compio-to-go-header-route compio-to-go-fault)
 [[ ${#CASES[@]} -gt 0 ]] || CASES=("${ALL_CASES[@]}")
 
 GO_XDS_CLIENT="${INTEROP_BIN}/go-xds-client"
@@ -79,14 +78,75 @@ compio_backends() {
   xds_wait_port "${B1}"; xds_wait_port "${B2}"
 }
 
-# go_client [extra flags]: the grpc-go xDS client on xds:///svc.
-go_client() {
+# start_client <go|compio> [extra flags]: an xDS client on xds:///svc.
+start_client() {
+  local kind="$1"; shift
   xds_bootstrap "${WORK}/bootstrap.json" "${CP_PORT}"
-  GRPC_XDS_BOOTSTRAP="${WORK}/bootstrap.json" xds_spawn go-client "${GO_XDS_CLIENT}" \
-    --server=xds:///svc --stats_port="${STATS}" --qps=100 --rpc=UnaryCall "$@"
+  if [[ "${kind}" == go ]]; then
+    GRPC_XDS_BOOTSTRAP="${WORK}/bootstrap.json" xds_spawn go-client "${GO_XDS_CLIENT}" \
+      --server=xds:///svc --stats_port="${STATS}" --qps=100 --rpc=UnaryCall "$@"
+  else
+    GRPC_XDS_BOOTSTRAP="${WORK}/bootstrap.json" xds_spawn compio-client "${XDS_INTEROP}" client \
+      --server=xds:///svc --stats_port="${STATS}" --qps=100 --rpc=UnaryCall "$@"
+  fi
   xds_wait_port "${STATS}"
 }
 
+# Cases are <client>-to-<backends>-<scenario>.
+run_case() {
+  local c="$1" out acc client backends scenario_name h
+  client="${c%%-to-*}"
+  local rest="${c#*-to-}"
+  backends="${rest%%-*}"
+  scenario_name="${rest#*-}"
+  [[ "${client}" == go || "${client}" == compio ]] || die "unknown case ${c}"
+  start_backends() {
+    if [[ "${backends}" == go ]]; then go_backends; else compio_backends; fi
+  }
+  h="${backends}"
+  case "${scenario_name}" in
+    round-robin)
+      scenario "${WORK}/s.json" '[{"prefix": "/", "cluster": "c"}]' "${ONE_CLUSTER}"
+      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
+      start_backends; start_client "${client}"
+      out="$(peers)" || return 1
+      expect_spread "${out}" $((NUM_RPCS / 4)) "${h}-1" "${h}-2"
+      ;;
+    weighted)
+      scenario "${WORK}/s.json" '[{"prefix": "/", "weighted_clusters": {"a": 1, "b": 3}}]' "${TWO_CLUSTERS}"
+      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
+      start_backends; start_client "${client}"
+      out="$(peers)" || return 1
+      expect_spread "${out}" 20 "${h}-1" "${h}-2" || return 1
+      local b; b="$(count_of "${h}-2" "${out}")"
+      (( b >= NUM_RPCS * 60 / 100 && b <= NUM_RPCS * 90 / 100 )) \
+        || { echo "  ${h}-2 (weight 3 of 4) got ${b} of ${NUM_RPCS}"; return 1; }
+      ;;
+    header-route)
+      scenario "${WORK}/s.json" \
+        '[{"prefix": "/", "headers": [{"name": "x-route", "exact": "a"}], "cluster": "a"},
+          {"prefix": "/", "cluster": "b"}]' "${TWO_CLUSTERS}"
+      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
+      start_backends; start_client "${client}" --metadata=UnaryCall:x-route:a
+      out="$(peers)" || return 1
+      expect_spread "${out}" "${NUM_RPCS}" "${h}-1"
+      ;;
+    fault)
+      scenario "${WORK}/s.json" '[{"prefix": "/", "cluster": "c"}]' "${ONE_CLUSTER}" \
+        ', "fault": {"abort": {"grpc_status": 14, "percent": 100}}'
+      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
+      start_backends; start_client "${client}"
+      sleep 2
+      acc="$("${XDS_INTEROP}" stats --server "127.0.0.1:${STATS}" --accumulated)" || return 1
+      local aborted ok
+      aborted="$(awk '$1 == "UNARY_CALL" && $2 == 14 {print $3}' <<<"${acc}")"
+      ok="$(awk '$1 == "UNARY_CALL" && $2 == 0 {print $3}' <<<"${acc}")"
+      (( ${aborted:-0} > 0 && ${ok:-0} == 0 )) \
+        || { echo "  want only UNAVAILABLE results, got:"; echo "${acc}" | sed 's/^/  /'; return 1; }
+      ;;
+    *) die "unknown case ${c}" ;;
+  esac
+}
 # peers: the client's next NUM_RPCS calls, as "peer count" lines.
 peers() {
   "${XDS_INTEROP}" stats --server "127.0.0.1:${STATS}" --num-rpcs "${NUM_RPCS}" --timeout-sec 30
@@ -106,55 +166,6 @@ expect_spread() {
   (( total == NUM_RPCS )) || { echo "  ${total} of ${NUM_RPCS} calls went to the expected peers"; echo "${out}" | sed 's/^/  /'; return 1; }
 }
 
-run_case() {
-  local c="$1" out acc
-  case "${c}" in
-    go-to-go-round-robin|go-to-compio-round-robin)
-      scenario "${WORK}/s.json" '[{"prefix": "/", "cluster": "c"}]' "${ONE_CLUSTER}"
-      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
-      if [[ "${c}" == go-to-go-* ]]; then go_backends; local h=go; else compio_backends; local h=compio; fi
-      go_client
-      out="$(peers)" || return 1
-      expect_spread "${out}" $((NUM_RPCS / 4)) "${h}-1" "${h}-2"
-      ;;
-    go-to-compio-weighted)
-      scenario "${WORK}/s.json" '[{"prefix": "/", "weighted_clusters": {"a": 1, "b": 3}}]' "${TWO_CLUSTERS}"
-      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
-      compio_backends; go_client
-      out="$(peers)" || return 1
-      expect_spread "${out}" 20 compio-1 compio-2 || return 1
-      local b; b="$(count_of compio-2 "${out}")"
-      (( b >= NUM_RPCS * 60 / 100 && b <= NUM_RPCS * 90 / 100 )) \
-        || { echo "  compio-2 (weight 3 of 4) got ${b} of ${NUM_RPCS}"; return 1; }
-      ;;
-    go-to-compio-header-route)
-      scenario "${WORK}/s.json" \
-        '[{"prefix": "/", "headers": [{"name": "x-route", "exact": "a"}], "cluster": "a"},
-          {"prefix": "/", "cluster": "b"}]' "${TWO_CLUSTERS}"
-      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
-      compio_backends; go_client --metadata=UnaryCall:x-route:a
-      out="$(peers)" || return 1
-      expect_spread "${out}" "${NUM_RPCS}" compio-1
-      ;;
-    go-to-compio-fault)
-      scenario "${WORK}/s.json" '[{"prefix": "/", "cluster": "c"}]' "${ONE_CLUSTER}" \
-        ', "fault": {"abort": {"grpc_status": 14, "percent": 100}}'
-      xds_control_plane_start "${WORK}/s.json" "${CP_PORT}"
-      compio_backends; go_client
-      sleep 2
-      acc="$("${XDS_INTEROP}" stats --server "127.0.0.1:${STATS}" --accumulated)" || return 1
-      local aborted ok
-      aborted="$(awk '$1 == "UNARY_CALL" && $2 == 14 {print $3}' <<<"${acc}")"
-      ok="$(awk '$1 == "UNARY_CALL" && $2 == 0 {print $3}' <<<"${acc}")"
-      (( ${aborted:-0} > 0 && ${ok:-0} == 0 )) \
-        || { echo "  want only UNAVAILABLE results, got:"; echo "${acc}" | sed 's/^/  /'; return 1; }
-      ;;
-    compio-*)
-      return 2
-      ;;
-    *) die "unknown case ${c}" ;;
-  esac
-}
 
 pass=0 fail=0 pending=0 i=0
 for c in "${CASES[@]}"; do
