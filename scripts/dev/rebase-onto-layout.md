@@ -30,6 +30,7 @@ It lists what the rebase left in the old layout, one line each, and exits 1 unti
 ## 3. Fix what rename detection can't
 
 - **New directory at an old path** (`old path, move under crates/`): git only follows a directory rename into a directory that existed before. `git mv grpc-compio/proto crates/grpc-compio/proto`.
+- **New crate at the root** (same message): `git mv grpc-compio-foo crates/grpc-compio-foo`, list it as `"crates/grpc-compio-foo"` in the workspace members, add `grpc-compio-foo = { version, path = "crates/grpc-compio-foo" }` to `[workspace.dependencies]` if another member uses it, and fix its `readme` and path dependencies.
 - **New test file** (`test file at the top of tests/`, or `not declared in X/main.rs`): git puts new files from `tests/` into `tests/end2end_cpp/`, where most old files went. Move it to its area and declare it:
 
   | Area | What goes there |

@@ -10,8 +10,10 @@ cd "$(git rev-parse --show-toplevel)"
 problems=0
 say() { echo "$*"; problems=$((problems + 1)); }
 
-# 1. Files left at the old crate paths (directory renames miss new directories).
-for crate in grpc-compio grpc-compio-build grpc-compio-health grpc-compio-reflection grpc-compio-otel grpc-compio-sim; do
+# 1. Files left at the old crate paths, or new crates at the root (directory
+#    renames miss new directories).
+for crate in grpc-compio grpc-compio-*/; do
+  crate=${crate%/}
   if [ -e "$crate" ]; then
     git ls-files "$crate" | sed "s|^|old path, move under crates/: |" | while read -r l; do echo "$l"; done
     [ -n "$(git ls-files "$crate")" ] && problems=$((problems + 1))
