@@ -66,34 +66,14 @@ sequenceDiagram
 
 ## OpenTelemetry metrics: grpc-compio-otel
 
-`grpc-compio-otel` records [gRFC A66](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md) metrics with the names grpc-go and gRPC C++ use. It lives in the repository and is not published on crates.io yet.
+`grpc-compio-otel` records [gRFC A66](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md) metrics with the names grpc-go and gRPC C++ use:
 
 ```rust
 use grpc_compio_otel::{OtelChannel, OtelObserver};
 
 let meter = opentelemetry::global::meter("grpc-compio");
-
-// Server: one observer per core.
 let server = Server::builder().observer(OtelObserver::new(&meter));
-
-// Client: wrap the channel; generated clients take it as their transport.
-let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy();
 let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///[::1]:50051"));
 ```
 
-| Instrument | Kind | Unit | Attributes |
-|---|---|---|---|
-| `grpc.server.call.started` | counter | `{call}` | `grpc.method` |
-| `grpc.server.call.duration` | histogram | `s` | `grpc.method`, `grpc.status` |
-| `grpc.server.call.sent_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.status` |
-| `grpc.server.call.rcvd_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.status` |
-| `grpc.client.attempt.started` | counter | `{attempt}` | `grpc.method`, `grpc.target` |
-| `grpc.client.attempt.duration` | histogram | `s` | `grpc.method`, `grpc.target`, `grpc.status` |
-| `grpc.client.call.duration` | histogram | `s` | `grpc.method`, `grpc.target`, `grpc.status` |
-
-- `grpc.method` is `package.Service/Method`; each core keeps up to 1024 names, then records `other`. `grpc.status` is the code name (`OK`, `DEADLINE_EXCEEDED`), or `CANCELLED` when the peer reset or the caller dropped the call.
-- Histograms use A66's bucket boundaries.
-- The two server size histograms record **message counts, not bytes**, for now: observer hooks don't carry message sizes yet.
-- A client makes one attempt per call, so each call records one attempt with the call's duration.
-- Both types are `!Send`: build one per core from a `Meter` shared by all cores.
-
+The instruments, their attributes and how sizes and attempts are counted are in [observability](../observability/SKILL.md), with channelz, call logs and ORCA.

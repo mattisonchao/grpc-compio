@@ -1,0 +1,191 @@
+---
+name: observability
+description: Watch grpc-compio services in production - OpenTelemetry metrics (gRFC A66) with grpc-compio-otel, live channel and server state with channelz and the admin services, binary logs (gRFC A16) and structured call logs with grpc-compio-logging, and backend load reports (ORCA) with grpc-compio-orca. Use when adding metrics, debugging endpoints, call logs or load reporting.
+---
+
+# Observability
+
+| Need | Crate | Hooks into |
+|---|---|---|
+| Metrics: call counts, latency, message sizes | `grpc-compio-otel` | server observer, channel wrapper |
+| What is connected right now, and why it failed | `grpc-compio-channelz` (+ `grpc_compio::channelz`) | server and endpoint |
+| A record of every call's headers and messages | `grpc-compio-logging` | server observer, channel wrapper |
+| Backends telling clients how loaded they are | `grpc-compio-orca` | service wrapper, OOB service, client wrapper |
+
+Spans and events for logs are in [tracing](../tracing/SKILL.md).
+
+```mermaid
+flowchart LR
+    subgraph server["server (per core)"]
+      obs["observer: OtelObserver or a log"] --> h["handler"]
+      cz["channelz counters"]
+      orca["BackendMetrics: load in trailers"]
+    end
+    subgraph client["client (per core)"]
+      w["OtelChannel / LoggedChannel / PerCallLoadReports"] --> ch["Channel"]
+    end
+    ch -- "calls" --> obs
+    admin["admin port: Channelz service"] -.-> cz
+```
+
+A server takes **one** observer (`Server::builder().observer(..)`). Client wrappers stack: each one wraps the next channel.
+
+## OpenTelemetry metrics
+
+```rust
+use grpc_compio_otel::{OtelChannel, OtelObserver};
+
+let meter = opentelemetry::global::meter("grpc-compio"); // shared by all cores
+let server = Server::builder().observer(OtelObserver::new(&meter));
+let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///greeter:50051"));
+```
+
+| Instrument | Kind | Unit | Attributes |
+|---|---|---|---|
+| `grpc.server.call.started` | counter | `{call}` | `grpc.method` |
+| `grpc.server.call.duration` | histogram | `s` | `grpc.method`, `grpc.status` |
+| `grpc.server.call.sent_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.status` |
+| `grpc.server.call.rcvd_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.status` |
+| `grpc.client.attempt.started` | counter | `{attempt}` | `grpc.method`, `grpc.target` |
+| `grpc.client.attempt.duration` | histogram | `s` | `grpc.method`, `grpc.target`, `grpc.status` |
+| `grpc.client.attempt.sent_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.target`, `grpc.status` |
+| `grpc.client.attempt.rcvd_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.target`, `grpc.status` |
+| `grpc.client.call.duration` | histogram | `s` | `grpc.method`, `grpc.target`, `grpc.status` |
+
+- **`grpc.method`** is `package.Service/Method`. Methods the server doesn't serve and generic client calls are recorded as `other`, unless `.record_all_methods(true)` is set. Each core keeps up to 1024 names, then uses `other`.
+- **`grpc.status`** is the code's name, or `CANCELLED` for calls reset or dropped first.
+- **`grpc.target`** is the target you pass to `OtelChannel::new`. A target without a scheme gets `dns:///`.
+- **Sizes** are bytes on the wire (compressed, without the 5-byte prefix).
+- **Attempts.** Each retry or hedge is an attempt, and so is a transparent retry.
+- **Per core.** Both types are `!Send`: build one per core.
+
+## Channelz and the admin services
+
+Channelz keeps live counters for servers, channels, subchannels and sockets, and serves them as the `grpc.channelz.v1.Channelz` service.
+
+```rust
+use grpc_compio::channelz::Channelz;
+use grpc_compio_channelz::admin::AdminServices;
+
+let channelz = Channelz::new(); // Send + Sync: one registry shared by every core
+
+// Per core: register this server, and serve channelz beside your services.
+AdminServices::new(&channelz)
+    .add_to(Server::builder())
+    .add_service(GreeterServer::new(MyGreeter::default()))
+    .serve(addr)
+    .await?;
+
+// Clients register their channels too.
+let channel = Endpoint::from_static("http://[::1]:50051").channelz(&channelz).connect_lazy();
+```
+
+- **What is recorded.** Nothing is counted unless the server (`Server::channelz`) or endpoint (`Endpoint::channelz`) is registered. `AdminServices::add_to` registers the server for you.
+- **What it shows:**
+  - servers per core, with call counts and listen sockets;
+  - channels with their state, call counts and a trace of the last 32 events;
+  - one subchannel per address;
+  - each socket's addresses, TLS session and certificates, streams, messages, keep-alives and GOAWAY.
+- **Paging.** Lists come in pages of `max_results`, 100 by default. An unknown id returns `NOT_FOUND`.
+- **More admin services.** `AdminServices::with(service)` adds services such as CSDS; `names()` lists what is served. Read it with `grpcdebug` or any channelz client.
+
+## Binary logs and call logs
+
+`grpc-compio-logging` logs each call as events: client header, client messages, half-close, server header, server messages, then a trailer (with the status), or a cancel. Both loggers work as a server observer and as a channel wrapper.
+
+**Binary logs** (gRFC A16) write `grpc.binarylog.v1.GrpcLogEntry` records, picked by the `GRPC_BINARY_LOG_FILTER` syntax:
+
+```rust
+use grpc_compio_logging::binarylog::{BinaryLog, FileSink, Filter};
+
+let sink = FileSink::create("/var/log/grpc.binlog")?; // clones share the file across cores
+let filter = Filter::from_env()?.unwrap_or_default(); // GRPC_BINARY_LOG_FILTER
+let log = BinaryLog::new(filter, sink.clone());       // per core
+let server = Server::builder().observer(log.clone());
+let client = GreeterClient::new(log.channel(channel));
+```
+
+| Filter | Logs |
+|---|---|
+| `*` | every method, in full |
+| `pkg.Svc/*{h:256;m:1024}` | every method of `pkg.Svc`: first 256 header bytes, first 1024 message bytes |
+| `pkg.Svc/Get{m}`, `-pkg.Svc/Secret` | full messages without headers; not that method |
+
+- **Precedence.** A method's own pattern beats its service's, which beats `*`.
+- **Entries.** Each call has one `call_id`, with `sequence_id_within_call` counting from 1. Server entries carry the client's address and the authority.
+- **Messages** are logged uncompressed.
+- **Metadata** leaves out what gRPC and the transport handle (`grpc-*` except `grpc-trace-bin`, `content-type`, `user-agent`, `te`).
+- **Reading a log.** `FileSink` writes each entry as a 4-byte length and the encoded entry; `read_entries` reads them back. `flush()` writes out the buffer and reports the first failed write.
+- **Other sinks.** Implement `Sink` for anything else.
+
+**Call logs** (gRPC observability logging) are structured entries with rules per method and event:
+
+```rust
+use grpc_compio_logging::calllog::{CallLog, Config, LogEntry};
+
+let config = Config::from_json(r#"{
+  "server_rpc_events": [
+    {"methods": ["pkg.Svc/Secret"], "exclude": true},
+    {"methods": ["*"], "max_metadata_bytes": 4096, "max_message_bytes": 256,
+     "events": ["CLIENT_HEADER", "SERVER_TRAILER"]}
+  ],
+  "client_rpc_events": [{"methods": ["pkg.Svc/*"]}]
+}"#)?;
+let log = CallLog::new(config, |entry: LogEntry| println!("{}", entry.to_json()));
+```
+
+- **Rules.** The first rule whose `methods` match decides: excluded, or which `events` (all by default) and how many metadata and message bytes to keep (0 by default).
+- **Sinks.** Any `Fn(LogEntry)` is a sink. `LogEntry::to_json()` uses the field names of gRPC observability logs (`callId`, `sequenceId`, `type`, `payload`, ...).
+
+## ORCA load reports
+
+A backend reports its load: per call in a trailer, or out of band on a stream. Clients, and load-balancing policies such as weighted round robin, read the reports.
+
+```rust
+use std::time::Duration;
+
+use grpc_compio_orca::{BackendMetrics, CallMetricRecorder, OrcaService, ServerMetricRecorder};
+
+// Server, per core. One ServerMetricRecorder (Send + Sync) can feed every core.
+Server::builder()
+    .add_service(BackendMetrics::new(GreeterServer::new(greeter)).with_server_metrics(&server_metrics))
+    .add_service(OrcaService::new(&server_metrics).min_report_interval(Duration::from_secs(10)).into_server())
+    .serve(addr)
+    .await?;
+
+// In a handler: record this call's cost.
+if let Some(metrics) = CallMetricRecorder::from_request(&request) {
+    metrics.record_cpu_utilization(0.42).record_request_cost("db_reads", 3.0);
+}
+```
+
+```rust
+use grpc_compio_orca::client::{OobWatcher, PerCallLoadReports};
+
+// Per-call reports, from each call's trailers.
+let channel = PerCallLoadReports::new(channel, |report| println!("cpu {}", report.cpu_utilization));
+
+// Out-of-band reports, on a stream; dropping the listener stops them.
+let watcher = OobWatcher::new(backend_channel);
+let _listener = watcher.register(Duration::from_secs(10), |report| println!("oob cpu {}", report.cpu_utilization));
+```
+
+**Per-call reports** go in the `endpoint-load-metrics-bin` trailer:
+- They are sent on success and on failure, and left out when nothing was recorded.
+- Server-wide values fill in what the call didn't record.
+
+**Value ranges.** Values out of range are ignored:
+- memory and named utilizations must be in 0 to 1;
+- CPU, application utilization, QPS and EPS must be 0 or more.
+
+**Out-of-band reports** stream once per interval:
+- The server sends at most once per `min_report_interval` (30 s by default).
+- The watcher asks for the shortest interval any listener wants.
+- After a failure it reconnects with backoff (1 s, ×1.6, up to 2 minutes). It stops on `UNIMPLEMENTED`.
+
+**Reading one report yourself.** `load_report(&metadata)` reads a report from trailers or a `Status`.
+
+## See also
+
+- [tracing](../tracing/SKILL.md): spans and events, and your own `CallObserver`.
+- API: [`grpc_compio_otel`](https://docs.rs/grpc-compio-otel), [`grpc_compio_channelz`](https://docs.rs/grpc-compio-channelz), [`grpc_compio_logging`](https://docs.rs/grpc-compio-logging), [`grpc_compio_orca`](https://docs.rs/grpc-compio-orca).
