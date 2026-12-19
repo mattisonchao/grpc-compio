@@ -348,3 +348,40 @@ impl<T> Host<T> {
         .await
     }
 }
+
+/// A test whose simulation `configure` sets up first (`--cfg compio_sim`
+/// only).
+#[cfg(compio_sim)]
+struct Configured<C, F>(C, F);
+
+#[cfg(compio_sim)]
+impl<C, F, Fut> compio_sim::runner::Test for Configured<C, F>
+where
+    C: Fn(&mut compio_sim::Builder),
+    F: Fn() -> Fut,
+    Fut: Future<Output = ()>,
+{
+    fn configure(&self, builder: &mut compio_sim::Builder) {
+        (self.0)(builder);
+    }
+
+    fn run(&self, sim: &mut compio_sim::Sim) -> Result<(), compio_sim::Error> {
+        sim.block_on(async {
+            // As rt::test does: h3's fastrand follows the run.
+            fastrand::seed(compio_sim::rand::u64());
+            (self.1)().await;
+        })
+    }
+}
+
+/// Runs `body` on every seed, as `rt::test` does, in a simulation that
+/// `configure` sets up (a longer time limit, a connect timeout, short
+/// reads). `name` names the test in the replay hint.
+#[cfg(compio_sim)]
+pub fn test_with<Fut: Future<Output = ()>>(
+    name: &str,
+    configure: impl Fn(&mut compio_sim::Builder) + Sync,
+    body: impl Fn() -> Fut + Sync,
+) {
+    compio_sim::runner::Config::from_env().run_test(name, &Configured(configure, body));
+}

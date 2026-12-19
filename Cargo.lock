@@ -271,6 +271,7 @@ version = "0.7.0"
 dependencies = [
  "bytes",
  "compio-sim",
+ "fastrand",
  "futures-util",
  "grpc-compio",
  "grpc-compio-build",
