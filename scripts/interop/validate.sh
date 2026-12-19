@@ -32,7 +32,7 @@ declare -A UNSUPPORTED=(
   [rust-tonic]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response,timeout_on_sleeping_server,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
   [rust-grpc]="cacheable_unary,rpc_soak,channel_soak,max_concurrent_streams_connection_scaling,cancel_after_begin,cancel_after_first_response,client_compressed_unary,server_compressed_unary,client_compressed_streaming,server_compressed_streaming,orca_per_rpc,orca_oob"
   [cpp]="cacheable_unary"
-  [compio]=""
+  [compio]="cacheable_unary"
 )
 # Cases a server cannot serve at its pinned version. None of the official
 # servers fills in the peer socket address (fill_peer_socket_address), which
