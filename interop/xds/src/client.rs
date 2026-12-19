@@ -10,13 +10,16 @@ use std::rc::Rc;
 use std::task::Waker;
 use std::time::Duration;
 
+use grpc_compio::channelz::Channelz;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
 use grpc_compio::transport::Server;
 use grpc_compio::{Request, Response, Status};
+use grpc_compio_channelz::admin::AdminServices;
 use grpc_compio_xds::bootstrap::Bootstrap;
 use grpc_compio_xds::client::XdsClient;
+use grpc_compio_xds::csds::CsdsServer;
 use grpc_compio_xds::lb::{self, LoadStore};
 use grpc_compio_xds::lrs::LrsClient;
 use grpc_compio_xds::resolver::XdsResolver;
@@ -157,7 +160,10 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
     let client = XdsClient::new(Bootstrap::from_env()?);
     let loads = Rc::new(LoadStore::default());
     let _lrs = LrsClient::start(&client, loads.clone());
-    let resolver = XdsResolver::new(&client, &target)?;
+    // `--secure_mode=true`: the endpoints take the TLS of their clusters
+    // (gRFC A29), as the other implementations' interop clients.
+    let secure = a.get("secure_mode").is_some_and(|v| v == "true");
+    let resolver = XdsResolver::new(&client, &target)?.xds_credentials(secure);
     let channel = Channel::balanced(Endpoint::from_static("http://xds.invalid"), resolver)
         .registry(lb::registry(loads))
         .build();
@@ -166,7 +172,11 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
     let stats = Rc::new(RefCell::new(Stats::default()));
     let addr: SocketAddr = format!("0.0.0.0:{stats_port}").parse()?;
     let serving = rt::spawn(
-        Server::builder()
+        // As the other implementations' clients: the admin services (channelz
+        // and CSDS) on the stats port too.
+        AdminServices::new(&Channelz::new())
+            .with(CsdsServer::new([client.clone()]))
+            .add_to(Server::builder())
             .add_service(LoadBalancerStatsServiceServer::new(StatsService(
                 stats.clone(),
             )))

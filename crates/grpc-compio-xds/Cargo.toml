@@ -32,6 +32,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+grpc-compio-channelz.workspace = true
 rcgen.workspace = true
 grpc-compio-health = { workspace = true, features = ["default"] }
 

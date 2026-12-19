@@ -144,3 +144,77 @@ fn reports_each_resource() {
         fake.shutdown().await;
     });
 }
+
+/// CSDS joins channelz in the admin services: one call adds both.
+#[test]
+fn csds_is_an_admin_service() {
+    use grpc_compio::channelz::Channelz;
+    use grpc_compio_channelz::ChannelzClient;
+    use grpc_compio_channelz::admin::AdminServices;
+    use grpc_compio_channelz::pb::GetServersRequest;
+
+    rt::test(|| async {
+        let store = std::rc::Rc::new(Store::default());
+        store.set(L, "good", listener("good", "r"));
+        let fake = Fake::serving(store.clone()).await;
+        let client = fake.client();
+        let mut good = client.watch::<Listener>("good");
+        rt::timeout(WAIT, good.next()).await.unwrap().unwrap();
+
+        let channelz = Channelz::new();
+        let admin = AdminServices::new(&channelz).with(CsdsServer::new([client.clone()]));
+        assert_eq!(
+            admin.names(),
+            [
+                "grpc.channelz.v1.Channelz",
+                "envoy.service.status.v3.ClientStatusDiscoveryService"
+            ]
+        );
+        let listener_sock =
+            TcpListener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+                .await
+                .unwrap();
+        let addr = listener_sock.local_addr().unwrap();
+        let stop = std::rc::Rc::new(Queue::<()>::default());
+        let signal = {
+            let stop = stop.clone();
+            async move {
+                std::future::poll_fn(|cx| stop.poll_pop(cx)).await;
+            }
+        };
+        let serving = rt::spawn(
+            admin
+                .add_to(Server::builder())
+                .serve_with_listener(listener_sock, signal),
+        );
+        let channel = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connect_lazy();
+
+        let resp = ClientStatusDiscoveryServiceClient::new(channel.clone())
+            .fetch_client_status(ClientStatusRequest::default())
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(
+            resp.config[0]
+                .generic_xds_configs
+                .iter()
+                .any(|g| g.name == "good")
+        );
+        let servers = ChannelzClient::new(channel)
+            .get_servers(GetServersRequest {
+                start_server_id: 0,
+                max_results: 0,
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(servers.server.len(), 1);
+
+        stop.close();
+        let _ = rt::timeout(Duration::from_secs(10), serving).await;
+        drop((good, client));
+        fake.shutdown().await;
+    });
+}

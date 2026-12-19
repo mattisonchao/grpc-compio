@@ -19,6 +19,7 @@ categories = ["network-programming", "asynchronous"]
 # default features here: each member names the ones it needs.
 grpc-compio = { version = "0.5.0", path = "crates/grpc-compio", default-features = false }
 grpc-compio-build = { version = "0.5.0", path = "crates/grpc-compio-build" }
+grpc-compio-channelz = { version = "0.5.0", path = "crates/grpc-compio-channelz" }
 grpc-compio-fault = { version = "0.5.0", path = "crates/grpc-compio-fault" }
 grpc-compio-health = { version = "0.5.0", path = "crates/grpc-compio-health", default-features = false }
 grpc-compio-orca = { version = "0.5.0", path = "crates/grpc-compio-orca" }

@@ -94,6 +94,8 @@ Federation (gRFC A47) adds `authorities`: `xds://authority/service` targets and 
 | Fault injection (HTTPFault) | Delays and aborts per route (gRFC A33) |
 | Stateful session (cookie) | Calls with the session cookie stay on their endpoint (gRFCs A55, A60) |
 
+Clusters with an `UpstreamTlsContext` get TLS from the bootstrap's `certificate_providers` (gRFC A29) once the resolver is built with `XdsResolver::new(&client, target)?.xds_credentials(true)`. Without it, endpoints use the channel's own TLS or plaintext: the fallback credentials.
+
 A resource the client can't use is rejected as a whole: the management server gets a NACK naming the field, and the last good version stays in use.
 
 ## Watching resources yourself
@@ -121,15 +123,18 @@ Dropping the last watch of a resource unsubscribes it.
 
 ## Seeing what the client has (CSDS)
 
-`CsdsServer` serves the client status discovery service (gRFC A40): every subscribed resource, its version, whether it was accepted, and why it was rejected. Add it to an admin server:
+`CsdsServer` serves the client status discovery service (gRFC A40): every subscribed resource, its version, whether it was accepted, and why it was rejected. Serve it with the other admin services (gRFC A38), next to channelz:
 
 ```rust
+use grpc_compio::channelz::Channelz;
 use grpc_compio::transport::Server;
+use grpc_compio_channelz::admin::AdminServices;
 use grpc_compio_xds::csds::CsdsServer;
 
 # async fn admin(client: grpc_compio_xds::client::XdsClient) -> Result<(), Box<dyn std::error::Error>> {
-Server::builder()
-    .add_service(CsdsServer::new([client]))
+AdminServices::new(&Channelz::new())
+    .with(CsdsServer::new([client]))
+    .add_to(Server::builder())
     .serve("[::1]:50052".parse()?)
     .await?;
 # Ok(())
