@@ -1,10 +1,21 @@
-//! The xDS transport protocol for one management server, as a sans-IO
-//! state machine: the state-of-the-world variant over one ADS stream.
+//! The xDS transport protocol for the management servers of one authority,
+//! as a sans-IO state machine: the state-of-the-world variant over ADS, with
+//! fallback between servers ([gRFC A71]).
 //!
-//! It owns the subscriptions, the cache, the version and nonce of each
-//! type, the does-not-exist timers and the reconnect backoff. Its driver
-//! feeds it watches, stream events and the time, and carries out the
-//! [`Action`]s it returns: open a stream, send a request, tell a watcher.
+//! It owns the subscriptions, the cache, the version and nonce of each type
+//! on each server, the does-not-exist timers and the reconnect backoff. Its
+//! driver feeds it watches, stream events and the time, and carries out the
+//! [`Action`]s it returns: open or close a stream, send a request, tell a
+//! watcher.
+//!
+//! The servers are in priority order. The client talks to the first one.
+//! When the server it uses fails before answering and some subscribed
+//! resource has no data yet, it falls back to the next server, while the
+//! higher-priority ones keep retrying; the first response from a
+//! higher-priority server makes it the one in use again, and the streams to
+//! the lower ones close.
+//!
+//! [gRFC A71]: https://github.com/grpc/proposal/blob/master/A71-xds-fallback.md
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -17,6 +28,9 @@ use crate::resource::{AnyResource, DecodeContext, ResourceType};
 
 /// A watcher, as the driver names it.
 pub(crate) type WatcherId = u64;
+
+/// A server of the list, by its index (0 is the highest priority).
+pub(crate) type ServerIndex = usize;
 
 /// What a watcher is told.
 #[derive(Clone, Debug)]
@@ -33,11 +47,19 @@ pub(crate) enum Event {
 /// What the driver must do, in order.
 #[derive(Debug)]
 pub(crate) enum Action {
-    /// Drop any current stream and open a new one with this generation.
-    /// Later events for older generations are ignored.
-    StartStream { generation: u64 },
-    /// Send a request on the current stream.
-    Send(Box<DiscoveryRequest>),
+    /// Drop any stream to `server` and open a new one with this
+    /// generation. Later events for older generations are ignored.
+    StartStream {
+        server: ServerIndex,
+        generation: u64,
+    },
+    /// Drop the stream to `server`.
+    CloseStream { server: ServerIndex },
+    /// Send a request on the stream to `server`.
+    Send {
+        server: ServerIndex,
+        request: Box<DiscoveryRequest>,
+    },
     /// Tell a watcher something.
     Notify { watcher: WatcherId, event: Event },
 }
@@ -47,8 +69,9 @@ pub(crate) enum Action {
 pub(crate) struct Config {
     /// The node sent in the first request on each stream.
     pub(crate) node: core_pb::Node,
-    /// Keep resources the server stops sending (gRFC A53).
-    pub(crate) ignore_resource_deletion: bool,
+    /// Per server, in priority order: keep resources it stops sending
+    /// (gRFC A53). Its length is the number of servers.
+    pub(crate) ignore_resource_deletion: Vec<bool>,
     /// How long a subscribed resource may stay unanswered before it is
     /// reported as not existing.
     pub(crate) does_not_exist_timeout: Duration,
@@ -81,7 +104,7 @@ impl Default for BackoffConfig {
 
 #[derive(Debug)]
 enum StreamState {
-    /// No stream, and nothing to subscribe to yet.
+    /// No stream.
     Idle,
     /// A stream is open (or opening).
     Open {
@@ -92,6 +115,24 @@ enum StreamState {
     },
     /// Waiting to reconnect.
     Backoff { until: Instant },
+}
+
+/// One server: its stream and what the client told it.
+#[derive(Debug)]
+struct Server {
+    stream: StreamState,
+    /// Whether the node was sent on the current stream.
+    node_sent: bool,
+    backoff_next: Duration,
+    /// Per type: the last version accepted from this server, and the last
+    /// nonce on the current stream.
+    versions: BTreeMap<ResourceType, (String, String)>,
+}
+
+impl Server {
+    fn is_open(&self) -> bool {
+        matches!(self.stream, StreamState::Open { .. })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -144,37 +185,38 @@ pub enum ResourceStatus {
 
 #[derive(Debug, Default)]
 struct TypeState {
-    /// The last version accepted.
-    version: String,
-    /// The last nonce received on the current stream.
-    nonce: String,
     resources: BTreeMap<String, Entry>,
 }
 
-/// The protocol state for one server.
+/// The protocol state for the servers of one authority.
 pub(crate) struct AdsState {
     config: Config,
     types: BTreeMap<ResourceType, TypeState>,
     watchers: HashMap<WatcherId, (ResourceType, String)>,
-    stream: StreamState,
+    servers: Vec<Server>,
+    /// The server whose data is used.
+    active: ServerIndex,
     generation: u64,
-    /// Whether the node was sent on the current stream.
-    node_sent: bool,
-    backoff_next: Duration,
     actions: Vec<Action>,
 }
 
 impl AdsState {
     pub(crate) fn new(config: Config) -> Self {
-        let backoff_next = config.backoff.initial;
+        let servers = (0..config.ignore_resource_deletion.len().max(1))
+            .map(|_| Server {
+                stream: StreamState::Idle,
+                node_sent: false,
+                backoff_next: config.backoff.initial,
+                versions: BTreeMap::new(),
+            })
+            .collect();
         AdsState {
             config,
             types: BTreeMap::new(),
             watchers: HashMap::new(),
-            stream: StreamState::Idle,
+            servers,
+            active: 0,
             generation: 0,
-            node_sent: false,
-            backoff_next,
             actions: Vec::new(),
         }
     }
@@ -184,18 +226,39 @@ impl AdsState {
         std::mem::take(&mut self.actions)
     }
 
+    /// The server whose data is in use.
+    #[cfg(test)]
+    pub(crate) fn active_server(&self) -> ServerIndex {
+        self.active
+    }
+
     /// The next time [`on_timer`](Self::on_timer) must run.
     pub(crate) fn poll_timeout(&self) -> Option<Instant> {
-        match self.stream {
-            StreamState::Backoff { until } => Some(until),
-            StreamState::Open { .. } => self
-                .types
+        let backoff = self
+            .servers
+            .iter()
+            .filter_map(|s| match s.stream {
+                StreamState::Backoff { until } => Some(until),
+                _ => None,
+            })
+            .min();
+        // Timers only run while the server in use is connected.
+        let dne = if self.servers[self.active].is_open() {
+            self.types
                 .values()
                 .flat_map(|t| t.resources.values())
                 .filter_map(|e| e.dne_deadline)
-                .min(),
-            StreamState::Idle => None,
-        }
+                .min()
+        } else {
+            None
+        };
+        [backoff, dne].into_iter().flatten().min()
+    }
+
+    fn started(&self) -> bool {
+        self.servers
+            .iter()
+            .any(|s| !matches!(s.stream, StreamState::Idle))
     }
 
     /// Adds a watcher for `name`. It is told at once about anything cached.
@@ -217,11 +280,16 @@ impl AdsState {
             });
         }
         if new_name {
-            match self.stream {
-                StreamState::Idle => self.start_stream(now),
-                StreamState::Open { .. } => self.send_request(ty, now),
-                // The subscription goes out when the stream reopens.
-                StreamState::Backoff { .. } => {}
+            if !self.started() {
+                self.start_stream(0, now);
+            } else {
+                // Every connected server hears it; servers backing off hear
+                // it when they reconnect.
+                for i in 0..self.servers.len() {
+                    if self.servers[i].is_open() {
+                        self.send_request(i, ty, now);
+                    }
+                }
             }
         }
     }
@@ -240,40 +308,63 @@ impl AdsState {
         entry.watchers.retain(|w| *w != id);
         if entry.watchers.is_empty() {
             state.resources.remove(&name);
-            if matches!(self.stream, StreamState::Open { .. }) {
-                self.send_request(ty, now);
+            for i in 0..self.servers.len() {
+                if self.servers[i].is_open() {
+                    self.send_request(i, ty, now);
+                }
             }
         }
     }
 
+    fn server_of(&self, generation: u64) -> Option<ServerIndex> {
+        self.servers.iter().position(
+            |s| matches!(s.stream, StreamState::Open { generation: g, .. } if g == generation),
+        )
+    }
+
     /// A response arrived on the stream of `generation`.
     pub(crate) fn on_response(&mut self, generation: u64, resp: DiscoveryResponse, _now: Instant) {
-        match &mut self.stream {
-            StreamState::Open {
-                generation: g,
-                got_response,
-            } if *g == generation => *got_response = true,
-            _ => return,
+        let Some(server) = self.server_of(generation) else {
+            return;
+        };
+        if let StreamState::Open { got_response, .. } = &mut self.servers[server].stream {
+            *got_response = true;
         }
-        self.backoff_next = self.config.backoff.initial;
+        self.servers[server].backoff_next = self.config.backoff.initial;
+
+        // A higher-priority server is back: use it, and close the lower ones.
+        if server < self.active {
+            for i in server + 1..self.servers.len() {
+                if !matches!(self.servers[i].stream, StreamState::Idle) {
+                    self.servers[i].stream = StreamState::Idle;
+                    self.servers[i].versions.clear();
+                    self.actions.push(Action::CloseStream { server: i });
+                }
+            }
+            self.active = server;
+        }
 
         let Some(ty) = ResourceType::from_type_url(&resp.type_url) else {
             // A type we never asked for: NACK it as is.
-            self.actions.push(Action::Send(Box::new(DiscoveryRequest {
-                type_url: resp.type_url.clone(),
-                response_nonce: resp.nonce,
-                error_detail: Some(nack_status(&format!(
-                    "unsupported resource type {:?}",
-                    resp.type_url
-                ))),
-                ..Default::default()
-            })));
+            self.actions.push(Action::Send {
+                server,
+                request: Box::new(DiscoveryRequest {
+                    type_url: resp.type_url.clone(),
+                    response_nonce: resp.nonce,
+                    error_detail: Some(nack_status(&format!(
+                        "unsupported resource type {:?}",
+                        resp.type_url
+                    ))),
+                    ..Default::default()
+                }),
+            });
             return;
         };
 
-        let ignore_deletion = self.config.ignore_resource_deletion;
+        let ignore_deletion = self.config.ignore_resource_deletion[server];
         let state = self.types.entry(ty).or_default();
-        state.nonce = resp.nonce.clone();
+        let (_, nonce) = self.servers[server].versions.entry(ty).or_default();
+        *nonce = resp.nonce.clone();
 
         let mut errors = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -347,16 +438,16 @@ impl AdsState {
             }
         }
 
+        let (version, nonce) = self.servers[server].versions.entry(ty).or_default();
         let error_detail = if errors.is_empty() {
-            state.version = resp.version_info;
+            *version = resp.version_info;
             None
         } else {
             Some(nack_status(&errors.join("; ")))
         };
         let names = state.resources.keys().cloned().collect();
-        let version = state.version.clone();
-        let nonce = state.nonce.clone();
-        self.push_request(ty, names, version, nonce, error_detail);
+        let (version, nonce) = (version.clone(), nonce.clone());
+        self.push_request(server, ty, names, version, nonce, error_detail);
     }
 
     /// Every subscribed resource and where it stands.
@@ -386,6 +477,14 @@ impl AdsState {
         out
     }
 
+    /// Whether a subscribed resource has neither data nor an answer.
+    fn missing_data(&self) -> bool {
+        self.types
+            .values()
+            .flat_map(|t| t.resources.values())
+            .any(|e| e.cached.is_none() && !e.does_not_exist)
+    }
+
     /// The stream of `generation` ended, with `reason`. `random` (any
     /// `u64`) jitters the backoff.
     pub(crate) fn on_stream_closed(
@@ -395,78 +494,100 @@ impl AdsState {
         now: Instant,
         random: u64,
     ) {
-        let got_response = match self.stream {
-            StreamState::Open {
-                generation: g,
-                got_response,
-            } if g == generation => got_response,
-            _ => return,
+        let Some(server) = self.server_of(generation) else {
+            return;
         };
-        // Timers only run while a stream is up.
-        let msg: Rc<str> = Rc::from(format!("xDS stream failed: {reason}").as_str());
-        for state in self.types.values_mut() {
-            state.nonce.clear();
-            for entry in state.resources.values_mut() {
-                entry.dne_deadline = None;
-                for w in &entry.watchers {
-                    self.actions.push(Action::Notify {
-                        watcher: *w,
-                        event: Event::Error(msg.clone()),
-                    });
+        let got_response = matches!(
+            self.servers[server].stream,
+            StreamState::Open {
+                got_response: true,
+                ..
+            }
+        );
+        for (_, nonce) in self.servers[server].versions.values_mut() {
+            nonce.clear();
+        }
+        if server == self.active {
+            // Timers only run while the server in use is up.
+            let msg: Rc<str> = Rc::from(format!("xDS stream failed: {reason}").as_str());
+            for state in self.types.values_mut() {
+                for entry in state.resources.values_mut() {
+                    entry.dne_deadline = None;
+                    for w in &entry.watchers {
+                        self.actions.push(Action::Notify {
+                            watcher: *w,
+                            event: Event::Error(msg.clone()),
+                        });
+                    }
                 }
             }
         }
         if got_response {
             // The server worked: try again straight away.
-            self.backoff_next = self.config.backoff.initial;
-            self.start_stream(now);
-        } else {
-            let delay = self.next_backoff(random);
-            self.stream = StreamState::Backoff { until: now + delay };
+            self.servers[server].backoff_next = self.config.backoff.initial;
+            self.start_stream(server, now);
+            return;
+        }
+        let delay = self.next_backoff(server, random);
+        self.servers[server].stream = StreamState::Backoff { until: now + delay };
+        // It never answered: fall back to the next server if some resource
+        // still has no data (gRFC A71).
+        if server == self.active && server + 1 < self.servers.len() && self.missing_data() {
+            self.active = server + 1;
+            if matches!(self.servers[self.active].stream, StreamState::Idle) {
+                self.start_stream(self.active, now);
+            }
         }
     }
 
     /// Runs what is due at `now`: reconnects and does-not-exist timers.
     pub(crate) fn on_timer(&mut self, now: Instant) {
-        match self.stream {
-            StreamState::Backoff { until } if until <= now => self.start_stream(now),
-            StreamState::Open { .. } => {
-                for state in self.types.values_mut() {
-                    for entry in state.resources.values_mut() {
-                        if entry.dne_deadline.is_some_and(|d| d <= now) {
-                            entry.dne_deadline = None;
-                            entry.does_not_exist = true;
-                            for w in &entry.watchers {
-                                self.actions.push(Action::Notify {
-                                    watcher: *w,
-                                    event: Event::DoesNotExist,
-                                });
-                            }
-                        }
+        for i in 0..self.servers.len() {
+            if let StreamState::Backoff { until } = self.servers[i].stream
+                && until <= now
+            {
+                self.start_stream(i, now);
+            }
+        }
+        if !self.servers[self.active].is_open() {
+            return;
+        }
+        for state in self.types.values_mut() {
+            for entry in state.resources.values_mut() {
+                if entry.dne_deadline.is_some_and(|d| d <= now) {
+                    entry.dne_deadline = None;
+                    entry.does_not_exist = true;
+                    for w in &entry.watchers {
+                        self.actions.push(Action::Notify {
+                            watcher: *w,
+                            event: Event::DoesNotExist,
+                        });
                     }
                 }
             }
-            _ => {}
         }
     }
 
-    fn next_backoff(&mut self, random: u64) -> Duration {
+    pub(crate) fn next_backoff(&mut self, server: ServerIndex, random: u64) -> Duration {
         let b = self.config.backoff;
-        let base = self.backoff_next;
-        self.backoff_next = base.mul_f64(b.multiplier).min(b.max);
+        let s = &mut self.servers[server];
+        let base = s.backoff_next;
+        s.backoff_next = base.mul_f64(b.multiplier).min(b.max);
         // A factor in [1 - jitter, 1 + jitter].
         let unit = (random >> 11) as f64 / (1u64 << 53) as f64;
         base.mul_f64(1.0 + b.jitter * (2.0 * unit - 1.0))
     }
 
-    fn start_stream(&mut self, now: Instant) {
+    fn start_stream(&mut self, server: ServerIndex, now: Instant) {
         self.generation += 1;
-        self.stream = StreamState::Open {
+        let s = &mut self.servers[server];
+        s.stream = StreamState::Open {
             generation: self.generation,
             got_response: false,
         };
-        self.node_sent = false;
+        s.node_sent = false;
         self.actions.push(Action::StartStream {
+            server,
             generation: self.generation,
         });
         let types: Vec<_> = self
@@ -476,49 +597,59 @@ impl AdsState {
             .map(|(t, _)| *t)
             .collect();
         for ty in types {
-            self.send_request(ty, now);
+            self.send_request(server, ty, now);
         }
     }
 
-    /// Sends the current subscription of `ty`, and starts the timers of
-    /// names that have no answer yet.
-    fn send_request(&mut self, ty: ResourceType, now: Instant) {
+    /// Sends the current subscription of `ty` to `server`; on the server in
+    /// use, starts the timers of names that have no answer yet.
+    fn send_request(&mut self, server: ServerIndex, ty: ResourceType, now: Instant) {
         let timeout = self.config.does_not_exist_timeout;
         let state = self.types.entry(ty).or_default();
-        for entry in state.resources.values_mut() {
-            if entry.cached.is_none() && !entry.does_not_exist && entry.dne_deadline.is_none() {
-                entry.dne_deadline = Some(now + timeout);
+        if server == self.active {
+            for entry in state.resources.values_mut() {
+                if entry.cached.is_none() && !entry.does_not_exist && entry.dne_deadline.is_none() {
+                    entry.dne_deadline = Some(now + timeout);
+                }
             }
         }
         let names = state.resources.keys().cloned().collect();
-        let version = state.version.clone();
-        let nonce = state.nonce.clone();
-        self.push_request(ty, names, version, nonce, None);
+        let (version, nonce) = self.servers[server]
+            .versions
+            .get(&ty)
+            .cloned()
+            .unwrap_or_default();
+        self.push_request(server, ty, names, version, nonce, None);
     }
 
     fn push_request(
         &mut self,
+        server: ServerIndex,
         ty: ResourceType,
         resource_names: Vec<String>,
         version_info: String,
         response_nonce: String,
         error_detail: Option<RpcStatus>,
     ) {
-        let node = if self.node_sent {
+        let s = &mut self.servers[server];
+        let node = if s.node_sent {
             None
         } else {
-            self.node_sent = true;
+            s.node_sent = true;
             Some(self.config.node.clone())
         };
-        self.actions.push(Action::Send(Box::new(DiscoveryRequest {
-            version_info,
-            node,
-            resource_names,
-            type_url: ty.type_url().to_owned(),
-            response_nonce,
-            error_detail,
-            ..Default::default()
-        })));
+        self.actions.push(Action::Send {
+            server,
+            request: Box::new(DiscoveryRequest {
+                version_info,
+                node,
+                resource_names,
+                type_url: ty.type_url().to_owned(),
+                response_nonce,
+                error_detail,
+                ..Default::default()
+            }),
+        });
     }
 }
 
@@ -547,7 +678,7 @@ mod tests {
                 id: "node".into(),
                 ..Default::default()
             },
-            ignore_resource_deletion,
+            ignore_resource_deletion: vec![ignore_resource_deletion],
             does_not_exist_timeout: DNE,
             decode: DecodeContext::default(),
             backoff: BackoffConfig::default(),
@@ -590,6 +721,7 @@ mod tests {
     #[derive(Default, Debug)]
     struct Out {
         starts: Vec<u64>,
+        closed: Vec<ServerIndex>,
         sent: Vec<DiscoveryRequest>,
         events: Vec<(WatcherId, Event)>,
     }
@@ -598,8 +730,9 @@ mod tests {
         let mut o = Out::default();
         for a in s.take_actions() {
             match a {
-                Action::StartStream { generation } => o.starts.push(generation),
-                Action::Send(r) => o.sent.push(*r),
+                Action::StartStream { generation, .. } => o.starts.push(generation),
+                Action::CloseStream { server } => o.closed.push(server),
+                Action::Send { request, .. } => o.sent.push(*request),
                 Action::Notify { watcher, event } => o.events.push((watcher, event)),
             }
         }
@@ -1093,12 +1226,149 @@ mod tests {
         assert_eq!(d.len(), 4);
     }
 
+    fn servers(n: usize) -> AdsState {
+        let mut c = config(false);
+        c.ignore_resource_deletion = vec![false; n];
+        AdsState::new(c)
+    }
+
+    /// (server, generation) of each stream started, in order.
+    type Started = (
+        Vec<(ServerIndex, u64)>,
+        Vec<ServerIndex>,
+        Vec<(ServerIndex, DiscoveryRequest)>,
+        Vec<(WatcherId, Event)>,
+    );
+
+    fn started(s: &mut AdsState) -> Started {
+        let (mut starts, mut closes, mut sends, mut events) = (vec![], vec![], vec![], vec![]);
+        for a in s.take_actions() {
+            match a {
+                Action::StartStream { server, generation } => starts.push((server, generation)),
+                Action::CloseStream { server } => closes.push(server),
+                Action::Send { server, request } => sends.push((server, *request)),
+                Action::Notify { watcher, event } => events.push((watcher, event)),
+            }
+        }
+        (starts, closes, sends, events)
+    }
+
+    const MID: u64 = 1 << 63;
+
+    #[test]
+    fn falls_back_when_the_primary_never_answers_and_returns_to_it() {
+        let t0 = Instant::now();
+        let mut s = servers(2);
+        s.watch(LDS, "l1", 1, t0);
+        let (starts, _, sends, _) = started(&mut s);
+        assert_eq!(starts, [(0, 1)]);
+        assert_eq!(sends[0].0, 0);
+
+        // The primary fails before answering, and l1 has no data: fall back.
+        s.on_stream_closed(1, "refused", t0, MID);
+        let (starts, _, sends, _) = started(&mut s);
+        assert_eq!(starts, [(1, 2)]);
+        assert_eq!(s.active_server(), 1);
+        assert_eq!(sends[0].0, 1);
+        assert_eq!(sends[0].1.resource_names, ["l1"]);
+        assert!(sends[0].1.node.is_some());
+
+        // The fallback serves l1.
+        s.on_response(
+            2,
+            response(LDS, "f1", "n1", vec![listener("l1", "from-fallback")]),
+            t0,
+        );
+        let (_, _, sends, events) = started(&mut s);
+        assert_eq!(events.len(), 1);
+        assert_eq!((sends[0].0, sends[0].1.version_info.as_str()), (1, "f1"));
+
+        // The primary is retried; new subscriptions reach both servers.
+        s.on_timer(t0 + Duration::from_secs(1));
+        let (starts, _, sends, _) = started(&mut s);
+        assert_eq!(starts, [(0, 3)]);
+        assert!(sends.iter().all(|(srv, _)| *srv == 0));
+        s.watch(LDS, "l2", 2, t0 + Duration::from_secs(1));
+        let (_, _, sends, _) = started(&mut s);
+        let to: Vec<_> = sends.iter().map(|(srv, _)| *srv).collect();
+        assert_eq!(to, [0, 1]);
+        // Versions are per server: the primary never accepted any.
+        assert!(
+            sends
+                .iter()
+                .all(|(srv, r)| *srv == 1 || r.version_info.is_empty())
+        );
+
+        // The primary answers: it is used again, and the fallback closes.
+        s.on_response(
+            3,
+            response(
+                LDS,
+                "p1",
+                "m1",
+                vec![listener("l1", "from-primary"), listener("l2", "r")],
+            ),
+            t0 + Duration::from_secs(1),
+        );
+        let (_, closes, sends, events) = started(&mut s);
+        assert_eq!(s.active_server(), 0);
+        assert_eq!(closes, [1]);
+        assert_eq!(sends[0].0, 0);
+        assert_eq!(events.len(), 2);
+        // Late events from the closed fallback are ignored.
+        s.on_response(2, response(LDS, "f2", "n2", vec![]), t0);
+        s.on_stream_closed(2, "closed", t0, MID);
+        let (starts, _, sends, events) = started(&mut s);
+        assert!(starts.is_empty() && sends.is_empty() && events.is_empty());
+    }
+
+    #[test]
+    fn no_fallback_while_every_resource_has_data() {
+        let t0 = Instant::now();
+        let mut s = servers(2);
+        s.watch(LDS, "l1", 1, t0);
+        started(&mut s);
+        s.on_response(1, response(LDS, "v1", "n1", vec![listener("l1", "r")]), t0);
+        started(&mut s);
+        // It answered before: reconnect to it at once.
+        s.on_stream_closed(1, "reset", t0, MID);
+        let (starts, ..) = started(&mut s);
+        assert_eq!(starts, [(0, 2)]);
+        // Now it fails before answering, but l1 is cached: stay, back off.
+        s.on_stream_closed(2, "refused", t0, MID);
+        let (starts, ..) = started(&mut s);
+        assert!(starts.is_empty());
+        assert_eq!(s.active_server(), 0);
+        assert_eq!(s.poll_timeout(), Some(t0 + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn falls_through_several_servers() {
+        let t0 = Instant::now();
+        let mut s = servers(3);
+        s.watch(LDS, "l1", 1, t0);
+        started(&mut s);
+        s.on_stream_closed(1, "refused", t0, MID);
+        assert_eq!(started(&mut s).0, [(1, 2)]);
+        s.on_stream_closed(2, "refused", t0, MID);
+        assert_eq!(started(&mut s).0, [(2, 3)]);
+        assert_eq!(s.active_server(), 2);
+        // The last one failing has nowhere to go: it backs off too.
+        s.on_stream_closed(3, "refused", t0, MID);
+        assert!(started(&mut s).0.is_empty());
+        assert_eq!(s.active_server(), 2);
+        // Every server retries on its own backoff.
+        s.on_timer(t0 + Duration::from_secs(1));
+        let starts: Vec<_> = started(&mut s).0.iter().map(|(srv, _)| *srv).collect();
+        assert_eq!(starts, [0, 1, 2]);
+    }
+
     #[test]
     fn backoff_is_capped() {
         let mut s = AdsState::new(config(false));
         let mut d = Duration::ZERO;
         for _ in 0..30 {
-            d = s.next_backoff(1u64 << 63);
+            d = s.next_backoff(0, 1u64 << 63);
         }
         assert_eq!(d, Duration::from_secs(120));
     }

@@ -263,3 +263,37 @@ fn authorities() {
         fake.shutdown().await;
     });
 }
+
+#[test]
+fn falls_back_to_the_next_server() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        store.set(LDS, "l1", listener("l1", "route-1"));
+        let fake = Fake::serving(store).await;
+        // The primary is a port nobody listens on.
+        let bootstrap = Bootstrap::from_json(&format!(
+            r#"{{"xds_servers": [
+                {{"server_uri": "127.0.0.1:1", "channel_creds": [{{"type": "insecure"}}]}},
+                {{"server_uri": "{}", "channel_creds": [{{"type": "insecure"}}]}}
+            ]}}"#,
+            fake.addr
+        ))
+        .unwrap();
+        let client = XdsClient::builder(bootstrap)
+            .does_not_exist_timeout(Duration::from_secs(30))
+            .initial_reconnect_backoff(Duration::from_millis(50))
+            .build();
+        let mut w = client.watch::<Listener>("l1");
+        let l = loop {
+            match update(&mut w).await {
+                WatchUpdate::Resource(l) => break l,
+                // The primary's failure is reported first.
+                WatchUpdate::Error(_) => continue,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(route_of(l), "route-1");
+        drop((w, client));
+        fake.shutdown().await;
+    });
+}

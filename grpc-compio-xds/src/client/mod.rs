@@ -158,8 +158,9 @@ struct Inner {
     decode: DecodeContext,
     does_not_exist_timeout: Duration,
     initial_backoff: Duration,
-    /// One driver per management server, started on first use.
-    servers: RefCell<BTreeMap<ServerConfig, Server>>,
+    /// One driver per server list (an authority's, or the default),
+    /// started on first use.
+    servers: RefCell<BTreeMap<Vec<ServerConfig>, Server>>,
     next_watcher: Cell<WatcherId>,
 }
 
@@ -261,20 +262,23 @@ impl XdsClient {
                 authority.unwrap_or_default()
             )
         })?;
-        // Fallback between servers (gRFC A71) is not done yet: the first
-        // server is used.
-        let server = servers
-            .first()
-            .ok_or_else(|| format!("no xDS server for {name:?}"))?
-            .clone();
+        if servers.is_empty() {
+            return Err(format!("no xDS server for {name:?}"));
+        }
+        // One driver per server list: it falls back along the list (gRFC
+        // A71).
+        let servers = servers.to_vec();
         let mut map = self.inner.servers.borrow_mut();
-        if let Some(s) = map.get(&server) {
+        if let Some(s) = map.get(&servers) {
             return Ok(s.shared.clone());
         }
         let shared = Rc::new(Shared::default());
         let config = Config {
             node: self.inner.node.clone(),
-            ignore_resource_deletion: server.ignore_resource_deletion(),
+            ignore_resource_deletion: servers
+                .iter()
+                .map(ServerConfig::ignore_resource_deletion)
+                .collect(),
             does_not_exist_timeout: self.inner.does_not_exist_timeout,
             decode: self.inner.decode.clone(),
             backoff: BackoffConfig {
@@ -282,10 +286,10 @@ impl XdsClient {
                 ..BackoffConfig::default()
             },
         };
-        let channel = channel_for(&server);
-        let driver = rt::spawn(run_driver(shared.clone(), AdsState::new(config), channel));
+        let channels = servers.iter().map(channel_for).collect();
+        let driver = rt::spawn(run_driver(shared.clone(), AdsState::new(config), channels));
         map.insert(
-            server,
+            servers,
             Server {
                 shared: shared.clone(),
                 _driver: driver,
@@ -530,9 +534,10 @@ impl Stream for RequestStream {
 }
 
 /// The driver: the only code that touches the state machine.
-async fn run_driver(shared: Rc<Shared>, mut state: AdsState, channel: Channel) {
-    let mut requests: Option<Rc<RequestQueue>> = None;
-    let mut _stream_task: Option<rt::JoinHandle<()>> = None;
+async fn run_driver(shared: Rc<Shared>, mut state: AdsState, channels: Vec<Channel>) {
+    // Per server: the request queue and task of its current stream.
+    let mut streams: Vec<Option<(Rc<RequestQueue>, rt::JoinHandle<()>)>> =
+        channels.iter().map(|_| None).collect();
     loop {
         let now = rt::now();
         let commands: Vec<Command> = shared.commands.borrow_mut().drain(..).collect();
@@ -559,20 +564,23 @@ async fn run_driver(shared: Rc<Shared>, mut state: AdsState, channel: Channel) {
         state.on_timer(now);
         for action in state.take_actions() {
             match action {
-                Action::StartStream { generation } => {
+                Action::StartStream { server, generation } => {
                     let q = Rc::new(RequestQueue::default());
-                    requests = Some(q.clone());
                     // Replacing the handle cancels the previous stream.
-                    _stream_task = Some(rt::spawn(run_stream(
+                    let task = rt::spawn(run_stream(
                         shared.clone(),
-                        channel.clone(),
+                        channels[server].clone(),
                         generation,
-                        q,
-                    )));
+                        q.clone(),
+                    ));
+                    streams[server] = Some((q, task));
                 }
-                Action::Send(req) => {
-                    if let Some(q) = &requests {
-                        q.push(*req);
+                Action::CloseStream { server } => {
+                    streams[server] = None;
+                }
+                Action::Send { server, request } => {
+                    if let Some((q, _)) = &streams[server] {
+                        q.push(*request);
                     }
                 }
                 Action::Notify { watcher, event } => {

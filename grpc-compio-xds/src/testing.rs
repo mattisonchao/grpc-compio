@@ -194,7 +194,7 @@ impl AggregatedDiscoveryService for FakeAds {
 }
 
 pub(crate) struct Fake {
-    addr: SocketAddr,
+    pub(crate) addr: SocketAddr,
     ads: FakeAds,
     lrs: FakeLrs,
     stop: Rc<Queue<()>>,
