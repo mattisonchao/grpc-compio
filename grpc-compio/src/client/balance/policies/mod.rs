@@ -83,6 +83,7 @@ mod least_request;
 mod outlier_detection;
 mod pick_first;
 mod priority;
+mod random_subsetting;
 mod registry;
 mod ring_hash;
 mod round_robin;
