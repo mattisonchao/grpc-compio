@@ -41,7 +41,9 @@ fi
 git grep -nE 'crate::transport::(server|driver|listener|stream|shutdown|conn|owner|http2|unix|per_core|commands)\b|crate::routing::redirect|transport/(server|driver|listener|stream|shutdown|conn|owner|http2|unix|per_core|commands)' -- crates skills \
   | sed 's/^/old module path (now crate::server::...): /' | grep . && problems=$((problems + 1))
 for f in $(git ls-files crates/grpc-compio/src/transport); do
-  case "$f" in */transport/mod.rs | */transport/error.rs | */transport/http3.rs | */transport/in_process.rs | */transport/io.rs | */transport/tls.rs | */transport/tls/* | */transport/bdp.rs | */transport/tcp.rs) ;;
+  case "$f" in */transport/mod.rs | */transport/error.rs | */transport/http3.rs | */transport/in_process.rs | */transport/io.rs | */transport/tls.rs | */transport/tls/* | */transport/bdp.rs | */transport/tcp.rs \
+    | */transport/custom.rs | */transport/header_limits.rs | */transport/header_limits/* \
+    | */transport/peer_settings.rs | */transport/peer_settings/*) ;; # shared by client and server
     *) say "new file under transport/ (server-only code belongs in server/): $f" ;; esac
 done
 
