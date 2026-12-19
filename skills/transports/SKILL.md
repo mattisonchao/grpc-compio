@@ -1,6 +1,6 @@
 ---
 name: transports
-description: Serve and call over TCP, Unix domain sockets, the in-process transport, or HTTP/3 over QUIC. Use when choosing or configuring how a grpc-compio server listens and a client dials.
+description: Serve and call over TCP, Unix domain sockets, the in-process transport, custom byte streams (client connectors, server incoming streams, handed-over sockets), or HTTP/3 over QUIC. Use when choosing or configuring how a grpc-compio server listens and a client dials.
 ---
 
 # Transports
@@ -10,21 +10,24 @@ flowchart LR
     tcp["http:// or https:// Endpoint<br/>Listener::bind"] --> t1["TCP"]
     unix["unix:path Endpoint<br/>Listener::bind_unix"] --> t2["Unix domain socket"]
     inproc["Listener::in_process()"] --> t3["in-memory pipe, same core"]
+    custom["Endpoint::connector<br/>Listener::from_incoming / external"] --> t5["your byte stream"]
     h3["Endpoint .http3(true)<br/>Router::serve_http3"] --> t4["QUIC over UDP"]
     t1 --> tls{"TLS config?"}
     t2 --> tls
     t3 --> tls
+    t5 --> tls
     tls --> h2["HTTP/2"]
     t4 --> h3s["HTTP/3, TLS required"]
 ```
 
-Every byte-stream transport (TCP, Unix, in-process) carries HTTP/2, with TLS on top when a TLS config is set ([tls](../tls/SKILL.md)). HTTP/3 runs on QUIC over UDP and always uses TLS. Calls, metadata, deadlines, cancellation, flow control and graceful shutdown behave the same on all of them.
+Every byte-stream transport (TCP, Unix, in-process, custom) carries HTTP/2, with TLS on top when a TLS config is set ([tls](../tls/SKILL.md)). HTTP/3 runs on QUIC over UDP and always uses TLS. Calls, metadata, deadlines, cancellation, flow control and graceful shutdown behave the same on all of them.
 
 | Transport | Server | Client endpoint | `remote_addr()` |
 |---|---|---|---|
 | TCP | `serve(addr)`, or `Listener::bind` | `http://host:port`, `https://...` | yes |
 | Unix socket | `Listener::bind_unix(path)` | `unix:path`, `unix:///abs/path` | `None` |
 | In-process | `Listener::in_process()` | returned with the listener | `None` |
+| Custom stream | `Listener::from_incoming(stream)`, `Listener::external()` | any URI with `.connector(c)` | if given |
 | HTTP/3 | `serve_http3(addr)` | `https://...` with `.http3(true)` | yes |
 
 ## TCP
@@ -70,6 +73,60 @@ let client = GreeterClient::new(endpoint.connect_lazy());
 
 The endpoint can be configured like any other. Channels dial only from the thread that made the listener; on another thread, or once the listener is gone, calls fail with `UNAVAILABLE`.
 
+## Custom transports
+
+Bring your own byte stream on either side: vsock, a SOCKS or SSH tunnel, a socket from systemd socket activation, a socket another process accepted, or a test pipe. grpc-compio runs TLS (when configured) and HTTP/2 over it. Streams implement the `AsyncRead`/`AsyncWrite` traits re-exported in `grpc_compio::transport` (tokio's traits, no tokio runtime); wrap a stream with compio's own traits, such as `compio::net::TcpStream`, in `CompioIo`.
+
+```mermaid
+flowchart LR
+    c["Connector::connect(DialTarget)"] --> io1["your stream"] --> ctls["TLS if tls_config"] --> ch2["HTTP/2 client"]
+    inc["Stream of Accepted<br/>or ExternalAcceptor::hand_over"] --> io2["your stream"] --> stls["TLS if tls_config"] --> sh2["HTTP/2 server"]
+```
+
+**Client.** A `Connector` (or any `Fn(DialTarget) -> impl Future<Output = io::Result<Io>>`) opens each connection; the URI still names the server (its authority goes in every call, its host is the TLS server name).
+
+```rust
+use grpc_compio::client::{DialTarget, Endpoint, TcpConnector};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+// A SOCKS-like tunnel: dial the relay, name the target, then speak gRPC.
+let channel = Endpoint::from_static("http://backend:50051")
+    .connect_with_connector_lazy(move |target: DialTarget| async move {
+        let mut stream = TcpConnector::new().dial_any(&[relay]).await?;
+        stream.write_all(format!("CONNECT {}:{}\n", target.host(), target.port()).as_bytes()).await?;
+        stream.flush().await?; // writes are buffered until flushed
+        let mut reply = [0; 3];
+        stream.read_exact(&mut reply).await?;
+        if &reply != b"OK\n" {
+            return Err(std::io::Error::other("the relay refused"));
+        }
+        Ok(stream)
+    });
+```
+
+- `Endpoint::connector(c)` keeps a `!Send` connector on its thread (a channel made elsewhere fails `UNAVAILABLE`); `connector_with(|| make())` makes one on each core that dials, once per connection attempt. `connect_with_connector(_lazy)` are tonic's names.
+- A connector's error fails the dial: calls get `UNAVAILABLE` with the error's message, and the channel retries after its connect backoff. The connect timeout bounds each attempt.
+- `DialTarget` gives the URI, its host and port, and the addresses a balanced channel's resolver found. The endpoint's proxy and TCP options don't apply; `TcpConnector` is grpc-compio's own TCP dialing to build on.
+
+**Server.** `Listener::from_incoming(stream)` serves any `Stream<Item = io::Result<C>>` where `C: Into<Accepted>` (`Accepted::new(io)` for any stream; grpc-compio TCP and Unix streams convert directly and keep their addresses). `Router::serve_with_incoming(_shutdown)` are the shortcuts. `Listener::external()` returns an `ExternalAcceptor` to hand over connections one at a time, as gRPC C++'s external connection acceptor; `Accepted::from_std(std::net::TcpStream)` takes a socket accepted elsewhere.
+
+```rust
+let (listener, acceptor) = Listener::external();
+grpc_compio::rt::spawn(router.serve_with_listener(listener, shutdown)).detach();
+acceptor.hand_over(Accepted::from_std(socket)?)?;                 // a real socket
+acceptor.hand_over(Accepted::new(pipe).with_remote_addr(peer))?; // any stream
+```
+
+- Shutdown works as on any listener: no new connections (`hand_over` fails once the listener is gone), GOAWAY, calls in flight finish.
+- When the incoming stream ends (or every `ExternalAcceptor` is dropped), the server takes no more connections but serves those it has, and returns once they close.
+- Stream errors are accept errors: those that clear up (`ConnectionAborted`, `ConnectionReset`, `Interrupted`, `WouldBlock`, `TimedOut`) pause accepting briefly; any other ends serving with `Error::Accept`.
+- Custom streams have no addresses unless you give them (`with_remote_addr`, `with_local_addr`). Local credentials serve one only with a loopback remote address.
+- **Cores:** a connection is served on the core whose listener yielded it, for its whole life; grpc-compio never moves a connection. `serve_per_core_with(cores, |core| async { Ok((router, listener)) })` runs one listener of your own per core; spreading connections across cores is up to how you feed them (calls can still move by route key with `route_by`).
+- Custom streams carry HTTP/2 only. HTTP/3 runs on QUIC over UDP that grpc-compio opens itself: an endpoint with a connector and `.http3(true)` fails `UNAVAILABLE`, and never moves to HTTP/3 on an `alt-svc` advertisement.
+- The built-in TCP, Unix and in-process paths are unchanged and unboxed; only custom streams go through a box.
+
+The [`custom-transport`](src/custom.rs) example runs a server and a client over in-memory pipes: `cargo run -p skill-transports --bin custom-transport`.
+
 ## HTTP/3 over QUIC
 
 HTTP/3 (gRFC G2) is supported with the opt-in `http3` feature, which also turns on `tls`.
@@ -101,4 +158,4 @@ let channel = Endpoint::from_static("https://example.com:50051")
 - Not under the deterministic simulator: there, calls on an HTTP/3 endpoint fail `UNAVAILABLE`.
 - Most other gRPC implementations don't speak HTTP/3 yet; use HTTP/2 to reach them.
 
-API: [`Listener`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.Listener.html), [`Endpoint`](https://docs.rs/grpc-compio/latest/grpc_compio/client/struct.Endpoint.html).
+API: [`Connector`](https://docs.rs/grpc-compio/latest/grpc_compio/client/trait.Connector.html), [`Accepted`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.Accepted.html), [`Listener`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.Listener.html), [`Endpoint`](https://docs.rs/grpc-compio/latest/grpc_compio/client/struct.Endpoint.html).

@@ -94,9 +94,10 @@ server.join()?;    // waits for every core; the first error wins
 - The first socket is bound before the threads start, so a port in use fails at once, and port 0 picks one port all cores share.
 - The kernel spreads connections across the sockets (Linux); a connection stays on the core that accepted it.
 - To run your own threads, bind on each with `Listener::bind(addr, ListenerOptions::new().reuse_port(true))` and call `serve_with_listener`. `ListenerOptions::configure` sets any other socket option before bind.
-- `serve_per_core` is not available under the deterministic simulator.
+- `serve_per_core_with(cores, |core| async move { Ok((router, listener)) })` serves a listener you make on each core (a Unix socket, an incoming stream, an external acceptor); it has no shared `local_addr`.
+- `serve_per_core` and `serve_per_core_with` are not available under the deterministic simulator.
 
-Other listeners: `Listener::bind_unix(path)` for Unix sockets, and `Listener::in_process()` for a server and clients on the same core without sockets.
+Other listeners: `Listener::bind_unix(path)` for Unix sockets, `Listener::in_process()` for a server and clients on the same core without sockets, and `Listener::from_incoming(stream)` or `Listener::external()` for connections you accept yourself ([transports](../transports/SKILL.md#custom-transports)).
 
 ## Shutdown
 

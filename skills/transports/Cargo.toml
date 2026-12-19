@@ -1,0 +1,25 @@
+[package]
+name = "skill-transports"
+description = "The custom transport example of the transports skill (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "custom-transport"
+path = "src/custom.rs"
+
+[dependencies]
+compio = { workspace = true, features = ["macros"] }
+grpc-compio = { workspace = true, features = ["default"] }
+prost.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+
+[build-dependencies]
+grpc-compio-build.workspace = true
+
+[lints]
+workspace = true
