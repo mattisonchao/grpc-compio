@@ -966,9 +966,61 @@ fn http3_needs_a_udp_endpoint() {
     });
 }
 
+/// The test below on compio-sim: the server and the client each on a
+/// machine of its own, and the client's machine loses power once its call
+/// is answered, so it sends nothing more.
+#[cfg(compio_sim)]
+#[test]
+fn shutdown_does_not_wait_for_a_vanished_client() {
+    rt::test(|| async {
+        let pki = certs::Pki::new();
+        let (stop, listening) = (Trigger::default(), Trigger::default());
+        let server = common::on_host("server", {
+            let (stop, listening) = (stop.clone(), listening.clone());
+            let server_tls = pki.server();
+            async move {
+                let socket = compio::net::UdpSocket::bind("0.0.0.0:443").await.unwrap();
+                listening.fire();
+                let mut server = Server::builder().tls_config(server_tls).unwrap();
+                server
+                    .add_service(Svc::default())
+                    .serve_http3_with_compio_socket(socket, stop.wait())
+                    .await
+            }
+        });
+        listening.wait().await;
+        let endpoint = Endpoint::from_shared(format!("https://{}:443", server.ip()))
+            .unwrap()
+            .http3(true)
+            .tls_config(pki.client().domain_name("localhost"))
+            .unwrap();
+        let answered = Trigger::default();
+        let client = common::on_host("client", {
+            let answered = answered.clone();
+            async move {
+                let c = Client::new(endpoint.connect_lazy());
+                c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+                    .await
+                    .unwrap();
+                answered.fire();
+                std::future::pending::<()>().await;
+            }
+        });
+        answered.wait().await;
+        compio_sim::machine::kill(client.machine());
+        stop.fire();
+        let shutdown = rt::timeout(Duration::from_secs(5), server.join()).await;
+        assert!(
+            shutdown.is_ok(),
+            "the shutdown waited for the vanished client"
+        );
+    });
+}
+
 /// A graceful shutdown finishes once the calls in flight have ended, even
 /// when a client went away without closing its connection: the server
 /// doesn't wait out QUIC's idle timeout for it.
+#[cfg(not(compio_sim))]
 #[test]
 fn shutdown_does_not_wait_for_a_vanished_client() {
     rt::test(|| async {
