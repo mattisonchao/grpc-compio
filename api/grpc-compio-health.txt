@@ -1,0 +1,293 @@
+pub mod grpc_compio_health
+pub mod grpc_compio_health::client
+pub async fn grpc_compio_health::client::check<T: grpc_compio::client::GrpcService>(&grpc_compio_health::pb::health_client::HealthClient<T>, &str) -> core::result::Result<grpc_compio_health::client::ReportedStatus, grpc_compio::status::Status>
+pub async fn grpc_compio_health::client::wait_until_serving<T: grpc_compio::client::GrpcService>(&grpc_compio_health::pb::health_client::HealthClient<T>, &str) -> core::result::Result<(), grpc_compio::status::Status>
+pub type grpc_compio_health::client::ReportedStatus = grpc_compio_health::pb::health_check_response::ServingStatus
+pub mod grpc_compio_health::pb
+pub mod grpc_compio_health::pb::health_check_response
+#[repr(i32)] pub enum grpc_compio_health::pb::health_check_response::ServingStatus
+pub grpc_compio_health::pb::health_check_response::ServingStatus::NotServing = 2
+pub grpc_compio_health::pb::health_check_response::ServingStatus::ServiceUnknown = 3
+pub grpc_compio_health::pb::health_check_response::ServingStatus::Serving = 1
+pub grpc_compio_health::pb::health_check_response::ServingStatus::Unknown = 0
+impl grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::as_str_name(&self) -> &'static str
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::from_str_name(&str) -> core::option::Option<Self>
+impl grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::from_i32(i32) -> core::option::Option<grpc_compio_health::pb::health_check_response::ServingStatus>
+pub const fn grpc_compio_health::pb::health_check_response::ServingStatus::is_valid(i32) -> bool
+impl core::clone::Clone for grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_health::pb::health_check_response::ServingStatus
+impl core::cmp::Ord for grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<grpc_compio_health::ServingStatus> for grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::from(grpc_compio_health::ServingStatus) -> grpc_compio_health::pb::health_check_response::ServingStatus
+impl core::convert::From<grpc_compio_health::pb::health_check_response::ServingStatus> for i32
+pub fn i32::from(grpc_compio_health::pb::health_check_response::ServingStatus) -> i32
+impl core::convert::TryFrom<i32> for grpc_compio_health::pb::health_check_response::ServingStatus
+pub type grpc_compio_health::pb::health_check_response::ServingStatus::Error = prost::error::UnknownEnumValue
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::try_from(i32) -> core::result::Result<grpc_compio_health::pb::health_check_response::ServingStatus, prost::error::UnknownEnumValue>
+impl core::default::Default for grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::default() -> grpc_compio_health::pb::health_check_response::ServingStatus
+impl core::fmt::Debug for grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_health::pb::health_check_response::ServingStatus
+impl core::marker::StructuralPartialEq for grpc_compio_health::pb::health_check_response::ServingStatus
+pub mod grpc_compio_health::pb::health_client
+pub struct grpc_compio_health::pb::health_client::HealthClient<T>
+impl grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::Channel>
+pub async fn grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl<T: grpc_compio::client::GrpcService> grpc_compio_health::pb::health_client::HealthClient<T>
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_health::pb::health_client::HealthClient<T>::check(&self, impl grpc_compio::request::IntoRequest<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthCheckResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::pb::health_client::HealthClient<T>::list(&self, impl grpc_compio::request::IntoRequest<grpc_compio_health::pb::HealthListRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthListResponse>, grpc_compio::status::Status>
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::new(T) -> Self
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_health::pb::health_client::HealthClient<T>::watch(&self, impl grpc_compio::request::IntoRequest<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio::codec::streaming::Streaming<grpc_compio_health::pb::HealthCheckResponse>>, grpc_compio::status::Status>
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::with_interceptor<F>(T, F) -> grpc_compio_health::pb::health_client::HealthClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::clone::Clone> core::clone::Clone for grpc_compio_health::pb::health_client::HealthClient<T>
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::clone(&self) -> Self
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_health::pb::health_client::HealthClient<T>
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub mod grpc_compio_health::pb::health_server
+pub struct grpc_compio_health::pb::health_server::HealthServer<T>
+impl<T> grpc_compio_health::pb::health_server::HealthServer<T>
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::new(T) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_health::pb::health_server::HealthServer<T>
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_health::pb::health_server::Health> grpc_compio::server::Service for grpc_compio_health::pb::health_server::HealthServer<T>
+pub async fn grpc_compio_health::pb::health_server::HealthServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_health::pb::health_server::HealthServer<T>
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_health::pb::health_server::HealthServer<T>
+pub const grpc_compio_health::pb::health_server::HealthServer<T>::NAME: &'static str
+pub const grpc_compio_health::pb::health_server::SERVICE_NAME: &str
+pub trait grpc_compio_health::pb::health_server::Health: 'static
+pub type grpc_compio_health::pb::health_server::Health::WatchStream: futures_core::stream::Stream<Itemgrpc_compio::codec::write::ResponseItem<grpc_compio_health::pb::HealthCheckResponse>> + 'static
+pub async fn grpc_compio_health::pb::health_server::Health::check(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthCheckResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::pb::health_server::Health::list(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthListRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthListResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::pb::health_server::Health::watch(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<Self::WatchStream>, grpc_compio::status::Status>
+impl grpc_compio_health::pb::health_server::Health for grpc_compio_health::server::HealthService
+pub type grpc_compio_health::server::HealthService::WatchStream = grpc_compio_health::server::WatchStream
+pub async fn grpc_compio_health::server::HealthService::check(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthCheckResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::server::HealthService::list(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthListRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthListResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::server::HealthService::watch(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::server::WatchStream>, grpc_compio::status::Status>
+pub struct grpc_compio_health::pb::HealthCheckRequest
+pub grpc_compio_health::pb::HealthCheckRequest::service: alloc::string::String
+impl core::clone::Clone for grpc_compio_health::pb::HealthCheckRequest
+pub fn grpc_compio_health::pb::HealthCheckRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_health::pb::HealthCheckRequest
+impl core::cmp::PartialEq for grpc_compio_health::pb::HealthCheckRequest
+pub fn grpc_compio_health::pb::HealthCheckRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_health::pb::HealthCheckRequest
+pub fn grpc_compio_health::pb::HealthCheckRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_health::pb::HealthCheckRequest
+pub fn grpc_compio_health::pb::HealthCheckRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_health::pb::HealthCheckRequest
+pub fn grpc_compio_health::pb::HealthCheckRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_health::pb::HealthCheckRequest
+impl prost::message::Message for grpc_compio_health::pb::HealthCheckRequest
+pub fn grpc_compio_health::pb::HealthCheckRequest::clear(&mut self)
+pub fn grpc_compio_health::pb::HealthCheckRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_health::pb::HealthCheckResponse
+pub grpc_compio_health::pb::HealthCheckResponse::status: i32
+impl grpc_compio_health::pb::HealthCheckResponse
+pub fn grpc_compio_health::pb::HealthCheckResponse::set_status(&mut self, grpc_compio_health::pb::health_check_response::ServingStatus)
+pub fn grpc_compio_health::pb::HealthCheckResponse::status(&self) -> grpc_compio_health::pb::health_check_response::ServingStatus
+impl core::clone::Clone for grpc_compio_health::pb::HealthCheckResponse
+pub fn grpc_compio_health::pb::HealthCheckResponse::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_health::pb::HealthCheckResponse
+impl core::cmp::PartialEq for grpc_compio_health::pb::HealthCheckResponse
+pub fn grpc_compio_health::pb::HealthCheckResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_health::pb::HealthCheckResponse
+pub fn grpc_compio_health::pb::HealthCheckResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_health::pb::HealthCheckResponse
+pub fn grpc_compio_health::pb::HealthCheckResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_health::pb::HealthCheckResponse
+pub fn grpc_compio_health::pb::HealthCheckResponse::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_health::pb::HealthCheckResponse
+impl core::marker::StructuralPartialEq for grpc_compio_health::pb::HealthCheckResponse
+impl prost::message::Message for grpc_compio_health::pb::HealthCheckResponse
+pub fn grpc_compio_health::pb::HealthCheckResponse::clear(&mut self)
+pub fn grpc_compio_health::pb::HealthCheckResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_health::pb::HealthListRequest
+impl core::clone::Clone for grpc_compio_health::pb::HealthListRequest
+pub fn grpc_compio_health::pb::HealthListRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_health::pb::HealthListRequest
+impl core::cmp::PartialEq for grpc_compio_health::pb::HealthListRequest
+pub fn grpc_compio_health::pb::HealthListRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_health::pb::HealthListRequest
+pub fn grpc_compio_health::pb::HealthListRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_health::pb::HealthListRequest
+pub fn grpc_compio_health::pb::HealthListRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_health::pb::HealthListRequest
+pub fn grpc_compio_health::pb::HealthListRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_health::pb::HealthListRequest
+impl core::marker::StructuralPartialEq for grpc_compio_health::pb::HealthListRequest
+impl prost::message::Message for grpc_compio_health::pb::HealthListRequest
+pub fn grpc_compio_health::pb::HealthListRequest::clear(&mut self)
+pub fn grpc_compio_health::pb::HealthListRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_health::pb::HealthListResponse
+pub grpc_compio_health::pb::HealthListResponse::statuses: std::collections::hash::map::HashMap<alloc::string::String, grpc_compio_health::pb::HealthCheckResponse>
+impl core::clone::Clone for grpc_compio_health::pb::HealthListResponse
+pub fn grpc_compio_health::pb::HealthListResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_health::pb::HealthListResponse
+pub fn grpc_compio_health::pb::HealthListResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_health::pb::HealthListResponse
+pub fn grpc_compio_health::pb::HealthListResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_health::pb::HealthListResponse
+pub fn grpc_compio_health::pb::HealthListResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_health::pb::HealthListResponse
+impl prost::message::Message for grpc_compio_health::pb::HealthListResponse
+pub fn grpc_compio_health::pb::HealthListResponse::clear(&mut self)
+pub fn grpc_compio_health::pb::HealthListResponse::encoded_len(&self) -> usize
+pub const grpc_compio_health::pb::FILE_DESCRIPTOR_SET: &[u8]
+pub mod grpc_compio_health::server
+pub struct grpc_compio_health::server::HealthReporter
+impl grpc_compio_health::server::HealthReporter
+pub fn grpc_compio_health::server::HealthReporter::clear_service_status(&self, &str)
+pub fn grpc_compio_health::server::HealthReporter::new() -> Self
+pub fn grpc_compio_health::server::HealthReporter::resume(&self)
+pub fn grpc_compio_health::server::HealthReporter::service(&self) -> grpc_compio_health::server::HealthService
+pub fn grpc_compio_health::server::HealthReporter::service_status(&self, &str) -> core::option::Option<grpc_compio_health::ServingStatus>
+pub fn grpc_compio_health::server::HealthReporter::set_not_serving<S: grpc_compio::server::NamedService>(&self)
+pub fn grpc_compio_health::server::HealthReporter::set_service_status(&self, impl core::convert::AsRef<str>, grpc_compio_health::ServingStatus)
+pub fn grpc_compio_health::server::HealthReporter::set_serving<S: grpc_compio::server::NamedService>(&self)
+pub fn grpc_compio_health::server::HealthReporter::shutdown(&self)
+impl core::clone::Clone for grpc_compio_health::server::HealthReporter
+pub fn grpc_compio_health::server::HealthReporter::clone(&self) -> Self
+impl core::default::Default for grpc_compio_health::server::HealthReporter
+pub fn grpc_compio_health::server::HealthReporter::default() -> Self
+impl core::fmt::Debug for grpc_compio_health::server::HealthReporter
+pub fn grpc_compio_health::server::HealthReporter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_health::server::HealthService
+impl grpc_compio_health::server::HealthService
+pub fn grpc_compio_health::server::HealthService::from_health_reporter(grpc_compio_health::server::HealthReporter) -> Self
+impl core::clone::Clone for grpc_compio_health::server::HealthService
+pub fn grpc_compio_health::server::HealthService::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_health::server::HealthService
+pub fn grpc_compio_health::server::HealthService::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio_health::pb::health_server::Health for grpc_compio_health::server::HealthService
+pub type grpc_compio_health::server::HealthService::WatchStream = grpc_compio_health::server::WatchStream
+pub async fn grpc_compio_health::server::HealthService::check(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthCheckResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::server::HealthService::list(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthListRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthListResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::server::HealthService::watch(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::server::WatchStream>, grpc_compio::status::Status>
+pub struct grpc_compio_health::server::WatchStream
+impl core::fmt::Debug for grpc_compio_health::server::WatchStream
+pub fn grpc_compio_health::server::WatchStream::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for grpc_compio_health::server::WatchStream
+pub fn grpc_compio_health::server::WatchStream::drop(&mut self)
+impl futures_core::stream::Stream for grpc_compio_health::server::WatchStream
+pub type grpc_compio_health::server::WatchStream::Item = core::result::Result<grpc_compio_health::pb::HealthCheckResponse, grpc_compio::status::Status>
+pub fn grpc_compio_health::server::WatchStream::poll_next(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::option::Option<Self::Item>>
+pub fn grpc_compio_health::server::health_reporter() -> (grpc_compio_health::server::HealthReporter, grpc_compio_health::pb::health_server::HealthServer<grpc_compio_health::server::HealthService>)
+pub enum grpc_compio_health::ServingStatus
+pub grpc_compio_health::ServingStatus::NotServing
+pub grpc_compio_health::ServingStatus::Serving
+pub grpc_compio_health::ServingStatus::Unknown
+impl core::clone::Clone for grpc_compio_health::ServingStatus
+pub fn grpc_compio_health::ServingStatus::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_health::ServingStatus
+impl core::cmp::PartialEq for grpc_compio_health::ServingStatus
+pub fn grpc_compio_health::ServingStatus::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_health::ServingStatus> for grpc_compio_health::pb::health_check_response::ServingStatus
+pub fn grpc_compio_health::pb::health_check_response::ServingStatus::from(grpc_compio_health::ServingStatus) -> grpc_compio_health::pb::health_check_response::ServingStatus
+impl core::fmt::Debug for grpc_compio_health::ServingStatus
+pub fn grpc_compio_health::ServingStatus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio_health::ServingStatus
+pub fn grpc_compio_health::ServingStatus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_health::ServingStatus
+pub fn grpc_compio_health::ServingStatus::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_health::ServingStatus
+impl core::marker::StructuralPartialEq for grpc_compio_health::ServingStatus
+pub struct grpc_compio_health::HealthClient<T>
+impl grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::Channel>
+pub async fn grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl<T: grpc_compio::client::GrpcService> grpc_compio_health::pb::health_client::HealthClient<T>
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_health::pb::health_client::HealthClient<T>::check(&self, impl grpc_compio::request::IntoRequest<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthCheckResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::pb::health_client::HealthClient<T>::list(&self, impl grpc_compio::request::IntoRequest<grpc_compio_health::pb::HealthListRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthListResponse>, grpc_compio::status::Status>
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::new(T) -> Self
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_health::pb::health_client::HealthClient<T>::watch(&self, impl grpc_compio::request::IntoRequest<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio::codec::streaming::Streaming<grpc_compio_health::pb::HealthCheckResponse>>, grpc_compio::status::Status>
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::with_interceptor<F>(T, F) -> grpc_compio_health::pb::health_client::HealthClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::clone::Clone> core::clone::Clone for grpc_compio_health::pb::health_client::HealthClient<T>
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::clone(&self) -> Self
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_health::pb::health_client::HealthClient<T>
+pub fn grpc_compio_health::pb::health_client::HealthClient<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_health::HealthReporter
+impl grpc_compio_health::server::HealthReporter
+pub fn grpc_compio_health::server::HealthReporter::clear_service_status(&self, &str)
+pub fn grpc_compio_health::server::HealthReporter::new() -> Self
+pub fn grpc_compio_health::server::HealthReporter::resume(&self)
+pub fn grpc_compio_health::server::HealthReporter::service(&self) -> grpc_compio_health::server::HealthService
+pub fn grpc_compio_health::server::HealthReporter::service_status(&self, &str) -> core::option::Option<grpc_compio_health::ServingStatus>
+pub fn grpc_compio_health::server::HealthReporter::set_not_serving<S: grpc_compio::server::NamedService>(&self)
+pub fn grpc_compio_health::server::HealthReporter::set_service_status(&self, impl core::convert::AsRef<str>, grpc_compio_health::ServingStatus)
+pub fn grpc_compio_health::server::HealthReporter::set_serving<S: grpc_compio::server::NamedService>(&self)
+pub fn grpc_compio_health::server::HealthReporter::shutdown(&self)
+impl core::clone::Clone for grpc_compio_health::server::HealthReporter
+pub fn grpc_compio_health::server::HealthReporter::clone(&self) -> Self
+impl core::default::Default for grpc_compio_health::server::HealthReporter
+pub fn grpc_compio_health::server::HealthReporter::default() -> Self
+impl core::fmt::Debug for grpc_compio_health::server::HealthReporter
+pub fn grpc_compio_health::server::HealthReporter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_health::HealthServer<T>
+impl<T> grpc_compio_health::pb::health_server::HealthServer<T>
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::new(T) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_health::pb::health_server::HealthServer<T>
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_health::pb::health_server::Health> grpc_compio::server::Service for grpc_compio_health::pb::health_server::HealthServer<T>
+pub async fn grpc_compio_health::pb::health_server::HealthServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_health::pb::health_server::HealthServer<T>
+pub fn grpc_compio_health::pb::health_server::HealthServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_health::pb::health_server::HealthServer<T>
+pub const grpc_compio_health::pb::health_server::HealthServer<T>::NAME: &'static str
+pub struct grpc_compio_health::HealthService
+impl grpc_compio_health::server::HealthService
+pub fn grpc_compio_health::server::HealthService::from_health_reporter(grpc_compio_health::server::HealthReporter) -> Self
+impl core::clone::Clone for grpc_compio_health::server::HealthService
+pub fn grpc_compio_health::server::HealthService::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_health::server::HealthService
+pub fn grpc_compio_health::server::HealthService::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio_health::pb::health_server::Health for grpc_compio_health::server::HealthService
+pub type grpc_compio_health::server::HealthService::WatchStream = grpc_compio_health::server::WatchStream
+pub async fn grpc_compio_health::server::HealthService::check(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthCheckResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::server::HealthService::list(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthListRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthListResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::server::HealthService::watch(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::server::WatchStream>, grpc_compio::status::Status>
+pub trait grpc_compio_health::Health: 'static
+pub type grpc_compio_health::Health::WatchStream: futures_core::stream::Stream<Itemgrpc_compio::codec::write::ResponseItem<grpc_compio_health::pb::HealthCheckResponse>> + 'static
+pub async fn grpc_compio_health::Health::check(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthCheckResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::Health::list(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthListRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthListResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::Health::watch(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<Self::WatchStream>, grpc_compio::status::Status>
+impl grpc_compio_health::pb::health_server::Health for grpc_compio_health::server::HealthService
+pub type grpc_compio_health::server::HealthService::WatchStream = grpc_compio_health::server::WatchStream
+pub async fn grpc_compio_health::server::HealthService::check(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthCheckResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::server::HealthService::list(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthListRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthListResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_health::server::HealthService::watch(&self, grpc_compio::request::Request<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::server::WatchStream>, grpc_compio::status::Status>
+pub fn grpc_compio_health::health_reporter() -> (grpc_compio_health::server::HealthReporter, grpc_compio_health::pb::health_server::HealthServer<grpc_compio_health::server::HealthService>)

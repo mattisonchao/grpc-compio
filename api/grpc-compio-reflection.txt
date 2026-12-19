@@ -1,0 +1,546 @@
+pub mod grpc_compio_reflection
+pub mod grpc_compio_reflection::pb
+pub mod grpc_compio_reflection::pb::v1
+pub mod grpc_compio_reflection::pb::v1::server_reflection_client
+pub struct grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>
+impl grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<grpc_compio::client::Channel>
+pub async fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl<T: grpc_compio::client::GrpcService> grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::new(T) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::server_reflection_info(&self, impl grpc_compio::request::IntoStreamingRequest<Messagecore::convert::Into<grpc_compio::codec::write::Outgoing<grpc_compio_reflection::pb::v1::ServerReflectionRequest>>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1::ServerReflectionResponse>>, grpc_compio::status::Status>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::with_interceptor<F>(T, F) -> grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::clone::Clone> core::clone::Clone for grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::clone(&self) -> Self
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub mod grpc_compio_reflection::pb::v1::server_reflection_request
+pub enum grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest
+pub grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::AllExtensionNumbersOfType(alloc::string::String)
+pub grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::FileByFilename(alloc::string::String)
+pub grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::FileContainingExtension(grpc_compio_reflection::pb::v1::ExtensionRequest)
+pub grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::FileContainingSymbol(alloc::string::String)
+pub grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::ListServices(alloc::string::String)
+impl grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest
+pub fn grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::encode(&self, &mut impl bytes::buf::buf_mut::BufMut)
+pub fn grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::encoded_len(&self) -> usize
+pub fn grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::merge(&mut core::option::Option<grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest>, u32, prost::encoding::wire_type::WireType, &mut impl bytes::buf::buf_impl::Buf, prost::encoding::DecodeContext) -> core::result::Result<(), prost::error::DecodeError>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest
+pub fn grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest
+pub fn grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest
+pub fn grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest
+pub fn grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest
+pub mod grpc_compio_reflection::pb::v1::server_reflection_response
+pub enum grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse
+pub grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse::AllExtensionNumbersResponse(grpc_compio_reflection::pb::v1::ExtensionNumberResponse)
+pub grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse::ErrorResponse(grpc_compio_reflection::pb::v1::ErrorResponse)
+pub grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse::FileDescriptorResponse(grpc_compio_reflection::pb::v1::FileDescriptorResponse)
+pub grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse::ListServicesResponse(grpc_compio_reflection::pb::v1::ListServiceResponse)
+impl grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse
+pub fn grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse::encode(&self, &mut impl bytes::buf::buf_mut::BufMut)
+pub fn grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse::encoded_len(&self) -> usize
+pub fn grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse::merge(&mut core::option::Option<grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse>, u32, prost::encoding::wire_type::WireType, &mut impl bytes::buf::buf_impl::Buf, prost::encoding::DecodeContext) -> core::result::Result<(), prost::error::DecodeError>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse
+pub fn grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse
+pub fn grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse
+pub fn grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse
+pub mod grpc_compio_reflection::pb::v1::server_reflection_server
+pub struct grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+impl<T> grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::new(T) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+pub async fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+pub const grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::NAME: &'static str
+pub const grpc_compio_reflection::pb::v1::server_reflection_server::SERVICE_NAME: &str
+pub trait grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection: 'static
+pub type grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection::ServerReflectionInfoStream: futures_core::stream::Stream<Itemgrpc_compio::codec::write::ResponseItem<grpc_compio_reflection::pb::v1::ServerReflectionResponse>> + 'static
+pub async fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection::server_reflection_info(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1::ServerReflectionRequest>>) -> core::result::Result<grpc_compio::response::Response<Self::ServerReflectionInfoStream>, grpc_compio::status::Status>
+impl grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection for grpc_compio_reflection::server::v1::ReflectionService
+pub type grpc_compio_reflection::server::v1::ReflectionService::ServerReflectionInfoStream = grpc_compio_reflection::server::v1::ServerReflectionInfoStream
+pub async fn grpc_compio_reflection::server::v1::ReflectionService::server_reflection_info(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1::ServerReflectionRequest>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_reflection::server::v1::ServerReflectionInfoStream>, grpc_compio::status::Status>
+pub struct grpc_compio_reflection::pb::v1::ErrorResponse
+pub grpc_compio_reflection::pb::v1::ErrorResponse::error_code: i32
+pub grpc_compio_reflection::pb::v1::ErrorResponse::error_message: alloc::string::String
+impl core::clone::Clone for grpc_compio_reflection::pb::v1::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1::ErrorResponse::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1::ErrorResponse
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1::ErrorResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1::ErrorResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1::ErrorResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1::ErrorResponse::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1::ErrorResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1::ErrorResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1::ErrorResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1::ExtensionNumberResponse
+pub grpc_compio_reflection::pb::v1::ExtensionNumberResponse::base_type_name: alloc::string::String
+pub grpc_compio_reflection::pb::v1::ExtensionNumberResponse::extension_number: alloc::vec::Vec<i32>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1::ExtensionNumberResponse::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1::ExtensionNumberResponse
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1::ExtensionNumberResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1::ExtensionNumberResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1::ExtensionNumberResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1::ExtensionNumberResponse::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1::ExtensionNumberResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1::ExtensionNumberResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1::ExtensionNumberResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1::ExtensionRequest
+pub grpc_compio_reflection::pb::v1::ExtensionRequest::containing_type: alloc::string::String
+pub grpc_compio_reflection::pb::v1::ExtensionRequest::extension_number: i32
+impl core::clone::Clone for grpc_compio_reflection::pb::v1::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1::ExtensionRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1::ExtensionRequest
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1::ExtensionRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1::ExtensionRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1::ExtensionRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1::ExtensionRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1::ExtensionRequest
+impl prost::message::Message for grpc_compio_reflection::pb::v1::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1::ExtensionRequest::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1::ExtensionRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1::FileDescriptorResponse
+pub grpc_compio_reflection::pb::v1::FileDescriptorResponse::file_descriptor_proto: alloc::vec::Vec<alloc::vec::Vec<u8>>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1::FileDescriptorResponse::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1::FileDescriptorResponse
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1::FileDescriptorResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1::FileDescriptorResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1::FileDescriptorResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1::FileDescriptorResponse::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1::FileDescriptorResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1::FileDescriptorResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1::FileDescriptorResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1::ListServiceResponse
+pub grpc_compio_reflection::pb::v1::ListServiceResponse::service: alloc::vec::Vec<grpc_compio_reflection::pb::v1::ServiceResponse>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1::ListServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ListServiceResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1::ListServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ListServiceResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1::ListServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ListServiceResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1::ListServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ListServiceResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1::ListServiceResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1::ListServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ListServiceResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1::ListServiceResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1::ServerReflectionRequest
+pub grpc_compio_reflection::pb::v1::ServerReflectionRequest::host: alloc::string::String
+pub grpc_compio_reflection::pb::v1::ServerReflectionRequest::message_request: core::option::Option<grpc_compio_reflection::pb::v1::server_reflection_request::MessageRequest>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1::ServerReflectionRequest
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1::ServerReflectionRequest
+impl prost::message::Message for grpc_compio_reflection::pb::v1::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionRequest::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1::ServerReflectionResponse
+pub grpc_compio_reflection::pb::v1::ServerReflectionResponse::message_response: core::option::Option<grpc_compio_reflection::pb::v1::server_reflection_response::MessageResponse>
+pub grpc_compio_reflection::pb::v1::ServerReflectionResponse::original_request: core::option::Option<grpc_compio_reflection::pb::v1::ServerReflectionRequest>
+pub grpc_compio_reflection::pb::v1::ServerReflectionResponse::valid_host: alloc::string::String
+impl core::clone::Clone for grpc_compio_reflection::pb::v1::ServerReflectionResponse
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1::ServerReflectionResponse
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1::ServerReflectionResponse
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1::ServerReflectionResponse
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1::ServerReflectionResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1::ServerReflectionResponse
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1::ServerReflectionResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1::ServiceResponse
+pub grpc_compio_reflection::pb::v1::ServiceResponse::name: alloc::string::String
+impl core::clone::Clone for grpc_compio_reflection::pb::v1::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ServiceResponse::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1::ServiceResponse
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ServiceResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ServiceResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ServiceResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ServiceResponse::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1::ServiceResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1::ServiceResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1::ServiceResponse::encoded_len(&self) -> usize
+pub const grpc_compio_reflection::pb::v1::FILE_DESCRIPTOR_SET: &[u8]
+pub mod grpc_compio_reflection::pb::v1alpha
+pub mod grpc_compio_reflection::pb::v1alpha::server_reflection_client
+pub struct grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>
+impl grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<grpc_compio::client::Channel>
+pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl<T: grpc_compio::client::GrpcService> grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::new(T) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::server_reflection_info(&self, impl grpc_compio::request::IntoStreamingRequest<Messagecore::convert::Into<grpc_compio::codec::write::Outgoing<grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest>>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse>>, grpc_compio::status::Status>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::with_interceptor<F>(T, F) -> grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::clone::Clone> core::clone::Clone for grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::clone(&self) -> Self
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub mod grpc_compio_reflection::pb::v1alpha::server_reflection_request
+pub enum grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest
+pub grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::AllExtensionNumbersOfType(alloc::string::String)
+pub grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::FileByFilename(alloc::string::String)
+pub grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::FileContainingExtension(grpc_compio_reflection::pb::v1alpha::ExtensionRequest)
+pub grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::FileContainingSymbol(alloc::string::String)
+pub grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::ListServices(alloc::string::String)
+impl grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::encode(&self, &mut impl bytes::buf::buf_mut::BufMut)
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::encoded_len(&self) -> usize
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::merge(&mut core::option::Option<grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest>, u32, prost::encoding::wire_type::WireType, &mut impl bytes::buf::buf_impl::Buf, prost::encoding::DecodeContext) -> core::result::Result<(), prost::error::DecodeError>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest
+pub mod grpc_compio_reflection::pb::v1alpha::server_reflection_response
+pub enum grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse
+pub grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse::AllExtensionNumbersResponse(grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse)
+pub grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse::ErrorResponse(grpc_compio_reflection::pb::v1alpha::ErrorResponse)
+pub grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse::FileDescriptorResponse(grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse)
+pub grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse::ListServicesResponse(grpc_compio_reflection::pb::v1alpha::ListServiceResponse)
+impl grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse::encode(&self, &mut impl bytes::buf::buf_mut::BufMut)
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse::encoded_len(&self) -> usize
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse::merge(&mut core::option::Option<grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse>, u32, prost::encoding::wire_type::WireType, &mut impl bytes::buf::buf_impl::Buf, prost::encoding::DecodeContext) -> core::result::Result<(), prost::error::DecodeError>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse
+pub mod grpc_compio_reflection::pb::v1alpha::server_reflection_server
+pub struct grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+impl<T> grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::new(T) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+pub const grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::NAME: &'static str
+pub const grpc_compio_reflection::pb::v1alpha::server_reflection_server::SERVICE_NAME: &str
+pub trait grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection: 'static
+pub type grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection::ServerReflectionInfoStream: futures_core::stream::Stream<Itemgrpc_compio::codec::write::ResponseItem<grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse>> + 'static
+pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection::server_reflection_info(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest>>) -> core::result::Result<grpc_compio::response::Response<Self::ServerReflectionInfoStream>, grpc_compio::status::Status>
+impl grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection for grpc_compio_reflection::server::v1alpha::ReflectionService
+pub type grpc_compio_reflection::server::v1alpha::ReflectionService::ServerReflectionInfoStream = grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream
+pub async fn grpc_compio_reflection::server::v1alpha::ReflectionService::server_reflection_info(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream>, grpc_compio::status::Status>
+pub struct grpc_compio_reflection::pb::v1alpha::ErrorResponse
+pub grpc_compio_reflection::pb::v1alpha::ErrorResponse::error_code: i32
+pub grpc_compio_reflection::pb::v1alpha::ErrorResponse::error_message: alloc::string::String
+impl core::clone::Clone for grpc_compio_reflection::pb::v1alpha::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ErrorResponse::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1alpha::ErrorResponse
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1alpha::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ErrorResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1alpha::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ErrorResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ErrorResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1alpha::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ErrorResponse::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1alpha::ErrorResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1alpha::ErrorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ErrorResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1alpha::ErrorResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse
+pub grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse::base_type_name: alloc::string::String
+pub grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse::extension_number: alloc::vec::Vec<i32>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionNumberResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1alpha::ExtensionRequest
+pub grpc_compio_reflection::pb::v1alpha::ExtensionRequest::containing_type: alloc::string::String
+pub grpc_compio_reflection::pb::v1alpha::ExtensionRequest::extension_number: i32
+impl core::clone::Clone for grpc_compio_reflection::pb::v1alpha::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1alpha::ExtensionRequest
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1alpha::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1alpha::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1alpha::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1alpha::ExtensionRequest
+impl prost::message::Message for grpc_compio_reflection::pb::v1alpha::ExtensionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionRequest::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1alpha::ExtensionRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse
+pub grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse::file_descriptor_proto: alloc::vec::Vec<alloc::vec::Vec<u8>>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse
+pub fn grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1alpha::FileDescriptorResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1alpha::ListServiceResponse
+pub grpc_compio_reflection::pb::v1alpha::ListServiceResponse::service: alloc::vec::Vec<grpc_compio_reflection::pb::v1alpha::ServiceResponse>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1alpha::ListServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ListServiceResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1alpha::ListServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ListServiceResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1alpha::ListServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ListServiceResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::ListServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ListServiceResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1alpha::ListServiceResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1alpha::ListServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ListServiceResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1alpha::ListServiceResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest
+pub grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest::host: alloc::string::String
+pub grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest::message_request: core::option::Option<grpc_compio_reflection::pb::v1alpha::server_reflection_request::MessageRequest>
+impl core::clone::Clone for grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest
+impl prost::message::Message for grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse
+pub grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse::message_response: core::option::Option<grpc_compio_reflection::pb::v1alpha::server_reflection_response::MessageResponse>
+pub grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse::original_request: core::option::Option<grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest>
+pub grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse::valid_host: alloc::string::String
+impl core::clone::Clone for grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse::encoded_len(&self) -> usize
+pub struct grpc_compio_reflection::pb::v1alpha::ServiceResponse
+pub grpc_compio_reflection::pb::v1alpha::ServiceResponse::name: alloc::string::String
+impl core::clone::Clone for grpc_compio_reflection::pb::v1alpha::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServiceResponse::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_reflection::pb::v1alpha::ServiceResponse
+impl core::cmp::PartialEq for grpc_compio_reflection::pb::v1alpha::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServiceResponse::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_reflection::pb::v1alpha::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServiceResponse::default() -> Self
+impl core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServiceResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_reflection::pb::v1alpha::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServiceResponse::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_reflection::pb::v1alpha::ServiceResponse
+impl prost::message::Message for grpc_compio_reflection::pb::v1alpha::ServiceResponse
+pub fn grpc_compio_reflection::pb::v1alpha::ServiceResponse::clear(&mut self)
+pub fn grpc_compio_reflection::pb::v1alpha::ServiceResponse::encoded_len(&self) -> usize
+pub const grpc_compio_reflection::pb::v1alpha::FILE_DESCRIPTOR_SET: &[u8]
+pub mod grpc_compio_reflection::server
+pub mod grpc_compio_reflection::server::v1
+pub struct grpc_compio_reflection::server::v1::ReflectionService
+impl core::fmt::Debug for grpc_compio_reflection::server::v1::ReflectionService
+pub fn grpc_compio_reflection::server::v1::ReflectionService::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection for grpc_compio_reflection::server::v1::ReflectionService
+pub type grpc_compio_reflection::server::v1::ReflectionService::ServerReflectionInfoStream = grpc_compio_reflection::server::v1::ServerReflectionInfoStream
+pub async fn grpc_compio_reflection::server::v1::ReflectionService::server_reflection_info(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1::ServerReflectionRequest>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_reflection::server::v1::ServerReflectionInfoStream>, grpc_compio::status::Status>
+pub struct grpc_compio_reflection::server::v1::ServerReflectionInfoStream
+impl core::fmt::Debug for grpc_compio_reflection::server::v1::ServerReflectionInfoStream
+pub fn grpc_compio_reflection::server::v1::ServerReflectionInfoStream::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl futures_core::stream::Stream for grpc_compio_reflection::server::v1::ServerReflectionInfoStream
+pub type grpc_compio_reflection::server::v1::ServerReflectionInfoStream::Item = core::result::Result<grpc_compio_reflection::pb::v1::ServerReflectionResponse, grpc_compio::status::Status>
+pub fn grpc_compio_reflection::server::v1::ServerReflectionInfoStream::poll_next(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::option::Option<Self::Item>>
+pub struct grpc_compio_reflection::server::v1::ServerReflectionServer<T>
+impl<T> grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::new(T) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+pub async fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>
+pub const grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<T>::NAME: &'static str
+pub const grpc_compio_reflection::server::v1::SERVICE_NAME: &str
+pub trait grpc_compio_reflection::server::v1::ServerReflection: 'static
+pub type grpc_compio_reflection::server::v1::ServerReflection::ServerReflectionInfoStream: futures_core::stream::Stream<Itemgrpc_compio::codec::write::ResponseItem<grpc_compio_reflection::pb::v1::ServerReflectionResponse>> + 'static
+pub async fn grpc_compio_reflection::server::v1::ServerReflection::server_reflection_info(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1::ServerReflectionRequest>>) -> core::result::Result<grpc_compio::response::Response<Self::ServerReflectionInfoStream>, grpc_compio::status::Status>
+impl grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflection for grpc_compio_reflection::server::v1::ReflectionService
+pub type grpc_compio_reflection::server::v1::ReflectionService::ServerReflectionInfoStream = grpc_compio_reflection::server::v1::ServerReflectionInfoStream
+pub async fn grpc_compio_reflection::server::v1::ReflectionService::server_reflection_info(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1::ServerReflectionRequest>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_reflection::server::v1::ServerReflectionInfoStream>, grpc_compio::status::Status>
+pub mod grpc_compio_reflection::server::v1alpha
+pub struct grpc_compio_reflection::server::v1alpha::ReflectionService
+impl core::fmt::Debug for grpc_compio_reflection::server::v1alpha::ReflectionService
+pub fn grpc_compio_reflection::server::v1alpha::ReflectionService::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection for grpc_compio_reflection::server::v1alpha::ReflectionService
+pub type grpc_compio_reflection::server::v1alpha::ReflectionService::ServerReflectionInfoStream = grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream
+pub async fn grpc_compio_reflection::server::v1alpha::ReflectionService::server_reflection_info(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream>, grpc_compio::status::Status>
+pub struct grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream
+impl core::fmt::Debug for grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream
+pub fn grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl futures_core::stream::Stream for grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream
+pub type grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream::Item = core::result::Result<grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse, grpc_compio::status::Status>
+pub fn grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream::poll_next(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::option::Option<Self::Item>>
+pub struct grpc_compio_reflection::server::v1alpha::ServerReflectionServer<T>
+impl<T> grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::new(T) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection> grpc_compio::server::Service for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>
+pub const grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<T>::NAME: &'static str
+pub const grpc_compio_reflection::server::v1alpha::SERVICE_NAME: &str
+pub trait grpc_compio_reflection::server::v1alpha::ServerReflection: 'static
+pub type grpc_compio_reflection::server::v1alpha::ServerReflection::ServerReflectionInfoStream: futures_core::stream::Stream<Itemgrpc_compio::codec::write::ResponseItem<grpc_compio_reflection::pb::v1alpha::ServerReflectionResponse>> + 'static
+pub async fn grpc_compio_reflection::server::v1alpha::ServerReflection::server_reflection_info(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest>>) -> core::result::Result<grpc_compio::response::Response<Self::ServerReflectionInfoStream>, grpc_compio::status::Status>
+impl grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflection for grpc_compio_reflection::server::v1alpha::ReflectionService
+pub type grpc_compio_reflection::server::v1alpha::ReflectionService::ServerReflectionInfoStream = grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream
+pub async fn grpc_compio_reflection::server::v1alpha::ReflectionService::server_reflection_info(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_reflection::pb::v1alpha::ServerReflectionRequest>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_reflection::server::v1alpha::ServerReflectionInfoStream>, grpc_compio::status::Status>
+#[non_exhaustive] pub enum grpc_compio_reflection::server::Error
+pub grpc_compio_reflection::server::Error::DecodeError(prost::error::DecodeError)
+pub grpc_compio_reflection::server::Error::InvalidFileDescriptorSet(alloc::string::String)
+impl core::convert::From<prost::error::DecodeError> for grpc_compio_reflection::server::Error
+pub fn grpc_compio_reflection::server::Error::from(prost::error::DecodeError) -> Self
+impl core::error::Error for grpc_compio_reflection::server::Error
+pub fn grpc_compio_reflection::server::Error::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for grpc_compio_reflection::server::Error
+pub fn grpc_compio_reflection::server::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio_reflection::server::Error
+pub fn grpc_compio_reflection::server::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_reflection::server::Builder<'b>
+impl<'b> grpc_compio_reflection::server::Builder<'b>
+pub fn grpc_compio_reflection::server::Builder<'b>::build(self) -> core::result::Result<grpc_compio_reflection::server::Reflection, grpc_compio_reflection::server::Error>
+pub fn grpc_compio_reflection::server::Builder<'b>::build_v1(self) -> core::result::Result<grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<grpc_compio_reflection::server::v1::ReflectionService>, grpc_compio_reflection::server::Error>
+pub fn grpc_compio_reflection::server::Builder<'b>::build_v1alpha(self) -> core::result::Result<grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<grpc_compio_reflection::server::v1alpha::ReflectionService>, grpc_compio_reflection::server::Error>
+pub fn grpc_compio_reflection::server::Builder<'b>::configure() -> Self
+pub fn grpc_compio_reflection::server::Builder<'b>::include_reflection_service(self, bool) -> Self
+pub fn grpc_compio_reflection::server::Builder<'b>::register_encoded_file_descriptor_set(self, &'b [u8]) -> Self
+pub fn grpc_compio_reflection::server::Builder<'b>::register_file_descriptor_set(self, prost_types::protobuf::FileDescriptorSet) -> Self
+pub fn grpc_compio_reflection::server::Builder<'b>::with_service_name(self, impl core::convert::Into<alloc::string::String>) -> Self
+impl<'b> core::fmt::Debug for grpc_compio_reflection::server::Builder<'b>
+pub fn grpc_compio_reflection::server::Builder<'b>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_reflection::server::Reflection
+impl grpc_compio_reflection::server::Reflection
+pub fn grpc_compio_reflection::server::Reflection::v1(&self) -> grpc_compio_reflection::pb::v1::server_reflection_server::ServerReflectionServer<grpc_compio_reflection::server::v1::ReflectionService>
+pub fn grpc_compio_reflection::server::Reflection::v1alpha(&self) -> grpc_compio_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer<grpc_compio_reflection::server::v1alpha::ReflectionService>
+impl core::clone::Clone for grpc_compio_reflection::server::Reflection
+pub fn grpc_compio_reflection::server::Reflection::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_reflection::server::Reflection
+pub fn grpc_compio_reflection::server::Reflection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

@@ -1,0 +1,91 @@
+pub mod grpc_compio_build
+pub use grpc_compio_build::Config
+pub use grpc_compio_build::FileDescriptorSet
+pub struct grpc_compio_build::Attributes
+impl grpc_compio_build::Attributes
+pub fn grpc_compio_build::Attributes::push_mod(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>)
+pub fn grpc_compio_build::Attributes::push_struct(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>)
+pub fn grpc_compio_build::Attributes::push_trait(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>)
+impl core::clone::Clone for grpc_compio_build::Attributes
+pub fn grpc_compio_build::Attributes::clone(&self) -> Self
+impl core::default::Default for grpc_compio_build::Attributes
+pub fn grpc_compio_build::Attributes::default() -> Self
+impl core::fmt::Debug for grpc_compio_build::Attributes
+pub fn grpc_compio_build::Attributes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_build::Builder
+impl grpc_compio_build::Builder
+pub fn grpc_compio_build::Builder::boxed<P: core::convert::AsRef<str>>(self, P) -> Self
+pub fn grpc_compio_build::Builder::btree_map<P: core::convert::AsRef<str>>(self, P) -> Self
+pub fn grpc_compio_build::Builder::build_client(self, bool) -> Self
+pub fn grpc_compio_build::Builder::build_server(self, bool) -> Self
+pub fn grpc_compio_build::Builder::build_transport(self, bool) -> Self
+pub fn grpc_compio_build::Builder::bytes<P: core::convert::AsRef<str>>(self, P) -> Self
+pub fn grpc_compio_build::Builder::client_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::client_mod_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::codec_path(self, impl core::convert::AsRef<str>) -> Self
+pub fn grpc_compio_build::Builder::compile_fds(self, prost_types::protobuf::FileDescriptorSet) -> core::io::error::Result<()>
+pub fn grpc_compio_build::Builder::compile_fds_with_config(self, prost_types::protobuf::FileDescriptorSet, prost_build::config::Config) -> core::io::error::Result<()>
+pub fn grpc_compio_build::Builder::compile_protos<P>(self, &[P], &[P]) -> core::io::error::Result<()> where P: core::convert::AsRef<std::path::Path>
+pub fn grpc_compio_build::Builder::compile_well_known_types(self, bool) -> Self
+pub fn grpc_compio_build::Builder::compile_with_config<P>(self, prost_build::config::Config, &[P], &[P]) -> core::io::error::Result<()> where P: core::convert::AsRef<std::path::Path>
+pub fn grpc_compio_build::Builder::disable_comments<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::AsRef<str>
+pub fn grpc_compio_build::Builder::emit_package(self, bool) -> Self
+pub fn grpc_compio_build::Builder::emit_rerun_if_changed(self, bool) -> Self
+pub fn grpc_compio_build::Builder::enum_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::extern_path(self, impl core::convert::AsRef<str>, impl core::convert::AsRef<str>) -> Self
+pub fn grpc_compio_build::Builder::field_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::file_descriptor_set_path(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn grpc_compio_build::Builder::generate_default_stubs(self, bool) -> Self
+pub fn grpc_compio_build::Builder::include_file(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn grpc_compio_build::Builder::message_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::out_dir(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn grpc_compio_build::Builder::proto_path(self, impl core::convert::AsRef<str>) -> Self
+pub fn grpc_compio_build::Builder::protoc_arg<A: core::convert::AsRef<str>>(self, A) -> Self
+pub fn grpc_compio_build::Builder::server_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::server_mod_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::service_generator(self) -> alloc::boxed::Box<dyn prost_build::ServiceGenerator>
+pub fn grpc_compio_build::Builder::skip_debug<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::AsRef<str>
+pub fn grpc_compio_build::Builder::skip_protoc_run(self) -> Self
+pub fn grpc_compio_build::Builder::trait_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::type_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::with_extended_rust_types(self, bool) -> Self
+impl core::clone::Clone for grpc_compio_build::Builder
+pub fn grpc_compio_build::Builder::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_build::Builder
+pub fn grpc_compio_build::Builder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_build::CodeGenBuilder
+impl grpc_compio_build::CodeGenBuilder
+pub fn grpc_compio_build::CodeGenBuilder::attributes(&mut self, grpc_compio_build::Attributes) -> &mut Self
+pub fn grpc_compio_build::CodeGenBuilder::build_transport(&mut self, bool) -> &mut Self
+pub fn grpc_compio_build::CodeGenBuilder::compile_well_known_types(&mut self, bool) -> &mut Self
+pub fn grpc_compio_build::CodeGenBuilder::disable_comments(&mut self, std::collections::hash::set::HashSet<alloc::string::String>) -> &mut Self
+pub fn grpc_compio_build::CodeGenBuilder::emit_package(&mut self, bool) -> &mut Self
+pub fn grpc_compio_build::CodeGenBuilder::generate_client(&self, &impl grpc_compio_build::Service, &str) -> proc_macro2::TokenStream
+pub fn grpc_compio_build::CodeGenBuilder::generate_default_stubs(&mut self, bool) -> &mut Self
+pub fn grpc_compio_build::CodeGenBuilder::generate_server(&self, &impl grpc_compio_build::Service, &str) -> proc_macro2::TokenStream
+pub fn grpc_compio_build::CodeGenBuilder::new() -> Self
+impl core::default::Default for grpc_compio_build::CodeGenBuilder
+pub fn grpc_compio_build::CodeGenBuilder::default() -> Self
+impl core::fmt::Debug for grpc_compio_build::CodeGenBuilder
+pub fn grpc_compio_build::CodeGenBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub trait grpc_compio_build::Method
+pub type grpc_compio_build::Method::Comment: core::convert::AsRef<str>
+pub fn grpc_compio_build::Method::client_streaming(&self) -> bool
+pub fn grpc_compio_build::Method::codec_path(&self) -> &str
+pub fn grpc_compio_build::Method::comment(&self) -> &[Self::Comment]
+pub fn grpc_compio_build::Method::deprecated(&self) -> bool
+pub fn grpc_compio_build::Method::identifier(&self) -> &str
+pub fn grpc_compio_build::Method::name(&self) -> &str
+pub fn grpc_compio_build::Method::request_response_name(&self, &str, bool) -> (proc_macro2::TokenStream, proc_macro2::TokenStream)
+pub fn grpc_compio_build::Method::server_streaming(&self) -> bool
+pub trait grpc_compio_build::Service
+pub type grpc_compio_build::Service::Comment: core::convert::AsRef<str>
+pub type grpc_compio_build::Service::Method: grpc_compio_build::Method
+pub fn grpc_compio_build::Service::comment(&self) -> &[Self::Comment]
+pub fn grpc_compio_build::Service::identifier(&self) -> &str
+pub fn grpc_compio_build::Service::methods(&self) -> &[Self::Method]
+pub fn grpc_compio_build::Service::name(&self) -> &str
+pub fn grpc_compio_build::Service::package(&self) -> &str
+pub fn grpc_compio_build::compile_fds(prost_types::protobuf::FileDescriptorSet) -> core::io::error::Result<()>
+pub fn grpc_compio_build::compile_protos(impl core::convert::AsRef<std::path::Path>) -> core::io::error::Result<()>
+pub fn grpc_compio_build::configure() -> grpc_compio_build::Builder
