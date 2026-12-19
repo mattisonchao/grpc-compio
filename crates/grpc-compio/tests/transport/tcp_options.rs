@@ -45,6 +45,12 @@ struct Options {
 }
 
 /// The options of this process's TCP socket from `local` to `peer`.
+///
+/// Under compio-sim the scan sees every simulated host's sockets, and the
+/// loopbacks of two hosts can hold the same address pair. So each test
+/// keeps its sockets on one host with addresses no other host has: the
+/// tests on the root host use its loopback while no other host has
+/// sockets, and a process uses its own machine's address.
 fn options_of(local: SocketAddr, peer: SocketAddr) -> Option<Options> {
     for raw in 0..4096 {
         // SAFETY: the descriptor is only borrowed for the calls below, and
@@ -242,18 +248,19 @@ fn a_server_binding_its_own_listeners_takes_the_builder_options() {
     rt::test(|| async {
         let process = compio_sim::process::Builder::new("server").cores(1);
         let options = crate::common::on_process(process, async {
-            let server = grpc_compio::transport::PerCoreServer::start(
-                1,
-                "127.0.0.1:0".parse().unwrap(),
-                |_| {
+            // The machine's own address: no other host has its sockets.
+            let ip = compio_sim::machine::current()
+                .expect("a process runs on a machine")
+                .ip();
+            let server =
+                grpc_compio::server::PerCoreServer::start(1, SocketAddr::new(ip, 0), |_| {
                     Server::builder()
                         .tcp_keepalive(Some(keepalive()))
                         .tcp_nodelay(false)
                         .add_service(Okay)
-                },
-            )
-            .await
-            .unwrap();
+                })
+                .await
+                .unwrap();
             let addr = server.local_addr();
             let mut client = rt::TcpStream::connect(addr).await.unwrap();
             client.write_all(PREFACE_AND_SETTINGS).await.unwrap();
