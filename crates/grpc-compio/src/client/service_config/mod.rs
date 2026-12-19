@@ -27,7 +27,7 @@
 //! [service config]: https://github.com/grpc/grpc/blob/master/doc/service_config.md
 
 mod duration;
-mod json;
+pub(crate) mod json;
 mod policy;
 mod retry;
 mod throttle;

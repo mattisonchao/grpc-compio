@@ -25,7 +25,7 @@ enum Repr {
 }
 
 impl ServiceConfigError {
-    pub(super) fn json(err: serde_json::Error) -> Self {
+    pub(crate) fn json(err: serde_json::Error) -> Self {
         ServiceConfigError {
             repr: Repr::Json(err.to_string()),
         }
@@ -72,17 +72,17 @@ impl std::error::Error for ServiceConfigError {}
 
 /// The errors found so far.
 #[derive(Default)]
-pub(super) struct Errors(BTreeMap<String, Vec<String>>);
+pub(crate) struct Errors(BTreeMap<String, Vec<String>>);
 
 impl Errors {
-    pub(super) fn add(&mut self, field: &str, error: impl Into<String>) {
+    pub(crate) fn add(&mut self, field: &str, error: impl Into<String>) {
         self.0
             .entry(field.to_owned())
             .or_default()
             .push(error.into());
     }
 
-    pub(super) fn into_result<T>(self, value: T) -> Result<T, ServiceConfigError> {
+    pub(crate) fn into_result<T>(self, value: T) -> Result<T, ServiceConfigError> {
         if self.0.is_empty() {
             Ok(value)
         } else {
@@ -94,7 +94,7 @@ impl Errors {
 }
 
 /// `path.key`, or `key` at the top level.
-pub(super) fn field(path: &str, key: &str) -> String {
+pub(crate) fn field(path: &str, key: &str) -> String {
     if path.is_empty() {
         key.to_owned()
     } else {
@@ -103,12 +103,12 @@ pub(super) fn field(path: &str, key: &str) -> String {
 }
 
 /// The value of `key`, with `null` read as absent (as proto3 JSON does).
-pub(super) fn get<'v>(object: &'v Map<String, Value>, key: &str) -> Option<&'v Value> {
+pub(crate) fn get<'v>(object: &'v Map<String, Value>, key: &str) -> Option<&'v Value> {
     object.get(key).filter(|v| !v.is_null())
 }
 
 /// The value of `key`, or an error if it is absent.
-pub(super) fn required<'v>(
+pub(crate) fn required<'v>(
     object: &'v Map<String, Value>,
     key: &str,
     path: &str,
@@ -121,7 +121,7 @@ pub(super) fn required<'v>(
     value
 }
 
-pub(super) fn object<'v>(
+pub(crate) fn object<'v>(
     value: &'v Value,
     path: &str,
     errors: &mut Errors,
@@ -133,7 +133,7 @@ pub(super) fn object<'v>(
     object
 }
 
-pub(super) fn array<'v>(value: &'v Value, path: &str, errors: &mut Errors) -> Option<&'v [Value]> {
+pub(crate) fn array<'v>(value: &'v Value, path: &str, errors: &mut Errors) -> Option<&'v [Value]> {
     let array = value.as_array().map(Vec::as_slice);
     if array.is_none() {
         errors.add(path, "is not an array");
@@ -141,7 +141,7 @@ pub(super) fn array<'v>(value: &'v Value, path: &str, errors: &mut Errors) -> Op
     array
 }
 
-pub(super) fn string<'v>(value: &'v Value, path: &str, errors: &mut Errors) -> Option<&'v str> {
+pub(crate) fn string<'v>(value: &'v Value, path: &str, errors: &mut Errors) -> Option<&'v str> {
     let string = value.as_str();
     if string.is_none() {
         errors.add(path, "is not a string");
@@ -149,7 +149,7 @@ pub(super) fn string<'v>(value: &'v Value, path: &str, errors: &mut Errors) -> O
     string
 }
 
-pub(super) fn boolean(value: &Value, path: &str, errors: &mut Errors) -> Option<bool> {
+pub(crate) fn boolean(value: &Value, path: &str, errors: &mut Errors) -> Option<bool> {
     let boolean = value.as_bool();
     if boolean.is_none() {
         errors.add(path, "is not a boolean");
@@ -158,7 +158,7 @@ pub(super) fn boolean(value: &Value, path: &str, errors: &mut Errors) -> Option<
 }
 
 /// A number, or a string holding one (proto3 JSON allows both).
-pub(super) fn number(value: &Value, path: &str, errors: &mut Errors) -> Option<f64> {
+pub(crate) fn number(value: &Value, path: &str, errors: &mut Errors) -> Option<f64> {
     let parsed = match value {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.trim().parse::<f64>().ok(),
@@ -175,7 +175,7 @@ pub(super) fn number(value: &Value, path: &str, errors: &mut Errors) -> Option<f
 }
 
 /// An integer, as a number or a string.
-pub(super) fn integer(value: &Value, path: &str, errors: &mut Errors) -> Option<i64> {
+pub(crate) fn integer(value: &Value, path: &str, errors: &mut Errors) -> Option<i64> {
     let parsed = match value {
         Value::Number(n) => n.as_i64().or_else(|| {
             n.as_f64()
@@ -195,7 +195,7 @@ pub(super) fn integer(value: &Value, path: &str, errors: &mut Errors) -> Option<
 }
 
 /// A non-negative integer, as a number or a string.
-pub(super) fn unsigned(value: &Value, path: &str, errors: &mut Errors) -> Option<u64> {
+pub(crate) fn unsigned(value: &Value, path: &str, errors: &mut Errors) -> Option<u64> {
     let parsed = match value {
         Value::Number(n) => n.as_u64(),
         Value::String(s) => s.trim().parse::<u64>().ok(),
@@ -211,7 +211,7 @@ pub(super) fn unsigned(value: &Value, path: &str, errors: &mut Errors) -> Option
 }
 
 /// A non-negative proto3 JSON duration.
-pub(super) fn duration(value: &Value, path: &str, errors: &mut Errors) -> Option<Duration> {
+pub(crate) fn duration(value: &Value, path: &str, errors: &mut Errors) -> Option<Duration> {
     let text = string(value, path, errors)?;
     match duration::parse(text) {
         Ok(d) if d.negative && !d.magnitude.is_zero() => {
