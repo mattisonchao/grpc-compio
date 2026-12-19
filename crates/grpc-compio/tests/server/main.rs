@@ -9,6 +9,7 @@ mod catch_all;
 #[path = "../common/mod.rs"]
 mod common;
 mod connection_scaling;
+mod handler_panic;
 mod interceptor;
 mod observer;
 mod observer_events;

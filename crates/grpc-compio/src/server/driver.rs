@@ -74,6 +74,8 @@ pub(super) async fn run_core(
     let mut failure: Option<io::Error> = None;
 
     poll_fn(|cx| {
+        // A handler's panic, with HandlerPanics::Propagate, ends serving here.
+        routes.panicked.resume(cx);
         loop {
             let mut progressed = false;
             let now = rt::now();

@@ -165,6 +165,8 @@ use grpc_compio::transport::CoreIndex as _;
 #[cfg(feature = "client")]
 use grpc_compio::transport::Endpoint as _;
 use grpc_compio::transport::Error as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::HandlerPanics as _;
 #[cfg(feature = "tls")]
 use grpc_compio::transport::Identity as _;
 #[cfg(feature = "server")]

@@ -35,7 +35,7 @@ pub use tls::{ClientTlsConfig, SanMatchers, ServerNameCheck, SubjectAltNames, Tr
 
 // The server lives in `crate::server`; these are its public paths.
 #[cfg(feature = "server")]
-pub use crate::server::builder::{Router, Server};
+pub use crate::server::builder::{HandlerPanics, Router, Server};
 #[cfg(feature = "server")]
 pub use crate::server::listener::{Listener, ListenerOptions};
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
