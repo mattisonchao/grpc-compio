@@ -288,6 +288,8 @@ async fn start_request(
     let (send, recv) = stream.split();
     let window = shared.config.initial_stream_window_size as usize;
     let mut stream = H3ServerStream::new(send, recv, window, gone);
+    // The call counts as open on its connection until its response is out.
+    stream.hold_until_sent(open);
     let (head, ()) = request.into_parts();
     let Some((mut head, content_type, deadline)) = prepare(
         head,
@@ -314,7 +316,6 @@ async fn start_request(
             .core
             .hand_off(head, relayed, &content_type, deadline, owner);
         relay::run(end, stream).await;
-        drop(open);
         return;
     }
     start_call(
@@ -324,6 +325,6 @@ async fn start_request(
         deadline,
         &shared.routes,
         None,
-        move || open,
+        || (),
     );
 }

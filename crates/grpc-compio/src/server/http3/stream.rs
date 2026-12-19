@@ -61,6 +61,9 @@ pub(crate) struct H3ServerStream {
     ended: bool,
     /// Completes when the QUIC connection ends.
     connection: Watch,
+    /// Kept until the response has gone out whole: what counts the call as
+    /// open on its connection.
+    keep: Option<Box<dyn std::any::Any>>,
 }
 
 impl H3ServerStream {
@@ -77,7 +80,14 @@ impl H3ServerStream {
             sending: Sending::Idle(Box::new(send)),
             ended: false,
             connection,
+            keep: None,
         }
+    }
+
+    /// Keeps `keep` until the response has gone out whole (its last send
+    /// finished), or the stream is dropped without one.
+    pub(super) fn hold_until_sent(&mut self, keep: impl std::any::Any) {
+        self.keep = Some(Box::new(keep));
     }
 
     /// Reads the next piece of the request from QUIC.
@@ -159,10 +169,12 @@ impl H3ServerStream {
             Sending::Done => return Err(StreamGone),
         };
         self.ended = true;
+        let keep = self.keep.take();
         rt::spawn(async move {
             if let (send, Ok(())) = earlier.await {
                 op(send).await;
             }
+            drop(keep);
         })
         .detach();
         Ok(())
