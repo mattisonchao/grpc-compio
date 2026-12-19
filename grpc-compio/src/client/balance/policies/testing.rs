@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use super::BuildContext;
 use super::{
     Connectivity, Endpoint, EndpointId, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
     PickResult, PickerUpdate, Registry, Update,
@@ -88,7 +89,7 @@ impl Harness {
         let config = config(json);
         let now = Instant::now();
         Harness {
-            lb: config.build(42),
+            lb: config.build(&BuildContext::detached(42)),
             config,
             start: now,
             now,

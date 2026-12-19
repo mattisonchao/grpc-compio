@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::xxhash::xxh64;
 use super::{
@@ -68,11 +69,11 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
-        let mut rng = Rng::new(seed);
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
+        let mut rng = Rng::new(ctx.seed());
         Box::new(RandomSubsetting {
             hash_seed: rng.next_u64(),
-            child: GracefulSwitch::new(rng.next_u64()),
+            child: GracefulSwitch::new(ctx.with_seed(rng.next_u64())),
             subset: HashSet::new(),
         })
     }

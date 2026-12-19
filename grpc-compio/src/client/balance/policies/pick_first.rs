@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::endpoints::Endpoints;
 use super::registry::optional;
 use super::{
@@ -50,13 +51,13 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(PickFirst {
             endpoints: Endpoints::default(),
             selected: None,
             attempt: None,
             failing: false,
-            rng: Rng::new(seed),
+            rng: Rng::new(ctx.seed()),
         })
     }
 
@@ -297,7 +298,7 @@ mod tests {
         for seed in 0..20 {
             let config =
                 super::super::testing::config(r#"[{"pick_first": {"shuffleAddressList": true}}]"#);
-            let mut lb = config.build(seed);
+            let mut lb = config.build(&BuildContext::detached(seed));
             let mut out = Output::default();
             lb.update(
                 Update {

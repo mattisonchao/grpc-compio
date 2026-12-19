@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::weighted_target::{self, Target};
 use super::{
@@ -55,9 +56,9 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(WrrLocality {
-            child: GracefulSwitch::new(seed),
+            child: GracefulSwitch::new(ctx.clone()),
         })
     }
 

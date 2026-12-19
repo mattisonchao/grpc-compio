@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::children::ChildManager;
 use super::{
     Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
@@ -89,11 +90,11 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
-        let mut rng = Rng::new(seed);
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
+        let mut rng = Rng::new(ctx.seed());
         Box::new(WeightedTarget {
             config: self.clone(),
-            children: ChildManager::new(rng.next_u64()),
+            children: ChildManager::new(ctx.with_seed(rng.next_u64())),
             rng,
         })
     }

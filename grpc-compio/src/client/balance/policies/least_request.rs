@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::registry::optional;
 use super::round_robin::Eager;
 use super::{
@@ -62,11 +63,11 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(LeastRequest {
             eager: Eager::default(),
             choice_count: self.choice_count,
-            rng: Rng::new(seed),
+            rng: Rng::new(ctx.seed()),
         })
     }
 

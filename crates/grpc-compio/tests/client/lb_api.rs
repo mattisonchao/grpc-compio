@@ -18,9 +18,9 @@ use std::time::Instant;
 
 use common::Trigger;
 use grpc_compio::client::lb::{
-    ConfigErrors, Connectivity, EndpointId, EndpointPicker, EndpointShardingConfig, LbConfig,
-    LoadBalancer, Locality, Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry,
-    RequestHash, Update,
+    BuildContext, ConfigErrors, Connectivity, EndpointId, EndpointPicker, EndpointShardingConfig,
+    LbConfig, LoadBalancer, Locality, Output, PickArgs, PickResult, Picked, PolicyBuilder,
+    PolicyWaker, Registry, RequestHash, Update,
 };
 use grpc_compio::client::{
     Channel, Endpoint, Grpc as Client, NameResolver, Policy, ResolvedEndpoint, ResolverUpdate,
@@ -230,7 +230,7 @@ impl LbConfig for ByTagConfig {
         "by_tag"
     }
 
-    fn build(&self, _seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, _ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(ByTagPolicy {
             tags: BTreeMap::new(),
             ready: BTreeMap::new(),
@@ -607,6 +607,150 @@ fn endpoint_sharding_with_lazy_pick_first_children() {
             spread(&c, 30).await,
             BTreeMap::from([(1, 10), (2, 10), (3, 10)])
         );
+        stop(channel, servers).await;
+    });
+}
+
+// A policy with work of its own outside the channel (as RLS has): it waits
+// for a lookup task to finish before it connects, and wakes the channel
+// when the task is done.
+
+struct Gated;
+
+#[derive(Debug)]
+struct GatedConfig;
+
+impl PolicyBuilder for Gated {
+    fn name(&self) -> &'static str {
+        "gated"
+    }
+
+    fn parse_config(
+        &self,
+        _config: &Map<String, Value>,
+        _path: &str,
+        _registry: &Registry,
+        _errors: &mut ConfigErrors,
+    ) -> Option<Rc<dyn LbConfig>> {
+        Some(Rc::new(GatedConfig))
+    }
+}
+
+impl LbConfig for GatedConfig {
+    fn name(&self) -> &'static str {
+        "gated"
+    }
+
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
+        Box::new(GatedPolicy {
+            waker: ctx.waker().clone(),
+            done: Rc::default(),
+            started: false,
+            first: None,
+            last_now: None,
+            connected: false,
+        })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+struct GatedPolicy {
+    waker: PolicyWaker,
+    /// Set by the lookup task.
+    done: Rc<std::cell::Cell<bool>>,
+    started: bool,
+    first: Option<EndpointId>,
+    last_now: Option<Instant>,
+    connected: bool,
+}
+
+struct To(EndpointId);
+
+impl EndpointPicker for To {
+    fn pick(&self, _call: &PickArgs<'_>) -> PickResult {
+        PickResult::Ready(Picked::new(self.0))
+    }
+}
+
+impl LoadBalancer for GatedPolicy {
+    fn update(&mut self, update: Update, now: Instant, out: &mut Output) -> Result<(), Status> {
+        self.first = update.endpoints?.first().map(|e| e.id);
+        self.last_now = Some(now);
+        if !self.started {
+            self.started = true;
+            let (done, waker) = (self.done.clone(), self.waker.clone());
+            rt::spawn(async move {
+                rt::sleep(std::time::Duration::from_millis(50)).await;
+                done.set(true);
+                waker.wake();
+            })
+            .detach();
+        }
+        out.publish_fixed(Connectivity::Connecting);
+        Ok(())
+    }
+
+    fn endpoint_state(
+        &mut self,
+        id: EndpointId,
+        state: &Connectivity,
+        now: Instant,
+        out: &mut Output,
+    ) {
+        self.last_now = Some(now);
+        if !self.connected || Some(id) != self.first {
+            return;
+        }
+        match state {
+            Connectivity::Ready => out.publish(Connectivity::Ready, Rc::new(To(id))),
+            Connectivity::Idle => out.connect(id),
+            _ => {}
+        }
+    }
+
+    fn exit_idle(&mut self, _now: Instant, _out: &mut Output) {}
+
+    fn timer(&mut self, now: Instant, out: &mut Output) {
+        self.last_now = Some(now);
+        if self.done.get() && !self.connected {
+            self.connected = true;
+            if let Some(id) = self.first {
+                out.connect(id);
+            }
+        }
+    }
+
+    fn poll_timeout(&self) -> Option<Instant> {
+        // The lookup is done: run the timer now.
+        (self.done.get() && !self.connected)
+            .then_some(self.last_now)
+            .flatten()
+    }
+}
+
+#[test]
+fn a_policy_wakes_the_channel_when_its_own_work_is_done() {
+    rt::test(|| async {
+        let servers = backends(1).await;
+        let mut registry = Registry::default();
+        registry.register(Gated);
+        let policy = Policy::from_json_with(&registry, r#"[{"gated": {}}]"#).unwrap();
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone())
+            .policy(policy)
+            .registry(registry)
+            .build();
+        feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([servers
+            [0]
+        .addr])])));
+        let c = Client::new(channel.clone());
+        // Nothing but the wake runs the policy once the lookup is done.
+        let mut req = Request::new(Num { value: 0 });
+        req.set_wait_for_ready(true);
+        assert_eq!(who_with(&c, req).await.unwrap(), 1);
         stop(channel, servers).await;
     });
 }

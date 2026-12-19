@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Instant;
 
+use super::BuildContext;
 use super::children::ChildManager;
 use super::{
     Connectivity, Endpoint, EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output,
@@ -45,11 +46,11 @@ impl LbConfig for EndpointShardingConfig {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
-        let mut rng = Rng::new(seed);
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
+        let mut rng = Rng::new(ctx.seed());
         Box::new(EndpointSharding {
             child: self.child_config(),
-            children: ChildManager::new(rng.next_u64()),
+            children: ChildManager::new(ctx.with_seed(rng.next_u64())),
             names: BTreeSet::new(),
             order: Vec::new(),
             rng,
@@ -240,7 +241,7 @@ mod tests {
             child: config(child),
             lazy,
         });
-        h.lb = h.config.build(5);
+        h.lb = h.config.build(&BuildContext::detached(5));
         h
     }
 

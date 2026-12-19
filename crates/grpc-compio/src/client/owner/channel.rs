@@ -25,8 +25,8 @@ use crate::Status;
 use crate::client::ConnectivityState;
 use crate::client::balance::policies::Registry;
 use crate::client::balance::policies::{
-    CallTracker, Connectivity, Endpoint, EndpointPicker, GracefulSwitch, LbConfig, LoadBalancer,
-    LoadReport, Output, PickArgs, PickResult, Rng, Update, fixed_picker,
+    BuildContext, CallTracker, Connectivity, Endpoint, EndpointPicker, GracefulSwitch, LbConfig,
+    LoadBalancer, LoadReport, Output, PickArgs, PickResult, PolicyWaker, Rng, Update, fixed_picker,
 };
 use crate::client::balance::{Policy, SubchannelId, SubchannelState, Target};
 use crate::client::config_selector::ConfigSelector;
@@ -117,6 +117,8 @@ pub(crate) struct ChannelOwner {
     /// The resolver's config selector, if it gave one.
     config_selector: Option<Rc<dyn ConfigSelector>>,
     lb: GracefulSwitch,
+    /// What the policy wakes the driver with.
+    waker: PolicyWaker,
     subchannels: BTreeMap<SubchannelId, Sub>,
     by_target: HashMap<Target, SubchannelId>,
     last_id: SubchannelId,
@@ -152,13 +154,15 @@ impl ChannelOwner {
     /// the policy's random choices.
     pub(crate) fn new(policy: Policy, registry: Rc<Registry>, seed: u64) -> Self {
         let mut rng = Rng::new(seed);
+        let waker = PolicyWaker::default();
         ChannelOwner {
             default_config: policy.config().0,
             kind: policy,
             registry,
             resolver_config: None,
             config_selector: None,
-            lb: GracefulSwitch::new(rng.next_u64()),
+            lb: GracefulSwitch::new(BuildContext::new(rng.next_u64(), waker.clone())),
+            waker,
             subchannels: BTreeMap::new(),
             by_target: HashMap::new(),
             last_id: 0,
@@ -221,6 +225,12 @@ impl ChannelOwner {
         self.subchannels.iter().map(|(id, s)| (*id, &s.state))
     }
 
+    /// The waker the policy asks to run again with: a wake means checking
+    /// [`poll_timeout`](Self::poll_timeout) now.
+    pub(crate) fn waker(&self) -> &PolicyWaker {
+        &self.waker
+    }
+
     /// When the policy next needs [`Event::Timer`].
     pub(crate) fn poll_timeout(&self) -> Option<Instant> {
         if self.active {
@@ -278,7 +288,8 @@ impl ChannelOwner {
                     out.push(Action::RemoveSubchannel { id });
                 }
                 self.by_target.clear();
-                self.lb = GracefulSwitch::new(self.rng.next_u64());
+                self.lb =
+                    GracefulSwitch::new(BuildContext::new(self.rng.next_u64(), self.waker.clone()));
                 self.out = Output::default();
                 self.state = Connectivity::Idle;
                 self.picker = fixed_picker(&Connectivity::Idle);
@@ -308,7 +319,8 @@ impl ChannelOwner {
                     out.push(Action::CloseSubchannel { id });
                 }
                 self.by_target.clear();
-                self.lb = GracefulSwitch::new(self.rng.next_u64());
+                self.lb =
+                    GracefulSwitch::new(BuildContext::new(self.rng.next_u64(), self.waker.clone()));
                 self.out = Output::default();
                 self.state = Connectivity::Idle;
                 self.picker = fixed_picker(&Connectivity::Idle);

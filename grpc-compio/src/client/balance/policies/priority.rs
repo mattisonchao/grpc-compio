@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::children::ChildManager;
 use super::registry::optional;
 use super::{
@@ -134,10 +135,10 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(Priority {
             config: self.clone(),
-            children: ChildManager::new(seed),
+            children: ChildManager::new(ctx.clone()),
             failover_at: HashMap::new(),
             was_up: HashSet::new(),
             current: None,

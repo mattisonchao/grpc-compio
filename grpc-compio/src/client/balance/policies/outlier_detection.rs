@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::registry::optional;
 use super::{
@@ -143,16 +144,16 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(OutlierDetection {
             config: self.clone(),
-            child: GracefulSwitch::new(seed ^ 0x5bd1_e995),
+            child: GracefulSwitch::new(ctx.with_seed(ctx.seed() ^ 0x5bd1_e995)),
             endpoints: BTreeMap::new(),
             counters: Rc::default(),
             child_state: None,
             timer_start: None,
             next_sweep: None,
-            rng: Rng::new(seed),
+            rng: Rng::new(ctx.seed()),
             scratch: Output::default(),
         })
     }

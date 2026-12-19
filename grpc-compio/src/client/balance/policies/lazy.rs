@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
+use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::{
     Connectivity, Endpoint, EndpointId, LbConfig, LoadBalancer, LoadReport, Output, Update,
@@ -39,13 +40,13 @@ impl LbConfig for LazyConfig {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(Lazy {
             child: None,
             endpoints: Ok(Vec::new()),
             config: self.child.clone(),
             states: HashMap::new(),
-            seed,
+            ctx: ctx.clone(),
         })
     }
 
@@ -61,7 +62,7 @@ struct Lazy {
     endpoints: Result<Vec<Endpoint>, Status>,
     config: Rc<dyn LbConfig>,
     states: HashMap<EndpointId, Connectivity>,
-    seed: u64,
+    ctx: BuildContext,
 }
 
 impl LoadBalancer for Lazy {
@@ -113,7 +114,7 @@ impl LoadBalancer for Lazy {
         if let Some(child) = &mut self.child {
             return child.exit_idle(now, out);
         }
-        let mut child = GracefulSwitch::new(self.seed);
+        let mut child = GracefulSwitch::new(self.ctx.clone());
         child.seed_states(self.states.drain());
         let endpoints = std::mem::replace(&mut self.endpoints, Ok(Vec::new()));
         // A child that can't use it publishes why.
@@ -157,7 +158,7 @@ mod tests {
         h.config = Rc::new(LazyConfig {
             child: config(child),
         });
-        h.lb = h.config.build(3);
+        h.lb = h.config.build(&BuildContext::detached(3));
         h
     }
 

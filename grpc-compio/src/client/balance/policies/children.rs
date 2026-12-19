@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::{
     Connectivity, Endpoint, EndpointId, FixedPicker, LbConfig, LoadBalancer, LoadReport, Output,
@@ -44,19 +45,21 @@ pub struct ChildManager {
     /// The endpoints of the last update, by child.
     endpoints: Result<HashMap<Rc<str>, Vec<Endpoint>>, Status>,
     scratch: Output,
+    ctx: BuildContext,
     rng: Rng,
 }
 
 impl ChildManager {
-    /// No children. `seed` seeds the children's random choices.
-    pub fn new(seed: u64) -> Self {
+    /// No children. They are built with `ctx`'s waker and seeds from it.
+    pub fn new(ctx: BuildContext) -> Self {
         ChildManager {
             map: BTreeMap::new(),
             routes: HashMap::new(),
             states: HashMap::new(),
             endpoints: Ok(HashMap::new()),
             scratch: Output::default(),
-            rng: Rng::new(seed),
+            rng: Rng::new(ctx.seed()),
+            ctx,
         }
     }
 
@@ -112,7 +115,7 @@ impl ChildManager {
         let endpoints = self.endpoints_of(name);
         let new = !self.map.contains_key(name);
         if new {
-            let mut policy = GracefulSwitch::new(self.rng.next_u64());
+            let mut policy = GracefulSwitch::new(self.ctx.with_seed(self.rng.next_u64()));
             // A new child must hear what its endpoints are doing.
             let ids: Vec<EndpointId> = endpoints.iter().flatten().map(|e| e.id).collect();
             policy.seed_states(

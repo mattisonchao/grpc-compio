@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
+use super::BuildContext;
 use super::{
     Connectivity, EndpointId, LbConfig, LoadBalancer, LoadReport, Output, PickerUpdate, Rng,
     Update, earliest,
@@ -27,10 +28,10 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(config: &dyn LbConfig, seed: u64) -> Self {
+    fn new(config: &dyn LbConfig, ctx: &BuildContext) -> Self {
         Slot {
             name: config.name(),
-            policy: config.build(seed),
+            policy: config.build(ctx),
             state: None,
             scratch: Output::default(),
         }
@@ -64,18 +65,20 @@ pub struct GracefulSwitch {
     pending: Option<Slot>,
     /// The last non-idle state of each endpoint of the last update.
     states: HashMap<EndpointId, Connectivity>,
+    ctx: BuildContext,
     rng: Rng,
 }
 
 impl GracefulSwitch {
-    /// No policy yet: the first update builds one. `seed` seeds the
-    /// policies' random choices.
-    pub fn new(seed: u64) -> Self {
+    /// No policy yet: the first update builds one, with `ctx`'s waker and
+    /// a seed from it.
+    pub fn new(ctx: BuildContext) -> Self {
         GracefulSwitch {
             current: None,
             pending: None,
             states: HashMap::new(),
-            rng: Rng::new(seed),
+            rng: Rng::new(ctx.seed()),
+            ctx,
         }
     }
 
@@ -155,7 +158,7 @@ impl LoadBalancer for GracefulSwitch {
         }
         let target_is_current = match (&self.current, &self.pending) {
             (None, _) => {
-                let mut slot = Slot::new(&*update.config, self.rng.next_u64());
+                let mut slot = Slot::new(&*update.config, &self.ctx.with_seed(self.rng.next_u64()));
                 let result = slot.policy.update(update, now, &mut slot.scratch);
                 self.replay(&mut slot, &ids, now);
                 slot.drain(out);
@@ -185,7 +188,10 @@ impl LoadBalancer for GracefulSwitch {
             result
         } else {
             if self.pending.as_ref().is_none_or(|p| p.name != name) {
-                self.pending = Some(Slot::new(&*update.config, self.rng.next_u64()));
+                self.pending = Some(Slot::new(
+                    &*update.config,
+                    &self.ctx.with_seed(self.rng.next_u64()),
+                ));
             }
             let mut pending = self.pending.take().expect("just made");
             let fresh = pending.state.is_none();
@@ -265,7 +271,7 @@ mod tests {
     impl Run {
         fn new() -> Self {
             Run {
-                lb: GracefulSwitch::new(1),
+                lb: GracefulSwitch::new(BuildContext::detached(1)),
                 now: Instant::now(),
                 last: None,
                 connects: Vec::new(),

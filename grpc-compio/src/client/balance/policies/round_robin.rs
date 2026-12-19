@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::endpoints::{Change, Endpoints};
 use super::{
     Connectivity, Endpoint, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs,
@@ -49,10 +50,10 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(RoundRobin {
             eager: Eager::default(),
-            rng: Rng::new(seed),
+            rng: Rng::new(ctx.seed()),
         })
     }
 

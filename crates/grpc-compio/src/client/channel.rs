@@ -804,6 +804,7 @@ async fn run(
     let mut actions = Vec::new();
     let mut idle = IdleTimer::new(idle_timeout, rt::now());
     let mut idle_sleep: Option<(Instant, Sleep)> = None;
+    let policy_waker = owner.waker().clone();
     // The policy's next deadline, and its sleep.
     let mut timer: Option<(Instant, Sleep)> = None;
     poll_fn(|cx| {
@@ -825,12 +826,14 @@ async fn run(
                     owner.handle(Event::EnterIdle, rt::now(), &mut actions);
                 }
             }
-            let fired = timer
+            let mut fired = timer
                 .as_mut()
                 .is_some_and(|(_, sleep)| sleep.as_mut().poll(cx).is_ready());
             if fired {
                 timer = None;
             }
+            // The policy asked to be run again: check its timer now.
+            fired |= policy_waker.poll_woken(cx);
             if taken.is_empty() && reported.is_empty() && actions.is_empty() && !fired {
                 return Poll::<()>::Pending;
             }

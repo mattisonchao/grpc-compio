@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::LoadBalancer;
 pub use crate::client::service_config::json::Errors as ConfigErrors;
 use crate::client::service_config::json::{self, Errors};
@@ -21,8 +22,9 @@ pub trait LbConfig: fmt::Debug + 'static {
     /// The name of the policy, as in `loadBalancingConfig`.
     fn name(&self) -> &'static str;
 
-    /// A new instance of the policy. `seed` seeds its random choices.
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer>;
+    /// A new instance of the policy, with the seed of its random choices
+    /// and the channel's waker in `ctx`.
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer>;
 
     /// For the policy to read its own config type.
     fn as_any(&self) -> &dyn Any;

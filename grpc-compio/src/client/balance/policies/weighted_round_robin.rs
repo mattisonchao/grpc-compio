@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::registry::optional;
 use super::round_robin::Eager;
 use super::{
@@ -105,13 +106,13 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(WeightedRoundRobin {
             config: self.clone(),
             eager: Eager::default(),
             weights: HashMap::new(),
             next_update: None,
-            rng: Rng::new(seed),
+            rng: Rng::new(ctx.seed()),
         })
     }
 

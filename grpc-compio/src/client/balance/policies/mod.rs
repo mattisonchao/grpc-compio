@@ -79,7 +79,7 @@
 //!
 //! use grpc_compio::Status;
 //! use grpc_compio::client::lb::{
-//!     ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
+//!     BuildContext, ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
 //!     Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, Update,
 //! };
 //! use serde_json::{Map, Value};
@@ -111,7 +111,7 @@
 //!         "first_only"
 //!     }
 //!
-//!     fn build(&self, _seed: u64) -> Box<dyn LoadBalancer> {
+//!     fn build(&self, _ctx: &BuildContext) -> Box<dyn LoadBalancer> {
 //!         Box::new(FirstOnlyPolicy { first: None })
 //!     }
 //!
@@ -172,6 +172,7 @@
 
 mod attributes;
 mod children;
+mod context;
 mod endpoint_sharding;
 mod endpoints;
 mod graceful_switch;
@@ -201,6 +202,7 @@ use std::time::Instant;
 
 pub use self::attributes::{Attributes, Locality, OverrideHost, RequestHash};
 pub use self::children::{CHILD_RETENTION, ChildManager};
+pub use self::context::{BuildContext, PolicyWaker};
 pub use self::endpoint_sharding::EndpointShardingConfig;
 pub use self::graceful_switch::GracefulSwitch;
 pub use self::lazy::LazyConfig;

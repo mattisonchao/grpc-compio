@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use serde_json::{Map, Value};
 
+use super::BuildContext;
 use super::endpoints::Endpoints;
 use super::registry::optional;
 use super::xxhash::xxh64;
@@ -115,12 +116,12 @@ impl LbConfig for Config {
         NAME
     }
 
-    fn build(&self, seed: u64) -> Box<dyn LoadBalancer> {
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
         Box::new(RingHash {
             config: self.clone(),
             endpoints: Endpoints::default(),
             ring: Rc::new(Vec::new()),
-            rng: Rng::new(seed),
+            rng: Rng::new(ctx.seed()),
         })
     }
 
