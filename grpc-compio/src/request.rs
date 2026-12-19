@@ -1,39 +1,19 @@
-/*
- *
- * Copyright 2025 gRPC authors.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to
- * deal in the Software without restriction, including without limitation the
- * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
- * sell copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- *
- */
-// Adapted from tonic 0.14.11 src/request.rs for grpc-compio.
-
-use crate::metadata::{MetadataMap, MetadataValue};
-use futures_core::Stream;
-use http::Extensions;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
 use std::time::{Duration, Instant};
 
-/// A gRPC request and metadata from an RPC call.
+use futures_core::Stream;
+use http::Extensions;
+
+use crate::metadata::{GRPC_TIMEOUT_HEADER, MetadataMap, MetadataValue};
+
+/// An RPC call's input: the message (or message stream) together with the
+/// metadata sent in the request headers.
+///
+/// Clients build one to start a call; handlers receive one.
 #[derive(Debug)]
 pub struct Request<T> {
     metadata: MetadataMap,
@@ -41,351 +21,291 @@ pub struct Request<T> {
     extensions: Extensions,
 }
 
-/// Trait implemented by RPC request types.
+/// Lets a client method take either a bare message or a [`Request`].
 ///
-/// Types implementing this trait can be used as arguments to client RPC
-/// methods without explicitly wrapping them into `grpc_compio::Request`s. The purpose
-/// is to make client calls slightly more convenient to write.
+/// Generated clients accept `impl IntoRequest<M>`, so callers only build a
+/// `Request` when they need to attach metadata or options. The trait is
+/// sealed and already implemented for every type.
 ///
-/// Tonic's code generation and blanket implementations handle this for you,
-/// so it is not necessary to implement this trait directly.
-///
-/// # Example
-///
-/// Given the following gRPC method definition:
-/// ```proto
-/// rpc GetFeature(Point) returns (Feature) {}
-/// ```
-///
-/// we can call `get_feature` in two equivalent ways:
 /// ```rust
-/// # pub struct Point {}
-/// # pub struct Client {}
-/// # impl Client {
-/// #   fn get_feature(&self, r: impl grpc_compio::IntoRequest<Point>) {}
-/// # }
-/// # let client = Client {};
-/// use grpc_compio::Request;
+/// use grpc_compio::{IntoRequest, Request};
 ///
-/// client.get_feature(Point {});
-/// client.get_feature(Request::new(Point {}));
+/// struct Ping;
+///
+/// fn send(request: impl IntoRequest<Ping>) -> Request<Ping> {
+///     request.into_request()
+/// }
+///
+/// let plain = send(Ping);
+/// let mut wrapped = Request::new(Ping);
+/// wrapped.metadata_mut().insert("x-trace", "on".parse().unwrap());
+/// let wrapped = send(wrapped);
+/// assert!(plain.metadata().is_empty());
+/// assert!(wrapped.metadata().get("x-trace").is_some());
 /// ```
 pub trait IntoRequest<T>: sealed::Sealed {
-    /// Wrap the input message `T` in a `grpc_compio::Request`
+    /// Returns `self` as a request, wrapping a bare message if needed.
     fn into_request(self) -> Request<T>;
 }
 
-/// Trait implemented by RPC streaming request types.
+/// Lets a client-streaming or bidi method take either a stream or a
+/// [`Request`] wrapping one.
 ///
-/// Types implementing this trait can be used as arguments to client streaming
-/// RPC methods without explicitly wrapping them into `grpc_compio::Request`s. The
-/// purpose is to make client calls slightly more convenient to write.
-///
-/// Tonic's code generation and blanket implementations handle this for you,
-/// so it is not necessary to implement this trait directly.
-///
-/// # Example
-///
-/// Given the following gRPC service method definition:
-/// ```proto
-/// rpc RecordRoute(stream Point) returns (RouteSummary) {}
-/// ```
-/// we can call `record_route` in two equivalent ways:
+/// Sealed; implemented for every `'static` [`Stream`] and for `Request`s of
+/// such streams.
 ///
 /// ```rust
-/// # #[derive(Clone)]
-/// # pub struct Point {};
-/// # pub struct Client {};
-/// # impl Client {
-/// #   fn record_route(&self, r: impl grpc_compio::IntoStreamingRequest<Message = Point>) {}
-/// # }
-/// # let client = Client {};
-/// use grpc_compio::Request;
+/// use futures_util::stream;
+/// use grpc_compio::{IntoStreamingRequest, Request};
 ///
-/// let messages = vec![Point {}, Point {}];
+/// fn upload<S: IntoStreamingRequest<Message = u32>>(input: S) -> Request<S::Stream> {
+///     input.into_streaming_request()
+/// }
 ///
-/// client.record_route(Request::new(futures_util::stream::iter(messages.clone())));
-/// client.record_route(futures_util::stream::iter(messages));
+/// let _ = upload(stream::iter(vec![1, 2, 3]));
+/// let _ = upload(Request::new(stream::iter(vec![4, 5])));
 /// ```
 pub trait IntoStreamingRequest: sealed::Sealed {
-    /// The RPC request stream type
+    /// The stream sent to the server.
     type Stream: Stream<Item = Self::Message> + 'static;
 
-    /// The RPC request type
+    /// The type of each message in the stream.
     type Message;
 
-    /// Wrap the stream of messages in a `grpc_compio::Request`
+    /// Returns `self` as a request carrying the stream.
     fn into_streaming_request(self) -> Request<Self::Stream>;
 }
 
 impl<T> Request<T> {
-    /// Create a new gRPC request.
+    /// Wraps `message` with no metadata and no extensions.
     ///
     /// ```rust
     /// # use grpc_compio::Request;
-    /// # pub struct HelloRequest {
-    /// #   pub name: String,
-    /// # }
-    /// Request::new(HelloRequest {
-    ///    name: "Bob".into(),
-    /// });
+    /// struct Lookup {
+    ///     key: String,
+    /// }
+    ///
+    /// let request = Request::new(Lookup { key: "k1".into() });
+    /// assert_eq!(request.get_ref().key, "k1");
     /// ```
     pub fn new(message: T) -> Self {
-        Request {
-            metadata: MetadataMap::new(),
-            message,
-            extensions: Extensions::new(),
-        }
+        Self::from_parts(MetadataMap::new(), Extensions::new(), message)
     }
 
-    /// Get a reference to the message
+    /// Borrows the message.
     pub fn get_ref(&self) -> &T {
         &self.message
     }
 
-    /// Get a mutable reference to the message
+    /// Borrows the message mutably.
     pub fn get_mut(&mut self) -> &mut T {
         &mut self.message
     }
 
-    /// Get a reference to the custom request metadata.
+    /// The metadata carried in the request headers.
     pub fn metadata(&self) -> &MetadataMap {
         &self.metadata
     }
 
-    /// Get a mutable reference to the request metadata.
+    /// Mutable access to the request metadata.
     pub fn metadata_mut(&mut self) -> &mut MetadataMap {
         &mut self.metadata
     }
 
-    /// Consumes `self`, returning the message
+    /// Drops metadata and extensions and returns the message.
     pub fn into_inner(self) -> T {
         self.message
     }
 
-    /// Consumes `self` returning the parts of the request.
+    /// Splits the request into metadata, extensions and message.
     pub fn into_parts(self) -> (MetadataMap, Extensions, T) {
-        (self.metadata, self.extensions, self.message)
-    }
-
-    /// Create a new gRPC request from metadata, extensions and message.
-    pub fn from_parts(metadata: MetadataMap, extensions: Extensions, message: T) -> Self {
-        Self {
+        let Request {
             metadata,
+            message,
             extensions,
-            message,
-        }
+        } = self;
+        (metadata, extensions, message)
     }
 
-    pub(crate) fn from_http_parts(parts: http::request::Parts, message: T) -> Self {
+    /// Reassembles a request from the pieces [`into_parts`] returns.
+    ///
+    /// [`into_parts`]: Request::into_parts
+    pub fn from_parts(metadata: MetadataMap, extensions: Extensions, message: T) -> Self {
         Request {
-            metadata: MetadataMap::from_headers(parts.headers),
+            metadata,
             message,
-            extensions: parts.extensions,
+            extensions,
         }
     }
 
-    /// Convert an HTTP request to a gRPC request
+    /// Builds a request from an HTTP request head and its body.
+    pub(crate) fn from_http_parts(head: http::request::Parts, message: T) -> Self {
+        Self::from_parts(
+            MetadataMap::from_headers(head.headers),
+            head.extensions,
+            message,
+        )
+    }
+
+    /// Turns an HTTP request into a gRPC request: its headers become the
+    /// metadata, its extensions carry over, and its body is the message.
     pub fn from_http(http: http::Request<T>) -> Self {
-        let (parts, message) = http.into_parts();
-        Request::from_http_parts(parts, message)
+        let (head, body) = http.into_parts();
+        Self::from_http_parts(head, body)
     }
 
-    pub(crate) fn into_http(
-        self,
-        uri: http::Uri,
-        method: http::Method,
-        version: http::Version,
-        sanitize_headers: SanitizeHeaders,
-    ) -> http::Request<T> {
-        let mut request = http::Request::new(self.message);
-
-        *request.version_mut() = version;
-        *request.method_mut() = method;
-        *request.uri_mut() = uri;
-        *request.headers_mut() = match sanitize_headers {
-            SanitizeHeaders::Yes => self.metadata.into_sanitized_headers(),
-            SanitizeHeaders::No => self.metadata.into_headers(),
-        };
-        *request.extensions_mut() = self.extensions;
-
-        request
-    }
-
+    /// Replaces the message with `f(message)`, keeping metadata and
+    /// extensions.
     #[doc(hidden)]
     pub fn map<F, U>(self, f: F) -> Request<U>
     where
         F: FnOnce(T) -> U,
     {
-        let message = f(self.message);
-
-        Request {
-            metadata: self.metadata,
-            message,
-            extensions: self.extensions,
-        }
+        let (metadata, extensions, message) = self.into_parts();
+        Request::from_parts(metadata, extensions, f(message))
     }
 
-    /// Get the local address of this connection.
+    /// The server's own address on the connection this call arrived on.
     ///
-    /// Returns `None` on the client side, and for transports without socket
-    /// addresses (Unix sockets, in-process).
+    /// `None` on the client side, and on connections that have no socket
+    /// address, such as Unix sockets and in-process transports.
     pub fn local_addr(&self) -> Option<SocketAddr> {
-        self.extensions().get::<ConnectInfo>().and_then(|i| i.local)
+        self.connect_info().and_then(|info| info.local)
     }
 
-    /// Get the remote address of this connection.
+    /// The peer's address on the connection this call arrived on.
     ///
-    /// Returns `None` on the client side, and for transports without socket
-    /// addresses (Unix sockets, in-process).
+    /// `None` on the client side, and on connections that have no socket
+    /// address, such as Unix sockets and in-process transports.
     pub fn remote_addr(&self) -> Option<SocketAddr> {
-        self.extensions()
-            .get::<ConnectInfo>()
-            .and_then(|i| i.remote)
+        self.connect_info().and_then(|info| info.remote)
     }
 
-    /// The client's certificate chain, leaf first, on a server with TLS.
+    fn connect_info(&self) -> Option<&ConnectInfo> {
+        self.extensions.get()
+    }
+
+    /// On a TLS server, the certificate chain the client presented, leaf
+    /// certificate first.
     ///
-    /// `None` on the client side, without TLS, and when the client sent no
-    /// certificate (the server asks for one only with a client CA, see
-    /// [`ServerTlsConfig::client_ca_root`](crate::transport::ServerTlsConfig::client_ca_root)).
+    /// `None` on the client side, on plaintext connections, and when the
+    /// client did not authenticate. Servers only request a client
+    /// certificate once a client CA is configured with
+    /// [`ServerTlsConfig::client_ca_root`](crate::transport::ServerTlsConfig::client_ca_root).
     #[cfg(feature = "tls")]
     pub fn peer_certs(&self) -> Option<Arc<Vec<crate::transport::CertificateDer<'static>>>> {
-        self.extensions()
-            .get::<PeerCertificates>()
-            .map(|certs| certs.0.clone())
+        let PeerCertificates(chain) = self.extensions.get()?;
+        Some(Arc::clone(chain))
     }
 
-    /// The deadline of this call, on the server side.
+    /// When a server-side call must finish.
     ///
-    /// Set from the client's `grpc-timeout` header (capped by the server's
-    /// own timeout) when the call arrives. `None` means the call has no
-    /// deadline.
+    /// The server derives it from the client's `grpc-timeout` header, or its
+    /// own configured timeout if that is sooner. `None` means the call may
+    /// run indefinitely.
     pub fn deadline(&self) -> Option<Instant> {
-        self.extensions().get::<Deadline>().map(|d| d.0)
+        self.extensions.get::<Deadline>().map(|d| d.0)
     }
 
     pub(crate) fn set_deadline(&mut self, deadline: Instant) {
-        self.extensions_mut().insert(Deadline(deadline));
+        self.extensions.insert(Deadline(deadline));
     }
 
-    /// Make this call wait for the channel to become ready, up to its
-    /// deadline, instead of failing at once with `Unavailable` while the
-    /// channel can't connect (gRPC's wait-for-ready). Client side only.
+    /// Client side: when `true`, the call waits (until its deadline) for the
+    /// channel to connect instead of failing straight away with
+    /// `Unavailable` while no connection can be made.
     pub fn set_wait_for_ready(&mut self, wait: bool) {
-        self.extensions_mut().insert(WaitForReady(wait));
+        self.extensions.insert(WaitForReady(wait));
     }
 
-    /// Whether this call waits for the channel to become ready. Defaults to
-    /// `false`.
+    /// Whether [`set_wait_for_ready`](Request::set_wait_for_ready) turned
+    /// waiting on. `false` unless set.
     pub fn wait_for_ready(&self) -> bool {
-        self.extensions().get::<WaitForReady>().is_some_and(|w| w.0)
+        matches!(self.extensions.get(), Some(WaitForReady(true)))
     }
 
-    /// Set the max duration the request is allowed to take.
+    /// Asks the server to give up on the call after `timeout`, by sending
+    /// a `grpc-timeout` header.
     ///
-    /// Requires the server to support the `grpc-timeout` metadata, which Tonic does.
-    ///
-    /// The duration will be formatted according to [the spec] and use the most precise unit
-    /// possible.
-    ///
-    /// Example:
+    /// gRPC allows at most eight digits in the header, so the finest unit
+    /// that fits is used:
     ///
     /// ```rust
     /// use std::time::Duration;
     /// use grpc_compio::Request;
     ///
     /// let mut request = Request::new(());
+    /// request.set_timeout(Duration::from_millis(250));
+    /// assert_eq!(request.metadata().get("grpc-timeout").unwrap(), "250000u");
     ///
-    /// request.set_timeout(Duration::from_secs(30));
-    ///
-    /// let value = request.metadata().get("grpc-timeout").unwrap();
-    ///
-    /// assert_eq!(
-    ///     value,
-    ///     // equivalent to 30 seconds
-    ///     "30000000u"
-    /// );
+    /// request.set_timeout(Duration::from_secs(5 * 60));
+    /// assert_eq!(request.metadata().get("grpc-timeout").unwrap(), "300000m");
     /// ```
-    ///
-    /// [the spec]: https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md
-    pub fn set_timeout(&mut self, deadline: Duration) {
-        let value: MetadataValue<_> = duration_to_grpc_timeout(deadline).parse().unwrap();
-        self.metadata_mut()
-            .insert(crate::metadata::GRPC_TIMEOUT_HEADER, value);
+    pub fn set_timeout(&mut self, timeout: Duration) {
+        let header: MetadataValue<_> = encode_timeout(timeout)
+            .parse()
+            .expect("a timeout is digits and a unit letter");
+        self.metadata.insert(GRPC_TIMEOUT_HEADER, header);
     }
 
-    /// Returns a reference to the associated extensions.
+    /// Typed values attached to this request.
+    ///
+    /// Servers record connection details here, and interceptors can attach
+    /// their own values for handlers to read:
+    ///
+    /// ```rust
+    /// use grpc_compio::{Request, Status};
+    ///
+    /// #[derive(Clone)]
+    /// struct Caller(String);
+    ///
+    /// fn authenticate(mut request: Request<()>) -> Result<Request<()>, Status> {
+    ///     let user = request
+    ///         .metadata()
+    ///         .get("x-user")
+    ///         .and_then(|v| v.to_str().ok())
+    ///         .ok_or_else(|| Status::unauthenticated("missing x-user"))?
+    ///         .to_owned();
+    ///     request.extensions_mut().insert(Caller(user));
+    ///     Ok(request)
+    /// }
+    ///
+    /// let mut request = Request::new(());
+    /// request.metadata_mut().insert("x-user", "ana".parse().unwrap());
+    /// let request = authenticate(request).unwrap();
+    /// assert_eq!(request.extensions().get::<Caller>().unwrap().0, "ana");
+    /// ```
     pub fn extensions(&self) -> &Extensions {
         &self.extensions
     }
 
-    /// Returns a mutable reference to the associated extensions.
-    ///
-    /// # Example
-    ///
-    /// Extensions can be set in interceptors:
-    ///
-    /// ```no_run
-    /// use grpc_compio::{Request, Status};
-    ///
-    /// #[derive(Clone)] // Extensions must be Clone
-    /// struct MyExtension {
-    ///     some_piece_of_data: String,
-    /// }
-    ///
-    /// fn intercept(mut request: Request<()>) -> Result<Request<()>, Status> {
-    ///     request.extensions_mut().insert(MyExtension {
-    ///         some_piece_of_data: "foo".to_string(),
-    ///     });
-    ///
-    ///     Ok(request)
-    /// }
-    /// ```
-    ///
-    /// And picked up by RPCs:
-    ///
-    /// ```no_run
-    /// use grpc_compio::{Status, Request, Response};
-    /// #
-    /// # struct Output {}
-    /// # struct Input;
-    /// # struct MyService;
-    /// # struct MyExtension;
-    /// # #[allow(async_fn_in_trait)]
-    /// # trait TestService {
-    /// #     async fn handler(&self, req: Request<Input>) -> Result<Response<Output>, Status>;
-    /// # }
-    ///
-    /// impl TestService for MyService {
-    ///     async fn handler(&self, req: Request<Input>) -> Result<Response<Output>, Status> {
-    ///         let value: &MyExtension = req.extensions().get::<MyExtension>().unwrap();
-    ///
-    ///         Ok(Response::new(Output {}))
-    ///     }
-    /// }
-    /// ```
+    /// Mutable access to the attached typed values. Values must be
+    /// `Clone + Send + Sync + 'static`.
     pub fn extensions_mut(&mut self) -> &mut Extensions {
         &mut self.extensions
     }
 
-    /// Get a cancellation handle for this request.
+    /// A handle for aborting this call from elsewhere. Client side only.
     ///
-    /// Cancellation is only supported on the client side. Calling `cancel` on
-    /// the handle will abort the request by sending an HTTP/2 RST_STREAM.
+    /// Every call on the same request returns a handle to the same call;
+    /// cancelling any of them resets the HTTP/2 stream.
     pub fn cancellation_handle(&mut self) -> CancellationHandle {
-        self.extensions
-            .get_or_insert_with(CancellationHandle::default)
-            .clone()
+        if let Some(existing) = self.extensions.get::<CancellationHandle>() {
+            return existing.clone();
+        }
+        let handle = CancellationHandle::default();
+        self.extensions.insert(handle.clone());
+        handle
     }
 
+    /// Takes the handle out of the extensions, if one was ever requested.
     pub(crate) fn remove_cancellation_handle(&mut self) -> Option<CancellationHandle> {
-        self.extensions_mut().remove()
+        self.extensions.remove::<CancellationHandle>()
     }
 }
 
 impl<T> IntoRequest<T> for T {
-    fn into_request(self) -> Request<Self> {
+    fn into_request(self) -> Request<T> {
         Request::new(self)
     }
 }
@@ -396,128 +316,102 @@ impl<T> IntoRequest<T> for Request<T> {
     }
 }
 
-impl<T> IntoStreamingRequest for T
-where
-    T: Stream + 'static,
-{
-    type Stream = T;
-    type Message = T::Item;
+impl<S: Stream + 'static> IntoStreamingRequest for S {
+    type Stream = S;
+    type Message = S::Item;
 
-    fn into_streaming_request(self) -> Request<Self> {
+    fn into_streaming_request(self) -> Request<S> {
         Request::new(self)
     }
 }
 
-impl<T> IntoStreamingRequest for Request<T>
-where
-    T: Stream + 'static,
-{
-    type Stream = T;
-    type Message = T::Item;
+impl<S: Stream + 'static> IntoStreamingRequest for Request<S> {
+    type Stream = S;
+    type Message = S::Item;
 
-    fn into_streaming_request(self) -> Self {
+    fn into_streaming_request(self) -> Request<S> {
         self
     }
 }
 
-impl<T> sealed::Sealed for T {}
-
 mod sealed {
     pub trait Sealed {}
+
+    impl<T> Sealed for T {}
 }
 
-fn duration_to_grpc_timeout(duration: Duration) -> String {
-    fn try_format<T: Into<u128>>(
-        duration: Duration,
-        unit: char,
-        convert: impl FnOnce(Duration) -> T,
-    ) -> Option<String> {
-        // The gRPC spec specifies that the timeout most be at most 8 digits. So this is the largest a
-        // value can be before we need to use a bigger unit.
-        let max_size: u128 = 99_999_999; // exactly 8 digits
-
-        let value = convert(duration).into();
-        if value > max_size {
-            None
-        } else {
-            Some(format!("{value}{unit}"))
+/// Formats `timeout` as a `grpc-timeout` value: up to eight decimal digits
+/// followed by a unit letter (`n`, `u`, `m`, `S`, `M` or `H`), using the
+/// smallest unit whose count still fits.
+fn encode_timeout(timeout: Duration) -> String {
+    const MAX_COUNT: u128 = 99_999_999;
+    let nanos = timeout.as_nanos();
+    let units: [(char, u128); 6] = [
+        ('n', 1),
+        ('u', 1_000),
+        ('m', 1_000_000),
+        ('S', 1_000_000_000),
+        ('M', 60 * 1_000_000_000),
+        ('H', 60 * 60 * 1_000_000_000),
+    ];
+    for (letter, nanos_per_unit) in units {
+        let count = nanos / nanos_per_unit;
+        if count <= MAX_COUNT {
+            return format!("{count}{letter}");
         }
     }
-
-    // pick the most precise unit that is less than or equal to 8 digits as per the gRPC spec
-    try_format(duration, 'n', |d| d.as_nanos())
-        .or_else(|| try_format(duration, 'u', |d| d.as_micros()))
-        .or_else(|| try_format(duration, 'm', |d| d.as_millis()))
-        .or_else(|| try_format(duration, 'S', |d| d.as_secs()))
-        .or_else(|| try_format(duration, 'M', |d| d.as_secs() / 60))
-        .or_else(|| {
-            try_format(duration, 'H', |d| {
-                let minutes = d.as_secs() / 60;
-                minutes / 60
-            })
-        })
-        // duration has to be more than 11_415 years for this to happen
-        .expect("duration is unrealistically large")
+    // A `Duration` tops out near 2^64 seconds, about 5.1e15 hours: more
+    // than eight digits. Such a timeout means "never", so send the largest
+    // one the header can express.
+    format!("{MAX_COUNT}H")
 }
 
-/// When converting a `grpc_compio::Request` into a `http::Request` should reserved
-/// headers be removed?
-pub(crate) enum SanitizeHeaders {
-    Yes,
-    No,
-}
-
-/// A handle that allows triggering the cancellation of an outbound request
-/// stream.
+/// Cancels an outgoing call from anywhere, including other threads.
 ///
-/// This handle can be stored by the user and invoked to abort the request,
-/// from any thread.
-///
-/// Cancellation is only supported on the client side.
+/// Get one from [`Request::cancellation_handle`]. Only client calls can be
+/// cancelled this way.
 #[derive(Debug, Clone, Default)]
 pub struct CancellationHandle {
-    inner: Arc<CancelInner>,
+    shared: Arc<CancelState>,
 }
 
 #[derive(Debug, Default)]
-struct CancelInner {
-    cancelled: AtomicBool,
-    waker: Mutex<Option<Waker>>,
+struct CancelState {
+    fired: AtomicBool,
+    waiter: Mutex<Option<Waker>>,
+}
+
+impl CancelState {
+    fn waiter(&self) -> std::sync::MutexGuard<'_, Option<Waker>> {
+        self.waiter.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl CancellationHandle {
-    /// Cancel the stream.
-    ///
-    /// This will result in the outbound stream getting cancelled with an
-    /// RST_STREAM frame, if it hasn't gracefully closed.
-    ///
-    /// Consumes `self` to ensure cancellation is only requested once.
+    /// Aborts the call: unless it already ended normally, its stream is
+    /// reset with `RST_STREAM`. Takes `self` so a handle fires at most once.
     pub fn cancel(self) {
-        self.inner.cancelled.store(true, Ordering::Release);
-        let waker = self
-            .inner
-            .waker
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(waker) = waker {
+        self.shared.fired.store(true, Ordering::Release);
+        let parked = self.shared.waiter().take();
+        if let Some(waker) = parked {
             waker.wake();
         }
     }
 
-    /// Whether `cancel` has been called.
+    /// `true` once any clone of this handle has been cancelled.
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.inner.cancelled.load(Ordering::Acquire)
+        self.shared.fired.load(Ordering::Acquire)
     }
 
-    /// Resolves once `cancel` has been called.
+    /// Completes when the handle is cancelled.
     pub(crate) fn cancelled(&self) -> impl Future<Output = ()> + '_ {
         std::future::poll_fn(move |cx| {
             if self.is_cancelled() {
                 return Poll::Ready(());
             }
-            *self.inner.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(cx.waker().clone());
-            // Check again: `cancel` may have run between the load and the store.
+            self.shared.waiter().replace(cx.waker().clone());
+            // `cancel` may have fired after the first check but before the
+            // waker was stored, in which case nobody will wake us.
             if self.is_cancelled() {
                 Poll::Ready(())
             } else {
@@ -527,120 +421,138 @@ impl CancellationHandle {
     }
 }
 
-/// Addresses of the connection a request arrived on. Inserted by the server.
+/// The socket addresses of the connection a call came in on. The server puts
+/// this in each request's extensions.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ConnectInfo {
     pub(crate) local: Option<SocketAddr>,
     pub(crate) remote: Option<SocketAddr>,
 }
 
-/// The client's certificates of a TLS connection. Inserted by the server.
+/// The client certificate chain of a TLS connection, put in each request's
+/// extensions by the server.
 #[cfg(feature = "tls")]
 #[derive(Debug, Clone)]
 pub(crate) struct PeerCertificates(pub(crate) crate::transport::tls::PeerCerts);
 
-/// The server-side deadline of a call.
 #[derive(Debug, Clone, Copy)]
 struct Deadline(Instant);
 
-/// The client-side wait-for-ready flag of a call.
 #[derive(Debug, Clone, Copy)]
 struct WaitForReady(bool);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metadata::{MetadataKey, MetadataValue};
-
-    use http::Uri;
+    use std::pin::pin;
+    use std::task::{Context, Wake};
 
     #[test]
-    fn reserved_headers_are_excluded() {
-        let mut r = Request::new(1);
-
-        for header in &MetadataMap::GRPC_RESERVED_HEADERS {
-            r.metadata_mut().insert(
-                MetadataKey::unchecked_from_header_name(header.clone()),
-                MetadataValue::from_static("invalid"),
-            );
+    fn timeout_uses_finest_unit_that_fits_eight_digits() {
+        let cases = [
+            (Duration::ZERO, "0n"),
+            (Duration::from_nanos(99_999_999), "99999999n"),
+            (Duration::from_nanos(100_000_000), "100000u"),
+            (Duration::from_nanos(100_000_999), "100000u"),
+            (Duration::from_secs(99), "99000000u"),
+            (Duration::from_secs(100), "100000m"),
+            (Duration::from_secs(100_000), "100000S"),
+            (Duration::from_secs(100_000_000), "1666666M"),
+            (Duration::from_secs(6_000_000_000), "1666666H"),
+            (Duration::MAX, "99999999H"),
+        ];
+        for (timeout, want) in cases {
+            assert_eq!(encode_timeout(timeout), want, "{timeout:?}");
         }
-
-        let http_request = r.into_http(
-            Uri::default(),
-            http::Method::POST,
-            http::Version::HTTP_2,
-            SanitizeHeaders::Yes,
-        );
-        assert!(http_request.headers().is_empty());
     }
 
     #[test]
-    fn preserves_user_agent() {
-        let mut r = Request::new(1);
-
-        r.metadata_mut().insert(
-            MetadataKey::from_static("user-agent"),
-            MetadataValue::from_static("Custom/1.2.3"),
-        );
-
-        let http_request = r.into_http(
-            Uri::default(),
-            http::Method::POST,
-            http::Version::HTTP_2,
-            SanitizeHeaders::Yes,
-        );
-        let user_agent = http_request.headers().get("user-agent").unwrap();
-        assert_eq!(user_agent, "Custom/1.2.3");
+    fn set_timeout_writes_the_header() {
+        let mut request = Request::new(());
+        request.set_timeout(Duration::from_micros(1500));
+        assert_eq!(request.metadata().get("grpc-timeout").unwrap(), "1500000n");
     }
 
     #[test]
-    fn duration_to_grpc_timeout_less_than_second() {
-        let timeout = Duration::from_millis(500);
-        let value = duration_to_grpc_timeout(timeout);
-        assert_eq!(value, format!("{}u", timeout.as_micros()));
+    fn from_http_moves_headers_and_extensions() {
+        #[derive(Clone, PartialEq, Debug)]
+        struct Tag(u8);
+
+        let mut http = http::Request::new("body");
+        http.headers_mut()
+            .insert("user-agent", http::HeaderValue::from_static("probe/0.1"));
+        http.extensions_mut().insert(Tag(9));
+
+        let request = Request::from_http(http).map(str::len);
+        assert_eq!(request.metadata().get("user-agent").unwrap(), "probe/0.1");
+        assert_eq!(request.extensions().get::<Tag>(), Some(&Tag(9)));
+        let (metadata, extensions, len) = request.into_parts();
+        assert_eq!(len, 4);
+        let again = Request::from_parts(metadata, extensions, len);
+        assert_eq!(again.metadata().len(), 1);
     }
 
     #[test]
-    fn duration_to_grpc_timeout_more_than_second() {
-        let timeout = Duration::from_secs(30);
-        let value = duration_to_grpc_timeout(timeout);
-        assert_eq!(value, format!("{}u", timeout.as_micros()));
+    fn options_default_off() {
+        let mut request = Request::new(0u8);
+        assert!(!request.wait_for_ready());
+        assert!(request.deadline().is_none());
+        assert!(request.local_addr().is_none());
+        assert!(request.remote_addr().is_none());
+
+        request.set_wait_for_ready(true);
+        assert!(request.wait_for_ready());
+        request.set_wait_for_ready(false);
+        assert!(!request.wait_for_ready());
+
+        let at = Instant::now();
+        request.set_deadline(at);
+        assert_eq!(request.deadline(), Some(at));
+
+        let remote = "10.1.2.3:4444".parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo {
+            local: None,
+            remote: Some(remote),
+        });
+        assert_eq!(request.remote_addr(), Some(remote));
+        assert!(request.local_addr().is_none());
+    }
+
+    struct CountWakes(std::sync::atomic::AtomicUsize);
+
+    impl Wake for CountWakes {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     #[test]
-    fn duration_to_grpc_timeout_a_very_long_time() {
-        let one_hour = Duration::from_secs(60 * 60);
-        let value = duration_to_grpc_timeout(one_hour);
-        assert_eq!(value, format!("{}m", one_hour.as_millis()));
+    fn handles_from_one_request_share_state() {
+        let mut request = Request::new(());
+        let first = request.cancellation_handle();
+        let second = request.cancellation_handle();
+        assert!(!first.is_cancelled());
+
+        let counter = Arc::new(CountWakes(0.into()));
+        let waker = Waker::from(counter.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut wait = pin!(first.cancelled());
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+
+        second.cancel();
+        assert_eq!(counter.0.load(Ordering::SeqCst), 1);
+        assert!(wait.as_mut().poll(&mut cx).is_ready());
+
+        let stored = request.remove_cancellation_handle().unwrap();
+        assert!(stored.is_cancelled());
+        assert!(request.remove_cancellation_handle().is_none());
     }
 
     #[test]
-    fn test_cancellation() {
-        let mut req = Request::new(());
-        let handle = req.cancellation_handle();
-
-        let token = req.cancellation_handle();
-
-        assert!(!token.is_cancelled());
-
-        handle.cancel();
-
-        assert!(token.is_cancelled());
-    }
-
-    #[test]
-    fn test_cancellation_clone() {
-        let mut req = Request::new(());
-        let handle1 = req.cancellation_handle();
-        let handle2 = req.cancellation_handle();
-
-        let token = req.cancellation_handle();
-
-        assert!(!token.is_cancelled());
-
-        handle1.cancel();
-
-        assert!(token.is_cancelled());
-        assert!(handle2.is_cancelled());
+    fn cancel_works_across_threads() {
+        let handle = CancellationHandle::default();
+        let remote = handle.clone();
+        std::thread::spawn(move || remote.cancel()).join().unwrap();
+        assert!(handle.is_cancelled());
     }
 }
