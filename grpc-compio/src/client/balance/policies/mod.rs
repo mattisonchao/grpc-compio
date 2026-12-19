@@ -78,7 +78,9 @@ mod endpoints;
 mod least_request;
 mod pick_first;
 mod registry;
+mod ring_hash;
 mod round_robin;
+mod xxhash;
 
 #[cfg(test)]
 mod testing;
