@@ -26,7 +26,7 @@ Thread-per-core services keep their state on each core and never share it across
 
 - **Every core serves its own connections.** All cores listen on the same port (`SO_REUSEPORT`); a connection and its calls stay on the core that accepted it.
 - **Handlers are plain `async fn` with no `Send` bound.** Per-core state lives in `Rc` and `RefCell`, without locks or atomics on the request path.
-- **Core routing.** A call can carry a key (a shard, a tenant). The server runs it on the core that owns the key, handing it over through that core's inbox, and the call follows the key if ownership moves.
+- **Core routing.** A call can carry a key (a shard, a tenant). The server runs it on the core that owns the key, handing it over through that core's inbox, and the call follows the key if ownership moves. The client can route too (coming in the next release): it computes the owning core with the same placement and sends the call on a connection to that core, so the server never has to hand it over.
 - **Flow control stays with the application.** Window capacity is released only when a handler takes a message, so one slow stream never stalls the others on its connection.
 
 More in [the architecture overview](skills/architecture/SKILL.md).
