@@ -216,6 +216,17 @@ impl ClientStream {
         self.flush().await
     }
 
+    /// Sends one request message (without its prefix) as the last, and ends
+    /// the request: the end rides on the message's last DATA frame where
+    /// the stream's window allows, instead of an empty frame after it, as
+    /// gRPC C++'s `WriteLast`. Like [`send_message`](Self::send_message)
+    /// then [`close_send`](Self::close_send) otherwise.
+    pub async fn send_last_message(&self, message: Bytes) -> Result<(), Status> {
+        let queued = self.queue_message(message, false, None).await;
+        self.close_send();
+        queued
+    }
+
     /// Queues a message; it goes out with the next flush or `close_send`,
     /// or once the queue fills. `plain` is a compressed message's bytes
     /// before compression, for the taps.
@@ -529,11 +540,23 @@ impl Call {
             self.sending = Sending::Closed;
             return;
         }
-        // Back to back: the transport holds what it can't send yet.
-        while let Some(chunk) = self.outbox.pop() {
-            if self.stream.send_data(chunk).is_err() {
+        // Back to back: the transport holds what it can't send yet. The
+        // end rides on the last piece, so a request whose last message is
+        // still queued ends with its DATA frame, not an empty one after it.
+        let mut next = self.outbox.pop();
+        while let Some(chunk) = next.take() {
+            next = self.outbox.pop();
+            let sent = match next {
+                Some(_) => self.stream.send_data(chunk),
+                None => self.stream.send_last_data(chunk),
+            };
+            if sent.is_err() {
                 self.sending = Sending::Gone;
                 self.outbox.clear();
+                return;
+            }
+            if next.is_none() {
+                self.sending = Sending::Closed;
                 return;
             }
         }

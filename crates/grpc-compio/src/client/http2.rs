@@ -566,6 +566,14 @@ impl CallStream for H2Call {
         send.send_data(chunk, false).map_err(|_| StreamClosed)
     }
 
+    fn send_last_data(&mut self, chunk: Chunk) -> Result<(), StreamClosed> {
+        let Some(send) = &mut self.send else {
+            return Err(StreamClosed);
+        };
+        // END_STREAM on the DATA frame that carries the chunk's end.
+        send.send_data(chunk, true).map_err(|_| StreamClosed)
+    }
+
     fn close_send(&mut self) {
         if let Some(send) = &mut self.send {
             let _ = send.send_data(Chunk::end(), true);

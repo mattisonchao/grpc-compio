@@ -51,6 +51,14 @@ pub(crate) trait CallStream {
     /// transport holds what it can't send yet.
     fn send_data(&mut self, chunk: Chunk) -> Result<(), StreamClosed>;
 
+    /// Sends the last piece of the request and ends it, the end riding on
+    /// the piece's last frame where the transport can.
+    fn send_last_data(&mut self, chunk: Chunk) -> Result<(), StreamClosed> {
+        self.send_data(chunk)?;
+        self.close_send();
+        Ok(())
+    }
+
     /// Ends the request.
     fn close_send(&mut self);
 
