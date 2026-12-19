@@ -1,0 +1,32 @@
+name: Feature request
+description: A gRPC feature or API grpc-compio doesn't have yet.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        grpc-compio builds the features that other gRPC implementations share, and follows gRPC C++ where they differ. Telling us where a feature already exists helps the most.
+  - type: textarea
+    id: feature
+    attributes:
+      label: The feature
+      description: What you'd like grpc-compio to do, and the gRFC or spec that defines it, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: implementations
+    attributes:
+      label: Which gRPC implementations have it
+      description: Links to the API or docs in gRPC C++ and tonic (and grpc-go or grpc-java if you know them), or "none".
+      placeholder: |
+        gRPC C++: https://grpc.github.io/grpc/cpp/...
+        tonic: https://docs.rs/tonic/latest/tonic/...
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use case
+      description: What you're building and why you need this; what you do today without it.
+    validations:
+      required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/mattisonchao/grpc-compio/security/advisories/new
+    about: Report security issues privately through GitHub, never in a public issue. See SECURITY.md.
+  - name: Usage guides
+    url: https://github.com/mattisonchao/grpc-compio/tree/main/skills
+    about: Guides and examples for each topic, from getting started to xDS.
