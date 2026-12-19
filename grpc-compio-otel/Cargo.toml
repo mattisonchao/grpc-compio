@@ -1,0 +1,23 @@
+[package]
+name = "grpc-compio-otel"
+description = "OpenTelemetry metrics for grpc-compio servers and clients, with the names of gRFC A66"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "opentelemetry", "metrics", "compio"]
+categories.workspace = true
+
+[dependencies]
+grpc-compio = { version = "0.1.0", path = "../grpc-compio", default-features = false }
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+
+[dev-dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+grpc-compio = { path = "../grpc-compio" }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
+prost.workspace = true
+
+[lints]
+workspace = true
