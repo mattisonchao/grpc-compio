@@ -31,7 +31,7 @@ pub(crate) use self::call::ResponseSource;
 use self::channel::ChannelShared;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
-pub use self::resolver::{DnsResolver, Resolver, StaticResolver};
+pub use self::resolver::{DnsResolver, ManualResolver, Resolver, StaticResolver};
 use crate::{Request, Status};
 
 /// Something calls can be made on: a [`Channel`], or a channel wrapped by
