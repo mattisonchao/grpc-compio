@@ -155,6 +155,7 @@ use grpc_compio::service::CallSpan as _;
 use grpc_compio::service::CallType as _;
 use grpc_compio::service::InterceptedService as _;
 use grpc_compio::service::Interceptor as _;
+use grpc_compio::service::OverloadEvent as _;
 #[cfg(feature = "server")]
 use grpc_compio::transport::Admission as _;
 #[cfg(feature = "server")]
@@ -188,6 +189,8 @@ use grpc_compio::transport::IncomingConnection as _;
 use grpc_compio::transport::Listener as _;
 #[cfg(feature = "server")]
 use grpc_compio::transport::ListenerOptions as _;
+#[cfg(feature = "server")]
+use grpc_compio::transport::LoadShed as _;
 #[cfg(all(feature = "server", not(grpc_compio_sim)))]
 use grpc_compio::transport::PerCoreServer as _;
 #[cfg(feature = "server")]
