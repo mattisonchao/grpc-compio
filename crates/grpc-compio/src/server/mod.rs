@@ -156,6 +156,13 @@ impl Call {
             .map(|certs| certs.0.clone())
     }
 
+    /// The request extensions, which the handler's `Request` carries. A
+    /// service that wraps another can put per-call state here for the
+    /// handler to find.
+    pub fn extensions_mut(&mut self) -> &mut Extensions {
+        &mut self.head.extensions
+    }
+
     /// Takes the request headers and extensions, leaving them empty.
     pub fn take_parts(&mut self) -> (HeaderMap, Extensions) {
         (
