@@ -1,5 +1,6 @@
-//! Serving on every core: one thread and one compio runtime per core, each
-//! with its own listening socket on the same port (`SO_REUSEPORT`).
+//! Serving on every core: one compio runtime per core (a thread, or a core
+//! of the simulated process under compio-sim), each with its own listening
+//! socket on the same port (`SO_REUSEPORT`).
 
 use std::future::{Future, poll_fn};
 use std::io;
@@ -11,19 +12,106 @@ use std::thread;
 
 use super::builder::Router;
 use super::listener::Listener;
+use super::listener::ListenerOptions;
 use crate::routing::Core;
 use crate::transport::Error;
 
-/// Servers running on several cores, started by [`serve_per_core`].
+/// Servers running on several cores, started by [`serve_per_core`] or
+/// [`PerCoreServer::start`].
 #[derive(Debug)]
 pub struct PerCoreServer {
     /// The shared address; none when the application made the listeners.
     local_addr: Option<SocketAddr>,
     shutdown: Arc<Shutdown>,
-    threads: Vec<thread::JoinHandle<Result<(), Error>>>,
+    /// The cores' threads; empty when the cores are simulated.
+    threads: Vec<thread::JoinHandle<()>>,
+    finished: Arc<Finished>,
 }
 
 impl PerCoreServer {
+    /// Starts `cores` servers, each serving the router that `factory`
+    /// builds for its [`Core`] on `addr`, as [`serve_per_core`] does, but
+    /// binds each core's socket on that core, with compio, and returns once
+    /// every core listens. The first core binds `addr`; the others share
+    /// its port. The blocking form is [`serve_per_core`]; this one is for a
+    /// caller already inside a compio runtime, which can't block on it.
+    ///
+    /// With `--cfg compio_sim`, the cores are the cores of the simulated
+    /// process that calls `start`, which must have at least `cores` of
+    /// them (`compio_sim::process::Builder::cores`), instead of threads.
+    pub async fn start<F>(cores: usize, addr: SocketAddr, factory: F) -> Result<Self, Error>
+    where
+        F: Fn(Core) -> Router + Send + Sync + 'static,
+    {
+        assert!(cores > 0, "at least one core");
+        let mut group = core_group(cores);
+        let factory = Arc::new(factory);
+        let shutdown = Arc::new(Shutdown::default());
+        let finished = Arc::new(Finished::new(cores));
+        let mut threads = Vec::with_capacity(cores);
+        // The first core first: port 0 picks the port the others share.
+        let first = Arc::new(Bound::default());
+        threads.extend(start_core(
+            0,
+            group.next().expect("a core per index"),
+            addr,
+            &factory,
+            &shutdown,
+            &finished,
+            first.clone(),
+        )?);
+        let local_addr = match first.wait().await {
+            Ok(local_addr) => local_addr,
+            Err(source) => {
+                // The first core has stopped; the others never start.
+                finished.abandon(cores - 1);
+                return Err(Error::Bind { addr, source });
+            }
+        };
+        let mut server = PerCoreServer {
+            local_addr: Some(local_addr),
+            shutdown,
+            threads,
+            finished,
+        };
+        let mut bound = Vec::with_capacity(cores - 1);
+        for index in 1..cores {
+            let slot = Arc::new(Bound::default());
+            match start_core(
+                index,
+                group.next().expect("a core per index"),
+                local_addr,
+                &factory,
+                &server.shutdown,
+                &server.finished,
+                slot.clone(),
+            ) {
+                Ok(thread) => server.threads.extend(thread),
+                Err(error) => {
+                    // This core counted itself as stopped (its `Done` was
+                    // dropped with the thread that never ran); the ones
+                    // after it never start. Stop the cores already serving.
+                    server.finished.abandon(cores - index - 1);
+                    server.shutdown();
+                    let _ = server.wait().await;
+                    return Err(error);
+                }
+            }
+            bound.push(slot);
+        }
+        for slot in bound {
+            if let Err(source) = slot.wait().await {
+                server.shutdown();
+                let _ = server.wait().await;
+                return Err(Error::Bind {
+                    addr: local_addr,
+                    source,
+                });
+            }
+        }
+        Ok(server)
+    }
+
     /// The address every core listens on; `None` for a server started
     /// with [`serve_per_core_with`], whose listeners the application made.
     pub fn local_addr(&self) -> Option<SocketAddr> {
@@ -32,23 +120,37 @@ impl PerCoreServer {
 
     /// Starts a graceful shutdown on every core: no new connections, GOAWAY
     /// to clients, calls in flight finish. Returns at once; use
-    /// [`join`](Self::join) to wait.
+    /// [`join`](Self::join) or [`wait`](Self::wait) to wait.
     pub fn shutdown(&self) {
         self.shutdown.fire();
     }
 
-    /// Waits for every core to stop. The first error wins.
+    /// Waits for every core to stop, blocking this thread. The async form is
+    /// [`wait`](Self::wait). The first error wins.
+    ///
+    /// # Panics
+    ///
+    /// With `--cfg compio_sim` when the cores are simulated: blocking the
+    /// simulation's thread would stop every core. Use [`wait`](Self::wait).
     pub fn join(self) -> Result<(), Error> {
-        let mut result = Ok(());
+        assert!(
+            !self.threads.is_empty(),
+            "grpc-compio: simulated cores can't be joined; use PerCoreServer::wait"
+        );
         for thread in self.threads {
-            let outcome = thread
-                .join()
-                .unwrap_or_else(|_| Err(Error::Io(io::Error::other("a server core panicked"))));
-            if result.is_ok() {
-                result = outcome;
-            }
+            // A core that panicked has recorded it.
+            let _ = thread.join();
         }
-        result
+        self.finished.take_result()
+    }
+
+    /// Waits for every core to stop, without blocking the thread: the async
+    /// form of [`join`](Self::join), for a caller inside a compio runtime.
+    /// The first error wins.
+    #[doc(alias = "join")]
+    pub async fn wait(self) -> Result<(), Error> {
+        poll_fn(|cx| self.finished.poll_done(cx)).await;
+        self.finished.take_result()
     }
 }
 
@@ -56,6 +158,8 @@ impl PerCoreServer {
 /// serving the router that `factory` builds for it on `addr`. `factory` gets
 /// the thread's [`Core`], for [`Server::core`](crate::server::Server::core)
 /// when the server routes calls between its cores.
+/// The async form, for a caller already inside a compio runtime, is
+/// [`PerCoreServer::start`].
 ///
 /// Every core gets its own listening socket with `SO_REUSEPORT`, so the
 /// kernel spreads connections across them (on Linux), and each connection
@@ -93,21 +197,23 @@ where
     }
     let factory = Arc::new(factory);
     let shutdown = Arc::new(Shutdown::default());
+    let finished = Arc::new(Finished::new(cores));
     let mut threads = Vec::with_capacity(cores);
     for (index, socket) in sockets.into_iter().enumerate() {
         let factory = factory.clone();
         let shutdown = shutdown.clone();
         let core = group.next().expect("a core per socket");
+        let done = Done::new(&finished);
         let thread = thread::Builder::new()
-            .name(format!("grpc-compio-core-{index}"))
+            .name(core_name(index))
             .spawn(move || {
-                crate::rt::block_on(async move {
+                done.record(crate::rt::block_on(async move {
                     let router = factory(core);
                     // The sockets are bound before the routers exist; the
                     // router's TCP options apply to what they accept.
                     let listener = Listener::from_std(socket)?.with_tcp(router.config.tcp);
                     router.serve_with_listener(listener, shutdown.wait()).await
-                })
+                }));
             })
             .map_err(Error::Io)?;
         threads.push(thread);
@@ -116,6 +222,7 @@ where
         local_addr: Some(local_addr),
         shutdown,
         threads,
+        finished,
     })
 }
 
@@ -159,18 +266,20 @@ where
     let mut group = core_group(cores);
     let factory = Arc::new(factory);
     let shutdown = Arc::new(Shutdown::default());
+    let finished = Arc::new(Finished::new(cores));
     let mut threads = Vec::with_capacity(cores);
     for index in 0..cores {
         let factory = factory.clone();
         let shutdown = shutdown.clone();
         let core = group.next().expect("a core per thread");
+        let done = Done::new(&finished);
         let thread = thread::Builder::new()
-            .name(format!("grpc-compio-core-{index}"))
+            .name(core_name(index))
             .spawn(move || {
-                crate::rt::block_on(async move {
+                done.record(crate::rt::block_on(async move {
                     let (router, listener) = factory(core).await.map_err(Error::Io)?;
                     router.serve_with_listener(listener, shutdown.wait()).await
-                })
+                }));
             })
             .map_err(Error::Io)?;
         threads.push(thread);
@@ -179,7 +288,195 @@ where
         local_addr: None,
         shutdown,
         threads,
+        finished,
     })
+}
+
+/// The name of core `index`'s thread.
+fn core_name(index: usize) -> String {
+    format!("grpc-compio-core-{index}")
+}
+
+/// Starts core `index`, `core`, for [`PerCoreServer::start`]: it binds `addr` with
+/// `SO_REUSEPORT` on its own runtime, reports the result to `bound`, and
+/// serves. Returns its thread, or nothing for a simulated core.
+fn start_core<F>(
+    index: usize,
+    core: Core,
+    addr: SocketAddr,
+    factory: &Arc<F>,
+    shutdown: &Arc<Shutdown>,
+    finished: &Arc<Finished>,
+    bound: Arc<Bound>,
+) -> Result<Option<thread::JoinHandle<()>>, Error>
+where
+    F: Fn(Core) -> Router + Send + Sync + 'static,
+{
+    let (factory, shutdown) = (factory.clone(), shutdown.clone());
+    let done = Done::new(finished);
+    let serve = move || async move {
+        let listener = match Listener::bind(addr, ListenerOptions::new().reuse_port(true)).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                let kind = error.kind();
+                bound.set(Err(error));
+                return Err(Error::Io(io::Error::new(kind, "the core could not bind")));
+            }
+        };
+        bound.set(listener.local_addr());
+        let router = factory(core);
+        // The router's TCP options apply to what the listener accepts.
+        let listener = listener.with_tcp(router.config.tcp);
+        router.serve_with_listener(listener, shutdown.wait()).await
+    };
+    // Under compio-sim the core is one of the calling process's cores.
+    #[cfg(compio_sim)]
+    {
+        compio_sim::process::spawn_on_core(index, async move { done.record(serve().await) })
+            .detach();
+        Ok(None)
+    }
+    #[cfg(not(compio_sim))]
+    {
+        thread::Builder::new()
+            .name(core_name(index))
+            .spawn(move || done.record(crate::rt::block_on(serve())))
+            .map(Some)
+            .map_err(Error::Io)
+    }
+}
+
+/// A core's bind result, handed to the task waiting in
+/// [`PerCoreServer::start`] on another thread or core.
+#[derive(Debug, Default)]
+struct Bound(Mutex<(Option<io::Result<SocketAddr>>, Option<Waker>)>);
+
+impl Bound {
+    fn set(&self, result: io::Result<SocketAddr>) {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        slot.0 = Some(result);
+        if let Some(waker) = slot.1.take() {
+            waker.wake();
+        }
+    }
+
+    async fn wait(&self) -> io::Result<SocketAddr> {
+        poll_fn(|cx| {
+            let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            match slot.0.take() {
+                Some(result) => Poll::Ready(result),
+                None => {
+                    slot.1 = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+}
+
+/// How many cores still run, and the first error a core ended with.
+#[derive(Debug)]
+struct Finished(Mutex<FinishedState>);
+
+#[derive(Debug)]
+struct FinishedState {
+    running: usize,
+    error: Option<Error>,
+    waiters: Vec<Waker>,
+}
+
+impl Finished {
+    fn new(cores: usize) -> Self {
+        Finished(Mutex::new(FinishedState {
+            running: cores,
+            error: None,
+            waiters: Vec::new(),
+        }))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, FinishedState> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Counts `cores` that never started as stopped.
+    fn abandon(&self, cores: usize) {
+        let waiters = {
+            let mut state = self.lock();
+            state.running -= cores;
+            if state.running > 0 {
+                return;
+            }
+            std::mem::take(&mut state.waiters)
+        };
+        for waker in waiters {
+            waker.wake();
+        }
+    }
+
+    fn poll_done(&self, cx: &mut std::task::Context<'_>) -> Poll<()> {
+        let mut state = self.lock();
+        if state.running == 0 {
+            Poll::Ready(())
+        } else {
+            state.waiters.push(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+
+    fn take_result(&self) -> Result<(), Error> {
+        match self.lock().error.take() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Records how one core ended. Dropped without a result, as when the core
+/// panics, it records that.
+#[derive(Debug)]
+struct Done(Option<Arc<Finished>>);
+
+impl Done {
+    fn new(finished: &Arc<Finished>) -> Self {
+        Done(Some(finished.clone()))
+    }
+
+    fn record(mut self, result: Result<(), Error>) {
+        if let Some(finished) = self.0.take() {
+            finished.finish(result);
+        }
+    }
+}
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        if let Some(finished) = self.0.take() {
+            finished.finish(Err(Error::Io(io::Error::other("a server core panicked"))));
+        }
+    }
+}
+
+impl Finished {
+    /// Counts one core as stopped with `result`.
+    fn finish(&self, result: Result<(), Error>) {
+        let waiters = {
+            let mut state = self.lock();
+            if let Err(error) = result
+                && state.error.is_none()
+            {
+                state.error = Some(error);
+            }
+            state.running -= 1;
+            if state.running > 0 {
+                return;
+            }
+            std::mem::take(&mut state.waiters)
+        };
+        for waker in waiters {
+            waker.wake();
+        }
+    }
 }
 
 /// A listening socket with `SO_REUSEADDR` (so it binds a port that still has
