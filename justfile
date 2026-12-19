@@ -87,6 +87,13 @@ sim-test seeds="64" *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         GRPC_COMPIO_SIM_SEEDS={{seeds}} cargo test --workspace --features {{sim_features}} {{args}}
 
+# Run `seeds` simulator seeds per test starting at seed `first`; CI shards its
+# deep run this way, e.g. `just sim-shard 384 128`.
+sim-shard first seeds *args:
+    RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        GRPC_COMPIO_SIM_FIRST_SEED={{first}} GRPC_COMPIO_SIM_SEEDS={{seeds}} \
+        cargo test --workspace --features {{sim_features}} {{args}}
+
 # Replay one simulator seed, e.g. `just sim-replay 10 keepalive`.
 sim-replay seed *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
@@ -131,5 +138,7 @@ publish:
         fi
     done
 
-# Everything a release must pass: the full check, more simulator seeds, interop and packaging.
-release-check: check (sim-test "1000") interop publish-check
+# What a release must pass locally: the full check, interop and packaging. The
+# deep simulator run (1024 seeds) runs in CI on every push to main, and the
+# release workflow publishes only a commit whose CI passed.
+release-check: check interop publish-check

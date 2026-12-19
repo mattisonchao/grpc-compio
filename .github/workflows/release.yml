@@ -14,6 +14,8 @@ permissions:
   # Trusted Publishing: crates.io trusts this workflow's OIDC token, so no
   # registry token is stored in the repository.
   id-token: write
+  # To read this commit's CI result before publishing.
+  actions: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,6 +31,18 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.40.0
+
+      - name: Check CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          conclusion=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow ci.yml \
+            --commit "${GITHUB_SHA}" --event push --json conclusion,status \
+            --jq '[.[] | select(.status == "completed")][0].conclusion')
+          if [ "${conclusion}" != "success" ]; then
+            echo "CI on ${GITHUB_SHA} is '${conclusion:-not finished}'; push the commit to main and wait for CI first" >&2
+            exit 1
+          fi
 
       - name: Check the tag matches the workspace version
         run: |

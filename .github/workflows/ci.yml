@@ -3,9 +3,10 @@ name: CI
 on:
   pull_request:
     paths-ignore: ["**.md", "LICENSE"]
+  # Every push to main runs CI, docs-only ones too: a release publishes only a
+  # commit whose CI passed.
   push:
     branches: [main]
-    paths-ignore: ["**.md", "LICENSE"]
 
 # A newer push to the same branch replaces a run still in progress.
 concurrency:
@@ -94,6 +95,27 @@ jobs:
       # their suites run (HTTP/3 builds; its suites need QUIC, on compio).
       - run: just sim-lint
       - run: just sim-test 64
+
+  # The release-depth simulator run: 1024 seeds per test, in 8 shards of 128,
+  # on every push to main. A release publishes only a commit whose CI passed.
+  sim-deep:
+    name: deterministic runtime, seeds ${{ matrix.first }}+128
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [0, 128, 256, 384, 512, 640, 768, 896]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: sim
+      - run: just sim-shard ${{ matrix.first }} 128
 
   polling:
     name: compio polling driver
