@@ -306,11 +306,23 @@ impl Requests {
     /// Like grpc-go, it waits for the end of the request and fails with
     /// `Internal` when there are no messages or more than one.
     pub async fn single(&mut self) -> Result<Bytes, Status> {
+        self.single_with(Ok).await
+    }
+
+    /// As [`single`](Requests::single), with `decode` run on the message as
+    /// soon as it arrives: a message that fails to decode ends the call at
+    /// once, without waiting for the end of the request (as other gRPC
+    /// servers do).
+    pub(crate) async fn single_with<T>(
+        &mut self,
+        decode: impl FnOnce(Bytes) -> Result<T, Status>,
+    ) -> Result<T, Status> {
         let Some(message) = self.next().await? else {
             return Err(self.call.fail(Status::internal(
                 "no request message, where the method takes one",
             )));
         };
+        let message = decode(message).map_err(|status| self.call.fail(status))?;
         match self.next().await? {
             None => Ok(message),
             Some(_) => Err(self.call.fail(Status::internal(

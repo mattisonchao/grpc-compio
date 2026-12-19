@@ -236,3 +236,32 @@ fn deadline_from_grpc_timeout() {
         server.serving.await.unwrap().unwrap();
     });
 }
+
+/// A unary request whose message fails to decode ends the call at once with
+/// INTERNAL, while the client still holds the request open (as grpc-go,
+/// gRPC C++ and tonic do over HTTP/2).
+#[test]
+fn a_unary_request_that_fails_to_decode_ends_the_call_at_once() {
+    rt::test(|| async {
+        let (server, tls) = start().await;
+        let (_endpoint, mut send) = connect(server.addr, tls).await;
+        let req = request(server.addr, "/test.Echo/Say", &[]);
+        let mut stream = send.send_request(req).await.unwrap();
+        // A string field whose length runs past the end of the message.
+        stream.send_data(framed(&[0x0a, 0x7f, 0x01])).await.unwrap();
+        let answer = rt::timeout(Duration::from_secs(3), async {
+            let response = stream.recv_response().await.unwrap();
+            while stream.recv_data().await.unwrap().is_some() {}
+            let trailers = stream.recv_trailers().await.unwrap();
+            trailers.unwrap_or_else(|| response.headers().clone())
+        })
+        .await
+        .expect("the call should end without waiting for the end of the request");
+        let status = Status::from_header_map(&answer).unwrap();
+        assert_eq!(status.code(), Code::Internal, "{status:?}");
+        drop(stream);
+        drop(send);
+        server.stop.fire();
+        server.serving.await.unwrap().unwrap();
+    });
+}
