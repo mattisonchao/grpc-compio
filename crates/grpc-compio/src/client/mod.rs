@@ -26,6 +26,7 @@ mod http2;
 mod http3;
 mod idle;
 mod owner;
+mod proxy;
 mod registry;
 mod replay;
 mod resolver;
@@ -49,6 +50,7 @@ pub use self::connectivity::ConnectivityState;
 pub use self::core_aware::CoreAwareChannel;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
+pub use self::proxy::{Proxy, ProxyError};
 pub use self::registry::{
     BoxResolver, DEFAULT_PORT, Resolution, ResolverBuilder, ResolverRegistry, TargetUri,
 };

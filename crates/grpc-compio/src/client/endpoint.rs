@@ -67,6 +67,7 @@ pub struct Endpoint {
     max_connections: usize,
     /// The service whose health each connection checks (gRFC A17).
     health_check_service: Option<std::sync::Arc<str>>,
+    proxy: super::proxy::ProxySetting,
     backoff: BackoffConfig,
     idle_timeout: Option<Duration>,
     service_config: Option<super::service_config::ServiceConfig>,
@@ -137,6 +138,7 @@ impl Endpoint {
             user_agent: default_user_agent(),
             max_connections: 1,
             health_check_service: None,
+            proxy: super::proxy::ProxySetting::Env,
             backoff: BackoffConfig::default(),
             idle_timeout: Some(super::idle::DEFAULT_IDLE_TIMEOUT),
             service_config: None,
@@ -666,6 +668,38 @@ impl Endpoint {
             return Ok(vec![SocketAddr::new(ip, port)]);
         }
         rt::lookup_host(host, port).await
+    }
+
+    /// Connects through the HTTP CONNECT proxy `proxy` (gRFC A1), whatever
+    /// the environment says.
+    ///
+    /// Without this, a TCP endpoint follows the environment, as gRPC does:
+    /// the proxy in `grpc_proxy`, else `https_proxy`, else `http_proxy`
+    /// (each also in upper case), unless `no_grpc_proxy` (else `no_proxy`)
+    /// lists the endpoint's host. That list takes `*`, domains (which also
+    /// cover their subdomains), IP addresses and `ip/prefix` ranges, each
+    /// with an optional `:port`.
+    ///
+    /// Through a proxy, the client sends `CONNECT host:port` for the
+    /// endpoint (with `Proxy-Authorization: Basic` when the proxy has a
+    /// user), lets the proxy resolve the name, and then runs TLS, when the
+    /// endpoint has it, and HTTP/2 through the tunnel. A channel whose
+    /// resolver found the address asks for that address instead. HTTP/3,
+    /// Unix socket and in-process endpoints never use a proxy.
+    pub fn proxy(mut self, proxy: super::Proxy) -> Self {
+        self.proxy = super::proxy::ProxySetting::Explicit(proxy);
+        self
+    }
+
+    /// Connects directly, never through a proxy, whatever the environment
+    /// says.
+    pub fn no_proxy(mut self) -> Self {
+        self.proxy = super::proxy::ProxySetting::Off;
+        self
+    }
+
+    pub(crate) fn proxy_setting(&self) -> &super::proxy::ProxySetting {
+        &self.proxy
     }
 
     pub(crate) fn target(&self) -> &Target {

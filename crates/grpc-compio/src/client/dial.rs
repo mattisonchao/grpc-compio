@@ -10,6 +10,7 @@ use tracing::{Instrument, Span};
 
 use super::endpoint::{Endpoint, Target};
 use super::http2::Http2;
+use super::proxy::{self, Proxy};
 use super::transport::{ClientTransport, Peer};
 use crate::{Status, rt};
 
@@ -61,6 +62,11 @@ async fn dial_in(
     let uri = endpoint.uri();
     let http2 = match endpoint.target() {
         Target::Tcp => {
+            let (host, port) = proxy::authority_of(uri, endpoint.is_tls());
+            let bare = host.trim_start_matches('[').trim_end_matches(']');
+            if let Some(proxy) = endpoint.proxy_setting().for_target(bare, port) {
+                return through_proxy(endpoint, &proxy, address, host, port, span).await;
+            }
             let addresses = match address {
                 Some(address) => vec![address],
                 None => endpoint
@@ -107,6 +113,50 @@ async fn dial_in(
         }
     };
     Ok(http2)
+}
+
+/// Dials `endpoint` through `proxy`: connects to the proxy, asks it for a
+/// tunnel to the resolved `address` if there is one, else to `host:port`
+/// (the proxy resolves the name), and starts TLS and HTTP/2 through it.
+async fn through_proxy(
+    endpoint: &Endpoint,
+    proxy: &Proxy,
+    address: Option<SocketAddr>,
+    host: String,
+    port: u16,
+    span: &Span,
+) -> Result<Rc<dyn ClientTransport>, Status> {
+    let proxied = format!("proxy {}:{}", proxy.host(), proxy.port());
+    let proxies = rt::lookup_host(proxy.bare_host(), proxy.port())
+        .await
+        .map_err(|e| unavailable(format!("resolve {proxied}: {e}")))?;
+    let mut last = format!("dial {proxied}: no addresses");
+    let mut stream = None;
+    for at in proxies {
+        tracing::debug!(proxy = %at, "connecting to the proxy");
+        match rt::TcpStream::connect(at).await {
+            Ok(connected) => {
+                stream = Some(connected);
+                break;
+            }
+            Err(e) => last = format!("dial {proxied} at {at}: {e}"),
+        }
+    }
+    let mut stream = stream.ok_or_else(|| unavailable(last))?;
+    let (host, port) = match address {
+        Some(address) => (address.ip().to_string(), address.port()),
+        None => (host, port),
+    };
+    let host = match host.parse::<std::net::Ipv6Addr>() {
+        Ok(v6) => format!("[{v6}]"),
+        Err(_) => host,
+    };
+    let rest = proxy::tunnel(&mut stream, proxy, &host, port)
+        .await
+        .map_err(|why| unavailable(format!("{proxied} to {host}:{port}: {why}")))?;
+    span.record("peer", display(format_args!("{host}:{port} via {proxied}")));
+    tracing::debug!("tunnel open");
+    secure(proxy::Prefixed::new(rest, stream), endpoint, address).await
 }
 
 /// Starts HTTP/2 on `io` (connected to `remote`, when it has an address),
