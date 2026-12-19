@@ -26,6 +26,7 @@ mod method_path;
 mod proxy;
 mod resolver;
 mod retry;
+mod settings;
 mod targets;
 mod timeout;
 mod wire_errors;

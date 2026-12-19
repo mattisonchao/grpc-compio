@@ -164,6 +164,8 @@ impl Http2 {
             (endpoint.stream_window(), endpoint.connection_window());
         let mut bdp = endpoint.adaptive_window().then(|| Bdp::new(stream_window));
         let (send, mut connection) = h2::client::Builder::new()
+            // gRPC has no use for server push; as gRPC C++ and tonic, say so.
+            .enable_push(false)
             .initial_window_size(stream_window)
             .initial_connection_window_size(connection_window)
             .handshake::<_, Chunk>(io)
