@@ -3,7 +3,7 @@
 //! `compio-owner-core`.
 //!
 //! On compio every core is a thread with its own runtime and listener; under
-//! the deterministic runtime every core is a task in one simulation. Each
+//! compio-sim every core is a task in one simulation. Each
 //! core listens on its own address, so a test picks the accepting core by
 //! the address it connects to.
 

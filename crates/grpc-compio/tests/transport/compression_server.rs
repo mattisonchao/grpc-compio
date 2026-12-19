@@ -1,7 +1,6 @@
 //! The server's compression, with a raw h2 client: requests in each
 //! encoding, compressed responses, unknown encodings and compression bombs.
-//! Runs on compio and, with `--cfg grpc_compio_sim`, under the deterministic
-//! runtime.
+//! Runs on compio and, with `--cfg compio_sim`, on compio-sim.
 
 #![cfg(all(feature = "gzip", feature = "deflate", feature = "zstd"))]
 

@@ -1,6 +1,6 @@
 //! ORCA end to end: per-call reports in trailers, server metrics, and the
 //! out-of-band stream, between a grpc-compio server and client. Runs on
-//! compio and under the deterministic runtime.
+//! compio and on compio-sim.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

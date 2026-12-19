@@ -1,8 +1,7 @@
 //! HTTP/3 discovery on the client: a server advertises HTTP/3 with
 //! `alt-svc` on its h2 responses, and new connections to it go over
 //! HTTP/3; when QUIC fails (UDP blocked), calls stay on h2, and HTTP/3 is
-//! tried again only after a backoff. On compio and compio-sim; the
-//! deterministic runtime has no UDP.
+//! tried again only after a backoff. On compio and compio-sim.
 //!
 //! The h2 server here answers "h2" and advertises an HTTP/3 port where
 //! either an HTTP/3 server answering "h3" listens, or nothing answers.

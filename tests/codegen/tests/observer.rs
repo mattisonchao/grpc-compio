@@ -1,5 +1,5 @@
 //! A call observer on a generated server: generated services report each
-//! method's call type. Runs on compio and under the deterministic runtime.
+//! method's call type. Runs on compio and on compio-sim.
 
 #[path = "../../../crates/grpc-compio/tests/common/mod.rs"]
 mod common;

@@ -1,5 +1,5 @@
-//! The built-in resolvers: a static list, and DNS. Runs on compio and under
-//! the deterministic runtime.
+//! The built-in resolvers: a static list, and DNS. Runs on compio and on
+//! compio-sim.
 
 use std::net::SocketAddr;
 use std::time::Duration;

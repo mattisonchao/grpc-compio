@@ -1,5 +1,5 @@
-//! The runtime seam, run on compio or (with `--cfg grpc_compio_sim`) on the
-//! deterministic runtime.
+//! The runtime seam, run on compio or (with `--cfg compio_sim`) on
+//! compio-sim.
 
 use std::time::Duration;
 

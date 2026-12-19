@@ -1,6 +1,6 @@
 //! A generated server, driven by a raw h2 client: unary, client streaming,
-//! server streaming and bidirectional methods. Runs on compio and under the
-//! deterministic runtime.
+//! server streaming and bidirectional methods. Runs on compio and on
+//! compio-sim.
 
 #[path = "../../../crates/grpc-compio/tests/common/mod.rs"]
 mod common;

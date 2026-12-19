@@ -1,8 +1,8 @@
 //! Retries and hedging (gRFC A6) on real calls, from the service config:
 //! backoff and maxAttempts, the statuses retried, pushback, replay of the
 //! request, commit points, the replay buffer limit, hedged attempts,
-//! retry throttling, and the retry stats of gRFC A45. Runs on compio and
-//! under the deterministic runtime.
+//! retry throttling, and the retry stats of gRFC A45. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 

@@ -1,6 +1,6 @@
 //! Per-call configuration (gRFC A31) on real calls: the service config's
 //! method settings, a channel's own ConfigSelector, call filters, and what
-//! the picker is told. Runs on compio and under the deterministic runtime.
+//! the picker is told. Runs on compio and on compio-sim.
 
 use crate::common;
 

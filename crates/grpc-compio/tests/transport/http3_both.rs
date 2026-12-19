@@ -1,7 +1,6 @@
 //! One router serving h2 (TCP) and HTTP/3 (UDP) together on one port: the
 //! same service instances, `alt-svc` on h2 responses, and one shutdown that
-//! drains both. On compio and compio-sim; the deterministic runtime has no
-//! UDP.
+//! drains both. On compio and compio-sim.
 
 use crate::certs;
 use crate::common;

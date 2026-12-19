@@ -1,7 +1,7 @@
 //! The kind of each call reaches the service a client calls through: calls
 //! made through `Grpc` carry their `CallType` in the request's extensions,
-//! for wrappers that label metrics with it. Runs on compio and under the
-//! deterministic runtime.
+//! for wrappers that label metrics with it. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 

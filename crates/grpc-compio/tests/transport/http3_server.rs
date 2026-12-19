@@ -1,5 +1,4 @@
-//! The server over HTTP/3, with a raw h3 client. On compio only: the
-//! deterministic runtime has no UDP.
+//! The server over HTTP/3, with a raw h3 client. On compio and on compio-sim.
 
 use crate::certs;
 use crate::common;

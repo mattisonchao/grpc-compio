@@ -1,8 +1,8 @@
 //! Core routing over HTTP/3: a call that arrives on a core that doesn't own
 //! its route key runs on the owner core. Its QUIC connection stays on the
 //! accepting core, which relays the stream, and the response names the owner
-//! core. On compio only: the
-//! deterministic runtime has no UDP.
+//! core. On compio only: its cores are OS threads, which compio-sim doesn't
+//! simulate.
 
 use crate::certs;
 use crate::common::placements::{HashPlacement, shard_router};

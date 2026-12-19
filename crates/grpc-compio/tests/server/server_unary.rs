@@ -1,6 +1,5 @@
 //! The server end to end, with a hand-written service and a raw h2 client.
-//! Runs on compio and, with `--cfg grpc_compio_sim`, under the deterministic
-//! runtime.
+//! Runs on compio and, with `--cfg compio_sim`, on compio-sim.
 
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;

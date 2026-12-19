@@ -1,6 +1,6 @@
 //! `OtelObserver`: A66's server metrics for each kind of call, and for calls
 //! that fail, run past their deadline or are cancelled. Runs on compio and
-//! under the deterministic runtime.
+//! on compio-sim.
 
 mod common;
 

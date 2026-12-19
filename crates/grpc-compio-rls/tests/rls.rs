@@ -1,7 +1,7 @@
 //! RlsChannel end to end, against a fake lookup service written as a
 //! grpc-compio server: routing by header, the header data, caching,
 //! failures with and without a default target, and stale refreshes.
-//! Runs on compio and under the deterministic runtime.
+//! Runs on compio and on compio-sim.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

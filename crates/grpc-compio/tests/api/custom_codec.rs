@@ -1,6 +1,6 @@
 //! A codec of our own, not protobuf, carried end to end: the client and the
 //! server both use it, and a message it can't decode fails the call. Runs on
-//! compio and under the deterministic runtime.
+//! compio and on compio-sim.
 
 use crate::common;
 

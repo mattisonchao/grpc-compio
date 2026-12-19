@@ -3,7 +3,7 @@
 //! GOAWAY for too many pings (gRFC A8). A proxy between client and server
 //! records every PING frame and can stop forwarding one direction of a
 //! connection, so a peer goes quiet without a partition. Runs on compio and
-//! under the deterministic runtime.
+//! on compio-sim.
 
 use std::cell::RefCell;
 use std::collections::HashSet;

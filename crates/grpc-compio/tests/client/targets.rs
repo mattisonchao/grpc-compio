@@ -1,6 +1,6 @@
 //! Channels made from gRPC targets (`dns:`, `ipv4:`, `ipv6:`, `unix:`,
 //! `passthrough:`, scheme-less, and a registered custom scheme), with real
-//! calls through them. Runs on compio and under the deterministic runtime.
+//! calls through them. Runs on compio and on compio-sim.
 
 use crate::common;
 

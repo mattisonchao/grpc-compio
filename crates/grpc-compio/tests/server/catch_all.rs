@@ -1,6 +1,6 @@
 //! Services by a name given at runtime (`add_service_named`), and a
 //! catch-all for every call no service takes (`fallback`), as a proxy needs.
-//! Runs on compio and under the deterministic runtime.
+//! Runs on compio and on compio-sim.
 
 use crate::common;
 

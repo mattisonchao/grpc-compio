@@ -1,7 +1,7 @@
 //! `ClientStream::tap`: a tap set by a wrapper around a channel sees each
 //! event of a call in order (messages as plain bytes, the half-close, the
-//! response headers and trailers), then the end. Runs on compio and under
-//! the deterministic runtime.
+//! response headers and trailers), then the end. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 

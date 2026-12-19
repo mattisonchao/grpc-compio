@@ -1,7 +1,7 @@
 //! `tracing` spans and events: one span per call on each side, with its
 //! fields and final code, connection spans with their events, and handler
 //! events nested under the call's span, also across a core hand-off. Runs
-//! on compio, on compio-sim and under the deterministic runtime.
+//! on compio, on compio-sim and on compio-sim.
 //!
 //! A subscriber of the test's own captures everything. It is the global
 //! default (core threads need it too), so the tests take turns.

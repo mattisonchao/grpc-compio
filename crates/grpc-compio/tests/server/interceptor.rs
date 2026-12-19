@@ -1,6 +1,6 @@
 //! Interceptors on the server and the client: rejecting calls, adding
-//! metadata and extensions, and async work. Runs on compio and under the
-//! deterministic runtime.
+//! metadata and extensions, and async work. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 

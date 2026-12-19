@@ -1,8 +1,8 @@
 //! The public API on its own: codecs, metadata, requests, statuses, routing, the runtime and the simulator, and every public path.
 //!
 //! One test binary per area: fewer binaries build and link faster. Each
-//! module was a test file of its own; they run on compio and under the
-//! deterministic runtime unless they say otherwise.
+//! module was a test file of its own; they run on compio and on compio-sim
+//! unless they say otherwise.
 
 mod codec;
 #[cfg(all(feature = "client", feature = "server"))]

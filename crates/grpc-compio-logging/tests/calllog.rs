@@ -1,6 +1,6 @@
 //! Call logs end to end: the entries a server and a client log by their
 //! rules (methods, events, payload limits), cancellation, and the JSON
-//! form. Runs on compio and under the deterministic runtime.
+//! form. Runs on compio and on compio-sim.
 
 mod common;
 

@@ -1,6 +1,6 @@
 //! The channelz service end to end: a client calls a live server that
-//! reports to channelz and serves it. Runs on compio and under the
-//! deterministic runtime.
+//! reports to channelz and serves it. Runs on compio and on
+//! compio-sim.
 
 use std::cell::RefCell;
 use std::future::poll_fn;

@@ -2,7 +2,7 @@
 //! interop case): when every connection to an address is at the server's
 //! `SETTINGS_MAX_CONCURRENT_STREAMS`, a channel opens another, up to
 //! `Endpoint::max_connections`; past that, calls wait for a stream. Runs on
-//! compio and under the deterministic runtime.
+//! compio and on compio-sim.
 
 use crate::common;
 

@@ -1,6 +1,6 @@
 //! Binary logs end to end: the entries a server and a client log for each
 //! kind of call, filtered and truncated, and written to a file. Runs on
-//! compio and under the deterministic runtime.
+//! compio and on compio-sim.
 
 mod common;
 

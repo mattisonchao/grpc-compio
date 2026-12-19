@@ -1,6 +1,6 @@
 //! The client-metrics example end to end: each kind of call, and a failing
-//! one, counted under go-grpc-prometheus's names. Runs on compio and under
-//! the deterministic runtime.
+//! one, counted under go-grpc-prometheus's names. Runs on compio and on
+//! compio-sim.
 
 use std::future::poll_fn;
 use std::rc::Rc;

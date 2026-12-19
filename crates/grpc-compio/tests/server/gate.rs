@@ -1,6 +1,6 @@
 //! The connection gate: deciding per connection whether and how to serve
-//! it, filtering its calls, and draining it. Runs on compio and under the
-//! deterministic runtime.
+//! it, filtering its calls, and draining it. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 

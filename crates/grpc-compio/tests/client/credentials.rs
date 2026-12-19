@@ -1,6 +1,6 @@
 //! Credentials end to end: the security level servers report, local
-//! credentials, and call credentials. Runs on compio and under the
-//! deterministic runtime.
+//! credentials, and call credentials. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 

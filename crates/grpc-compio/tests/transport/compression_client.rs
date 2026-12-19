@@ -2,7 +2,7 @@
 //! and call kind, and against a raw h2 server that checks or sends each
 //! message's compressed flag. Includes the semantics of the four gRPC
 //! interop compression cases. Runs on compio and, with
-//! `--cfg grpc_compio_sim`, under the deterministic runtime.
+//! `--cfg compio_sim`, on compio-sim.
 
 #![cfg(all(feature = "gzip", feature = "deflate", feature = "zstd"))]
 

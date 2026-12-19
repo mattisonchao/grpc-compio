@@ -1,7 +1,7 @@
 //! A sender that outpaces its peer waits for HTTP/2 window instead of
 //! queueing without bound, and what it queues takes memory in proportion
 //! to the bytes queued, not to the number of messages. Runs on compio and
-//! under the deterministic runtime.
+//! on compio-sim.
 
 // The allocator that counts live bytes implements `GlobalAlloc`.
 #![allow(unsafe_code)]

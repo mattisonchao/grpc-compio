@@ -1,7 +1,7 @@
 //! gRPC C++'s core end-to-end scenarios, the client's side: grpc-compio's
 //! client against a scripted server. Each test names the C++ file it comes
-//! from, under grpc/test/core/end2end/tests. Runs on compio and under the
-//! deterministic runtime.
+//! from, under grpc/test/core/end2end/tests. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 

@@ -1,6 +1,6 @@
 //! The health service end to end: Check, List, Watch, updates from other
-//! threads and cores, and the client helpers. Runs on compio and under the
-//! deterministic runtime.
+//! threads and cores, and the client helpers. Runs on compio and on
+//! compio-sim.
 
 use std::cell::RefCell;
 use std::future::poll_fn;
@@ -456,7 +456,7 @@ fn two_machines_share_one_reporter() {
 }
 
 /// Two servers on one runtime, each with its own per-core service, as two
-/// cores would have. Runs under the deterministic runtime too.
+/// cores would have. Runs on compio-sim too.
 #[test]
 fn two_services_share_one_reporter() {
     rt::test(|| async {

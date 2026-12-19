@@ -1,7 +1,6 @@
 //! The server's low-level stream verbs, shared with the client's
 //! `ClientStream`: `Requests::message`, `Responses::send_message` and
-//! `Responses::send_last_message`. Runs on compio and under the
-//! deterministic runtime.
+//! `Responses::send_last_message`. Runs on compio and on compio-sim.
 
 use crate::common;
 

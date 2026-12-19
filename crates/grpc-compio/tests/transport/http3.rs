@@ -1,6 +1,6 @@
 //! grpc-compio's client against its server over HTTP/3: every call kind,
 //! metadata, errors, deadlines, cancellation and flow control. On compio
-//! and compio-sim; the deterministic runtime has no UDP.
+//! and compio-sim.
 
 use crate::certs;
 use crate::common;

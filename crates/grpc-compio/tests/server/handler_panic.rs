@@ -1,7 +1,7 @@
 //! A handler that panics: the call ends UNKNOWN ("Unexpected error in RPC
 //! handling", as gRPC C++ answers an exception), and the server goes on
 //! serving, or with `HandlerPanics::Propagate` its `serve` ends with the
-//! panic. Runs on compio and under the deterministic runtime.
+//! panic. Runs on compio and on compio-sim.
 
 use crate::common;
 

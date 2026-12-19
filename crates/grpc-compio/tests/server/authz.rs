@@ -1,7 +1,7 @@
 //! A server's authorization policy (gRFC A43), end to end over plaintext:
 //! paths, headers, deny rules, and the status denied calls get. Principals
-//! need TLS: see `tls_security.rs`. Runs on compio and under the
-//! deterministic runtime.
+//! need TLS: see `tls_security.rs`. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 

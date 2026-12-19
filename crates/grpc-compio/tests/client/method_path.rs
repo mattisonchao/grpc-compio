@@ -3,7 +3,7 @@
 //! for grpc-go's and gRPC C++'s callers (which send such a path as given,
 //! and get the server's `UNIMPLEMENTED`), and at once: never `UNAVAILABLE`,
 //! which would have the caller retry a call that can't work, whether the
-//! server is up or not. Runs on compio and under the deterministic runtime.
+//! server is up or not. Runs on compio and on compio-sim.
 
 use crate::common;
 

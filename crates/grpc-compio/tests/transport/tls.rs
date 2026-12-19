@@ -1,5 +1,5 @@
 //! TLS: the server's handshake, ALPN, mutual TLS and the peer's
-//! certificates. Runs on compio and under the deterministic runtime, with
+//! certificates. Runs on compio and on compio-sim, with
 //! certificates made at test time.
 
 use crate::common;
@@ -47,7 +47,7 @@ impl Pem {
 /// A CA, with the server and client certificates it signed.
 ///
 /// Ed25519 keys: their signatures have a fixed size, so the handshake's
-/// bytes have the same lengths on every run, and the deterministic runtime
+/// bytes have the same lengths on every run, and compio-sim
 /// replays a seed exactly.
 #[derive(Clone)]
 struct Pki {

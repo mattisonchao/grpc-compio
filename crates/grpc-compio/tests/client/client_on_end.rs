@@ -1,7 +1,7 @@
 //! `ClientStream::on_end`: a hook set by a wrapper around a channel sees
 //! every call end exactly once, with the status the caller gets, or
-//! `Cancelled` when the call is dropped. Runs on compio and under the
-//! deterministic runtime.
+//! `Cancelled` when the call is dropped. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 

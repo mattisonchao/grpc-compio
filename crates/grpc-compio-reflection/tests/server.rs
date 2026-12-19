@@ -1,5 +1,5 @@
 //! The reflection service over a real connection, through the generated
-//! clients, on compio and under the deterministic runtime.
+//! clients, on compio and on compio-sim.
 
 use std::cell::RefCell;
 use std::future::Future;

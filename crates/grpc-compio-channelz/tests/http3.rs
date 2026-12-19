@@ -1,5 +1,5 @@
 //! Channelz over HTTP/3: an HTTP/3 server reports itself and its QUIC
-//! connections. On compio only: the deterministic runtime has no UDP.
+//! connections. On compio (its suite needs the http3 feature).
 
 mod common;
 

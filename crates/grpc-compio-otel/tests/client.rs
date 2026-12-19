@@ -1,7 +1,7 @@
 //! `OtelChannel`: A66's client metrics for each kind of call, for calls
 //! that fail, run past their deadline, are cancelled or never connect;
 //! A78's split of a call into attempts (a transparent retry); and A96's
-//! retry metrics. Runs on compio and under the deterministic runtime.
+//! retry metrics. Runs on compio and on compio-sim.
 
 mod common;
 

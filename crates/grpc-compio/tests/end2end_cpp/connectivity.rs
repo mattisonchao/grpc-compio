@@ -1,7 +1,7 @@
 //! gRPC C++'s core end-to-end scenario for a channel's connectivity state
 //! (grpc/test/core/end2end/tests/connectivity.cc), with grpc-compio's
 //! `Channel::state` and `Channel::wait_for_state_change`. Runs on compio and
-//! under the deterministic runtime.
+//! on compio-sim.
 
 use crate::common;
 

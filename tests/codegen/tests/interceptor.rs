@@ -1,5 +1,5 @@
 //! `with_interceptor` on a generated server and a generated client. Runs on
-//! compio and under the deterministic runtime.
+//! compio and on compio-sim.
 
 #[path = "../../../crates/grpc-compio/tests/common/mod.rs"]
 mod common;

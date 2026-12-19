@@ -1,6 +1,6 @@
 //! A generated client against a generated server: all four kinds of
 //! method, errors, metadata and the message size limits. Runs on compio
-//! and under the deterministic runtime.
+//! and on compio-sim.
 
 #[path = "../../../crates/grpc-compio/tests/common/mod.rs"]
 mod common;

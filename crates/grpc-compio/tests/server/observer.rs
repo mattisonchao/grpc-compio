@@ -1,6 +1,6 @@
 //! The server's call observer: what it sees at the start and end of each
 //! call, message counts, and exactly one end for every call, including
-//! deadlines and resets. Runs on compio and under the deterministic runtime.
+//! deadlines and resets. Runs on compio and on compio-sim.
 
 use crate::common;
 

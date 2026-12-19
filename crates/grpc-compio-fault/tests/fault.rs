@@ -1,6 +1,6 @@
 //! Fault injection end to end: delays, aborts, header-driven faults,
 //! percentages, the deadline and max_active_faults, on a real server.
-//! Runs on compio and under the deterministic runtime.
+//! Runs on compio and on compio-sim.
 
 use std::cell::Cell;
 use std::future::poll_fn;

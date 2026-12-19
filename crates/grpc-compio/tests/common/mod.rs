@@ -220,7 +220,7 @@ pub async fn call(
 /// dropping it frees the port, which another process on a busy machine can
 /// grab.) Other systems, macOS among them, drop a dial to a bound socket that
 /// doesn't listen, so the dial times out; there the port is freed instead.
-/// Under the deterministic runtime, `sim_ip` is an address nothing binds.
+/// `sim_ip` is unused (it named a host of the built-in simulator, now gone).
 /// On compio-sim it is a loopback port nothing binds, which refuses a dial.
 pub struct Refusing {
     pub addr: SocketAddr,
