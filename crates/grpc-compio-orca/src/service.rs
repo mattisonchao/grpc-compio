@@ -27,6 +27,11 @@ pub const DEFAULT_MIN_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 /// [`min_report_interval`](Self::min_report_interval)). A request with no
 /// interval gets the minimum.
 ///
+/// A stream runs until its client ends it. A server's graceful shutdown
+/// waits for the calls in flight, these streams included, so clients
+/// should drop their [`OobWatcher`](crate::client::OobWatcher)s (or the
+/// server should be stopped outright) for it to finish.
+///
 /// Like the health service, each core makes its own from the shared
 /// recorder:
 ///
