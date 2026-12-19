@@ -12,12 +12,15 @@
 //! retry and hedging scenarios (see `grpc_compio_interop::behavior`).
 //! `--default_rpc_behavior=<value>` applies to calls without the header, so
 //! clients that can't send it (the official ones) can be tested too.
+//! `--orca_per_query_qps=Q` adds qps `Q` to every per-query ORCA report, for
+//! the weighted_round_robin load-balancing interop case.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
@@ -131,11 +134,20 @@ impl Drop for OobGuard {
     }
 }
 
-/// Records a unary call's `orca_per_query_report` as its backend metrics.
+/// The qps every per-query report carries (`--orca_per_query_qps`): the
+/// interop `TestOrcaReport` has no qps, which weighted_round_robin weights
+/// need (gRFC A58).
+static PER_QUERY_QPS: OnceLock<f64> = OnceLock::new();
+
+/// Records a unary call's `orca_per_query_report` as its backend metrics,
+/// with the `--orca_per_query_qps` qps if set.
 fn record_per_query(report: &TestOrcaReport, metrics: &CallMetricRecorder) {
     metrics
         .record_cpu_utilization(report.cpu_utilization)
         .record_memory_utilization(report.memory_utilization);
+    if let Some(qps) = PER_QUERY_QPS.get() {
+        metrics.record_qps(*qps);
+    }
     for (name, value) in &report.request_cost {
         metrics.record_request_cost(name.clone(), *value);
     }
@@ -475,6 +487,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let default_behavior =
         Some(flags.str("default_rpc_behavior", "").to_owned()).filter(|b| !b.is_empty());
+    let qps: f64 = flags.num("orca_per_query_qps", 0.0)?;
+    if qps > 0.0 {
+        let _ = PER_QUERY_QPS.set(qps);
+    }
     // Out-of-band ORCA metrics, shared by the h2 and HTTP/3 routers.
     let server_metrics = ServerMetricRecorder::new();
     let oob: Rc<OobLock> = Rc::default();

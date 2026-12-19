@@ -117,6 +117,30 @@ built implementation (Go, C++, grpc-compio), with a dead address first:
 just interop-lb            # or: scripts/interop/lb.sh -i go,cpp
 ```
 
+The 0.5 policies have cases too, each chosen by a service config:
+
+| Case | Policy | Checks | Servers |
+| --- | --- | --- | --- |
+| `lb_least_request` | `least_request_experimental`, choiceCount 3 | a call held open on one server sends later calls mostly elsewhere (under a third of its round_robin share) | Go, C++, grpc-compio |
+| `lb_ring_hash` | `ring_hash_experimental`, `requestHashHeader` (gRFC A76) | each of 20 keys reaches one server every time, and the keys reach several | Go, C++, grpc-compio |
+| `lb_weighted_round_robin` | `weighted_round_robin` with per-call ORCA | equal utilization, qps 100/300/100: the spread is about 20/60/20 % | grpc-compio (`--orca_per_query_qps`) |
+| `lb_outlier_detection` | `outlier_detection_experimental` (failure percentage) over round_robin | one server fails every call (`--default_rpc_behavior=error-code-14`); it is ejected and calls then all succeed | grpc-compio |
+
+Skipped, with the reason `lb.sh` prints:
+
+- `lb_weighted_round_robin` against Go and C++: their per-call ORCA comes
+  from `TestOrcaReport`, which has no qps, and weighted_round_robin weighs
+  endpoints by qps (gRFC A58), so it would ignore their reports.
+- `lb_outlier_detection` against Go and C++: their servers can't be made to
+  fail every call.
+- The Go and C++ clients as controls: their interop clients call one
+  `--server_host` and don't report which server answered.
+- The tree policies (priority, weighted_target, endpoint sharding, lazy,
+  random subsetting): 0.6's xDS interop (`just interop-xds`) runs
+  grpc-compio's xDS client, whose cluster trees are built from them.
+
+All pass (2026-12-19).
+
 ### h2spec
 
 ```sh

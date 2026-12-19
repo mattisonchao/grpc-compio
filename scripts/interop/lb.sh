@@ -8,8 +8,22 @@
 #   lb_service_config  as lb_round_robin, with round_robin chosen by a
 #                      service config's loadBalancingConfig
 #
+# and the 0.5 policies, each chosen by a service config:
+#
+#   lb_least_request         a call held open on one server sends later
+#                            calls mostly to the others
+#   lb_ring_hash             requestHashHeader (gRFC A76): each key always
+#                            reaches one server, and keys reach several
+#   lb_weighted_round_robin  per-call ORCA with equal utilization: the
+#                            spread follows each server's reported qps
+#                            (grpc-compio servers, --orca_per_query_qps)
+#   lb_outlier_detection     a server that fails every call is ejected
+#                            (grpc-compio servers, --default_rpc_behavior)
+#
 # Each implementation runs three servers; the client also gets a dead
-# address first, so pick_first has to move past it.
+# address first, so pick_first has to move past it. Cases an
+# implementation's servers can't serve are skipped with the reason. The tree
+# policies (priority, weighted_target, ...) are left to 0.6's xDS interop.
 #
 #   scripts/interop/lb.sh [options]
 #
@@ -75,36 +89,89 @@ wait_port() { # port seconds
 logs="${INTEROP_CACHE}/logs/lb"
 mkdir -p "${logs}"
 failed=0
-printf '%-8s %-18s %s\n' server case result
-port=${BASE_PORT}
-IFS=, read -ra impls <<<"${IMPLS}"
-for impl in "${impls[@]}"; do
-  dead=$((port + 9))
-  addrs="127.0.0.1:${dead}"
+printf '%-8s %-24s %s\n' server case result
+
+# Why a case can't run against an implementation's servers.
+skip_reason() { # impl case
+  case "$1:$2" in
+    go:lb_weighted_round_robin | cpp:lb_weighted_round_robin)
+      echo "its per-call ORCA (TestOrcaReport) has no qps, which weighted_round_robin weighs by (gRFC A58)" ;;
+    go:lb_outlier_detection | cpp:lb_outlier_detection)
+      echo "it can't be made to fail every call; grpc-compio's server can (--default_rpc_behavior)" ;;
+  esac
+}
+
+# start_servers <impl> <port> <extra-args-of-server-0> <...-1> <...-2>:
+# three servers on port..port+2; sets addrs (a dead address first).
+start_servers() {
+  local impl="$1" port="$2" i p container
+  shift 2
+  addrs="127.0.0.1:$((port + 9))"
   for i in 0 1 2; do
     p=$((port + i))
     container="lb-interop-${impl}-${p}"
-    INTEROP_CONTAINER_NAME="${container}" $(server_cmd "${impl}" "${p}") \
+    # shellcheck disable=SC2086
+    INTEROP_CONTAINER_NAME="${container}" $(server_cmd "${impl}" "${p}") $1 \
       >"${logs}/server-${impl}-${p}.log" 2>&1 &
     pids+=($!)
     [[ "${impl}" == cpp ]] && containers+=("${container}")
     addrs+=",127.0.0.1:${p}"
+    shift
   done
   for i in 0 1 2; do
     wait_port $((port + i)) 120 || die "the ${impl} server on port $((port + i)) did not start"
   done
-  for case in lb_pick_first lb_round_robin lb_service_config; do
-    if timeout --kill-after=10 60 "${COMPIO_INTEROP_CLIENT}" \
-      --server_addresses="${addrs}" --test_case="${case}" \
-      >"${logs}/client-${impl}-${case}.log" 2>&1; then
-      result=PASS
-    else
-      result="FAIL ($(tail -n 1 "${logs}/client-${impl}-${case}.log"))"
-      failed=1
-    fi
-    printf '%-8s %-18s %s\n' "${impl}" "${case}" "${result}"
+}
+
+# run_case <impl> <case> [client args...]
+run_case() {
+  local impl="$1" case="$2" result why
+  shift 2
+  why="$(skip_reason "${impl}" "${case}")"
+  if [[ -n "${why}" ]]; then
+    printf '%-8s %-24s %s\n' "${impl}" "${case}" "SKIP (${why})"
+    return
+  fi
+  if timeout --kill-after=10 60 "${COMPIO_INTEROP_CLIENT}" \
+    --server_addresses="${addrs}" --test_case="${case}" "$@" \
+    >"${logs}/client-${impl}-${case}.log" 2>&1; then
+    result=PASS
+  else
+    result="FAIL ($(tail -n 1 "${logs}/client-${impl}-${case}.log"))"
+    failed=1
+  fi
+  printf '%-8s %-24s %s\n' "${impl}" "${case}" "${result}"
+}
+
+# The weighted_round_robin case's per-query qps, by server.
+QPS=(100 300 100)
+port=${BASE_PORT}
+IFS=, read -ra impls <<<"${IMPLS}"
+for impl in "${impls[@]}"; do
+  if [[ "${impl}" == compio ]]; then
+    start_servers "${impl}" "${port}" "--orca_per_query_qps=${QPS[0]}" \
+      "--orca_per_query_qps=${QPS[1]}" "--orca_per_query_qps=${QPS[2]}"
+  else
+    start_servers "${impl}" "${port}" "" "" ""
+  fi
+  for case in lb_pick_first lb_round_robin lb_service_config lb_least_request lb_ring_hash; do
+    run_case "${impl}" "${case}"
   done
+  run_case "${impl}" lb_weighted_round_robin "--server_qps=$(IFS=,; echo "${QPS[*]}")"
+  cleanup
+  # outlier_detection: the third server fails every call.
+  if [[ -z "$(skip_reason "${impl}" lb_outlier_detection)" ]]; then
+    start_servers "${impl}" $((port + 10)) "" "" "--default_rpc_behavior=error-code-14"
+  fi
+  run_case "${impl}" lb_outlier_detection
   cleanup
   port=$((port + 20))
+done
+# The official clients can't be controls: their interop clients take one
+# --server_host and don't report which server answered each call. grpc-go's
+# xDS interop client does, and 0.6's xDS interop runs these policies with it.
+for client in go cpp; do
+  printf '%-8s %-24s %s\n' "(${client} client)" "all" \
+    "SKIP (its interop client calls one server and doesn't report which answered; see interop/README.md)"
 done
 exit "${failed}"

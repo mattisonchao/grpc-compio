@@ -684,6 +684,240 @@ async fn lb_case(flags: &Flags, case: &str) -> CaseResult {
     Ok(())
 }
 
+// The 0.5 policies, each chosen by a service config's loadBalancingConfig:
+//
+// - lb_least_request: a call held open on one server makes least_request
+//   (choiceCount 3) send later calls mostly elsewhere.
+// - lb_ring_hash: with requestHashHeader (gRFC A76), every call with the
+//   same key reaches the same server, and different keys reach several.
+// - lb_weighted_round_robin: per-call ORCA reports with the same
+//   utilization; servers reporting 3x the qps (grpc-compio's interop server
+//   with --orca_per_query_qps) get about 3x the calls.
+// - lb_outlier_detection: one server fails every call (grpc-compio's interop
+//   server with --default_rpc_behavior=error-code-14); outlier_detection
+//   (failure percentage) ejects it, and calls then all succeed.
+
+/// The channel for `--server_addresses` with the policy of `config`, the
+/// JSON of a `loadBalancingConfig` list.
+fn lb_policy_client(
+    addrs: &[SocketAddr],
+    config: &str,
+) -> Result<TestServiceClient<Channel>, String> {
+    let config = ServiceConfig::parse(&format!(r#"{{"loadBalancingConfig": {config}}}"#))
+        .map_err(|e| e.to_string())?;
+    let policy = Policy::from_service_config(&config).map_err(|e| e.to_string())?;
+    Ok(TestServiceClient::new(Channel::balance_with(
+        Endpoint::from_static("http://lb-interop"),
+        StaticResolver::new(addrs.to_vec()),
+        policy,
+    )))
+}
+
+/// The servers in `addrs` that accept connections.
+fn lb_live(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
+    addrs
+        .iter()
+        .copied()
+        .filter(|a| std::net::TcpStream::connect_timeout(a, Duration::from_secs(1)).is_ok())
+        .collect()
+}
+
+/// Which server answered `request`, made fresh for each of `n` calls; a
+/// failed call counts under `None`.
+async fn lb_count(
+    c: &TestServiceClient<Channel>,
+    n: usize,
+    request: impl Fn() -> Request<SimpleRequest>,
+) -> BTreeMap<Option<SocketAddr>, usize> {
+    let mut counts = BTreeMap::new();
+    for _ in 0..n {
+        let addr = match c.unary_call(request()).await {
+            Ok(response) => response.remote_addr(),
+            Err(_) => None,
+        };
+        *counts.entry(addr).or_default() += 1;
+    }
+    counts
+}
+
+/// Calls until every server in `live` has answered one (10 s at most).
+async fn lb_warm_up(
+    c: &TestServiceClient<Channel>,
+    live: &[SocketAddr],
+    request: impl Fn() -> Request<SimpleRequest>,
+) -> CaseResult {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut seen = std::collections::BTreeSet::new();
+    while seen.len() < live.len() {
+        ensure!(
+            Instant::now() < deadline,
+            "only {seen:?} answered of {live:?}"
+        );
+        seen.extend(
+            lb_count(c, live.len(), &request)
+                .await
+                .into_keys()
+                .flatten(),
+        );
+    }
+    Ok(())
+}
+
+fn lb_request() -> Request<SimpleRequest> {
+    let mut request = Request::new(simple(1, 1));
+    request.set_wait_for_ready(true);
+    request
+}
+
+async fn lb_policy_case(flags: &Flags, case: &str) -> CaseResult {
+    let addrs = lb_addresses(flags)?;
+    let live = lb_live(&addrs);
+    ensure!(live.len() >= 2, "need two servers up, have {live:?}");
+    match case {
+        "lb_least_request" => {
+            let c = lb_policy_client(
+                &addrs,
+                r#"[{"least_request_experimental": {"choiceCount": 3}}]"#,
+            )?;
+            lb_warm_up(&c, &live, lb_request).await?;
+            // A call the server holds for a minute after its first response.
+            let mut held = Request::new(StreamingOutputCallRequest {
+                response_parameters: vec![
+                    ResponseParameters {
+                        size: 1,
+                        ..Default::default()
+                    },
+                    ResponseParameters {
+                        size: 1,
+                        interval_us: 60_000_000,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            });
+            held.set_wait_for_ready(true);
+            let response = c.streaming_output_call(held).await.map_err(err)?;
+            let busy = response.remote_addr().ok_or("no remote address")?;
+            let mut stream = response.into_inner();
+            stream.message().await.map_err(err)?;
+            let n = 30 * live.len();
+            let counts = lb_count(&c, n, lb_request).await;
+            let to_busy = counts.get(&Some(busy)).copied().unwrap_or(0);
+            // round_robin would send it n / live; least_request only picks it
+            // when all 3 random choices are it.
+            ensure!(
+                to_busy * 3 < n / live.len(),
+                "the server with a call in flight ({busy}) got {to_busy} of {n}: {counts:?}"
+            );
+            drop(stream);
+        }
+        "lb_ring_hash" => {
+            let c = lb_policy_client(
+                &addrs,
+                r#"[{"ring_hash_experimental": {"requestHashHeader": "x-lb-key"}}]"#,
+            )?;
+            // No warm-up: a call without the key takes any ready server and
+            // connects at most one (A76), so keyed calls connect their own.
+            let mut owners = std::collections::BTreeSet::new();
+            for key in 0..20 {
+                let keyed = || {
+                    let mut request = lb_request();
+                    request.metadata_mut().insert(
+                        "x-lb-key",
+                        MetadataValue::try_from(format!("key-{key}")).expect("ASCII"),
+                    );
+                    request
+                };
+                let counts = lb_count(&c, 5, keyed).await;
+                ensure!(
+                    counts.len() == 1 && !counts.contains_key(&None),
+                    "key-{key} reached {counts:?}, not one server"
+                );
+                owners.extend(counts.into_keys().flatten());
+            }
+            ensure!(
+                owners.len() >= 2,
+                "20 keys all reached {owners:?}: the hash is not used"
+            );
+        }
+        "lb_weighted_round_robin" => {
+            let c = lb_policy_client(
+                &addrs,
+                r#"[{"weighted_round_robin": {"blackoutPeriod": "0s", "weightUpdatePeriod": "0.1s"}}]"#,
+            )?;
+            let reporting = || {
+                let mut request = lb_request();
+                request.get_mut().orca_per_query_report = Some(TestOrcaReport {
+                    cpu_utilization: 0.5,
+                    ..Default::default()
+                });
+                request
+            };
+            lb_warm_up(&c, &live, reporting).await?;
+            // Every server has reported; let the weights update.
+            lb_count(&c, 10 * live.len(), reporting).await;
+            compio::time::sleep(Duration::from_millis(500)).await;
+            let qps: Vec<f64> = flags
+                .str("server_qps", "")
+                .split(',')
+                .map(|q| q.parse().map_err(|_| format!("bad --server_qps {q}")))
+                .collect::<Result<_, _>>()?;
+            ensure!(
+                qps.len() == live.len(),
+                "--server_qps needs one qps per live server ({live:?})"
+            );
+            let n = 600;
+            let counts = lb_count(&c, n, reporting).await;
+            let total: f64 = qps.iter().sum();
+            for (addr, q) in live.iter().zip(&qps) {
+                let got = counts.get(&Some(*addr)).copied().unwrap_or(0) as f64 / n as f64;
+                let want = q / total;
+                let close = (got - want).abs() < 0.12;
+                ensure!(
+                    close,
+                    "{addr} (qps {q}) got {:.0}% of calls, want about {:.0}%: {counts:?}",
+                    got * 100.0,
+                    want * 100.0
+                );
+            }
+        }
+        "lb_outlier_detection" => {
+            let c = lb_policy_client(
+                &addrs,
+                r#"[{"outlier_detection_experimental": {
+                    "interval": "0.5s", "baseEjectionTime": "60s", "maxEjectionPercent": 50,
+                    "failurePercentageEjection": {"threshold": 50, "enforcementPercentage": 100,
+                                                  "minimumHosts": 2, "requestVolume": 5},
+                    "childPolicy": [{"round_robin": {}}]}}]"#,
+            )?;
+            let mut failures = 0;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            // Calls until a long enough run succeeds: the failing server is
+            // out of the rotation.
+            loop {
+                let counts = lb_count(&c, 6 * live.len(), lb_request).await;
+                let failed = counts.get(&None).copied().unwrap_or(0);
+                failures += failed;
+                if failed == 0 && failures > 0 {
+                    break;
+                }
+                ensure!(
+                    Instant::now() < deadline,
+                    "calls still fail after 5 s ({failures} failures): {counts:?}"
+                );
+                compio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let counts = lb_count(&c, 10 * live.len(), lb_request).await;
+            ensure!(
+                !counts.contains_key(&None) && counts.len() == live.len() - 1,
+                "after ejection, calls went {counts:?}"
+            );
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
 async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
     let case = flags.str("test_case", "large_unary");
     if matches!(
@@ -691,6 +925,12 @@ async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
         "lb_pick_first" | "lb_round_robin" | "lb_service_config"
     ) {
         return lb_case(flags, case).await;
+    }
+    if matches!(
+        case,
+        "lb_least_request" | "lb_ring_hash" | "lb_weighted_round_robin" | "lb_outlier_detection"
+    ) {
+        return lb_policy_case(flags, case).await;
     }
     let tls = flags.bool("use_tls", false);
     let host = flags.str("server_host", "localhost");
