@@ -23,6 +23,23 @@ Server::builder()
 
 `add_service` turns the builder into a `Router`; the router's `add_service` adds more. A later service with the same name replaces an earlier one. Calls to an unknown service end with `Unimplemented`.
 
+## Services by name, and a catch-all
+
+A service's name usually comes from its type (`NamedService::NAME`). Two router (and builder) methods cover the rest, for any type that implements `Service`:
+
+```rust
+let router = Server::builder()
+    .add_service(health_service)
+    // A name known only at runtime, or one type serving several names.
+    .add_service_named("oxia.OxiaClient", Forwarder::new(client_backend))
+    // Every call no service takes: any other service, any path.
+    .fallback(Proxy::new(upstream));
+```
+
+- `add_service_named(name, service)` adds `service` under `name` (`package.Service`), as `add_service` does with `S::NAME`.
+- `fallback(service)` serves every call no added service takes, whatever its service name, so a proxy or a gateway can take whole services it doesn't know at build time. The handler reads what was called from `call.method()` (`/package.Service/Method`) and answers `Unimplemented` itself for what it can't serve. Without a fallback, unknown services end with `Unimplemented`, as before.
+- Authorization policies run first, for the fallback too: a denied call never reaches it.
+
 ## Builder options
 
 | Method | Default | What it does |
