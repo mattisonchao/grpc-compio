@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-channelz"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "grpc-compio",
  "grpc-compio-build",
@@ -940,6 +940,7 @@ dependencies = [
  "grpc-compio",
  "grpc-compio-build",
  "grpc-compio-health",
+ "grpc-compio-orca",
  "grpc-compio-reflection",
  "http",
  "prost",
@@ -947,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-logging"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -961,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-orca"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-core",
  "futures-util",
