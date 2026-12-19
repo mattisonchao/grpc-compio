@@ -1,4 +1,5 @@
-//! The client side: reading the load report a call ends with.
+//! The client side: reading the load report a call ends with, and
+//! listening to a server's out-of-band reports.
 //!
 //! A call's report is in its trailers: read it with [`load_report`] from
 //! [`Response::trailers`](grpc_compio::Response::trailers) or
@@ -6,6 +7,11 @@
 //! that only sees the [`ClientStream`] (a load balancer, say) registers a
 //! listener with [`on_load_report`], and [`PerCallLoadReports`] does that
 //! for every call made through a channel.
+//!
+//! [`OobWatcher`] keeps a `StreamCoreMetrics` stream open to one server
+//! for any number of listeners.
+
+mod oob;
 
 use std::fmt;
 use std::rc::Rc;
@@ -13,6 +19,7 @@ use std::rc::Rc;
 use grpc_compio::client::{ClientStream, GrpcService};
 use grpc_compio::{Request, Status};
 
+pub use self::oob::{OobListener, OobWatcher};
 pub use crate::report::{LOAD_REPORT_TRAILER, LoadReportError, load_report};
 
 use crate::pb::OrcaLoadReport;
