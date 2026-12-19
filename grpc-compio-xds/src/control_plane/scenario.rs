@@ -32,6 +32,16 @@
 //! - Endpoints are named by cluster (or EDS service name): `addresses` in
 //!   one locality, or `localities` with weights and priorities; `drops`
 //!   lists `{"category", "per_million"}`.
+//! - A server listener (gRFC A36) is for `address` (named by the listener
+//!   template `grpc/server?xds.resource.listening_address=<address>`
+//!   unless it has a `name`), with one default filter chain: routes in RDS
+//!   (`route_config`) or inline (`routes`), an optional `rbac`
+//!   (`{"action": "ALLOW"|"DENY", "paths": [...]}`) before the router,
+//!   and optional `tls` (`{"identity", "roots", "require_client_certificate"}`,
+//!   certificate provider instance names). A server's routes say
+//!   `"non_forwarding": true`.
+//! - A cluster's `tls` (`{"roots", "identity", "san": [exact...]}`) is its
+//!   UpstreamTlsContext, for clients in xDS secure mode (gRFC A29).
 
 use prost::Message;
 use serde_json::Value;
@@ -45,6 +55,9 @@ use crate::pb::envoy::config::route::v3 as route_pb;
 use crate::pb::envoy::extensions::filters::common::fault::v3 as common_fault_pb;
 use crate::pb::envoy::extensions::filters::http::fault::v3 as fault_pb;
 use crate::pb::envoy::extensions::filters::network::http_connection_manager::v3 as hcm_pb;
+use crate::pb::envoy::config::rbac::v3 as rbac_pb;
+use crate::pb::envoy::extensions::filters::http::rbac::v3 as rbac_filter_pb;
+use crate::pb::envoy::extensions::transport_sockets::tls::v3 as tls_pb;
 use crate::pb::envoy::r#type::matcher::v3 as matcher_pb;
 use crate::pb::envoy::r#type::v3 as type_pb;
 use crate::resource::ResourceType;
@@ -219,6 +232,24 @@ fn route(v: &Value) -> Result<route_pb::Route, ScenarioError> {
         });
     }
     use route_pb::route_action::ClusterSpecifier;
+    let mut typed_per_filter_config = std::collections::HashMap::new();
+    if let Some(f) = v.get("fault") {
+        typed_per_filter_config.insert("fault".to_owned(), fault(f)?);
+    }
+    let r#match = Some(route_pb::RouteMatch {
+        path_specifier: Some(path.clone()),
+        headers: headers.clone(),
+        ..Default::default()
+    });
+    // A server's route (gRFC A36).
+    if v.get("non_forwarding").and_then(Value::as_bool) == Some(true) {
+        return Ok(route_pb::Route {
+            r#match,
+            action: Some(route_pb::route::Action::NonForwardingAction(Default::default())),
+            typed_per_filter_config,
+            ..Default::default()
+        });
+    }
     let clusters = if let Some(c) = v.get("cluster").and_then(Value::as_str) {
         ClusterSpecifier::Cluster(c.into())
     } else if let Some(Value::Object(w)) = v.get("weighted_clusters") {
@@ -234,12 +265,8 @@ fn route(v: &Value) -> Result<route_pb::Route, ScenarioError> {
             ..Default::default()
         })
     } else {
-        return Err(err("a route needs cluster or weighted_clusters"));
+        return Err(err("a route needs cluster, weighted_clusters or non_forwarding"));
     };
-    let mut typed_per_filter_config = std::collections::HashMap::new();
-    if let Some(f) = v.get("fault") {
-        typed_per_filter_config.insert("fault".to_owned(), fault(f)?);
-    }
     Ok(route_pb::Route {
         r#match: Some(route_pb::RouteMatch {
             path_specifier: Some(path),
@@ -395,6 +422,15 @@ fn cluster(v: &Value) -> Result<(String, prost_types::Any), ScenarioError> {
             ..Default::default()
         });
     }
+    if let Some(t) = v.get("tls") {
+        let ctx = tls_pb::UpstreamTlsContext {
+            common_tls_context: Some(common_tls(t)),
+            ..Default::default()
+        };
+        c.transport_socket = Some(tls_socket(
+            any("envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext", &ctx),
+        ));
+    }
     if v.get("lrs").and_then(Value::as_bool) == Some(true) {
         c.lrs_server = Some(core_pb::ConfigSource {
             config_source_specifier: Some(core_pb::config_source::ConfigSourceSpecifier::Self_(
@@ -459,6 +495,194 @@ fn endpoints(v: &Value) -> Result<(String, prost_types::Any), ScenarioError> {
     ))
 }
 
+/// The router filter, last of every filter list.
+fn router() -> hcm_pb::HttpFilter {
+    hcm_pb::HttpFilter {
+        name: "router".into(),
+        config_type: Some(hcm_pb::http_filter::ConfigType::TypedConfig(any(
+            "envoy.extensions.filters.http.router.v3.Router",
+            &crate::pb::envoy::extensions::filters::http::router::v3::Router::default(),
+        ))),
+        ..Default::default()
+    }
+}
+
+/// A certificate provider plugin instance by name.
+fn instance(name: &str) -> tls_pb::CertificateProviderPluginInstance {
+    tls_pb::CertificateProviderPluginInstance {
+        instance_name: name.into(),
+        certificate_name: String::new(),
+    }
+}
+
+/// A TLS transport socket with `config` (an Upstream- or
+/// DownstreamTlsContext).
+fn tls_socket(config: prost_types::Any) -> core_pb::TransportSocket {
+    core_pb::TransportSocket {
+        name: "envoy.transport_sockets.tls".into(),
+        config_type: Some(core_pb::transport_socket::ConfigType::TypedConfig(config)),
+    }
+}
+
+/// `{"identity": instance, "roots": instance, "san": [exact...]}` as a
+/// CommonTlsContext.
+fn common_tls(v: &Value) -> tls_pb::CommonTlsContext {
+    let roots = v.get("roots").and_then(Value::as_str).map(|r| {
+        #[allow(deprecated)]
+        let vc = tls_pb::CertificateValidationContext {
+            ca_certificate_provider_instance: Some(instance(r)),
+            match_subject_alt_names: v
+                .get("san")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| matcher_pb::StringMatcher {
+                            ignore_case: false,
+                            match_pattern: Some(matcher_pb::string_matcher::MatchPattern::Exact(
+                                s.into(),
+                            )),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            ..Default::default()
+        };
+        tls_pb::common_tls_context::ValidationContextType::ValidationContext(vc)
+    });
+    tls_pb::CommonTlsContext {
+        tls_certificate_provider_instance: v
+            .get("identity")
+            .and_then(Value::as_str)
+            .map(instance),
+        validation_context_type: roots,
+        ..Default::default()
+    }
+}
+
+/// `{"action": "ALLOW"|"DENY", "paths": [...]}` as an RBAC HTTP filter.
+fn rbac(v: &Value) -> Result<hcm_pb::HttpFilter, ScenarioError> {
+    use rbac_pb::rbac::Action;
+    let action = match v.get("action").and_then(Value::as_str).unwrap_or("ALLOW") {
+        "ALLOW" => Action::Allow,
+        "DENY" => Action::Deny,
+        other => return Err(err(format!("unknown rbac action {other:?}"))),
+    };
+    let permissions = list(v, "paths")?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|p| rbac_pb::Permission {
+            rule: Some(rbac_pb::permission::Rule::UrlPath(matcher_pb::PathMatcher {
+                rule: Some(matcher_pb::path_matcher::Rule::Path(matcher_pb::StringMatcher {
+                    ignore_case: false,
+                    match_pattern: Some(matcher_pb::string_matcher::MatchPattern::Exact(p.into())),
+                })),
+            })),
+        })
+        .collect();
+    let rules = rbac_pb::Rbac {
+        action: action as i32,
+        policies: [(
+            "paths".to_owned(),
+            rbac_pb::Policy {
+                permissions,
+                principals: vec![rbac_pb::Principal {
+                    identifier: Some(rbac_pb::principal::Identifier::Any(true)),
+                }],
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    Ok(hcm_pb::HttpFilter {
+        name: "rbac".into(),
+        config_type: Some(hcm_pb::http_filter::ConfigType::TypedConfig(any(
+            "envoy.extensions.filters.http.rbac.v3.RBAC",
+            &rbac_filter_pb::Rbac {
+                rules: Some(rules),
+                ..Default::default()
+            },
+        ))),
+        ..Default::default()
+    })
+}
+
+/// The listener template's name for `address`, as servers ask for it.
+pub(crate) fn server_listener_name(address: &str) -> String {
+    format!("grpc/server?xds.resource.listening_address={address}")
+}
+
+/// A server-side listener (gRFC A36): one default filter chain.
+fn server_listener(v: &Value) -> Result<(String, prost_types::Any), ScenarioError> {
+    let address = str_of(v, "address", "a server listener")?;
+    let name = v
+        .get("name")
+        .and_then(Value::as_str)
+        .map_or_else(|| server_listener_name(address), str::to_owned);
+    let route_specifier = if let Some(rc) = v.get("route_config").and_then(Value::as_str) {
+        hcm_pb::http_connection_manager::RouteSpecifier::Rds(hcm_pb::Rds {
+            config_source: Some(ads()),
+            route_config_name: rc.into(),
+        })
+    } else {
+        let routes = list(v, "routes")?
+            .iter()
+            .map(route)
+            .collect::<Result<Vec<_>, _>>()?;
+        hcm_pb::http_connection_manager::RouteSpecifier::RouteConfig(route_pb::RouteConfiguration {
+            name: format!("{name}-routes"),
+            virtual_hosts: vec![route_pb::VirtualHost {
+                name: "vh".into(),
+                domains: vec!["*".into()],
+                routes,
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+    };
+    let mut filters = Vec::new();
+    if let Some(r) = v.get("rbac") {
+        filters.push(rbac(r)?);
+    }
+    filters.push(router());
+    let hcm = hcm_pb::HttpConnectionManager {
+        route_specifier: Some(route_specifier),
+        http_filters: filters,
+        ..Default::default()
+    };
+    let transport_socket = v.get("tls").map(|t| {
+        let ctx = tls_pb::DownstreamTlsContext {
+            common_tls_context: Some(common_tls(t)),
+            require_client_certificate: Some(
+                t.get("require_client_certificate").and_then(Value::as_bool) == Some(true),
+            ),
+            ..Default::default()
+        };
+        tls_socket(
+            any("envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext", &ctx),
+        )
+    });
+    let l = listener_pb::Listener {
+        name: name.clone(),
+        address: Some(socket(address)?),
+        default_filter_chain: Some(listener_pb::FilterChain {
+            name: "default".into(),
+            filters: vec![listener_pb::Filter {
+                name: "hcm".into(),
+                config_type: Some(listener_pb::filter::ConfigType::TypedConfig(any(
+                    "envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
+                    &hcm,
+                ))),
+            }],
+            transport_socket,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    Ok((name, any("envoy.config.listener.v3.Listener", &l)))
+}
+
 impl Scenario {
     /// Reads a scenario.
     pub fn from_json(text: &str) -> Result<Self, ScenarioError> {
@@ -467,6 +691,9 @@ impl Scenario {
         let mut add = |ty, (name, any): (String, prost_types::Any)| resources.push((ty, name, any));
         for l in list(&v, "listeners")? {
             add(ResourceType::Listener, listener(l)?);
+        }
+        for l in list(&v, "server_listeners")? {
+            add(ResourceType::Listener, server_listener(l)?);
         }
         for r in list(&v, "route_configs")? {
             add(ResourceType::RouteConfiguration, route_config(r)?);
@@ -532,7 +759,7 @@ mod tests {
             (r#"{"listeners": [{"name": "l"}]}"#, "route_config"),
             (
                 r#"{"route_configs": [{"name": "r", "virtual_hosts": [{"routes": [{}]}]}]}"#,
-                "cluster or weighted",
+                "a route needs cluster",
             ),
             (
                 r#"{"clusters": [{"name": "c", "lb_policy": "maglev"}]}"#,
@@ -546,5 +773,58 @@ mod tests {
             let e = Scenario::from_json(text).unwrap_err().to_string();
             assert!(e.contains(want), "{text}: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+    use crate::resource::{DecodeContext, ResourceType};
+    use crate::server::listener::{ServerFilterConfig, ServerListener};
+
+    #[test]
+    fn server_listeners_validate() {
+        let s = Scenario::from_json(
+            r#"{
+              "server_listeners": [
+                {"address": "0.0.0.0:9001",
+                 "routes": [{"prefix": "/", "non_forwarding": true}],
+                 "rbac": {"action": "DENY", "paths": ["/grpc.testing.TestService/UnaryCall"]},
+                 "tls": {"identity": "certs", "roots": "certs", "require_client_certificate": true}},
+                {"address": "0.0.0.0:9002", "route_config": "server-rc"}
+              ],
+              "route_configs": [{"name": "server-rc", "virtual_hosts": [{"routes": [
+                {"prefix": "/", "non_forwarding": true}]}]}],
+              "clusters": [{"name": "c", "tls": {"roots": "certs", "san": ["spiffe://x"]}}]
+            }"#,
+        )
+        .unwrap();
+        let ctx = DecodeContext {
+            certificate_providers: ["certs".to_owned()].into(),
+        };
+        let mut servers = Vec::new();
+        for (ty, name, any) in &s.resources {
+            let (decoded, r) = ty.decode(any, &ctx).unwrap();
+            assert_eq!(&decoded, name);
+            let r = r.unwrap_or_else(|e| panic!("{ty} {name}: {e}"));
+            if let Some(l) = r.downcast_ref::<ServerListener>() {
+                servers.push(l.clone());
+            }
+            if *ty == ResourceType::Cluster {
+                let c = r.downcast_ref::<crate::resource::cluster::Cluster>().unwrap();
+                assert!(c.upstream_tls.is_some());
+            }
+        }
+        assert_eq!(servers.len(), 2);
+        assert_eq!(
+            servers[0].name,
+            "grpc/server?xds.resource.listening_address=0.0.0.0:9001"
+        );
+        let chain = servers[0].default_filter_chain.as_ref().unwrap();
+        assert!(chain.tls.as_ref().unwrap().require_client_certificate);
+        assert!(matches!(
+            chain.http.http_filters[0].config,
+            ServerFilterConfig::Rbac(_)
+        ));
     }
 }
