@@ -35,3 +35,6 @@ prost-build.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+grpc-compio-health = { path = "../grpc-compio-health" }

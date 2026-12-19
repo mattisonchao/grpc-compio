@@ -25,7 +25,7 @@ use std::task::Poll;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::Locality;
-use grpc_compio::client::{ConfigSelector, NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::rt;
 use serde_json::{Value, json};
 
@@ -45,6 +45,9 @@ pub struct TargetError {
 }
 
 mod rls;
+mod selector;
+
+pub use selector::XdsConfigSelector;
 
 /// Resolved LOGICAL_DNS clusters, by cluster.
 type DnsAnswers = BTreeMap<String, Vec<SocketAddr>>;
@@ -63,6 +66,8 @@ pub struct XdsResolver {
     tracked: BTreeMap<Rc<str>, Weak<ChildToken>>,
     /// Fired when the last call of a retained child ends.
     released: Rc<Released>,
+    /// This channel's id, for hash policies that hash it.
+    channel_id: u64,
     /// Look LOGICAL_DNS clusters up again.
     refresh_dns: bool,
 }
@@ -72,16 +77,6 @@ impl std::fmt::Debug for XdsResolver {
         f.debug_struct("XdsResolver").finish_non_exhaustive()
     }
 }
-
-/// The config selector an [`XdsResolver`] hands the channel: the routes of
-/// the current configuration.
-#[derive(Debug)]
-pub struct XdsConfigSelector {
-    /// The routes.
-    pub routes: RouteTable,
-}
-
-impl ConfigSelector for XdsConfigSelector {}
 
 impl XdsResolver {
     /// The handle the RLS policy subscribes its targets with (gRFC A74).
@@ -120,6 +115,7 @@ impl XdsResolver {
             cache: BTreeMap::new(),
             tracked: BTreeMap::new(),
             released: Rc::new(Released::default()),
+            channel_id: rt::random_u64(),
             refresh_dns: false,
         })
     }
@@ -199,7 +195,7 @@ impl XdsResolver {
         });
         ResolverUpdate::new(endpoints)
             .with_service_config(service_config.to_string())
-            .with_config_selector(Rc::new(XdsConfigSelector { routes }))
+            .with_config_selector(Rc::new(XdsConfigSelector::new(routes, self.channel_id)))
     }
 
     /// The cluster manager entry of an RLS cluster specifier plugin (gRFC

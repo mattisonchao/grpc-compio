@@ -31,6 +31,8 @@ pub mod routing;
 pub mod session;
 
 #[cfg(test)]
+mod channel_tests;
+#[cfg(test)]
 mod full_path_tests;
 mod pb;
 #[cfg(test)]

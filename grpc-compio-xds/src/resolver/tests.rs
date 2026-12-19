@@ -67,7 +67,7 @@ impl Channelish {
                 e
             })
             .collect();
-        let mut lb = config.build(1);
+        let mut lb = config.build(&grpc_compio::client::lb::BuildContext::detached(1));
         let mut out = Output::default();
         lb.update(
             Update {
@@ -125,9 +125,7 @@ impl Channelish {
 }
 
 fn selector(r: &XdsResolver) -> XdsConfigSelector {
-    XdsConfigSelector {
-        routes: r.routes.clone().expect("an update"),
-    }
+    XdsConfigSelector::new(r.routes.clone().expect("an update"), 0)
 }
 
 #[test]
