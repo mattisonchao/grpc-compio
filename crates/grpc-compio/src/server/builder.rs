@@ -14,6 +14,8 @@ use http::{HeaderMap, HeaderValue, StatusCode};
 use tracing::Instrument;
 
 use super::listener::{Listener, ListenerOptions};
+use super::load::{CoreLoad, LoadShed};
+use super::owner::queue::ConcurrencyLimit;
 use super::stream::ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
@@ -62,6 +64,12 @@ pub(super) struct Config {
     pub(super) max_connection_age_grace: Option<Duration>,
     /// The most connections served at once on each core.
     pub(super) max_connections: Option<usize>,
+    /// The most calls running at once on one connection.
+    pub(super) concurrency_limit: Option<usize>,
+    /// The most calls waiting on one connection; `None` for as many as run.
+    pub(super) max_queued_per_connection: Option<usize>,
+    /// When each core sheds calls.
+    pub(super) load_shed: LoadShed,
     /// What h2 responses advertise in `alt-svc`: HTTP/3, when served too.
     pub(super) alt_svc: Option<HeaderValue>,
     #[cfg(feature = "tls")]
@@ -79,6 +87,17 @@ pub(super) struct Gate(pub(super) Rc<dyn super::gate::ConnectionGate>);
 impl fmt::Debug for Gate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ConnectionGate")
+    }
+}
+
+impl Config {
+    /// Each connection's concurrency limit, if it has one.
+    pub(super) fn concurrency_limit(&self) -> Option<ConcurrencyLimit> {
+        let running = self.concurrency_limit?;
+        Some(ConcurrencyLimit {
+            running,
+            queued: self.max_queued_per_connection.unwrap_or(running),
+        })
     }
 }
 
@@ -106,6 +125,9 @@ impl Default for Config {
             max_connection_age: None,
             max_connection_age_grace: None,
             max_connections: None,
+            concurrency_limit: None,
+            max_queued_per_connection: None,
+            load_shed: LoadShed::new(),
             alt_svc: None,
             #[cfg(feature = "tls")]
             tls: None,
@@ -337,6 +359,51 @@ impl Server {
     /// not to HTTP/3.
     pub fn max_connections(mut self, max: impl Into<Option<usize>>) -> Self {
         self.config.max_connections = max.into();
+        self
+    }
+
+    /// The most calls each connection runs at once, as tonic's
+    /// `concurrency_limit_per_connection`. A call that arrives while `limit`
+    /// run on its connection waits, in the order calls came, until one
+    /// ends; its deadline runs while it waits, and one that passes ends it
+    /// `DeadlineExceeded` before its handler ever runs. At most
+    /// [`max_queued_calls_per_connection`](Self::max_queued_calls_per_connection)
+    /// calls wait; past that, a new call is shed with `RESOURCE_EXHAUSTED`
+    /// (see [`load_shed`](Self::load_shed)). Default: no limit.
+    ///
+    /// Unlike [`max_concurrent_streams`](Self::max_concurrent_streams),
+    /// which the client must respect (it opens no stream past it), this
+    /// limit is the server's own: waiting calls are open streams the
+    /// client counts as in flight. Calls [routed](Self::route_by) to
+    /// another core count on the connection they arrived on, until they
+    /// end there. HTTP/2 only.
+    pub fn concurrency_limit_per_connection(mut self, limit: impl Into<Option<usize>>) -> Self {
+        self.config.concurrency_limit = limit.into();
+        self
+    }
+
+    /// How many calls may wait on one connection behind
+    /// [`concurrency_limit_per_connection`](Self::concurrency_limit_per_connection).
+    /// Default: as many as the limit lets run. `0` sheds every call past the
+    /// limit at once, as tonic's `load_shed` in front of its concurrency
+    /// limit does. Without a limit, no call waits and this does nothing.
+    pub fn max_queued_calls_per_connection(mut self, max: impl Into<Option<usize>>) -> Self {
+        self.config.max_queued_per_connection = max.into();
+        self
+    }
+
+    /// When each core sheds load: turns new calls away at once, with
+    /// `RESOURCE_EXHAUSTED`, past a number of running or waiting calls. See
+    /// [`LoadShed`]. Default: no limits.
+    ///
+    /// `RESOURCE_EXHAUSTED` is what gRPC C++ answers when its resource quota
+    /// runs out, and what gRPC's status code list gives for a server out of
+    /// resources. A shed call never reached its handler, but the server did
+    /// see it, so clients don't retry it transparently: only a retry or
+    /// hedging policy that lists `RESOURCE_EXHAUSTED` does, honouring the
+    /// pushback, if set.
+    pub fn load_shed(mut self, shed: LoadShed) -> Self {
+        self.config.load_shed = shed;
         self
     }
 
@@ -589,6 +656,8 @@ pub(super) struct Routes {
     /// A handler's panic to resume on the serving core
     /// ([`HandlerPanics::Propagate`]).
     pub(super) panicked: Rc<PanicSlot>,
+    /// The calls running and waiting on this core, for load shedding.
+    pub(super) load: Rc<CoreLoad>,
 }
 
 /// Holds a handler's panic until the serving core resumes it.
@@ -798,6 +867,7 @@ impl Router {
             .core_addr()
             .and_then(|addr| routes.core.register_port(addr.port()));
         routes.observer.serve(listener.local_addr().ok());
+        routes.load = Rc::new(CoreLoad::new(self.config.load_shed));
         (Rc::new(routes), Rc::new(self.config), port)
     }
 }
@@ -912,6 +982,11 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
     from: CallSource<'_>,
     open: impl FnOnce() -> G,
 ) {
+    // An overloaded core sheds the call before spending anything on it.
+    let running = match routes.load.run() {
+        Ok(running) => running,
+        Err(status) => return refuse_call(head, stream, content_type, status, routes),
+    };
     let path = head.uri.path();
     let service = routes.route(path).cloned();
     let call_type = service.as_ref().and_then(|service| service.call_type(path));
@@ -939,7 +1014,7 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
             let span = trace.span().clone();
             state.trace(trace);
             let panics = (routes.handler_panics, routes.panicked.clone());
-            let task = run_call(service, head, state, deadline, panics, open);
+            let task = run_call(service, head, state, deadline, panics, (open, running));
             rt::spawn(task.instrument(span)).detach();
         }
         None => {

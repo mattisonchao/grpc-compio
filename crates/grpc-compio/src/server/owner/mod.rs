@@ -4,3 +4,4 @@
 
 pub(crate) mod connection;
 pub(crate) mod core;
+pub(crate) mod queue;

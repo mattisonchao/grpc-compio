@@ -24,19 +24,21 @@ use super::gate::{Admission, CallFilter, DrainInner, IncomingCall, IncomingConne
 use super::http2::H2ServerStream;
 use super::incoming::Accepted;
 use super::listener::Listener;
+use super::load::Waiting;
 use super::owner::connection::{self as conn, ConnState, KeepAlive, Limits};
 use super::owner::core::{self as core, ConnId, CoreState};
+use super::owner::queue::{CallQueue, Offer};
 use super::shutdown::{Shutdown, Watch};
 use crate::channelz::{Security, SocketNode};
 use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
-use crate::rt;
 use crate::server::redirect::{Dispatched, Parcel};
 use crate::transport::Error;
 use crate::transport::bdp::Bdp;
 use crate::transport::io::TrackedIo;
 use crate::transport::peer_settings::{Direction, PeerSettings};
+use crate::{Status, rt};
 
 /// What other tasks tell a core's driver.
 // Parcels are moved once through the queue; boxing them would cost an
@@ -174,8 +176,8 @@ pub(super) async fn run_core(
                     // Spawn and StartHanded are handled with their events;
                     // dropping a refused parcel or connection answers it.
                     core::Action::Spawn(_)
-                    | core::Action::Refuse
                     | core::Action::Reject
+                    | core::Action::Refuse
                     | core::Action::StartHanded
                     | core::Action::RefuseHanded => {}
                 }
@@ -495,8 +497,23 @@ async fn run_connection<I>(
     if keepalive && ping_pong.is_none() {
         state.handle(conn::Event::PingRefused, rt::now(), &mut actions);
     }
-    // Calls are counted only when idleness matters.
-    let call_ends = limits.max_idle.map(|_| Commands::new());
+    // Calls past the connection's concurrency limit wait here.
+    let mut queue = config.concurrency_limit().map(CallQueue::<Checked>::new);
+    let mut expired = Vec::new();
+    // Calls are counted only when idleness or the limit matters.
+    let call_ends = (limits.max_idle.is_some() || queue.is_some()).then(Commands::new);
+    // Starts a checked call; true when it runs, open on the connection.
+    let start = |call: Checked, state: &mut ConnState, now, actions: &mut Vec<conn::Action>| {
+        let mut opened = false;
+        serve_request(call, peer, &routes, || {
+            opened = true;
+            OpenCall(call_ends.as_ref().map(Commands::sender))
+        });
+        if opened && call_ends.is_some() {
+            state.handle(conn::Event::CallOpened, now, actions);
+        }
+        opened
+    };
     let mut ended = Vec::new();
     let mut goaway_seen = false;
     let mut drain_seen = false;
@@ -529,6 +546,9 @@ async fn run_connection<I>(
                 progressed = true;
                 for CallEnded in ended.drain(..) {
                     state.handle(conn::Event::CallEnded, now, &mut actions);
+                    if let Some(queue) = &mut queue {
+                        queue.ended();
+                    }
                 }
             }
             let bdp_pinging = bdp.as_ref().is_some_and(Bdp::pinging);
@@ -555,16 +575,51 @@ async fn run_connection<I>(
                 progressed = true;
                 state.handle(conn::Event::Timer, now, &mut actions);
             }
+            if let Some(queue) = &mut queue {
+                queue.expire(now, &mut expired);
+                for call in expired.drain(..) {
+                    call.refuse(Status::deadline_exceeded("deadline exceeded"), &routes);
+                }
+                // Calls that waited, as far as there is room for them now.
+                while let Some(call) = queue.next() {
+                    if start(call, &mut state, now, &mut actions) {
+                        queue.opened();
+                    }
+                }
+            }
             match connection.poll_accept(cx) {
                 Poll::Ready(Some(Ok((request, respond)))) => {
                     progressed = true;
-                    let mut opened = false;
-                    serve_request(request, respond, peer, &routes, &config, || {
-                        opened = true;
-                        OpenCall(call_ends.as_ref().map(Commands::sender))
-                    });
-                    if opened && call_ends.is_some() {
-                        state.handle(conn::Event::CallOpened, now, &mut actions);
+                    if let Some(call) = check_request(request, respond, peer, &routes, &config) {
+                        match &mut queue {
+                            None => {
+                                start(call, &mut state, now, &mut actions);
+                            }
+                            Some(queue) => {
+                                let mut call = call;
+                                call.waiting = routes.load.wait();
+                                let room = call.waiting.is_some();
+                                let deadline = call.deadline;
+                                match queue.offer(call, deadline, room) {
+                                    Offer::Start(call) => {
+                                        if start(call, &mut state, now, &mut actions) {
+                                            queue.opened();
+                                        }
+                                    }
+                                    Offer::Queued => {
+                                        tracing::trace!("call queued");
+                                    }
+                                    Offer::Full(call) => {
+                                        let why = if room {
+                                            "too many calls waiting on this connection"
+                                        } else {
+                                            "too many calls waiting on this server core"
+                                        };
+                                        call.refuse(routes.load.shed(why), &routes);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 Poll::Ready(Some(Err(error))) => {
@@ -626,7 +681,8 @@ async fn run_connection<I>(
                     }
                 }
             }
-            let deadline = state.poll_timeout();
+            let waiting = queue.as_ref().and_then(CallQueue::poll_timeout);
+            let deadline = [state.poll_timeout(), waiting].into_iter().flatten().min();
             if deadline != armed {
                 timer.set(timer_at(deadline));
                 armed = deadline;
@@ -653,36 +709,76 @@ struct Peer<'a> {
     header_limit: &'a Cell<Option<u32>>,
 }
 
-/// Starts the call of a request that arrived on an HTTP/2 connection: here,
-/// or on the core that owns its route key. `open` marks it open on the
-/// connection until it ends.
-fn serve_request<G: 'static>(
+/// A request that passed its checks, ready to start: now, or once its
+/// connection has room.
+struct Checked {
+    head: http::request::Parts,
+    stream: H2ServerStream,
+    content_type: http::HeaderValue,
+    deadline: Option<Instant>,
+    /// Counts it waiting on the core while it waits.
+    waiting: Option<Waiting>,
+}
+
+impl Checked {
+    /// Answers the call with `status` without running it.
+    fn refuse(self, status: Status, routes: &Rc<Routes>) {
+        refuse_call(self.head, self.stream, self.content_type, status, routes);
+    }
+}
+
+/// Checks a request that arrived on an HTTP/2 connection: its head, the
+/// connection's filter and the tap. `None` when it was refused, its answer
+/// already sent.
+fn check_request(
     request: Request<RecvStream>,
     respond: SendResponse<Chunk>,
     peer: Peer<'_>,
     routes: &Rc<Routes>,
     config: &Config,
-    open: impl FnOnce() -> G,
-) {
+) -> Option<Checked> {
     let (head, body) = request.into_parts();
     let mut stream = H2ServerStream::new(body, respond)
         .advertise(config.alt_svc.clone())
         .with_peer_header_limit(peer.header_limit.get());
-    let Some((mut head, content_type, deadline)) =
-        prepare(head, &mut stream, peer.info, peer.certs, config)
-    else {
-        return;
-    };
+    let (mut head, content_type, deadline) =
+        prepare(head, &mut stream, peer.info, peer.certs, config)?;
     // The connection's filter decides before the call goes anywhere.
     if let Some(filter) = peer.filter
         && let Err(status) = filter.check(&IncomingCall::new(&head))
     {
         refuse_call(head, stream, content_type, status, routes);
-        return;
+        return None;
     }
     if !routes.core.admit(&mut head, &mut stream, &content_type) {
-        return;
+        return None;
     }
+    Some(Checked {
+        head,
+        stream,
+        content_type,
+        deadline,
+        waiting: None,
+    })
+}
+
+/// Starts the call of a checked request: here, or on the core that owns its
+/// route key. `open` marks it open on the connection until it ends.
+fn serve_request<G: 'static>(
+    checked: Checked,
+    peer: Peer<'_>,
+    routes: &Rc<Routes>,
+    open: impl FnOnce() -> G,
+) {
+    let Checked {
+        head,
+        stream,
+        content_type,
+        deadline,
+        waiting,
+    } = checked;
+    // It runs (or is answered) now: it waits no more.
+    drop(waiting);
     match routes.core.dispatch(head, stream, &content_type, deadline) {
         Dispatched::Here(head, stream) => {
             let from = CallSource {

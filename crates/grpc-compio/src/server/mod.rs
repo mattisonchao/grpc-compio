@@ -19,6 +19,7 @@ pub(crate) mod http2;
 mod http3;
 pub(crate) mod incoming;
 pub(crate) mod listener;
+pub(crate) mod load;
 mod owner;
 #[cfg(not(grpc_compio_sim))]
 pub(crate) mod per_core;
