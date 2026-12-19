@@ -16,7 +16,7 @@ Why not tonic:
 - tonic's hyper server can't hold a stream back without problems. If a router stops reading a stream (for example, while a shard is not ready yet), hyper either keeps buffering or the connection's flow-control window fills and every stream on the connection stalls. Oxia hit this and moved to h2 directly. We need control over when HTTP/2 window capacity is released.
 - There is no gRPC library for compio. gmf targets monoio/glommio and is server-only.
 
-Non-goals: running on tokio or any other runtime, adapters that host tonic services or serve tonic clients, a tower compatibility layer, gRPC-Web and HTTP/3. grpc-compio is built for compio's model (one runtime per core, one thread per core) and its API follows that model. It keeps tonic's names so it is familiar, not so it can mix with tonic. (The long-term feature scope is in FEATURES.md.)
+Non-goals for now: running on tokio or any other runtime, adapters that host tonic services or serve tonic clients, a tower compatibility layer and gRPC-Web. HTTP/3 is not in a release yet, but the transport boundary (section 5) leaves room for it. grpc-compio is built for compio's model (one runtime per core, one thread per core) and its API follows that model. It keeps tonic's names so it is familiar, not so it can mix with tonic. (The long-term feature scope is in FEATURES.md.)
 
 ## 2. Principles
 
@@ -139,6 +139,21 @@ compio TcpStream ──(compio-io `compat`)──► futures-io AsyncRead/Write
 - Unix domain sockets: later, behind the same `Listener`/`Connector` traits.
 
 h2 is driven by a task on the connection's core (`compio::runtime::spawn(..).detach()`). A dropped compio `JoinHandle` cancels its task, so every long-lived task is detached and stopped through explicit shutdown signals.
+
+### Transport boundary
+
+HTTP/2 (h2) is the first transport, not the only one. An in-process transport comes in 0.2, and a UDP-based one (QUIC with HTTP/3, through `compio-quic`) may come later. So everything that touches h2 lives behind one crate-private call-transport interface, under `transport/http2/`:
+
+- **Connection:** accept or dial; graceful shutdown (HTTP/2 GOAWAY; QUIC application close after draining); a liveness check (HTTP/2 PING; QUIC PING and idle timeout); the peer's address and TLS identity.
+- **Stream:** open or accept with request headers; send data and trailers; receive data; release flow-control credit; reset with a gRPC-mapped code (HTTP/2 RST_STREAM; QUIC RESET_STREAM and STOP_SENDING); notice a reset from the peer.
+
+Above this line, the code doesn't know which transport it runs on: `Streaming`, `server::Grpc` and `client::Grpc`, deadlines, cancellation, interceptors, routing, load balancing and core routing. The rules that matter carry over:
+
+- the flow-control rule (section 7): QUIC also has per-stream and per-connection credit,
+- cancellation and deadlines: they map to stream resets on both,
+- core routing (section 9): only the way a connection reaches a core differs. With QUIC, a core can be chosen through the connection ID.
+
+The interface stays crate-private until a second network transport exists, so its shape can still change. gRPC over HTTP/3 is not yet part of gRPC's official protocol spec, so HTTP/3 is listed under research in FEATURES.md and isn't promised for a release.
 
 ## 6. Server
 
@@ -500,7 +515,7 @@ Each forked file starts with a line naming its source and version (for example, 
 1. **Core types** (fork). `MetadataMap` and friends, `Status`/`Code`, `Request`/`Response`/`Extensions`.
 2. **Codec** (fork plus Oxia). `Codec`/`Encoder`/`Decoder`, `EncodeBuf`/`DecodeBuf`, `ProstCodec`, 5-byte framing and the deframer, `grpc-timeout` parsing and encoding.
 3. **Runtime seam and simulator** (section 12a). The internal `rt` module (spawn, sleep, now, connect, listen) over compio, and `grpc-compio-sim`: seeded executor, virtual time, simulated network with faults, seed replay. Every later milestone tests through it.
-4. **Server, unary calls.** I/O shim, `Listener` (reuse-port, backoff, TCP options), `Server::builder`, `Router`, `NamedService`, head checks, `server::Grpc::unary`, Trailers-Only responses, server deadlines, cancellation on reset, graceful shutdown. Tested with a hand-written service and a raw h2 client.
+4. **Server, unary calls.** The call-transport boundary (section 5) and its h2 implementation, I/O shim, `Listener` (reuse-port, backoff, TCP options), `Server::builder`, `Router`, `NamedService`, head checks, `server::Grpc::unary`, Trailers-Only responses, server deadlines, cancellation on reset, graceful shutdown. Tested with a hand-written service and a raw h2 client.
 5. **Streaming.** `Streaming<T>` with the flow-control rule (section 7), and server, client and bidi streaming on the server. Test: a held stream doesn't block another stream on the same connection.
 6. **Client channel.** `Endpoint`, `Channel`, `client::Grpc` for all four call types, lazy dial and redial with backoff, deadlines, cancellation, wait-for-ready, HTTP/2 keep-alive pings on both sides, and the server's keep-alive rules (section 6).
 7. **Codegen.** `grpc-compio-build`, the helloworld and routeguide examples. From here, tests use generated code.
