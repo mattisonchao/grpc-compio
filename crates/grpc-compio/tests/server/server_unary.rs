@@ -303,6 +303,31 @@ fn bad_content_type_is_415() {
     });
 }
 
+/// A malformed `grpc-timeout` (no unit, an unknown unit, more than eight
+/// digits) refuses the call with HTTP 400 and INTERNAL, as grpc-go's server
+/// was seen to. (gRPC C++ answers 200 with INTERNAL, and takes nine digits;
+/// tonic ignores the header.)
+#[test]
+fn malformed_grpc_timeout_is_400() {
+    rt::test(|| async {
+        let (addr, stop, serving) = start(Echo::default(), Server::builder()).await;
+        let mut h2 = connect(addr).await;
+        for value in ["100", "abc", "1x", "123456789S"] {
+            let req = request("/test.Echo/Say", &[("grpc-timeout", value)]);
+            let a = call(&mut h2, req, say("x")).await;
+            assert_eq!(a.status, 400, "grpc-timeout {value:?}");
+            assert_eq!(a.code(), Code::Internal, "grpc-timeout {value:?}");
+            assert!(a.data.is_empty(), "grpc-timeout {value:?}: no message");
+        }
+        // The connection still serves.
+        let a = call(&mut h2, request("/test.Echo/Say", &[]), say("x")).await;
+        assert_eq!(a.code(), Code::Ok);
+        drop(h2);
+        stop.fire();
+        serving.await.unwrap().unwrap();
+    });
+}
+
 #[test]
 fn deadline_passes_and_drops_the_handler() {
     rt::test(|| async {
