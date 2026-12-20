@@ -166,6 +166,7 @@ fn config(endpoint: &Endpoint, floor: Option<Duration>) -> SubchannelConfig {
         max_connections: endpoint.max_connections_value(),
         backoff: endpoint.backoff_value(),
         group: endpoint.connection_group_value().then(GroupConfig::default),
+        idle_extras: endpoint.steering().map(super::steering::SteerTo::idle),
     }
 }
 

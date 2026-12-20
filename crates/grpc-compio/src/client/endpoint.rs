@@ -116,6 +116,9 @@ pub struct Endpoint {
     local: bool,
     /// Metadata every call carries.
     call_credentials: crate::credentials::CallCredentialsList,
+    /// Steers each connection to one server core with `CONNECT core-K`
+    /// (a core-aware channel's per-core connections).
+    steer: Option<super::steering::SteerTo>,
 }
 
 impl Endpoint {
@@ -176,6 +179,7 @@ impl Endpoint {
             http3: None,
             local: false,
             call_credentials: Default::default(),
+            steer: None,
         }
     }
 
@@ -468,7 +472,10 @@ impl Endpoint {
     /// the dial fails, the call waits on the least busy connection for a
     /// stream to end. Extra connections live on the channel's core, like the
     /// first one, and close when the channel does. In a balanced channel the
-    /// limit applies to each address.
+    /// limit applies to each address. In a
+    /// [`CoreAwareChannel`](super::CoreAwareChannel) it applies per address,
+    /// and per core for steered connections: each server core it steers to
+    /// gets up to this many.
     pub fn max_connections_per_address(mut self, max: impl Into<Option<usize>>) -> Self {
         self.max_connections = max
             .into()
@@ -1054,11 +1061,22 @@ impl Endpoint {
     /// Runs each subchannel's connections as a group (least loaded first,
     /// growing when busy, extras closing when idle): for a core-aware
     /// channel's connections steered to one core.
-    // Unused until steered connections land.
+    // Unused: steered connections follow `max_connections_per_address`
+    // (gRFC A105) per core instead. Kept for now; a candidate to remove.
     #[allow(dead_code)]
     pub(crate) fn connection_group(mut self, on: bool) -> Self {
         self.connection_group = on;
         self
+    }
+
+    /// Steers each connection to one server core (`CONNECT core-K`).
+    pub(crate) fn steer(mut self, to: super::steering::SteerTo) -> Self {
+        self.steer = Some(to);
+        self
+    }
+
+    pub(crate) fn steering(&self) -> Option<&super::steering::SteerTo> {
+        self.steer.as_ref()
     }
 
     pub(crate) fn connection_group_value(&self) -> bool {

@@ -8,12 +8,14 @@ use std::rc::Rc;
 use std::task::Poll;
 use std::time::Duration;
 
+use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::field::{Empty, display};
 use tracing::{Instrument, Span};
 
 use super::connector::{ConnectorSource, DialTarget};
 use super::endpoint::{Endpoint, Target};
+use super::hints::parse_owner_core;
 use super::http2::Http2;
 use super::owner::happy_eyeballs::{CONNECTION_ATTEMPT_DELAY, Family, Next, Race, interleave_by};
 use super::proxy::{self, Proxy};
@@ -85,8 +87,11 @@ async fn dial_in(
         }
         // The simulator has no QUIC.
     }
+    // A steered connection is TCP: CONNECT can't steer QUIC.
     #[cfg(feature = "http3")]
-    if let Some(transport) = try_http3(endpoint, addresses.first().copied()).await {
+    if endpoint.steering().is_none()
+        && let Some(transport) = try_http3(endpoint, addresses.first().copied()).await
+    {
         return Ok(Dialed::new(
             (transport, None),
             None,
@@ -228,8 +233,54 @@ async fn through_proxy(
     span.record("peer", display(format_args!("{host}:{port} via {proxied}")));
     tracing::debug!("tunnel open");
     // The connection is to the proxy: channelz reports its address.
-    let secured = secure(proxy::Prefixed::new(rest, stream), endpoint, address).await?;
+    let tunnel = proxy::Prefixed::new(rest, stream);
+    let secured = match endpoint.steering() {
+        // Steering runs inside the tunnel, to the port it goes to.
+        Some(_) => {
+            let mut tunnel = tunnel;
+            let rest = steer(&mut tunnel, endpoint, port).await?;
+            secure(proxy::Prefixed::new(rest, tunnel), endpoint, address).await?
+        }
+        None => secure(tunnel, endpoint, address).await?,
+    };
     Ok(Dialed::new(secured, Some(local), Some(remote)))
+}
+
+/// Steers `io`, a new connection to the server through `port`, to the core
+/// `endpoint` steers to: sends `CONNECT core-K` and reads the reply up to
+/// the end of its head, then records the core the reply names
+/// (`X-Core-Id`). Gives back what the server sent after the head. Anything
+/// but a 2xx fails the dial, which backs the connection off.
+async fn steer<I>(io: &mut I, endpoint: &Endpoint, port: u16) -> Result<Bytes, Status>
+where
+    I: AsyncRead + AsyncWrite + Unpin,
+{
+    let Some(to) = endpoint.steering() else {
+        return Ok(Bytes::new());
+    };
+    let core = to.core();
+    let request = proxy::Handshake::steer_request(core, port);
+    let (rest, answer) = proxy::exchange(io, request)
+        .await
+        .map_err(|why| unavailable(format!("steering to core {core}: {why}")))?;
+    // The wire spec: anything but `200` is a failed connection.
+    if answer.status() != Some(200) {
+        return Err(unavailable(format!(
+            "steering to core {core}: the server answered {:?}, not 200",
+            answer.status()
+        )));
+    }
+    let served = answer.header("x-core-id").and_then(parse_owner_core);
+    to.served_by(served);
+    match served {
+        Some(served) if served == core => tracing::debug!(%core, "steered"),
+        _ => tracing::debug!(
+            %core,
+            served = served.map(display),
+            "steered connection served by another core"
+        ),
+    }
+    Ok(rest)
 }
 
 /// Starts HTTP/2 on `io` (connected to `remote`, when it has an address),
@@ -314,16 +365,20 @@ async fn try_http3(
 /// Connects to `address` over TCP and starts TLS and HTTP/2 on it: one
 /// attempt of a [`race`].
 async fn connect_tcp(endpoint: &Endpoint, address: SocketAddr) -> Result<Dialed, Status> {
-    let stream = rt::TcpStream::connect_with(address, endpoint.tcp_options())
+    let mut stream = rt::TcpStream::connect_with(address, endpoint.tcp_options())
         .await
         .map_err(|e| unavailable(format!("dial tcp {address}: {e}")))?;
     tracing::debug!(%address, "connected");
     let local = stream.local_addr();
-    Ok(Dialed::new(
-        secure(stream, endpoint, Some(address)).await?,
-        Some(local),
-        Some(address),
-    ))
+    let secured = match endpoint.steering() {
+        Some(_) => {
+            let rest = steer(&mut stream, endpoint, address.port()).await?;
+            let stream = proxy::Prefixed::new(rest, stream);
+            secure(stream, endpoint, Some(address)).await?
+        }
+        None => secure(stream, endpoint, Some(address)).await?,
+    };
+    Ok(Dialed::new(secured, Some(local), Some(address)))
 }
 
 /// Dials `addresses` with Happy Eyeballs (gRFC A61, RFC 8305): an attempt

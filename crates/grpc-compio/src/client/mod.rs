@@ -34,6 +34,7 @@ mod registry;
 mod replay;
 pub mod resolver;
 pub mod service_config;
+mod steering;
 mod subchannel;
 mod tap;
 mod transport;

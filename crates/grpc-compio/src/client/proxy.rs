@@ -15,6 +15,8 @@ use http::Uri;
 use percent_encoding::percent_decode_str;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+use crate::routing::CoreId;
+
 /// The longest CONNECT response head accepted.
 const MAX_HEAD: usize = 16 * 1024;
 
@@ -318,6 +320,37 @@ impl Handshake {
         Bytes::from(request)
     }
 
+    /// The request that steers a connection to server core `core`, through
+    /// `port`, the port dialed: `CONNECT core-<core>:<port>`, exactly as
+    /// the core-routing wire spec writes it.
+    pub(crate) fn steer_request(core: CoreId, port: u16) -> Bytes {
+        let target = format!("core-{core}:{port}");
+        Bytes::from(format!(
+            "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n"
+        ))
+    }
+
+    /// The status code of the response head, once [`read`](Self::read)
+    /// reported [`Progress::Open`].
+    pub(crate) fn status(&self) -> Option<u16> {
+        let line = self.head[..].split(|&b| b == b'\n').next()?;
+        let code = line.split(|&b| b == b' ').nth(1)?;
+        std::str::from_utf8(code).ok()?.parse().ok()
+    }
+
+    /// The value of header `name` in the response head, once
+    /// [`read`](Self::read) reported [`Progress::Open`].
+    pub(crate) fn header(&self, name: &str) -> Option<&[u8]> {
+        let head = self.head.strip_suffix(b"\r\n\r\n")?;
+        head.split(|&b| b == b'\n').skip(1).find_map(|line| {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            let colon = line.iter().position(|&b| b == b':')?;
+            let (key, value) = (&line[..colon], &line[colon + 1..]);
+            key.eq_ignore_ascii_case(name.as_bytes())
+                .then(|| value.trim_ascii())
+        })
+    }
+
     /// Takes bytes read from the proxy.
     pub(crate) fn read(&mut self, bytes: &[u8]) -> Progress {
         let start = self.head.len().saturating_sub(3);
@@ -363,6 +396,16 @@ where
     I: AsyncRead + AsyncWrite + Unpin,
 {
     let request = Handshake::request(proxy, host, port);
+    exchange(io, request).await.map(|(rest, _)| rest)
+}
+
+/// Sends a CONNECT `request` on `io` and reads the response up to the end
+/// of its head. Gives back what came after the head, and the handshake,
+/// whose [`header`](Handshake::header)s can then be read.
+pub(crate) async fn exchange<I>(io: &mut I, request: Bytes) -> Result<(Bytes, Handshake), String>
+where
+    I: AsyncRead + AsyncWrite + Unpin,
+{
     let mut written = 0;
     poll_fn(|cx| {
         while written < request.len() {
@@ -395,7 +438,7 @@ where
         }
         match handshake.read(&buf[..n]) {
             Progress::More => {}
-            Progress::Open { rest } => return Ok(rest),
+            Progress::Open { rest } => return Ok((rest, handshake)),
             Progress::Failed(why) => return Err(why),
         }
     }
@@ -642,5 +685,24 @@ mod tests {
         let mut h = Handshake::new();
         let big = vec![b'a'; MAX_HEAD + 1];
         assert!(matches!(h.read(&big), Progress::Failed(_)));
+    }
+
+    #[test]
+    fn steering_request_and_the_served_core() {
+        assert_eq!(
+            Handshake::steer_request(CoreId::new(3), 50051),
+            &b"CONNECT core-3:50051 HTTP/1.1\r\nHost: core-3:50051\r\n\r\n"[..]
+        );
+        let mut h = Handshake::new();
+        assert_eq!(
+            h.read(b"HTTP/1.1 200 OK\r\nx-core-id:  2 \r\n"),
+            Progress::More
+        );
+        let rest = Bytes::from_static(b"\x00\x00");
+        assert_eq!(h.read(b"Other: 1\r\n\r\n\x00\x00"), Progress::Open { rest });
+        assert_eq!(h.status(), Some(200));
+        assert_eq!(h.header("X-Core-Id"), Some(&b"2"[..]));
+        assert_eq!(h.header("other"), Some(&b"1"[..]));
+        assert_eq!(h.header("missing"), None);
     }
 }

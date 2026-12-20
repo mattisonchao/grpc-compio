@@ -1,38 +1,65 @@
 //! A channel that learns which server core owns each route key, from the
-//! `compio-owner-core` hint on responses.
+//! `compio-owner-core` hint on responses, and sends each call on a
+//! connection steered to its key's owner core (`CONNECT core-K`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::time::Duration;
 
+use super::endpoint::Target;
 use super::hints::{HintCache, OWNER_CORE, parse_owner_core};
 use super::owner::channel::shut_down;
 use super::owner::queue::Queue;
+use super::steering::{STEERED_IDLE, SteerTo};
 use super::{CallTap, Channel, ClientStream, ConnectivityState, Endpoint, GrpcService};
 use crate::metadata::MetadataMap;
 use crate::routing::{CoreId, Route, RouteKey, Router};
 use crate::service::{CallTarget, ClientLayers, ClientNext};
-use crate::{Request, Status};
+use crate::{Code, Request, Status};
 
 /// The channel's router, boxed.
 type RouteFn = dyn Fn(&str, &MetadataMap) -> Route;
 
+/// The most server cores a channel keeps steered connections to: a bound
+/// on what hints can make it open.
+const MAX_STEERED_CORES: usize = 1024;
+
 /// A channel to a server that routes calls by key (see
 /// [`routing`](crate::routing)), which learns which server core owns each
-/// key.
+/// key and sends each call straight to it.
 ///
 /// The channel runs the same [`Router`] as the server
 /// ([`route_by`](Self::route_by)) on each outgoing call's path and metadata,
 /// to find the call's key. A server that routes calls names the core that
 /// owns a call's key in the `compio-owner-core` response header; the channel
 /// remembers it per key, in a bounded LRU cache
-/// ([`hint_capacity`](Self::hint_capacity)), newest hint first. The cache
-/// will let calls go straight to their key's core; for now every call goes
-/// on the ordinary connection to `endpoint`, and the server hands it to the
-/// owner core. A missing or stale hint never fails a call: at worst the
-/// server hands the call on, and its answer corrects the hint.
+/// ([`hint_capacity`](Self::hint_capacity)), newest hint first.
+///
+/// A call whose key has a known owner core goes on a connection steered to
+/// that core: a TCP connection to `endpoint` that opens with
+/// `CONNECT core-K`, which the server serves on core K, so the call runs
+/// where it arrives. Until that connection is ready, the call goes on the
+/// ordinary connection, and the server hands it to the owner core: a call
+/// never waits for a steered connection. A core whose steered connection
+/// fails is backed off, as any connection is, and its calls take the
+/// ordinary connection meanwhile; so do calls for a core the server says it
+/// doesn't have, and calls without a key. A call that finds its steered
+/// connection broken before it was sent goes on the ordinary connection. A
+/// missing or stale hint never fails a call: at worst the server hands the
+/// call on, and its answer corrects the hint.
+///
+/// Steered connections follow `endpoint`'s settings: through its proxy, if
+/// it has one, with `CONNECT core-K` inside the tunnel; up to
+/// [`Endpoint::max_connections_per_address`] of them per server core, the
+/// next opening only when those to the core are at the server's stream
+/// limit. Each closes after 30 s without calls, and opens again when a call
+/// for its core comes. Steering needs a TCP endpoint served over HTTP/2:
+/// with HTTP/3 only, a Unix socket, an in-process listener or a connector
+/// of your own, every call takes the ordinary connection.
 ///
 /// Like [`Channel`], it is cheap to clone and `!Send`: make one per client
 /// core. Each channel learns on its own; clones share what they learned.
@@ -69,10 +96,22 @@ struct Shared {
     hints: RefCell<HintCache>,
     /// Hints calls heard, on their way into `hints`.
     heard: Rc<Queue<(RouteKey, CoreId)>>,
-    /// Connections to each core, at most (for steered connections).
-    per_core: Cell<usize>,
+    /// The channels steered to each core, made as calls for the core come.
+    /// Touched only by the channel's own methods, never across an await.
+    steered: RefCell<HashMap<CoreId, Steered>>,
+    /// Whether `endpoint` can be steered at all.
+    steerable: bool,
     /// `shutdown` ran.
     shut: Cell<bool>,
+    /// How long each steered connection stays open with no streams.
+    steered_idle: Cell<Duration>,
+}
+
+/// The connections steered to one server core.
+struct Steered {
+    channel: Channel,
+    /// What the last dial heard from the server.
+    to: SteerTo,
 }
 
 impl fmt::Debug for CoreAwareChannel {
@@ -83,9 +122,20 @@ impl fmt::Debug for CoreAwareChannel {
             .field("route_by", &self.router.is_some())
             .field("hints", &hints.len())
             .field("hint_capacity", &hints.capacity())
-            .field("connections_per_core", &self.shared.per_core.get())
+            .field("steered_cores", &self.shared.steered.borrow().len())
             .finish()
     }
+}
+
+/// Whether connections to `endpoint` can be steered: TCP, over HTTP/2.
+fn steerable(endpoint: &Endpoint) -> bool {
+    // TODO(core-routing): steer `.http3(true)` endpoints once
+    // `client::http3::connect` takes the core to steer to.
+    #[cfg(feature = "http3")]
+    if endpoint.is_http3() {
+        return false;
+    }
+    matches!(endpoint.target(), Target::Tcp)
 }
 
 impl CoreAwareChannel {
@@ -96,11 +146,13 @@ impl CoreAwareChannel {
         CoreAwareChannel {
             shared: Rc::new(Shared {
                 base: endpoint.connect_lazy(),
+                steerable: steerable(&endpoint),
                 endpoint,
                 hints: RefCell::new(HintCache::default()),
                 heard: Rc::default(),
-                per_core: Cell::new(1),
+                steered: RefCell::default(),
                 shut: Cell::new(false),
+                steered_idle: Cell::new(STEERED_IDLE),
             }),
             router: None,
             layers: ClientLayers::default(),
@@ -117,25 +169,20 @@ impl CoreAwareChannel {
         self
     }
 
-    /// Keeps up to `n` connections to each server core (default 1; at most
-    /// [`Endpoint::MAX_CONNECTIONS_PER_ADDRESS`], and 0 counts as 1).
-    ///
-    /// It applies to the connections the channel opens to a core it learned
-    /// about. Until the channel opens such connections, every call goes on
-    /// the ordinary connection and this setting has no effect.
-    pub fn connections_per_core(self, n: usize) -> Self {
-        self.shared
-            .per_core
-            .set(n.clamp(1, Endpoint::MAX_CONNECTIONS_PER_ADDRESS));
-        self
-    }
-
     /// Remembers the owner core of at most `n` keys (default 65,536),
     /// forgetting the least recently used first; 0 remembers none. A
     /// forgotten key costs a hand-off on the server once, then is learned
     /// again. Clones share the cache, so set it before cloning.
     pub fn hint_capacity(self, n: usize) -> Self {
         self.shared.hints.borrow_mut().set_capacity(n);
+        self
+    }
+
+    /// How long each steered connection stays open with no streams
+    /// (default 30 s), for tests: set it before the first call.
+    #[doc(hidden)]
+    pub fn steered_idle_timeout(self, idle: Duration) -> Self {
+        self.shared.steered_idle.set(idle);
         self
     }
 
@@ -159,6 +206,7 @@ impl CoreAwareChannel {
 
     /// The connectivity state of the ordinary connection, as
     /// [`Channel::state`]; with `try_to_connect`, it connects if idle.
+    /// Steered connections don't change it.
     pub fn state(&self, try_to_connect: bool) -> ConnectivityState {
         self.shared.base.state(try_to_connect)
     }
@@ -179,13 +227,16 @@ impl CoreAwareChannel {
 
     /// Shuts the channel (and its clones) down for good, as
     /// [`Channel::shutdown`]: calls in flight and every later call end with
-    /// `Cancelled`.
+    /// `Cancelled`, on the ordinary and the steered connections alike.
     pub fn shutdown(&self) {
         let shared = &self.shared;
         if shared.shut.replace(true) {
             return;
         }
         shared.base.shutdown();
+        for steered in shared.steered.borrow().values() {
+            steered.channel.shutdown();
+        }
     }
 
     /// Opens a call past the layers.
@@ -208,10 +259,26 @@ impl CoreAwareChannel {
             None => None,
         };
         let core = key.and_then(|key| shared.hinted(key));
-        let stream = shared
-            .connection(core)
-            .call(path, request, max_response_size)
-            .await?;
+        let stream = match shared.connection(core) {
+            Some((core, channel)) => {
+                let (metadata, extensions, ()) = request.into_parts();
+                let again = Request::from_parts(metadata.clone(), extensions.clone(), ());
+                let first = Request::from_parts(metadata, extensions, ());
+                // A steered channel never waits for ready, whatever the call
+                // or the service config ask (`Channel::call`): one that
+                // broke fails the call at once. An error from `call` means
+                // the stream never opened, so the ordinary connection takes
+                // the call, waiting for ready there if the call asked to.
+                match channel.call(path, first, max_response_size).await {
+                    Err(status) if status.code() == Code::Unavailable => {
+                        tracing::debug!(%core, %status, "steered connection unavailable");
+                        shared.base.call(path, again, max_response_size).await?
+                    }
+                    result => result?,
+                }
+            }
+            None => shared.base.call(path, request, max_response_size).await?,
+        };
         if let Some(key) = key {
             stream.tap(HintTap {
                 key,
@@ -236,14 +303,43 @@ impl Shared {
         self.hints.borrow_mut().get(key)
     }
 
-    /// The connection for a call whose key `core` owns, as far as the
-    /// channel knows (`None`: no key, or no hint yet).
+    /// The steered connection for a call whose key `core` owns, as far as
+    /// the channel knows (`None`: no key, or no hint yet), when one is
+    /// ready; `None` sends the call on the ordinary connection.
     ///
-    /// Every call takes the ordinary connection for now. Connections
-    /// steered to one core (up to `per_core` of them) will be picked here.
-    pub(crate) fn connection(&self, core: Option<CoreId>) -> &Channel {
-        let _ = core;
-        &self.base
+    /// Without a ready one, the core's steered channel is asked to connect,
+    /// in the background: a steered channel goes idle 30 s after its last
+    /// call, and is backed off after a failed dial, as any channel. A core
+    /// the server said it doesn't have is used no more; its idle channel
+    /// dials again when a call for it comes, at most once per idle timeout,
+    /// in case the server has grown.
+    fn connection(&self, core: Option<CoreId>) -> Option<(CoreId, Channel)> {
+        let core = core?;
+        if !self.steerable {
+            return None;
+        }
+        let mut steered = self.steered.borrow_mut();
+        if !steered.contains_key(&core) && steered.len() >= MAX_STEERED_CORES {
+            return None;
+        }
+        let steered = steered.entry(core).or_insert_with(|| {
+            let idle = self.steered_idle.get();
+            let to = SteerTo::new(core, idle);
+            let endpoint = self.endpoint.clone().idle_timeout(idle).steer(to.clone());
+            Steered {
+                channel: endpoint.connect_lazy(),
+                to,
+            }
+        });
+        if steered.channel.is_connected() {
+            return steered
+                .to
+                .reaches()
+                .then(|| (core, steered.channel.clone()));
+        }
+        // Connects an idle channel; one dialing or backing off goes on.
+        steered.channel.state(true);
+        None
     }
 }
 

@@ -25,6 +25,7 @@ fn config() -> SubchannelConfig {
             ..BackoffConfig::default()
         },
         group: None,
+        idle_extras: None,
     }
 }
 
@@ -858,6 +859,33 @@ fn connections_out_of_a_group_never_idle_out() {
     h.open(1);
     h.ev(Event::StreamWanted);
     h.done(2);
+    assert_eq!(h.timeout(), None);
+}
+
+#[test]
+fn idle_extras_close_extras_but_grow_only_when_full() {
+    let mut h = H::ready(SubchannelConfig {
+        idle_extras: Some(30 * SEC),
+        ..scaling(2)
+    });
+    h.limit(1, 4);
+    for _ in 0..3 {
+        h.open(1);
+    }
+    assert!(h.ev(Event::StreamWanted).is_empty(), "3 of 4: not full");
+    h.open(1);
+    assert_eq!(h.ev(Event::StreamWanted), ["dial 2"], "4 of 4: full");
+    h.done(2);
+    assert_eq!(h.usable(), [1, 2]);
+    assert_eq!(h.timeout(), Some(30 * SEC), "conn 2 idles out");
+    for _ in 0..4 {
+        h.end(1);
+    }
+    assert_eq!(
+        h.advance(30 * SEC),
+        ["close 2: Unavailable the connection was idle", "publish"]
+    );
+    assert_eq!(h.usable(), [1], "the oldest stays");
     assert_eq!(h.timeout(), None);
 }
 

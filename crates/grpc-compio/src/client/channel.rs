@@ -330,7 +330,14 @@ impl ChannelShared {
             (a, b) => a.or(b),
         };
         let deadline = deadline_of(&metadata, default_timeout);
-        let wait_for_ready = asked_to_wait || config.wait_for_ready == Some(true);
+        // A connection steered to one core never waits for ready, whatever
+        // the call or its config ask: its caller sends the call on the
+        // ordinary connection instead.
+        let steered = self
+            .source
+            .defaults()
+            .is_some_and(|e| e.steering().is_some());
+        let wait_for_ready = !steered && (asked_to_wait || config.wait_for_ready == Some(true));
         let max_response = config
             .max_response_message_bytes
             .map_or(max_response_size, |max| max.min(max_response_size));

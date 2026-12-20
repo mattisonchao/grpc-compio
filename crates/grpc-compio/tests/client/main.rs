@@ -36,6 +36,8 @@ mod proxy;
 mod resolver;
 mod retry;
 mod settings;
+#[cfg(not(compio_sim))]
+mod steering;
 mod targets;
 mod timeout;
 mod wire_errors;

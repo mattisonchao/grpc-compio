@@ -4,7 +4,10 @@
 //! trailers that follow headers).
 //!
 //! The test server here names whatever core the request asks for, so each
-//! rule of the client can be checked on its own.
+//! rule of the client can be checked on its own. It doesn't understand
+//! `CONNECT core-K`, so the channel's steered dials fail and every call
+//! stays on the ordinary connection; steering itself is tested in
+//! `steering.rs`.
 
 use crate::common;
 

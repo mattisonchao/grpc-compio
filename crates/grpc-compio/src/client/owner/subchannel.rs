@@ -52,6 +52,10 @@ pub(crate) struct SubchannelConfig {
     pub(crate) backoff: BackoffConfig,
     /// Run the connections as a group.
     pub(crate) group: Option<GroupConfig>,
+    /// Close every connection but the oldest after this long with no
+    /// streams, as a group does, while growing only when every connection is
+    /// full: for connections steered to one server core.
+    pub(crate) idle_extras: Option<Duration>,
 }
 
 /// A connection group: calls take the least loaded connection
@@ -361,10 +365,15 @@ impl Subchannel {
             .min()
     }
 
-    /// The extra connections of a group with no stream open, and when each
-    /// closes for idling. The oldest usable connection always stays.
+    /// The extra connections of a group (or with `idle_extras`) with no
+    /// stream open, and when each closes for idling. The oldest usable
+    /// connection always stays.
     fn idle_extras(&self) -> impl Iterator<Item = (ConnId, Instant)> + '_ {
-        let timeout = self.config.group.map(|g| g.idle_timeout);
+        let timeout = self
+            .config
+            .group
+            .map(|g| g.idle_timeout)
+            .or(self.config.idle_extras);
         self.conns
             .iter()
             .filter_map(|c| match &c.phase {

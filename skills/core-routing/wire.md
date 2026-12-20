@@ -79,6 +79,8 @@ Client rules:
 - Read the reply exactly up to the end of its head (`\r\n\r\n`), and not one byte further: the bytes after it belong to TLS or HTTP/2.
 - A client may send its TLS ClientHello right after the request, without waiting for the reply. The server keeps those bytes for the steered connection.
 - Treat anything but `200` as a failed connection: mark that core down for a while, with backoff, and send its calls on the ordinary connection.
+- If `X-Core-Id` names another core than the one you asked for, the server has fewer cores (it restarted smaller, or your hint is stale). The connection works, through the hop, but steering doesn't reach that core: send its calls on the ordinary connection, and don't dial it again in a loop.
+- Through an HTTP proxy, open the proxy's tunnel to the server first, then send `CONNECT core-K` inside it.
 - The TLS server name and `:authority` stay the server's real name, not `core-K`. Check your library; set an override if it would use the CONNECT target.
 - Steer only to a server that sent you a hint. A server without core routing doesn't understand `CONNECT`.
 
