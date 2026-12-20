@@ -120,6 +120,63 @@ pub struct Bootstrap {
     pub server_listener_resource_name_template: Option<String>,
 }
 
+/// Call credentials in the bootstrap ([gRFC A97]).
+///
+/// [gRFC A97]: https://github.com/grpc/proposal/blob/master/A97-xds-jwt-call-creds.md
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum CallCreds {
+    /// `jwt_token_file`: a JWT read from a file, sent as a bearer token.
+    JwtTokenFile {
+        /// The file.
+        path: std::path::PathBuf,
+    },
+}
+
+/// A credentials entry's `type` and `config`.
+type CredsEntry<'a> = (&'a str, Option<&'a Map<String, Value>>);
+
+/// The `type` and optional `config` object of a `channel_creds` or
+/// `call_creds` entry.
+fn creds_entry<'a>(entry: &'a Value, field: &str) -> Result<CredsEntry<'a>, BootstrapError> {
+    let obj = entry
+        .as_object()
+        .ok_or_else(|| invalid(format!("each {field} entry must be an object")))?;
+    let kind = obj
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid(format!("a {field} entry has no \"type\" string")))?;
+    let config = match obj.get("config") {
+        None => None,
+        Some(Value::Object(config)) => Some(config),
+        Some(_) => return Err(invalid(format!("{field} \"config\" must be an object"))),
+    };
+    Ok((kind, config))
+}
+
+/// The first supported entry of `obj`'s required `channel_creds` list, of
+/// `what`. Every entry must be well formed.
+fn first_channel_creds(
+    obj: &Map<String, Value>,
+    what: &str,
+) -> Result<ChannelCreds, BootstrapError> {
+    let creds = obj
+        .get("channel_creds")
+        .ok_or_else(|| invalid(format!("{what} has no \"channel_creds\"")))?
+        .as_array()
+        .ok_or_else(|| invalid("\"channel_creds\" must be an array"))?;
+    let mut channel_creds = None;
+    for entry in creds {
+        if let Some(c) = ChannelCreds::parse(entry)?
+            && channel_creds.is_none()
+        {
+            channel_creds = Some(c);
+        }
+    }
+    channel_creds
+        .ok_or_else(|| invalid(format!("{what} lists no supported \"channel_creds\" type")))
+}
+
 /// One management server.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
@@ -177,18 +234,7 @@ pub enum ChannelCreds {
 
 impl ChannelCreds {
     fn parse(entry: &Value) -> Result<Option<Self>, BootstrapError> {
-        let obj = entry
-            .as_object()
-            .ok_or_else(|| invalid("each channel_creds entry must be an object"))?;
-        let kind = obj
-            .get("type")
-            .and_then(Value::as_str)
-            .ok_or_else(|| invalid("a channel_creds entry has no \"type\" string"))?;
-        if let Some(config) = obj.get("config")
-            && !config.is_object()
-        {
-            return Err(invalid("channel_creds \"config\" must be an object"));
-        }
+        let (kind, _config) = creds_entry(entry, "channel_creds")?;
         Ok(match kind {
             "insecure" => Some(ChannelCreds::Insecure),
             _ => None,
@@ -478,29 +524,7 @@ fn parse_server(v: &Value) -> Result<ServerConfig, BootstrapError> {
     if server_uri.is_empty() {
         return Err(invalid("an xDS server has an empty \"server_uri\""));
     }
-    let creds = obj
-        .get("channel_creds")
-        .ok_or_else(|| {
-            invalid(format!(
-                "xDS server {server_uri:?} has no \"channel_creds\""
-            ))
-        })?
-        .as_array()
-        .ok_or_else(|| invalid("\"channel_creds\" must be an array"))?;
-    let mut channel_creds = None;
-    for entry in creds {
-        // Every entry must be well formed; the first supported one is used.
-        if let Some(c) = ChannelCreds::parse(entry)?
-            && channel_creds.is_none()
-        {
-            channel_creds = Some(c);
-        }
-    }
-    let channel_creds = channel_creds.ok_or_else(|| {
-        invalid(format!(
-            "xDS server {server_uri:?} lists no supported \"channel_creds\" type"
-        ))
-    })?;
+    let channel_creds = first_channel_creds(obj, &format!("xDS server {server_uri:?}"))?;
     let mut server_features = Vec::new();
     if let Some(v) = obj.get("server_features") {
         let list = v

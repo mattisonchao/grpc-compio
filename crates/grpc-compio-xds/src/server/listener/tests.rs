@@ -208,6 +208,7 @@ fn ctx() -> DecodeContext {
         certificate_providers: ["id".to_owned(), "roots".to_owned()].into(),
         trusted_xds_server: false,
         ignore_sni: false,
+        allowed_grpc_services: Default::default(),
     }
 }
 

@@ -986,6 +986,7 @@ mod server_tests {
             certificate_providers: ["certs".to_owned()].into(),
             trusted_xds_server: false,
             ignore_sni: false,
+            allowed_grpc_services: Default::default(),
         };
         let mut servers = Vec::new();
         for (ty, name, any) in &s.resources {

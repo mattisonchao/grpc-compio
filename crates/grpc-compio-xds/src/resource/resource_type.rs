@@ -26,6 +26,13 @@ pub(crate) struct DecodeContext {
     /// `GRPC_EXPERIMENTAL_XDS_SNI` is set to false (on by default, as in
     /// gRPC C++; gRFC A101).
     pub(crate) ignore_sni: bool,
+    /// The bootstrap's `allowed_grpc_services`, for `GrpcService`s from
+    /// untrusted servers (gRFC A102). Not read from the bootstrap yet, so
+    /// empty: as in gRPC C++, the field is read only behind the guard of a
+    /// feature that uses side channels, and none does yet.
+    pub(crate) allowed_grpc_services: std::rc::Rc<
+        std::collections::BTreeMap<String, crate::resource::grpc_service::AllowedService>,
+    >,
 }
 
 /// The kinds of resource this client understands.

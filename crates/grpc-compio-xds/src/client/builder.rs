@@ -78,6 +78,9 @@ impl XdsClientBuilder {
                         .collect(),
                     trusted_xds_server: false,
                     ignore_sni: !crate::env::enabled(crate::env::XDS_SNI, true),
+                    // Not read from the bootstrap until a feature uses side
+                    // channels (gRFC A102, as gRPC C++).
+                    allowed_grpc_services: Default::default(),
                 },
                 bootstrap: self.bootstrap,
                 does_not_exist_timeout: self.does_not_exist_timeout,

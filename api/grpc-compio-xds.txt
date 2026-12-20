@@ -15,6 +15,23 @@ impl core::fmt::Debug for grpc_compio_xds::bootstrap::BootstrapError
 pub fn grpc_compio_xds::bootstrap::BootstrapError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for grpc_compio_xds::bootstrap::BootstrapError
 pub fn grpc_compio_xds::bootstrap::BootstrapError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum grpc_compio_xds::bootstrap::CallCreds
+pub grpc_compio_xds::bootstrap::CallCreds::JwtTokenFile
+pub grpc_compio_xds::bootstrap::CallCreds::JwtTokenFile::path: std::path::PathBuf
+impl core::clone::Clone for grpc_compio_xds::bootstrap::CallCreds
+pub fn grpc_compio_xds::bootstrap::CallCreds::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_xds::bootstrap::CallCreds
+impl core::cmp::Ord for grpc_compio_xds::bootstrap::CallCreds
+pub fn grpc_compio_xds::bootstrap::CallCreds::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio_xds::bootstrap::CallCreds
+pub fn grpc_compio_xds::bootstrap::CallCreds::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio_xds::bootstrap::CallCreds
+pub fn grpc_compio_xds::bootstrap::CallCreds::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for grpc_compio_xds::bootstrap::CallCreds
+pub fn grpc_compio_xds::bootstrap::CallCreds::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_xds::bootstrap::CallCreds
+pub fn grpc_compio_xds::bootstrap::CallCreds::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_xds::bootstrap::CallCreds
 #[non_exhaustive] pub enum grpc_compio_xds::bootstrap::ChannelCreds
 pub grpc_compio_xds::bootstrap::ChannelCreds::Insecure
 impl core::clone::Clone for grpc_compio_xds::bootstrap::ChannelCreds
