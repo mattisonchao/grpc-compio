@@ -51,6 +51,10 @@ pub enum ClusterError {
     /// [`ClusterBuilder::name`] can't name machines and DNS hosts.
     #[error("{0:?} can't name nodes: use ASCII letters, digits and '-', starting with a letter")]
     InvalidName(String),
+    /// Machines with the cluster's names exist already in this simulation,
+    /// such as another cluster's of the same name.
+    #[error("{0}-0 names a machine already: give each cluster a name of its own")]
+    NameTaken(String),
 }
 
 /// Builds a [`Cluster`]: what [`Cluster::builder`] returns.
@@ -158,6 +162,11 @@ impl ClusterBuilder {
         Fut: Future<Output = Router> + 'static,
     {
         self.check()?;
+        // A second cluster of the same name would share its DNS names.
+        let first = format!("{}-0", self.name);
+        if crate::rt::lookup_host(&first, self.port).await.is_ok() {
+            return Err(ClusterError::NameTaken(self.name));
+        }
         let datacenters: Vec<_> = (0..self.datacenters)
             .map(|_| machine::add_datacenter())
             .collect();

@@ -54,7 +54,7 @@ impl Service for WhoService {
     }
 }
 
-fn who_service(node: &NodeCx) -> WhoService {
+pub(crate) fn who_service(node: &NodeCx) -> WhoService {
     WhoService(Who {
         node: node.index() as u64,
         core: node.core() as u64,
@@ -423,6 +423,19 @@ fn builder_mistakes_are_errors() {
                 datacenters: 1
             }
         ));
+        // A second cluster of the same name.
+        Cluster::builder()
+            .nodes(1)
+            .name("dup")
+            .start(router)
+            .await
+            .unwrap();
+        let error = start(b().name("dup")).await;
+        assert!(
+            matches!(&error, ClusterError::NameTaken(name) if name == "dup"),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("dup-0 names a machine already"));
         for name in ["", "1kv", "kv_0", "kv.0"] {
             let error = start(b().name(name)).await;
             assert!(
