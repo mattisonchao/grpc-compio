@@ -312,8 +312,13 @@ impl ChannelShared {
         &self.limits
     }
 
-    pub(crate) fn deadline_of(&self, metadata: &MetadataMap) -> Option<Instant> {
-        deadline_of(metadata, self.default_timeout)
+    /// `parent` is the deadline propagated from a server call, if any.
+    pub(crate) fn deadline_of(
+        &self,
+        metadata: &MetadataMap,
+        parent: Option<Instant>,
+    ) -> Option<Instant> {
+        deadline_of(metadata, self.default_timeout, parent)
     }
 
     /// Opens a call: its stream on a picked connection, or why it failed.
@@ -370,7 +375,17 @@ impl ChannelShared {
             return Err(Unsent::new(shut_down(), keep.then_some(request)));
         }
         let active = self.activity.call_started();
+        let propagated = request.propagated().cloned();
+        // A child of a server call is cancelled with it; one whose parent
+        // already was never starts (as gRPC C++).
+        if let Some(parent) = propagated.as_ref().and_then(|p| p.call.as_ref())
+            && !parent.adopt(&request.cancellation_handle())
+        {
+            let cancelled = Status::cancelled("the parent call was cancelled");
+            return Err(Unsent::new(cancelled, None));
+        }
         let cancel = request.remove_cancellation_handle();
+        let parent_deadline = propagated.and_then(|p| p.deadline);
         let asked_to_wait = request.wait_for_ready();
         let (mut metadata, mut extensions, ()) = request.into_parts();
         // The request as it came, to hand back: its parts, with its
@@ -391,7 +406,7 @@ impl ChannelShared {
             self.start();
             // Waking the channel starts its resolver.
             self.commands.push(Command::ExitIdle);
-            let deadline = deadline_of(&metadata, self.default_timeout);
+            let deadline = deadline_of(&metadata, self.default_timeout, parent_deadline);
             let closes = self.closes.get();
             let resolved = async {
                 loop {
@@ -424,7 +439,7 @@ impl ChannelShared {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let deadline = deadline_of(&metadata, default_timeout);
+        let deadline = deadline_of(&metadata, default_timeout, parent_deadline);
         // A connection steered to one core never waits for ready, whatever
         // the call or its config ask: its caller sends the call on the
         // ordinary connection instead.
@@ -1094,8 +1109,13 @@ async fn bounded<T>(
 }
 
 /// The call's deadline: from `grpc-timeout` in its metadata (written by
-/// `Request::set_timeout`), or the endpoint's default, whichever is sooner.
-fn deadline_of(metadata: &MetadataMap, default: Option<Duration>) -> Option<Instant> {
+/// `Request::set_timeout`), or the endpoint's default, whichever is sooner;
+/// and never later than the `parent` deadline it was propagated.
+fn deadline_of(
+    metadata: &MetadataMap,
+    default: Option<Duration>,
+    parent: Option<Instant>,
+) -> Option<Instant> {
     let requested = metadata
         .get("grpc-timeout")
         .and_then(|v| crate::timeout::decode_timeout(v.as_encoded_bytes()));
@@ -1103,7 +1123,11 @@ fn deadline_of(metadata: &MetadataMap, default: Option<Duration>) -> Option<Inst
         (Some(asked), Some(default)) => Some(asked.min(default)),
         (asked, default) => asked.or(default),
     };
-    timeout.map(|t| later(rt::now(), t))
+    let own = timeout.map(|t| later(rt::now(), t));
+    match (own, parent) {
+        (Some(own), Some(parent)) => Some(own.min(parent)),
+        (own, parent) => own.or(parent),
+    }
 }
 
 /// Sets a stream's `grpc-timeout` to the time left until the call's

@@ -447,7 +447,8 @@ impl Channel {
     /// When a call with `request` must end, by its own timeout and the
     /// endpoint's default.
     pub(crate) fn deadline_of(&self, request: &Request<()>) -> Option<std::time::Instant> {
-        self.shared.deadline_of(request.metadata())
+        self.shared
+            .deadline_of(request.metadata(), request.propagated().and_then(|p| p.deadline))
     }
 
     async fn open_unobserved(

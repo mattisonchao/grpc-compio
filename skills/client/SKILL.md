@@ -195,6 +195,7 @@ let reply = client.say_hello(request).await;
 
 - The deadline is the shorter of `Request::set_timeout` and `Endpoint::timeout` (for a balanced list, the first endpoint's). It covers waiting for a connection too, so a wait-for-ready call ends with `DeadlineExceeded`, not forever.
 - Without wait-for-ready, a call fails fast while the channel is in `TransientFailure`.
+- In a handler, `request.propagate_from(&incoming)` makes the outgoing call a child of the call being served (gRPC C++ `ClientContext::FromServerContext`): it ends by the parent's deadline if that is sooner, and is cancelled when the parent is cancelled (client reset, lost connection, deadline passed), even on another task or core. A parent that ends normally cancels nothing. `propagate_from_with(&incoming, PropagationOptions::new().deadline(false))` takes only what you choose.
 
 ## Which server answered
 

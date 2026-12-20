@@ -44,6 +44,7 @@ mod local_address;
 mod method_path;
 mod observer;
 mod pick_authority;
+mod propagation;
 mod proxy;
 mod resolver;
 mod retry;

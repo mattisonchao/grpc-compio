@@ -2,7 +2,7 @@
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 #[cfg(any(feature = "client", test))]
 use std::task::Poll;
 use std::task::Waker;
@@ -368,6 +368,57 @@ impl<T> Request<T> {
         handle
     }
 
+    /// Makes this client call a child of the server call `parent`, the
+    /// request a handler received, with the default
+    /// [`PropagationOptions`]: the child ends by the parent's deadline, and
+    /// is cancelled when the parent is. As gRPC C++
+    /// `ClientContext::FromServerContext`.
+    ///
+    /// ```rust
+    /// use std::time::Duration;
+    /// use grpc_compio::Request;
+    ///
+    /// // In a handler, `incoming` is the request it was called with.
+    /// # let incoming = Request::new(());
+    /// let mut outgoing = Request::new("ask the backend");
+    /// outgoing.set_timeout(Duration::from_secs(1));
+    /// outgoing.propagate_from(&incoming);
+    /// ```
+    pub fn propagate_from<U>(&mut self, parent: &Request<U>) {
+        self.propagate_from_with(parent, PropagationOptions::default());
+    }
+
+    /// Makes this client call a child of the server call `parent`, taking
+    /// what `options` say from it. Replaces what an earlier call set.
+    ///
+    /// - Deadline: the child's deadline is the earlier of its own (its
+    ///   [`set_timeout`](Self::set_timeout) or the endpoint's default, from
+    ///   when it starts) and the parent's. One already past fails the child
+    ///   `DeadlineExceeded` without sending it.
+    /// - Cancellation: when the parent call is cancelled (the client reset
+    ///   it, its connection was lost, or its deadline passed), every child
+    ///   propagated from it is cancelled, on whatever task or core it runs.
+    ///   A child started after that fails `Cancelled` at once. A parent
+    ///   that ends normally cancels nothing.
+    ///
+    /// A `parent` that is not a server call's request has nothing to give:
+    /// the call goes on as if this was never called.
+    pub fn propagate_from_with<U>(&mut self, parent: &Request<U>, options: PropagationOptions) {
+        let deadline = options.deadline.then(|| parent.deadline()).flatten();
+        let call = options
+            .cancellation
+            .then(|| parent.extensions.get::<ParentCall>().cloned())
+            .flatten();
+        self.extensions.insert(Propagated { deadline, call });
+    }
+
+    /// What [`propagate_from_with`](Self::propagate_from_with) took from the
+    /// parent call, if it was called.
+    #[cfg(any(feature = "client", test))]
+    pub(crate) fn propagated(&self) -> Option<&Propagated> {
+        self.extensions.get::<Propagated>()
+    }
+
     /// Takes the handle out of the extensions, if one was ever requested.
     #[cfg(any(feature = "client", test))]
     pub(crate) fn remove_cancellation_handle(&mut self) -> Option<CancellationHandle> {
@@ -492,6 +543,125 @@ impl CancellationHandle {
             }
         })
     }
+}
+
+/// What a child call takes from its parent server call: see
+/// [`Request::propagate_from_with`]. The default propagates the deadline
+/// and cancellation, as gRPC C++ `GRPC_PROPAGATE_DEFAULTS`.
+///
+/// ```rust
+/// use grpc_compio::PropagationOptions;
+///
+/// let options = PropagationOptions::new().deadline(false);
+/// assert!(!options.is_deadline_propagated());
+/// assert!(options.is_cancellation_propagated());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PropagationOptions {
+    deadline: bool,
+    cancellation: bool,
+}
+
+impl Default for PropagationOptions {
+    fn default() -> Self {
+        Self {
+            deadline: true,
+            cancellation: true,
+        }
+    }
+}
+
+impl PropagationOptions {
+    /// The deadline and cancellation both propagate.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the child ends by the parent's deadline. As gRPC C++
+    /// `enable_deadline_propagation` / `disable_deadline_propagation`.
+    pub fn deadline(mut self, propagate: bool) -> Self {
+        self.deadline = propagate;
+        self
+    }
+
+    /// Whether the parent's cancellation cancels the child. As gRPC C++
+    /// `enable_cancellation_propagation` /
+    /// `disable_cancellation_propagation`.
+    pub fn cancellation(mut self, propagate: bool) -> Self {
+        self.cancellation = propagate;
+        self
+    }
+
+    /// Whether the deadline propagates.
+    pub fn is_deadline_propagated(&self) -> bool {
+        self.deadline
+    }
+
+    /// Whether cancellation propagates.
+    pub fn is_cancellation_propagated(&self) -> bool {
+        self.cancellation
+    }
+}
+
+/// A server call, as its children see it: the server cancels it when the
+/// call ends cancelled, which cancels every child adopted by it. The server
+/// puts one in each request's extensions.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ParentCall(Arc<Mutex<Children>>);
+
+/// The children of a [`ParentCall`]. Held weakly: a child that has ended
+/// needs no cancelling.
+#[derive(Debug, Default)]
+struct Children {
+    cancelled: bool,
+    handles: Vec<Weak<CancelState>>,
+}
+
+impl ParentCall {
+    fn children(&self) -> std::sync::MutexGuard<'_, Children> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Cancels the child `handle` belongs to when this call is cancelled.
+    /// `false` when it already was: the child must not start.
+    #[cfg(any(feature = "client", test))]
+    pub(crate) fn adopt(&self, handle: &CancellationHandle) -> bool {
+        let mut children = self.children();
+        if children.cancelled {
+            return false;
+        }
+        // Drops the children that have ended before the list grows, so a
+        // long call making many short ones keeps a short list.
+        if children.handles.len() == children.handles.capacity() {
+            children.handles.retain(|child| child.strong_count() > 0);
+        }
+        children.handles.push(Arc::downgrade(&handle.shared));
+        true
+    }
+
+    /// The call ended cancelled: cancels its children, and those adopted
+    /// from now on.
+    #[cfg(any(feature = "server", test))]
+    pub(crate) fn cancel(&self) {
+        let handles = {
+            let mut children = self.children();
+            children.cancelled = true;
+            std::mem::take(&mut children.handles)
+        };
+        for shared in handles.iter().filter_map(Weak::upgrade) {
+            CancellationHandle { shared }.cancel();
+        }
+    }
+}
+
+/// What a child call took from its parent server call.
+#[derive(Debug, Clone)]
+#[cfg_attr(not(feature = "client"), allow(dead_code))]
+pub(crate) struct Propagated {
+    /// The parent's deadline.
+    pub(crate) deadline: Option<Instant>,
+    /// The parent, to cancel the child with it.
+    pub(crate) call: Option<ParentCall>,
 }
 
 /// When the server took a call's request head: the start of its deadline
@@ -643,5 +813,61 @@ mod tests {
         let remote = handle.clone();
         std::thread::spawn(move || remote.cancel()).join().unwrap();
         assert!(handle.is_cancelled());
+    }
+
+    #[test]
+    fn propagation_options_default_to_both() {
+        let options = PropagationOptions::new();
+        assert_eq!(options, PropagationOptions::default());
+        assert!(options.is_deadline_propagated());
+        assert!(options.is_cancellation_propagated());
+        let none = options.deadline(false).cancellation(false);
+        assert!(!none.is_deadline_propagated());
+        assert!(!none.is_cancellation_propagated());
+    }
+
+    #[test]
+    fn propagating_from_a_client_request_takes_nothing() {
+        let mut child = Request::new(());
+        child.propagate_from(&Request::new(1));
+        let taken = child.propagated().unwrap();
+        assert!(taken.deadline.is_none());
+        assert!(taken.call.is_none());
+    }
+
+    #[test]
+    fn propagating_takes_what_the_options_say() {
+        let at = Instant::now();
+        let mut parent = Request::new(());
+        parent.set_deadline(at);
+        parent.extensions_mut().insert(ParentCall::default());
+        let mut child = Request::new(());
+        child.propagate_from(&parent);
+        assert_eq!(child.propagated().unwrap().deadline, Some(at));
+        assert!(child.propagated().unwrap().call.is_some());
+        let only_cancel = PropagationOptions::new().deadline(false);
+        child.propagate_from_with(&parent, only_cancel);
+        assert!(child.propagated().unwrap().deadline.is_none());
+        assert!(child.propagated().unwrap().call.is_some());
+        let only_deadline = PropagationOptions::new().cancellation(false);
+        child.propagate_from_with(&parent, only_deadline);
+        assert_eq!(child.propagated().unwrap().deadline, Some(at));
+        assert!(child.propagated().unwrap().call.is_none());
+    }
+
+    #[test]
+    fn a_cancelled_parent_cancels_its_live_children_and_refuses_new_ones() {
+        let parent = ParentCall::default();
+        let live = CancellationHandle::default();
+        assert!(parent.adopt(&live));
+        // Ended children are dropped as the list grows.
+        for _ in 0..16 {
+            assert!(parent.adopt(&CancellationHandle::default()));
+        }
+        assert!(parent.children().handles.len() < 16);
+        parent.cancel();
+        assert!(live.is_cancelled());
+        assert!(parent.children().handles.is_empty());
+        assert!(!parent.adopt(&CancellationHandle::default()));
     }
 }

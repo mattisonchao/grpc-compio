@@ -154,7 +154,9 @@ mod util;
 
 pub use connectivity::ConnectivityState;
 pub use extensions::GrpcMethod;
-pub use request::{CancellationHandle, IntoRequest, IntoStreamingRequest, Request};
+pub use request::{
+    CancellationHandle, IntoRequest, IntoStreamingRequest, PropagationOptions, Request,
+};
 pub use response::Response;
 pub use status::{Code, ConnectError, Status, TimeoutExpired};
 

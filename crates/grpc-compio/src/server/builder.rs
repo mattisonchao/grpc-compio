@@ -20,7 +20,7 @@ use super::owner::queue::ConcurrencyLimit;
 use super::stream::ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
-use crate::request::{CallArrived, ConnectInfo};
+use crate::request::{CallArrived, ConnectInfo, ParentCall};
 use crate::routing::{Core, Placement, Router as RouteRouter};
 #[cfg(compio_sim)]
 use crate::rt::sim::fault::Act;
@@ -1609,18 +1609,34 @@ struct Route {
     call_type: Option<CallType>,
 }
 
+/// Cancels the children of a call when dropped, unless emptied first.
+struct CancelChildren(Option<ParentCall>);
+
+impl Drop for CancelChildren {
+    fn drop(&mut self) {
+        if let Some(parent) = self.0.take() {
+            parent.cancel();
+        }
+    }
+}
+
 /// One call, from the handler's start to the status going out. `_open`
 /// lives as long as the call. A handler that panics ends the call
 /// `Unknown`; then `panics` says what becomes of the panic.
 async fn run_call<S: ServerStream, G>(
     route: Route,
-    head: http::request::Parts,
+    mut head: http::request::Parts,
     state: CallState<S>,
     deadline: Option<Instant>,
     panics: (HandlerPanics, Rc<PanicSlot>),
     _open: G,
 ) {
     let method = head.uri.clone();
+    // Children the handler propagates from its request are cancelled
+    // with the call, also when this task is dropped (the server stops).
+    let parent = ParentCall::default();
+    head.extensions.insert(parent.clone());
+    let mut cancels_children = CancelChildren(Some(parent));
     let state = Rc::new(RefCell::new(state));
     let Route {
         service,
@@ -1641,6 +1657,11 @@ async fn run_call<S: ServerStream, G>(
         }
     };
     let outcome = drive(&state, deadline, handler).await;
+    if matches!(outcome, Outcome::Done(_) | Outcome::Panicked(_)) {
+        // A call that ends normally cancels nothing, as gRPC C++.
+        cancels_children.0 = None;
+    }
+    drop(cancels_children);
     let payload = match outcome {
         Outcome::Panicked(payload) => {
             state.borrow_mut().finish(Outcome::Panicked(Box::new(())));

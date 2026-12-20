@@ -3756,6 +3756,24 @@ impl<'a> core::clone::Clone for grpc_compio::GrpcMethod<'a>
 pub fn grpc_compio::GrpcMethod<'a>::clone(&self) -> Self
 impl<'a> core::fmt::Debug for grpc_compio::GrpcMethod<'a>
 pub fn grpc_compio::GrpcMethod<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::PropagationOptions
+impl grpc_compio::PropagationOptions
+pub fn grpc_compio::PropagationOptions::cancellation(self, bool) -> Self
+pub fn grpc_compio::PropagationOptions::deadline(self, bool) -> Self
+pub fn grpc_compio::PropagationOptions::is_cancellation_propagated(&self) -> bool
+pub fn grpc_compio::PropagationOptions::is_deadline_propagated(&self) -> bool
+pub fn grpc_compio::PropagationOptions::new() -> Self
+impl core::clone::Clone for grpc_compio::PropagationOptions
+pub fn grpc_compio::PropagationOptions::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::PropagationOptions
+impl core::cmp::PartialEq for grpc_compio::PropagationOptions
+pub fn grpc_compio::PropagationOptions::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::PropagationOptions
+pub fn grpc_compio::PropagationOptions::default() -> Self
+impl core::fmt::Debug for grpc_compio::PropagationOptions
+pub fn grpc_compio::PropagationOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::PropagationOptions
+impl core::marker::StructuralPartialEq for grpc_compio::PropagationOptions
 pub struct grpc_compio::Request<T>
 impl<T> grpc_compio::Request<T>
 pub fn grpc_compio::Request<T>::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
@@ -3775,6 +3793,8 @@ pub fn grpc_compio::Request<T>::metadata(&self) -> &grpc_compio::metadata::Metad
 pub fn grpc_compio::Request<T>::metadata_mut(&mut self) -> &mut grpc_compio::metadata::MetadataMap
 pub fn grpc_compio::Request<T>::new(T) -> Self
 pub fn grpc_compio::Request<T>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
+pub fn grpc_compio::Request<T>::propagate_from<U>(&mut self, &grpc_compio::Request<U>)
+pub fn grpc_compio::Request<T>::propagate_from_with<U>(&mut self, &grpc_compio::Request<U>, grpc_compio::PropagationOptions)
 pub fn grpc_compio::Request<T>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::Request<T>::set_authority(&mut self, http::uri::authority::Authority)
 pub fn grpc_compio::Request<T>::set_compression_level(&mut self, grpc_compio::codec::CompressionLevel)
