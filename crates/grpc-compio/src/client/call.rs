@@ -144,9 +144,9 @@ pub enum CallEvent<'a> {
     },
     /// The pick of an attempt named the locality of its endpoint, as gRFC
     /// A78's `grpc.lb.locality` label (xDS clusters do): told when the
-    /// attempt's stream opens. The attempts that follow an
-    /// [`AttemptEnded`](Self::AttemptEnded) are in this locality until told
-    /// otherwise; an attempt with no locality tells nothing.
+    /// attempt's stream opens, so after the
+    /// [`AttemptEnded`](Self::AttemptEnded) of the attempt before. An attempt
+    /// whose pick named no locality tells nothing.
     Locality {
         /// The locality, as `{region=..., zone=..., sub_zone=...}`.
         locality: &'a str,
