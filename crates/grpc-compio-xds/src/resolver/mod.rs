@@ -24,7 +24,7 @@ use std::rc::{Rc, Weak};
 use std::task::Poll;
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::{Locality, Registry};
+use grpc_compio::client::lb::{Hostname, Locality, Registry};
 use grpc_compio::client::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::rt;
 use serde_json::{Value, json};
@@ -372,6 +372,13 @@ fn endpoints_of(
                 .with_path(path)
                 .with_attribute(Locality::new(e.locality.0.clone(), e.locality.1))
                 .with_attribute(EndpointHealth(e.health));
+            // The hostname from EDS (or LOGICAL_DNS), for authority
+            // rewriting (gRFC A81).
+            let endpoint = if e.hostname.is_empty() {
+                endpoint
+            } else {
+                endpoint.with_attribute(Hostname(Rc::from(e.hostname.as_str())))
+            };
             match e.path.first().and_then(|p| tls.get(&**p)) {
                 Some(tls) => endpoint.with_attribute(tls.clone()),
                 None => endpoint,

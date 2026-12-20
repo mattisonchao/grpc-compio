@@ -197,7 +197,14 @@ impl PriorityNamer {
                         reasons.push(format!("{leaf}: endpoints: {e}"));
                         continue;
                     }
-                    ClusterChildren::Dns { .. } => {
+                    ClusterChildren::Dns { host, port } => {
+                        // Every endpoint takes the name looked up, with its
+                        // port, as its hostname (gRFC A81).
+                        let hostname = if host.contains(':') && !host.starts_with('[') {
+                            format!("[{host}]:{port}")
+                        } else {
+                            format!("{host}:{port}")
+                        };
                         let eps = dns
                             .get(leaf)
                             .map(|addrs| {
@@ -207,7 +214,7 @@ impl PriorityNamer {
                                         addresses: vec![*a],
                                         weight: 1,
                                         health: HealthStatus::Unknown,
-                                        hostname: String::new(),
+                                        hostname: hostname.clone(),
                                     })
                                     .collect()
                             })

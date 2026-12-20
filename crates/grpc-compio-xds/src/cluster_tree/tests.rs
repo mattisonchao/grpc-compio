@@ -220,6 +220,10 @@ fn aggregate_and_dns() {
     assert_eq!(t.endpoints.len(), 3);
     assert_eq!(&*t.endpoints[0].path[0], "dns[child0]");
     assert_eq!(&*t.endpoints[2].path[0], "e[child0]");
+    // LOGICAL_DNS endpoints take the name looked up and its port as their
+    // hostname (gRFC A81); this EDS endpoint has none.
+    let hostnames: Vec<_> = t.endpoints.iter().map(|e| e.hostname.as_str()).collect();
+    assert_eq!(hostnames, ["h:1", "h:1", ""]);
 
     assert!(
         namer
