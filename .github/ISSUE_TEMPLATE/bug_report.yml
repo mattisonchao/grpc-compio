@@ -10,7 +10,7 @@ body:
     id: version
     attributes:
       label: grpc-compio version
-      description: The version from Cargo.lock, and the companion crates involved (grpc-compio-xds, -health, ...).
+      description: The version from Cargo.lock (or the git commit), and the companion crates involved (grpc-compio-xds, -health, ...).
       placeholder: grpc-compio 0.8.0
     validations:
       required: true
@@ -35,6 +35,19 @@ body:
         - not sure
     validations:
       required: true
+  - type: textarea
+    id: sim-replay
+    attributes:
+      label: compio-sim failure (if it fails under the simulator)
+      description: |
+        For a failure under compio-sim, give what replays it: the seed and test from the failure output, the exact command, and the compio-sim and compio-dst versions from Cargo.lock. Say whether the same test fails on plain compio too.
+      placeholder: |
+        Seed and test: 1234, keepalive::pings_while_idle
+        Replay: just sim-replay 1234 keepalive::pings_while_idle
+        grpc-compio commit: 727d64c (or the release)
+        compio-sim 0.2.1, compio-dst 0.19.2-dst.1
+        Fails on plain compio too: no
+      render: text
   - type: input
     id: features
     attributes:
@@ -44,7 +57,7 @@ body:
     id: repro
     attributes:
       label: How to reproduce
-      description: The smallest code or steps that show it. A failing compio-sim seed (`COMPIO_SIM_SEED=<n>`) helps a lot. If the peer is another gRPC implementation, name it and its version.
+      description: The smallest code or steps that show it. A failing compio-sim seed helps a lot (fill in the compio-sim section above). If the peer is another gRPC implementation, name it and its version.
       render: rust
     validations:
       required: true
