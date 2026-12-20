@@ -11,6 +11,7 @@ All tasks run through [`just`](https://github.com/casey/just); `just` lists them
 | `just check` | Everything a change must pass before it lands: fmt, clippy, tests and docs on compio, and clippy and tests on compio-sim (the simulator) |
 | `just test` / `just sim-test [seeds]` | Tests on compio / on compio-sim (64 seeds by default, each run twice to check it replays) |
 | `just sim-replay <seed> [filter]` | Replay one failing simulator seed exactly |
+| `just sim-shard <first> <seeds> [args]` | Seeds `first..first+seeds` on compio-sim, each run twice; CI's deep run, sharded (add `--release` for many seeds) |
 | `just lint`, `just sim-lint`, `just doc`, `just fmt` | The individual checks |
 | `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
 | `just bench` | Benchmarks against tonic; performance changes report numbers before and after |
@@ -19,6 +20,13 @@ All tasks run through [`just`](https://github.com/casey/just); `just` lists them
 | `just release-check` | A release, locally: the full check, interop and packaging. CI runs the deep simulator run (1024 seeds, `just sim-shard`) on every push to main or a release branch, and a release publishes only a commit whose CI passed |
 
 Use the recipes rather than raw cargo commands: the simulator needs `RUSTFLAGS` and `RUSTDOCFLAGS` set to `--cfg compio_sim`, which the recipes do. Under that cfg the manifests take compio from the `compio-dst` crates (compio with the hooks compio-sim needs) instead of `compio`; the code is the same.
+
+### Running under compio-sim
+
+- **Every test body goes through `grpc_compio::rt::test`**, which runs it once on compio and once per seed on compio-sim. Library code reaches the runtime only through `grpc_compio::rt` (spawn, timers, the clock, sockets, `random_u64`, `on_the_real_disk`); its module docs say what each item does and which are settled. `rt` is `#[doc(hidden)]` and not a stable API.
+- **A failure prints its seed.** `just sim-replay <seed> <test>` reruns exactly that run. A replay mismatch (`COMPIO_SIM_CHECK_DETERMINISM`, which `sim-test` and `sim-shard` set) means something outside the seed decided the run: an escape to the real OS, a thread, or the wall clock.
+- **No escapes:** sockets and files through compio or `rt` (`std::net`, socket2 and `std::fs` reach the real machine and fail the run), host files through `rt::on_the_real_disk`, threads through `compio_sim::outside_simulation` or simulated cores (`PerCoreServer::start`/`wait`, not `serve_per_core`/`join`).
+- **A test that can't run on compio-sim** is gated `#[cfg(not(compio_sim))]` with a comment saying which gap keeps it off. The current gaps (threads, sockets made outside compio, kernel steering, and the dual-stack tests not yet ported) are listed in [skills/testing](skills/testing/SKILL.md#known-gaps).
 
 ## Code
 

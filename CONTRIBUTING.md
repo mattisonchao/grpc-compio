@@ -33,6 +33,32 @@ the simulator through `grpc_compio::rt::test`, which runs a test once on
 compio and once per simulator seed. A simulator failure prints its seed;
 `just sim-replay <seed> <test>` replays it exactly.
 
+### Running under compio-sim
+
+The simulator is [compio-sim](https://github.com/mattisonchao/compio-sim),
+enabled with `--cfg compio_sim` (the `sim-*` recipes set it and build into
+`target/sim`). It runs each test on one thread with a seeded scheduler,
+virtual time and simulated machines, so a seed reproduces a failure exactly.
+
+```sh
+just sim-test                          # 64 seeds per test, each run twice
+just sim-replay 17 keepalive           # seed 17 of the tests matching "keepalive"
+just sim-shard 0 200 --release         # seeds 0..200, as CI's deep run does
+```
+
+- Write the test body with `grpc_compio::rt::test`, and use `rt::spawn`,
+  `rt::sleep`, `rt::timeout` and `rt::now` rather than compio's or std's, so
+  the same test runs on both runtimes.
+- Make sockets and files through compio or `rt`, never `std::net`, socket2
+  or `std::fs`: on compio-sim those reach the real machine and fail the run.
+  Files that belong to the host go through `rt::on_the_real_disk`.
+- If a test can't run on compio-sim, gate it with `#[cfg(not(compio_sim))]`
+  and say why in a comment.
+
+[skills/testing](skills/testing/SKILL.md) has the details: the environment
+variables, a test that branches per runtime, replaying a failure, and what
+compio-sim doesn't simulate yet.
+
 The interop run needs Go, Docker (for gRPC C++), and cmake with a C++ compiler
 (for grpc-rust); [interop/README.md](interop/README.md) says how to build the
 peers and run single cases. Run it when you change anything on the wire.
