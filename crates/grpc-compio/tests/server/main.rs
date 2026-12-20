@@ -26,9 +26,8 @@ mod interceptor;
 mod layers;
 mod observer;
 mod observer_events;
-mod one_server_per_core;
-
 mod one_core;
+mod one_server_per_core;
 mod overload;
 mod per_core;
 mod ping_enforcement;

@@ -134,7 +134,7 @@ fn a_handler_reads_its_call() {
 #[test]
 fn every_kind_of_call_refuses_an_encoding_it_does_not_accept() {
     rt::test(|| async {
-        for method in ["Unary", "Stream", "Bidi"] {
+        for method in ["Unary", "Look", "Stream", "Bidi"] {
             let extra = [("grpc-encoding", "gzip")];
             let answer = kinds(method, &extra, framed_msg(&msg("x"))).await;
             assert_eq!(answer.code(), Code::Unimplemented, "{method}");
@@ -155,6 +155,17 @@ fn a_single_request_method_needs_its_message() {
                 "no request message, where the method takes one"
             );
         }
+    });
+}
+
+/// A client-streaming handler that fails on a message it can't decode
+/// ends the call with that status.
+#[test]
+fn a_client_streaming_handler_error_ends_the_call() {
+    rt::test(|| async {
+        // Field 1, length-delimited, longer than what follows.
+        let answer = kinds("Look", &[], framed(&[0x0a, 0x09, b'x'])).await;
+        assert_eq!(answer.code(), Code::Internal, "{:?}", answer.status());
     });
 }
 
