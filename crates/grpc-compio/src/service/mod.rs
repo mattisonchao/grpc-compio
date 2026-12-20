@@ -15,6 +15,8 @@ mod interceptor;
 mod layer;
 mod observer;
 mod propagator;
+#[cfg(test)]
+mod service_tests;
 
 #[cfg(feature = "client")]
 pub(crate) use self::client_layer::{CallTarget, ClientLayers};

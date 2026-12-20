@@ -1,0 +1,253 @@
+//! The service plumbing on its own: layer chains and their `Debug`, a
+//! layer that panics before its future exists, panic payloads, observer
+//! defaults, and a server's observer with channelz alone.
+
+use std::future::Future;
+
+use super::*;
+use crate::{Code, Status, rt};
+
+/// A subscriber that wants every event, so the fields of `error!` are built.
+pub(super) struct Everything;
+
+impl tracing::Subscriber for Everything {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, _: &tracing::Event<'_>) {}
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// A panic payload that is neither `&str` nor `String` has no message.
+#[test]
+fn a_panic_payload_without_text() {
+    assert_eq!(panic_message(&5u8), "(not a string)");
+    assert_eq!(panic_message(&"boom"), "boom");
+}
+
+/// The kind of a method follows from which side streams.
+#[test]
+fn call_types_follow_the_streaming_sides() {
+    assert_eq!(CallType::new(false, false), CallType::Unary);
+    assert_eq!(CallType::new(true, false), CallType::ClientStreaming);
+    assert_eq!(CallType::new(false, true), CallType::ServerStreaming);
+    assert_eq!(CallType::new(true, true), CallType::BidiStreaming);
+}
+
+/// An observer and a span that override nothing optional.
+struct Plain;
+
+impl CallObserver for Plain {
+    type Span = Plain;
+
+    fn on_start(&self, _: &CallInfo<'_>) -> Plain {
+        Plain
+    }
+}
+
+impl CallSpan for Plain {
+    fn on_end(self, _: &Status, _: std::time::Duration) {}
+}
+
+/// The optional observer and span methods do nothing by default.
+#[test]
+fn observer_and_span_defaults_do_nothing() {
+    Plain.on_overload(OverloadEvent::ConnectionRefused { peer: None });
+    Plain.on_locality("us-east");
+    Plain.on_transparent_retry();
+}
+
+/// An intercepted service and a layered one show what they wrap.
+#[test]
+fn wrappers_show_their_inner_service() {
+    let intercepted = InterceptedService::new("svc", ());
+    assert_eq!(
+        format!("{intercepted:?}"),
+        "InterceptedService { inner: \"svc\", .. }"
+    );
+    #[cfg(feature = "server")]
+    {
+        let layered = Layered::new("svc", 7u8);
+        assert_eq!(*layered.inner(), "svc");
+        assert_eq!(*layered.layer(), 7);
+        assert_eq!(format!("{layered:?}"), "Layered { inner: \"svc\", .. }");
+    }
+}
+
+#[cfg(feature = "client")]
+mod client {
+    use std::pin::Pin;
+    use std::rc::Rc;
+
+    use super::super::client_layer::DynClientLayer;
+    use super::*;
+    use crate::Request;
+    use crate::client::ClientStream;
+
+    /// Fails every call it opens `Unavailable`.
+    struct Refusing;
+
+    impl CallTarget for Refusing {
+        fn open<'a>(
+            &'a self,
+            _: &'a str,
+            _: Request<()>,
+            _: usize,
+        ) -> Pin<Box<dyn Future<Output = Result<ClientStream, Status>> + 'a>> {
+            Box::pin(async { Err(Status::unavailable("refused")) })
+        }
+    }
+
+    /// Panics while making its future, before any of it runs.
+    struct PanicsAtOnce(bool);
+
+    impl ClientLayer for PanicsAtOnce {
+        fn call<'a>(
+            &'a self,
+            path: &'a str,
+            request: Request<()>,
+            next: ClientNext<'a>,
+        ) -> impl Future<Output = Result<ClientStream, Status>> + 'a {
+            if self.0 {
+                panic!("the layer panicked at once");
+            }
+            next.run(path, request)
+        }
+    }
+
+    /// The layers count themselves in `Debug`.
+    #[test]
+    fn client_layers_debug_counts() {
+        let mut layers = ClientLayers::default();
+        assert_eq!(format!("{layers:?}"), "0");
+        layers.push(PanicsAtOnce(false));
+        assert_eq!(format!("{layers:?}"), "1");
+    }
+
+    /// A layer that panics before its future exists fails the call
+    /// `Unknown`, and the panic is logged.
+    #[test]
+    fn a_layer_panicking_at_once_fails_the_call() {
+        rt::test(|| async {
+            let layers: Vec<Rc<dyn DynClientLayer>> =
+                vec![Rc::new(PanicsAtOnce(false)), Rc::new(PanicsAtOnce(true))];
+            let next = ClientNext::new(&layers, &Refusing, 1024);
+            assert_eq!(
+                format!("{next:?}"),
+                "ClientNext { layers: 2, max_response_size: 1024, .. }"
+            );
+            let _log = tracing::subscriber::set_default(Everything);
+            let err = next
+                .run("/pkg.Svc/Get", Request::new(()))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::Unknown);
+            assert_eq!(err.message(), HANDLER_PANICKED);
+        });
+    }
+}
+
+#[cfg(feature = "server")]
+mod server {
+    use std::pin::Pin;
+
+    use super::*;
+    use crate::channelz::Channelz;
+    use crate::server::{Call, DynService};
+
+    /// Answers every call OK.
+    struct Answers;
+
+    impl DynService for Answers {
+        fn call<'a>(&'a self, _: Call) -> Pin<Box<dyn Future<Output = Status> + 'a>> {
+            Box::pin(async { Status::ok("") })
+        }
+
+        fn call_type(&self, _: &str) -> Option<CallType> {
+            None
+        }
+    }
+
+    /// Passes every call on.
+    struct Pass;
+
+    impl Layer for Pass {
+        async fn call(&self, call: Call, next: Next<'_>) -> Status {
+            next.run(call).await
+        }
+    }
+
+    /// The layers and the rest of a call's way count their layers in `Debug`.
+    #[test]
+    fn server_layers_debug_counts() {
+        let mut layers = ServerLayers::default();
+        assert_eq!(format!("{layers:?}"), "0");
+        layers.push(Pass);
+        assert_eq!(format!("{layers:?}"), "1");
+        let next = Next::new(layers.get().unwrap(), &Answers);
+        assert_eq!(format!("{next:?}"), "Next { layers: 1, .. }");
+    }
+
+    /// The head of a call to `/pkg.Svc/Get`.
+    fn head() -> http::request::Parts {
+        http::Request::builder()
+            .uri("/pkg.Svc/Get")
+            .body(())
+            .unwrap()
+            .into_parts()
+            .0
+    }
+
+    /// An observer with channelz alone follows a call without spans: its
+    /// messages, its end, a cancelled end, and a call dropped unended.
+    #[test]
+    fn channelz_alone_follows_calls_without_spans() {
+        rt::test(|| async {
+            let channelz = Channelz::new();
+            let mut observer = Observer::default();
+            observer.set_channelz(&channelz);
+            observer.serve(None);
+            assert_eq!(
+                format!("{observer:?}"),
+                "Observer { user: 0, channelz: true }"
+            );
+            let socket = observer.open_socket(None, None);
+
+            let call = observer
+                .start(&mut head(), None, None, socket.as_ref())
+                .unwrap();
+            call.received(b"hi", 7);
+            call.request_end();
+            call.sent(Some(b"hi"), 7);
+            call.end(&Status::ok(""));
+
+            let call = observer.start(&mut head(), None, None, None).unwrap();
+            call.end_cancelled(&Status::cancelled("gone"));
+
+            let call = observer.start(&mut head(), None, None, None).unwrap();
+            drop(call);
+
+            let servers = channelz.servers(0, 0).await;
+            let calls = &servers.items[0].calls;
+            assert_eq!((calls.started, calls.succeeded, calls.failed), (3, 1, 2));
+        });
+    }
+
+    /// A user observer sees a response sent without its plain bytes.
+    #[test]
+    fn a_span_sees_a_message_sent_without_its_bytes() {
+        rt::test(|| async {
+            let mut observer = Observer::default();
+            observer.add(Plain);
+            let call = observer.start(&mut head(), None, None, None).unwrap();
+            call.sent(None, 7);
+            call.end(&Status::ok(""));
+        });
+    }
+}

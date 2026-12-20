@@ -290,4 +290,19 @@ mod tests {
             "on_request"
         );
     }
+
+    /// A hook that panics is logged, and its first payload kept.
+    #[test]
+    fn a_panicking_hook_is_logged_and_kept() {
+        let mut slot = None;
+        let status =
+            tracing::subscriber::with_default(super::super::service_tests::Everything, || {
+                guard::<()>(&mut slot, || panic!("the hook panicked"))
+            })
+            .unwrap_err();
+        assert_eq!(status.code(), Code::Unknown);
+        assert_eq!(status.message(), HANDLER_PANICKED);
+        let payload = slot.unwrap();
+        assert_eq!(panic_message(payload.as_ref()), "the hook panicked");
+    }
 }
