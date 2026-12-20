@@ -314,6 +314,22 @@ pub struct UpstreamTls {
     /// The server's certificate must have a SAN that matches one of these;
     /// empty means any.
     pub san_matchers: Vec<StringMatcher>,
+    /// The SNI to send, if not empty ([gRFC A101]); at most 255 characters.
+    ///
+    /// [gRFC A101]: https://github.com/grpc/proposal/blob/master/A101-SNI-setting-and-SNI-SAN-validation.md
+    pub sni: String,
+    /// Sends the endpoint's hostname (from EDS, or the LOGICAL_DNS name),
+    /// without its port, as SNI when it has one, before [`sni`](Self::sni)
+    /// ([gRFC A101]).
+    ///
+    /// [gRFC A101]: https://github.com/grpc/proposal/blob/master/A101-SNI-setting-and-SNI-SAN-validation.md
+    pub auto_host_sni: bool,
+    /// Checks the server's certificate for a DNS SAN matching the SNI sent,
+    /// instead of [`san_matchers`](Self::san_matchers), when an SNI was sent
+    /// ([gRFC A101]).
+    ///
+    /// [gRFC A101]: https://github.com/grpc/proposal/blob/master/A101-SNI-setting-and-SNI-SAN-validation.md
+    pub auto_sni_san_validation: bool,
 }
 
 /// Where trusted root certificates come from.
@@ -840,10 +856,22 @@ fn validate_transport_socket(
         )?));
     }
     let roots = roots.ok_or_else(|| ValidationError::new("no root certificate provider"))?;
+    // gRFC A101, unless GRPC_EXPERIMENTAL_XDS_SNI is false (as in C++).
+    let (sni, auto_host_sni, auto_sni_san_validation) = if ctx.ignore_sni {
+        (String::new(), false, false)
+    } else {
+        if tls.sni.len() > 255 {
+            bail!("sni must be at most 255 characters");
+        }
+        (tls.sni, tls.auto_host_sni, tls.auto_sni_san_validation)
+    };
     Ok(Some(UpstreamTls {
         roots,
         identity,
         san_matchers,
+        sni,
+        auto_host_sni,
+        auto_sni_san_validation,
     }))
 }
 
@@ -874,6 +902,7 @@ pub(crate) mod tests {
             certificate_providers: ["roots".to_owned(), "id".to_owned()].into(),
             trusted_xds_server: false,
             experiments: crate::resource::experiments::Experiments::all(),
+            ignore_sni: false,
         }
     }
 
@@ -1258,18 +1287,68 @@ pub(crate) mod tests {
     }
 
     fn tls(common: tls_pb::CommonTlsContext) -> cluster_pb::Cluster {
+        upstream(tls_pb::UpstreamTlsContext {
+            common_tls_context: Some(common),
+            ..Default::default()
+        })
+    }
+
+    fn upstream(u: tls_pb::UpstreamTlsContext) -> cluster_pb::Cluster {
         let mut c = eds_cluster("c", "");
         c.transport_socket = Some(core_pb::TransportSocket {
             name: "envoy.transport_sockets.tls".into(),
             config_type: Some(core_pb::transport_socket::ConfigType::TypedConfig(any(
                 UPSTREAM_TLS_TYPE,
-                &tls_pb::UpstreamTlsContext {
-                    common_tls_context: Some(common),
-                    ..Default::default()
-                },
+                &u,
             ))),
         });
         c
+    }
+
+    // gRFC A101.
+    #[test]
+    fn upstream_tls_sni() {
+        let with = |sni: &str| {
+            upstream(tls_pb::UpstreamTlsContext {
+                common_tls_context: Some(with_roots("roots")),
+                sni: sni.into(),
+                auto_host_sni: true,
+                auto_sni_san_validation: true,
+                ..Default::default()
+            })
+        };
+        let t = check(with("a.example")).unwrap().upstream_tls.unwrap();
+        assert_eq!(
+            (t.sni.as_str(), t.auto_host_sni, t.auto_sni_san_validation),
+            ("a.example", true, true)
+        );
+        // At most 255 characters.
+        assert_eq!(
+            check(with(&"a".repeat(255)))
+                .unwrap()
+                .upstream_tls
+                .unwrap()
+                .sni
+                .len(),
+            255
+        );
+        check_err(with(&"a".repeat(256)), "sni must be at most 255 characters");
+        // GRPC_EXPERIMENTAL_XDS_SNI=false: ignored, even too long.
+        let off = DecodeContext {
+            ignore_sni: true,
+            ..ctx()
+        };
+        let bytes = with(&"a".repeat(256)).encode_to_vec();
+        let t = decode(&bytes, &off)
+            .unwrap()
+            .1
+            .unwrap()
+            .upstream_tls
+            .unwrap();
+        assert_eq!(
+            (t.sni.as_str(), t.auto_host_sni, t.auto_sni_san_validation),
+            ("", false, false)
+        );
     }
 
     fn provider(name: &str) -> tls_pb::CertificateProviderPluginInstance {

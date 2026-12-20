@@ -16,7 +16,7 @@ use std::time::Duration;
 use grpc_compio::authz::StringMatch;
 use grpc_compio::transport::{
     CertificateProvider, ClientTlsConfig, KeyMaterial, PemFileWatcher, SanMatchers,
-    ServerTlsConfig, ServerTransportSecurity, TransportSecurity,
+    ServerTlsConfig, ServerTransportSecurity, SubjectAltNames, TransportSecurity,
 };
 
 use crate::bootstrap::Bootstrap;
@@ -90,9 +90,18 @@ impl Providers {
     /// The client TLS of a cluster (gRFC A29): the roots and optional
     /// identity from the bootstrap's providers, and the server's
     /// certificate checked by the SAN matchers instead of the host name.
+    ///
+    /// `sni` is the SNI to send (gRFC A101, see [`sni_for`]); with
+    /// `auto_sni_san_validation` the certificate needs a DNS SAN matching
+    /// it instead. Without one, no SNI is sent, unless
+    /// `channel_authority_sni` (the revert switch
+    /// `GRPC_USE_CHANNEL_AUTHORITY_IF_NO_SNI_APPLICABLE`) sends the channel's
+    /// host as before; that host is never checked.
     pub(crate) fn client_tls(
         &self,
         tls: &crate::resource::cluster::UpstreamTls,
+        sni: Option<&str>,
+        channel_authority_sni: bool,
     ) -> Result<TransportSecurity, String> {
         use crate::resource::cluster::RootCerts;
         // System roots are gRPC's default roots (the OS trust store, unless
@@ -116,9 +125,71 @@ impl Providers {
         let matchers = SanMatchers::new(tls.san_matchers.iter().map(san_matcher));
         let config = ClientTlsConfig::new()
             .certificate_provider(combined)
-            .default_roots(system)
-            .server_name_check(matchers);
+            .default_roots(system);
+        // With auto_sni_san_validation but no SNI sent, the SAN matchers
+        // apply, as gRFC A101 says. gRPC C++ master (xds_credentials.cc,
+        // XdsCertificateVerifier) matches against an empty SNI instead,
+        // which rejects every certificate.
+        let config = match sni {
+            Some(sni) if tls.auto_sni_san_validation => config
+                .domain_name(sni)
+                .server_name_check(SniCheck(sni.to_owned())),
+            Some(sni) => config.domain_name(sni).server_name_check(matchers),
+            None => config
+                .server_name_check(matchers)
+                .send_sni(channel_authority_sni),
+        };
         TransportSecurity::new(config).map_err(|e| e.to_string())
+    }
+}
+
+/// The SNI an endpoint with `hostname` (empty if none) sends (gRFC A101):
+/// the hostname without its port with `auto_host_sni`, else the cluster's
+/// `sni`, else none.
+pub(crate) fn sni_for<'a>(
+    tls: &'a crate::resource::cluster::UpstreamTls,
+    hostname: &'a str,
+) -> Option<&'a str> {
+    if tls.auto_host_sni && !hostname.is_empty() {
+        return Some(host_of(hostname));
+    }
+    (!tls.sni.is_empty()).then_some(tls.sni.as_str())
+}
+
+/// The host of `host:port`, `[v6]:port` or a bare host, as gRPC C++'s
+/// `SplitHostPort`.
+fn host_of(hostname: &str) -> &str {
+    if let Some(rest) = hostname.strip_prefix('[')
+        && let Some((host, _)) = rest.split_once(']')
+    {
+        return host;
+    }
+    match hostname.split_once(':') {
+        Some((host, port)) if !port.contains(':') => host,
+        _ => hostname,
+    }
+}
+
+/// gRFC A101's SAN check against the SNI sent: a DNS SAN equal to it,
+/// ignoring case, or a wildcard (`*.example.com`) standing for its first
+/// label, as gRPC C++ checks it.
+#[derive(Debug)]
+struct SniCheck(String);
+
+impl grpc_compio::transport::ServerNameCheck for SniCheck {
+    fn check(&self, names: &SubjectAltNames) -> bool {
+        names.dns_names().iter().any(|dns| {
+            dns.eq_ignore_ascii_case(&self.0)
+                || dns.strip_prefix('*').is_some_and(|suffix| {
+                    suffix.starts_with('.')
+                        && self.0.len() > suffix.len()
+                        && self.0.is_char_boundary(self.0.len() - suffix.len())
+                        && {
+                            let (label, rest) = self.0.split_at(self.0.len() - suffix.len());
+                            rest.eq_ignore_ascii_case(suffix) && !label.contains('.')
+                        }
+                })
+        })
     }
 }
 
@@ -305,8 +376,11 @@ mod tests {
             roots: RootCerts::Provider(instance("roots")),
             identity: Some(instance("nope")),
             san_matchers: Vec::new(),
+            sni: String::new(),
+            auto_host_sni: false,
+            auto_sni_san_validation: false,
         };
-        let err = providers.client_tls(&tls).err().unwrap();
+        let err = providers.client_tls(&tls, None, false).err().unwrap();
         grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&path)).unwrap();
         assert!(err.contains("\"nope\" is not in the bootstrap"), "{err}");
     }
@@ -359,6 +433,34 @@ mod tests {
                 .err()
                 .unwrap();
             assert_eq!(err, format!("invalid refresh_interval {v}"));
+        }
+    }
+
+    #[test]
+    fn sni_follows_a101s_order() {
+        use crate::resource::cluster::UpstreamTls;
+        let tls = |sni: &str, auto_host_sni| UpstreamTls {
+            roots: crate::resource::cluster::RootCerts::System,
+            identity: None,
+            san_matchers: vec![],
+            sni: sni.into(),
+            auto_host_sni,
+            auto_sni_san_validation: false,
+        };
+        assert_eq!(sni_for(&tls("s", true), "h.example:443"), Some("h.example"));
+        assert_eq!(sni_for(&tls("s", true), ""), Some("s"));
+        assert_eq!(sni_for(&tls("s", false), "h.example:443"), Some("s"));
+        assert_eq!(sni_for(&tls("", true), ""), None);
+        assert_eq!(sni_for(&tls("", false), "h"), None);
+        for (hostname, host) in [
+            ("h.example:443", "h.example"),
+            ("h.example", "h.example"),
+            ("[::1]:443", "::1"),
+            ("[::1]", "::1"),
+            ("::1", "::1"),
+            ("[bad", "[bad"),
+        ] {
+            assert_eq!(host_of(hostname), host, "{hostname}");
         }
     }
 }
