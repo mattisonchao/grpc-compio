@@ -17,12 +17,11 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 bytes.workspace = true
+futures-channel.workspace = true
 grpc-compio = { workspace = true, features = ["client", "server", "prost", "io-uring", "polling"] }
 prost.workspace = true
 ring.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
 tokio = { workspace = true, features = ["io-util"] }
 
 [build-dependencies]

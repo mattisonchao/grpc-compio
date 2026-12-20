@@ -18,8 +18,16 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub mod pb;
-// The handshake (next) is what uses these; until it lands only tests do.
+// The credentials (next) are what use these; until they land only tests do.
+#[allow(dead_code)]
+mod handshake;
+#[allow(dead_code)]
+mod handshaker_client;
 #[allow(dead_code)]
 mod io;
 #[allow(dead_code, unused_imports)]
 mod record;
+
+#[cfg(test)]
+#[path = "../tests/support/fake_handshaker.rs"]
+mod fake_handshaker;
