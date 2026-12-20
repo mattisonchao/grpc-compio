@@ -1181,6 +1181,25 @@ fn a_hedge_still_opening_does_not_hold_up_the_first() {
     });
 }
 
+/// A call that ends while a hedged attempt is still opening drops the
+/// opening: there is no stream to reset yet.
+#[test]
+fn a_call_ended_with_a_hedge_opening_drops_it() {
+    rt::test(|| async {
+        let a = Fake::default();
+        let opens = Reopener::default();
+        let call = retrying_call(&a, hedging(2), &opens, 1 << 16);
+        call.close_send();
+        let headers = headers_of(&call);
+        wait_until("the hedge is opening", || opens.opened() == 1).await;
+        drop(headers);
+        call.abort(Status::cancelled("the caller gave up"));
+        assert_eq!(a.resets(), [Reset::Cancel]);
+        let err = call.headers().await.unwrap_err();
+        assert_eq!(err.code(), Code::Cancelled);
+    });
+}
+
 /// An attempt that fails to open counts as a failed attempt: the last one
 /// fails the call with its status.
 #[test]
