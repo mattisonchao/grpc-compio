@@ -42,11 +42,28 @@ impl PriorityNamer {
 
     /// The tree of top-level cluster `cluster` in `config`. `dns` gives
     /// the resolved addresses of LOGICAL_DNS clusters, by cluster name.
+    ///
+    /// With `GRPC_EXPERIMENTAL_PF_WEIGHTED_SHUFFLING` on (off by default, as
+    /// in gRPC C++), an endpoint's weight is its locality's weight normalized
+    /// within its priority times its own weight normalized within its
+    /// locality, in fixed point with 31 fractional bits (gRFC A113);
+    /// otherwise it is the product of the two raw weights.
     pub fn build(
         &mut self,
         config: &XdsConfig,
         cluster: &str,
         dns: &BTreeMap<String, Vec<SocketAddr>>,
+    ) -> Result<ClusterTree, String> {
+        let normalize = crate::env::enabled(crate::env::PF_WEIGHTED_SHUFFLING, false);
+        self.build_with(config, cluster, dns, normalize)
+    }
+
+    pub(crate) fn build_with(
+        &mut self,
+        config: &XdsConfig,
+        cluster: &str,
+        dns: &BTreeMap<String, Vec<SocketAddr>>,
+        normalize: bool,
     ) -> Result<ClusterTree, String> {
         let top = config
             .clusters
@@ -161,15 +178,26 @@ impl PriorityNamer {
                 let name = self.assign(leaf, &ids, &mut used);
                 assigned.insert(name.clone(), (leaf.clone(), ids));
                 let child_name: Rc<str> = Rc::from(name.as_str());
+                let usable = |e: &TreeEndpointSrc| {
+                    e.health.is_usable() || c.override_host_status.contains(&e.health)
+                };
+                let locality_sum: u64 = localities.iter().map(|(_, w, _)| u64::from(*w)).sum();
                 for (loc, weight, eps) in &localities {
                     let loc_name: Rc<str> = Rc::from(locality_name(loc).as_str());
-                    for e in eps {
-                        if !e.health.is_usable() && !c.override_host_status.contains(&e.health) {
-                            continue;
-                        }
+                    let endpoint_sum: u64 = eps
+                        .iter()
+                        .filter(|e| usable(e))
+                        .map(|e| u64::from(e.weight.max(1)))
+                        .sum();
+                    for e in eps.iter().filter(|e| usable(e)) {
+                        let endpoint_weight = if normalize {
+                            normalized_weight(*weight, locality_sum, e.weight, endpoint_sum)
+                        } else {
+                            weight.saturating_mul(e.weight)
+                        };
                         tree.endpoints.push(TreeEndpoint {
                             addresses: e.addresses.clone(),
-                            weight: weight.saturating_mul(e.weight),
+                            weight: endpoint_weight,
                             path: vec![child_name.clone()],
                             locality: (loc_name.clone(), *weight),
                             health: e.health,
@@ -221,4 +249,19 @@ fn proxy_address(
         _ => None,
     };
     address(&endpoint.metadata).or_else(|| address(&locality.metadata))
+}
+
+/// gRFC A113: an endpoint's weight as its locality's share of the priority
+/// times its share of the locality, in UQ1.31 fixed point (as gRPC C++'s CDS
+/// policy computes it). Zero weights and sums count as 1.
+pub(super) fn normalized_weight(
+    locality: u32,
+    locality_sum: u64,
+    endpoint: u32,
+    endpoint_sum: u64,
+) -> u32 {
+    const ONE: u64 = 1 << 31;
+    let share = |w: u32, sum: u64| (u64::from(w.max(1)) * ONE / sum.max(1)).min(ONE);
+    let weight = (share(locality, locality_sum) * share(endpoint, endpoint_sum)) >> 31;
+    (weight as u32).max(1)
 }

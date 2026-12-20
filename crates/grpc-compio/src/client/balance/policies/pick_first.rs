@@ -2,7 +2,8 @@
 //! every call to the first endpoint that works.
 //!
 //! Each update starts a pass over the endpoints in the resolver's order
-//! (shuffled when the config asks, gRFC A62), with the address families of
+//! (shuffled when the config asks, gRFC A62; by weight with
+//! `GRPC_EXPERIMENTAL_PF_WEIGHTED_SHUFFLING`, gRFC A113), with the address families of
 //! their first addresses interleaved (RFC 8305). The pass connects the first
 //! endpoint, and the next one each time 250 ms pass or the latest attempt
 //! fails, leaving the earlier attempts running ([`Race`]). An endpoint still
@@ -192,9 +193,7 @@ impl LoadBalancer for PickFirst {
         // gRFC A61: shuffle the endpoints, then interleave address families.
         // Each endpoint's subchannel interleaves its own addresses.
         if config.shuffle_address_list {
-            for i in (1..list.len()).rev() {
-                list.swap(i, self.rng.below(i as u64 + 1) as usize);
-            }
+            shuffle(&mut list, &mut self.rng, weighted_shuffling_enabled());
         }
         let list = interleave_by(list, |e: &EndpointState| {
             e.addresses.first().map(Family::of)
@@ -306,6 +305,43 @@ impl EndpointPicker for Selected {
 
     fn ready(&self) -> Option<&[EndpointId]> {
         Some(&self.0)
+    }
+}
+
+/// gRFC A113's weighted shuffling, behind
+/// `GRPC_EXPERIMENTAL_PF_WEIGHTED_SHUFFLING` (off by default, as in gRPC C++).
+const WEIGHTED_SHUFFLING_ENV: &str = "GRPC_EXPERIMENTAL_PF_WEIGHTED_SHUFFLING";
+
+/// Whether weighted shuffling is on. Read as gRPC C++ reads experiment
+/// variables: `true`, `yes` or `1` (in any case) turn it on; unset or any
+/// other value leaves it off.
+fn weighted_shuffling_enabled() -> bool {
+    env_flag_on(std::env::var_os(WEIGHTED_SHUFFLING_ENV).as_deref())
+}
+
+fn env_flag_on(value: Option<&std::ffi::OsStr>) -> bool {
+    value.and_then(|v| v.to_str()).is_some_and(|v| {
+        v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes") || v == "1"
+    })
+}
+
+/// Shuffles `list`: uniformly (gRFC A62), or with `weighted` by the
+/// endpoints' weights (gRFC A113), as gRPC C++ does it: each endpoint gets
+/// the key `E / weight`, with `E` exponentially distributed, and the
+/// smallest keys go first (Efraimidis-Spirakis sampling). A weight of 0
+/// counts as 1.
+fn shuffle(list: &mut Vec<EndpointState>, rng: &mut Rng, weighted: bool) {
+    if weighted {
+        let mut keyed: Vec<(f64, EndpointState)> = std::mem::take(list)
+            .into_iter()
+            .map(|e| (-(1.0 - rng.unit()).ln() / f64::from(e.weight.max(1)), e))
+            .collect();
+        keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        *list = keyed.into_iter().map(|(_, e)| e).collect();
+    } else {
+        for i in (1..list.len()).rev() {
+            list.swap(i, rng.below(i as u64 + 1) as usize);
+        }
     }
 }
 
@@ -582,5 +618,59 @@ mod tests {
             config_errors(r#"[{"pick_first": {"shuffleAddressList": 1}}]"#)[0].0,
             "loadBalancingConfig[0].pick_first.shuffleAddressList"
         );
+    }
+
+    fn weighted(weights: &[u32]) -> Vec<EndpointState> {
+        weights
+            .iter()
+            .enumerate()
+            .map(|(i, w)| EndpointState {
+                weight: *w,
+                ..endpoint(i as EndpointId + 1)
+            })
+            .collect()
+    }
+
+    /// How often each endpoint comes first over many shuffles.
+    fn firsts(weights: &[u32], is_weighted: bool) -> Vec<u32> {
+        let mut counts = vec![0; weights.len()];
+        let mut rng = Rng::new(7);
+        for _ in 0..8000 {
+            let mut list = weighted(weights);
+            shuffle(&mut list, &mut rng, is_weighted);
+            assert_eq!(list.len(), weights.len());
+            counts[list[0].id as usize - 1] += 1;
+        }
+        counts
+    }
+
+    // gRFC A113: endpoint i comes first with probability weight_i / total.
+    #[test]
+    fn weighted_shuffling_follows_the_weights() {
+        let c = firsts(&[1, 3], true);
+        assert!((5600..6400).contains(&c[1]), "{c:?}");
+        // A weight of 0 counts as 1.
+        let c = firsts(&[0, 1], true);
+        assert!((3600..4400).contains(&c[0]), "{c:?}");
+        // Unweighted, the weights don't matter.
+        let c = firsts(&[1, 3], false);
+        assert!((3600..4400).contains(&c[1]), "{c:?}");
+        // Every endpoint stays, once.
+        let mut list = weighted(&[5, 1, 2, 9]);
+        shuffle(&mut list, &mut Rng::new(1), true);
+        let mut ids: Vec<_> = list.iter().map(|e| e.id).collect();
+        ids.sort();
+        assert_eq!(ids, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn the_weighted_shuffling_variable_is_read_as_cpp_reads_it() {
+        use std::ffi::OsStr;
+        let on = |v: &str| env_flag_on(Some(OsStr::new(v)));
+        assert!(on("true") && on("TRUE") && on("Yes") && on("1"));
+        assert!(!on("false") && !on("no") && !on("0") && !on("on") && !on(""));
+        assert!(!env_flag_on(None));
+        // Unset in tests.
+        assert!(!weighted_shuffling_enabled());
     }
 }
