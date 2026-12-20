@@ -98,6 +98,7 @@ impl Sink for FileSink {
     fn write(&self, entry: GrpcLogEntry) {
         let bytes = entry.encode_to_vec();
         let Ok(len) = u32::try_from(bytes.len()) else {
+            // coverage: unreachable (an entry of 4 GiB or more; payload limits keep entries far smaller)
             return;
         };
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
