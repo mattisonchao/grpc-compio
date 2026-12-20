@@ -580,3 +580,83 @@ fn reflection_can_be_shared_across_threads() {
     fn shared<T: Clone + Send + Sync + 'static>() {}
     shared::<Reflection>();
 }
+
+/// Top-level enums, files without a package, extensions declared inside a
+/// message, and length-delimited fields of the set other than its files
+/// all index; `build_v1alpha` and `Debug` work.
+#[test]
+fn less_common_descriptor_shapes_index() {
+    use prost_types::{EnumDescriptorProto, EnumValueDescriptorProto};
+
+    let mut bare = proto("bare.proto", "", &[]);
+    bare.package = None;
+    bare.enum_type.push(EnumDescriptorProto {
+        name: Some("Color".to_owned()),
+        value: vec![EnumValueDescriptorProto {
+            name: Some("RED".to_owned()),
+            number: Some(0),
+            options: None,
+        }],
+        ..Default::default()
+    });
+    bare.message_type.push(DescriptorProto {
+        extension: vec![FieldDescriptorProto {
+            name: Some("nested_ext".to_owned()),
+            number: Some(100),
+            extendee: Some(".Host".to_owned()),
+            label: Some(Label::Optional as i32),
+            r#type: Some(Type::Int32 as i32),
+            ..Default::default()
+        }],
+        ..message("Holder")
+    });
+    bare.message_type.push(DescriptorProto {
+        extension_range: vec![prost_types::descriptor_proto::ExtensionRange {
+            start: Some(100),
+            end: Some(200),
+            options: None,
+        }],
+        ..message("Host")
+    });
+    // The set, then a length-delimited field 2 that isn't a file.
+    let mut set = as_encoded_set(&bare.encode_to_vec());
+    encode_key(2, WireType::LengthDelimited, &mut set);
+    encode_varint(3, &mut set);
+    set.extend_from_slice(b"abc");
+
+    let reflection = Builder::configure()
+        .register_encoded_file_descriptor_set(&set)
+        .build()
+        .unwrap();
+    let debug = format!("{reflection:?}");
+    assert!(debug.contains("Index"), "{debug}");
+    assert!(debug.contains("symbols: "), "{debug}");
+
+    rt::test(|| {
+        let reflection = reflection.clone();
+        async move {
+            let answers = ask_all(
+                &reflection,
+                vec![
+                    Ask::FileContainingSymbol("Color".to_owned()),
+                    Ask::FileContainingSymbol("Color.RED".to_owned()),
+                    Ask::FileContainingSymbol("Holder.nested_ext".to_owned()),
+                    Ask::FileContainingExtension(ExtensionRequest {
+                        containing_type: "Host".to_owned(),
+                        extension_number: 100,
+                    }),
+                ],
+            )
+            .await;
+            for answer in answers {
+                assert_eq!(served_names(answer), ["bare.proto"]);
+            }
+        }
+    });
+
+    let server = Builder::configure()
+        .register_encoded_file_descriptor_set(&set)
+        .build_v1alpha()
+        .unwrap();
+    let _: v1alpha::server_reflection_server::ServerReflectionServer<_> = server;
+}
