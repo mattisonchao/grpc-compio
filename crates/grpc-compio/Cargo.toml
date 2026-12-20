@@ -40,6 +40,11 @@ tls = [
 # the same name: ClientTlsConfig::with_webpki_roots, and the last fallback
 # of the default roots.
 tls-webpki-roots = ["tls", "dep:webpki-roots"]
+# TLS on rustls's aws-lc-rs provider instead of ring, as tonic's feature of
+# the same name: post-quantum hybrid key exchange (X25519MLKEM768, gRFC
+# A120) is offered first, and rustls's `fips` feature gives a FIPS build.
+# Builds aws-lc with a C compiler (CMake and Go too for FIPS).
+tls-aws-lc = ["tls", "rustls/aws_lc_rs", "tokio-rustls/aws-lc-rs"]
 # Message compression (grpc-encoding), as tonic's features of the same names.
 gzip = ["dep:flate2"]
 deflate = ["dep:flate2"]
