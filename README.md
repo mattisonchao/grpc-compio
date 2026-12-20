@@ -64,6 +64,7 @@ Linux only:
 | ✅ | Service config, name resolution, load balancing | [A21], [A24], [A61], [A62], [A42], [A58] | grpc-compio |
 | ✅ | Health checking and reflection | [A17], [A90], [A15] | grpc-compio-health, grpc-compio-reflection |
 | ✅ | TLS, credentials, pluggable authentication | [A54] | grpc-compio |
+| ✅ | Google credentials: application default, Compute Engine, service account JWT, refresh token, STS, identity tokens | — | grpc-compio-google |
 | ✅ | Authorization policies | [A43] | grpc-compio |
 | ✅ | Observability: OpenTelemetry, channelz, binary logging, ORCA | [A66], [A78], [A79], [A45], [A96], [A14], [A16], [A51] | grpc-compio-otel, grpc-compio-channelz, grpc-compio-logging, grpc-compio-orca |
 | ✅ | xDS, fault injection, RLS | [A27], [A28], [A36], [A57], [A81], [A33] | grpc-compio-xds, grpc-compio-fault, grpc-compio-rls |
