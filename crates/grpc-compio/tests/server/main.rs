@@ -27,9 +27,12 @@ mod layers;
 mod observer;
 mod observer_events;
 mod one_server_per_core;
+
+mod one_core;
 mod overload;
 mod per_core;
 mod ping_enforcement;
+mod plumbing;
 mod redirect;
 mod restart;
 mod route_by_config;
@@ -41,6 +44,7 @@ mod slow_reader;
 mod steering;
 mod steering_edge;
 mod stream_verbs;
+mod traced;
 mod trailers;
 #[path = "../common/wire.rs"]
 mod wire;
