@@ -23,7 +23,7 @@
 //! with either:
 //!
 //! ```toml
-//! grpc-compio = { version = "0.7", default-features = false, features = ["server", "prost", "io-uring", "polling"] }
+//! grpc-compio = { version = "0.8", default-features = false, features = ["server", "prost", "io-uring", "polling"] }
 //! ```
 //!
 //! # Tracing

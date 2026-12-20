@@ -46,12 +46,12 @@ Platforms: Linux (x86_64 and arm64, io_uring with a polling fallback) and macOS 
 | ✅ | Compression: gzip, deflate, zstd | — | grpc-compio |
 | ✅ | Keepalive, flow control, connection management | [A8], [A9], [A105] | grpc-compio |
 | ✅ | Retry and hedging | [A6] | grpc-compio |
-| ✅ | Service config, name resolution, load balancing | [A21], [A24], [A62], [A42], [A58] | grpc-compio |
+| ✅ | Service config, name resolution, load balancing | [A21], [A24], [A61], [A62], [A42], [A58] | grpc-compio |
 | ✅ | Health checking and reflection | [A17], [A90], [A15] | grpc-compio-health, grpc-compio-reflection |
 | ✅ | TLS, credentials, pluggable authentication | [A54] | grpc-compio |
 | ✅ | Authorization policies | [A43] | grpc-compio |
-| ✅ | Observability: OpenTelemetry, channelz, binary logging, ORCA | [A66], [A14], [A16], [A51] | grpc-compio-otel, grpc-compio-channelz, grpc-compio-logging, grpc-compio-orca |
-| ✅ | xDS, fault injection, RLS | [A27], [A28], [A36], [A33] | grpc-compio-xds, grpc-compio-fault, grpc-compio-rls |
+| ✅ | Observability: OpenTelemetry, channelz, binary logging, ORCA | [A66], [A78], [A79], [A45], [A96], [A14], [A16], [A51] | grpc-compio-otel, grpc-compio-channelz, grpc-compio-logging, grpc-compio-orca |
+| ✅ | xDS, fault injection, RLS | [A27], [A28], [A36], [A57], [A81], [A33] | grpc-compio-xds, grpc-compio-fault, grpc-compio-rls |
 | ✅ | HTTP/3 over QUIC | [G2] | grpc-compio |
 | ✅ | Interceptors, overload protection, custom transports | — | grpc-compio |
 | ⭐ | Core routing (server and client) | — | grpc-compio |
@@ -73,12 +73,19 @@ Platforms: Linux (x86_64 and arm64, io_uring with a polling fallback) and macOS 
 [A36]: https://github.com/grpc/proposal/blob/master/A36-xds-for-servers.md
 [A42]: https://github.com/grpc/proposal/blob/master/A42-xds-ring-hash-lb-policy.md
 [A43]: https://github.com/grpc/proposal/blob/master/A43-grpc-authorization-api.md
+[A45]: https://github.com/grpc/proposal/blob/master/A45-retry-stats.md
 [A51]: https://github.com/grpc/proposal/blob/master/A51-custom-backend-metrics.md
 [A54]: https://github.com/grpc/proposal/blob/master/A54-restrict-control-plane-status-codes.md
+[A57]: https://github.com/grpc/proposal/blob/master/A57-xds-client-failure-mode-behavior.md
 [A58]: https://github.com/grpc/proposal/blob/master/A58-client-side-weighted-round-robin-lb-policy.md
+[A61]: https://github.com/grpc/proposal/blob/master/A61-IPv4-IPv6-dualstack-backends.md
 [A62]: https://github.com/grpc/proposal/blob/master/A62-pick-first.md
 [A66]: https://github.com/grpc/proposal/blob/master/A66-otel-stats.md
+[A78]: https://github.com/grpc/proposal/blob/master/A78-grpc-metrics-wrr-pf-xds.md
+[A79]: https://github.com/grpc/proposal/blob/master/A79-non-per-call-metrics-architecture.md
+[A81]: https://github.com/grpc/proposal/blob/master/A81-xds-authority-rewriting.md
 [A90]: https://github.com/grpc/proposal/blob/master/A90-health-service-list-method.md
+[A96]: https://github.com/grpc/proposal/blob/master/A96-retry-otel-stats.md
 [A105]: https://github.com/grpc/proposal/blob/master/A105-max_concurrent_streams-connection-scaling.md
 [G2]: https://github.com/grpc/proposal/blob/master/G2-http3-protocol.md
 
@@ -86,12 +93,12 @@ Platforms: Linux (x86_64 and arm64, io_uring with a polling fallback) and macOS 
 
 ```toml
 [dependencies]
-grpc-compio = "0.7"
+grpc-compio = "0.8"
 compio = { version = "0.19", features = ["macros"] }
 prost = "0.14"
 
 [build-dependencies]
-grpc-compio-build = "0.7"
+grpc-compio-build = "0.8"
 ```
 
 Optional features of `grpc-compio`: `tls` (rustls), `tls-webpki-roots` (bundled Mozilla roots; implies `tls`), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use. `client` and `server` are on by default; to build one side only, set `default-features = false` and list `client` or `server` with `prost`, `io-uring` and `polling`. See [cargo features](skills/reference/cargo-features.md).

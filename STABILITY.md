@@ -7,9 +7,9 @@ How grpc-compio versions its crates, and what an upgrade can break.
 grpc-compio follows [Semantic Versioning](https://semver.org/) as Cargo
 applies it to 0.x versions:
 
-- **A minor release (0.7 → 0.8) may break the public API.** Cargo doesn't pick
-  it up on its own: `grpc-compio = "0.7"` stays on 0.7.x.
-- **A patch release (0.7.0 → 0.7.1) never breaks it.** Patches add fixes and,
+- **A minor release (0.8 → 0.9) may break the public API.** Cargo doesn't pick
+  it up on its own: `grpc-compio = "0.8"` stays on 0.8.x.
+- **A patch release (0.8.0 → 0.8.1) never breaks it.** Patches add fixes and,
   at most, new items that break nothing.
 
 The public API of each crate is tracked in `api/` (see

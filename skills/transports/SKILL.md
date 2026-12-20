@@ -132,7 +132,7 @@ The [`custom-transport`](src/custom.rs) example runs a server and a client over 
 HTTP/3 (gRFC G2) is supported with the opt-in `http3` feature, which also turns on `tls`.
 
 ```toml
-grpc-compio = { version = "0.7", features = ["http3"] }
+grpc-compio = { version = "0.8", features = ["http3"] }
 ```
 
 ```rust
