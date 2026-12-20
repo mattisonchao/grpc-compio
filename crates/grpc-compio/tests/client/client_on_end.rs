@@ -1,4 +1,4 @@
-//! `ClientStream::on_end`: a hook set by a wrapper around a channel sees
+//! `CallHook::on_end`: a hook set by a wrapper around a channel sees
 //! every call end exactly once, with the status the caller gets, or
 //! `Cancelled` when the call is dropped. Runs on compio and on
 //! compio-sim.
@@ -15,6 +15,7 @@ use grpc_compio::client::{Channel, ClientStream, Endpoint, Grpc as Client, GrpcS
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::service::CallHook;
 use grpc_compio::{Code, Request, Response, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -82,11 +83,20 @@ impl GrpcService for Recording {
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
         let stream = self.inner.call(path, request, max_response_size).await?;
-        for hook in ["first", "second"] {
-            let ends = self.ends.clone();
-            stream.on_end(move |status| ends.borrow_mut().push((hook, status.code())));
+        // Hooks end inner first: the last one attached sees the end first.
+        for hook in ["second", "first"] {
+            stream.hook(End(hook, self.ends.clone()));
         }
         Ok(stream)
+    }
+}
+
+/// Records how its call ended.
+struct End(&'static str, Ends);
+
+impl CallHook for End {
+    fn on_end(&self, status: &mut Status) {
+        self.1.borrow_mut().push((self.0, status.code()));
     }
 }
 

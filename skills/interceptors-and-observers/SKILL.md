@@ -51,7 +51,7 @@ On the client:
 Messages and compression:
 
 - A `CallHook` sees each message's plain serialized bytes: after decompression for messages that come in, before compression for messages that go out. Compression happens after the hooks, with the same bytes on the wire as without them.
-- On the server, the observer sees request messages as they arrived, before the hooks, and response messages as sent, after the hooks. On the client, taps and `on_event` see request messages after the hooks (as they go to the wire), and response messages before the hooks.
+- On the server, the observer sees request messages as they arrived, before the hooks, and response messages as sent, after the hooks. On the client, observers see request messages after the hooks (as they go to the wire), and response messages before the hooks.
 - Write options don't change what hooks see. A message sent with `WriteOptions::compression()` passes the hooks as plain bytes like any other, and goes out uncompressed with the compressed flag off. A message sent `last_message(true)` passes the hooks, then ends the request (client) or the call (server), and `on_end` runs once.
 - Messages a caller compressed itself (`Responses::send_compressed_message`, `ClientStream::send_compressed_message`) skip the hooks, as they skip the observer and taps.
 - Hooks run in the order the layers attached them for requests (outer first), and in the opposite order for responses, response headers and the end.

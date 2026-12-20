@@ -257,10 +257,6 @@ use grpc_compio::channelz::TrackedChannel as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Balanced as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::CallEvent as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::CallTap as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::lb::Attributes as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::BuildContext as _;

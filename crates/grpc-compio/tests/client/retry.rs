@@ -15,11 +15,12 @@ use common::script::*;
 use common::*;
 use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{
-    CallEvent, Channel, ClientStream, Endpoint, Grpc as Client, GrpcService, RetryStats,
+    Channel, ClientStream, Endpoint, Grpc as Client, GrpcService, RetryStats,
 };
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::server::Call;
 use grpc_compio::server::Server;
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Code, Request, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -470,9 +471,10 @@ struct Recorded {
 
 impl Recorded {
     fn new(inner: Channel) -> Self {
+        let stats = Rc::default();
         Recorded {
-            inner,
-            stats: Rc::default(),
+            inner: inner.observer(Stats(Rc::clone(&stats))),
+            stats,
         }
     }
 
@@ -491,15 +493,28 @@ impl GrpcService for Recorded {
         request: Request<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
-        let stream = self.inner.call(path, request, max_response_size).await?;
-        let stats = self.stats.clone();
-        stream.on_event(move |event| {
-            if let CallEvent::CallEnded { retry_stats } = event {
-                stats.borrow_mut().push(*retry_stats);
-            }
-        });
-        Ok(stream)
+        self.inner.call(path, request, max_response_size).await
     }
+}
+
+/// Records what each call's attempts came to.
+#[derive(Clone)]
+struct Stats(Rc<RefCell<Vec<RetryStats>>>);
+
+impl CallObserver for Stats {
+    type Span = Stats;
+
+    fn on_start(&self, _call: &CallInfo<'_>) -> Stats {
+        self.clone()
+    }
+}
+
+impl CallSpan for Stats {
+    fn on_retry_stats(&self, stats: RetryStats) {
+        self.0.borrow_mut().push(stats);
+    }
+
+    fn on_end(self, _status: &Status, _elapsed: std::time::Duration) {}
 }
 
 async fn recorded_unary(channel: &Recorded, len: usize) -> Result<u8, Status> {

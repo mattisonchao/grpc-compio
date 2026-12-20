@@ -19,6 +19,7 @@ use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::service::CallHook;
 use grpc_compio::transport::{Certificate, ClientTlsConfig, Error, Identity, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status};
 
@@ -897,16 +898,22 @@ fn mutual_tls_gives_the_handler_the_peer_certs() {
     });
 }
 
+/// Records how its call ended.
+struct Ended(Rc<RefCell<Vec<Code>>>);
+
+impl CallHook for Ended {
+    fn on_end(&self, status: &mut Status) {
+        self.0.borrow_mut().push(status.code());
+    }
+}
+
 #[test]
 fn on_end_sees_how_each_call_ended() {
     rt::test(|| async {
         let server = start(Svc::default(), Server::builder()).await;
         let channel = server.endpoint().connect_lazy();
         let ended = Rc::new(RefCell::new(Vec::new()));
-        let record = |stream: &ClientStream| {
-            let ended = ended.clone();
-            stream.on_end(move |status| ended.borrow_mut().push(status.code()));
-        };
+        let record = |stream: &ClientStream| stream.hook(Ended(ended.clone()));
         let encoded = |n| Bytes::from(prost::Message::encode_to_vec(&num(n)));
 
         let echo = channel

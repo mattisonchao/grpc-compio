@@ -44,7 +44,7 @@ use std::future::Future;
 
 pub use self::balanced::Balanced;
 pub(crate) use self::call::ResponseSource;
-pub use self::call::{CallEvent, ClientStream, RetryStats};
+pub use self::call::{ClientStream, RetryStats};
 pub use self::config_selector::{
     CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
@@ -54,7 +54,6 @@ pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
 pub use self::handle::Channel;
 pub use self::proxy::{Proxy, ProxyError};
-pub use self::tap::CallTap;
 use crate::ConnectivityState;
 use crate::{Request, Status};
 

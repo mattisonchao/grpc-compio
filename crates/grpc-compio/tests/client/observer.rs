@@ -3,7 +3,7 @@
 //! plain bytes and as sizes on the wire, the half-close, the response
 //! headers and trailers, what its attempts came to), then its end, with the
 //! status the caller gets: also for a call that never reached a server, or
-//! that was dropped. Runs on compio and under the deterministic runtime.
+//! that was dropped. Runs on compio and on compio-sim.
 
 use crate::common;
 
@@ -508,6 +508,63 @@ fn core_aware_channel_observes_each_call_once() {
                 ("/test.Svc/Fail".to_owned(), Code::NotFound),
             ]
         );
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn streaming_events_in_order() {
+    rt::test(|| async {
+        use futures_util::StreamExt;
+        let (server, endpoint) = setup().await;
+        let log = Log::new();
+        let c = Client::new(endpoint.connect_lazy().observer(log.clone()));
+        let input = futures_util::stream::iter((1..=3).map(num));
+        let response = c
+            .streaming(Request::new(input), "/test.Svc/Double", Codec::default())
+            .await
+            .unwrap();
+        let out: Vec<_> = response
+            .into_inner()
+            .map(|n| n.unwrap().value)
+            .collect()
+            .await;
+        assert_eq!(out, [2, 4, 6]);
+        let events = log.take();
+        let of = |keep: fn(&Event) -> bool| -> Vec<Event> {
+            events.iter().filter(|e| keep(e)).cloned().collect()
+        };
+        assert_eq!(
+            of(|e| matches!(e, Event::Request(_))),
+            [1, 2, 3].map(|i| Event::Request(bytes(i)))
+        );
+        assert_eq!(
+            of(|e| matches!(e, Event::Response(_))),
+            [2, 4, 6].map(|i| Event::Response(bytes(i)))
+        );
+        let position = |keep: fn(&Event) -> bool| events.iter().position(keep).unwrap();
+        let last_sent = events
+            .iter()
+            .rposition(|e| matches!(e, Event::Request(_)))
+            .unwrap();
+        assert!(
+            last_sent < position(|e| *e == Event::RequestEnd),
+            "{events:?}"
+        );
+        assert!(
+            position(|e| matches!(e, Event::Headers(_)))
+                < position(|e| matches!(e, Event::Response(_))),
+            "{events:?}"
+        );
+        assert_eq!(
+            events[events.len() - 3..],
+            [
+                Event::Trailers(Some("0".into())),
+                Event::Stats(RetryStats::default()),
+                Event::End(Code::Ok)
+            ]
+        );
+        c.inner().close();
         server.shutdown().await;
     });
 }

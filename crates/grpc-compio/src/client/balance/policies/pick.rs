@@ -107,7 +107,7 @@ impl Picked {
 
     /// Names the locality of the endpoint, as gRFC A78's `grpc.lb.locality`
     /// label (see [`locality_label`](super::locality_label)): the call attempt reports it to
-    /// metrics ([`CallEvent::Locality`](crate::client::CallEvent::Locality)).
+    /// metrics ([`CallSpan::on_locality`](crate::service::CallSpan::on_locality)).
     /// xDS's cluster policy names it.
     pub fn with_locality(mut self, locality: Rc<str>) -> Self {
         self.locality = Some(locality);

@@ -1,22 +1,21 @@
-//! `ClientStream::on_event`: a wrapper around a channel sees each message's
+//! A client `CallObserver` (`Channel::observer`) sees each message's
 //! size on the wire and the end of each attempt but the last, as gRFC A66's
 //! per-attempt metrics need, then what the call's attempts came to, as
-//! gRFC A45's retry stats need. Runs on compio and under the deterministic
-//! runtime.
+//! gRFC A45's retry stats need. Runs on compio and on compio-sim.
 
 use crate::common;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use common::*;
-use grpc_compio::client::{
-    CallEvent, Channel, ClientStream, Endpoint, Grpc as Client, GrpcService, RetryStats,
-};
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client, RetryStats};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Code, Request, Response, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -33,51 +32,65 @@ enum Seen {
     Sent(usize),
     Received(usize),
     Attempt(Code, bool),
-    /// `CallEvent::CallEnded`.
+    /// `CallSpan::on_retry_stats`.
     Ended(RetryStats),
     End(Code),
 }
 
+/// Records what a call observer sees.
 #[derive(Clone)]
-struct Recording {
-    inner: Channel,
-    seen: Rc<RefCell<Vec<Seen>>>,
-}
+struct Recording(Rc<RefCell<Vec<Seen>>>);
 
-impl GrpcService for Recording {
-    async fn call(
-        &self,
-        path: &str,
-        request: Request<()>,
-        max_response_size: usize,
-    ) -> Result<ClientStream, Status> {
-        let stream = self.inner.call(path, request, max_response_size).await?;
-        let seen = self.seen.clone();
-        stream.on_event(move |event| {
-            seen.borrow_mut().push(match event {
-                CallEvent::MessageSent { size } => Seen::Sent(*size),
-                CallEvent::MessageReceived { size } => Seen::Received(*size),
-                CallEvent::AttemptEnded {
-                    status,
-                    transparent_retry,
-                } => Seen::Attempt(status.code(), *transparent_retry),
-                CallEvent::CallEnded { retry_stats } => Seen::Ended(*retry_stats),
-                _ => unreachable!(),
-            });
-        });
-        let seen = self.seen.clone();
-        stream.on_end(move |status| seen.borrow_mut().push(Seen::End(status.code())));
-        Ok(stream)
+impl Recording {
+    fn push(&self, seen: Seen) {
+        self.0.borrow_mut().push(seen);
     }
 }
 
-fn client(addr: std::net::SocketAddr) -> (Client<Recording>, Rc<RefCell<Vec<Seen>>>) {
+impl CallObserver for Recording {
+    type Span = Recording;
+
+    fn on_start(&self, _call: &CallInfo<'_>) -> Recording {
+        self.clone()
+    }
+}
+
+impl CallSpan for Recording {
+    fn on_message_sent_bytes(&self, size: usize) {
+        self.push(Seen::Sent(size));
+    }
+
+    fn on_message_received_bytes(&self, size: usize) {
+        self.push(Seen::Received(size));
+    }
+
+    fn on_attempt_end(&self, status: &Status) {
+        self.push(Seen::Attempt(status.code(), false));
+    }
+
+    fn on_transparent_retry(&self) {
+        let mut seen = self.0.borrow_mut();
+        match seen.last_mut() {
+            Some(Seen::Attempt(_, transparent)) => *transparent = true,
+            other => panic!("a transparent retry after {other:?}"),
+        }
+    }
+
+    fn on_retry_stats(&self, stats: RetryStats) {
+        self.push(Seen::Ended(stats));
+    }
+
+    fn on_end(self, status: &Status, _elapsed: Duration) {
+        self.push(Seen::End(status.code()));
+    }
+}
+
+fn client(addr: std::net::SocketAddr) -> (Client<Channel>, Rc<RefCell<Vec<Seen>>>) {
     let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
     let seen = Rc::default();
-    let channel = Recording {
-        inner: endpoint.connect_lazy(),
-        seen: Rc::clone(&seen),
-    };
+    let channel = endpoint
+        .connect_lazy()
+        .observer(Recording(Rc::clone(&seen)));
     (Client::new(channel), seen)
 }
 
@@ -120,7 +133,7 @@ fn sizes_on_the_wire_then_the_end() {
                 Seen::End(Code::Ok),
             ]
         );
-        c.inner().inner.close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -197,7 +210,7 @@ fn a_transparent_retry_ends_the_first_attempt_and_resends() {
                 Seen::End(Code::Ok),
             ]
         );
-        c.inner().inner.close();
+        c.inner().close();
     });
 }
 

@@ -24,12 +24,12 @@ use grpc_compio::client::lb::{
     Registry, RequestHash, SubchannelState, Update,
 };
 use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
-use grpc_compio::client::{CallEvent, ClientStream, GrpcService};
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::transport::Error;
 use grpc_compio::{Request, Response, Status};
 use serde_json::{Map, Value};
@@ -883,29 +883,24 @@ fn a_picker_adds_metadata_to_the_call() {
     });
 }
 
-/// Records the locality each call's attempts report.
+/// Records the locality each call's attempts were picked in.
 #[derive(Clone)]
-struct Localities {
-    inner: Channel,
-    seen: Rc<RefCell<Vec<String>>>,
+struct Localities(Rc<RefCell<Vec<String>>>);
+
+impl CallObserver for Localities {
+    type Span = Localities;
+
+    fn on_start(&self, _call: &CallInfo<'_>) -> Localities {
+        self.clone()
+    }
 }
 
-impl GrpcService for Localities {
-    async fn call(
-        &self,
-        path: &str,
-        request: Request<()>,
-        max_response_size: usize,
-    ) -> Result<ClientStream, Status> {
-        let stream = self.inner.call(path, request, max_response_size).await?;
-        let seen = self.seen.clone();
-        stream.on_event(move |event| {
-            if let CallEvent::Locality { locality } = event {
-                seen.borrow_mut().push((*locality).to_owned());
-            }
-        });
-        Ok(stream)
+impl CallSpan for Localities {
+    fn on_locality(&self, locality: &str) {
+        self.0.borrow_mut().push(locality.to_owned());
     }
+
+    fn on_end(self, _status: &Status, _elapsed: std::time::Duration) {}
 }
 
 #[test]
@@ -923,10 +918,7 @@ fn a_picks_locality_reaches_the_calls_events() {
                 r#"{"loadBalancingConfig": [{"by_tag": {}}]}"#,
             )));
         let seen = Rc::new(RefCell::new(Vec::new()));
-        let c = Client::new(Localities {
-            inner: channel.clone(),
-            seen: seen.clone(),
-        });
+        let c = Client::new(channel.clone().observer(Localities(seen.clone())));
         for want in [20, 10, 20] {
             let mut req = Request::new(Num { value: 0 });
             req.extensions_mut().insert(Want(want));

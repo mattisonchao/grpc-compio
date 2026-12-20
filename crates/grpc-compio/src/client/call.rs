@@ -18,7 +18,7 @@ use bytes::Bytes;
 use http::{HeaderMap, Request, StatusCode};
 
 use super::observe::ObservedSpans;
-use super::tap::{CallTap, EventTap, Tap, UserTap};
+use super::tap::Tap;
 use super::transport::{CallStream, OpenFuture, Reset};
 use crate::channelz::SocketCounters;
 use crate::codec::compression::compress;
@@ -67,11 +67,12 @@ pub(crate) type HeadersHook = Box<dyn FnMut(&mut MetadataMap) -> Result<(), Stat
 /// The client side of a call: send request messages, then read the
 /// response's headers, messages and trailers.
 ///
-/// Generated clients and [`Grpc`](super::Grpc) use it; a wrapper around a
-/// channel (an implementation of [`GrpcService`](super::GrpcService)) sees
-/// it too, and can hook the end of the call with
-/// [`on_end`](ClientStream::on_end). Dropping it before the response ends
-/// cancels the call (`RST_STREAM` with `CANCEL`).
+/// Generated clients and [`Grpc`](super::Grpc) use it; a
+/// [`ClientLayer`](crate::service::ClientLayer) sees it too, and can hook
+/// the rest of the call with [`hook`](ClientStream::hook). To watch calls
+/// without changing them, set a [`CallObserver`](crate::service::CallObserver)
+/// on the channel. Dropping it before the response ends cancels the call
+/// (`RST_STREAM` with `CANCEL`).
 pub struct ClientStream {
     call: RefCell<Call>,
     deadline: Option<Instant>,
@@ -106,54 +107,6 @@ enum Receiving {
 /// A hook run at the end of the call.
 type Hook = Box<dyn FnOnce(&Status, Option<&MetadataMap>)>;
 
-/// Something that happened on a call, as [`ClientStream::on_event`] reports
-/// it: its messages and its attempts, for metrics (gRFCs A66 and A45).
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum CallEvent<'a> {
-    /// A request message of `size` bytes on the wire went to the transport:
-    /// compressed, if the call compresses, without its 5-byte prefix.
-    MessageSent {
-        /// Its size on the wire.
-        size: usize,
-    },
-    /// A response message of `size` bytes on the wire arrived: as the server
-    /// sent it (compressed, if it was), without its 5-byte prefix.
-    MessageReceived {
-        /// Its size on the wire.
-        size: usize,
-    },
-    /// An attempt ended with `status`, and the call goes on with another:
-    /// a retry, a hedged attempt, or a transparent retry of a stream the
-    /// server refused unprocessed (gRFC A6). A hedged attempt cancelled
-    /// because another won ends with `CANCELLED`. A new attempt that takes
-    /// over sending replays the request messages, each reported as sent
-    /// anew.
-    AttemptEnded {
-        /// How the attempt ended.
-        status: &'a Status,
-        /// Whether the call goes on with a transparent retry of it.
-        transparent_retry: bool,
-    },
-    /// The call ended: what its attempts came to. Reported once, after
-    /// every other event and just before the [`on_end`](ClientStream::on_end)
-    /// hooks run.
-    CallEnded {
-        /// Its retries, transparent retries, hedged attempts and the time
-        /// it spent waiting between attempts.
-        retry_stats: RetryStats,
-    },
-    /// The pick of an attempt named the locality of its endpoint, as gRFC
-    /// A78's `grpc.lb.locality` label (xDS clusters do): told when the
-    /// attempt's stream opens, so after the
-    /// [`AttemptEnded`](Self::AttemptEnded) of the attempt before. An attempt
-    /// whose pick named no locality tells nothing.
-    Locality {
-        /// The locality, as `{region=..., zone=..., sub_zone=...}`.
-        locality: &'a str,
-    },
-}
-
 /// What a call's attempts came to (gRFC A45): how many it made after the
 /// first, by kind, and how long it went without one in flight. A call
 /// without a retry or hedging policy can still make one transparent retry.
@@ -186,8 +139,8 @@ struct Call {
     /// The call's final status, once known.
     status: Option<Status>,
     hooks: Vec<Hook>,
-    /// What sees the call's events: its observers, and the hooks set with
-    /// `tap` and `on_event`.
+    /// What sees the call's events: its observers, and the core-aware
+    /// channel's hint reader.
     taps: Vec<Box<dyn Tap>>,
     /// The hooks layers attached to the call.
     call_hooks: Hooks,
@@ -447,7 +400,7 @@ impl ClientStream {
     /// status the caller gets, or `Cancelled` if the call is dropped first.
     /// Hooks run in the order they were set; one set after the end runs at
     /// once.
-    pub fn on_end(&self, on_end: impl FnOnce(&Status) + 'static) {
+    pub(crate) fn on_end(&self, on_end: impl FnOnce(&Status) + 'static) {
         self.on_end_with_trailers(move |status, _| on_end(status));
     }
 
@@ -462,20 +415,6 @@ impl ClientStream {
             Some(status) => on_end(status, call.trailers.as_ref()),
             None => call.hooks.push(Box::new(on_end)),
         }
-    }
-
-    /// Calls `on_event` with what happens on the call from now on: each
-    /// message sent and received, with its size on the wire, and the end of
-    /// each attempt but the last (whose end is the call's: see
-    /// [`on_end`](Self::on_end)), then, as the call ends, what its attempts
-    /// came to ([`CallEvent::CallEnded`]). For metrics, such as gRFC A66's
-    /// and A45's. When the attempt in flight has a
-    /// [locality](CallEvent::Locality), `on_event` hears it at once.
-    ///
-    /// It runs inline, while the call is busy: it should only record, and
-    /// must not use this stream.
-    pub fn on_event(&self, on_event: impl Fn(&CallEvent<'_>) + 'static) {
-        self.add_tap(Box::new(EventTap(Box::new(on_event))));
     }
 
     /// Has `spans` see this call's events from now on, and its end.
@@ -513,15 +452,6 @@ impl ClientStream {
         &self,
     ) -> Option<std::sync::Arc<Vec<crate::transport::CertificateDer<'static>>>> {
         self.call.borrow().stream.peer().certs
-    }
-
-    /// Has `tap` see this call's events from now on, after the taps set
-    /// before it.
-    pub fn tap(&self, tap: impl CallTap) {
-        self.call
-            .borrow_mut()
-            .taps
-            .push(Box::new(UserTap(Box::new(tap))));
     }
 
     /// Has `hook` see, and change, this call's request messages, response
