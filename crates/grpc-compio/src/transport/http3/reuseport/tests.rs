@@ -207,3 +207,22 @@ fn the_kernel_steers_by_connection_id() {
         }
     }
 }
+
+/// Port-0 groups bound while others are open each get a port of their own.
+/// For UDP, Linux gives a port-0 bind with `SO_REUSEPORT` a port another
+/// such socket holds, after a few hundred binds; a group that joined
+/// another would split its datagrams with it.
+#[cfg(unix)]
+#[test]
+fn port_zero_groups_never_share_a_port() {
+    let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let mut ports = std::collections::HashSet::new();
+    let mut groups = Vec::new();
+    for _ in 0..1000 {
+        let group = bind(any, 2).unwrap();
+        let port = group[0].local_addr().unwrap().port();
+        assert_eq!(group[1].local_addr().unwrap().port(), port);
+        assert!(ports.insert(port), "port {port} shared with another group");
+        groups.push(group);
+    }
+}

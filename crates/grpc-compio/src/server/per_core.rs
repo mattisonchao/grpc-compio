@@ -250,7 +250,7 @@ where
 {
     assert!(cores > 0, "at least one core");
     let mut group = core_group(cores);
-    let first = reuse_port_socket(addr).map_err(|source| Error::Bind { addr, source })?;
+    let first = per_core_http3_first_socket(addr).map_err(|source| Error::Bind { addr, source })?;
     let local_addr = first.local_addr().map_err(Error::Io)?;
     let mut listeners = vec![first];
     for _ in 1..cores {
@@ -599,6 +599,38 @@ fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
     Ok(socket.into())
 }
 
+/// The first TCP listener of `serve_per_core_http3`, whose port the UDP
+/// sockets share. With port 0, a port that no TCP or UDP socket holds:
+/// the kernel's pick for a TCP listener can be a UDP port another
+/// reuseport group holds, which the UDP sockets would join. A plain bind
+/// (no `SO_REUSEPORT`, no `SO_REUSEADDR`) gets only a free port, so each
+/// candidate is checked that way for both protocols; a few tries cover
+/// the rare port the other protocol holds.
+#[cfg(feature = "http3")]
+fn per_core_http3_first_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
+    if addr.port() != 0 {
+        return reuse_port_socket(addr);
+    }
+    let mut last = None;
+    for _ in 0..16 {
+        let port = crate::transport::http3::reuseport::unshared_port(addr)?;
+        let candidate = SocketAddr::new(addr.ip(), port);
+        // Dropped before the listener binds: only checks the port is free.
+        match std::net::TcpListener::bind(candidate) {
+            Ok(_free) => {}
+            Err(error) => {
+                last = Some(error);
+                continue;
+            }
+        }
+        match reuse_port_socket(candidate) {
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => last = Some(error),
+            bound => return bound,
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AddrInUse)))
+}
+
 /// A shutdown signal shared by every core's thread.
 #[derive(Debug, Default)]
 struct Shutdown {
@@ -639,3 +671,6 @@ impl Shutdown {
 fn core_group(cores: usize) -> impl Iterator<Item = Core> {
     Core::group(u32::try_from(cores).expect("fewer than 2^32 cores"))
 }
+
+#[cfg(all(test, feature = "http3"))]
+mod tests;

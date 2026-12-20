@@ -95,17 +95,33 @@ pub(crate) const PROGRAM: [Insn; 17] = [
 ];
 
 /// Binds `cores` UDP sockets on `addr` in one `SO_REUSEPORT` group, in core
-/// order (with port 0, all take the port the first one got): socket `i` is
-/// index `i` in the group, so it serves core `i`.
+/// order: socket `i` is index `i` in the group, so it serves core `i`. With
+/// port 0, all take a port no UDP socket holds ([`unshared_port`]).
 pub(crate) fn bind(addr: SocketAddr, cores: usize) -> io::Result<Vec<UdpSocket>> {
-    let first = bind_one(addr)?;
+    let addr = match addr.port() {
+        0 => SocketAddr::new(addr.ip(), unshared_port(addr)?),
+        _ => addr,
+    };
+    let first = bind_one(addr, true)?;
     let addr = first.local_addr()?;
     let mut sockets = Vec::with_capacity(cores.max(1));
     sockets.push(first);
     for _ in 1..cores {
-        sockets.push(bind_one(addr)?);
+        sockets.push(bind_one(addr, true)?);
     }
     Ok(sockets)
+}
+
+/// A UDP port on `addr`'s IP that no socket holds, for a new reuseport
+/// group. For UDP, Linux gives a port-0 bind with `SO_REUSEPORT` a port
+/// that another such socket of the same user may hold, and the new socket
+/// then joins that socket's group, splitting the datagrams between two
+/// servers. A bind without the option can't get a held port. Another bind
+/// can take the port in the moment between this probe and the group's
+/// bind; nothing closes that window short of the kernel.
+pub(crate) fn unshared_port(addr: SocketAddr) -> io::Result<u16> {
+    let probe = bind_one(SocketAddr::new(addr.ip(), 0), false)?;
+    Ok(probe.local_addr()?.port())
 }
 
 /// Attaches [`PROGRAM`] to the reuseport group of `socket` (any of them).
@@ -127,14 +143,18 @@ pub(crate) fn steer(socket: &UdpSocket) -> bool {
     }
 }
 
-fn bind_one(addr: SocketAddr) -> io::Result<UdpSocket> {
+fn bind_one(addr: SocketAddr, reuse_port: bool) -> io::Result<UdpSocket> {
     let socket = socket2::Socket::new(
         socket2::Domain::for_address(addr),
         socket2::Type::DGRAM,
         Some(socket2::Protocol::UDP),
     )?;
     #[cfg(unix)]
-    socket.set_reuse_port(true)?;
+    if reuse_port {
+        socket.set_reuse_port(true)?;
+    }
+    #[cfg(not(unix))]
+    let _ = reuse_port;
     if addr.is_ipv6() {
         // As `UdpSocket::bind` leaves it, so a `[::]` address also takes
         // IPv4 where the system allows it.
