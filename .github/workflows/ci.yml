@@ -221,6 +221,29 @@ jobs:
           case "${BASE}" in *[!0]*) ;; *) BASE= ;; esac
           just file-size "${BASE}"
 
+  # Each published crate's docs, built as docs.rs builds them (nightly,
+  # every feature, --cfg docsrs), so a docs.rs failure shows up before
+  # publishing, not after. On the justfile's pinned api_nightly, not the
+  # newest, so a broken nightly can't block pull requests.
+  docs-rs:
+    name: docs.rs build
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - run: echo "API_NIGHTLY=$(just --evaluate api_nightly)" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.API_NIGHTLY }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: docs-rs
+      - run: just docs-rs
+
   sim:
     name: compio-sim, 64 seeds (${{ matrix.os }})
     needs: changes
@@ -277,7 +300,7 @@ jobs:
   ci-result:
     name: ci-result
     if: always()
-    needs: [changes, docs, check, deny, features, msrv, polling, semver, sim, sim-deep]
+    needs: [changes, docs, docs-rs, check, deny, features, msrv, polling, semver, sim, sim-deep]
     runs-on: ubuntu-latest
     steps:
       - env:

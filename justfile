@@ -132,9 +132,25 @@ sim-replay seed *args:
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 
+# Build each published crate's docs the way docs.rs does: on nightly, with
+# every feature (`[package.metadata.docs.rs]`), DOCS_RS=1 and `--cfg docsrs`
+# for the crate itself (so the `doc_cfg` feature badges build), warnings as
+# errors. It runs on the pinned api_nightly, as the CI job does, so a broken
+# newest nightly can't fail it; bumping the pin is a commit of its own.
+# `toolchain` picks another one, e.g. `just docs-rs nightly` for the newest.
+docs-rs toolchain=api_nightly:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for crate in {{published}}; do
+        echo "docs-rs: $crate"
+        DOCS_RS=1 scripts/dev/with-toolchain.sh "{{toolchain}}" \
+            cargo rustdoc -p "$crate" --all-features -- --cfg docsrs -D warnings
+    done
+
 # The public API snapshots: cargo-public-api and the nightly whose rustdoc JSON
 # it reads. The Public API workflow reads both from here, so local snapshots
-# match CI.
+# match CI. The docs.rs build (`just docs-rs`, the docs-rs job) uses the same
+# nightly.
 api_tool := "0.53.0"
 api_nightly := "nightly-2026-12-01"
 
@@ -293,10 +309,10 @@ publish:
     done
 
 # What a release must pass locally: the full check, semver against the last
-# release, interop and packaging. The deep simulator run (1024 seeds) runs in
-# CI on every push to main or a release branch, and the release workflow
-# publishes only a commit whose CI passed.
-release-check: check semver-check interop publish-check
+# release, the docs.rs build, interop and packaging. The deep simulator run
+# (1024 seeds) runs in CI on every push to main or a release branch, and the
+# release workflow publishes only a commit whose CI passed.
+release-check: check semver-check docs-rs interop publish-check
 
 # Check that relative links in the Markdown files point at files that exist.
 doc-links:

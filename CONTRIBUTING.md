@@ -24,6 +24,7 @@ them. The main ones:
 | `just test-polling` | grpc-compio's tests on compio's polling driver alone (io_uring off) |
 | `just features-check` | Build, lint and test with only the client, then only the server |
 | `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
+| `just docs-rs` | Each published crate's docs as docs.rs builds them (the pinned nightly, every feature, `--cfg docsrs`) |
 
 Use the recipes rather than raw cargo commands: the simulator needs both
 `RUSTFLAGS` and `RUSTDOCFLAGS` set, which they do.
@@ -137,8 +138,9 @@ Review the `api/` diff like code: a removed or changed line is a breaking
 change. The snapshots leave out blanket and auto-trait impls (`Send`, `Sync`,
 ...), which change with the nightly and would bury the real changes.
 
-Bumping the nightly or the tool regenerates every snapshot; do it in a pull
-request of its own, with no API change in it.
+Bumping the nightly or the tool regenerates every snapshot (and moves the
+docs.rs build, `just docs-rs`, to that nightly); do it in a pull request of
+its own, with no API change in it.
 
 ## Semver checks
 
