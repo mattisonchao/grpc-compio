@@ -12,6 +12,7 @@ use bytes::{Buf, Bytes};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::io::SocketIo;
+use super::zerocopy::{TcpSender, ZeroCopyWriter};
 use super::{Elapsed, JoinError};
 use crate::transport::tcp::TcpOptions;
 
@@ -313,6 +314,10 @@ pub struct TcpStream {
     /// Bytes read from the socket before it got here (on another core),
     /// served before the socket's own.
     replay: Bytes,
+    /// The zero-copy threshold it was made with (`TcpOptions::tx_zerocopy`),
+    /// kept for a move to another core.
+    #[cfg_attr(any(compio_sim, not(feature = "server")), allow(dead_code))]
+    tx_zerocopy: Option<usize>,
 }
 
 impl TcpStream {
@@ -324,28 +329,52 @@ impl TcpStream {
         if let Err(error) = options.apply(socket2::SockRef::from(&socket)) {
             tracing::debug!(%error, "cannot set TCP options");
         }
-        Ok(TcpStream {
-            io: SocketIo::new(socket),
+        Ok(Self::with_socket(socket, local, peer, options.tx_zerocopy))
+    }
+
+    fn with_socket(
+        socket: compio::net::TcpStream,
+        local: SocketAddr,
+        peer: SocketAddr,
+        tx_zerocopy: Option<usize>,
+    ) -> Self {
+        let zerocopy = tx_zerocopy.map(|threshold| {
+            ZeroCopyWriter::new(threshold, Box::new(TcpSender::new(socket.clone())))
+        });
+        TcpStream {
+            io: SocketIo::new(socket, zerocopy),
             local,
             peer,
             replay: Bytes::new(),
-        })
+            tx_zerocopy,
+        }
     }
 
     /// Takes over a connected socket made by other means (accepted by
     /// another listener, inherited, or passed from another process), as it
     /// is: no TCP options are set on it.
     pub fn from_std(stream: std::net::TcpStream) -> io::Result<Self> {
+        Self::from_std_with(stream, None)
+    }
+
+    /// [`from_std`](Self::from_std), sending writes of at least
+    /// `tx_zerocopy` bytes zero-copy: for a connection moved from another
+    /// core, which keeps the threshold it had there.
+    pub(crate) fn from_std_with(
+        stream: std::net::TcpStream,
+        tx_zerocopy: Option<usize>,
+    ) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
         let socket = compio::net::TcpStream::from_std(stream)?;
         let local = socket.local_addr()?;
         let peer = socket.peer_addr()?;
-        Ok(TcpStream {
-            io: SocketIo::new(socket),
-            local,
-            peer,
-            replay: Bytes::new(),
-        })
+        Ok(Self::with_socket(socket, local, peer, tx_zerocopy))
+    }
+
+    /// The zero-copy threshold the connection was made with.
+    #[cfg(all(feature = "server", not(compio_sim)))]
+    pub(crate) fn tx_zerocopy(&self) -> Option<usize> {
+        self.tx_zerocopy
     }
 
     /// Opens a connection to `addr`, with the default TCP options.

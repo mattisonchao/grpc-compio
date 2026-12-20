@@ -127,7 +127,8 @@ fn endpoint(options: &Options) -> Endpoint {
     };
     let endpoint = Endpoint::from_shared(format!("{scheme}://{}", options.addr))
         .expect("endpoint")
-        .http2_adaptive_window(benches::adaptive_window());
+        .http2_adaptive_window(benches::adaptive_window())
+        .tcp_tx_zerocopy(benches::tx_zerocopy());
     match options.transport {
         Transport::H2 => endpoint,
         Transport::H3 => {

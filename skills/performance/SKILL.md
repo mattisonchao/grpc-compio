@@ -69,6 +69,15 @@ Overload makes every call slow. Limits make some calls fail fast instead.
 - `max_concurrent_streams` is the HTTP/2 limit clients must respect: a client doesn't open a stream past it.
 - `timeout` on `Server` and on `Endpoint` bounds calls with no deadline of their own.
 
+## Zero-copy sends
+
+`tcp_tx_zerocopy(threshold)` on `Server` and `Endpoint` (off by default) sends writes of at least `threshold` bytes with io_uring `SEND_ZC`, as gRPC C++'s `GRPC_ARG_TCP_TX_ZEROCOPY_ENABLED`. C++ suggests 16 KiB.
+
+- What it saves: the kernel's copy of each large write. grpc-compio still copies the bytes once into a buffer of their own, as it does into its write buffer without zero-copy, and the kernel holds that buffer until the peer acknowledges the data. A few such buffers per connection wait at once; past that, the next large write waits.
+- Where it helps: large messages (well past 16 KiB) over a real network interface, when the sender's CPU is the limit. Over loopback, and to local containers over veth, Linux copies the data anyway, so it gains nothing there and costs a little.
+- What was measured: nothing yet. The benchmarks run client and server on one machine over loopback, which can't show the gain, and CI runners don't give two hosts. Measure it between two of your own machines before you turn it on.
+- Needs io_uring with `SEND_ZC` (Linux 6.0 or later). Elsewhere, writes go the ordinary way. TCP only: not HTTP/3 or Unix sockets.
+
 ## TCP
 
 `tcp_nodelay` is on by default (on `Server` and `Endpoint`), as gRPC expects: grpc-compio writes whole frames, and Nagle's delay only adds latency. Keep-alives (`tcp_keepalive*`, `http2_keepalive_*`) cost a little traffic and find dead peers. Neither affects throughput.

@@ -29,6 +29,9 @@ pub(crate) struct TcpOptions {
     /// on: tonic's three setters may come in any order.
     keepalive_interval: Option<Duration>,
     keepalive_retries: Option<u32>,
+    /// Writes of at least this many bytes go zero-copy (io_uring `SEND_ZC`);
+    /// `None`, the default, sends every write the ordinary way.
+    pub(crate) tx_zerocopy: Option<usize>,
 }
 
 impl Default for TcpOptions {
@@ -38,6 +41,7 @@ impl Default for TcpOptions {
             keepalive: None,
             keepalive_interval: None,
             keepalive_retries: None,
+            tx_zerocopy: None,
         }
     }
 }

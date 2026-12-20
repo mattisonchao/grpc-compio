@@ -147,6 +147,7 @@ async fn reply(stream: &mut rt::TcpStream, serving: CoreId) -> io::Result<()> {
 /// `rest`, what the client sent after the CONNECT head. If `to` takes no
 /// more work, the socket is closed.
 async fn hand_over(stream: rt::TcpStream, rest: Bytes, core: &Core, to: CoreId) {
+    let tx_zerocopy = stream.tx_zerocopy();
     let socket = match stream.into_std().await {
         Ok(socket) => socket,
         Err(error) => {
@@ -156,7 +157,11 @@ async fn hand_over(stream: rt::TcpStream, rest: Bytes, core: &Core, to: CoreId) 
     };
     let group = core.core_group();
     let id = group.id();
-    let moving = Moving { socket, rest };
+    let moving = Moving {
+        socket,
+        rest,
+        tx_zerocopy,
+    };
     if group
         .handle(to)
         .send(move || arrive(id, to, moving))
@@ -172,6 +177,8 @@ async fn hand_over(stream: rt::TcpStream, rest: Bytes, core: &Core, to: CoreId) 
 struct Moving {
     socket: std::net::TcpStream,
     rest: Bytes,
+    /// The connection's zero-copy threshold, which it keeps on its new core.
+    tx_zerocopy: Option<usize>,
 }
 
 /// Takes the connections steered to one core.
@@ -190,7 +197,7 @@ fn arrive(group: usize, core: CoreId, moving: Moving) {
         tracing::debug!(%core, "steered connection closed: no server serves the core");
         return;
     };
-    match rt::TcpStream::from_std(moving.socket) {
+    match rt::TcpStream::from_std_with(moving.socket, moving.tx_zerocopy) {
         Ok(mut stream) => {
             stream.unread(moving.rest);
             receiver(Accepted::from(stream));

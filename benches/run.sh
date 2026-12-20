@@ -16,6 +16,7 @@
 #   PORT=50051       workloads use the ports after it, one each
 #   OUT=benches/RESULTS.md
 #   GRPC_COMPIO_ADAPTIVE_WINDOW=1   grpc-compio with adaptive HTTP/2 windows
+#   GRPC_COMPIO_TX_ZEROCOPY=16384   grpc-compio with zero-copy sends of 16 KiB or more, both ends
 #   GRPC_COMPIO_BENCH_LAYER=1       grpc-compio with a no-op layer on both sides (=hook: and a no-op hook)
 #
 # Each workload gets a fresh server, so the peak server memory (VmHWM) in

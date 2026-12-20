@@ -61,7 +61,7 @@ pub struct UnixStream {
 impl UnixStream {
     fn new(stream: compio::net::UnixStream) -> Self {
         UnixStream {
-            io: SocketIo::new(stream),
+            io: SocketIo::new(stream, None),
         }
     }
 

@@ -66,6 +66,7 @@ let router = Server::builder()
 | `queue_limit_per_connection` | the limit | Most calls waiting on one connection; past it, calls are shed |
 | `load_shed` | off | `LoadShed`: shed calls past a core's running or waiting calls, or its memory budget for request bytes, with `RESOURCE_EXHAUSTED` |
 | `tcp_nodelay` | on | `TCP_NODELAY` on each connection, when the server binds its own listener (`serve`, `serve_per_core`); otherwise `ListenerOptions::tcp_nodelay` |
+| `tcp_tx_zerocopy` | off (`None`) | Writes of at least this many bytes go zero-copy (io_uring `SEND_ZC`; C++ suggests 16 KiB), when the server binds its own listener. See [performance](../performance/SKILL.md#zero-copy-sends) |
 | `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries` | off | TCP keep-alive (idle time, probe interval, probe count; tonic's setters) on each connection, likewise; `ListenerOptions` takes the same three setters |
 | `observer` | none | A `CallObserver` that sees every call start and end |
 | `tls_config` | plain h2c | Serve TLS (`tls` feature); clients must pick HTTP/2 with ALPN |

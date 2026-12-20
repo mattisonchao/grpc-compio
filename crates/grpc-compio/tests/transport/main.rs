@@ -42,3 +42,4 @@ mod transports;
 #[path = "../common/wire.rs"]
 mod wire;
 mod write_options;
+mod zerocopy;

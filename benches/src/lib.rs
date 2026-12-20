@@ -388,6 +388,13 @@ pub fn adaptive_window() -> bool {
     std::env::var("GRPC_COMPIO_ADAPTIVE_WINDOW").is_ok_and(|v| v == "1")
 }
 
+/// The zero-copy threshold grpc-compio runs with, on both ends: the
+/// `GRPC_COMPIO_TX_ZEROCOPY=<bytes>` environment variable (unset or not a
+/// number: off), for comparing sends with and without `SEND_ZC`.
+pub fn tx_zerocopy() -> Option<usize> {
+    std::env::var("GRPC_COMPIO_TX_ZEROCOPY").ok()?.parse().ok()
+}
+
 /// Whether grpc-compio runs every call through a layer that does nothing,
 /// on the server and the client, for measuring what a layer costs:
 /// `GRPC_COMPIO_BENCH_LAYER=1` for a bare layer, `=hook` for one that also

@@ -92,6 +92,7 @@ mod real;
 pub use real::*;
 #[cfg(unix)]
 mod real_unix;
+mod zerocopy;
 #[cfg(unix)]
 pub use real_unix::*;
 

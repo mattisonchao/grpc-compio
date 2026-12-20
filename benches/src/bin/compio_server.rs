@@ -71,7 +71,9 @@ fn certificate(options: &Options) -> Result<ServerTlsConfig, Box<dyn std::error:
 
 /// The router of one core.
 fn router(core: Core, options: &Options, tls: Option<&ServerTlsConfig>) -> Router {
-    let mut server = Server::builder().http2_adaptive_window(benches::adaptive_window());
+    let mut server = Server::builder()
+        .http2_adaptive_window(benches::adaptive_window())
+        .tcp_tx_zerocopy(benches::tx_zerocopy());
     if options.routing != Routing::None {
         server = server
             .core(&core)

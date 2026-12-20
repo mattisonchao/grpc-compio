@@ -28,6 +28,8 @@ use compio_io::compat::{AsyncStream, AsyncWriteStream};
 use compio_io::util::Splittable;
 use futures_io::{AsyncBufRead, AsyncWrite};
 
+use super::zerocopy::ZeroCopyWriter;
+
 /// The size of each buffer in the pools of the runtimes grpc-compio starts
 /// itself (see [`block_on`](super::block_on)), and of a fallback read.
 pub(crate) const POOL_BUFFER_LEN: usize = 8 * 1024;
@@ -178,18 +180,23 @@ pub(crate) struct PooledIo<S> {
     socket: S,
     read: PooledReader,
     write: Pin<Box<AsyncWriteStream<S>>>,
+    /// Large writes go here instead, when zero-copy is on.
+    zerocopy: Option<ZeroCopyWriter>,
 }
 
 impl<S> SocketIo<S>
 where
     S: PooledSocket + Splittable<ReadHalf = S, WriteHalf = S>,
 {
-    /// Wraps `socket`, with pooled reads where the runtime gains from them.
-    pub(crate) fn new(socket: S) -> Self {
+    /// Wraps `socket`, with pooled reads where the runtime gains from them,
+    /// and there `zerocopy` for large writes, if given. (Zero-copy needs
+    /// io_uring too: elsewhere it is dropped.)
+    pub(crate) fn new(socket: S, zerocopy: Option<ZeroCopyWriter>) -> Self {
         if pooled_reads() {
             SocketIo::Pooled(Box::new(PooledIo {
                 read: PooledReader::new(Box::new(SocketSource(socket.clone()))),
                 write: Box::pin(AsyncWriteStream::new(socket.clone())),
+                zerocopy,
                 socket,
             }))
         } else {
@@ -230,11 +237,18 @@ where
         }
     }
 
-    fn writer(&mut self) -> Pin<&mut dyn AsyncWrite> {
-        match self {
-            SocketIo::Pooled(io) => io.write.as_mut(),
+    /// The buffered writer, once a zero-copy send in flight (if any) is
+    /// with the kernel, so bytes keep their order.
+    fn poll_writer(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<Pin<&mut dyn AsyncWrite>>> {
+        Poll::Ready(Ok(match self {
+            SocketIo::Pooled(io) => {
+                if let Some(zerocopy) = &mut io.zerocopy {
+                    ready!(zerocopy.poll_sent(cx))?;
+                }
+                io.write.as_mut()
+            }
             SocketIo::Buffered(stream) => stream.as_mut(),
-        }
+        }))
     }
 
     pub(crate) fn poll_write(
@@ -242,15 +256,27 @@ where
         cx: &mut Context<'_>,
         data: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.writer().poll_write(cx, data)
+        if let SocketIo::Pooled(io) = self
+            && let Some(zerocopy) = &mut io.zerocopy
+        {
+            ready!(zerocopy.poll_sent(cx))?;
+            if zerocopy.takes(data.len()) {
+                // What the buffered writer holds goes first.
+                ready!(io.write.as_mut().poll_flush(cx))?;
+                ready!(zerocopy.poll_room(cx));
+                zerocopy.start(data);
+                return Poll::Ready(Ok(data.len()));
+            }
+        }
+        ready!(self.poll_writer(cx))?.poll_write(cx, data)
     }
 
     pub(crate) fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.writer().poll_flush(cx)
+        ready!(self.poll_writer(cx))?.poll_flush(cx)
     }
 
     pub(crate) fn poll_close(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.writer().poll_close(cx)
+        ready!(self.poll_writer(cx))?.poll_close(cx)
     }
 }
 
@@ -387,7 +413,7 @@ mod tests {
             let addr = listener.local_addr().unwrap();
             let mut client = TcpStream::connect(addr).await.unwrap();
             let (server, _) = listener.accept().await.unwrap();
-            let mut io = SocketIo::new(server);
+            let mut io = SocketIo::new(server, None);
             assert!(!io.is_pooled());
             assert!(format!("{io:?}").contains("Buffered"));
             client.write_all(b"ping").await.0.unwrap();
@@ -432,7 +458,7 @@ mod tests {
             let (a_server, _) = listener.accept().await.unwrap();
             let mut b = TcpStream::connect(addr).await.unwrap();
             let (b_server, _) = listener.accept().await.unwrap();
-            assert_eq!(SocketIo::new(a_server.clone()).is_pooled(), io_uring);
+            assert_eq!(SocketIo::new(a_server.clone(), None).is_pooled(), io_uring);
 
             a.write_all(b"one").await.0.unwrap();
             b.write_all(b"two").await.0.unwrap();

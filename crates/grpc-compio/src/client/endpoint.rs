@@ -503,6 +503,26 @@ impl Endpoint {
         self
     }
 
+    /// Sends writes of at least `threshold` bytes zero-copy (io_uring
+    /// `SEND_ZC`), as gRPC C++'s `GRPC_ARG_TCP_TX_ZEROCOPY_ENABLED` with
+    /// its send-bytes threshold (C++ uses 16 KiB). `None`, the default,
+    /// sends every write the ordinary way.
+    ///
+    /// Each such write is copied once into a buffer the kernel then sends
+    /// from without copying it again; the buffer lives until the server
+    /// acknowledges the data. That saves CPU on large messages over a real
+    /// network, and gains nothing over loopback, where the kernel copies
+    /// anyway. A few such buffers per connection may wait for
+    /// acknowledgement at once; past that, the next large write waits.
+    ///
+    /// Applies on io_uring (Linux 6.0 or later for `SEND_ZC`; earlier
+    /// kernels send the ordinary way) to the channel's TCP connections. Not
+    /// to HTTP/3, Unix sockets or connectors of your own.
+    pub fn tcp_tx_zerocopy(mut self, threshold: impl Into<Option<usize>>) -> Self {
+        self.tcp.tx_zerocopy = threshold.into();
+        self
+    }
+
     /// Sets TCP keep-alive on each connection (off by default), so the
     /// channel finds a server that vanished without a word, a killed node
     /// or a network partition, even when no call is open and HTTP/2

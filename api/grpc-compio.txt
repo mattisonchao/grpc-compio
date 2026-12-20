@@ -1305,6 +1305,7 @@ pub fn grpc_compio::client::Endpoint::tcp_keepalive(self, impl core::convert::In
 pub fn grpc_compio::client::Endpoint::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::tcp_nodelay(self, bool) -> Self
+pub fn grpc_compio::client::Endpoint::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::client::Endpoint::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::tls_config(self, grpc_compio::transport::ClientTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::transport_security(self, &grpc_compio::transport::TransportSecurity) -> core::result::Result<Self, grpc_compio::transport::Error>
@@ -2583,6 +2584,7 @@ pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into
 pub fn grpc_compio::server::Server::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
+pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
 impl grpc_compio::server::Server
@@ -3029,6 +3031,7 @@ pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into
 pub fn grpc_compio::server::Server::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
+pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
 impl grpc_compio::server::Server
@@ -3204,6 +3207,7 @@ pub fn grpc_compio::client::Endpoint::tcp_keepalive(self, impl core::convert::In
 pub fn grpc_compio::client::Endpoint::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::tcp_nodelay(self, bool) -> Self
+pub fn grpc_compio::client::Endpoint::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::client::Endpoint::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::tls_config(self, grpc_compio::transport::ClientTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::transport_security(self, &grpc_compio::transport::TransportSecurity) -> core::result::Result<Self, grpc_compio::transport::Error>
@@ -3316,6 +3320,7 @@ pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into
 pub fn grpc_compio::server::Server::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
+pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
 impl grpc_compio::server::Server
