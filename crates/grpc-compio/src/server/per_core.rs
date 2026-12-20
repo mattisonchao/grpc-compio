@@ -675,12 +675,7 @@ fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
 /// the rare port the other protocol holds.
 #[cfg(feature = "http3")]
 fn per_core_http3_first_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
-    // Under compio-sim, no probe: compio-dst-driver 0.12.6-dst.2 panics when
-    // a std socket is made right after another was dropped (it closes the
-    // old placeholder while its fd table is borrowed; compio-sim#31). The
-    // simulator's pick stands; a taken UDP port still fails the group bind
-    // below. Drop the cfg once compio-sim#31 is fixed.
-    if addr.port() != 0 || cfg!(compio_sim) {
+    if addr.port() != 0 {
         return reuse_port_socket(addr);
     }
     let mut last = None;
