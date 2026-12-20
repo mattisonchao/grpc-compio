@@ -18,6 +18,7 @@ use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use compio::quic::crypto::rustls::QuicServerConfig;
 use compio::quic::h3::server::RequestResolver;
@@ -33,7 +34,8 @@ use crate::routing::CoreId;
 use crate::rt;
 use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
-    CallSource, Config, CoreRoutes, Malformed, PeerCerts, Router, prepare, refuse_call, start_call,
+    CallSource, Config, CoreRoutes, Malformed, PeerCerts, Router, no_override, prepare,
+    refuse_call, start_call,
 };
 use crate::server::load::CoreLoad;
 use crate::server::redirect::{Hinted, Placed, Routed};
@@ -112,7 +114,7 @@ impl Router {
         };
         let mut config = self.config;
         config.start_metrics();
-        run(socket, quic, signal, routes, Rc::new(config)).await
+        run(socket, quic, no_override(signal), routes, Rc::new(config)).await
     }
 
     /// Serves h2 on TCP and HTTP/3 on UDP, both on `addr`'s port, with the
@@ -165,10 +167,24 @@ impl Router {
     /// [`serve_with_http3_listeners`](Self::serve_with_http3_listeners) does.
     /// The socket belongs to the current core's runtime.
     async fn serve_with_http3_compio_listeners(
-        mut self,
+        self,
         listener: Listener,
         socket: compio::net::UdpSocket,
         signal: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
+        // Boxed, as in `serve_with_listener`: awaited in place, the serving
+        // future would sit beside this one's arguments, doubling it.
+        Box::pin(self.serve_h2_h3(listener, socket, no_override(signal))).await
+    }
+
+    /// [`serve_with_http3_compio_listeners`](Self::serve_with_http3_compio_listeners),
+    /// with a signal that may give the shutdown a grace of its own,
+    /// overriding [`Server::shutdown_grace`](crate::server::Server::shutdown_grace).
+    pub(super) async fn serve_h2_h3(
+        mut self,
+        listener: Listener,
+        socket: compio::net::UdpSocket,
+        signal: impl Future<Output = Option<Duration>>,
     ) -> Result<(), Error> {
         self.check_settings()?;
         let quic = quic_config(&self.config)?;
@@ -177,8 +193,14 @@ impl Router {
         self.config.alt_svc = HeaderValue::from_str(&format!("h3=\":{port}\"; ma=86400")).ok();
         let (routes, config) = self.ready(&listener);
         let stop = Shutdown::default();
-        let fired = |watch: Watch| async move {
-            let _ = watch.until(std::future::pending::<()>()).await;
+        // The signal's grace, for both.
+        let grace = Cell::new(None);
+        let fired = |watch: Watch| {
+            let grace = &grace;
+            async move {
+                let _ = watch.until(std::future::pending::<()>()).await;
+                grace.get()
+            }
         };
         // h2's core driver takes the calls other cores hand this one.
         let mut h2 = pin!(crate::server::driver::run_core(
@@ -192,8 +214,9 @@ impl Router {
         let (mut h2_done, mut h3_done) = (None, None);
         let mut signalled = false;
         poll_fn(|cx| {
-            if !signalled && signal.as_mut().poll(cx).is_ready() {
+            if !signalled && let Poll::Ready(override_grace) = signal.as_mut().poll(cx) {
                 signalled = true;
+                grace.set(override_grace);
                 stop.fire();
             }
             if h2_done.is_none()
@@ -228,7 +251,7 @@ fn bind_udp(addr: SocketAddr) -> Result<compio::net::UdpSocket, Error> {
 }
 
 /// Takes over a std UDP socket on the current core.
-fn from_std(socket: std::net::UdpSocket) -> std::io::Result<compio::net::UdpSocket> {
+pub(super) fn from_std(socket: std::net::UdpSocket) -> std::io::Result<compio::net::UdpSocket> {
     socket.set_nonblocking(true)?;
     // Where the kernel attaches control messages on arrival, a datagram
     // queued before compio-quic turns them on panics the core that reads
@@ -295,11 +318,13 @@ fn steered_to(core: Option<CoreId>, original: &[u8]) -> Option<CoreId> {
     (cid::decode(original).map(u32::from) == Some(core.get())).then_some(core)
 }
 
-/// Serves HTTP/3 on `socket` until `signal` completes, then drains.
+/// Serves HTTP/3 on `socket` until `signal` completes, then drains. The
+/// signal may give the shutdown a grace, overriding the server's; once it
+/// has passed, the calls still running are cancelled.
 async fn run(
     socket: compio::net::UdpSocket,
     quic: ServerConfig,
-    signal: impl Future<Output = ()>,
+    signal: impl Future<Output = Option<Duration>>,
     routes: Rc<CoreRoutes>,
     config: Rc<Config>,
 ) -> Result<(), Error> {
@@ -311,9 +336,13 @@ async fn run(
     )?;
     let local = endpoint.local_addr()?;
     let closing = Shutdown::default();
+    // When the calls still running are cancelled, once the shutdown starts
+    // with a grace.
+    let mut cancel_at = None;
     {
         let waiter = closing.watch();
         let mut signal = pin!(signal);
+        let mut signalled = false;
         let mut accepting = pin!(async {
             while let Some(Some(incoming)) = waiter.until(endpoint.wait_incoming()).await {
                 let connection = serve_connection(
@@ -329,7 +358,12 @@ async fn run(
         poll_fn(|cx| {
             // A handler's panic, with HandlerPanics::Propagate, ends serving.
             routes.panicked.resume(cx);
-            if signal.as_mut().poll(cx).is_ready() {
+            if !signalled && let Poll::Ready(grace) = signal.as_mut().poll(cx) {
+                signalled = true;
+                // Noted before the connections hear of the shutdown.
+                let grace = grace.or(config.shutdown_grace);
+                routes.stop.start(grace);
+                cancel_at = grace.map(|grace| rt::now() + grace);
                 closing.fire();
             }
             accepting.as_mut().poll(cx)
@@ -337,7 +371,21 @@ async fn run(
         .await;
     }
     closing.fire();
-    closing.drained().await;
+    {
+        let mut drained = pin!(closing.drained());
+        let mut cancel = pin!(cancel_at.map(rt::sleep_until));
+        poll_fn(|cx| {
+            if let Some(sleeping) = cancel.as_mut().as_pin_mut()
+                && sleeping.poll(cx).is_ready()
+            {
+                cancel.set(None);
+                tracing::debug!("the shutdown's grace passed: cancelling the HTTP/3 calls");
+                routes.stop.cancel();
+            }
+            drained.as_mut().poll(cx)
+        })
+        .await;
+    }
     endpoint.close(VarInt::from_u32(H3_NO_ERROR), b"");
     let _ = rt::timeout(config.handshake_timeout, endpoint.shutdown()).await;
     Ok(())

@@ -84,13 +84,18 @@ struct Running {
 
 impl Running {
     fn client(&self, http3: bool) -> Client<Channel> {
-        let endpoint = Endpoint::from_shared(format!("https://{}", self.addr))
-            .unwrap()
-            .http3(http3)
-            .tls_config(self.client_tls.clone())
-            .unwrap();
-        Client::new(endpoint.connect_lazy())
+        client(self.addr, &self.client_tls, http3)
     }
+}
+
+/// A client of `addr` over h2, or HTTP/3 when `http3`.
+fn client(addr: SocketAddr, tls: &ClientTlsConfig, http3: bool) -> Client<Channel> {
+    let endpoint = Endpoint::from_shared(format!("https://{addr}"))
+        .unwrap()
+        .http3(http3)
+        .tls_config(tls.clone())
+        .unwrap();
+    Client::new(endpoint.connect_lazy())
 }
 
 /// A TCP listener on a free port, and a UDP socket `bind_udp` binds on the
@@ -121,10 +126,18 @@ async fn std_udp(addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
 
 /// Serves `svc` over both transports on one free port.
 async fn start(svc: Svc) -> Running {
+    start_with(svc, None).await
+}
+
+/// The same, with a shutdown grace.
+async fn start_with(svc: Svc, grace: Option<Duration>) -> Running {
     let pki = certs::Pki::new();
     let (listener, addr, socket) = one_port(std_udp).await;
     let stop = Trigger::default();
-    let mut server = Server::builder().tls_config(pki.server()).unwrap();
+    let mut server = Server::builder()
+        .shutdown_grace(grace)
+        .tls_config(pki.server())
+        .unwrap();
     let router = server.add_service(svc);
     let serving =
         rt::spawn(router.serve_with_http3_listeners(listener, socket, stop.clone().wait()));
@@ -354,5 +367,95 @@ fn layers_and_hooks_work_over_http3() {
         assert_eq!(*server_ends.borrow(), [Code::Ok, Code::Ok]);
         running.stop.fire();
         running.serving.await.unwrap().unwrap();
+    });
+}
+
+/// A shutdown with a grace cancels the calls still running on both
+/// transports once it passes, and the server returns soon after.
+#[test]
+fn the_shutdown_grace_cancels_calls_on_both_transports() {
+    rt::test(|| async {
+        let grace = Duration::from_millis(200);
+        let svc = Svc::default();
+        let server = start_with(svc.clone(), Some(grace)).await;
+        let sleep = |c: Client<Channel>| async move {
+            c.unary(
+                Request::new(Num { value: 3_600_000 }),
+                "/test.Svc/Sleep",
+                Codec::default(),
+            )
+            .await
+            .unwrap_err()
+        };
+        let h2 = rt::spawn(sleep(server.client(false)));
+        let h3 = rt::spawn(sleep(server.client(true)));
+        // Both calls are in their handlers.
+        svc.sleeping(2).await;
+        let start = rt::now();
+        server.stop.fire();
+        rt::timeout(Duration::from_secs(30), server.serving)
+            .await
+            .expect("the server returns")
+            .unwrap()
+            .unwrap();
+        let took = rt::now() - start;
+        assert!(took >= grace, "{took:?}");
+        // Nowhere near the calls' hour; slack for a loaded machine.
+        assert!(took < grace + Duration::from_secs(10), "{took:?}");
+        for (name, call) in [("h2", h2), ("h3", h3)] {
+            let status = call.await.unwrap();
+            assert_eq!(status.code(), Code::Cancelled, "{name}: {status:?}");
+        }
+    });
+}
+
+/// `serve_per_core_http3`'s cores serve both transports; a shutdown with a
+/// grace cancels the calls still running on each (threads: compio only).
+#[cfg(not(compio_sim))]
+#[test]
+fn shutdown_with_grace_cancels_calls_on_per_core_http3() {
+    use grpc_compio::server::serve_per_core_http3;
+    let grace = Duration::from_millis(200);
+    let pki = certs::Pki::new();
+    let tls = pki.server();
+    let svc = Svc::default();
+    let sleeping = svc.sleeping.clone();
+    let server = serve_per_core_http3(2, "127.0.0.1:0".parse().unwrap(), move |_core| {
+        // Each core has its own instance; they share the count of sleeps.
+        let svc = Svc {
+            sleeping: sleeping.clone(),
+            ..Svc::default()
+        };
+        Server::builder()
+            .tls_config(tls.clone())
+            .unwrap()
+            .add_service(svc)
+    })
+    .unwrap();
+    let (addr, client_tls) = (server.local_addr().unwrap(), pki.client());
+    rt::block_on(async move {
+        let sleep = |c: Client<Channel>| async move {
+            c.unary(
+                Request::new(Num { value: 3_600_000 }),
+                "/test.Svc/Sleep",
+                Codec::default(),
+            )
+            .await
+            .unwrap_err()
+        };
+        let h2 = rt::spawn(sleep(client(addr, &client_tls, false)));
+        let h3 = rt::spawn(sleep(client(addr, &client_tls, true)));
+        svc.sleeping(2).await;
+        let start = rt::now();
+        server.shutdown_with_grace(grace);
+        server.wait().await.unwrap();
+        let took = rt::now() - start;
+        assert!(took >= grace, "{took:?}");
+        // Nowhere near the calls' hour; slack for a loaded machine.
+        assert!(took < grace + Duration::from_secs(10), "{took:?}");
+        for (name, call) in [("h2", h2), ("h3", h3)] {
+            let status = call.await.unwrap();
+            assert_eq!(status.code(), Code::Cancelled, "{name}: {status:?}");
+        }
     });
 }

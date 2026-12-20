@@ -43,6 +43,7 @@ mod routes;
 mod service_call;
 mod shutdown;
 mod steering;
+mod stop;
 pub(crate) mod stream;
 #[cfg(unix)]
 mod unix;

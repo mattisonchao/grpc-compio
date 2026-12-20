@@ -250,3 +250,166 @@ fn more_cores_than_the_simulated_process_has_is_a_config_error() {
         .await;
     });
 }
+
+/// Answers after an hour, unless a shutdown's grace cancels the call;
+/// counts the calls that reached it, on any core.
+#[derive(Clone, Default)]
+struct Sleeper(std::sync::Arc<std::sync::atomic::AtomicU32>);
+
+impl Sleeper {
+    /// Waits until a call has reached the handler.
+    async fn started(&self) {
+        while self.0.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            rt::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    }
+}
+
+impl NamedService for Sleeper {
+    const NAME: &'static str = "test.Sleeper";
+}
+
+impl Service for Sleeper {
+    async fn call(&self, call: Call) -> Status {
+        let started = self.0.clone();
+        Grpc::new(ProstCodec::<Msg, Msg>::default())
+            .unary(call, |_req| async move {
+                started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                rt::sleep(std::time::Duration::from_secs(3600)).await;
+                Ok(Response::new(Msg::default()))
+            })
+            .await
+    }
+}
+
+/// A factory of routers serving `sleeper`.
+fn sleepers(sleeper: &Sleeper) -> impl Fn(Core) -> Router + Send + Sync + Clone + 'static {
+    let sleeper = sleeper.clone();
+    move |_core| Server::builder().add_service(sleeper.clone())
+}
+
+/// A call to the sleeper at `addr`, and how it ended.
+async fn sleep_call(addr: std::net::SocketAddr) -> Status {
+    let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+    Client::new(endpoint.connect_lazy())
+        .unary(
+            Request::new(Msg::default()),
+            "/test.Sleeper/Sleep",
+            ProstCodec::<Msg, Msg>::default(),
+        )
+        .await
+        .unwrap_err()
+}
+
+const GRACE: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Asserts a shutdown with `GRACE` took at least that long, and nowhere
+/// near the hour its call would take (slack for a loaded machine).
+fn about_the_grace(took: std::time::Duration) {
+    assert!(took >= GRACE, "{took:?}");
+    assert!(
+        took < GRACE + std::time::Duration::from_secs(10),
+        "{took:?}"
+    );
+}
+
+/// `shutdown_with_grace` cancels the calls still running on started cores
+/// once the grace passes, though the routers set no grace; only the first
+/// shutdown counts.
+#[test]
+fn shutdown_with_grace_cancels_calls_on_started_cores() {
+    rt::test(|| {
+        with_cores(2, async {
+            let sleeper = Sleeper::default();
+            let server =
+                PerCoreServer::start(2, "127.0.0.1:0".parse().unwrap(), sleepers(&sleeper))
+                    .await
+                    .unwrap();
+            let call = rt::spawn(sleep_call(server.local_addr().unwrap()));
+            sleeper.started().await;
+            let start = rt::now();
+            server.shutdown_with_grace(GRACE);
+            // Too late to count.
+            server.shutdown();
+            server.shutdown_with_grace(std::time::Duration::from_secs(3600));
+            server.wait().await.unwrap();
+            about_the_grace(rt::now() - start);
+            let status = call.await.unwrap();
+            assert_eq!(status.code(), grpc_compio::Code::Cancelled, "{status:?}");
+        })
+    });
+}
+
+/// A plain `shutdown` keeps each router's `shutdown_grace`.
+#[test]
+fn shutdown_keeps_the_routers_grace() {
+    rt::test(|| {
+        with_cores(1, async {
+            let sleeper = Sleeper::default();
+            let serving = sleeper.clone();
+            let server = PerCoreServer::start(1, "127.0.0.1:0".parse().unwrap(), move |_| {
+                Server::builder()
+                    .shutdown_grace(GRACE)
+                    .add_service(serving.clone())
+            })
+            .await
+            .unwrap();
+            let call = rt::spawn(sleep_call(server.local_addr().unwrap()));
+            sleeper.started().await;
+            let start = rt::now();
+            server.shutdown();
+            server.wait().await.unwrap();
+            about_the_grace(rt::now() - start);
+            assert_eq!(call.await.unwrap().code(), grpc_compio::Code::Cancelled);
+        })
+    });
+}
+
+#[cfg(not(compio_sim))]
+#[test]
+fn shutdown_with_grace_cancels_calls_on_threaded_cores() {
+    let sleeper = Sleeper::default();
+    let server = serve_per_core(2, "127.0.0.1:0".parse().unwrap(), sleepers(&sleeper)).unwrap();
+    let addr = server.local_addr().unwrap();
+    rt::block_on(async move {
+        let call = rt::spawn(sleep_call(addr));
+        sleeper.started().await;
+        let start = rt::now();
+        server.shutdown_with_grace(GRACE);
+        server.wait().await.unwrap();
+        about_the_grace(rt::now() - start);
+        assert_eq!(call.await.unwrap().code(), grpc_compio::Code::Cancelled);
+    });
+}
+
+/// The same on listeners the application makes (`serve_per_core_with`).
+#[cfg(not(compio_sim))]
+#[test]
+fn shutdown_with_grace_cancels_calls_on_custom_listeners() {
+    use grpc_compio::server::{Listener, ListenerOptions, serve_per_core_with};
+    let sleeper = Sleeper::default();
+    let factory = sleepers(&sleeper);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let server = serve_per_core_with(1, move |core| {
+        let router = factory(core);
+        let tx = tx.lock().unwrap().clone();
+        async move {
+            let listener =
+                Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new()).await?;
+            tx.send(listener.local_addr()?).unwrap();
+            Ok((router, listener))
+        }
+    })
+    .unwrap();
+    let addr = rx.recv().unwrap();
+    rt::block_on(async move {
+        let call = rt::spawn(sleep_call(addr));
+        sleeper.started().await;
+        let start = rt::now();
+        server.shutdown_with_grace(GRACE);
+        server.wait().await.unwrap();
+        about_the_grace(rt::now() - start);
+        assert_eq!(call.await.unwrap().code(), grpc_compio::Code::Cancelled);
+    });
+}

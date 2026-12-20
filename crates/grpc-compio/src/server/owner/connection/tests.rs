@@ -123,7 +123,7 @@ fn handshake_in_time_starts_serving() {
 fn shutdown_before_handshake_closes() {
     let mut h = Harness::new(limits());
     assert_eq!(
-        h.event(Event::ShutdownRequested),
+        h.event(Event::ShutdownRequested(None)),
         [Action::Close(CloseReason::ShutdownBeforeHandshake)]
     );
     assert_eq!(h.state.phase(), Phase::Closed);
@@ -248,7 +248,7 @@ fn keepalive_pings_go_on_while_draining() {
     let mut h = Harness::serving(keepalive(10, 3));
     assert_eq!(h.event(Event::CallOpened), []);
     assert_eq!(
-        h.event(Event::ShutdownRequested),
+        h.event(Event::ShutdownRequested(None)),
         [Action::GoAway(DrainReason::Shutdown)]
     );
     assert_eq!(h.tick(secs(1)), [Action::CloseWhenIdle]);
@@ -419,7 +419,7 @@ fn age_grace_applies_when_already_draining() {
     h.event(Event::CallOpened);
     h.advance(secs(10));
     assert_eq!(
-        h.event(Event::ShutdownRequested),
+        h.event(Event::ShutdownRequested(None)),
         [Action::GoAway(DrainReason::Shutdown)]
     );
     // The age passes during the drain: no second GOAWAY, but the grace
@@ -467,10 +467,10 @@ fn idle_drain_is_still_bounded_by_the_age_grace() {
 fn shutdown_drains_once() {
     let mut h = Harness::serving(limits());
     assert_eq!(
-        h.event(Event::ShutdownRequested),
+        h.event(Event::ShutdownRequested(None)),
         [Action::GoAway(DrainReason::Shutdown)]
     );
-    assert_eq!(h.event(Event::ShutdownRequested), []);
+    assert_eq!(h.event(Event::ShutdownRequested(None)), []);
     assert_eq!(h.state.phase(), Phase::Draining);
 }
 
@@ -478,7 +478,7 @@ fn shutdown_drains_once() {
 fn shutdown_keeps_counting_calls() {
     let mut h = Harness::serving(limits());
     h.event(Event::CallOpened);
-    h.event(Event::ShutdownRequested);
+    h.event(Event::ShutdownRequested(None));
     h.event(Event::CallEnded);
     assert_eq!(h.state.open_calls(), 0);
     assert_eq!(h.state.phase(), Phase::Draining);
@@ -495,7 +495,7 @@ fn ended_connection_ignores_everything() {
     assert_eq!(h.timeout(), None);
     for event in [
         Event::CallOpened,
-        Event::ShutdownRequested,
+        Event::ShutdownRequested(None),
         Event::PongReceived,
         Event::Timer,
     ] {
@@ -509,7 +509,7 @@ fn closed_connection_ignores_later_events() {
     let mut h = Harness::serving(keepalive(10, 3));
     assert_eq!(h.run_until(secs(20)).len(), 2);
     assert_eq!(h.state.phase(), Phase::Closed);
-    assert_eq!(h.event(Event::ShutdownRequested), []);
+    assert_eq!(h.event(Event::ShutdownRequested(None)), []);
     assert_eq!(h.event(Event::Handshaken), []);
 }
 
@@ -634,7 +634,7 @@ fn a_requested_drain_closes_when_its_grace_ends() {
 fn a_shutdown_drain_can_be_cut_short_by_a_requested_grace() {
     let mut h = Harness::serving(limits());
     assert_eq!(
-        h.event(Event::ShutdownRequested),
+        h.event(Event::ShutdownRequested(None)),
         [Action::GoAway(DrainReason::Shutdown)]
     );
     assert_eq!(h.event(Event::DrainRequested(Some(secs(2)))), []);
@@ -651,7 +651,7 @@ fn a_shutdown_drain_can_be_cut_short_by_a_requested_grace() {
 fn an_unacknowledged_goaway_closes_an_idle_connection() {
     let mut h = Harness::serving(limits());
     assert_eq!(
-        h.event(Event::ShutdownRequested),
+        h.event(Event::ShutdownRequested(None)),
         [Action::GoAway(DrainReason::Shutdown)]
     );
     assert_eq!(h.timeout(), Some(GOAWAY_ACK_WAIT));
@@ -684,7 +684,7 @@ fn the_final_goaway_out_ends_the_connection() {
 #[test]
 fn every_graceful_drain_waits_for_its_acknowledgement_once() {
     for (event, reason) in [
-        (Event::ShutdownRequested, DrainReason::Shutdown),
+        (Event::ShutdownRequested(None), DrainReason::Shutdown),
         (Event::DrainRequested(None), DrainReason::Requested),
     ] {
         let mut h = Harness::serving(limits());
@@ -692,7 +692,7 @@ fn every_graceful_drain_waits_for_its_acknowledgement_once() {
         assert_eq!(h.event(event), [Action::GoAway(reason)]);
         // A second drain doesn't restart the wait.
         h.advance(ms(500));
-        assert_eq!(h.event(Event::ShutdownRequested), []);
+        assert_eq!(h.event(Event::ShutdownRequested(None)), []);
         assert_eq!(h.timeout(), Some(GOAWAY_ACK_WAIT));
         // The calls in flight keep running: closing waits for them, with
         // no deadline of its own.
@@ -824,7 +824,7 @@ fn no_policy_lets_the_client_ping_at_will() {
 fn pings_count_while_draining_and_once_too_many() {
     let mut h = Harness::serving(policy(300, false));
     assert_eq!(
-        h.event(Event::ShutdownRequested),
+        h.event(Event::ShutdownRequested(None)),
         [Action::GoAway(DrainReason::Shutdown)]
     );
     // Within the wait for the GOAWAY's acknowledgement.
@@ -834,4 +834,47 @@ fn pings_count_while_draining_and_once_too_many() {
     assert_eq!(ping(&mut h, ms(300), true), [Action::TooManyPings]);
     // Already going: more pings change nothing.
     assert_eq!(ping(&mut h, ms(300), true), []);
+}
+
+#[test]
+fn a_shutdown_with_a_limit_closes_the_connection_once_it_passes() {
+    let mut h = Harness::serving(limits());
+    h.event(Event::CallOpened);
+    assert_eq!(
+        h.event(Event::ShutdownRequested(Some(secs(3)))),
+        [Action::GoAway(DrainReason::Shutdown)]
+    );
+    // Asked again (HTTP/2 and HTTP/3 share the core): the sooner wins, and
+    // no second GOAWAY goes out.
+    assert_eq!(h.event(Event::ShutdownRequested(Some(secs(2)))), []);
+    assert_eq!(h.event(Event::ShutdownRequested(Some(secs(5)))), []);
+    assert_eq!(h.event(Event::ShutdownRequested(None)), []);
+    // The GOAWAY's acknowledgement wait comes first; the call holds it.
+    let seen = h.run_until(secs(10));
+    assert_eq!(
+        seen.last(),
+        Some(&(secs(2), Action::Close(CloseReason::ShutdownGraceExpired)))
+    );
+    assert_eq!(h.state.phase(), Phase::Closed);
+    assert_eq!(h.timeout(), None);
+}
+
+#[test]
+fn a_shutdown_with_a_limit_on_a_draining_connection_sets_it() {
+    let mut h = Harness::serving(limits());
+    h.event(Event::CallOpened);
+    h.event(Event::DrainRequested(None));
+    assert_eq!(h.event(Event::ShutdownRequested(Some(secs(4)))), []);
+    assert_eq!(h.state.drain_reason(), Some(DrainReason::Requested));
+    let seen = h.run_until(secs(10));
+    assert_eq!(
+        seen.last(),
+        Some(&(secs(4), Action::Close(CloseReason::ShutdownGraceExpired)))
+    );
+    // Before the handshake, a shutdown closes at once, limit or not.
+    let mut h = Harness::new(limits());
+    assert_eq!(
+        h.event(Event::ShutdownRequested(Some(secs(4)))),
+        [Action::Close(CloseReason::ShutdownBeforeHandshake)]
+    );
 }

@@ -17,6 +17,8 @@ use super::call::Budget;
 use super::listener::{Listener, ListenerOptions};
 use super::load::{CoreLoad, LoadShed};
 use super::owner::queue::ConcurrencyLimit;
+use super::shutdown::Watch;
+use super::stop::CallStop;
 use super::stream::ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
@@ -74,6 +76,9 @@ pub(super) struct Config {
     pub(super) max_connection_idle: Option<Duration>,
     pub(super) max_connection_age: Option<Duration>,
     pub(super) max_connection_age_grace: Option<Duration>,
+    /// How long calls in flight get once a shutdown starts; `None` for as
+    /// long as they need.
+    pub(super) shutdown_grace: Option<Duration>,
     /// The most connections served at once on each core.
     pub(super) max_connections: Option<usize>,
     /// The most calls running at once on one connection.
@@ -194,6 +199,7 @@ impl Default for Config {
             max_connection_idle: None,
             max_connection_age: None,
             max_connection_age_grace: None,
+            shutdown_grace: None,
             max_connections: None,
             concurrency_limit: None,
             max_queued_per_connection: None,
@@ -509,6 +515,26 @@ impl Server {
     /// before the connection is closed. Default: as long as they need.
     pub fn max_connection_age_grace(mut self, grace: impl Into<Option<Duration>>) -> Self {
         self.config.max_connection_age_grace = grace.into();
+        self
+    }
+
+    /// How long calls in flight get to finish once a graceful shutdown
+    /// starts, as the deadline of gRPC C++'s `Server::Shutdown(deadline)`.
+    /// Default (and `None`): as long as they need.
+    ///
+    /// The shutdown starts when the `serve*` method's signal completes, or
+    /// with [`PerCoreServer::shutdown`](crate::server::PerCoreServer::shutdown)
+    /// (which [`PerCoreServer::shutdown_with_grace`](crate::server::PerCoreServer::shutdown_with_grace)
+    /// overrides): the server stops accepting and sends GOAWAY. Calls
+    /// that finish within the grace end normally. Once it has passed, the
+    /// calls still running are cancelled: their handlers are dropped,
+    /// observers see them end `Cancelled`, and their streams are reset
+    /// (HTTP/2 `RST_STREAM` CANCEL, HTTP/3 `H3_REQUEST_CANCELLED`), so
+    /// clients see `Cancelled`. Then the connections close; one still open
+    /// a moment later (its client stopped reading) is closed outright.
+    /// Applies to HTTP/2 and HTTP/3 alike.
+    pub fn shutdown_grace(mut self, grace: impl Into<Option<Duration>>) -> Self {
+        self.config.shutdown_grace = grace.into();
         self
     }
 
@@ -1005,6 +1031,8 @@ pub(super) struct CoreRoutes {
     pub(super) panicked: Rc<PanicSlot>,
     /// The calls running and waiting on this core, for load shedding.
     pub(super) load: Rc<CoreLoad>,
+    /// How a shutdown ends the calls of this core.
+    pub(super) stop: Rc<CallStop>,
 }
 
 /// Holds a handler's panic until the serving core resumes it.
@@ -1276,6 +1304,20 @@ impl Router {
         listener: Listener,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        // Boxed: an async fn keeps its arguments beside the future it
+        // awaits, so awaiting the serving future in place would double
+        // this one, and debug builds copy it across the caller's stack.
+        Box::pin(self.serve_listener(listener, no_override(signal))).await
+    }
+
+    /// [`serve_with_listener`](Self::serve_with_listener), with a signal
+    /// that may give the shutdown a grace of its own, overriding
+    /// [`Server::shutdown_grace`].
+    pub(super) async fn serve_listener(
+        self,
+        listener: Listener,
+        signal: impl Future<Output = Option<Duration>>,
+    ) -> Result<(), Error> {
         self.check_settings()?;
         let (routes, config) = self.ready(&listener);
         super::driver::run_core(listener, signal, routes, config).await
@@ -1341,10 +1383,17 @@ impl Router {
         routes.observer.serve(listener.local_addr().ok());
         routes.authz.serve();
         routes.load = Rc::new(CoreLoad::new(self.config.load_shed));
+        routes.stop = Rc::default();
         let mut config = self.config;
         config.start_metrics();
         (Rc::new(routes), Rc::new(config))
     }
+}
+
+/// A shutdown signal that keeps the server's own grace.
+pub(super) async fn no_override(signal: impl Future<Output = ()>) -> Option<Duration> {
+    signal.await;
+    None
 }
 
 /// The client's certificates of a TLS connection: never any without TLS.
@@ -1608,7 +1657,15 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
                 layers: routes.layers.get().cloned(),
                 call_type,
             };
-            let task = run_call(route, head, state, deadline, panics, (open, running));
+            let cancel = routes.stop.watch();
+            let task = run_call(
+                route,
+                head,
+                state,
+                (deadline, cancel),
+                panics,
+                (open, running),
+            );
             #[cfg(compio_sim)]
             let task = async move {
                 if let Some(delay) = delay {
@@ -1674,14 +1731,15 @@ impl Drop for CancelChildren {
     }
 }
 
-/// One call, from the handler's start to the status going out. `_open`
-/// lives as long as the call. A handler that panics ends the call
+/// One call, from the handler's start to the status going out, or until
+/// `cancel` fires (the shutdown's grace passed). `_open` lives as long as
+/// the call. A handler that panics ends the call
 /// `Unknown`; then `panics` says what becomes of the panic.
 async fn run_call<S: ServerStream, G>(
     route: Route,
     mut head: http::request::Parts,
     state: CallState<S>,
-    deadline: Option<Instant>,
+    (deadline, cancel): (Option<Instant>, Watch),
     panics: (HandlerPanics, Rc<PanicSlot>),
     _open: G,
 ) {
@@ -1710,7 +1768,7 @@ async fn run_call<S: ServerStream, G>(
             Some(layers) => Next::new(layers, &*service).run(call).await,
         }
     };
-    let outcome = drive(&state, deadline, handler).await;
+    let outcome = drive(&state, deadline, &cancel, handler).await;
     if matches!(outcome, Outcome::Done(_) | Outcome::Panicked(_)) {
         // A call that ends normally cancels nothing, as gRPC C++.
         cancels_children.0 = None;

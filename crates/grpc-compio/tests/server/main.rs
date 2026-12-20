@@ -31,6 +31,7 @@ mod restart;
 mod route_by_config;
 mod server_streaming;
 mod server_unary;
+mod shutdown_grace;
 mod shutdown_handshaking;
 mod slow_reader;
 mod steering;

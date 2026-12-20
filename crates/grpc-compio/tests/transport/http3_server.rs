@@ -23,7 +23,11 @@ struct Msg {
     text: String,
 }
 
-struct Echo;
+#[derive(Clone, Default)]
+struct Echo {
+    /// The `Sleep` calls that reached their handler.
+    sleeping: std::rc::Rc<std::cell::Cell<u32>>,
+}
 
 impl NamedService for Echo {
     const NAME: &'static str = "test.Echo";
@@ -53,7 +57,9 @@ impl Service for Echo {
                 .await
             }
             "/test.Echo/Sleep" => {
-                grpc.unary(call, |_req| async {
+                let sleeping = self.sleeping.clone();
+                grpc.unary(call, |_req| async move {
+                    sleeping.set(sleeping.get() + 1);
                     rt::sleep(Duration::from_secs(3600)).await;
                     Ok(Response::new(Msg::default()))
                 })
@@ -79,7 +85,7 @@ async fn start() -> (Running, rustls::ClientConfig) {
     let router = Server::builder()
         .tls_config(pki.server())
         .unwrap()
-        .add_service(Echo);
+        .add_service(Echo::default());
     let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
     (
         Running {
@@ -295,5 +301,49 @@ fn a_unary_request_that_fails_to_decode_ends_the_call_at_once() {
         drop(send);
         server.stop.fire();
         server.serving.await.unwrap().unwrap();
+    });
+}
+
+/// Over HTTP/3 alone: a call still running when the shutdown's grace
+/// passes is reset, and the server returns soon after.
+#[test]
+fn the_shutdown_grace_cancels_calls_still_running() {
+    rt::test(|| async {
+        let grace = Duration::from_millis(200);
+        let echo = Echo::default();
+        let pki = certs::Pki::new();
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
+        let stop = Trigger::default();
+        let router = Server::builder()
+            .shutdown_grace(grace)
+            .tls_config(pki.server())
+            .unwrap()
+            .add_service(echo.clone());
+        let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
+        let (_endpoint, mut send) = connect(addr, pki.rustls_client()).await;
+        let req = request(addr, "/test.Echo/Sleep", &[("grpc-timeout", "30S")]);
+        let mut stream = send.send_request(req).await.unwrap();
+        stream.send_data(say("")).await.unwrap();
+        stream.finish().await.unwrap();
+        // The call is in its handler.
+        while echo.sleeping.get() == 0 {
+            rt::sleep(Duration::from_millis(1)).await;
+        }
+        let start = rt::now();
+        stop.fire();
+        let reset = rt::timeout(Duration::from_secs(30), stream.recv_response())
+            .await
+            .expect("the call ends");
+        assert!(reset.is_err(), "the stream is reset: {reset:?}");
+        rt::timeout(Duration::from_secs(30), serving)
+            .await
+            .expect("the server returns")
+            .unwrap()
+            .unwrap();
+        let took = rt::now() - start;
+        assert!(took >= grace, "{took:?}");
+        // Nowhere near the call's hour; slack for a loaded machine.
+        assert!(took < grace + Duration::from_secs(10), "{took:?}");
     });
 }

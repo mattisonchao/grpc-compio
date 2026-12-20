@@ -149,7 +149,13 @@ When the signal completes (or `PerCoreServer::shutdown` is called):
 3. a connection still in its handshake is closed,
 4. the serve call returns once every connection has ended.
 
-Shutdown has no deadline of its own: give calls deadlines (or `Server::timeout`) so draining ends.
+By default shutdown has no deadline of its own: calls in flight get as long as they need. `Server::shutdown_grace(Duration)` bounds it, as gRPC C++'s `Server::Shutdown(deadline)`: once the grace has passed, the calls still running are cancelled (their handlers are dropped, observers see `Cancelled`, the streams are reset with HTTP/2 `RST_STREAM` CANCEL or `H3_REQUEST_CANCELLED`, so clients get `Cancelled`), then the connections close. A connection whose client stopped reading is closed outright 1 s later. `PerCoreServer::shutdown_with_grace(grace)` overrides every core's grace for one shutdown; only the first shutdown counts.
+
+```rust
+let server = serve_per_core(4, addr, |_core| Server::builder().add_service(svc()))?;
+server.shutdown_with_grace(Duration::from_secs(10)); // cancel what still runs after 10 s
+server.join()?;
+```
 
 ## Connection lifecycle
 
@@ -164,6 +170,7 @@ stateDiagram-v2
     Serving --> Closed: keep-alive ping unanswered
     Draining --> Closed: last call ended
     Draining --> Closed: max_connection_age_grace expired
+    Draining --> Closed: shutdown_grace expired, calls cancelled
     Draining --> Closed: keep-alive ping unanswered
     Closed --> [*]
 ```

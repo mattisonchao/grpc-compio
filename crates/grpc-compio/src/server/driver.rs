@@ -64,10 +64,11 @@ enum CoreCommand {
 }
 
 /// Serves the connections `listener` accepts until `signal` completes and
-/// they have all ended. The listener closes as the shutdown starts.
+/// they have all ended. The listener closes as the shutdown starts. The
+/// signal may give the shutdown a grace, overriding the server's.
 pub(super) async fn run_core(
     listener: Listener,
-    signal: impl Future<Output = ()>,
+    signal: impl Future<Output = Option<Duration>>,
     routes: Rc<CoreRoutes>,
     config: Rc<Config>,
 ) -> Result<(), Error> {
@@ -136,10 +137,16 @@ pub(super) async fn run_core(
         loop {
             let mut progressed = false;
             let now = rt::now();
-            if !signalled && signal.as_mut().poll(cx).is_ready() {
+            if !signalled && let Poll::Ready(grace) = signal.as_mut().poll(cx) {
                 signalled = true;
                 progressed = true;
+                // Noted before the connections hear of the shutdown.
+                let grace = grace.or(config.shutdown_grace);
+                routes.stop.start(grace);
                 state.handle(core::Event::ShutdownRequested, now, &mut actions);
+                if let Some(grace) = grace {
+                    state.handle(core::Event::ShutdownGrace(grace), now, &mut actions);
+                }
             }
             if commands.poll_drain(cx, &mut received).is_ready() {
                 progressed = true;
@@ -228,6 +235,10 @@ pub(super) async fn run_core(
                         }
                         goaway.fire();
                     }
+                    core::Action::CancelCalls => {
+                        tracing::debug!("the shutdown's grace passed: cancelling the calls");
+                        routes.stop.cancel();
+                    }
                     core::Action::Finish => return Poll::Ready(()),
                     // Spawn and StartHanded are handled with their events;
                     // dropping a refused parcel or connection answers it.
@@ -274,6 +285,16 @@ pub(super) async fn run_core(
 /// out, the accept is dropped: the old cancel, with its possible leak of a
 /// connection the kernel had just accepted.
 const ACCEPT_END: Duration = Duration::from_secs(1);
+
+/// How long the calls cancelled when a shutdown's grace passed have to get
+/// their resets out before their connection is closed regardless.
+const CANCEL_MARGIN: Duration = Duration::from_secs(1);
+
+/// How long a connection told to shut down may stay open: the shutdown's
+/// grace and the margin after it, when it has a grace.
+fn close_limit(routes: &CoreRoutes) -> Option<Duration> {
+    routes.stop.grace().map(|grace| grace + CANCEL_MARGIN)
+}
 
 /// Tells the core a connection's task ended, however it ended.
 struct EndedGuard(ConnId, CommandSender<CoreCommand>);
@@ -733,7 +754,11 @@ where
             }
             let now = rt::now();
             if goaway.poll_fired(cx).is_ready() {
-                state.handle(conn::Event::ShutdownRequested, now, &mut actions);
+                state.handle(
+                    conn::Event::ShutdownRequested(close_limit(&routes)),
+                    now,
+                    &mut actions,
+                );
             } else if let Some(drain) = &conn.drain
                 && let Poll::Ready(grace) = drain.poll_fired(cx)
             {
@@ -839,7 +864,11 @@ where
             if !goaway_seen && goaway.poll_fired(cx).is_ready() {
                 goaway_seen = true;
                 progressed = true;
-                state.handle(conn::Event::ShutdownRequested, now, &mut actions);
+                state.handle(
+                    conn::Event::ShutdownRequested(close_limit(&routes)),
+                    now,
+                    &mut actions,
+                );
             }
             if !drain_seen
                 && let Some(drain) = &conn.drain

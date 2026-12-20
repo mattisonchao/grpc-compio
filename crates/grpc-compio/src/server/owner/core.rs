@@ -14,7 +14,8 @@
 //!    once its connections have ended (or drains on a shutdown).
 //! 2. **Draining**: the shutdown was requested, or accepting failed for
 //!    good. Accepting stops, every connection is told to GOAWAY, and the
-//!    core waits for them to end.
+//!    core waits for them to end. A shutdown with a grace cancels the calls
+//!    still running once the grace has passed.
 //! 3. **Done**: every connection ended; the server returns.
 //!
 //! Calls other cores hand over (inbox messages) are taken until the end.
@@ -44,6 +45,8 @@ pub(crate) enum Event {
     IncomingEnded,
     /// The shutdown signal fired.
     ShutdownRequested,
+    /// The shutdown gives the calls in flight at most this long, from now.
+    ShutdownGrace(Duration),
     /// A connection's task ended.
     ConnectionEnded(ConnId),
     /// Another core handed over a call (an inbox message).
@@ -64,6 +67,8 @@ pub(crate) enum Action {
     Refuse,
     /// Tell every registered connection to GOAWAY.
     GoAwayAll,
+    /// The shutdown's grace has passed: cancel every call still running.
+    CancelCalls,
     /// Start the handed-over call.
     StartHanded,
     /// Answer the handed-over call as unavailable: this server is done.
@@ -96,6 +101,8 @@ pub(crate) struct CoreState {
     paused_until: Option<Instant>,
     /// Accepting failed for good.
     failed: bool,
+    /// When the shutdown's grace ends, until the calls are cancelled.
+    cancel_at: Option<Instant>,
 }
 
 impl Default for CoreState {
@@ -114,6 +121,7 @@ impl CoreState {
             delay: Duration::ZERO,
             paused_until: None,
             failed: false,
+            cancel_at: None,
         }
     }
 
@@ -149,7 +157,8 @@ impl CoreState {
     pub(crate) fn poll_timeout(&self) -> Option<Instant> {
         match self.phase {
             Phase::Accepting => self.paused_until,
-            Phase::Exhausted | Phase::Draining | Phase::Done => None,
+            Phase::Draining => self.cancel_at,
+            Phase::Exhausted | Phase::Done => None,
         }
     }
 
@@ -197,6 +206,12 @@ impl CoreState {
                 }
             }
             Event::ShutdownRequested => self.drain(out),
+            Event::ShutdownGrace(grace) => {
+                if self.phase == Phase::Draining {
+                    let end = now + grace;
+                    self.cancel_at = Some(self.cancel_at.map_or(end, |at| at.min(end)));
+                }
+            }
             Event::ConnectionEnded(id) => {
                 let known = self.connections.remove(&id);
                 debug_assert!(known, "{id:?} ended twice or was never spawned");
@@ -214,6 +229,12 @@ impl CoreState {
         {
             self.paused_until = None;
         }
+        if let Some(at) = self.cancel_at
+            && now >= at
+        {
+            self.cancel_at = None;
+            out.push(Action::CancelCalls);
+        }
     }
 
     fn drain(&mut self, out: &mut Vec<Action>) {
@@ -229,6 +250,7 @@ impl CoreState {
     fn finish_if_empty(&mut self, out: &mut Vec<Action>) {
         if matches!(self.phase, Phase::Draining | Phase::Exhausted) && self.connections.is_empty() {
             self.phase = Phase::Done;
+            self.cancel_at = None;
             out.push(Action::Finish);
         }
     }

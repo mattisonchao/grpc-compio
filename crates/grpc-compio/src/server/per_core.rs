@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::thread;
+use std::time::Duration;
 
 use super::builder::Router;
 use super::listener::Listener;
@@ -127,10 +128,22 @@ impl PerCoreServer {
     }
 
     /// Starts a graceful shutdown on every core: no new connections, GOAWAY
-    /// to clients, calls in flight finish. Returns at once; use
+    /// to clients, calls in flight finish (within each core's
+    /// [`Server::shutdown_grace`](crate::server::Server::shutdown_grace),
+    /// when it has one). Returns at once; use
     /// [`join`](Self::join) or [`wait`](Self::wait) to wait.
     pub fn shutdown(&self) {
-        self.shutdown.fire();
+        self.shutdown.fire(None);
+    }
+
+    /// Starts a graceful shutdown on every core, as
+    /// [`shutdown`](Self::shutdown) does, but the calls still running
+    /// after `grace` are cancelled, whatever each core's
+    /// [`Server::shutdown_grace`](crate::server::Server::shutdown_grace)
+    /// says: as gRPC C++'s `Server::Shutdown(deadline)`. Only the first
+    /// shutdown counts. Returns at once.
+    pub fn shutdown_with_grace(&self, grace: Duration) {
+        self.shutdown.fire(Some(grace));
     }
 
     /// Waits for every core to stop, blocking this thread. The async form is
@@ -233,7 +246,7 @@ where
                 // The sockets are bound before the routers exist; the
                 // router's TCP options apply to what they accept.
                 let listener = Listener::from_std(socket)?.with_tcp(router.config.tcp);
-                router.serve_with_listener(listener, shutdown.wait()).await
+                router.serve_listener(listener, shutdown.wait()).await
             },
         )?);
     }
@@ -312,9 +325,8 @@ where
                     steering.vote(&socket);
                 }
                 let listener = Listener::from_std(listener)?.with_tcp(router.config.tcp);
-                router
-                    .serve_with_http3_listeners(listener, socket, shutdown.wait())
-                    .await
+                let socket = super::http3::from_std(socket)?;
+                router.serve_h2_h3(listener, socket, shutdown.wait()).await
             },
         )?);
     }
@@ -412,7 +424,7 @@ where
             Done::new(&finished),
             move || async move {
                 let (router, listener) = factory(core).await.map_err(Error::Io)?;
-                router.serve_with_listener(listener, shutdown.wait()).await
+                router.serve_listener(listener, shutdown.wait()).await
             },
         )?);
     }
@@ -476,7 +488,7 @@ where
         let router = factory(core);
         // The router's TCP options apply to what the listener accepts.
         let listener = listener.with_tcp(router.config.tcp);
-        router.serve_with_listener(listener, shutdown.wait()).await
+        router.serve_listener(listener, shutdown.wait()).await
     })
 }
 
@@ -666,19 +678,31 @@ fn per_core_http3_first_socket(addr: SocketAddr) -> io::Result<std::net::TcpList
 #[derive(Debug, Default)]
 struct Shutdown {
     fired: AtomicBool,
+    /// The grace this shutdown gives, overriding the cores' own; set
+    /// before `fired`.
+    grace: Mutex<Option<Duration>>,
     waiters: Mutex<Vec<Waker>>,
 }
 
 impl Shutdown {
-    fn fire(&self) {
-        self.fired.store(true, Ordering::Release);
+    fn fire(&self, grace: Option<Duration>) {
+        {
+            // Under the lock: of two shutdowns at once, one counts.
+            let mut slot = self.grace.lock().unwrap_or_else(|e| e.into_inner());
+            if self.fired.load(Ordering::Acquire) {
+                return;
+            }
+            *slot = grace;
+            self.fired.store(true, Ordering::Release);
+        }
         let waiters = std::mem::take(&mut *self.waiters.lock().unwrap_or_else(|e| e.into_inner()));
         for waker in waiters {
             waker.wake();
         }
     }
 
-    async fn wait(self: Arc<Self>) {
+    /// Completes once fired, with the grace it overrides the cores' with.
+    async fn wait(self: Arc<Self>) -> Option<Duration> {
         poll_fn(|cx| {
             if self.fired.load(Ordering::Acquire) {
                 return Poll::Ready(());
@@ -695,6 +719,7 @@ impl Shutdown {
             }
         })
         .await;
+        *self.grace.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 

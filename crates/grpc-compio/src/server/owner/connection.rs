@@ -98,8 +98,10 @@ pub(crate) enum Event {
     PingReceived { calls_open: bool },
     /// The server sent HEADERS or DATA: the client's pings start afresh.
     ResponseSent,
-    /// The server is shutting down.
-    ShutdownRequested,
+    /// The server is shutting down. With a limit, the connection closes
+    /// once that has passed, whatever its calls are doing: past the
+    /// shutdown's grace, they are cancelled, and this bounds their resets.
+    ShutdownRequested(Option<Duration>),
     /// The connection must drain (its configuration was replaced), its
     /// calls getting at most this long when limited.
     DrainRequested(Option<Duration>),
@@ -159,6 +161,8 @@ pub(crate) enum CloseReason {
     TooManyPings,
     #[error("the final GOAWAY could not be sent in time")]
     GoAwayNotSent,
+    #[error("the shutdown's grace passed")]
+    ShutdownGraceExpired,
 }
 
 /// Where the connection is in its life.
@@ -222,6 +226,8 @@ pub(crate) struct ConnState {
     goaway_ack_deadline: Option<Instant>,
     /// After the final GOAWAY, when to close if it isn't out yet.
     final_deadline: Option<Instant>,
+    /// When a shutdown with a grace closes the connection regardless.
+    shutdown_deadline: Option<Instant>,
 }
 
 impl ConnState {
@@ -244,6 +250,7 @@ impl ConnState {
             calm_deadline: None,
             goaway_ack_deadline: None,
             final_deadline: None,
+            shutdown_deadline: None,
         }
     }
 
@@ -305,12 +312,19 @@ impl ConnState {
                 self.last_ping = None;
                 self.ping_strikes = 0;
             }
-            Event::ShutdownRequested => match self.phase {
+            Event::ShutdownRequested(limit) => match self.phase {
                 Phase::Handshaking => {
                     return self.close(CloseReason::ShutdownBeforeHandshake, out);
                 }
-                Phase::Serving => self.drain(DrainReason::Shutdown, now, out),
-                Phase::Draining | Phase::Closed => {}
+                Phase::Serving | Phase::Draining => {
+                    if let Some(limit) = limit {
+                        let end = now + limit;
+                        self.shutdown_deadline =
+                            Some(self.shutdown_deadline.map_or(end, |d| d.min(end)));
+                    }
+                    self.drain(DrainReason::Shutdown, now, out);
+                }
+                Phase::Closed => {}
             },
             Event::DrainRequested(grace) => match self.phase {
                 Phase::Handshaking => {
@@ -353,6 +367,7 @@ impl ConnState {
                 self.calm_deadline,
                 self.goaway_ack_deadline,
                 self.final_deadline,
+                self.shutdown_deadline,
             ]
             .into_iter()
             .flatten()
@@ -401,6 +416,11 @@ impl ConnState {
             && now >= end
         {
             return self.close(CloseReason::DrainGraceExpired, out);
+        }
+        if let Some(end) = self.shutdown_deadline
+            && now >= end
+        {
+            return self.close(CloseReason::ShutdownGraceExpired, out);
         }
         if let Some(end) = self.final_deadline
             && now >= end

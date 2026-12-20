@@ -264,3 +264,39 @@ fn an_incoming_that_ends_while_paused_stops_the_backoff() {
     assert_eq!(h.event(Event::IncomingEnded), []);
     assert_eq!(h.event(Event::ConnectionEnded(a)), [Action::Finish]);
 }
+
+#[test]
+fn a_shutdown_grace_cancels_the_calls_once_it_passes() {
+    let mut h = Harness::new();
+    let a = h.accept();
+    assert_eq!(h.event(Event::ShutdownRequested), [Action::GoAwayAll]);
+    assert_eq!(h.event(Event::ShutdownGrace(ms(100))), []);
+    assert_eq!(h.timeout(), Some(ms(100)));
+    // A later, longer grace doesn't put it off; a shorter one brings it in.
+    h.event(Event::ShutdownGrace(ms(200)));
+    assert_eq!(h.timeout(), Some(ms(100)));
+    h.event(Event::ShutdownGrace(ms(50)));
+    assert_eq!(h.timeout(), Some(ms(50)));
+    assert_eq!(h.tick(ms(49)), []);
+    assert_eq!(h.tick(ms(50)), [Action::CancelCalls]);
+    // Once only.
+    assert_eq!(h.timeout(), None);
+    assert_eq!(h.tick(ms(60)), []);
+    assert_eq!(h.event(Event::ConnectionEnded(a)), [Action::Finish]);
+}
+
+#[test]
+fn a_shutdown_grace_needs_a_draining_core() {
+    let mut h = Harness::new();
+    // Before the shutdown: ignored.
+    assert_eq!(h.event(Event::ShutdownGrace(ms(10))), []);
+    assert_eq!(h.timeout(), None);
+    // A core that finishes before the grace passes cancels nothing.
+    let a = h.accept();
+    h.event(Event::ShutdownRequested);
+    h.event(Event::ShutdownGrace(ms(100)));
+    assert_eq!(h.event(Event::ConnectionEnded(a)), [Action::Finish]);
+    assert_eq!(h.timeout(), None);
+    assert_eq!(h.tick(ms(200)), []);
+    assert_eq!(h.event(Event::ShutdownGrace(ms(10))), []);
+}

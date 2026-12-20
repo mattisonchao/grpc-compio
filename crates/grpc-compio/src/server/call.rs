@@ -37,11 +37,16 @@ use crate::codec::compression::compress;
 use crate::codec::{CompressionEncoding, MessageDeframer, Outbox, PREFIX_LEN, ToSend};
 use crate::metadata::MetadataMap;
 use crate::server::load::Buffered;
+use crate::server::shutdown::Watch;
 use crate::server::stream::ServerStream;
 use crate::service::{HANDLER_PANICKED, Hooks, ObservedCall, Observer, OverloadEvent};
 use crate::trace::{CallTrace, MessageSize};
 use crate::transport::header_limits;
 use crate::{Code, Status};
+
+/// The status of a call the server cancelled when its shutdown's grace
+/// passed.
+const SHUTDOWN_CANCELLED: &str = "the server shut down";
 
 /// How a call ended.
 #[derive(Debug)]
@@ -53,6 +58,9 @@ pub(crate) enum Outcome {
     /// The client reset the stream or the connection broke: nothing can be
     /// sent any more.
     Gone,
+    /// The server cancelled it: its shutdown's grace passed. Nothing more
+    /// is sent; dropping the stream resets it (CANCEL).
+    Cancelled,
     /// The handler panicked, with this payload. The call is answered
     /// `Unknown` before the server decides what to do with the panic.
     Panicked(Box<dyn std::any::Any + Send>),
@@ -650,6 +658,9 @@ impl<S: ServerStream> CallState<S> {
             Outcome::Gone => {
                 return self.end_unsent(Status::cancelled("the client reset the call"));
             }
+            Outcome::Cancelled => {
+                return self.end_unsent(Status::cancelled(SHUTDOWN_CANCELLED));
+            }
         };
         let needs_head = match self.outbound.head {
             Head::Sent | Head::Refused => false,
@@ -733,6 +744,7 @@ impl<S: ServerStream> CallState<S> {
 pub(crate) async fn drive<S, H>(
     state: &RefCell<CallState<S>>,
     deadline: Option<Instant>,
+    cancel: &Watch,
     handler: H,
 ) -> Outcome
 where
@@ -741,7 +753,14 @@ where
 {
     let mut handler = pin!(handler);
     let mut deadline = pin!(deadline.map(crate::rt::sleep_until));
-    poll_fn(|cx| step(cx, state, deadline.as_mut().as_pin_mut(), handler.as_mut())).await
+    poll_fn(|cx| {
+        // The server's shutdown outranks everything else.
+        if cancel.poll_fired(cx).is_ready() {
+            return Poll::Ready(Outcome::Cancelled);
+        }
+        step(cx, state, deadline.as_mut().as_pin_mut(), handler.as_mut())
+    })
+    .await
 }
 
 fn step<S: ServerStream>(

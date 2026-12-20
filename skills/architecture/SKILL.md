@@ -95,12 +95,12 @@ sequenceDiagram
   App->>Core: shutdown future completes
   Core->>Core: stop accepting
   Core->>Conn: GOAWAY
-  Conn->>Conn: calls in flight finish
+  Conn->>Conn: calls in flight finish (or are cancelled at shutdown_grace)
   Conn->>Core: connection ended
   Core->>App: serve returns
 ```
 
-`serve_with_shutdown` and `serve_with_listener` take the shutdown future; `PerCoreServer::shutdown` fires it on every core and `join` waits. A connection drained for `max_connection_age` gets at most `max_connection_age_grace` to finish its calls.
+`serve_with_shutdown` and `serve_with_listener` take the shutdown future; `PerCoreServer::shutdown` fires it on every core and `join` waits. `Server::shutdown_grace` (or `PerCoreServer::shutdown_with_grace`) bounds the drain: past it, the handlers still running are dropped, their calls end `Cancelled`, and the connections close. A connection drained for `max_connection_age` gets at most `max_connection_age_grace` to finish its calls.
 
 ## The owner model
 
