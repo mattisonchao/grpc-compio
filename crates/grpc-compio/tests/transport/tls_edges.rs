@@ -162,7 +162,8 @@ fn key_log_child() {
     if let Some(path) = set {
         assert!(!std::path::Path::new(&path).exists());
         assert!(
-            events.logged(&["cannot open the SSLKEYLOGFILE file", "keys.log"]),
+            !crate::events::RUNTIME_EVENTS
+                || events.logged(&["cannot open the SSLKEYLOGFILE file", "keys.log"]),
             "{:?}",
             events.lines()
         );

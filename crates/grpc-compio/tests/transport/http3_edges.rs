@@ -696,7 +696,7 @@ fn a_handshake_that_never_finishes_times_out() {
         });
     });
     assert!(
-        events.logged(&["no HTTP/3 handshake in time"]),
+        !crate::events::RUNTIME_EVENTS || events.logged(&["no HTTP/3 handshake in time"]),
         "{:?}",
         events.lines()
     );

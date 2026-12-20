@@ -75,6 +75,11 @@ impl Subscriber for Events {
     fn exit(&self, _: &Id) {}
 }
 
+/// Whether `capture` sees the events of a test body under `rt::test`.
+/// compio-sim runs the body on threads of its own, which the capture,
+/// a thread's default, doesn't cover.
+pub const RUNTIME_EVENTS: bool = !cfg!(compio_sim);
+
 /// Runs `f` with a subscriber that takes every event at every level, so
 /// the fields of `tracing` macros are evaluated and formatted.
 pub fn capture<T>(f: impl FnOnce(&Events) -> T) -> (T, Events) {

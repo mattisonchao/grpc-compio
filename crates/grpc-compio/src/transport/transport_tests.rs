@@ -81,6 +81,11 @@ pub(crate) fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     (out, lines)
 }
 
+/// Whether `capture` sees the events of a test body under `rt::test`.
+/// compio-sim runs the body on threads of its own, which the capture,
+/// a thread's default, doesn't cover.
+pub(crate) const RUNTIME_EVENTS: bool = !cfg!(compio_sim);
+
 /// Whether one of `events` has all of `parts`.
 pub(crate) fn logged(events: &[String], parts: &[&str]) -> bool {
     events

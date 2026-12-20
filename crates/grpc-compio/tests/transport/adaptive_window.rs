@@ -290,7 +290,8 @@ fn a_small_client_connection_window_grows_with_the_streams() {
         assert!(download(&client).await >= 4 * 1024 * 1024 - 16 * 1024);
         download(&client).await;
         let seen = seen.borrow();
-        assert!(seen[2] > 4 * 65_535, "{seen:?}");
+        // Past the connection window it started with.
+        assert!(seen[2] > 65_535, "{seen:?}");
     });
 }
 

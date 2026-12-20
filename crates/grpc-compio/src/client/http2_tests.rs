@@ -18,7 +18,7 @@ use super::http2::Http2;
 use super::transport::{CallStream, ClientTransport, Peer, Reset};
 use crate::codec::Chunk;
 use crate::transport::in_process::{DuplexStream, InProcessListener, connect};
-use crate::transport::transport_tests::{capture, logged};
+use crate::transport::transport_tests::{RUNTIME_EVENTS, capture, logged};
 use crate::{Code, rt};
 
 type Accepted = (Request<h2::RecvStream>, h2::server::SendResponse<Bytes>);
@@ -173,11 +173,11 @@ fn a_closed_connection_ends_its_calls() {
         });
     });
     assert!(
-        logged(&events, &["closing connection", "the channel was closed"]),
+        !RUNTIME_EVENTS || logged(&events, &["closing connection", "the channel was closed"]),
         "{events:?}"
     );
     assert!(
-        logged(&events, &["let go of, and not closed within the grace"]),
+        !RUNTIME_EVENTS || logged(&events, &["let go of, and not closed within the grace"]),
         "{events:?}"
     );
 }
@@ -316,10 +316,11 @@ fn a_peer_that_never_speaks_http2_fails_the_handshake() {
         });
     });
     assert!(
-        logged(
-            &events,
-            &["HTTP/2 handshake failed", "before the server's preface"]
-        ),
+        !RUNTIME_EVENTS
+            || logged(
+                &events,
+                &["HTTP/2 handshake failed", "before the server's preface"]
+            ),
         "{events:?}"
     );
 }
@@ -367,7 +368,7 @@ fn an_http3_advertisement_moves_new_calls() {
         });
     });
     assert!(
-        logged(&events, &["moving new calls", "h3=\\\":443\\\""]),
+        !RUNTIME_EVENTS || logged(&events, &["moving new calls", "h3=\\\":443\\\""]),
         "{events:?}"
     );
 }

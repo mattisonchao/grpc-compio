@@ -54,7 +54,7 @@ fn cores_past_the_layout_are_not_steered() {
 
 // --- Calls against a raw h3 server ------------------------------------------
 
-use crate::transport::transport_tests::{capture, logged};
+use crate::transport::transport_tests::{RUNTIME_EVENTS, capture, logged};
 
 /// A self-signed certificate for `localhost`, and its key, in PEM.
 fn pki() -> (String, String) {
@@ -458,7 +458,7 @@ fn a_connection_the_server_closes_with_an_error_ends() {
         });
     });
     assert!(
-        logged(&events, &["HTTP/3 client connection failed"]),
+        !RUNTIME_EVENTS || logged(&events, &["HTTP/3 client connection failed"]),
         "{events:?}"
     );
 }
