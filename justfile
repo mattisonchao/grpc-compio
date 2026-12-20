@@ -8,13 +8,18 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # `--cfg compio_sim`, compio is the compio-dst crates: the same release with
 # the hooks compio-sim needs.
 sim_flags := "--cfg compio_sim"
-# Simulated runs build every optional feature.
+# The workspace-wide sim build and lint (`just sim-lint`) turn on every
+# optional feature; the sim e2e crate turns on what its scenarios need itself.
 sim_features := "grpc-compio/tls,grpc-compio/tls-webpki-roots,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3,grpc-compio/dns-records,grpc-compio/http1"
 
 # The cargo profile of the compio-sim test runs (Cargo.toml: opt-level 1, debug
 # assertions on). Left out when the arguments pick a profile themselves, as the
 # nightly workflow does with --release.
 sim_profile := "sim"
+
+# The black-box end-to-end scenarios (tests/sim-e2e, #159): the only tests that
+# run on compio-sim. Unit and integration tests run on real compio only.
+sim_e2e := "grpc-compio-sim-e2e"
 
 # The crates published to crates.io, in dependency order.
 published := "grpc-compio-build grpc-compio grpc-compio-types grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-xds grpc-compio-grpclb grpc-compio-web grpc-compio-google"
@@ -116,32 +121,42 @@ features-check:
         done; \
     done
 
-# Lint on compio-sim.
+# Build and lint the whole workspace on compio-sim, all targets and the sim
+# features: only the sim-e2e crate's scenarios run there, but every crate must
+# keep compiling with `--cfg compio_sim`.
 sim-lint:
-    RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        cargo clippy --workspace --all-targets -- -D warnings
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         cargo clippy --workspace --all-targets --features {{sim_features}} -- -D warnings
 
-# Run the tests on compio-sim, each seed twice to check that it replays;
-# `just sim-test 1000` runs 1000 seeds.
-sim-test seeds="64" *args:
+# Run the sim e2e scenarios ({{sim_e2e}}, the only tests that run on
+# compio-sim), each seed twice to check that it replays (set
+# COMPIO_SIM_CHECK_DETERMINISM=0 to run each once); `just sim-e2e 1000` runs
+# 1000 seeds.
+sim-e2e seeds="64" *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
-        cargo test --workspace --features {{sim_features}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
+        cargo test -p {{sim_e2e}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
 
-# Run `seeds` compio-sim seeds per test starting at seed `first`, each twice
-# (COMPIO_SIM_CHECK_DETERMINISM=0 runs each once);
-# CI shards its deep run this way, e.g. `just sim-shard 384 128`.
+# Run the sim e2e scenarios on `seeds` seeds starting at seed `first`, each
+# twice (COMPIO_SIM_CHECK_DETERMINISM=0 runs each once); the nightly deep
+# sweep shards this way, e.g. `just sim-shard 3000 1000 --release`.
 sim-shard first seeds *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         COMPIO_SIM_FIRST_SEED={{first}} COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
-        cargo test --workspace --features {{sim_features}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
+        cargo test -p {{sim_e2e}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
 
-# Replay one compio-sim seed, e.g. `just sim-replay 10 keepalive`.
+# The streaming stress scenarios (the `stress` module of the sim e2e crate,
+# rt::sim::stress, #124) in release, each seed twice; `just sim-stress 2000`
+# runs 2000 seeds.
+sim-stress seeds="500" *args:
+    RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
+        cargo test --release -p {{sim_e2e}} --test scenarios stress:: {{args}}
+
+# Replay one seed of the sim e2e scenarios, e.g. `just sim-replay 10 keepalive`.
 sim-replay seed *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        COMPIO_SIM_SEED={{seed}} cargo test --workspace --features {{sim_features}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
+        COMPIO_SIM_SEED={{seed}} cargo test -p {{sim_e2e}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
 
 # Coverage (issues #46, #114): cargo-llvm-cov on the stable toolchain with
 # llvm-tools (`rustup component add llvm-tools-preview`). Library code of the
@@ -159,17 +174,6 @@ coverage *args:
     cargo llvm-cov clean --workspace
     cargo llvm-cov --workspace --all-features --no-report {{args}}
     just _coverage-report target/coverage
-
-# The simulator's coverage (`just sim-test` features); fails below `just coverage`'s per crate (run it first).
-sim-coverage seeds="4" *args:
-    @test -f target/coverage/lcov.info || { echo "sim-coverage: run 'just coverage' first" >&2; exit 1; }
-    RUSTFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim cargo llvm-cov clean --workspace
-    RUSTFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=0 \
-        cargo llvm-cov --workspace --features {{sim_features}} --no-report {{args}}
-    CARGO_TARGET_DIR=target/sim just _coverage-report target/coverage-sim --report-only
-    py=$(scripts/find-python.sh) && "$py" scripts/coverage-check.py target/coverage/lcov.info \
-        --compare target/coverage-sim/lcov.info --min-lines 0 --min-regions 0 --min-compare-ratio 1 \
-        --output target/coverage-sim/compare.txt
 
 # Write the last coverage run's lcov and JSON reports into `out` and check them.
 _coverage-report out *check:
@@ -303,7 +307,7 @@ advisories:
     cargo audit --deny warnings
 
 # Everything a change must pass before it lands.
-check: fmt-check module-files no-downstream-names lint test features-check sim-lint sim-test doc
+check: fmt-check module-files no-downstream-names lint test features-check sim-lint sim-e2e doc
 
 # Build every skill crate and run its examples (scripts/examples.sh).
 examples *args:
@@ -448,9 +452,9 @@ publish:
     done
 
 # What a release must pass locally: the full check, semver against the last
-# release, the docs.rs build, interop and packaging. The deep simulator run
-# (1024 seeds) runs in CI on every push to main or a release branch, and the
-# release workflow publishes only a commit whose CI passed.
+# release, the docs.rs build, interop and packaging. The deep sweep of the sim
+# e2e scenarios runs nightly, and the release workflow publishes only a commit
+# whose CI passed.
 release-check: check semver-check docs-rs interop publish-check
 
 # Check that relative links in the Markdown files point at files that exist.

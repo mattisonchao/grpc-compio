@@ -6,17 +6,18 @@ on:
   workflow_dispatch:
 
 jobs:
-  # 10,000 seeds per test in 10 shards of 1,000. Each seed runs twice
-  # (COMPIO_SIM_CHECK_DETERMINISM in the sim recipes), so one job for all of
-  # them could pass GitHub's 6-hour limit.
+  # The deep seed sweep of the sim e2e scenarios (grpc-compio-sim-e2e, the
+  # only tests that run on compio-sim; #160): 10,000 seeds in 4 shards of
+  # 2,500, each seed run twice to check that it replays
+  # (COMPIO_SIM_CHECK_DETERMINISM in the sim recipes).
   sim:
-    name: compio-sim, seeds ${{ matrix.first }}+1000
+    name: compio-sim e2e, seeds ${{ matrix.first }}+2500
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        first: [0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000]
+        first: [0, 2500, 5000, 7500]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -26,4 +27,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: sim-nightly
-      - run: just sim-shard ${{ matrix.first }} 1000 --release
+      - run: just sim-shard ${{ matrix.first }} 2500 --release

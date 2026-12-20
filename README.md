@@ -41,8 +41,8 @@ What CI runs on each push to main (pull requests run Linux x86_64 only). `just p
 
 | Platform | CI runner | What CI runs |
 |---|---|---|
-| Linux x86_64 | `ubuntu-latest` | every feature; compio's polling driver alone; the MSRV; the simulator (64 and 1,024 seeds per test, 10,000 nightly) |
-| Linux arm64 | `ubuntu-24.04-arm` | every feature; the simulator (64 seeds per test) |
+| Linux x86_64 | `ubuntu-latest` | every feature; compio's polling driver alone; the MSRV; the sim e2e scenarios (64 seeds per push, 10,000 nightly) and the workspace build on the simulator |
+| Linux arm64 | `ubuntu-24.04-arm` | every feature; the sim e2e scenarios (64 seeds) and the workspace build on the simulator |
 | macOS arm64 | `macos-latest` | every feature |
 | Windows | — | not supported yet: serving on every core relies on `SO_REUSEPORT`, and `unix:` targets are Unix-only |
 

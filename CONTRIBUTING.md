@@ -17,16 +17,17 @@ them. The main ones:
 
 | Command | What it does |
 |---|---|
-| `just check` | What every change must pass: fmt, clippy, tests and docs on compio, the client-only and server-only builds, and clippy and tests on compio-sim |
+| `just check` | What every change must pass: fmt, clippy, tests and docs on compio, the client-only and server-only builds, the workspace build and clippy on compio-sim, and the sim e2e scenarios |
 | `just test [args]` | The tests on compio, all features |
-| `just sim-test [seeds]` | The tests on compio-sim (64 seeds by default, each run twice to check it replays) |
-| `just sim-replay <seed> [filter]` | Replay one failing simulator seed exactly |
+| `just sim-e2e [seeds]` | The sim e2e scenarios (`grpc-compio-sim-e2e`), the only tests that run on compio-sim (64 seeds by default, each run twice to check it replays) |
+| `just sim-replay <seed> [filter]` | Replay one failing seed of the sim e2e scenarios exactly |
+| `just sim-lint` | The whole workspace, all targets, built and linted with `--cfg compio_sim` |
 | `just test-polling` | grpc-compio's tests on compio's polling driver alone (io_uring off) |
 | `just features-check` | Build, lint and test with only the client, then only the server |
 | `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
 | `just docs-rs` | Each published crate's docs as docs.rs builds them (the pinned nightly, every feature, `--cfg docsrs`) |
 | `just file-size` | The file-size budget, without a build (see [File size](#file-size)) |
-| `just coverage`, `just sim-coverage` | Line and region coverage on compio, then on compio-sim (see [Coverage](#coverage)) |
+| `just coverage` | Line and region coverage on compio (see [Coverage](#coverage)) |
 | `just e2e [filter]`, `just soak` | The multi-process end-to-end scenarios and the soak run (Linux) |
 | `just examples` | Build every skill crate and run its examples |
 | `just fuzz <target> [seconds]`, `just miri`, `just sanitize <address\|thread>` | Fuzzing, Miri and sanitizers, on the pinned nightly |
@@ -35,36 +36,48 @@ them. The main ones:
 Use the recipes rather than raw cargo commands: the simulator needs both
 `RUSTFLAGS` and `RUSTDOCFLAGS` set, which they do.
 
-Every feature is tested on both runtimes: on compio with real sockets, and on
-the simulator through `grpc_compio::rt::test`, which runs a test once on
-compio and once per simulator seed. A simulator failure prints its seed;
-`just sim-replay <seed> <test>` replays it exactly.
+Unit tests (in the crate) and integration tests (real sockets) run on real
+compio only. The simulator runs one crate: `grpc-compio-sim-e2e`
+(`tests/sim-e2e`), black-box end-to-end scenarios that use the public API and
+`rt::sim`, and check invariants (every call ends, histories are linearizable,
+nothing leaks) under faults, partitions, restarts and virtual time. The rest
+of the workspace only has to build with `--cfg compio_sim` (`just sim-lint`).
+A failing scenario prints its seed; `just sim-replay <seed> <scenario>`
+replays it exactly.
+
+Before you push, run the scoped gate for what you touched (CI runs the full
+matrix on every push):
+
+- fmt, clippy and the tests of each crate you touched, on compio;
+- `just sim-e2e` (64 seeds) if you touched transport, client or server
+  behavior, or the sim layer;
+- `just test-polling` (grpc-compio on compio's polling driver, io_uring off)
+  if you touched tests, features or the runtime layer;
+- `just deny` if you added or bumped a dependency.
 
 ### Running under compio-sim
 
 The simulator is [compio-sim](https://github.com/mattisonchao/compio-sim),
 enabled with `--cfg compio_sim` (the `sim-*` recipes set it and build into
-`target/sim`). It runs each test on one thread with a seeded scheduler,
+`target/sim`). It runs each scenario on one thread with a seeded scheduler,
 virtual time and simulated machines, so a seed reproduces a failure exactly.
 
 ```sh
-just sim-test                          # 64 seeds per test, each run twice
-just sim-replay 17 keepalive           # seed 17 of the tests matching "keepalive"
-just sim-shard 0 200 --release         # seeds 0..200, as CI's deep run does
+just sim-e2e                           # 64 seeds per scenario, each run twice
+just sim-replay 17 keepalive           # seed 17 of the scenarios matching "keepalive"
+just sim-shard 0 2500 --release        # seeds 0..2500, as the nightly sweep does
+just sim-stress                        # the streaming stress scenarios, 500 seeds in release
 ```
 
-- Write the test body with `grpc_compio::rt::test`, and use `rt::spawn`,
-  `rt::sleep`, `rt::timeout` and `rt::now` rather than compio's or std's, so
-  the same test runs on both runtimes.
+- A scenario's body goes through `grpc_compio::rt::test`, and uses `rt::spawn`,
+  `rt::sleep`, `rt::timeout` and `rt::now` rather than compio's or std's.
 - Make sockets and files through compio or `rt`, never `std::net`, socket2
   or `std::fs`: on compio-sim those reach the real machine and fail the run.
-  Files that belong to the host go through `rt::on_the_real_disk`.
-- If a test can't run on compio-sim, gate it with `#[cfg(not(compio_sim))]`
-  and say why in a comment.
+- Don't port unit or integration tests to the simulator: a behavior that
+  needs seeds, faults or virtual time gets a scenario in `tests/sim-e2e`.
 
 [skills/testing](skills/testing/SKILL.md) has the details: the environment
-variables, a test that branches per runtime, replaying a failure, and what
-compio-sim doesn't simulate yet.
+variables, replaying a failure, and what compio-sim doesn't simulate yet.
 
 The interop run needs Go, Docker (for gRPC C++), and cmake with a C++ compiler
 (for grpc-rust); [interop/README.md](interop/README.md) says how to build the
@@ -102,13 +115,12 @@ cargo install cargo-llvm-cov --locked
 rustup component add llvm-tools-preview
 
 just coverage       # the tests on compio, all features; fails below the target
-just sim-coverage   # the tests on compio-sim (4 seeds); fails where a crate covers less than on compio
 ```
 
 `just coverage` writes a per-crate report to `target/coverage/report.txt` and
-the line-by-line `lcov.info` next to it, for any lcov viewer. `just
-sim-coverage` compares against that run, so run `just coverage` first. The
-checker is a Python script (`scripts/find-python.sh` finds `python3`).
+the line-by-line `lcov.info` next to it, for any lcov viewer. Coverage is
+measured on real compio only: the simulator runs only the sim e2e scenarios.
+The checker is a Python script (`scripts/find-python.sh` finds `python3`).
 
 Code that no test can reach gets a marker with its reason:
 
@@ -234,7 +246,8 @@ through a pull request.
    when every job passed. Fix failures by pushing to the same branch.
 4. Once CI is green and the change is reviewed, it is merged by rebase (with
    auto-merge, `gh pr merge --auto --rebase`). Pushes to `main` then run the
-   full matrix: macOS, arm64, and 1024 simulator seeds per test.
+   full matrix: macOS and arm64 too, and the sim e2e scenarios on both
+   architectures.
 
 Keep a pull request to one topic: a fix, a feature, a refactor. Several small
 pull requests are easier to review than one large one.

@@ -26,17 +26,17 @@ A seed decides every scheduling, network and random choice, so rerunning a seed 
 
 | Variable | Effect | Default |
 |---|---|---|
-| `COMPIO_SIM_SEEDS` | How many seeds each `rt::test` runs | 4 (`just sim-test` passes 64) |
+| `COMPIO_SIM_SEEDS` | How many seeds each `rt::test` runs | 4 (`just sim-e2e` passes 64) |
 | `COMPIO_SIM_FIRST_SEED` | The first seed | 0 |
 | `COMPIO_SIM_SEED` | Run this one seed only (replay) | unset |
-| `COMPIO_SIM_CHECK_DETERMINISM` | Run each seed twice and fail where the runs differ | off (`just sim-test` sets it) |
+| `COMPIO_SIM_CHECK_DETERMINISM` | Run each seed twice and fail where the runs differ | off (`just sim-e2e` sets it) |
 
-From the repository root:
+In this repository, only the sim e2e scenarios (`tests/sim-e2e`, `grpc-compio-sim-e2e`) run on compio-sim; unit and integration tests run on real compio, and the rest of the workspace only has to build under the cfg (`just sim-lint`). From the repository root:
 
 ```sh
-just sim-test                  # every test, 64 seeds each, each seed twice
-just sim-test 1000             # 1000 seeds
-just sim-replay 10 keepalive   # seed 10, tests matching "keepalive"
+just sim-e2e                   # every scenario, 64 seeds each, each seed twice
+just sim-e2e 1000              # 1000 seeds
+just sim-replay 10 keepalive   # seed 10, scenarios matching "keepalive"
 ```
 
 The recipes set `RUSTFLAGS` and `RUSTDOCFLAGS` to `--cfg compio_sim` and build into `target/sim`, so simulated builds don't evict normal ones. Under that cfg each manifest takes compio from the `compio-dst` crates: compio 0.19.2 with the hooks compio-sim needs, under the same library names (`compio`, `compio_io`), so the code doesn't change. Normal builds use compio itself.
@@ -217,15 +217,14 @@ A failed call may have taken effect, so it stays open. The exception is a call t
 
 ```mermaid
 flowchart LR
-    ci["just sim-test / CI shard fails"] --> msg["prints the test and its seed"]
+    ci["just sim-e2e / CI fails"] --> msg["prints the test and its seed"]
     msg --> replay["just sim-replay SEED TEST"]
-    replay --> fix["fix, then just sim-test again"]
+    replay --> fix["fix, then just sim-e2e again"]
 ```
 
 - A failing seed prints its test and seed. `just sim-replay <seed> <filter>` reruns exactly that run; add `-- --nocapture` and log with `rt::now()` to see what happened when.
-- `just sim-test` and `just sim-shard` set `COMPIO_SIM_CHECK_DETERMINISM=1` unless it is already set (`=0` runs each seed once, as CI's per-push deep shards do; the 64-seed CI run and the nightly keep the check): each seed runs twice, and a difference fails the test as a replay mismatch. A mismatch means something outside the seed decided the run (an escape, a thread, the wall clock).
-- `just sim-shard <first> <seeds>` runs seeds `first..first+seeds`. CI's deep run on main is 1024 seeds in shards; locally, add `--release` for many seeds, such as `just sim-shard 0 200 --release`.
-- The recipe names (`sim-test`, `sim-shard`, `sim-replay`, `sim-lint`) are kept across the move to compio-sim.
+- `just sim-e2e` and `just sim-shard` set `COMPIO_SIM_CHECK_DETERMINISM=1` unless it is already set (`=0` runs each seed once; the 64-seed CI run and the nightly sweep keep the check): each seed runs twice, and a difference fails the test as a replay mismatch. A mismatch means something outside the seed decided the run (an escape, a thread, the wall clock).
+- `just sim-shard <first> <seeds>` runs seeds `first..first+seeds`. The nightly deep sweep is 10,000 seeds in shards; locally, add `--release` for many seeds, such as `just sim-shard 0 200 --release`.
 
 ### Known gaps
 

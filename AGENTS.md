@@ -8,30 +8,33 @@ All tasks run through [`just`](https://github.com/casey/just); `just` lists them
 
 | Command | What it does |
 |---|---|
-| `just check` | Everything a change must pass before it lands: fmt, clippy, tests and docs on compio, and clippy and tests on compio-sim (the simulator) |
-| `just test` / `just sim-test [seeds]` | Tests on compio / on compio-sim (64 seeds by default, each run twice to check it replays) |
-| `just sim-replay <seed> [filter]` | Replay one failing simulator seed exactly |
-| `just sim-shard <first> <seeds> [args]` | Seeds `first..first+seeds` on compio-sim, each run twice (`COMPIO_SIM_CHECK_DETERMINISM=0`: once); CI's deep run, sharded, runs each seed once (add `--release` for many seeds) |
-| `just lint`, `just sim-lint`, `just doc`, `just fmt` | The individual checks |
+| `just check` | Everything a change must pass before it lands: fmt, clippy, tests and docs on compio, the workspace build and clippy on compio-sim (the simulator), and the sim e2e scenarios |
+| `just test` | Unit and integration tests, on real compio |
+| `just sim-e2e [seeds]` | The sim e2e scenarios (`grpc-compio-sim-e2e`, the only tests that run on compio-sim): 64 seeds by default, each run twice to check it replays |
+| `just sim-replay <seed> [filter]` | Replay one failing seed of the sim e2e scenarios exactly |
+| `just sim-shard <first> <seeds> [args]` | Seeds `first..first+seeds` of the sim e2e scenarios, each run twice (`COMPIO_SIM_CHECK_DETERMINISM=0`: once); the nightly deep sweep, sharded (add `--release` for many seeds) |
+| `just test-polling` | grpc-compio on compio's polling driver alone (io_uring off) |
+| `just lint`, `just sim-lint`, `just doc`, `just fmt` | The individual checks (`sim-lint`: the whole workspace, all targets, built and linted with `--cfg compio_sim`) |
 | `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
 | `just bench` | Benchmarks against tonic; performance changes report numbers before and after (`just bench-regress` compares two builds) |
 | `just style` | Style-guide findings (report-only for now; see [Style](#style)) |
 | `just module-files` | Checks that `lib.rs` and `mod.rs` files hold declarations only (part of `just check`; see [Style](#style)) |
-| `just release-check` | A release, locally: the full check, interop and packaging. CI runs the deep simulator run (1024 seeds, `just sim-shard`) on every push to main or a release branch, and a release publishes only a commit whose CI passed |
+| `just release-check` | A release, locally: the full check, interop and packaging. CI runs the sim e2e scenarios on every push and their deep seed sweep nightly, and a release publishes only a commit whose CI passed |
 
 Use the recipes rather than raw cargo commands: the simulator needs `RUSTFLAGS` and `RUSTDOCFLAGS` set to `--cfg compio_sim`, which the recipes do. Under that cfg the manifests take compio from the `compio-dst` crates (compio with the hooks compio-sim needs) instead of `compio`; the code is the same.
 
 ### Running under compio-sim
 
-- **Every test body goes through `grpc_compio::rt::test`**, which runs it once on compio and once per seed on compio-sim. Library code reaches the runtime only through `grpc_compio::rt` (spawn, timers, the clock, sockets, `random_u64`, `on_the_real_disk`); its module docs say what each item does and which are settled. `rt` is `#[doc(hidden)]` and not a stable API.
-- **A failure prints its seed.** `just sim-replay <seed> <test>` reruns exactly that run. A replay mismatch (`COMPIO_SIM_CHECK_DETERMINISM`, which `sim-test` and `sim-shard` set) means something outside the seed decided the run: an escape to the real OS, a thread, or the wall clock.
+- **Only the sim e2e scenarios run on compio-sim.** Unit tests (in the crate) and integration tests (real sockets) run on real compio only; under `--cfg compio_sim` they only have to build (`just sim-lint`). A behavior that needs seeds, faults or virtual time gets a black-box scenario in `tests/sim-e2e` (`grpc-compio-sim-e2e`: the public API and `rt::sim` only), with invariant expectations; don't port other tests to the simulator.
+- **A scenario's body goes through `grpc_compio::rt::test`**, which runs it once per seed on compio-sim. Library code reaches the runtime only through `grpc_compio::rt` (spawn, timers, the clock, sockets, `random_u64`, `on_the_real_disk`); its module docs say what each item does and which are settled. `rt` is `#[doc(hidden)]` and not a stable API.
+- **A failure prints its seed.** `just sim-replay <seed> <test>` reruns exactly that run. A replay mismatch (`COMPIO_SIM_CHECK_DETERMINISM`, which `sim-e2e` and `sim-shard` set) means something outside the seed decided the run: an escape to the real OS, a thread, or the wall clock.
 - **No escapes:** sockets and files through compio or `rt` (`std::net`, socket2 and `std::fs` reach the real machine and fail the run), host files through `rt::on_the_real_disk`, threads through `compio_sim::outside_simulation` or simulated cores (`PerCoreServer::start`/`wait`, not `serve_per_core`/`join`).
-- **A test that can't run on compio-sim** is gated `#[cfg(not(compio_sim))]` with a comment saying which gap keeps it off. The current gaps (threads, sockets made outside compio, kernel steering, and the dual-stack tests not yet ported) are listed in [skills/testing](skills/testing/SKILL.md#known-gaps).
+- **What compio-sim doesn't simulate yet** (threads, sockets made outside compio, kernel steering) is listed in [skills/testing](skills/testing/SKILL.md#known-gaps); a scenario stays clear of it.
 
 ## Code
 
 - **All code is our own.** Don't copy or translate code, comments or tests from other gRPC implementations or other projects. Specifications (gRFCs, the gRPC HTTP/2 protocol, proto files) and observed behaviour are fine. No third-party license headers.
-- **Every feature is tested on both:** compio with real sockets, and compio-sim through `grpc_compio::rt::test`.
+- **Every feature is tested on real compio** (unit and integration tests); behavior under faults, partitions, restarts and virtual time is covered by the sim e2e scenarios.
 - **Per-core, `!Send`.** Per-core types don't take `Send` bounds. Nothing on the request path takes a lock or crosses threads; cores talk only through their inboxes.
 - **One owner per piece of state.** Connection, channel and core state is owned by a sans-IO state machine (events and the current time in, actions out, `poll_timeout` for its next deadline), run by a thin driver task. Other tasks send it commands on a core-local queue or read a snapshot it publishes. No `Rc<RefCell<..>>` shared between tasks, and never hold a `RefCell` borrow across an `.await`.
 - **The data path is direct:** handler, codec, HTTP/2 stream, with no extra queue in front of HTTP/2 flow control.
