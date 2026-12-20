@@ -47,8 +47,9 @@ const SETTLE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, PartialEq, prost::Message)]
 struct Msg {
-    /// The reply: the port the call came from at its backend, which names
-    /// its connection.
+    /// The reply: the answering core and the port the call came from at its
+    /// backend, which together name its connection (one ephemeral port can
+    /// carry connections to two backends at once).
     #[prost(int64, tag = "1")]
     conn: i64,
     /// The reply: the core that answered.
@@ -77,7 +78,8 @@ impl Service for Backend {
         Grpc::new(Codec::default())
             .streaming(call, move |req: Request<Streaming<Msg>>| async move {
                 let owner = shard(req.metadata());
-                let conn = i64::from(req.remote_addr().map_or(0, |addr| addr.port()));
+                let port = i64::from(req.remote_addr().map_or(0, |addr| addr.port()));
+                let conn = (i64::from(core) << 16) | port;
                 let requests = req.into_inner();
                 let replies =
                     futures_util::StreamExt::map(requests, move |m| m.map(|_| Msg { conn, core }));
