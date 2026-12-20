@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+"""Check line and region coverage of the library crates against the targets.
+
+Reads the lcov file `just coverage` writes (lines) and, if given, the
+llvm-cov JSON summary (regions), and reports per crate under crates/:
+
+- line coverage of library code: every instrumented line, minus inline
+  `#[cfg(test)] mod ... { ... }` blocks, lines under a marker comment, and
+  the entries of the allowlist;
+- region coverage, from llvm-cov's per-file summaries (whole files).
+
+It fails when a crate is below --min-lines or --min-regions, unless
+--report-only is given (or COVERAGE_REPORT_ONLY=1).
+
+Marker comments exclude code that tests can't reach, each with a reason:
+
+    // coverage: unreachable (the length was checked above)
+    // coverage: platform (macOS only)
+
+A marker on a line of code excludes that line; a marker on a line of its own
+excludes the next line of code. Either way, when that line opens a block or a
+multi-line expression, the lines indented deeper than it and the closing line
+at its indentation are excluded too (rustfmt's layout makes the indentation
+reliable). Kinds: unreachable, platform. A marker that excludes no uncovered
+line is reported as stale.
+
+The allowlist (coverage-allowlist.toml) excludes whole files or line ranges:
+
+    [[exclude]]
+    path = "crates/grpc-compio-xds/src/control_plane/ads.rs"  # glob
+    reason = "test-support control plane; covered by the xDS interop job"
+    # lines = [10, 40]   # optional, inclusive; whole file when absent
+
+Every entry needs a reason. An entry that matches no instrumented file is
+an error.
+
+--compare OTHER.lcov adds columns for a second run (e.g. compio-sim) and
+their union, and --min-compare-ratio fails when the second run's line
+coverage of a crate is below that fraction of the first's.
+"""
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import sys
+import tomllib
+from collections import defaultdict
+from pathlib import Path
+
+MARKER = re.compile(r"//\s*coverage:\s*([a-z-]+)\s*(?:\((.*)\))?\s*$")
+KINDS = {"unreachable", "platform"}
+CFG_TEST = re.compile(r"^\s*#\[cfg\(test\)\]\s*$")
+MOD_OPEN = re.compile(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{\s*$")
+CLOSERS = ("}", ")", "]")
+
+
+def parse_lcov(path):
+    """{source file: {line: hit count}} from an lcov file."""
+    files = {}
+    cur = None
+    with open(path) as f:
+        for raw in f:
+            line = raw.strip()
+            if line.startswith("SF:"):
+                cur = files.setdefault(line[3:], {})
+            elif line.startswith("DA:") and cur is not None:
+                num, count = line[3:].split(",")[:2]
+                n = int(num)
+                cur[n] = max(cur.get(n, 0), int(count))
+            elif line == "end_of_record":
+                cur = None
+    return files
+
+
+def indent(s):
+    return len(s) - len(s.lstrip())
+
+
+def code_part(s):
+    """The line without a trailing // comment (good enough for markers)."""
+    i = s.find("//")
+    return s if i < 0 else s[:i]
+
+
+def span_end(lines, start):
+    """Last line (0-based) of the item that starts at `start`.
+
+    The item is the start line, every following line indented deeper (or
+    blank), and one closing line at the start line's indentation.
+    """
+    base = indent(lines[start])
+    end = start
+    i = start + 1
+    while i < len(lines):
+        s = lines[i]
+        if not s.strip():
+            i += 1
+            continue
+        if indent(s) > base:
+            end = i
+            i += 1
+            continue
+        if indent(s) == base and s.strip().startswith(CLOSERS):
+            end = i
+        break
+    return end
+
+
+class SourceInfo:
+    """Excluded lines and markers of one source file."""
+
+    def __init__(self, path):
+        self.excluded = set()  # 1-based lines not counted
+        self.markers = []  # (marker line, first, last, kind, reason)
+        self.errors = []
+        try:
+            text = Path(path).read_text()
+        except OSError as e:
+            self.errors.append(f"{path}: can't read: {e}")
+            return
+        lines = text.split("\n")
+        self._test_modules(lines)
+        self._markers(path, lines)
+
+    def _test_modules(self, lines):
+        for i, s in enumerate(lines):
+            m = MOD_OPEN.match(s)
+            if not m:
+                continue
+            # #[cfg(test)] within the attributes right above the mod.
+            j = i - 1
+            is_test = False
+            while j >= 0 and lines[j].strip().startswith(("#[", "//")):
+                if CFG_TEST.match(lines[j]):
+                    is_test = True
+                j -= 1
+            if not is_test:
+                continue
+            for k in range(j + 1, span_end(lines, i) + 1):
+                self.excluded.add(k + 1)
+
+    def _markers(self, path, lines):
+        for i, s in enumerate(lines):
+            if "coverage:" not in s:
+                continue
+            m = MARKER.search(s)
+            if not m:
+                continue
+            kind, reason = m.group(1), (m.group(2) or "").strip()
+            where = f"{path}:{i + 1}"
+            if kind not in KINDS:
+                self.errors.append(f"{where}: unknown coverage marker kind '{kind}'")
+                continue
+            if not reason:
+                self.errors.append(f"{where}: coverage marker without a (reason)")
+                continue
+            start = i
+            if not code_part(s).strip():
+                start = i + 1
+                while start < len(lines) and (
+                    not lines[start].strip() or lines[start].strip().startswith("//")
+                ):
+                    start += 1
+                if start >= len(lines):
+                    self.errors.append(f"{where}: coverage marker at end of file")
+                    continue
+            end = span_end(lines, start)
+            for k in range(start, end + 1):
+                self.excluded.add(k + 1)
+            self.markers.append((i + 1, start + 1, end + 1, kind, reason))
+
+
+def load_allowlist(path):
+    if not path or not os.path.exists(path):
+        return [], []
+    with open(path, "rb") as f:
+        data = tomllib.load(f)
+    entries, errors = [], []
+    for n, e in enumerate(data.get("exclude", []), 1):
+        p, reason = e.get("path"), (e.get("reason") or "").strip()
+        if not p or not reason:
+            errors.append(f"{path}: entry {n} needs a path and a reason")
+            continue
+        lines = e.get("lines")
+        if lines is not None and (
+            len(lines) != 2 or not all(isinstance(x, int) for x in lines) or lines[0] > lines[1]
+        ):
+            errors.append(f"{path}: entry {n} ({p}): lines must be [first, last]")
+            continue
+        entries.append({"path": p, "reason": reason, "lines": lines, "hits": 0})
+    return entries, errors
+
+
+def crate_of(rel):
+    parts = rel.split("/")
+    if len(parts) > 2 and parts[0] == "crates":
+        return parts[1]
+    return None
+
+
+def relative(path, root):
+    try:
+        return os.path.relpath(path, root)
+    except ValueError:
+        return path
+
+
+class Run:
+    """Library-line coverage of one lcov file, after exclusions."""
+
+    def __init__(self, lcov, root, allowlist, sources):
+        self.files = {}  # rel path -> {line: count}, library lines only
+        self.raw = {}  # rel path -> {line: count}, before exclusions
+        for abs_path, das in parse_lcov(lcov).items():
+            rel = relative(abs_path, root)
+            if crate_of(rel) is None:
+                continue
+            self.raw[rel] = das
+            info = sources.setdefault(rel, SourceInfo(os.path.join(root, rel)))
+            kept = {}
+            for line, count in das.items():
+                if line in info.excluded:
+                    continue
+                if any(allowed(e, rel, line) for e in allowlist):
+                    continue
+                kept[line] = count
+            self.files[rel] = kept
+
+    def per_crate(self):
+        out = defaultdict(lambda: [0, 0])
+        for rel, das in self.files.items():
+            c = out[crate_of(rel)]
+            c[0] += sum(1 for v in das.values() if v > 0)
+            c[1] += len(das)
+        return out
+
+
+def allowed(entry, rel, line):
+    if not fnmatch.fnmatchcase(rel, entry["path"]):
+        return False
+    lines = entry["lines"]
+    if lines is None or lines[0] <= line <= lines[1]:
+        entry["hits"] += 1
+        return True
+    return False
+
+
+def regions_per_crate(json_path, root):
+    out = defaultdict(lambda: [0, 0])
+    with open(json_path) as f:
+        data = json.load(f)
+    for d in data["data"]:
+        for fe in d["files"]:
+            rel = relative(fe["filename"], root)
+            c = crate_of(rel)
+            if c is None:
+                continue
+            r = fe["summary"]["regions"]
+            out[c][0] += r["covered"]
+            out[c][1] += r["count"]
+    return out
+
+
+def pct(covered, total):
+    return 100.0 if total == 0 else 100.0 * covered / total
+
+
+def fmt(covered, total):
+    return f"{pct(covered, total):6.2f}% {covered}/{total}"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("lcov")
+    ap.add_argument("--json", help="llvm-cov JSON export (--summary-only) for regions")
+    ap.add_argument("--allowlist", default="coverage-allowlist.toml")
+    ap.add_argument("--root", default=".")
+    ap.add_argument("--min-lines", type=float, default=100.0)
+    ap.add_argument("--min-regions", type=float, default=97.0)
+    ap.add_argument("--report-only", action="store_true", default=os.environ.get("COVERAGE_REPORT_ONLY") == "1")
+    ap.add_argument("--crate", action="append", help="limit the report to these crates")
+    ap.add_argument("--uncovered", action="store_true", help="list uncovered library lines")
+    ap.add_argument("--compare", help="second lcov file (e.g. the compio-sim run)")
+    ap.add_argument("--label", default="normal")
+    ap.add_argument("--compare-label", default="sim")
+    ap.add_argument(
+        "--min-compare-ratio",
+        type=float,
+        help="fail when the compared run's line %% of a crate is below this fraction of the first run's",
+    )
+    args = ap.parse_args()
+    root = os.path.abspath(args.root)
+
+    allowlist, errors = load_allowlist(os.path.join(root, args.allowlist))
+    sources = {}
+    run = Run(args.lcov, root, allowlist, sources)
+    other = Run(args.compare, root, allowlist, sources) if args.compare else None
+    for info in sources.values():
+        errors.extend(info.errors)
+    for e in allowlist:
+        if e["hits"] == 0:
+            errors.append(f"{args.allowlist}: '{e['path']}' {e['lines'] or ''} matches no instrumented line")
+
+    lines = run.per_crate()
+    regions = regions_per_crate(args.json, root) if args.json else None
+    crates = sorted(set(lines) | set(regions or {}))
+    if args.crate:
+        crates = [c for c in crates if c in args.crate]
+
+    failures = []
+    header = f"{'crate':<24} {args.label + ' lines':>24}"
+    if regions is not None:
+        header += f" {'regions':>24}"
+    if other:
+        header += f" {args.compare_label + ' lines':>24} {'union lines':>24}"
+    print(header)
+    tot = [0, 0]
+    rtot = [0, 0]
+    for c in crates:
+        cov, total = lines.get(c, [0, 0])
+        tot[0] += cov
+        tot[1] += total
+        row = f"{c:<24} {fmt(cov, total):>24}"
+        if pct(cov, total) < args.min_lines:
+            failures.append(f"{c}: lines {pct(cov, total):.2f}% < {args.min_lines}%")
+        if regions is not None:
+            rc, rt = regions.get(c, [0, 0])
+            rtot[0] += rc
+            rtot[1] += rt
+            row += f" {fmt(rc, rt):>24}"
+            if pct(rc, rt) < args.min_regions:
+                failures.append(f"{c}: regions {pct(rc, rt):.2f}% < {args.min_regions}%")
+        if other:
+            oc, ot = other.per_crate().get(c, [0, 0])
+            uc, ut = union_crate(run, other, c)
+            row += f" {fmt(oc, ot):>24} {fmt(uc, ut):>24}"
+            if args.min_compare_ratio is not None and pct(oc, ot) < args.min_compare_ratio * pct(cov, total):
+                failures.append(
+                    f"{c}: {args.compare_label} lines {pct(oc, ot):.2f}% < "
+                    f"{args.min_compare_ratio} x {args.label} {pct(cov, total):.2f}%"
+                )
+        print(row)
+    row = f"{'total':<24} {fmt(*tot):>24}"
+    if regions is not None:
+        row += f" {fmt(*rtot):>24}"
+    print(row)
+
+    if args.uncovered:
+        print("\nUncovered library lines:")
+        for rel in sorted(run.files):
+            if args.crate and crate_of(rel) not in args.crate:
+                continue
+            missing = sorted(n for n, v in run.files[rel].items() if v == 0)
+            if missing:
+                print(f"{rel}: {ranges(missing)}")
+
+    stale = []
+    for rel, info in sorted(sources.items()):
+        for m_line, first, last, kind, reason in info.markers:
+            runs = [r for r in (run, other) if r is not None]
+            if not any(
+                cnt == 0 for r in runs for n, cnt in r.raw.get(rel, {}).items() if first <= n <= last
+            ):
+                stale.append(f"{rel}:{m_line}: coverage: {kind} ({reason}) excludes no uncovered line")
+    if stale:
+        print("\nStale markers (warning):")
+        for s in stale:
+            print("  " + s)
+
+    if errors:
+        print("\nErrors:")
+        for e in errors:
+            print("  " + e)
+    if failures:
+        print(f"\nBelow target (lines {args.min_lines}%, regions {args.min_regions}%):")
+        for f in failures:
+            print("  " + f)
+    if errors or (failures and not args.report_only):
+        sys.exit(1)
+    if failures:
+        print("report-only: not failing")
+
+
+def union_crate(a, b, crate):
+    cov = total = 0
+    for rel in set(a.files) | set(b.files):
+        if crate_of(rel) != crate:
+            continue
+        la, lb = a.files.get(rel, {}), b.files.get(rel, {})
+        for n in set(la) | set(lb):
+            total += 1
+            if la.get(n, 0) > 0 or lb.get(n, 0) > 0:
+                cov += 1
+    return cov, total
+
+
+def ranges(nums):
+    out = []
+    start = prev = nums[0]
+    for n in nums[1:]:
+        if n == prev + 1:
+            prev = n
+            continue
+        out.append(f"{start}" if start == prev else f"{start}-{prev}")
+        start = prev = n
+    out.append(f"{start}" if start == prev else f"{start}-{prev}")
+    return ", ".join(out)
+
+
+if __name__ == "__main__":
+    main()

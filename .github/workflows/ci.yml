@@ -315,6 +315,39 @@ jobs:
           shared-key: sim
       - run: just sim-shard ${{ matrix.first }} 128
 
+  # Line and region coverage of the library crates (issue #46), on compio
+  # and on compio-sim, on pushes only. Report-only until every crate reaches
+  # the target (100% lines after exclusions, 97% regions): the job then
+  # drops COVERAGE_REPORT_ONLY and joins ci-result. The reports are uploaded.
+  coverage:
+    name: coverage
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      COVERAGE_REPORT_ONLY: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0,cargo-llvm-cov@0.8.7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: coverage
+      - run: just coverage
+      - run: just sim-coverage
+      - run: cat target/coverage/report.txt target/coverage-sim/compare.txt >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: |
+            target/coverage
+            target/coverage-sim
+
   # The one required check. A job skipped on purpose (a docs-only pull
   # request, the push-only jobs) counts as passed; a failed or cancelled
   # one fails this check.

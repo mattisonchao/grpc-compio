@@ -134,6 +134,39 @@ sim-replay seed *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         COMPIO_SIM_SEED={{seed}} cargo test --workspace --features {{sim_features}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
 
+# Coverage (issue #46): cargo-llvm-cov on the stable toolchain with
+# llvm-tools (`rustup component add llvm-tools-preview`). Library code only:
+# tests, benches, examples, interop, skills, in-src test files, generated
+# code and build scripts are left out. scripts/coverage-check.py then drops
+# inline `#[cfg(test)]` modules, `// coverage: <kind> (<reason>)` markers and
+# coverage-allowlist.toml, and fails below 100% lines or 97% regions per crate
+# (COVERAGE_REPORT_ONLY=1 reports without failing). Reports: target/coverage/.
+cov_ignore := '(^|/)(tests|benches|examples|interop|skills)/|/src/(.*/)?(tests|[a-z0-9_]+_tests)\.rs$|/src/(.*/)?tests/|/pb\.rs$|(^|/)build\.rs$|/target/|/\.cargo/registry/|/\.rustup/|/nix/store/'
+
+# Measure library coverage on compio (the `just test` features) and check it.
+coverage *args:
+    cargo llvm-cov clean --workspace
+    cargo llvm-cov --workspace --all-features --no-report {{args}}
+    just _coverage-report target/coverage
+
+# Coverage on compio-sim (`just sim-test` features), compared with `just coverage`'s.
+sim-coverage seeds="4" *args:
+    RUSTFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim cargo llvm-cov clean --workspace
+    RUSTFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=0 \
+        cargo llvm-cov --workspace --features {{sim_features}} --no-report {{args}}
+    CARGO_TARGET_DIR=target/sim just _coverage-report target/coverage-sim
+    if [ -f target/coverage/lcov.info ]; then \
+        python3 scripts/coverage-check.py target/coverage/lcov.info --compare target/coverage-sim/lcov.info \
+            --report-only --min-lines 0 --min-regions 0 | tee target/coverage-sim/compare.txt; \
+    fi
+
+# Write the last coverage run's lcov and JSON reports into `out` and check them.
+_coverage-report out:
+    mkdir -p {{out}}
+    cargo llvm-cov report --ignore-filename-regex '{{cov_ignore}}' --lcov --output-path {{out}}/lcov.info
+    cargo llvm-cov report --ignore-filename-regex '{{cov_ignore}}' --json --summary-only --output-path {{out}}/summary.json
+    python3 scripts/coverage-check.py {{out}}/lcov.info --json {{out}}/summary.json | tee {{out}}/report.txt
+
 # Build the API docs, warnings as errors.
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features

@@ -1,0 +1,10 @@
+# Code that `just coverage` leaves out of the line target, one entry per file
+# or line range, each with the reason no test reaches it (issue #46). Prefer a
+# `// coverage: <kind> (<reason>)` marker in the source for a line or block;
+# use this file for whole files or code you can't mark. Keep it short: an
+# entry is reviewed like code, and "no test yet" is not a reason.
+#
+# [[exclude]]
+# path = "crates/<crate>/src/<file>.rs"   # a glob, relative to the repo root
+# reason = "why no test can reach it"
+# lines = [first, last]                   # optional; the whole file without it
