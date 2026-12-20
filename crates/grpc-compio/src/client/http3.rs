@@ -27,6 +27,7 @@ use http::uri::Scheme;
 use http::{HeaderMap, Request, Response, Uri};
 
 use super::endpoint::{Endpoint, Target};
+use super::owner::happy_eyeballs::{Family, interleave_by};
 use super::transport::{
     CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Peer, Reset, StreamClosed,
 };
@@ -71,7 +72,8 @@ fn unavailable(message: String) -> Status {
     Status::unavailable(format!("connection error: desc = \"transport: {message}\""))
 }
 
-/// Dials the endpoint over QUIC and starts HTTP/3 on the connection: on
+/// Dials the endpoint over QUIC and starts HTTP/3 on the connection: at
+/// `addresses` (else the endpoint's, resolved), racing them as over TCP; on
 /// `port` when given (the one the server advertised), else on the
 /// endpoint's. With `steer`, the connection is steered to that server core:
 /// its first Initial names the core in its destination connection ID
@@ -79,7 +81,7 @@ fn unavailable(message: String) -> Status {
 /// routes to the core. Cores past the layout's 65,536 aren't steered.
 pub(crate) async fn connect(
     endpoint: &Endpoint,
-    address: Option<SocketAddr>,
+    addresses: &[SocketAddr],
     port: Option<u16>,
     steer: Option<CoreId>,
 ) -> Result<Rc<dyn ClientTransport>, Status> {
@@ -117,38 +119,42 @@ pub(crate) async fn connect(
     config.transport_config(Arc::new(transport));
     steer_initial(&mut config, steer);
 
-    let mut addrs = match address {
-        Some(address) => vec![address],
-        None => endpoint
+    let mut addrs = match addresses {
+        [] => endpoint
             .resolve()
             .await
             .map_err(|e| unavailable(format!("resolve {uri}: {e}")))?,
+        listed => listed.to_vec(),
     };
     if let Some(port) = port {
         addrs.iter_mut().for_each(|addr| addr.set_port(port));
     }
-    let mut last = format!("dial {uri}: no addresses");
-    for addr in addrs {
-        match dial(
-            addr,
-            endpoint.tcp_options().bind_address(addr),
-            &server_name,
-            config.clone(),
-            endpoint.dial_early(),
-        )
-        .await
-        {
-            Ok((quic, connection, early)) => {
-                let window = endpoint.stream_window() as usize;
-                let header_limit = endpoint.header_limits().hard();
-                let scheme = endpoint.scheme_value().cloned().unwrap_or(Scheme::HTTPS);
-                let early = early.then(|| endpoint.early_turned_down());
-                return handshake(quic, connection, early, window, header_limit, scheme).await;
-            }
-            Err(error) => last = format!("dial {uri}: {error}"),
+    // The addresses race with Happy Eyeballs, as over TCP: an address that
+    // doesn't answer (nothing listens on UDP there, and nothing says so)
+    // doesn't hold up the next. 0-RTT only with one address: an attempt in
+    // early data is ready at once, so it would win the race whether the
+    // address answers or not.
+    let addrs = interleave_by(addrs, Family::of);
+    let early_data = addrs.len() == 1 && endpoint.dial_early();
+    let scheme = endpoint.scheme_value().cloned().unwrap_or(Scheme::HTTPS);
+    let window = endpoint.stream_window() as usize;
+    let header_limit = endpoint.header_limits().hard();
+    let attempt = |addr: SocketAddr| {
+        let (server_name, config, scheme) = (&server_name, config.clone(), scheme.clone());
+        async move {
+            let bind = endpoint.tcp_options().bind_address(addr);
+            let (quic, connection, early) = dial(addr, bind, server_name, config, early_data)
+                .await
+                .map_err(|error| unavailable(format!("dial {uri} at {addr}: {error}")))?;
+            let early = early.then(|| endpoint.early_turned_down());
+            handshake(quic, connection, early, window, header_limit, scheme).await
         }
-    }
-    Err(unavailable(last))
+    };
+    super::dial::race(&addrs, endpoint.happy_eyeballs_delay_value(), attempt)
+        .await
+        .map_err(|failed| {
+            failed.unwrap_or_else(|| unavailable(format!("dial {uri}: no addresses")))
+        })
 }
 
 async fn dial(

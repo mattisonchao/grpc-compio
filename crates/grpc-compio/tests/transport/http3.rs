@@ -12,6 +12,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use common::Trigger;
 use futures_util::StreamExt;
+use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::{Channel, ClientStream, Endpoint, Grpc as Client, GrpcService};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataValue;
@@ -413,5 +414,50 @@ fn every_congestion_controller_carries_calls() {
             c.inner().close();
             server.shutdown().await;
         }
+    });
+}
+
+/// A resolver that gives one update, then nothing.
+struct OneUpdate(Option<ResolverUpdate>);
+
+impl NameResolver for OneUpdate {
+    async fn next(&mut self) -> Result<ResolverUpdate, Status> {
+        match self.0.take() {
+            Some(update) => Ok(update),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// An endpoint whose first address doesn't answer over UDP (nothing
+/// listens, and nothing says so, as `::1` for a server on `127.0.0.1`):
+/// the dial doesn't wait on it, and connects to the next address (#154).
+#[test]
+fn a_silent_first_address_doesnt_hold_up_the_next() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        // Takes the client's datagrams and never answers.
+        let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addresses = [silent.local_addr().unwrap(), server.addr];
+        let update = ResolverUpdate::new(vec![ResolvedEndpoint::new(addresses)]);
+        let channel = Channel::balanced(server.endpoint(), OneUpdate(Some(update))).build();
+        let started = rt::now();
+        let reply = Client::new(channel.clone())
+            .unary(Request::new(num(7)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            reply.remote_addr(),
+            Some(server.addr),
+            "the answering address"
+        );
+        assert_eq!(reply.into_inner().value, 7);
+        assert!(
+            rt::now() - started < Duration::from_secs(2),
+            "waited {:?} on the silent address",
+            rt::now() - started
+        );
+        channel.close();
+        server.shutdown().await;
     });
 }

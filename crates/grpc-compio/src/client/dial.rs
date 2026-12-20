@@ -128,15 +128,15 @@ async fn dial_in(
     #[cfg(feature = "http3")]
     if endpoint.is_http3() {
         {
-            let address = addresses.first().copied();
             // Steered: the first Initial names the core. With no answer to
             // read, each dial tries the core again.
             let steer = endpoint.steering().map(|to| {
                 to.redialed();
                 to.core()
             });
-            let transport = super::http3::connect(endpoint, address, None, steer).await?;
-            return Ok(Dialed::new((transport, None), None, address));
+            let transport = super::http3::connect(endpoint, addresses, None, steer).await?;
+            let remote = transport.peer().addr;
+            return Ok(Dialed::new((transport, None), None, remote));
         }
         // The simulator has no QUIC.
     }
@@ -144,13 +144,10 @@ async fn dial_in(
     // port isn't steered.
     #[cfg(feature = "http3")]
     if endpoint.steering().is_none()
-        && let Some(transport) = try_http3(endpoint, addresses.first().copied()).await
+        && let Some(transport) = try_http3(endpoint, addresses).await
     {
-        return Ok(Dialed::new(
-            (transport, None),
-            None,
-            addresses.first().copied(),
-        ));
+        let remote = transport.peer().addr;
+        return Ok(Dialed::new((transport, None), None, remote));
     }
     let uri = endpoint.uri();
     let dialed = match endpoint.target() {
@@ -427,7 +424,7 @@ const HTTP3_ATTEMPT: std::time::Duration = std::time::Duration::from_secs(3);
 #[cfg(feature = "http3")]
 async fn try_http3(
     endpoint: &Endpoint,
-    address: Option<SocketAddr>,
+    addresses: &[SocketAddr],
 ) -> Option<Rc<dyn ClientTransport>> {
     use super::alt_svc::with_cache;
     let key = endpoint.discovery_key()?;
@@ -435,7 +432,7 @@ async fn try_http3(
     let limit = (endpoint.connect_timeout_value() / 2).min(HTTP3_ATTEMPT);
     match rt::timeout(
         limit,
-        super::http3::connect(endpoint, address, Some(port), None),
+        super::http3::connect(endpoint, addresses, Some(port), None),
     )
     .await
     {
@@ -486,14 +483,14 @@ async fn connect_tcp(
 /// with no attempt done or the latest one fails, and the first that
 /// succeeds wins; the others are dropped, which gives them up. Fails with
 /// the last failure, or `None` when there are no addresses.
-async fn race<F, Fut>(
+pub(super) async fn race<T, F, Fut>(
     addresses: &[SocketAddr],
     delay: Duration,
     attempt: F,
-) -> Result<Dialed, Option<Status>>
+) -> Result<T, Option<Status>>
 where
     F: Fn(SocketAddr) -> Fut,
-    Fut: Future<Output = Result<Dialed, Status>>,
+    Fut: Future<Output = Result<T, Status>>,
 {
     let mut race = Race::new(addresses.len(), delay);
     // The attempts running, by address index: a few at most.

@@ -15,6 +15,8 @@ use std::time::Duration;
 use compio::net::UdpSocket;
 
 use common::Trigger;
+#[cfg(not(compio_sim))]
+use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
@@ -232,6 +234,48 @@ fn udp_blocked_falls_back_to_h2_and_backs_off() {
             "HTTP/3 tried again after the backoff"
         );
         c.inner().close();
+        servers.stop().await;
+    });
+}
+
+/// A resolver that gives one update, then nothing.
+#[cfg(not(compio_sim))]
+struct OneUpdate(Option<ResolverUpdate>);
+
+#[cfg(not(compio_sim))]
+impl NameResolver for OneUpdate {
+    async fn next(&mut self) -> Result<ResolverUpdate, Status> {
+        match self.0.take() {
+            Some(update) => Ok(update),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// A server whose name resolves to a silent address first (`::1` for a
+/// server on `127.0.0.1`; here 127.0.0.2, which refuses TCP but never
+/// answers UDP): the move to HTTP/3 races the addresses as h2 does, so it
+/// doesn't spend its attempt on the silent one and fall back to h2
+/// (#154).
+#[cfg(not(compio_sim))]
+#[test]
+fn the_move_to_http3_tries_every_address() {
+    rt::test(|| async {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let servers = start(port, Some(socket)).await;
+        let silent = SocketAddr::new([127, 0, 0, 2].into(), servers.h2.port());
+        let endpoint = Endpoint::from_shared(format!("https://{}", servers.h2))
+            .unwrap()
+            .connect_timeout(Duration::from_secs(2))
+            .tls_config(servers.client_tls.clone())
+            .unwrap();
+        let update = ResolverUpdate::new(vec![ResolvedEndpoint::new([silent, servers.h2])]);
+        let channel = Channel::balanced(endpoint, OneUpdate(Some(update))).build();
+        let c = Client::new(channel.clone());
+        assert_eq!(who(&c).await, "h2", "learns of HTTP/3 over h2");
+        assert_eq!(who(&c).await, "h3", "then moves to it");
+        channel.close();
         servers.stop().await;
     });
 }

@@ -1268,7 +1268,9 @@ impl Endpoint {
     /// `idempotency_level` is `NO_SIDE_EFFECTS` or `IDEMPOTENT`. Every
     /// other call waits for the handshake. If the server turns the early
     /// data down, the calls sent in it are retried once after the
-    /// handshake, as a refused stream is.
+    /// handshake, as a refused stream is. Only an endpoint with one address
+    /// dials in 0-RTT: with several, the dials race (Happy Eyeballs), and an
+    /// early one would win whether its address answers or not.
     #[cfg(feature = "http3")]
     pub fn http3_early_data(mut self, enabled: bool) -> Self {
         self.http3_early_data = enabled;

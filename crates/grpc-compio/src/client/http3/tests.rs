@@ -24,7 +24,8 @@ fn first_initial(steer: Option<CoreId>) -> Vec<u8> {
         .tls_config(ClientTlsConfig::new().ca_certificate(Certificate::from_pem(cert.pem())))
         .unwrap();
     rt::block_on(async {
-        let dial = connect(&endpoint, Some(addr), None, steer);
+        let addrs = [addr];
+        let dial = connect(&endpoint, &addrs, None, steer);
         let _ = rt::timeout(Duration::from_millis(300), dial).await;
     });
     reader.join().unwrap()
@@ -180,7 +181,7 @@ fn endpoint_to(addr: SocketAddr, pem: &(String, String)) -> Endpoint {
 }
 
 async fn dial(endpoint: &Endpoint, addr: SocketAddr) -> Rc<dyn ClientTransport> {
-    match connect(endpoint, Some(addr), None, None).await {
+    match connect(endpoint, &[addr], None, None).await {
         Ok(transport) => transport,
         Err(status) => panic!("no connection: {status:?}"),
     }
@@ -209,7 +210,7 @@ fn dials_that_cannot_start_say_why() {
     rt::test(|| async {
         let plain = Endpoint::from_static("http://localhost:1");
         let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
-        let err = connect(&plain, Some(addr), None, None).await.err().unwrap();
+        let err = connect(&plain, &[addr], None, None).await.err().unwrap();
         assert!(err.message().contains("needs a TLS config"), "{err:?}");
 
         // Without TLS_AES_128_GCM_SHA256, QUIC can't protect its Initials.
@@ -226,7 +227,7 @@ fn dials_that_cannot_start_say_why() {
         let old = Endpoint::from_static("https://localhost:1")
             .tls_config(ClientTlsConfig::from_rustls(Arc::new(no_initial)))
             .unwrap();
-        let err = connect(&old, Some(addr), None, None).await.err().unwrap();
+        let err = connect(&old, &[addr], None, None).await.err().unwrap();
         assert!(
             err.message().contains("HTTP/3 TLS configuration"),
             "{err:?}"
@@ -234,7 +235,7 @@ fn dials_that_cannot_start_say_why() {
 
         let pem = pki();
         let port_zero: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let err = connect(&endpoint_to(port_zero, &pem), Some(port_zero), None, None)
+        let err = connect(&endpoint_to(port_zero, &pem), &[port_zero], None, None)
             .await
             .err()
             .unwrap();
@@ -251,7 +252,8 @@ fn an_ipv6_dial_binds_an_ipv6_socket() {
         let pem = pki();
         let addr: SocketAddr = "[::1]:9".parse().unwrap();
         let endpoint = endpoint_to(addr, &pem);
-        let dial = connect(&endpoint, Some(addr), None, None);
+        let addrs = [addr];
+        let dial = connect(&endpoint, &addrs, None, None);
         let _ = rt::timeout(Duration::from_millis(100), dial).await;
     });
 }
