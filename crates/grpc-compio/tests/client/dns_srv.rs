@@ -4,15 +4,13 @@
 //! only when they are off, fail or find nothing. Runs on compio and on
 //! compio-sim.
 
-use crate::common;
-
 use std::any::Any;
 use std::cell::RefCell;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use common::dns::FakeDns;
+use crate::dns::FakeDns;
 use grpc_compio::client::lb::{
     BuildContext, EndpointId, FieldErrors, GrpclbBalancer, GrpclbBalancers, LbConfig, LoadBalancer,
     Output, Policy, PolicyBuilder, Registry, SubchannelState, Update,

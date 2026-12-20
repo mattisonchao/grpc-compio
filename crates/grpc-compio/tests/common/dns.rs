@@ -1,8 +1,9 @@
 //! A fake DNS server for tests: answers from a table, over UDP and TCP on
 //! the same port, on compio and on compio-sim.
 //!
-//! Shared by grpc-compio's own unit tests (through `#[path]`), so it names
-//! the runtime as `super::rt`: its parent module brings `rt` into scope.
+//! Included through `#[path]` by grpc-compio's unit tests and the client
+//! test binary, so it names the runtime as `super::rt`: its parent module
+//! brings `rt` into scope.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -62,11 +63,22 @@ impl FakeDns {
         Self::start_on(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0)).await
     }
 
-    /// Starts a server on `addr` (UDP, and TCP on the same port).
+    /// Starts a server on `addr` (UDP, and TCP on the same port). With port
+    /// 0, the UDP socket picks a free port; if TCP can't have the same port
+    /// (another process holds it), it tries another.
     pub async fn start_on(addr: SocketAddr) -> FakeDns {
-        let udp = rt::UdpSocket::bind(addr).await.expect("bind UDP");
-        let addr = udp.local_addr().expect("UDP address");
-        let tcp = rt::TcpListener::bind(addr).await.expect("bind TCP");
+        // Ports TCP couldn't have, held so the next UDP bind gets another.
+        let mut rejected = Vec::new();
+        let (udp, tcp, addr) = loop {
+            let udp = rt::UdpSocket::bind(addr).await.expect("bind UDP");
+            let bound = udp.local_addr().expect("UDP address");
+            match rt::TcpListener::bind(bound).await {
+                Ok(tcp) => break (udp, tcp, bound),
+                Err(_) if addr.port() == 0 && rejected.len() < 20 => rejected.push(udp),
+                Err(error) => panic!("bind TCP on {bound}: {error}"),
+            }
+        };
+        drop(rejected);
         let table = Rc::new(RefCell::new(Table::default()));
         let udp_task = rt::spawn(serve_udp(udp, table.clone()));
         let tcp_task = rt::spawn(serve_tcp(tcp, table.clone()));

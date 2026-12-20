@@ -16,6 +16,15 @@ mod client_on_end;
 mod close;
 #[path = "../common/mod.rs"]
 mod common;
+// The fake DNS server, here rather than in `common`: other crates include
+// `common`, and only this one has the `dns-records` feature. It names the
+// runtime as `super::rt`.
+#[cfg(feature = "dns-records")]
+#[path = "../common/dns.rs"]
+#[allow(dead_code)]
+mod dns;
+#[cfg(feature = "dns-records")]
+use grpc_compio::rt;
 mod config_selector;
 mod core_aware;
 mod credentials;

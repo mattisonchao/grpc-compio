@@ -190,7 +190,7 @@ fn bad_targets_are_errors() {
 fn a_dns_authority_names_the_dns_server() {
     rt::test(|| async {
         let server = serve().await;
-        let dns = common::dns::FakeDns::start().await;
+        let dns = crate::dns::FakeDns::start().await;
         dns.ip("svc.test", std::net::Ipv4Addr::LOCALHOST);
         let target = format!("dns://{}/svc.test:{}", dns.addr(), server.addr.port());
         let channel = Channel::from_target(&target).unwrap();
