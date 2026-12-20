@@ -33,6 +33,7 @@ pub(crate) const FIRST_BYTE: u8 = (0b010 << 5) | (CID_LEN as u8 - 1);
 
 /// The socket index meaning "no core named": out of range for any group, so
 /// the kernel uses its hash.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) const NO_CORE: u32 = u32::MAX;
 
 /// The QUIC header form bit: set on long headers.

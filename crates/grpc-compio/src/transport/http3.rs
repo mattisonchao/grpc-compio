@@ -10,4 +10,6 @@ pub(crate) const ALPN: &[u8] = b"h3";
 #[cfg_attr(not(all(feature = "client", feature = "server")), allow(dead_code))]
 pub(crate) mod cid;
 #[cfg(feature = "server")]
+// The program is attached on Linux only; elsewhere only its tests use it.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) mod reuseport;
