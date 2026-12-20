@@ -401,4 +401,24 @@ mod tests {
         let f = filter(rc(vec![vhost(&["*"], vec![open])]));
         assert_eq!(check(&f, "svc", "/a.S/Secret", &[]), Code::Ok);
     }
+
+    /// A header value that is not text matches no route header matcher,
+    /// first or later.
+    #[test]
+    fn binary_header_values_match_nothing() {
+        let f = filter(rc(vec![vhost(&["*"], vec![by_header("x-tag", "a,b")])]));
+        let binary = http::HeaderValue::from_bytes(b"\xff").unwrap();
+        for values in [
+            vec![binary.clone()],
+            vec![http::HeaderValue::from_static("a"), binary],
+        ] {
+            let mut request = http::Request::builder().uri("http://svc/a.S/M");
+            for v in values {
+                request = request.header("x-tag", v);
+            }
+            let (head, ()) = request.body(()).unwrap().into_parts();
+            let status = f.check(&IncomingCall::new(&head)).unwrap_err();
+            assert_eq!(status.code(), Code::Unavailable);
+        }
+    }
 }

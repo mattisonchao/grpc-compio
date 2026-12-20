@@ -1041,3 +1041,22 @@ fn rejected_routes_keep_the_last_good_ones() {
         fake.shutdown().await;
     });
 }
+
+/// A listener with no TCP address can't be an xDS server's.
+#[test]
+fn an_xds_server_needs_a_tcp_listener() {
+    rt::test(|| async {
+        let xds = XdsServer::new(XdsClient::new(bootstrap(
+            "127.0.0.1:1".parse().unwrap(),
+            "",
+        )));
+        let mut server = xds.configure(Server::builder());
+        let routed = server.add_service(Svc);
+        let (listener, _acceptor) = Listener::external();
+        let err = xds
+            .serve_with_listener(routed, listener, std::future::ready(()))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, XdsServerError::NotTcp(_)), "{err}");
+    });
+}
