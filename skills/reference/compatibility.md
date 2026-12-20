@@ -65,7 +65,8 @@ The gRFCs grpc-compio implements. The [README](../../README.md#features) groups 
 | [A74](https://github.com/grpc/proposal/blob/master/A74-xds-config-tears.md) | xDS config tears | grpc-compio-xds |  |
 | [A75](https://github.com/grpc/proposal/blob/master/A75-xds-aggregate-cluster-behavior-fixes.md) | Aggregate cluster fixes | grpc-compio-xds |  |
 | [A76](https://github.com/grpc/proposal/blob/master/A76-ring-hash-improvements.md) | Ring hash improvements | grpc-compio |  |
-| [A78](https://github.com/grpc/proposal/blob/master/A78-grpc-metrics-wrr-pf-xds.md) | WRR, pick_first and XdsClient metrics | grpc-compio-otel | Partial: per-attempt labels; no WRR, pick_first or XdsClient metrics, no locality label |
+| [A78](https://github.com/grpc/proposal/blob/master/A78-grpc-metrics-wrr-pf-xds.md) | WRR, pick_first and XdsClient metrics | grpc-compio-otel | All of them, off by default (`OtelMetrics`); `grpc.lb.locality` on WRR and, with `OtelChannel::optional_labels`, on attempt metrics; xDS client gauges are per core |
+| [A79](https://github.com/grpc/proposal/blob/master/A79-non-per-call-metrics-architecture.md) | Non-per-call metrics architecture | grpc-compio | Partial: a fixed instrument registry and a `MetricsRecorder` trait (counters, histograms, gauges) scoped per channel; no callback gauges or plugin registration |
 | [A81](https://github.com/grpc/proposal/blob/master/A81-xds-authority-rewriting.md) | xDS authority rewriting | grpc-compio-xds | `auto_host_rewrite` honoured only from a `trusted_xds_server`; each attempt uses its endpoint's hostname; not gated by an env var |
 | [A82](https://github.com/grpc/proposal/blob/master/A82-xds-system-root-certs.md) | xDS system root certificates | grpc-compio-xds |  |
 | [A90](https://github.com/grpc/proposal/blob/master/A90-health-service-list-method.md) | Health service List method | grpc-compio-health |  |
