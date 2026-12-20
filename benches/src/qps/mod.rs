@@ -121,7 +121,9 @@ mod tests {
         let (wall, user, system) = start.since();
         assert!(wall > 0.0);
         assert!(user >= 0.0 && system >= 0.0);
-        if cfg!(target_os = "linux") {
+        // On Linux the burn shows as user or system time. Not under
+        // compio-sim, whose simulated process accounts no CPU time.
+        if cfg!(all(target_os = "linux", not(compio_sim))) {
             assert!(user + system > 0.0, "{user} {system}");
         }
     }
