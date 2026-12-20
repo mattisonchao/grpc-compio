@@ -150,6 +150,11 @@ impl Placement for TablePlacement {
     fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<CoreId>>>> {
         let this = self.clone();
         Box::pin(async move {
+            // A resolve for this key may have finished between this call's
+            // miss and now: use its answer instead of asking again.
+            if let Some(owner) = this.known.borrow().get(&key).copied() {
+                return Some(owner);
+            }
             let slot = Rc::new(RefCell::new(None));
             let first = {
                 let mut pending = this.pending.borrow_mut();
