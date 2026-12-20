@@ -378,3 +378,29 @@ fn the_earlier_deadline_wins() {
         server.shutdown().await;
     });
 }
+
+/// A call dropped while it is still opening (waiting for a connection)
+/// ends its filters CANCELLED.
+#[test]
+fn a_call_dropped_while_opening_ends_its_filters() {
+    rt::test(|| async {
+        let seen = Seen::default();
+        let server = serve(&seen).await;
+        let addr = server.addr;
+        server.shutdown().await;
+        let channel = Channel::from_endpoint(endpoint(addr));
+        let log = Log::default();
+        channel.set_config_selector(WithFilter(Rc::new(Tagging {
+            log: log.clone(),
+            delay: Duration::ZERO,
+        })));
+        let mut request = Request::new(Blob::default());
+        request.set_wait_for_ready(true);
+        let client = Client::new(channel.clone());
+        let method = path("Hello");
+        let call = client.unary(request, &method, ProstCodec::<Blob, Blob>::default());
+        assert!(rt::timeout(100 * MS, call).await.is_err());
+        assert_eq!(*log.borrow(), ["start", "request headers", "end Cancelled"]);
+        channel.close();
+    });
+}

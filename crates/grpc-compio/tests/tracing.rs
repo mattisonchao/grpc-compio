@@ -882,3 +882,27 @@ fn handed_call_nests(placement: AllOnOne) {
         }
     });
 }
+
+/// A client call dropped while it is still opening (waiting for a
+/// connection) ends its span CANCELLED.
+#[test]
+fn a_call_dropped_while_opening_ends_its_span() {
+    let (cap, _turn) = capture();
+    rt::test(|| {
+        let cap = cap.clone();
+        async move {
+            cap.clear();
+            let server = start(Svc, Server::builder()).await;
+            let addr = server.addr;
+            server.shutdown().await;
+            let c = client(addr);
+            let mut request = Request::new(num(1));
+            request.set_wait_for_ready(true);
+            let call = c.unary(request, "/test.Traced/Echo", Codec::default());
+            assert!(rt::timeout(Duration::from_millis(200), call).await.is_err());
+            let (_, span) = cap.call("grpc.client", "test.Traced/Echo").await;
+            assert_eq!(field(&span, "grpc.code"), "Cancelled");
+            c.inner().close();
+        }
+    });
+}

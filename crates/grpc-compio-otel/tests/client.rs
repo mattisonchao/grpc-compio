@@ -553,3 +553,34 @@ fn retry_metrics_are_off_by_default() {
         c.inner().inner().close();
     });
 }
+
+/// A call dropped by its caller while it is still opening (waiting for a
+/// connection) counted its attempt as started; it also records the attempt
+/// and the call as ended.
+#[test]
+fn a_call_dropped_while_opening_still_ends() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let server = start(Server::builder()).await;
+        let addr = server.addr;
+        server.shutdown().await;
+        let c = client(&metrics, addr);
+        let mut request = named(num(1), "Echo");
+        request.set_wait_for_ready(true);
+        let call = c.unary(request, "/test.Svc/Echo", Codec::default());
+        assert!(rt::timeout(Duration::from_millis(200), call).await.is_err());
+        let started = metrics.counter(
+            STARTED,
+            &[("grpc.method", "test.Svc/Echo"), ("grpc.target", RECORDED)],
+        );
+        let ended = metrics.points(ATTEMPT).len();
+        let calls = metrics.points(CALL).len();
+        assert_eq!(started, 1);
+        assert_eq!(
+            (ended, calls),
+            (1, 1),
+            "the attempt started but never ended"
+        );
+        c.inner().inner().close();
+    });
+}

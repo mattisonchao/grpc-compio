@@ -812,6 +812,16 @@ impl Filters {
     }
 }
 
+/// A call dropped before it ended (while it picked or opened its stream)
+/// ends its filters CANCELLED once the last handle goes.
+impl Drop for Filters {
+    fn drop(&mut self) {
+        if Rc::strong_count(&self.0) == 1 {
+            self.end(&Status::cancelled("the call was dropped"));
+        }
+    }
+}
+
 /// Runs `work`, failing when `cancel` fires or at `deadline`. The timer is
 /// made only if `work` has to wait.
 async fn bounded<T>(

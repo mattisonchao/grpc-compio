@@ -148,6 +148,14 @@ impl CallTrace {
     }
 }
 
+/// A call dropped before its end was recorded (a client call whose caller
+/// went away while it was still opening): it ended CANCELLED.
+impl Drop for CallTrace {
+    fn drop(&mut self) {
+        self.end(&Status::cancelled("the call was dropped"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

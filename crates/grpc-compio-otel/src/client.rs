@@ -322,6 +322,8 @@ struct CallRecorder {
     retry_stats: Cell<RetryStats>,
     /// The locality of the attempt running now, if its pick named one.
     locality: RefCell<Option<StringValue>>,
+    /// The call's end has been recorded.
+    ended: Cell<bool>,
 }
 
 impl CallRecorder {
@@ -339,6 +341,7 @@ impl CallRecorder {
             enabled,
             retry_stats: Cell::default(),
             locality: RefCell::new(None),
+            ended: Cell::new(false),
         });
         call.count_attempt();
         call
@@ -405,8 +408,11 @@ impl CallRecorder {
         now
     }
 
-    /// Records the last attempt and the call as ended with `status`.
+    /// Records the last attempt and the call as ended with `status`, once.
     fn end(&self, status: &Status) {
+        if self.ended.replace(true) {
+            return;
+        }
         let now = self.end_attempt(status);
         let attributes = [
             self.method.clone(),
@@ -445,6 +451,14 @@ impl CallRecorder {
             let delay = stats.retry_delay.as_secs_f64();
             instruments.call_retry_delay.record(delay, &attributes);
         }
+    }
+}
+
+/// A call dropped while it was still opening (picking, connecting, waiting
+/// for ready, or in a slower layer) ended CANCELLED.
+impl Drop for CallRecorder {
+    fn drop(&mut self) {
+        self.end(&Status::cancelled("the call was dropped"));
     }
 }
 
