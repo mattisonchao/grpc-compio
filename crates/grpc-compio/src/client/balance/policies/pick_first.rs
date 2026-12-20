@@ -33,6 +33,10 @@ use crate::client::owner::happy_eyeballs::{
     CONNECTION_ATTEMPT_DELAY, Family, Next, Race, interleave_by,
 };
 use crate::client::service_config::json::{self, Errors};
+use crate::metrics::{
+    MetricsScope, PICK_FIRST_CONNECTION_ATTEMPTS_FAILED, PICK_FIRST_CONNECTION_ATTEMPTS_SUCCEEDED,
+    PICK_FIRST_DISCONNECTIONS,
+};
 
 pub(super) const NAME: &str = "pick_first";
 
@@ -76,6 +80,7 @@ impl LbConfig for Config {
             failing: false,
             failures: 0,
             rng: Rng::new(ctx.seed()),
+            metrics: ctx.metrics().clone(),
         })
     }
 
@@ -98,6 +103,8 @@ struct PickFirst {
     /// Failures while `failing` since the last re-resolution request.
     failures: usize,
     rng: Rng,
+    /// Where it records gRFC A78's pick_first metrics.
+    metrics: MetricsScope,
 }
 
 impl PickFirst {
@@ -222,6 +229,8 @@ impl LoadBalancer for PickFirst {
         if self.selected == Some(id) {
             if !state.is_ready() {
                 // The connection was lost: idle until a call comes.
+                self.metrics
+                    .add_counter(&PICK_FIRST_DISCONNECTIONS, 1, &[], &[]);
                 self.selected = None;
                 publish_fixed(SubchannelState::Idle, out);
                 out.request_resolution();
@@ -231,8 +240,19 @@ impl LoadBalancer for PickFirst {
         if self.selected.is_some() {
             return;
         }
+        // Counted as the policy sees its attempts (gRFC A78): of the Happy
+        // Eyeballs attempts racing, only the first to connect is a success
+        // (the rest are ignored once one is selected); each attempt that
+        // fails while none is selected is a failure, in a pass or while
+        // failing.
         if state.is_ready() {
+            self.metrics
+                .add_counter(&PICK_FIRST_CONNECTION_ATTEMPTS_SUCCEEDED, 1, &[], &[]);
             return self.select(id, out);
+        }
+        if change.failed {
+            self.metrics
+                .add_counter(&PICK_FIRST_CONNECTION_ATTEMPTS_FAILED, 1, &[], &[]);
         }
         if let Some(pass) = &mut self.pass {
             if change.failed {
@@ -482,6 +502,49 @@ mod tests {
         h.update(endpoints([3])).unwrap();
         assert_eq!(h.connects(), [3]);
         assert_eq!(h.state(), S::Connecting);
+    }
+
+    #[test]
+    fn records_attempts_and_disconnections() {
+        use std::sync::Arc;
+
+        use crate::metrics::{MetricsScope, TestRecorder};
+
+        let recorder = Arc::new(TestRecorder::default());
+        let ctx = BuildContext::detached(1)
+            .with_metrics(MetricsScope::new(recorder.clone(), "dns:///svc:443"));
+        let mut h = Harness::with_context(PF, &ctx);
+        let [succeeded, failed, lost] = [
+            "grpc.lb.pick_first.connection_attempts_succeeded",
+            "grpc.lb.pick_first.connection_attempts_failed",
+            "grpc.lb.pick_first.disconnections",
+        ];
+        h.update(endpoints([1, 2, 3])).unwrap();
+        h.set(1, SubchannelState::Connecting);
+        h.set(1, failure("one down"));
+        assert_eq!(recorder.sum(failed), 1.0);
+        // Happy Eyeballs: 2 and 3 race; only the first to connect counts.
+        h.set(2, SubchannelState::Connecting);
+        h.advance(ms(250));
+        h.set(3, SubchannelState::Connecting);
+        h.set(3, SubchannelState::Ready);
+        h.set(2, SubchannelState::Ready);
+        assert_eq!(h.picked(), 3);
+        assert_eq!(recorder.sum(succeeded), 1.0);
+        assert_eq!(recorder.sum(lost), 0.0);
+        // An endpoint failing while another is selected isn't an attempt.
+        h.set(1, SubchannelState::Idle);
+        h.set(1, failure("again"));
+        assert_eq!(recorder.sum(failed), 1.0);
+        h.set(3, SubchannelState::Idle);
+        assert_eq!(recorder.sum(lost), 1.0);
+        // The next call reconnects: endpoint 2 is ready already, selected
+        // without a new attempt.
+        h.exit_idle();
+        assert_eq!(recorder.sum(succeeded), 1.0);
+        let records = recorder.take();
+        assert!(records.iter().all(|r| r.labels == ["dns:///svc:443"]));
+        assert!(records.iter().all(|r| r.optional_labels.is_empty()));
     }
 
     #[test]
