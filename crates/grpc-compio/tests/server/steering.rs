@@ -276,13 +276,16 @@ fn steering_to_a_stopped_core_closes_the_connection() {
 
 /// Dials racing a server's shutdown: every one that connects is closed.
 /// The server stops its listener instead of cancelling the accept in flight,
-/// whose connection, if the kernel had just accepted one, nothing would
-/// close (the dial would hang). Not about steering: it holds for any TCP
-/// server, and steering tests dial during shutdown.
+/// whose connection, if the kernel had just accepted one, compio would leak
+/// when the core's runtime is dropped (the dial would hang). Not about
+/// steering: it holds for any TCP server, and steering tests dial during
+/// shutdown.
+///
+/// Each dial writes the HTTP/2 preface before it waits. A client that
+/// connects just as a listener closes can be left connected to nothing, by
+/// the kernel, with no reset until it sends something; writing makes that
+/// case end in a reset too, so the test checks only what the server owns.
 #[test]
-#[ignore = "under parallel load (about 16 in 60 runs) a dial racing a TCP server's stop \
-            is sometimes never closed, even with the SHUT_RD listener stop; not specific \
-            to steering, predates 0.8; under investigation"]
 fn every_dial_racing_a_shutdown_is_closed() {
     rt::test(|| async {
         for _ in 0..20 {
@@ -291,9 +294,12 @@ fn every_dial_racing_a_shutdown_is_closed() {
             let dials: Vec<_> = (0..8)
                 .map(|_| {
                     rt::spawn(async move {
-                        let Ok(stream) = rt::TcpStream::connect(addr).await else {
+                        let Ok(mut stream) = rt::TcpStream::connect(addr).await else {
                             return;
                         };
+                        // A reset here is an end too.
+                        let _ = stream.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n").await;
+                        let _ = stream.flush().await;
                         let waited = closed_after(stream).await;
                         assert!(waited < Duration::from_secs(5), "{waited:?}");
                     })
