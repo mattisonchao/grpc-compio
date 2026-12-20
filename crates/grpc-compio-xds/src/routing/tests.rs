@@ -1,11 +1,20 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use grpc_compio::Code;
+use grpc_compio::metadata::MetadataMap;
 
 use super::*;
+use crate::config::XdsConfig;
 use crate::config::dependencies::tests::{forward, listener, prefix_route, route_config};
+use crate::resource::filter::HttpFilterConfig;
 use crate::resource::listener::RouteSource;
 use crate::resource::matcher::{HeaderMatch, HeaderMatcher, Regex};
+use crate::resource::route::{ClusterTarget, HashPolicyKind, Route, RouteAction};
 use crate::resource::route::{ForwardAction, HashPolicy, PathMatch, RouteMatch, WeightedCluster};
+use crate::routing::xxhash::xxh64;
 
 fn table(routes: Vec<Route>, default_timeout: Option<Duration>) -> RouteTable {
     let rc = route_config("rc", vec![(&["*"], routes)]);

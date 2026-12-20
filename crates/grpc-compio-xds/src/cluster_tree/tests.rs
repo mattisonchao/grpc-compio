@@ -1,11 +1,17 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use serde_json::json;
+
 use super::*;
+use crate::config::ClusterChildren;
 use crate::config::ClusterConfig;
+use crate::config::XdsConfig;
 use crate::config::dependencies::tests::{cluster, eds, listener, route_config};
 use crate::resource::cluster::ClusterKind;
+use crate::resource::cluster::LbPolicy;
 use crate::resource::endpoint::{ClusterLoadAssignment, Endpoint, LocalityEndpoints};
+use crate::resource::endpoint::{DropOverload, HealthStatus, LocalityId};
 use crate::resource::listener::RouteSource;
 
 fn loc(zone: &str) -> LocalityId {

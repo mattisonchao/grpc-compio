@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 
 use grpc_compio::client::lb::Policy;
-use grpc_compio::client::resolver::ResolverUpdate;
+use grpc_compio::client::resolver::{NameResolver, ResolverUpdate};
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};

@@ -8,6 +8,9 @@ use grpc_compio::Code;
 use grpc_compio::rt;
 
 use super::*;
+use crate::bootstrap::Bootstrap;
+use crate::resource::ResourceType;
+use crate::resource::XdsResource;
 use crate::resource::listener::RouteSource;
 use crate::resource::{Cluster, Listener};
 use crate::testing::*;

@@ -1,14 +1,19 @@
 //! CSDS over a client watching a fake management server. Runs on compio
 //! and under the deterministic runtime.
 
+use std::task::Context;
+use std::task::Poll;
 use std::time::Duration;
 
+use futures_core::Stream;
 use grpc_compio::client::Endpoint;
 use grpc_compio::rt;
 use grpc_compio::server::{Listener as TcpListener, ListenerOptions, Server};
 
 use super::*;
 use crate::client::WatchUpdate;
+use crate::pb::envoy::admin::v3::ClientResourceStatus;
+use crate::pb::envoy::service::status::v3::ClientStatusRequest;
 use crate::pb::envoy::service::status::v3::client_status_discovery_service_client::ClientStatusDiscoveryServiceClient;
 use crate::resource::{Listener, ResourceType};
 use crate::testing::*;

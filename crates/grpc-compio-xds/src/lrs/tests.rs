@@ -8,6 +8,7 @@ use grpc_compio::rt;
 
 use super::*;
 use crate::lb::testing::{Harness, endpoint_under};
+use crate::pb::envoy::service::load_stats::v3::LoadStatsResponse;
 use crate::testing::*;
 
 const MS: Duration = Duration::from_millis(1);

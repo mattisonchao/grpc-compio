@@ -5,10 +5,12 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use grpc_compio::client::lb::Locality;
 use grpc_compio::client::lb::{
     EndpointState, LoadBalancer, Output, PickArgs, PickResult, PickerUpdate, SubchannelState,
     Update,
 };
+use grpc_compio::client::resolver::{NameResolver, ResolverUpdate};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::rt;
 
