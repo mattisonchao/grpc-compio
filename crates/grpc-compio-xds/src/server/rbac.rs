@@ -992,6 +992,70 @@ mod tests {
             .is_err()
         );
     }
+
+    /// An invalid member anywhere in a permission or principal tree makes
+    /// the config invalid.
+    #[test]
+    fn nested_invalid_rules_are_refused() {
+        use rbac_pb::permission::{Rule as R, Set as PSet};
+        use rbac_pb::principal::{Identifier as I, Set as ISet};
+        use route_pb::header_matcher::HeaderMatchSpecifier as S;
+        let empty = || rbac_pb::Permission { rule: None };
+        let no_id = || rbac_pb::Principal { identifier: None };
+        let invalid_string = || matcher_pb::StringMatcher {
+            match_pattern: None,
+            ignore_case: false,
+        };
+        let bad_regex = || {
+            header_matcher(
+                "x-h",
+                S::SafeRegexMatch(matcher_pb::RegexMatcher {
+                    regex: "(".into(),
+                    ..Default::default()
+                }),
+                false,
+            )
+        };
+        let rbac_pb::Principal {
+            identifier: Some(I::Header(bad_header)),
+        } = bad_regex()
+        else {
+            unreachable!()
+        };
+        let bad_path = || matcher_pb::PathMatcher {
+            rule: Some(matcher_pb::path_matcher::Rule::Path(invalid_string())),
+        };
+        for p in [
+            perm(R::AndRules(PSet {
+                rules: vec![empty()],
+            })),
+            perm(R::NotRule(Box::new(empty()))),
+            perm(R::Header(bad_header)),
+            perm(R::RequestedServerName(invalid_string())),
+            perm(R::UrlPath(bad_path())),
+        ] {
+            assert!(with_permission(p.clone()).is_err(), "{p:?}");
+        }
+        for i in [
+            id(I::OrIds(ISet { ids: vec![no_id()] })),
+            id(I::NotId(Box::new(no_id()))),
+            id(I::DirectRemoteIp(cidr_pb("bad", 8))),
+            id(I::RemoteIp(cidr_pb("bad", 8))),
+            id(I::UrlPath(bad_path())),
+        ] {
+            assert!(with_principal(i.clone()).is_err(), "{i:?}");
+        }
+        // The same in a per-route override.
+        let bytes = filter_pb::RbacPerRoute {
+            rbac: Some(filter_pb::Rbac {
+                matcher: Some(Default::default()),
+                ..Default::default()
+            }),
+        }
+        .encode_to_vec();
+        let err = validate_per_route(&bytes, "r").unwrap_err();
+        assert!(err.message().contains("matcher is not supported"), "{err}");
+    }
 }
 
 /// Configs for other modules' tests.
