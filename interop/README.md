@@ -354,6 +354,10 @@ and PRIORITY frames on a half-closed (remote) stream, a pseudo-header in
 trailers, a second HEADERS frame without END_STREAM, and a content-length that
 doesn't match the DATA frames.
 
+These are not protocol violations: a gRPC server refuses h2spec's `GET /` at
+once with a trailers-only 415, and frames on that stream are then ignored per
+RFC 9113 §5.1; grpc-go, tonic and gRPC C++ fail the same cases.
+
 ## Not covered here
 
 - `per_rpc_creds` and the 0.7 cases need TLS and Google Cloud credentials.
