@@ -102,6 +102,24 @@ impl DefaultCredentials {
 
     /// gRPC C++'s channel `GoogleDefaultCredentials`: TLS with the default
     /// roots, carrying these call credentials.
+    ///
+    /// That is what gRPC C++ uses for every target that isn't a grpclb or
+    /// xDS backend. C++ also picks ALTS for those backends on Google Cloud;
+    /// grpc-compio doesn't choose transport security per backend yet. To
+    /// secure a channel with ALTS yourself, use grpc-compio-alts's
+    /// handshaker and add these call credentials to the endpoint:
+    ///
+    /// ```ignore
+    /// use grpc_compio::client::Endpoint;
+    /// use grpc_compio_alts::AltsClient;
+    /// use grpc_compio_google::DefaultCredentials;
+    ///
+    /// let credentials = DefaultCredentials::new().await?;
+    /// let channel = Endpoint::from_static("http://backend.internal:50051")
+    ///     .handshaker_with(AltsClient::new)?
+    ///     .call_credentials(credentials)
+    ///     .connect_lazy();
+    /// ```
     pub fn channel_credentials(&self) -> ChannelCredentials {
         ChannelCredentials::tls(ClientTlsConfig::new()).call_credentials(self.clone())
     }
