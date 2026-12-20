@@ -185,6 +185,23 @@ let gaps = timing::intervals(recording.pings().iter().map(|p| p.at));
 
 Recordings are independent of each other and last one simulation. Without a recording, the hooks do nothing.
 
+#### Linearizability of RPC histories
+
+`rt::sim::history::RpcHistory` records each call as an operation of compio-sim's linearizability `History`, so compio-sim's checker can judge the service:
+
+```rust
+use compio_sim::linearizability::{KvOp, KvRet};
+use grpc_compio::rt::sim::history::RpcHistory;
+
+let history: RpcHistory<KvOp<String, u64>, KvRet<u64>> = RpcHistory::new(); // clones share it
+// Returns the call's own result. Ok completes the operation with `ret`; an error leaves it open.
+history.call(client, KvOp::Write(key, v), kv.put(request), |_| KvRet::Write).await;
+history.call(client, KvOp::Read(key), kv.get(request), |r| KvRet::Read(r.get_ref().value)).await;
+history.check_kv()?;            // or history.check(model) for any compio-sim Model
+```
+
+A failed call may have taken effect, so it stays open. The exception is a call that surely never reached a server, which fails out of the history. `history::is_unsent(&status)` says when that is: the channel failed before any request went out (a refused connection, a failed pick, the `grpc.client.call` fault). That mark exists only under `--cfg compio_sim`. It is never sent, and a status built anew or read from the wire never has it. Write unique values, so the checker stays fast.
+
 ### Seeds, replay and sharding
 
 ```mermaid

@@ -288,7 +288,27 @@ impl ChannelShared {
         deadline_of(metadata, self.default_timeout)
     }
 
+    /// Opens a call: its stream on a picked connection, or why it failed.
+    #[allow(
+        clippy::let_and_return,
+        reason = "compio-sim builds mark the failure in between"
+    )]
     pub(crate) async fn call(
+        self: &Rc<Self>,
+        path: &str,
+        request: GrpcRequest<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        let opened = self.open_call(path, request, max_response_size).await;
+        // Every failure here comes before any request went out: compio-sim's
+        // histories (`rt::sim::history`) know the call never reached a server.
+        #[cfg(compio_sim)]
+        let opened = opened.map_err(Status::unsent);
+        opened
+    }
+
+    /// [`call`](Self::call)'s work: everything up to the call's open stream.
+    async fn open_call(
         self: &Rc<Self>,
         path: &str,
         mut request: GrpcRequest<()>,

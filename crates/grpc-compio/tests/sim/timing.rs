@@ -84,6 +84,8 @@ fn retries_are_recorded_and_their_backoff_checked() {
 
         let policy = Backoff::new(Duration::from_millis(100), 2.0, Duration::from_secs(1));
         timing::assert_backoff(&attempts, policy).unwrap();
+        // Retries aren't hedges: nothing for the hedging check.
+        timing::assert_hedging(&attempts, Duration::ZERO).unwrap();
         // A tighter policy than the channel's: the waits break it.
         let tight = Backoff::new(Duration::ZERO, 2.0, Duration::ZERO);
         let error = timing::assert_backoff(&attempts, tight).unwrap_err();
@@ -152,6 +154,9 @@ fn hedged_attempts_start_one_delay_apart() {
             [AttemptKind::First, AttemptKind::Hedge, AttemptKind::Hedge]
         );
         timing::assert_hedging(&attempts, Duration::from_millis(500)).unwrap();
+        // Hedges aren't retries: nothing for the backoff check.
+        let any = Backoff::new(Duration::ZERO, 1.0, Duration::ZERO);
+        timing::assert_backoff(&attempts, any).unwrap();
         let error = timing::assert_hedging(&attempts, Duration::from_millis(400)).unwrap_err();
         assert!(
             matches!(error, TimingError::Hedging { number: 1, .. }),

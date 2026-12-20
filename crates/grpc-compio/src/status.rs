@@ -197,6 +197,12 @@ struct Parts {
     details: Bytes,
     metadata: MetadataMap,
     source: Option<Arc<DynError>>,
+    /// compio-sim only: the call failed before any request left the client,
+    /// so it surely never reached a server (`rt::sim::history`). Never sent,
+    /// not part of `Debug`; a status built anew, from the wire too, has it
+    /// unset.
+    #[cfg(compio_sim)]
+    unsent: bool,
 }
 
 macro_rules! constructors {
@@ -310,7 +316,23 @@ impl Status {
             details,
             metadata,
             source: None,
+            #[cfg(compio_sim)]
+            unsent: false,
         }))
+    }
+
+    /// Marks the status of a call that failed before any request left the
+    /// client. compio-sim only, for `rt::sim::history`.
+    #[cfg(all(compio_sim, feature = "client"))]
+    pub(crate) fn unsent(mut self) -> Status {
+        self.0.unsent = true;
+        self
+    }
+
+    /// Whether the call surely never reached a server. compio-sim only.
+    #[cfg(compio_sim)]
+    pub(crate) fn is_unsent(&self) -> bool {
+        self.0.unsent
     }
 
     /// Records the error that caused this status, returned by
