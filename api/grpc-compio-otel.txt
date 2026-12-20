@@ -1,6 +1,7 @@
 pub mod grpc_compio_otel
 pub struct grpc_compio_otel::OtelChannel<S>
 impl<S> grpc_compio_otel::OtelChannel<S>
+pub fn grpc_compio_otel::OtelChannel<S>::enable_metrics<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
 pub fn grpc_compio_otel::OtelChannel<S>::inner(&self) -> &S
 pub fn grpc_compio_otel::OtelChannel<S>::new(S, &opentelemetry::metrics::meter::Meter, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn grpc_compio_otel::OtelChannel<S>::record_all_methods(self, bool) -> Self

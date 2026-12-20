@@ -880,6 +880,8 @@ pub const grpc_compio::client::service_config::MAX_ATTEMPTS_LIMIT: u32
 pub grpc_compio::client::CallEvent::AttemptEnded
 pub grpc_compio::client::CallEvent::AttemptEnded::status: &'a grpc_compio::Status
 pub grpc_compio::client::CallEvent::AttemptEnded::transparent_retry: bool
+pub grpc_compio::client::CallEvent::CallEnded
+pub grpc_compio::client::CallEvent::CallEnded::retry_stats: grpc_compio::client::RetryStats
 pub grpc_compio::client::CallEvent::MessageReceived
 pub grpc_compio::client::CallEvent::MessageReceived::size: usize
 pub grpc_compio::client::CallEvent::MessageSent
@@ -1245,6 +1247,22 @@ impl core::default::Default for grpc_compio::client::ResolverUpdate
 pub fn grpc_compio::client::ResolverUpdate::default() -> Self
 impl core::fmt::Debug for grpc_compio::client::ResolverUpdate
 pub fn grpc_compio::client::ResolverUpdate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::client::RetryStats
+pub grpc_compio::client::RetryStats::hedges: u32
+pub grpc_compio::client::RetryStats::retries: u32
+pub grpc_compio::client::RetryStats::retry_delay: core::time::Duration
+pub grpc_compio::client::RetryStats::transparent_retries: u32
+impl core::clone::Clone for grpc_compio::client::RetryStats
+pub fn grpc_compio::client::RetryStats::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::client::RetryStats
+impl core::cmp::PartialEq for grpc_compio::client::RetryStats
+pub fn grpc_compio::client::RetryStats::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::client::RetryStats
+pub fn grpc_compio::client::RetryStats::default() -> Self
+impl core::fmt::Debug for grpc_compio::client::RetryStats
+pub fn grpc_compio::client::RetryStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::client::RetryStats
+impl core::marker::StructuralPartialEq for grpc_compio::client::RetryStats
 pub struct grpc_compio::client::StaticResolver
 impl grpc_compio::client::StaticResolver
 pub fn grpc_compio::client::StaticResolver::new(impl core::iter::traits::collect::IntoIterator<Item = core::net::socket_addr::SocketAddr>) -> Self
