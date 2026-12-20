@@ -299,7 +299,7 @@ impl core::fmt::Debug for grpc_compio_rls::RlsPolicy
 pub fn grpc_compio_rls::RlsPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::client::balance::policies::registry::PolicyBuilder for grpc_compio_rls::RlsPolicy
 pub fn grpc_compio_rls::RlsPolicy::name(&self) -> &'static str
-pub fn grpc_compio_rls::RlsPolicy::parse_config(&self, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>, &str, &grpc_compio::client::balance::policies::registry::Registry, &mut grpc_compio::client::service_config::json::Errors) -> core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::balance::policies::registry::LbConfig>>
+pub fn grpc_compio_rls::RlsPolicy::parse_config(&self, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>, &str, &grpc_compio::client::balance::policies::registry::Registry, &mut grpc_compio::client::service_config::json::FieldErrors) -> core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::balance::policies::registry::LbConfig>>
 #[non_exhaustive] pub struct grpc_compio_rls::RouteLookup
 pub grpc_compio_rls::RouteLookup::cache_size_bytes: usize
 pub grpc_compio_rls::RouteLookup::default_target: core::option::Option<alloc::string::String>

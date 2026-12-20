@@ -6,6 +6,7 @@ use std::io;
 /// A setup or transport failure: binding, accepting, a connection's HTTP/2.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
+#[must_use]
 pub enum Error {
     /// Binding or configuring a socket failed.
     #[error("failed to bind {addr}: {source}")]

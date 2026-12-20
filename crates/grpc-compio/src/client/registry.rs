@@ -276,7 +276,7 @@ impl fmt::Debug for BoxResolver {
     }
 }
 
-type NextFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<SocketAddr>, Error>> + 'a>>;
+type NextFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<SocketAddr>, std::io::Error>> + 'a>>;
 
 trait ErasedResolver {
     fn next_boxed(&mut self) -> NextFuture<'_>;
@@ -294,7 +294,7 @@ impl<R: Resolver> ErasedResolver for R {
 }
 
 impl Resolver for BoxResolver {
-    fn next(&mut self) -> impl Future<Output = Result<Vec<SocketAddr>, Error>> {
+    fn next(&mut self) -> impl Future<Output = Result<Vec<SocketAddr>, std::io::Error>> {
         self.0.next_boxed()
     }
 

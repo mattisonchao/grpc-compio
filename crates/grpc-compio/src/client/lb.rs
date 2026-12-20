@@ -83,7 +83,7 @@
 //!
 //! use grpc_compio::Status;
 //! use grpc_compio::client::lb::{
-//!     BuildContext, ConfigErrors, SubchannelState, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
+//!     BuildContext, FieldErrors, SubchannelState, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
 //!     Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, Update,
 //! };
 //! use serde_json::{Map, Value};
@@ -104,7 +104,7 @@
 //!         _config: &Map<String, Value>,
 //!         _path: &str,
 //!         _registry: &Registry,
-//!         _errors: &mut ConfigErrors,
+//!         _errors: &mut FieldErrors,
 //!     ) -> Option<Rc<dyn LbConfig>> {
 //!         Some(Rc::new(FirstOnlyConfig))
 //!     }

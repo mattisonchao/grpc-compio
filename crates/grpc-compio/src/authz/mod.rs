@@ -25,7 +25,7 @@ mod watcher;
 
 pub use policy::PolicyError;
 pub use rbac::{
-    AuthorizationPolicy, Cidr, HeaderMatch, InvalidCidr, Permission, Principal, Rule, StringMatch,
+    AuthorizationPolicy, Cidr, CidrError, HeaderMatch, Permission, Principal, Rule, StringMatch,
 };
 #[cfg(feature = "server")]
 pub(crate) use watcher::Policies;

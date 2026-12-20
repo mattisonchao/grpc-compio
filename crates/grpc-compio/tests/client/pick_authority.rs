@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use common::*;
 use grpc_compio::client::lb::{
-    BuildContext, ConfigErrors, EndpointId, EndpointPicker, Hostname, LbConfig, LoadBalancer,
+    BuildContext, EndpointId, EndpointPicker, FieldErrors, Hostname, LbConfig, LoadBalancer,
     Output, PickArgs, PickResult, Picked, Policy, PolicyBuilder, Registry, SubchannelState, Update,
 };
 use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
@@ -82,7 +82,7 @@ impl PolicyBuilder for Rewriting {
         _config: &Map<String, Value>,
         _path: &str,
         _registry: &Registry,
-        _errors: &mut ConfigErrors,
+        _errors: &mut FieldErrors,
     ) -> Option<Rc<dyn LbConfig>> {
         Some(Rc::new(RewritingConfig))
     }

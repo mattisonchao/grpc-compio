@@ -36,10 +36,17 @@ pub struct Proxy {
 
 /// A proxy address that can't be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid proxy {address:?}: {why}")]
-pub struct ProxyError {
-    address: String,
-    why: &'static str,
+#[non_exhaustive]
+#[must_use]
+pub enum ProxyError {
+    /// The address can't be parsed or used; `why` says why.
+    #[error("invalid proxy {address:?}: {why}")]
+    Invalid {
+        /// The address given.
+        address: String,
+        /// What is wrong with it.
+        why: &'static str,
+    },
 }
 
 impl fmt::Debug for Proxy {
@@ -58,7 +65,7 @@ impl Proxy {
     /// The port defaults to 80. A user and password in the address are
     /// sent as `Proxy-Authorization: Basic`; they may be percent-encoded.
     pub fn new(address: &str) -> Result<Self, ProxyError> {
-        let error = |why| ProxyError {
+        let error = |why| ProxyError::Invalid {
             address: address.to_owned(),
             why,
         };

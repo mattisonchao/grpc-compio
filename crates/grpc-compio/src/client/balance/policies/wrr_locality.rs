@@ -17,7 +17,7 @@ use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::weighted_target::{self, Target};
 use super::{
-    ConfigErrors, EndpointId, LbConfig, LoadBalancer, LoadReport, Locality, Output, PolicyBuilder,
+    EndpointId, FieldErrors, LbConfig, LoadBalancer, LoadReport, Locality, Output, PolicyBuilder,
     Registry, SubchannelState, Update, config_of, publish_fixed,
 };
 use crate::Status;
@@ -37,7 +37,7 @@ impl PolicyBuilder for Builder {
         config: &Map<String, Value>,
         path: &str,
         registry: &Registry,
-        errors: &mut ConfigErrors,
+        errors: &mut FieldErrors,
     ) -> Option<Rc<dyn LbConfig>> {
         let child = json::required(config, "childPolicy", path, errors).and_then(|list| {
             registry.parse_list(list, &json::field(path, "childPolicy"), errors)

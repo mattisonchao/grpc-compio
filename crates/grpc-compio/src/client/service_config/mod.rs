@@ -33,10 +33,10 @@ mod retry;
 mod throttle;
 
 pub use self::config::ServiceConfig;
-pub use self::json::ServiceConfigError;
+pub use self::json::{FieldErrors, ServiceConfigError};
 pub use self::method_config::MethodConfig;
 pub use self::policy::{
-    HedgingPolicy, InvalidRetryPolicy, MAX_ATTEMPTS_LIMIT, RetryPolicy, RetryThrottling,
+    HedgingPolicy, MAX_ATTEMPTS_LIMIT, RetryPolicy, RetryPolicyError, RetryThrottling,
 };
 pub use self::retry::{HedgingDecision, Pushback, RetryDecision, RetryState};
 pub use self::throttle::RetryThrottler;

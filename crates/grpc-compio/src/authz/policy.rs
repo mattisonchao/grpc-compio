@@ -9,11 +9,17 @@ use super::rbac::{AuthorizationPolicy, HeaderMatch, Permission, Principal, Rule,
 
 /// Why a policy was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid authorization policy: {0}")]
-pub struct PolicyError(pub(crate) String);
+#[non_exhaustive]
+#[must_use]
+pub enum PolicyError {
+    /// The policy is invalid, or its file can't be read; the message says
+    /// why.
+    #[error("invalid authorization policy: {0}")]
+    Invalid(String),
+}
 
 fn invalid<T>(message: impl fmt::Display) -> Result<T, PolicyError> {
-    Err(PolicyError(message.to_string()))
+    Err(PolicyError::Invalid(message.to_string()))
 }
 
 impl AuthorizationPolicy {

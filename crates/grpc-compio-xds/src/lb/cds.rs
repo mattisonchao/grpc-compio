@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, ConfigErrors, EndpointId, GracefulSwitch, LbConfig, LoadBalancer, LoadReport,
+    BuildContext, EndpointId, FieldErrors, GracefulSwitch, LbConfig, LoadBalancer, LoadReport,
     Output, PolicyBuilder, Registry, SubchannelState, Update, config_of,
 };
 use serde_json::{Map, Value};
@@ -30,7 +30,7 @@ impl PolicyBuilder for Builder {
         config: &Map<String, Value>,
         path: &str,
         registry: &Registry,
-        errors: &mut ConfigErrors,
+        errors: &mut FieldErrors,
     ) -> Option<Rc<dyn LbConfig>> {
         let cluster = string_field(config, "cluster", path, errors)?;
         // Under RLS the config is a template shared by every target: the
@@ -39,7 +39,7 @@ impl PolicyBuilder for Builder {
             Some(Value::Object(trees)) => match trees.get(&cluster) {
                 Some(Value::Object(tree)) => tree,
                 Some(_) => {
-                    errors.add(&ConfigErrors::field(path, "trees"), "must hold objects");
+                    errors.add(&FieldErrors::field(path, "trees"), "must hold objects");
                     return None;
                 }
                 None => {
@@ -50,7 +50,7 @@ impl PolicyBuilder for Builder {
                 }
             },
             Some(_) => {
-                errors.add(&ConfigErrors::field(path, "trees"), "must be an object");
+                errors.add(&FieldErrors::field(path, "trees"), "must be an object");
                 return None;
             }
             None => config,

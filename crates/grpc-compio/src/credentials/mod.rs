@@ -21,7 +21,7 @@ mod tests;
 
 pub use self::auth_info::{AuthInfo, AuthType, SecurityLevel};
 #[cfg(feature = "client")]
-pub use call::{BearerToken, CallCredentials, InvalidToken, RequestInfo};
+pub use call::{BearerToken, CallCredentials, RequestInfo, TokenError};
 #[cfg(feature = "client")]
 pub(crate) use call::{Binding, CallCredentialsList};
 #[cfg(feature = "client")]

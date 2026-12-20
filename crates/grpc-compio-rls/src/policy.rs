@@ -25,7 +25,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use grpc_compio::client::lb::{
-    BuildContext, ChildManager, ConfigErrors, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
+    BuildContext, ChildManager, EndpointId, EndpointPicker, FieldErrors, LbConfig, LoadBalancer,
     LoadReport, Output, PickArgs, PickResult, PickerUpdate, PolicyBuilder, PolicyWaker, Registry,
     SubchannelState, Update, config_of,
 };
@@ -124,7 +124,7 @@ impl PolicyBuilder for RlsPolicy {
         config: &Map<String, Value>,
         path: &str,
         registry: &Registry,
-        errors: &mut ConfigErrors,
+        errors: &mut FieldErrors,
     ) -> Option<Rc<dyn LbConfig>> {
         let rls = match RlsConfig::from_json(&Value::Object(config.clone()).to_string()) {
             Ok(rls) => rls,
@@ -145,7 +145,7 @@ impl PolicyBuilder for RlsPolicy {
             &probe,
         );
         if let Err(error) = registry.parse(&children) {
-            errors.add(&ConfigErrors::field(path, "childPolicy"), error.to_string());
+            errors.add(&FieldErrors::field(path, "childPolicy"), error.to_string());
             return None;
         }
         Some(Rc::new(Config {

@@ -95,7 +95,7 @@ impl PolicyFileWatcher {
     #[allow(clippy::disallowed_types)]
     pub fn new(path: impl AsRef<Path>, refresh_interval: Duration) -> Result<Self, PolicyError> {
         if refresh_interval.is_zero() {
-            return Err(PolicyError(
+            return Err(PolicyError::Invalid(
                 "the refresh interval of a policy file watcher must be more than zero".into(),
             ));
         }
@@ -200,7 +200,7 @@ impl Shared {
 
 fn read(path: &Path) -> Result<String, PolicyError> {
     std::fs::read_to_string(path)
-        .map_err(|e| PolicyError(format!("can't read {}: {e}", path.display())))
+        .map_err(|e| PolicyError::Invalid(format!("can't read {}: {e}", path.display())))
 }
 
 /// Clears `refreshing` when the refresh task ends (or its core's runtime

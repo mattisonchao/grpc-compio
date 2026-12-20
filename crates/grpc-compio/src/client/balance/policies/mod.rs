@@ -51,10 +51,11 @@ pub(crate) use self::fixed_picker::{FixedPicker, no_endpoints, publish_fixed};
 pub use self::graceful_switch::GracefulSwitch;
 pub use self::lazy::LazyConfig;
 pub use self::pick::{PickArgs, PickResult, Picked};
-pub use self::registry::{ConfigErrors, LbConfig, PolicyBuilder, Registry};
+pub use self::registry::{LbConfig, PolicyBuilder, Registry};
 pub(crate) use self::rng::{PickRng, Rng};
 pub use self::update::{LoadReport, Output, PickerUpdate, Update};
 use crate::Status;
+pub use crate::client::service_config::FieldErrors;
 
 /// Names an endpoint of one channel. The channel assigns it and keeps it
 /// while the endpoint stays in the resolver's list.

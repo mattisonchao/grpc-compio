@@ -19,7 +19,6 @@ use super::lb::Attributes;
 pub use super::registry::{
     BoxResolver, DEFAULT_PORT, Resolution, ResolverBuilder, ResolverRegistry, TargetUri,
 };
-use crate::transport::Error;
 use crate::{Status, rt};
 
 /// The shortest time between two lookups the channel asks for, as gRPC
@@ -48,7 +47,7 @@ pub trait Resolver: 'static {
     /// Waits for the next address list. The first call returns as soon as
     /// one is known. An error fails calls with `Unavailable` until a list
     /// arrives; an empty list does too.
-    fn next(&mut self) -> impl Future<Output = Result<Vec<SocketAddr>, Error>>;
+    fn next(&mut self) -> impl Future<Output = Result<Vec<SocketAddr>, std::io::Error>>;
 
     /// A connection failed: look again soon if the resolver can. The next
     /// call to [`next`](Resolver::next) follows. Does nothing by default.
@@ -79,7 +78,7 @@ impl StaticResolver {
 }
 
 impl Resolver for StaticResolver {
-    async fn next(&mut self) -> Result<Vec<SocketAddr>, Error> {
+    async fn next(&mut self) -> Result<Vec<SocketAddr>, std::io::Error> {
         match self.addresses.take() {
             Some(addresses) => Ok(addresses),
             None => std::future::pending().await,
@@ -163,7 +162,7 @@ impl DnsResolver {
 }
 
 impl Resolver for DnsResolver {
-    async fn next(&mut self) -> Result<Vec<SocketAddr>, Error> {
+    async fn next(&mut self) -> Result<Vec<SocketAddr>, std::io::Error> {
         match self.due {
             Due::Now => {}
             Due::At(due) => rt::sleep_until(due).await,
@@ -186,7 +185,7 @@ impl Resolver for DnsResolver {
             Err(e) => {
                 self.failures = self.failures.saturating_add(1);
                 self.due = Due::At(now + Self::retry_after(self.failures));
-                Err(Error::Io(e))
+                Err(e)
             }
         }
     }
@@ -340,14 +339,12 @@ impl fmt::Debug for ResolverUpdate {
 }
 
 impl Resolver for ManualResolver {
-    async fn next(&mut self) -> Result<Vec<SocketAddr>, Error> {
+    async fn next(&mut self) -> Result<Vec<SocketAddr>, std::io::Error> {
         // Cancel safe: a push stays in the shared state until taken here.
         poll_fn(|cx| {
             let mut state = self.shared.borrow_mut();
             match state.pending.take() {
-                Some(result) => {
-                    Poll::Ready(result.map_err(|e| Error::Io(std::io::Error::other(e))))
-                }
+                Some(result) => Poll::Ready(result.map_err(std::io::Error::other)),
                 None => {
                     state.waker = Some(cx.waker().clone());
                     Poll::Pending

@@ -19,7 +19,7 @@ use std::time::Instant;
 use common::Trigger;
 use grpc_compio::client::lb::Policy;
 use grpc_compio::client::lb::{
-    BuildContext, ConfigErrors, EndpointId, EndpointPicker, EndpointShardingConfig, LbConfig,
+    BuildContext, EndpointId, EndpointPicker, EndpointShardingConfig, FieldErrors, LbConfig,
     LoadBalancer, Locality, Output, PickArgs, PickResult, Picked, PolicyBuilder, PolicyWaker,
     Registry, RequestHash, SubchannelState, Update,
 };
@@ -237,10 +237,10 @@ impl PolicyBuilder for ByTag {
         config: &Map<String, Value>,
         path: &str,
         _registry: &Registry,
-        errors: &mut ConfigErrors,
+        errors: &mut FieldErrors,
     ) -> Option<Rc<dyn LbConfig>> {
         if config.contains_key("bad") {
-            errors.add(&ConfigErrors::field(path, "bad"), "is not allowed");
+            errors.add(&FieldErrors::field(path, "bad"), "is not allowed");
             return None;
         }
         Some(Rc::new(ByTagConfig))
@@ -661,7 +661,7 @@ impl PolicyBuilder for Gated {
         _config: &Map<String, Value>,
         _path: &str,
         _registry: &Registry,
-        _errors: &mut ConfigErrors,
+        _errors: &mut FieldErrors,
     ) -> Option<Rc<dyn LbConfig>> {
         Some(Rc::new(GatedConfig))
     }
@@ -804,7 +804,7 @@ impl PolicyBuilder for Tagging {
         _config: &Map<String, Value>,
         _path: &str,
         _registry: &Registry,
-        _errors: &mut ConfigErrors,
+        _errors: &mut FieldErrors,
     ) -> Option<Rc<dyn LbConfig>> {
         Some(Rc::new(TaggingConfig))
     }

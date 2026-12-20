@@ -207,21 +207,26 @@ pub struct Cidr {
     prefix_len: u8,
 }
 
-/// A prefix longer than the address.
+/// Why [`Cidr::new`] refused a range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("prefix length {0} is longer than the address")]
-pub struct InvalidCidr(pub u8);
+#[non_exhaustive]
+#[must_use]
+pub enum CidrError {
+    /// The prefix length is longer than the address.
+    #[error("prefix length {0} is longer than the address")]
+    PrefixTooLong(u8),
+}
 
 impl Cidr {
     /// The addresses whose first `prefix_len` bits are those of `addr`.
     ///
     /// # Errors
     ///
-    /// [`InvalidCidr`] if `prefix_len` is over 32 for IPv4, or 128 for IPv6.
-    pub fn new(addr: IpAddr, prefix_len: u8) -> Result<Self, InvalidCidr> {
+    /// [`CidrError`] if `prefix_len` is over 32 for IPv4, or 128 for IPv6.
+    pub fn new(addr: IpAddr, prefix_len: u8) -> Result<Self, CidrError> {
         let bits = if addr.is_ipv4() { 32 } else { 128 };
         if prefix_len > bits {
-            return Err(InvalidCidr(prefix_len));
+            return Err(CidrError::PrefixTooLong(prefix_len));
         }
         Ok(Cidr { addr, prefix_len })
     }

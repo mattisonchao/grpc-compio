@@ -10,7 +10,6 @@ use serde_json::{Map, Value};
 
 use super::BuildContext;
 use super::LoadBalancer;
-pub use crate::client::service_config::json::Errors as ConfigErrors;
 use crate::client::service_config::json::{self, Errors};
 use crate::client::service_config::{ServiceConfig, ServiceConfigError};
 

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use grpc_compio::client::lb::{ConfigErrors, Registry};
+use grpc_compio::client::lb::{FieldErrors, Registry};
 use serde_json::{Map, Value};
 
 use super::cluster_impl::LoadStore;
@@ -23,9 +23,9 @@ pub(super) fn child_policy(
     key: &str,
     path: &str,
     registry: &Registry,
-    errors: &mut ConfigErrors,
+    errors: &mut FieldErrors,
 ) -> Option<Rc<dyn grpc_compio::client::lb::LbConfig>> {
-    let field = ConfigErrors::field(path, key);
+    let field = FieldErrors::field(path, key);
     match config.get(key) {
         Some(list) => registry.parse_list(list, &field, errors),
         None => {
@@ -39,9 +39,9 @@ pub(super) fn string_field(
     config: &Map<String, Value>,
     key: &str,
     path: &str,
-    errors: &mut ConfigErrors,
+    errors: &mut FieldErrors,
 ) -> Option<String> {
-    let field = ConfigErrors::field(path, key);
+    let field = FieldErrors::field(path, key);
     match config.get(key) {
         Some(Value::String(s)) => Some(s.clone()),
         Some(_) => {

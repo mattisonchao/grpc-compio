@@ -98,7 +98,7 @@ fn ranges_of_addresses() {
     assert!(cidr("::/0").contains("::1".parse().unwrap()));
     assert_eq!(
         Cidr::new("10.0.0.0".parse().unwrap(), 33),
-        Err(InvalidCidr(33))
+        Err(CidrError::PrefixTooLong(33))
     );
     assert!(Cidr::new("::".parse().unwrap(), 128).is_ok());
     assert!(Cidr::new("::".parse().unwrap(), 129).is_err());

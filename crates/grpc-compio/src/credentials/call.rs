@@ -120,15 +120,15 @@ impl BearerToken {
     ///
     /// # Errors
     ///
-    /// [`InvalidToken`] if the token is empty or isn't visible ASCII.
-    pub fn new(token: impl AsRef<str>) -> Result<Self, InvalidToken> {
+    /// [`TokenError`] if the token is empty or isn't visible ASCII.
+    pub fn new(token: impl AsRef<str>) -> Result<Self, TokenError> {
         let token = token.as_ref();
         if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(InvalidToken);
+            return Err(TokenError::NotVisibleAscii);
         }
         let mut header: MetadataValue<_> = format!("Bearer {token}")
             .parse()
-            .map_err(|_| InvalidToken)?;
+            .map_err(|_| TokenError::NotVisibleAscii)?;
         header.set_sensitive(true);
         Ok(BearerToken {
             header,
@@ -157,10 +157,15 @@ impl CallCredentials for BearerToken {
     }
 }
 
-/// A bearer token that is empty or not visible ASCII.
+/// Why [`BearerToken::new`] refused a token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("a bearer token must be non-empty visible ASCII")]
-pub struct InvalidToken;
+#[non_exhaustive]
+#[must_use]
+pub enum TokenError {
+    /// The token is empty or not visible ASCII.
+    #[error("a bearer token must be non-empty visible ASCII")]
+    NotVisibleAscii,
+}
 
 /// [`CallCredentials`], boxed so different kinds can share a list.
 trait DynCallCredentials {
@@ -349,10 +354,22 @@ mod tests {
     #[test]
     fn bearer_tokens_must_be_visible_ascii() {
         assert!(BearerToken::new("abc.DEF-123_~+/=").is_ok());
-        assert_eq!(BearerToken::new("").unwrap_err(), InvalidToken);
-        assert_eq!(BearerToken::new("a b").unwrap_err(), InvalidToken);
-        assert_eq!(BearerToken::new("é").unwrap_err(), InvalidToken);
-        assert_eq!(BearerToken::new("a\nb").unwrap_err(), InvalidToken);
+        assert_eq!(
+            BearerToken::new("").unwrap_err(),
+            TokenError::NotVisibleAscii
+        );
+        assert_eq!(
+            BearerToken::new("a b").unwrap_err(),
+            TokenError::NotVisibleAscii
+        );
+        assert_eq!(
+            BearerToken::new("é").unwrap_err(),
+            TokenError::NotVisibleAscii
+        );
+        assert_eq!(
+            BearerToken::new("a\nb").unwrap_err(),
+            TokenError::NotVisibleAscii
+        );
         let debug = format!("{:?}", BearerToken::new("secret").unwrap());
         assert!(!debug.contains("secret"), "{debug}");
     }

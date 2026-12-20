@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, CallCounter, ConfigErrors, EndpointId, EndpointPicker, EndpointState,
+    BuildContext, CallCounter, EndpointId, EndpointPicker, EndpointState, FieldErrors,
     GracefulSwitch, Hostname, LbConfig, LoadBalancer, LoadReport, Locality, Output, PickArgs,
     PickResult, PolicyBuilder, Registry, SubchannelState, Update, config_of, locality_label,
 };
@@ -141,7 +141,7 @@ impl PolicyBuilder for Builder {
         config: &Map<String, Value>,
         path: &str,
         registry: &Registry,
-        errors: &mut ConfigErrors,
+        errors: &mut FieldErrors,
     ) -> Option<Rc<dyn LbConfig>> {
         let cluster = string_field(config, "cluster", path, errors);
         let eds_service_name = match config.get("edsServiceName") {
@@ -149,7 +149,7 @@ impl PolicyBuilder for Builder {
             None => String::new(),
             Some(_) => {
                 errors.add(
-                    &ConfigErrors::field(path, "edsServiceName"),
+                    &FieldErrors::field(path, "edsServiceName"),
                     "must be a string",
                 );
                 String::new()
@@ -161,7 +161,7 @@ impl PolicyBuilder for Builder {
                 Some(n) => n,
                 None => {
                     errors.add(
-                        &ConfigErrors::field(path, "maxConcurrentRequests"),
+                        &FieldErrors::field(path, "maxConcurrentRequests"),
                         "must be a non-negative integer",
                     );
                     DEFAULT_MAX_REQUESTS
@@ -170,7 +170,7 @@ impl PolicyBuilder for Builder {
         };
         let mut drops = Vec::new();
         if let Some(list) = config.get("dropCategories") {
-            let drops_path = ConfigErrors::field(path, "dropCategories");
+            let drops_path = FieldErrors::field(path, "dropCategories");
             match list.as_array() {
                 Some(list) => {
                     for (i, d) in list.iter().enumerate() {
@@ -195,7 +195,7 @@ impl PolicyBuilder for Builder {
             Some(Value::Object(_)) => true,
             Some(_) => {
                 errors.add(
-                    &ConfigErrors::field(path, "lrsLoadReportingServer"),
+                    &FieldErrors::field(path, "lrsLoadReportingServer"),
                     "must be an object",
                 );
                 false

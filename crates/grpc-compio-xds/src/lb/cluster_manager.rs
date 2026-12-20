@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, ChildManager, ConfigErrors, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
+    BuildContext, ChildManager, EndpointId, EndpointPicker, FieldErrors, LbConfig, LoadBalancer,
     LoadReport, Output, PickArgs, PickResult, PolicyBuilder, Registry, SubchannelState, Update,
     config_of,
 };
@@ -30,9 +30,9 @@ impl PolicyBuilder for Builder {
         config: &Map<String, Value>,
         path: &str,
         registry: &Registry,
-        errors: &mut ConfigErrors,
+        errors: &mut FieldErrors,
     ) -> Option<Rc<dyn LbConfig>> {
-        let children_path = ConfigErrors::field(path, "children");
+        let children_path = FieldErrors::field(path, "children");
         let Some(Value::Object(children)) = config.get("children") else {
             errors.add(&children_path, "must be an object");
             return None;
@@ -40,7 +40,7 @@ impl PolicyBuilder for Builder {
         let mut out = BTreeMap::new();
         let mut ok = true;
         for (name, child) in children {
-            let child_path = ConfigErrors::field(&children_path, name);
+            let child_path = FieldErrors::field(&children_path, name);
             let Value::Object(child) = child else {
                 errors.add(&child_path, "must be an object");
                 ok = false;

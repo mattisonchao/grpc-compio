@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, ConfigErrors, EndpointId, EndpointPicker, GracefulSwitch, LbConfig, LoadBalancer,
+    BuildContext, EndpointId, EndpointPicker, FieldErrors, GracefulSwitch, LbConfig, LoadBalancer,
     LoadReport, Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, SubchannelState,
     Update, config_of,
 };
@@ -73,11 +73,11 @@ impl PolicyBuilder for Builder {
         config: &Map<String, Value>,
         path: &str,
         registry: &Registry,
-        errors: &mut ConfigErrors,
+        errors: &mut FieldErrors,
     ) -> Option<Rc<dyn LbConfig>> {
         let mut allowed = vec![HealthStatus::Unknown, HealthStatus::Healthy];
         if let Some(v) = config.get("overrideHostStatus") {
-            let field = ConfigErrors::field(path, "overrideHostStatus");
+            let field = FieldErrors::field(path, "overrideHostStatus");
             match v.as_array() {
                 Some(list) => {
                     allowed.clear();

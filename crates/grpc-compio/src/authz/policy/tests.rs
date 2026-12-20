@@ -11,7 +11,7 @@ fn policy(json: &str) -> AuthorizationPolicy {
 fn refused(json: &str) -> String {
     match AuthorizationPolicy::from_json(json) {
         Ok(policy) => panic!("accepted {policy:?} from {json}"),
-        Err(PolicyError(message)) => message,
+        Err(PolicyError::Invalid(message)) => message,
     }
 }
 
@@ -282,7 +282,7 @@ fn policies_parse_from_str() {
     assert!("{}".parse::<AuthorizationPolicy>().is_err());
     let error = refused("{}");
     assert_eq!(
-        PolicyError(error).to_string(),
+        PolicyError::Invalid(error).to_string(),
         "invalid authorization policy: \"name\" of the policy is missing"
     );
 }

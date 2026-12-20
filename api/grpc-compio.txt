@@ -1,5 +1,19 @@
 pub mod grpc_compio
 pub mod grpc_compio::authz
+#[non_exhaustive] pub enum grpc_compio::authz::CidrError
+pub grpc_compio::authz::CidrError::PrefixTooLong(u8)
+impl core::clone::Clone for grpc_compio::authz::CidrError
+pub fn grpc_compio::authz::CidrError::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::authz::CidrError
+impl core::cmp::PartialEq for grpc_compio::authz::CidrError
+pub fn grpc_compio::authz::CidrError::eq(&self, &Self) -> bool
+impl core::error::Error for grpc_compio::authz::CidrError
+impl core::fmt::Debug for grpc_compio::authz::CidrError
+pub fn grpc_compio::authz::CidrError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::authz::CidrError
+pub fn grpc_compio::authz::CidrError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::authz::CidrError
+impl core::marker::StructuralPartialEq for grpc_compio::authz::CidrError
 #[non_exhaustive] pub enum grpc_compio::authz::Permission
 pub grpc_compio::authz::Permission::And(alloc::vec::Vec<grpc_compio::authz::Permission>)
 pub grpc_compio::authz::Permission::Any
@@ -14,6 +28,19 @@ impl core::clone::Clone for grpc_compio::authz::Permission
 pub fn grpc_compio::authz::Permission::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::authz::Permission
 pub fn grpc_compio::authz::Permission::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum grpc_compio::authz::PolicyError
+pub grpc_compio::authz::PolicyError::Invalid(alloc::string::String)
+impl core::clone::Clone for grpc_compio::authz::PolicyError
+pub fn grpc_compio::authz::PolicyError::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::authz::PolicyError
+impl core::cmp::PartialEq for grpc_compio::authz::PolicyError
+pub fn grpc_compio::authz::PolicyError::eq(&self, &Self) -> bool
+impl core::error::Error for grpc_compio::authz::PolicyError
+impl core::fmt::Debug for grpc_compio::authz::PolicyError
+pub fn grpc_compio::authz::PolicyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::authz::PolicyError
+pub fn grpc_compio::authz::PolicyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::authz::PolicyError
 #[non_exhaustive] pub enum grpc_compio::authz::Principal
 pub grpc_compio::authz::Principal::And(alloc::vec::Vec<grpc_compio::authz::Principal>)
 pub grpc_compio::authz::Principal::Any
@@ -49,7 +76,7 @@ pub fn grpc_compio::authz::AuthorizationPolicy::from_str(&str) -> core::result::
 pub struct grpc_compio::authz::Cidr
 impl grpc_compio::authz::Cidr
 pub fn grpc_compio::authz::Cidr::contains(&self, core::net::ip_addr::IpAddr) -> bool
-pub fn grpc_compio::authz::Cidr::new(core::net::ip_addr::IpAddr, u8) -> core::result::Result<Self, grpc_compio::authz::InvalidCidr>
+pub fn grpc_compio::authz::Cidr::new(core::net::ip_addr::IpAddr, u8) -> core::result::Result<Self, grpc_compio::authz::CidrError>
 impl core::clone::Clone for grpc_compio::authz::Cidr
 pub fn grpc_compio::authz::Cidr::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio::authz::Cidr
@@ -69,31 +96,6 @@ impl core::clone::Clone for grpc_compio::authz::HeaderMatch
 pub fn grpc_compio::authz::HeaderMatch::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::authz::HeaderMatch
 pub fn grpc_compio::authz::HeaderMatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::authz::InvalidCidr(pub u8)
-impl core::clone::Clone for grpc_compio::authz::InvalidCidr
-pub fn grpc_compio::authz::InvalidCidr::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::authz::InvalidCidr
-impl core::cmp::PartialEq for grpc_compio::authz::InvalidCidr
-pub fn grpc_compio::authz::InvalidCidr::eq(&self, &Self) -> bool
-impl core::error::Error for grpc_compio::authz::InvalidCidr
-impl core::fmt::Debug for grpc_compio::authz::InvalidCidr
-pub fn grpc_compio::authz::InvalidCidr::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::authz::InvalidCidr
-pub fn grpc_compio::authz::InvalidCidr::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::authz::InvalidCidr
-impl core::marker::StructuralPartialEq for grpc_compio::authz::InvalidCidr
-pub struct grpc_compio::authz::PolicyError(_)
-impl core::clone::Clone for grpc_compio::authz::PolicyError
-pub fn grpc_compio::authz::PolicyError::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::authz::PolicyError
-impl core::cmp::PartialEq for grpc_compio::authz::PolicyError
-pub fn grpc_compio::authz::PolicyError::eq(&self, &Self) -> bool
-impl core::error::Error for grpc_compio::authz::PolicyError
-impl core::fmt::Debug for grpc_compio::authz::PolicyError
-pub fn grpc_compio::authz::PolicyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::authz::PolicyError
-pub fn grpc_compio::authz::PolicyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio::authz::PolicyError
 pub struct grpc_compio::authz::PolicyFileWatcher
 impl grpc_compio::authz::PolicyFileWatcher
 pub fn grpc_compio::authz::PolicyFileWatcher::new(impl core::convert::AsRef<std::path::Path>, core::time::Duration) -> core::result::Result<Self, grpc_compio::authz::PolicyError>
@@ -481,14 +483,6 @@ pub fn grpc_compio::client::lb::ChildManager::set_endpoints(&mut self, core::res
 pub fn grpc_compio::client::lb::ChildManager::state(&self, &str) -> core::option::Option<&grpc_compio::client::lb::PickerUpdate>
 pub fn grpc_compio::client::lb::ChildManager::timer(&mut self, std::time::Instant, &mut grpc_compio::client::lb::Output) -> alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
 pub fn grpc_compio::client::lb::ChildManager::update(&mut self, &alloc::rcs::rc::Rc<str>, alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>, bool, std::time::Instant, &mut grpc_compio::client::lb::Output) -> bool
-pub struct grpc_compio::client::lb::ConfigErrors(_)
-impl grpc_compio::client::lb::ConfigErrors
-pub fn grpc_compio::client::lb::ConfigErrors::add(&mut self, &str, impl core::convert::Into<alloc::string::String>)
-pub fn grpc_compio::client::lb::ConfigErrors::field(&str, &str) -> alloc::string::String
-impl core::default::Default for grpc_compio::client::lb::ConfigErrors
-pub fn grpc_compio::client::lb::ConfigErrors::default() -> Self
-impl core::fmt::Debug for grpc_compio::client::lb::ConfigErrors
-pub fn grpc_compio::client::lb::ConfigErrors::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::lb::ConfiguredPolicy
 impl grpc_compio::client::lb::ConfiguredPolicy
 pub fn grpc_compio::client::lb::ConfiguredPolicy::name(&self) -> &str
@@ -520,6 +514,24 @@ impl core::clone::Clone for grpc_compio::client::lb::EndpointState
 pub fn grpc_compio::client::lb::EndpointState::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::lb::EndpointState
 pub fn grpc_compio::client::lb::EndpointState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::client::lb::FieldErrors(_)
+impl grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::add(&mut self, &str, impl core::convert::Into<alloc::string::String>)
+pub fn grpc_compio::client::lb::FieldErrors::field(&str, &str) -> alloc::string::String
+pub fn grpc_compio::client::lb::FieldErrors::is_empty(&self) -> bool
+pub fn grpc_compio::client::lb::FieldErrors::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &str)>
+impl core::clone::Clone for grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::client::lb::FieldErrors
+impl core::cmp::PartialEq for grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::default() -> Self
+impl core::fmt::Debug for grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::client::lb::FieldErrors
 pub struct grpc_compio::client::lb::GracefulSwitch
 impl grpc_compio::client::lb::GracefulSwitch
 pub fn grpc_compio::client::lb::GracefulSwitch::current_name(&self) -> core::option::Option<&'static str>
@@ -657,7 +669,7 @@ impl grpc_compio::client::lb::Registry
 pub fn grpc_compio::client::lb::Registry::get(&self, &str) -> core::option::Option<&dyn grpc_compio::client::lb::PolicyBuilder>
 pub fn grpc_compio::client::lb::Registry::parse(&self, &serde_json::value::Value) -> core::result::Result<alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>, grpc_compio::client::service_config::ServiceConfigError>
 pub fn grpc_compio::client::lb::Registry::parse_json(&self, &str) -> core::result::Result<alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>, grpc_compio::client::service_config::ServiceConfigError>
-pub fn grpc_compio::client::lb::Registry::parse_list(&self, &serde_json::value::Value, &str, &mut grpc_compio::client::lb::ConfigErrors) -> core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>>
+pub fn grpc_compio::client::lb::Registry::parse_list(&self, &serde_json::value::Value, &str, &mut grpc_compio::client::lb::FieldErrors) -> core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>>
 pub fn grpc_compio::client::lb::Registry::register(&mut self, impl grpc_compio::client::lb::PolicyBuilder + 'static)
 pub fn grpc_compio::client::lb::Registry::select(&self, &grpc_compio::client::service_config::ServiceConfig) -> core::result::Result<core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>>, grpc_compio::client::service_config::ServiceConfigError>
 impl core::clone::Clone for grpc_compio::client::lb::Registry
@@ -717,7 +729,7 @@ pub trait grpc_compio::client::lb::Picker: 'static
 pub fn grpc_compio::client::lb::Picker::pick(&self, &grpc_compio::client::lb::PickInfo<'_>, &[grpc_compio::client::lb::Backend]) -> usize
 pub trait grpc_compio::client::lb::PolicyBuilder
 pub fn grpc_compio::client::lb::PolicyBuilder::name(&self) -> &'static str
-pub fn grpc_compio::client::lb::PolicyBuilder::parse_config(&self, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>, &str, &grpc_compio::client::lb::Registry, &mut grpc_compio::client::lb::ConfigErrors) -> core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>>
+pub fn grpc_compio::client::lb::PolicyBuilder::parse_config(&self, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>, &str, &grpc_compio::client::lb::Registry, &mut grpc_compio::client::lb::FieldErrors) -> core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>>
 pub fn grpc_compio::client::lb::config_of<T: core::clone::Clone + 'static>(&dyn grpc_compio::client::lb::LbConfig, &str) -> core::result::Result<T, grpc_compio::Status>
 pub fn grpc_compio::client::lb::fixed_picker(&grpc_compio::client::lb::SubchannelState) -> alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::EndpointPicker>
 pub fn grpc_compio::client::lb::locality_label(&str) -> alloc::string::String
@@ -734,7 +746,7 @@ pub fn grpc_compio::client::resolver::BoxResolver::new(impl grpc_compio::client:
 impl core::fmt::Debug for grpc_compio::client::resolver::BoxResolver
 pub fn grpc_compio::client::resolver::BoxResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::BoxResolver
-pub fn grpc_compio::client::resolver::BoxResolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>>
+pub fn grpc_compio::client::resolver::BoxResolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, core::io::error::Error>>
 pub fn grpc_compio::client::resolver::BoxResolver::resolve_now(&mut self)
 pub struct grpc_compio::client::resolver::DnsResolver
 impl grpc_compio::client::resolver::DnsResolver
@@ -746,7 +758,7 @@ pub fn grpc_compio::client::resolver::DnsResolver::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::resolver::DnsResolver
 pub fn grpc_compio::client::resolver::DnsResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::DnsResolver
-pub async fn grpc_compio::client::resolver::DnsResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub async fn grpc_compio::client::resolver::DnsResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, core::io::error::Error>
 pub fn grpc_compio::client::resolver::DnsResolver::resolve_now(&mut self)
 pub struct grpc_compio::client::resolver::ManualResolver
 impl grpc_compio::client::resolver::ManualResolver
@@ -761,7 +773,7 @@ pub fn grpc_compio::client::resolver::ManualResolver::default() -> Self
 impl core::fmt::Debug for grpc_compio::client::resolver::ManualResolver
 pub fn grpc_compio::client::resolver::ManualResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::ManualResolver
-pub async fn grpc_compio::client::resolver::ManualResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub async fn grpc_compio::client::resolver::ManualResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, core::io::error::Error>
 pub fn grpc_compio::client::resolver::ManualResolver::resolve_now(&mut self)
 #[non_exhaustive] pub struct grpc_compio::client::resolver::ResolvedEndpoint
 pub grpc_compio::client::resolver::ResolvedEndpoint::addresses: alloc::vec::Vec<core::net::socket_addr::SocketAddr>
@@ -815,7 +827,7 @@ pub fn grpc_compio::client::resolver::StaticResolver::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::resolver::StaticResolver
 pub fn grpc_compio::client::resolver::StaticResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::StaticResolver
-pub async fn grpc_compio::client::resolver::StaticResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub async fn grpc_compio::client::resolver::StaticResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, core::io::error::Error>
 pub fn grpc_compio::client::resolver::StaticResolver::resolve_now(&mut self)
 pub struct grpc_compio::client::resolver::TargetUri
 impl grpc_compio::client::resolver::TargetUri
@@ -841,19 +853,19 @@ impl<R: grpc_compio::client::resolver::Resolver> grpc_compio::client::resolver::
 pub async fn R::next(&mut self) -> core::result::Result<grpc_compio::client::resolver::ResolverUpdate, grpc_compio::Status>
 pub fn R::resolve_now(&mut self)
 pub trait grpc_compio::client::resolver::Resolver: 'static
-pub fn grpc_compio::client::resolver::Resolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>>
+pub fn grpc_compio::client::resolver::Resolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, core::io::error::Error>>
 pub fn grpc_compio::client::resolver::Resolver::resolve_now(&mut self)
 impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::BoxResolver
-pub fn grpc_compio::client::resolver::BoxResolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>>
+pub fn grpc_compio::client::resolver::BoxResolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, core::io::error::Error>>
 pub fn grpc_compio::client::resolver::BoxResolver::resolve_now(&mut self)
 impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::DnsResolver
-pub async fn grpc_compio::client::resolver::DnsResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub async fn grpc_compio::client::resolver::DnsResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, core::io::error::Error>
 pub fn grpc_compio::client::resolver::DnsResolver::resolve_now(&mut self)
 impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::ManualResolver
-pub async fn grpc_compio::client::resolver::ManualResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub async fn grpc_compio::client::resolver::ManualResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, core::io::error::Error>
 pub fn grpc_compio::client::resolver::ManualResolver::resolve_now(&mut self)
 impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::StaticResolver
-pub async fn grpc_compio::client::resolver::StaticResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub async fn grpc_compio::client::resolver::StaticResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, core::io::error::Error>
 pub fn grpc_compio::client::resolver::StaticResolver::resolve_now(&mut self)
 pub trait grpc_compio::client::resolver::ResolverBuilder: 'static
 pub fn grpc_compio::client::resolver::ResolverBuilder::build(&self, &grpc_compio::client::resolver::TargetUri) -> core::result::Result<grpc_compio::client::resolver::Resolution, grpc_compio::transport::Error>
@@ -872,22 +884,6 @@ impl core::fmt::Debug for grpc_compio::client::service_config::HedgingDecision
 pub fn grpc_compio::client::service_config::HedgingDecision::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::client::service_config::HedgingDecision
 impl core::marker::StructuralPartialEq for grpc_compio::client::service_config::HedgingDecision
-#[non_exhaustive] pub enum grpc_compio::client::service_config::InvalidRetryPolicy
-pub grpc_compio::client::service_config::InvalidRetryPolicy::BadMultiplier(f64)
-pub grpc_compio::client::service_config::InvalidRetryPolicy::NoRetryableCodes
-pub grpc_compio::client::service_config::InvalidRetryPolicy::TooFewAttempts(u32)
-pub grpc_compio::client::service_config::InvalidRetryPolicy::ZeroInitialBackoff
-pub grpc_compio::client::service_config::InvalidRetryPolicy::ZeroMaxBackoff
-impl core::clone::Clone for grpc_compio::client::service_config::InvalidRetryPolicy
-pub fn grpc_compio::client::service_config::InvalidRetryPolicy::clone(&self) -> Self
-impl core::cmp::PartialEq for grpc_compio::client::service_config::InvalidRetryPolicy
-pub fn grpc_compio::client::service_config::InvalidRetryPolicy::eq(&self, &Self) -> bool
-impl core::error::Error for grpc_compio::client::service_config::InvalidRetryPolicy
-impl core::fmt::Debug for grpc_compio::client::service_config::InvalidRetryPolicy
-pub fn grpc_compio::client::service_config::InvalidRetryPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::client::service_config::InvalidRetryPolicy
-pub fn grpc_compio::client::service_config::InvalidRetryPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio::client::service_config::InvalidRetryPolicy
 pub enum grpc_compio::client::service_config::Pushback
 pub grpc_compio::client::service_config::Pushback::DoNotRetry
 pub grpc_compio::client::service_config::Pushback::RetryAfter(core::time::Duration)
@@ -919,6 +915,56 @@ impl core::fmt::Debug for grpc_compio::client::service_config::RetryDecision
 pub fn grpc_compio::client::service_config::RetryDecision::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::client::service_config::RetryDecision
 impl core::marker::StructuralPartialEq for grpc_compio::client::service_config::RetryDecision
+#[non_exhaustive] pub enum grpc_compio::client::service_config::RetryPolicyError
+pub grpc_compio::client::service_config::RetryPolicyError::BadMultiplier(f64)
+pub grpc_compio::client::service_config::RetryPolicyError::NoRetryableCodes
+pub grpc_compio::client::service_config::RetryPolicyError::TooFewAttempts(u32)
+pub grpc_compio::client::service_config::RetryPolicyError::ZeroInitialBackoff
+pub grpc_compio::client::service_config::RetryPolicyError::ZeroMaxBackoff
+impl core::clone::Clone for grpc_compio::client::service_config::RetryPolicyError
+pub fn grpc_compio::client::service_config::RetryPolicyError::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio::client::service_config::RetryPolicyError
+pub fn grpc_compio::client::service_config::RetryPolicyError::eq(&self, &Self) -> bool
+impl core::error::Error for grpc_compio::client::service_config::RetryPolicyError
+impl core::fmt::Debug for grpc_compio::client::service_config::RetryPolicyError
+pub fn grpc_compio::client::service_config::RetryPolicyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::client::service_config::RetryPolicyError
+pub fn grpc_compio::client::service_config::RetryPolicyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::client::service_config::RetryPolicyError
+#[non_exhaustive] pub enum grpc_compio::client::service_config::ServiceConfigError
+pub grpc_compio::client::service_config::ServiceConfigError::Fields(grpc_compio::client::lb::FieldErrors)
+pub grpc_compio::client::service_config::ServiceConfigError::Json(alloc::string::String)
+impl grpc_compio::client::service_config::ServiceConfigError
+pub fn grpc_compio::client::service_config::ServiceConfigError::field_errors(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &str)>
+impl core::clone::Clone for grpc_compio::client::service_config::ServiceConfigError
+pub fn grpc_compio::client::service_config::ServiceConfigError::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::client::service_config::ServiceConfigError
+impl core::cmp::PartialEq for grpc_compio::client::service_config::ServiceConfigError
+pub fn grpc_compio::client::service_config::ServiceConfigError::eq(&self, &Self) -> bool
+impl core::error::Error for grpc_compio::client::service_config::ServiceConfigError
+impl core::fmt::Debug for grpc_compio::client::service_config::ServiceConfigError
+pub fn grpc_compio::client::service_config::ServiceConfigError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::client::service_config::ServiceConfigError
+pub fn grpc_compio::client::service_config::ServiceConfigError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::client::service_config::ServiceConfigError
+pub struct grpc_compio::client::service_config::FieldErrors(_)
+impl grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::add(&mut self, &str, impl core::convert::Into<alloc::string::String>)
+pub fn grpc_compio::client::lb::FieldErrors::field(&str, &str) -> alloc::string::String
+pub fn grpc_compio::client::lb::FieldErrors::is_empty(&self) -> bool
+pub fn grpc_compio::client::lb::FieldErrors::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &str)>
+impl core::clone::Clone for grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::client::lb::FieldErrors
+impl core::cmp::PartialEq for grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::default() -> Self
+impl core::fmt::Debug for grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::client::lb::FieldErrors
+pub fn grpc_compio::client::lb::FieldErrors::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::client::lb::FieldErrors
 pub struct grpc_compio::client::service_config::HedgingPolicy
 impl grpc_compio::client::service_config::HedgingPolicy
 pub fn grpc_compio::client::service_config::HedgingPolicy::hedging_delay(&self) -> core::time::Duration
@@ -960,7 +1006,7 @@ pub fn grpc_compio::client::service_config::RetryPolicy::initial_backoff(&self) 
 pub fn grpc_compio::client::service_config::RetryPolicy::is_retryable(&self, grpc_compio::Code) -> bool
 pub fn grpc_compio::client::service_config::RetryPolicy::max_attempts(&self) -> u32
 pub fn grpc_compio::client::service_config::RetryPolicy::max_backoff(&self) -> core::time::Duration
-pub fn grpc_compio::client::service_config::RetryPolicy::new(u32, core::time::Duration, core::time::Duration, f64, impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::Code>) -> core::result::Result<Self, grpc_compio::client::service_config::InvalidRetryPolicy>
+pub fn grpc_compio::client::service_config::RetryPolicy::new(u32, core::time::Duration, core::time::Duration, f64, impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::Code>) -> core::result::Result<Self, grpc_compio::client::service_config::RetryPolicyError>
 pub fn grpc_compio::client::service_config::RetryPolicy::retryable_status_codes(&self) -> impl core::iter::traits::iterator::Iterator<Item = grpc_compio::Code>
 impl core::clone::Clone for grpc_compio::client::service_config::RetryPolicy
 pub fn grpc_compio::client::service_config::RetryPolicy::clone(&self) -> Self
@@ -1037,20 +1083,6 @@ pub type grpc_compio::client::service_config::ServiceConfig::Err = grpc_compio::
 pub fn grpc_compio::client::service_config::ServiceConfig::from_str(&str) -> core::result::Result<Self, Self::Err>
 impl grpc_compio::client::ConfigSelector for grpc_compio::client::service_config::ServiceConfig
 pub fn grpc_compio::client::service_config::ServiceConfig::select(&self, &str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<grpc_compio::client::CallConfig, grpc_compio::Status>
-pub struct grpc_compio::client::service_config::ServiceConfigError
-impl grpc_compio::client::service_config::ServiceConfigError
-pub fn grpc_compio::client::service_config::ServiceConfigError::field_errors(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &str)>
-impl core::clone::Clone for grpc_compio::client::service_config::ServiceConfigError
-pub fn grpc_compio::client::service_config::ServiceConfigError::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::client::service_config::ServiceConfigError
-impl core::cmp::PartialEq for grpc_compio::client::service_config::ServiceConfigError
-pub fn grpc_compio::client::service_config::ServiceConfigError::eq(&self, &Self) -> bool
-impl core::error::Error for grpc_compio::client::service_config::ServiceConfigError
-impl core::fmt::Debug for grpc_compio::client::service_config::ServiceConfigError
-pub fn grpc_compio::client::service_config::ServiceConfigError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::client::service_config::ServiceConfigError
-pub fn grpc_compio::client::service_config::ServiceConfigError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio::client::service_config::ServiceConfigError
 pub const grpc_compio::client::service_config::MAX_ATTEMPTS_LIMIT: u32
 #[non_exhaustive] pub enum grpc_compio::client::CallEvent<'a>
 pub grpc_compio::client::CallEvent::AttemptEnded
@@ -1066,6 +1098,21 @@ pub grpc_compio::client::CallEvent::MessageSent
 pub grpc_compio::client::CallEvent::MessageSent::size: usize
 impl<'a> core::fmt::Debug for grpc_compio::client::CallEvent<'a>
 pub fn grpc_compio::client::CallEvent<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum grpc_compio::client::ProxyError
+pub grpc_compio::client::ProxyError::Invalid
+pub grpc_compio::client::ProxyError::Invalid::address: alloc::string::String
+pub grpc_compio::client::ProxyError::Invalid::why: &'static str
+impl core::clone::Clone for grpc_compio::client::ProxyError
+pub fn grpc_compio::client::ProxyError::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::client::ProxyError
+impl core::cmp::PartialEq for grpc_compio::client::ProxyError
+pub fn grpc_compio::client::ProxyError::eq(&self, &Self) -> bool
+impl core::error::Error for grpc_compio::client::ProxyError
+impl core::fmt::Debug for grpc_compio::client::ProxyError
+pub fn grpc_compio::client::ProxyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::client::ProxyError
+pub fn grpc_compio::client::ProxyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::client::ProxyError
 pub struct grpc_compio::client::Balanced
 impl grpc_compio::client::Balanced
 pub fn grpc_compio::client::Balanced::build(self) -> grpc_compio::client::Channel
@@ -1277,18 +1324,6 @@ pub fn grpc_compio::client::Proxy::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio::client::Proxy
 pub fn grpc_compio::client::Proxy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio::client::Proxy
-pub struct grpc_compio::client::ProxyError
-impl core::clone::Clone for grpc_compio::client::ProxyError
-pub fn grpc_compio::client::ProxyError::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::client::ProxyError
-impl core::cmp::PartialEq for grpc_compio::client::ProxyError
-pub fn grpc_compio::client::ProxyError::eq(&self, &Self) -> bool
-impl core::error::Error for grpc_compio::client::ProxyError
-impl core::fmt::Debug for grpc_compio::client::ProxyError
-pub fn grpc_compio::client::ProxyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::client::ProxyError
-pub fn grpc_compio::client::ProxyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio::client::ProxyError
 #[non_exhaustive] pub struct grpc_compio::client::RetryStats
 pub grpc_compio::client::RetryStats::hedges: u32
 pub grpc_compio::client::RetryStats::retries: u32
@@ -1621,6 +1656,20 @@ impl core::hash::Hash for grpc_compio::credentials::SecurityLevel
 pub fn grpc_compio::credentials::SecurityLevel::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::Copy for grpc_compio::credentials::SecurityLevel
 impl core::marker::StructuralPartialEq for grpc_compio::credentials::SecurityLevel
+#[non_exhaustive] pub enum grpc_compio::credentials::TokenError
+pub grpc_compio::credentials::TokenError::NotVisibleAscii
+impl core::clone::Clone for grpc_compio::credentials::TokenError
+pub fn grpc_compio::credentials::TokenError::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::credentials::TokenError
+impl core::cmp::PartialEq for grpc_compio::credentials::TokenError
+pub fn grpc_compio::credentials::TokenError::eq(&self, &Self) -> bool
+impl core::error::Error for grpc_compio::credentials::TokenError
+impl core::fmt::Debug for grpc_compio::credentials::TokenError
+pub fn grpc_compio::credentials::TokenError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::credentials::TokenError
+pub fn grpc_compio::credentials::TokenError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::credentials::TokenError
+impl core::marker::StructuralPartialEq for grpc_compio::credentials::TokenError
 pub struct grpc_compio::credentials::AuthInfo
 impl grpc_compio::credentials::AuthInfo
 pub const grpc_compio::credentials::AuthInfo::INSECURE: grpc_compio::credentials::AuthInfo
@@ -1643,7 +1692,7 @@ impl core::marker::StructuralPartialEq for grpc_compio::credentials::AuthInfo
 pub struct grpc_compio::credentials::BearerToken
 impl grpc_compio::credentials::BearerToken
 pub fn grpc_compio::credentials::BearerToken::allow_insecure(self, bool) -> Self
-pub fn grpc_compio::credentials::BearerToken::new(impl core::convert::AsRef<str>) -> core::result::Result<Self, grpc_compio::credentials::InvalidToken>
+pub fn grpc_compio::credentials::BearerToken::new(impl core::convert::AsRef<str>) -> core::result::Result<Self, grpc_compio::credentials::TokenError>
 impl core::clone::Clone for grpc_compio::credentials::BearerToken
 pub fn grpc_compio::credentials::BearerToken::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::credentials::BearerToken
@@ -1662,19 +1711,6 @@ impl core::clone::Clone for grpc_compio::credentials::ChannelCredentials
 pub fn grpc_compio::credentials::ChannelCredentials::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::credentials::ChannelCredentials
 pub fn grpc_compio::credentials::ChannelCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::credentials::InvalidToken
-impl core::clone::Clone for grpc_compio::credentials::InvalidToken
-pub fn grpc_compio::credentials::InvalidToken::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::credentials::InvalidToken
-impl core::cmp::PartialEq for grpc_compio::credentials::InvalidToken
-pub fn grpc_compio::credentials::InvalidToken::eq(&self, &Self) -> bool
-impl core::error::Error for grpc_compio::credentials::InvalidToken
-impl core::fmt::Debug for grpc_compio::credentials::InvalidToken
-pub fn grpc_compio::credentials::InvalidToken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::credentials::InvalidToken
-pub fn grpc_compio::credentials::InvalidToken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::credentials::InvalidToken
-impl core::marker::StructuralPartialEq for grpc_compio::credentials::InvalidToken
 pub struct grpc_compio::credentials::RequestInfo<'a>
 impl<'a> grpc_compio::credentials::RequestInfo<'a>
 pub fn grpc_compio::credentials::RequestInfo<'a>::method_name(&self) -> &'a str

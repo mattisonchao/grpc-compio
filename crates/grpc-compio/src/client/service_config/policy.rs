@@ -89,7 +89,7 @@ impl RetryPolicy {
     ///     [Code::Unavailable],
     /// )?;
     /// assert!(policy.is_retryable(Code::Unavailable));
-    /// # Ok::<(), grpc_compio::client::service_config::InvalidRetryPolicy>(())
+    /// # Ok::<(), grpc_compio::client::service_config::RetryPolicyError>(())
     /// ```
     pub fn new(
         max_attempts: u32,
@@ -97,22 +97,22 @@ impl RetryPolicy {
         max_backoff: Duration,
         backoff_multiplier: f64,
         retryable_status_codes: impl IntoIterator<Item = Code>,
-    ) -> Result<Self, InvalidRetryPolicy> {
+    ) -> Result<Self, RetryPolicyError> {
         if max_attempts < 2 {
-            return Err(InvalidRetryPolicy::TooFewAttempts(max_attempts));
+            return Err(RetryPolicyError::TooFewAttempts(max_attempts));
         }
         if initial_backoff.is_zero() {
-            return Err(InvalidRetryPolicy::ZeroInitialBackoff);
+            return Err(RetryPolicyError::ZeroInitialBackoff);
         }
         if max_backoff.is_zero() {
-            return Err(InvalidRetryPolicy::ZeroMaxBackoff);
+            return Err(RetryPolicyError::ZeroMaxBackoff);
         }
         if !(backoff_multiplier.is_finite() && backoff_multiplier > 0.0) {
-            return Err(InvalidRetryPolicy::BadMultiplier(backoff_multiplier));
+            return Err(RetryPolicyError::BadMultiplier(backoff_multiplier));
         }
         let retryable_status_codes: CodeSet = retryable_status_codes.into_iter().collect();
         if retryable_status_codes.is_empty() {
-            return Err(InvalidRetryPolicy::NoRetryableCodes);
+            return Err(RetryPolicyError::NoRetryableCodes);
         }
         Ok(RetryPolicy {
             max_attempts: max_attempts.min(MAX_ATTEMPTS_LIMIT),
@@ -158,7 +158,8 @@ impl RetryPolicy {
 /// Why [`RetryPolicy::new`] refused a policy.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[non_exhaustive]
-pub enum InvalidRetryPolicy {
+#[must_use]
+pub enum RetryPolicyError {
     /// A retry policy makes at least two attempts.
     #[error("a retry policy makes at least 2 attempts, not {0}")]
     TooFewAttempts(u32),
@@ -437,34 +438,34 @@ mod built_in_code {
             Some(&p)
         );
 
-        let bad = |r: Result<RetryPolicy, InvalidRetryPolicy>| r.unwrap_err();
+        let bad = |r: Result<RetryPolicy, RetryPolicyError>| r.unwrap_err();
         let codes = [Code::Unavailable];
         assert_eq!(
             bad(RetryPolicy::new(1, ms(1), ms(1), 2.0, codes)),
-            InvalidRetryPolicy::TooFewAttempts(1)
+            RetryPolicyError::TooFewAttempts(1)
         );
         assert_eq!(
             bad(RetryPolicy::new(2, ms(0), ms(1), 2.0, codes)),
-            InvalidRetryPolicy::ZeroInitialBackoff
+            RetryPolicyError::ZeroInitialBackoff
         );
         assert_eq!(
             bad(RetryPolicy::new(2, ms(1), ms(0), 2.0, codes)),
-            InvalidRetryPolicy::ZeroMaxBackoff
+            RetryPolicyError::ZeroMaxBackoff
         );
         assert!(matches!(
             bad(RetryPolicy::new(2, ms(1), ms(1), 0.0, codes)),
-            InvalidRetryPolicy::BadMultiplier(_)
+            RetryPolicyError::BadMultiplier(_)
         ));
         assert!(matches!(
             bad(RetryPolicy::new(2, ms(1), ms(1), f64::NAN, codes)),
-            InvalidRetryPolicy::BadMultiplier(_)
+            RetryPolicyError::BadMultiplier(_)
         ));
         assert_eq!(
             bad(RetryPolicy::new(2, ms(1), ms(1), 2.0, [])),
-            InvalidRetryPolicy::NoRetryableCodes
+            RetryPolicyError::NoRetryableCodes
         );
         assert!(
-            InvalidRetryPolicy::NoRetryableCodes
+            RetryPolicyError::NoRetryableCodes
                 .to_string()
                 .contains("retryable")
         );

@@ -11,73 +11,51 @@ use super::duration;
 
 /// Why a service config was rejected.
 ///
-/// Its `Display` form lists every invalid field, in the format gRPC C++
-/// uses: `errors validating service config: [field:timeout error:...]`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ServiceConfigError {
-    repr: Repr,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Repr {
+/// Its `Display` form is the one gRPC C++ uses:
+/// `errors validating service config: [field:timeout error:...]`.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+#[must_use]
+pub enum ServiceConfigError {
+    /// The text is not JSON.
+    #[error("JSON parsing failed: {0}")]
     Json(String),
-    Fields(BTreeMap<String, Vec<String>>),
+    /// These fields are invalid.
+    #[error("errors validating service config: [{0}]")]
+    Fields(FieldErrors),
 }
 
 impl ServiceConfigError {
     pub(crate) fn json(err: serde_json::Error) -> Self {
-        ServiceConfigError {
-            repr: Repr::Json(err.to_string()),
-        }
+        ServiceConfigError::Json(err.to_string())
     }
 
     /// The invalid fields and what is wrong with each, sorted by field
     /// path (such as `methodConfig[0].retryPolicy.maxAttempts`). Empty when
     /// the text was not JSON at all.
     pub fn field_errors(&self) -> impl Iterator<Item = (&str, &str)> {
-        let fields = match &self.repr {
-            Repr::Json(_) => None,
-            Repr::Fields(fields) => Some(fields),
+        let fields = match self {
+            ServiceConfigError::Json(_) => None,
+            ServiceConfigError::Fields(fields) => Some(fields),
         };
-        fields.into_iter().flat_map(|fields| {
-            fields
-                .iter()
-                .flat_map(|(field, errors)| errors.iter().map(|e| (field.as_str(), e.as_str())))
-        })
+        fields.into_iter().flat_map(FieldErrors::iter)
     }
 }
-
-impl fmt::Display for ServiceConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.repr {
-            Repr::Json(err) => write!(f, "JSON parsing failed: {err}"),
-            Repr::Fields(fields) => {
-                f.write_str("errors validating service config: [")?;
-                for (i, (field, errors)) in fields.iter().enumerate() {
-                    if i > 0 {
-                        f.write_str("; ")?;
-                    }
-                    match errors.as_slice() {
-                        [one] => write!(f, "field:{field} error:{one}")?,
-                        many => write!(f, "field:{field} errors:[{}]", many.join("; "))?,
-                    }
-                }
-                f.write_str("]")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ServiceConfigError {}
 
 /// The invalid fields found while reading a config, each with the path of
 /// the field it is about (such as `loadBalancingConfig[0].my_policy.size`).
 /// A [`PolicyBuilder`](crate::client::lb::PolicyBuilder) adds one per
 /// invalid field of its config.
-#[derive(Debug, Default)]
-pub struct Errors(BTreeMap<String, Vec<String>>);
+///
+/// Its `Display` form lists them as gRPC C++ does:
+/// `field:a error:..; field:b errors:[..; ..]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldErrors(BTreeMap<String, Vec<String>>);
 
-impl Errors {
+/// The name the readers in this module use.
+pub(crate) type Errors = FieldErrors;
+
+impl FieldErrors {
     /// The path of field `key` of the object at `path`.
     pub fn field(path: &str, key: &str) -> String {
         field(path, key)
@@ -91,14 +69,39 @@ impl Errors {
             .push(error.into());
     }
 
+    /// Whether no field is invalid.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each invalid field with one thing wrong with it, sorted by path.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .flat_map(|(field, errors)| errors.iter().map(|e| (field.as_str(), e.as_str())))
+    }
+
     pub(crate) fn into_result<T>(self, value: T) -> Result<T, ServiceConfigError> {
         if self.0.is_empty() {
             Ok(value)
         } else {
-            Err(ServiceConfigError {
-                repr: Repr::Fields(self.0),
-            })
+            Err(ServiceConfigError::Fields(self))
         }
+    }
+}
+
+impl fmt::Display for FieldErrors {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, (field, errors)) in self.0.iter().enumerate() {
+            if i > 0 {
+                f.write_str("; ")?;
+            }
+            match errors.as_slice() {
+                [one] => write!(f, "field:{field} error:{one}")?,
+                many => write!(f, "field:{field} errors:[{}]", many.join("; "))?,
+            }
+        }
+        Ok(())
     }
 }
 
