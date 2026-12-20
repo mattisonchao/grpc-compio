@@ -3,6 +3,8 @@
 mod attributes;
 mod children;
 mod context;
+#[cfg(test)]
+mod edges_tests;
 mod endpoint_sharding;
 mod endpoints;
 mod graceful_switch;

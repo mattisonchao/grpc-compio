@@ -851,4 +851,14 @@ mod tests {
             assert!(!experiment_enabled(Some(off), true), "{off}");
         }
     }
+
+    /// Queue entries are equal when due at the same time for the same
+    /// endpoint.
+    #[test]
+    fn queue_entries_compare_by_deadline_then_index() {
+        let due = |deadline, index| Due { deadline, index };
+        assert!(due(1.0, 0) == due(1.0, 0));
+        assert!(due(1.0, 0) != due(1.0, 1));
+        assert!(due(1.0, 0) != due(2.0, 0));
+    }
 }
