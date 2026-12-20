@@ -580,3 +580,47 @@ fn a_call_dropped_while_opening_still_ends() {
         c.inner().close();
     });
 }
+
+/// Unknown metric and label names change nothing, and the retry counts
+/// are recorded without the delay when only they are enabled.
+#[test]
+fn retries_without_the_delay_and_unknown_names() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let server = start(Server::builder()).await;
+        let config = r#"{"methodConfig": [{"name": [{"service": "test.Svc", "method": "Fail"}],
+            "retryPolicy": {"maxAttempts": 2, "initialBackoff": "0.01s", "maxBackoff": "1s",
+            "backoffMultiplier": 2, "retryableStatusCodes": ["INVALID_ARGUMENT"]}}]}"#
+            .parse::<grpc_compio::client::service_config::ServiceConfig>()
+            .unwrap();
+        let observer = OtelObserver::client(&metrics.meter(), TARGET)
+            .enable_metrics([RETRIES, "grpc.client.call.unknown"])
+            .optional_labels(["grpc.unknown.label"]);
+        let c = Client::new(
+            Endpoint::from_shared(format!("http://{}", server.addr))
+                .unwrap()
+                .service_config(config)
+                .connect_lazy()
+                .observer(observer),
+        );
+        c.unary(named(num(1), "Fail"), "/test.Svc/Fail", Codec::default())
+            .await
+            .unwrap_err();
+        metrics
+            .settle(CALL, &refs(&ended("test.Svc/Fail", "INVALID_ARGUMENT")), 1)
+            .await;
+        assert_eq!(
+            metrics.histogram(RETRIES, &per_call("test.Svc/Fail")),
+            (1, 1.0)
+        );
+        assert!(metrics.points(DELAY).is_empty());
+        assert!(
+            metrics
+                .points(ATTEMPT)
+                .iter()
+                .all(|p| p.attributes.iter().all(|(k, _)| k != "grpc.unknown.label"))
+        );
+        c.inner().close();
+        server.shutdown().await;
+    });
+}

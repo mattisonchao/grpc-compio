@@ -399,3 +399,83 @@ fn calls_past_the_memory_budget_are_counted() {
         server.shutdown().await;
     });
 }
+
+/// A server observer records every status by its gRPC name, and ignores
+/// the client-only span events. `Probe` wraps it: for each call, it starts
+/// one extra server span per code and ends it with that code.
+#[test]
+fn every_status_code_by_name_and_client_events_ignored() {
+    use grpc_compio::Status;
+    use grpc_compio::client::RetryStats;
+    use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
+    use grpc_compio_otel::OtelSpan;
+
+    struct Probe(OtelObserver);
+
+    impl CallObserver for Probe {
+        type Span = OtelSpan;
+
+        fn on_start(&self, call: &CallInfo<'_>) -> OtelSpan {
+            for n in 0..17 {
+                let span = self.0.on_start(call);
+                span.on_locality("ignored");
+                span.on_attempt_end(&Status::ok(""));
+                span.on_retry_stats(RetryStats::default());
+                span.on_end(&Status::new(Code::from(n), ""), Duration::from_millis(1));
+            }
+            self.0.on_start(call)
+        }
+
+        fn on_overload(&self, event: OverloadEvent) {
+            self.0.on_overload(event);
+        }
+    }
+
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let observer = OtelObserver::new(&metrics.meter());
+        assert_eq!(observer.target(), None);
+        let debug = format!("{observer:?}");
+        assert!(debug.starts_with("OtelObserver"), "{debug}");
+        let server = start(Server::builder().observer(Probe(observer))).await;
+        let c = client(server.addr);
+        c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        for name in [
+            "OK",
+            "CANCELLED",
+            "UNKNOWN",
+            "INVALID_ARGUMENT",
+            "DEADLINE_EXCEEDED",
+            "NOT_FOUND",
+            "ALREADY_EXISTS",
+            "PERMISSION_DENIED",
+            "RESOURCE_EXHAUSTED",
+            "FAILED_PRECONDITION",
+            "ABORTED",
+            "OUT_OF_RANGE",
+            "UNIMPLEMENTED",
+            "INTERNAL",
+            "UNAVAILABLE",
+            "DATA_LOSS",
+            "UNAUTHENTICATED",
+        ] {
+            let (n, _) = metrics.histogram(DURATION, &[status(name)]);
+            assert!(n >= 1, "{name}");
+        }
+        c.inner().close();
+        server.shutdown().await;
+
+        // A client observer has no overload counters: an event changes
+        // nothing.
+        let client_observer = OtelObserver::client(&metrics.meter(), "dns:///x");
+        client_observer.on_overload(OverloadEvent::CallShed { peer: None });
+        assert!(
+            metrics
+                .points("grpc_compio.server.call.shed")
+                .iter()
+                .all(|p| p.value == 0)
+        );
+    });
+}

@@ -272,3 +272,22 @@ fn attempts_record_the_locality_their_pick_named() {
         running.shutdown().await;
     });
 }
+
+/// Metrics that aren't enabled aren't recorded, of any kind; `Debug`
+/// names the enabled ones.
+#[test]
+fn disabled_metrics_of_every_kind_are_not_recorded() {
+    let metrics = Metrics::new();
+    let recorder = OtelMetrics::builder()
+        .enable_metrics([SUCCEEDED])
+        .build(&metrics.meter());
+    recorder.add_counter(&WRR_RR_FALLBACK, 1, &["t"], &[LOCALITY]);
+    recorder.record_histogram(&WRR_ENDPOINT_WEIGHTS, 1.0, &["t"], &[LOCALITY]);
+    recorder.record_gauge(&XDS_CLIENT_CONNECTED, 1, &["t", "xds.example.com:443"], &[]);
+    assert!(metrics.points("grpc.lb.wrr.rr_fallback").is_empty());
+    assert!(metrics.points("grpc.lb.wrr.endpoint_weights").is_empty());
+    assert!(metrics.points("grpc.xds_client.connected").is_empty());
+    let debug = format!("{recorder:?}");
+    assert!(debug.starts_with("OtelMetrics"), "{debug}");
+    assert!(debug.contains(SUCCEEDED), "{debug}");
+}
