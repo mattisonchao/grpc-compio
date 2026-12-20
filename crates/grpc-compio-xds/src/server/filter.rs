@@ -331,4 +331,74 @@ mod tests {
         *cell.borrow_mut() = Rds::Ready(Rc::new(rc(vec![vhost(&["*"], vec![serve_prefix("/")])])));
         assert_eq!(check(&f, "svc", "/a.S/M", &[]), Code::Ok);
     }
+
+    /// A route for every path that needs header `name` to be `value`.
+    fn by_header(name: &str, value: &str) -> route_pb::Route {
+        let mut route = serve_prefix("/");
+        route
+            .r#match
+            .as_mut()
+            .unwrap()
+            .headers
+            .push(route_pb::HeaderMatcher {
+                name: name.into(),
+                header_match_specifier: Some(
+                    route_pb::header_matcher::HeaderMatchSpecifier::StringMatch(
+                        crate::pb::envoy::r#type::matcher::v3::StringMatcher {
+                            match_pattern: Some(
+                                crate::pb::envoy::r#type::matcher::v3::string_matcher::MatchPattern::Exact(
+                                    value.into(),
+                                ),
+                            ),
+                            ignore_case: false,
+                        },
+                    ),
+                ),
+                ..Default::default()
+            });
+        route
+    }
+
+    /// Route header matchers see `:authority` (and `host`) and `:path`.
+    #[test]
+    fn routes_match_the_pseudo_headers() {
+        for name in [":authority", "host"] {
+            let f = filter(rc(vec![vhost(&["*"], vec![by_header(name, "svc")])]));
+            assert_eq!(check(&f, "svc", "/a.S/M", &[]), Code::Ok, "{name}");
+            assert_eq!(check(&f, "other", "/a.S/M", &[]), Code::Unavailable);
+        }
+        let f = filter(rc(vec![vhost(&["*"], vec![by_header(":path", "/a.S/M")])]));
+        assert_eq!(check(&f, "svc", "/a.S/M", &[]), Code::Ok);
+        assert_eq!(check(&f, "svc", "/a.S/N", &[]), Code::Unavailable);
+    }
+
+    /// A header sent more than once matches as its values joined by `,`.
+    #[test]
+    fn repeated_headers_match_joined() {
+        let f = filter(rc(vec![vhost(&["*"], vec![by_header("x-tag", "a,b")])]));
+        assert_eq!(
+            check(&f, "svc", "/a.S/M", &[("x-tag", "a"), ("x-tag", "b")]),
+            Code::Ok
+        );
+        assert_eq!(
+            check(&f, "svc", "/a.S/M", &[("x-tag", "a")]),
+            Code::Unavailable
+        );
+    }
+
+    /// An override without a config turns the filter into a no-op on its
+    /// route.
+    #[test]
+    fn an_empty_override_allows_everything() {
+        let mut open = serve_prefix("/");
+        open.typed_per_filter_config.insert(
+            "authz".into(),
+            any(
+                crate::server::rbac::RBAC_PER_ROUTE_TYPE,
+                &rbac_filter_pb::RbacPerRoute { rbac: None },
+            ),
+        );
+        let f = filter(rc(vec![vhost(&["*"], vec![open])]));
+        assert_eq!(check(&f, "svc", "/a.S/Secret", &[]), Code::Ok);
+    }
 }
