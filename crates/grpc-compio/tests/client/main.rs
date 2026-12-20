@@ -39,6 +39,7 @@ mod keepalive_pings;
 mod layers;
 mod lb_api;
 mod lb_policies;
+mod limits;
 mod method_path;
 mod observer;
 mod pick_authority;

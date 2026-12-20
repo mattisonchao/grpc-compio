@@ -35,6 +35,8 @@ let (a, b) = futures_util::join!(
 | `connect_timeout` | 20 s | Longest a dial may take |
 | `connect_backoff(base, multiplier, max)` | 1 s, x1.6, 120 s | Delay between failed connection attempts (with ±20% jitter) |
 | `timeout` | none | Default deadline for every call |
+| `concurrency_limit(n)` | none | At most `n` calls in flight per channel (and its clones); more wait in order, or fail `DEADLINE_EXCEEDED` at their deadline without being sent (tonic's) |
+| `rate_limit(n, per)` | none | At most `n` calls started per period `per`; more wait for the next period, or fail at their deadline (tonic's). Taken after the concurrency place |
 | `http2_keep_alive_interval` | off | PING after this long without reading |
 | `keep_alive_timeout` | 20 s | Close if the PING isn't answered in time |
 | `keep_alive_while_idle` | false | Also ping with no call open |

@@ -78,6 +78,10 @@ pub struct Endpoint {
     target: Target,
     connect_timeout: Option<Duration>,
     timeout: Option<Duration>,
+    /// The most calls in flight on a channel at once.
+    concurrency_limit: Option<usize>,
+    /// The most calls a channel starts per period.
+    rate_limit: Option<(u64, Duration)>,
     keep_alive_interval: Option<Duration>,
     keep_alive_timeout: Duration,
     keep_alive_while_idle: bool,
@@ -154,6 +158,8 @@ impl Endpoint {
             target,
             connect_timeout: None,
             timeout: None,
+            concurrency_limit: None,
+            rate_limit: None,
             keep_alive_interval: None,
             keep_alive_timeout: DEFAULT_KEEP_ALIVE_TIMEOUT,
             keep_alive_while_idle: false,
@@ -445,6 +451,56 @@ impl Endpoint {
         self
     }
 
+    /// At most `limit` calls in flight at once on a channel made from this
+    /// endpoint (and its clones), as tonic's. A call past the limit waits,
+    /// first come first served, until one ends; one still waiting at its
+    /// deadline fails `DeadlineExceeded` without being sent. A call is in
+    /// flight from when it opens until its status arrives or it is dropped.
+    /// `0` counts as `1`. Default: no limit.
+    ///
+    /// The limit is per channel, on its core: each core's channel has its
+    /// own. A [`CoreAwareChannel`](super::CoreAwareChannel) holds one limit
+    /// over all of its connections. Calls wait before the channel's
+    /// [layers](super::Channel::layer).
+    ///
+    /// ```
+    /// use grpc_compio::client::Endpoint;
+    ///
+    /// let channel = Endpoint::from_static("http://[::1]:50051")
+    ///     .concurrency_limit(64)
+    ///     .connect_lazy();
+    /// # drop(channel);
+    /// ```
+    pub fn concurrency_limit(mut self, limit: usize) -> Self {
+        self.concurrency_limit = Some(limit);
+        self
+    }
+
+    /// At most `limit` calls started per period of `per` on a channel made
+    /// from this endpoint (and its clones), as tonic's: a period starts with
+    /// the first call after the last period ended, and a call past the
+    /// limit waits for the next one. One still waiting at its deadline
+    /// fails `DeadlineExceeded` without being sent. `0` counts as `1`; a
+    /// zero `per` limits nothing. Default: no limit.
+    ///
+    /// With [`concurrency_limit`](Self::concurrency_limit) too, a call
+    /// takes its place under that limit first, as tonic stacks them.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use grpc_compio::client::Endpoint;
+    ///
+    /// // 100 calls a second.
+    /// let channel = Endpoint::from_static("http://[::1]:50051")
+    ///     .rate_limit(100, Duration::from_secs(1))
+    ///     .connect_lazy();
+    /// # drop(channel);
+    /// ```
+    pub fn rate_limit(mut self, limit: u64, per: Duration) -> Self {
+        self.rate_limit = Some((limit, per));
+        self
+    }
+
     /// Sends an HTTP/2 PING after `interval` without reading anything.
     /// Default (and `None`): off. The server's setting is
     /// [`Server::http2_keepalive_interval`](crate::server::Server::http2_keepalive_interval).
@@ -596,6 +652,14 @@ impl Endpoint {
     /// that observes its calls itself opens underneath.
     pub(crate) fn without_observers(mut self) -> Self {
         self.observers = Default::default();
+        self
+    }
+
+    /// This endpoint without its concurrency and rate limits: for the
+    /// channels under a core-aware channel, which keeps the limits itself.
+    pub(crate) fn without_limits(mut self) -> Self {
+        self.concurrency_limit = None;
+        self.rate_limit = None;
         self
     }
 
@@ -1114,6 +1178,11 @@ impl Endpoint {
 
     pub(crate) fn timeout_value(&self) -> Option<Duration> {
         self.timeout
+    }
+
+    /// The limits on the calls of a channel made from this endpoint.
+    pub(crate) fn call_limits(&self) -> super::limit::CallLimits {
+        super::limit::CallLimits::new(self.concurrency_limit, self.rate_limit)
     }
 
     pub(crate) fn idle_timeout_value(&self) -> Option<Duration> {

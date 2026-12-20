@@ -34,6 +34,7 @@ use super::call::{
 use super::config_selector::{ConfigSelector, FilterRequest, RouteFilterCall, start_filters};
 use super::endpoint::Endpoint;
 use super::idle::{ActiveCall, Activity, IdleAction, IdleTimer};
+use super::limit::CallLimits;
 use super::owner::channel::{
     Action, Board, ChannelOwner, Event, Pick, Snapshot, View, Watch, shut_down,
 };
@@ -147,6 +148,8 @@ pub(crate) struct ChannelShared {
     /// The policies service configs from the resolver can name.
     registry: Rc<Registry>,
     default_timeout: Option<Duration>,
+    /// The endpoint's concurrency and rate limits on the channel's calls.
+    limits: CallLimits,
     /// The calls in progress, for idleness.
     activity: Rc<Activity>,
     /// Chooses each call's config: the service config, unless a resolver
@@ -178,6 +181,10 @@ impl ChannelShared {
         registry: Rc<Registry>,
     ) -> Rc<Self> {
         let default_timeout = source.defaults().and_then(Endpoint::timeout_value);
+        let limits = source
+            .defaults()
+            .map(Endpoint::call_limits)
+            .unwrap_or_default();
         let config = source
             .defaults()
             .and_then(Endpoint::service_config_value)
@@ -202,6 +209,7 @@ impl ChannelShared {
             resolver: RefCell::new(resolver),
             registry,
             default_timeout,
+            limits,
             activity: Activity::new(),
             selector: RefCell::new(Rc::new(config)),
             throttle: Rc::new(Cell::new(throttle)),
@@ -287,6 +295,11 @@ impl ChannelShared {
     /// [`CallConfig`](super::CallConfig) from the channel's selector says.
     /// When a call with request `metadata` must end, by its own timeout
     /// and the endpoint's default.
+    /// The concurrency and rate limits on the channel's calls.
+    pub(crate) fn limits(&self) -> &CallLimits {
+        &self.limits
+    }
+
     pub(crate) fn deadline_of(&self, metadata: &MetadataMap) -> Option<Instant> {
         deadline_of(metadata, self.default_timeout)
     }

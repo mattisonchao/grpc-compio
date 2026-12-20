@@ -28,6 +28,7 @@ mod http2;
 mod http3;
 mod idle;
 pub mod lb;
+mod limit;
 mod observe;
 pub use self::observe::TelemetryLabel;
 mod owner;

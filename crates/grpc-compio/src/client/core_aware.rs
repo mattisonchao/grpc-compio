@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use super::endpoint::Target;
 use super::hints::{HintCache, OWNER_CORE, parse_owner_core};
+use super::limit::CallLimits;
 use super::observe::ClientObservers;
 use super::owner::channel::shut_down;
 use super::owner::queue::Queue;
@@ -111,6 +112,9 @@ struct Shared {
     /// The ordinary connection, to `endpoint`.
     base: Channel,
     endpoint: Endpoint,
+    /// The endpoint's concurrency and rate limits, over every connection
+    /// (the channels underneath have none).
+    limits: CallLimits,
     /// What the channel learned. Its one owner is this channel: only the
     /// channel's own methods touch it, briefly and never across an await.
     hints: RefCell<HintCache>,
@@ -170,9 +174,11 @@ impl CoreAwareChannel {
     /// and works as a plain [`Channel`].
     pub fn new(endpoint: Endpoint) -> Self {
         let observers = ClientObservers::from_endpoint(endpoint.observers_value());
-        let endpoint = endpoint.without_observers();
+        let limits = endpoint.call_limits();
+        let endpoint = endpoint.without_observers().without_limits();
         CoreAwareChannel {
             shared: Rc::new(Shared {
+                limits,
                 base: endpoint.connect_lazy(),
                 steerable: steerable(&endpoint),
                 endpoint,
@@ -477,13 +483,22 @@ impl CoreAwareChannel {
         request: Request<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
-        match self.layers.get() {
+        // The endpoint's limits cover every call, whichever connection
+        // takes it.
+        let place = self
+            .shared
+            .limits
+            .admit_if_any(|| self.shared.base.deadline_of(&request))
+            .await?;
+        let stream = match self.layers.get() {
             None => self.open(path, request, max_response_size).await,
             Some(layers) => {
                 ClientNext::new(layers, self, max_response_size)
                     .run(path, request)
                     .await
             }
-        }
+        }?;
+        super::limit::hold(&stream, place);
+        Ok(stream)
     }
 }

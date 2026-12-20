@@ -503,13 +503,20 @@ impl Channel {
         request: Request<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
-        match self.layers.get() {
+        let place = self
+            .shared
+            .limits()
+            .admit_if_any(|| self.deadline_of(&request))
+            .await?;
+        let stream = match self.layers.get() {
             None => self.open(path, request, max_response_size).await,
             Some(layers) => {
                 ClientNext::new(layers, self, max_response_size)
                     .run(path, request)
                     .await
             }
-        }
+        }?;
+        super::limit::hold(&stream, place);
+        Ok(stream)
     }
 }
