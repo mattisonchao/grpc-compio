@@ -543,6 +543,7 @@ fn graceful_switch_replays_states_from_before_its_first_policy() {
         Update {
             endpoints: Ok(endpoints([1, 2, 3])),
             config: config(RR),
+            attributes: Attributes::new(),
         },
         now,
         &mut out,
@@ -569,6 +570,7 @@ fn graceful_switch_updates_or_replaces_the_pending_policy() {
             Update {
                 endpoints: Ok(endpoints(ids.iter().copied())),
                 config: config(json),
+                attributes: Attributes::new(),
             },
             now,
             &mut out,
@@ -695,6 +697,7 @@ fn outlier_detection_publishes_nothing_before_its_child() {
         Update {
             endpoints: Ok(endpoints([1])),
             config: c,
+            attributes: Attributes::new(),
         },
         Instant::now(),
         &mut out,

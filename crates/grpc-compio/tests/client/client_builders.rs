@@ -10,7 +10,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use grpc_compio::client::lb::Policy;
 use grpc_compio::client::resolver::{
-    DnsResolver, ManualResolver, ResolvedEndpoint, Resolver, ResolverUpdate, StaticResolver,
+    DnsResolver, ManualResolver, NameResolver, ResolvedEndpoint, ResolverUpdate, StaticResolver,
 };
 use grpc_compio::client::{
     CallConfig, Channel, ConfigSelector, CoreAwareChannel, DialTarget, Endpoint, GrpcService,

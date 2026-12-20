@@ -14,9 +14,10 @@ use http::{HeaderValue, Uri};
 
 use super::*;
 use crate::client::attempts::Policy;
+use crate::client::balance::policies::{LOCALITY_LABEL, OptionalLabels};
 use crate::client::replay::{BufferPool, ReplayBuffer};
 use crate::client::service_config::ServiceConfig;
-use crate::client::transport::{ClientTransport, Head, Located, Peer, StreamClosed};
+use crate::client::transport::{ClientTransport, Head, Labeled, Peer, StreamClosed};
 use crate::client::{GrpcService, RetryStats};
 use crate::codec::Chunk;
 use crate::service::CallType;
@@ -298,8 +299,8 @@ impl Tap for Recorder {
         self.0.push("trailers".into());
     }
 
-    fn on_locality(&self, locality: &str) {
-        self.0.push(format!("locality {locality}"));
+    fn on_optional_label(&self, key: &str, value: &str) {
+        self.0.push(format!("label {key} {value}"));
     }
 
     fn on_attempt_end(&self, status: &Status, transparent_retry: bool) {
@@ -729,13 +730,23 @@ fn a_request_whose_end_cannot_go_out_stops() {
 
 // The transport boundary's defaults and forwarding.
 
-/// A stream that names a locality passes everything else to the stream it
+/// Optional labels naming `locality`, as a pick sets them.
+fn locality(name: &str) -> OptionalLabels {
+    let mut labels = OptionalLabels::default();
+    labels.set(LOCALITY_LABEL, Rc::from(name));
+    labels
+}
+
+/// A stream whose pick named labels passes everything else to the stream it
 /// wraps.
 #[test]
-fn a_located_stream_forwards_to_its_stream() {
+fn a_labeled_stream_forwards_to_its_stream() {
     let fake = Fake::default();
-    let mut located = Located::wrap(fake.stream(), Some(Rc::from("zone-a")));
-    assert_eq!(located.locality().map(|l| &**l), Some("zone-a"));
+    let mut located = Labeled::wrap(fake.stream(), locality("zone-a"));
+    assert_eq!(
+        located.labels().and_then(|l| l.get(LOCALITY_LABEL)),
+        Some("zone-a")
+    );
     let waker = Waker::noop();
     let mut cx = Context::from_waker(waker);
     assert!(matches!(
@@ -779,8 +790,12 @@ fn a_located_stream_forwards_to_its_stream() {
     assert!(located.closed().is_none());
     assert!(located.peer().addr.is_none());
     assert!(located.target().is_none());
-    // Without a locality, the stream is not wrapped.
-    assert!(Located::wrap(fake.stream(), None).locality().is_none());
+    // Without labels, the stream is not wrapped.
+    assert!(
+        Labeled::wrap(fake.stream(), OptionalLabels::default())
+            .labels()
+            .is_none()
+    );
 }
 
 /// A connection that says nothing more than it must.
@@ -839,7 +854,7 @@ fn a_tap_ignores_events_by_default() {
     tap.on_headers(&MetadataMap::new());
     tap.on_message_received(b"m", 6);
     tap.on_trailers(&MetadataMap::new());
-    tap.on_locality("zone");
+    tap.on_optional_label(LOCALITY_LABEL, "zone");
     tap.on_attempt_end(&status, false);
     tap.on_cancel();
     tap.on_end(&status, RetryStats::default());
@@ -1220,14 +1235,14 @@ fn an_attempt_that_fails_to_open_fails_the_call() {
     });
 }
 
-/// A retry on a stream whose pick named a locality tells it, and replays
+/// A retry on a stream whose pick named labels tells them, and replays
 /// a request still open, which then ends on it.
 #[test]
-fn a_retry_tells_its_locality_and_replays_the_open_request() {
+fn a_retry_tells_its_labels_and_replays_the_open_request() {
     rt::test(|| async {
         let (a, b) = (Fake::default(), Fake::default());
         let opens = Reopener::default();
-        opens.then(Ok(Located::wrap(b.stream(), Some(Rc::from("zone-b")))));
+        opens.then(Ok(Labeled::wrap(b.stream(), locality("zone-b"))));
         let call = retrying_call(&a, retry(2), &opens, 1 << 16);
         let seen = Seen::default();
         call.add_tap(Box::new(Recorder(seen.clone())));
@@ -1243,7 +1258,7 @@ fn a_retry_tells_its_locality_and_replays_the_open_request() {
         assert!(b.ended());
         b.answer();
         headers.await.unwrap().unwrap();
-        assert!(seen.has("locality zone-b"));
+        assert!(seen.has("label grpc.lb.locality zone-b"));
         assert!(seen.has("attempt Unavailable transparent false"));
     });
 }
