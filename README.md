@@ -57,7 +57,7 @@ Linux only:
 | | Feature | gRFC | Crate |
 |:-:|---|---|---|
 | ✅ | Unary and streaming calls, code generation | — | grpc-compio, grpc-compio-build |
-| ✅ | Deadlines, cancellation, metadata, rich status | — | grpc-compio |
+| ✅ | Deadlines, cancellation, metadata, rich error details | — | grpc-compio, grpc-compio-types |
 | ✅ | Compression: gzip, deflate, zstd | — | grpc-compio |
 | ✅ | Keepalive, flow control, connection management | [A8], [A9], [A105] | grpc-compio |
 | ✅ | Retry and hedging | [A6] | grpc-compio |

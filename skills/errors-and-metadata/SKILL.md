@@ -29,17 +29,28 @@ match client.get_user(req).await {
 
 ## Rich error details
 
-`Status::with_details(code, message, details: Bytes)` sends `details` base64-encoded in `grpc-status-details-bin`; the client reads them with `status.details()`. The bytes are usually an encoded `google.rpc.Status` with `google.rpc.*` detail messages, as other gRPC implementations expect. grpc-compio carries the bytes and does not define those types: compile the googleapis protos with `grpc-compio-build` (or prost) and encode them yourself.
+The companion crate `grpc-compio-types` (as tonic-types) has the standard `google.rpc` error details (`BadRequest`, `RetryInfo`, `ErrorInfo`, `QuotaFailure`, `PreconditionFailure`, `DebugInfo`, `RequestInfo`, `ResourceInfo`, `Help`, `LocalizedMessage`). They travel as an encoded `google.rpc.Status` in `grpc-status-details-bin`, so gRPC C++, grpc-go, grpc-java and tonic read them too.
 
 ```rust
-use prost::Message;
+use grpc_compio_types::{ErrorDetails, StatusExt};
 
-let rich = rpc::Status { code: Code::InvalidArgument as i32, message: "bad email".into(), details };
-let status = Status::with_details(Code::InvalidArgument, "bad email", rich.encode_to_vec().into());
+// server side
+let mut details = ErrorDetails::with_bad_request_violation("email", "not an address");
+details.set_retry_info(Duration::from_secs(1));
+return Err(Status::with_error_details(Code::InvalidArgument, "bad email", details));
 
 // client side
-let rich = rpc::Status::decode(status.details())?;
+let details = status.check_error_details()?; // Err only for details that don't decode
+if let Some(bad) = details.bad_request() { /* bad.field_violations */ }
+let retry = status.retry_info();             // one type, skipping what doesn't decode
 ```
+
+- Writers keep tonic's names: `with_error_details`, `with_error_details_and_metadata`, `with_error_details_vec`, `with_error_details_vec_and_metadata`. The `_vec` forms take a list of `ErrorDetail` and keep its order.
+- Readers drop tonic's `get_` (each has it as a doc alias): `check_error_details`/`error_details`, `check_error_details_vec`/`error_details_vec`, and one per type (`retry_info()`, `bad_request()`, ...). The `check_` ones fail with `DetailsError`; the others skip what doesn't decode. No details read as empty, not as an error.
+- A detail of another type comes back as `ErrorDetail::Unknown(prost_types::Any)`. `RpcStatusExt` has the same readers on a decoded `pb::Status`.
+- As in gRPC C++, the encoded `google.rpc.Status` carries the status's own code and message.
+
+Without the crate, `Status::with_details(code, message, details: Bytes)` sends any bytes base64-encoded in `grpc-status-details-bin`, and `status.details()` reads them.
 
 `with_metadata(code, message, metadata)` and `with_details_and_metadata(..)` add custom trailers to an error; `status.metadata()` reads them on the client.
 

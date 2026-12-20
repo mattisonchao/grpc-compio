@@ -1328,6 +1328,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-types"
+version = "0.9.0"
+dependencies = [
+ "bytes",
+ "futures-channel",
+ "grpc-compio",
+ "grpc-compio-build",
+ "http",
+ "prost",
+ "prost-build",
+ "prost-types",
+ "thiserror",
+]
+
+[[package]]
 name = "grpc-compio-xds"
 version = "0.9.0"
 dependencies = [
