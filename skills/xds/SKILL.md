@@ -96,6 +96,7 @@ Federation (gRFC A47) adds `authorities`: `xds://authority/service` targets and 
 | `lrs_server: self` | The cluster's load is reported to the management server |
 | Fault injection (HTTPFault) | Delays and aborts per route (gRFC A33) |
 | Stateful session (cookie) | Calls with the session cookie stay on their endpoint (gRFCs A55, A60) |
+| `auto_host_rewrite`, from a server whose bootstrap entry lists `"trusted_xds_server"` in `server_features` | Each attempt's `:authority` is the hostname EDS gives the endpoint it picked (LOGICAL_DNS: the name and port); endpoints without one keep the channel's. A call's own `Request::set_authority` still wins, and over TLS the server's certificate must be valid for the hostname unless xDS credentials check it (gRFC A81) |
 
 Clusters with an `UpstreamTlsContext` get TLS from the bootstrap's `certificate_providers` (gRFC A29) once the resolver is built with `XdsResolver::new(&client, target)?.xds_credentials(true)`. Without it, endpoints use the channel's own TLS or plaintext: the fallback credentials.
 
