@@ -7,6 +7,7 @@
 
 pub(crate) mod bdp;
 pub(crate) mod custom;
+mod data_frames;
 mod error;
 mod frame_size;
 pub(crate) mod header_limits;
@@ -51,6 +52,7 @@ pub use crate::server;
 #[cfg(feature = "server")]
 pub use crate::server::Server;
 
+pub(crate) use self::data_frames::small_data_frame_budget;
 pub(crate) use self::frame_size::legal_frame_size;
 /// The client channel and its builder, at tonic's paths: the same types as
 /// `crate::client::Channel` and `crate::client::Endpoint`.
