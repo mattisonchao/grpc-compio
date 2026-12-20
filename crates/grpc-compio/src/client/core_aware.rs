@@ -52,12 +52,19 @@ const MAX_STEERED_CORES: usize = 1024;
 /// missing or stale hint never fails a call: at worst the server hands the
 /// call on, and its answer corrects the hint.
 ///
+/// Wait-for-ready (the call's [`Request::set_wait_for_ready`], or
+/// `waitForReady` in the service config) applies to the call as a whole, as
+/// in gRPC C++: a call never waits for a *steered* connection, but the
+/// ordinary connection it falls back to waits for ready as asked, so such a
+/// call fails only once the ordinary connection can't take it either.
+///
 /// Steered connections follow `endpoint`'s settings: through its proxy, if
 /// it has one, with `CONNECT core-K` inside the tunnel; up to
 /// [`Endpoint::max_connections_per_address`] of them per server core, the
 /// next opening only when those to the core are at the server's stream
-/// limit. Each closes after 30 s without calls, and opens again when a call
-/// for its core comes. Steering needs a TCP endpoint served over HTTP/2:
+/// limit. Each closes after 30 s with no streams, and opens again when a
+/// call for its core comes. The ordinary connection keeps `endpoint`'s
+/// [`idle_timeout`](Endpoint::idle_timeout). Steering needs a TCP endpoint served over HTTP/2:
 /// with HTTP/3 only, a Unix socket, an in-process listener or a connector
 /// of your own, every call takes the ordinary connection.
 ///
@@ -178,8 +185,9 @@ impl CoreAwareChannel {
         self
     }
 
-    /// How long each steered connection stays open with no streams
-    /// (default 30 s), for tests: set it before the first call.
+    /// A test knob, not stable API: how long each steered connection stays
+    /// open with no streams (default 30 s). Set it before the first call.
+    /// It may change or go away in any release.
     #[doc(hidden)]
     pub fn steered_idle_timeout(self, idle: Duration) -> Self {
         self.shared.steered_idle.set(idle);

@@ -558,3 +558,63 @@ fn a_routing_per_core_server_serves_steered_calls_on_their_owner() {
     server.shutdown();
     server.join().unwrap();
 }
+
+#[test]
+fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_core_is_not_steered() {
+    use std::cell::Cell;
+
+    use grpc_compio::client::service_config::ServiceConfig;
+
+    rt::test(|| async {
+        // Core 1's steered connection never comes up.
+        let mut front = Front::start(2, plain, &[(1, Answer::Refuse)]).await;
+        let config = r#"{"methodConfig": [
+                {"name": [{"service": "test.Steer"}], "waitForReady": true}
+            ]}"#
+        .parse::<ServiceConfig>()
+        .unwrap();
+        let endpoint = Endpoint::from_shared(format!("http://{}", front.addr))
+            .unwrap()
+            .service_config(config);
+        let channel = CoreAwareChannel::new(endpoint).route_by(by_shard);
+        let c = Client::new(channel.clone());
+        // The channel learns that core 1 owns key 1.
+        assert_eq!(call(&c, 1, 0).await.unwrap().hint, Some(1));
+        // Core 0, behind the ordinary connection, goes away: nothing is
+        // ready for key 1.
+        let backend = front.backends.remove(0);
+        let addr = backend.addr;
+        backend.shutdown().await;
+        let done = Rc::new(Cell::new(false));
+        let finished = done.clone();
+        let waiting = rt::spawn(async move {
+            let answered = call(&c, 1, 0).await;
+            finished.set(true);
+            answered
+        });
+        rt::sleep(Duration::from_millis(500)).await;
+        assert!(!done.get(), "the call waits for ready, never failing fast");
+        // Core 0 comes back on its address, and the call goes through.
+        let listener = common::rebind(addr).await;
+        let stop = common::Trigger::default();
+        let mut server = Server::builder();
+        let router = server.add_service(Backend { core: 0 });
+        let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
+        let answered = rt::timeout(Duration::from_secs(10), waiting)
+            .await
+            .expect("the call ends once core 0 is back")
+            .unwrap()
+            .unwrap();
+        assert_eq!((answered.core, answered.hint), (0, Some(1)));
+        channel.shutdown();
+        front.backends.insert(
+            0,
+            common::Running {
+                addr,
+                stop,
+                serving,
+            },
+        );
+        front.stop().await;
+    });
+}
