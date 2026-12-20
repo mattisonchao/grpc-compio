@@ -8,6 +8,23 @@ grpc-compio speaks the standard gRPC protocol, so its clients and servers work w
 - compressed requests and responses,
 - per-call credentials and connection scaling.
 
+## Status codes on the client
+
+Where implementations differ, the client follows gRPC C++ and gRPC's own protocol docs ([PROTOCOL-HTTP2.md](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md), [http-grpc-status-mapping.md](https://github.com/grpc/grpc/blob/master/doc/http-grpc-status-mapping.md)), not grpc-go. Sources below are grpc/grpc at `9e14164`.
+
+| Response | grpc-compio and gRPC C++ |
+|---|---|
+| A non-200 `:status` without `grpc-status` | The code [http-grpc-status-mapping.md](https://github.com/grpc/grpc/blob/master/doc/http-grpc-status-mapping.md) gives (404 `UNIMPLEMENTED`, 503 `UNAVAILABLE`, others `UNKNOWN`...), whatever the content-type: C++'s `CheckServerMetadata` (`src/core/ext/filters/http/client/http_client_filter.cc:59-74`) |
+| A non-200 `:status` with `grpc-status` | `grpc-status` wins (same source) |
+| A 200 with a content-type that isn't `application/grpc*` and no `grpc-status` | `UNKNOWN`. grpc-compio fails it as the headers arrive; C++ doesn't check the content-type (it drops it, `http_client_filter.cc:80`) and ends `UNKNOWN` for the missing `grpc-status` |
+| A `grpc-status` that isn't a number, is negative, or is 2147483647 or more | `INTERNAL`. C++'s `GrpcStatusMetadata::ParseMemento` (`src/core/call/metadata_batch.h:477-492`) reports it as a parse error, chttp2 turns that into a stream error (`hpack_parser.cc:1044-1052`, `hpack_parse_result.cc:123-128`) and cancels the call with `INTERNAL` (`parsing.cc:1021-1027`) |
+| A `grpc-status` from 17 to 2147483646 | `UNKNOWN`, with the peer's message (C++ keeps the number itself) |
+| RST_STREAM `FLOW_CONTROL_ERROR` | `INTERNAL`: [PROTOCOL-HTTP2.md](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md) and C++'s `ErrorCodeToAbslStatusCode` (`src/core/ext/transport/chttp2/transport/http2_status.h:58-77`) |
+
+grpc-go differs on several of these: it reads a non-200 `:status` with a gRPC content-type differently, gives `UNKNOWN` for a `grpc-status` that isn't a number and keeps numbers outside the defined codes as they are, and maps `FLOW_CONTROL_ERROR` to `RESOURCE_EXHAUSTED`.
+
+One known difference from C++: over HTTP/2, a non-200 HEADERS that doesn't end the stream but carries `grpc-status` fails with the code from `:status`, where C++ lets `grpc-status` win and goes on ([#144](https://github.com/mattisonchao/grpc-compio/issues/144)).
+
 ## gRFCs
 
 Every gRFC in [grpc/proposal](https://github.com/grpc/proposal) has a row below: whether gRPC C++, grpc-go, grpc-java and tonic implement it, and grpc-compio's status. The [README](../../README.md#features) groups what grpc-compio supports by feature.

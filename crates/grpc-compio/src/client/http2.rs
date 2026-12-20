@@ -352,6 +352,12 @@ impl Http2 {
         let Some(reason) = error.reason() else {
             return Status::internal(error.to_string());
         };
+        // As gRPC C++ maps a reset (grpc/grpc at 9e14164,
+        // src/core/lib/transport/status_conversion.cc:30-38 and
+        // src/core/ext/transport/chttp2/transport/http2_status.h:58-77) and
+        // PROTOCOL-HTTP2.md's RST_STREAM table says: every other error code,
+        // FLOW_CONTROL_ERROR included, is INTERNAL. (grpc-go gives
+        // RESOURCE_EXHAUSTED for FLOW_CONTROL_ERROR.)
         let code = match reason {
             // A GOAWAY takes the connection down: its calls are unavailable
             // whatever its error code. ENHANCE_YOUR_CALM ("too_many_pings")

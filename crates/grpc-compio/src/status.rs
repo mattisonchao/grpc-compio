@@ -374,6 +374,15 @@ impl Status {
     /// Anything else (not a number, negative, or too big) reads as
     /// `Internal`, with a message of its own in place of the peer's
     /// `grpc-message`, and no details.
+    ///
+    /// `Internal`, not `Unknown`, is what a gRPC C++ client ends with (grpc/grpc
+    /// at 9e14164): `GrpcStatusMetadata::ParseMemento`
+    /// (src/core/call/metadata_batch.h:477-492) reports such a value as a
+    /// parse error, which chttp2's HPACK parser records as a stream error
+    /// (src/core/ext/transport/chttp2/transport/hpack_parser.cc:1044-1052),
+    /// materialized as `absl::InternalError` (hpack_parse_result.cc:123-128),
+    /// and the stream is cancelled with it (parsing.cc:1021-1027). The
+    /// `UNKNOWN` that `ParseMemento` returns never reaches the application.
     pub fn from_header_map(header_map: &HeaderMap) -> Option<Status> {
         let raw = header_map.get(Self::GRPC_STATUS)?.as_bytes();
         let Some(number) = status_number(raw) else {

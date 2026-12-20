@@ -283,6 +283,12 @@ fn a_response_content_type_not_grpcs_is_unknown() {
 /// grpc-compio's own. (tonic gives UNKNOWN with the peer's message for all
 /// but the plain codes; grpc-go UNKNOWN for a non-number, and numbers
 /// outside the defined codes as they are.)
+///
+/// INTERNAL, not UNKNOWN, follows gRPC C++ end to end (grpc/grpc at
+/// 9e14164): src/core/call/metadata_batch.h:477-492 reports the value as a
+/// parse error, src/core/ext/transport/chttp2/transport/hpack_parser.cc:1044-1052
+/// makes that a stream error, hpack_parse_result.cc:123-128 an
+/// `absl::InternalError`, and parsing.cc:1021-1027 cancels the call with it.
 #[test]
 fn an_unknown_grpc_status_is_unknown_and_an_unparseable_one_internal() {
     rt::test(|| async {
