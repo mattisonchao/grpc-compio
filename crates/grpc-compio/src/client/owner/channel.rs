@@ -464,6 +464,7 @@ impl ChannelOwner {
         });
         let endpoints = update.map(|resolved| {
             let mut keep = HashSet::new();
+            let mut listed = HashSet::new();
             let mut endpoints = Vec::with_capacity(resolved.len());
             for e in resolved {
                 let target = match e.attributes.get::<ListIndex>() {
@@ -510,7 +511,13 @@ impl ChannelOwner {
                         id
                     }
                 };
-                if keep.insert(id) {
+                keep.insert(id);
+                // Every policy child gets its own endpoints: two endpoints
+                // that share a subchannel (one connection) but sit at
+                // different paths, as two xDS clusters with one backend
+                // address do, both go to the policy (#135). The same
+                // subchannel twice at one path is one endpoint.
+                if listed.insert((id, e.path.clone())) {
                     let mut endpoint = EndpointState::new(
                         id,
                         e.hash_key.unwrap_or_else(|| target.hash_key().into()),

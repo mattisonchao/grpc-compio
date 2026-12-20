@@ -436,3 +436,43 @@ fn calls_keep_working_while_the_management_server_is_unreachable() {
         b.shutdown().await;
     });
 }
+
+/// Two clusters whose endpoints share a backend address both reach it: the
+/// channel shares the connection, and each cluster's policy gets its own
+/// endpoint (#135).
+#[test]
+fn clusters_sharing_a_backend_address_both_reach_it() {
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        let scenario = Scenario::from_json(&format!(
+            r#"{{
+              "listeners": [{{"name": "svc", "route_config": "rc"}}],
+              "route_configs": [{{"name": "rc", "virtual_hosts": [{{"domains": ["*"], "routes": [
+                {{"prefix": "/", "headers": [{{"name": "x-route", "exact": "b"}}], "cluster": "b"}},
+                {{"prefix": "/", "cluster": "a"}}
+              ]}}]}}],
+              "clusters": [{{"name": "a"}}, {{"name": "b"}}],
+              "endpoints": [{{"name": "a", "addresses": ["{0}"]}}, {{"name": "b", "addresses": ["{0}"]}}]
+            }}"#,
+            a.addr
+        ))
+        .unwrap();
+        let fake = Fake::serving(Store::from_scenario(&scenario)).await;
+        let client = fake.client();
+        let channel = Channel::balanced(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+        )
+        .registry(lb::registry(Rc::new(LoadStore::default())))
+        .build();
+        let health = HealthClient::new(channel);
+        for _ in 0..3 {
+            assert_eq!(who(&health, &[]).await, Ok("a"));
+            assert_eq!(who(&health, &[("x-route", "b")]).await, Ok("a"));
+        }
+
+        drop((health, client));
+        fake.shutdown().await;
+        a.shutdown().await;
+    });
+}

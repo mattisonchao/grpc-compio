@@ -92,10 +92,12 @@ impl ChildManager {
                 continue;
             }
             let name = endpoint.path.remove(0);
-            self.routes
-                .entry(endpoint.id)
-                .or_default()
-                .push(name.clone());
+            // One endpoint may reach several children, and one child twice
+            // (at two deeper paths): each child hears of its state once.
+            let names = self.routes.entry(endpoint.id).or_default();
+            if !names.contains(&name) {
+                names.push(name.clone());
+            }
             by_child.entry(name).or_default().push(endpoint);
         }
         let routes = &self.routes;
@@ -376,6 +378,31 @@ mod tests {
             [name("b")]
         );
         assert_eq!(picked(&m, "b", 4), BTreeSet::from([3]));
+    }
+
+    /// One endpoint (one subchannel) under two children, as two xDS clusters
+    /// with one backend address: both hear its state, each once, even when
+    /// it is under one of them twice (#135).
+    #[test]
+    fn an_endpoint_under_two_children_reaches_both() {
+        let now = Instant::now();
+        let mut out = Output::default();
+        let mut m = manager();
+        m.set_endpoints(Ok(vec![
+            endpoint_at(1, &["a"]),
+            endpoint_at(1, &["b", "x"]),
+            endpoint_at(1, &["b", "y"]),
+        ]));
+        m.update(&name("a"), rr(), false, now, &mut out);
+        m.update(&name("b"), rr(), false, now, &mut out);
+        assert_eq!(
+            m.endpoint_state(1, &SubchannelState::Ready, now, &mut out),
+            [name("a"), name("b")]
+        );
+        assert_eq!(state(&m, "a"), S::Ready);
+        assert_eq!(state(&m, "b"), S::Ready);
+        assert_eq!(picked(&m, "a", 2), BTreeSet::from([1]));
+        assert_eq!(picked(&m, "b", 2), BTreeSet::from([1]));
     }
 
     #[test]
