@@ -87,6 +87,7 @@
 
 use std::fmt;
 
+mod io;
 mod real;
 pub use real::*;
 #[cfg(unix)]

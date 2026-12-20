@@ -9,10 +9,9 @@ use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
 
 use bytes::{Buf, Bytes};
-use compio_io::compat::AsyncStream;
-use futures_io::{AsyncBufRead, AsyncWrite as _};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+use super::io::SocketIo;
 use super::{Elapsed, JoinError};
 use crate::transport::tcp::TcpOptions;
 
@@ -23,7 +22,14 @@ use crate::transport::tcp::TcpOptions;
 /// If the runtime can't start (for example, no io_uring and no polling
 /// driver).
 pub fn block_on<F: Future>(future: F) -> F::Output {
-    match compio::runtime::Runtime::new() {
+    let mut proactor = compio::driver::ProactorBuilder::new();
+    proactor
+        .buffer_pool_size(std::num::NonZero::new(super::io::POOL_BUFFERS).expect("not zero"))
+        .buffer_pool_buffer_len(super::io::POOL_BUFFER_LEN);
+    match compio::runtime::Runtime::builder()
+        .with_proactor(proactor)
+        .build()
+    {
         Ok(runtime) => runtime.block_on(future),
         Err(error) => panic!("cannot start a compio runtime: {error}"),
     }
@@ -296,11 +302,12 @@ impl TcpListener {
 
 /// A TCP connection, with the tokio I/O traits h2 works with.
 ///
-/// compio does completion-based I/O into buffers it owns; reads are handed
-/// over from its read buffer, so the caller's buffer is never zeroed first.
+/// Reads take a buffer from the runtime's pool when data arrives (on
+/// io_uring), or have one of their own (see `rt::io`); either way the
+/// caller's buffer is never zeroed first.
 #[derive(Debug)]
 pub struct TcpStream {
-    stream: Pin<Box<AsyncStream<compio::net::TcpStream>>>,
+    io: SocketIo<compio::net::TcpStream>,
     local: SocketAddr,
     peer: SocketAddr,
     /// Bytes read from the socket before it got here (on another core),
@@ -318,7 +325,7 @@ impl TcpStream {
             tracing::debug!(%error, "cannot set TCP options");
         }
         Ok(TcpStream {
-            stream: Box::pin(AsyncStream::new(socket)),
+            io: SocketIo::new(socket),
             local,
             peer,
             replay: Bytes::new(),
@@ -334,7 +341,7 @@ impl TcpStream {
         let local = socket.local_addr()?;
         let peer = socket.peer_addr()?;
         Ok(TcpStream {
-            stream: Box::pin(AsyncStream::new(socket)),
+            io: SocketIo::new(socket),
             local,
             peer,
             replay: Bytes::new(),
@@ -377,7 +384,7 @@ impl TcpStream {
     /// those are consumed; the rest are read as usual later. An empty slice
     /// means the peer closed its end.
     ///
-    /// The bytes are compio's read buffer itself: nothing is copied.
+    /// The bytes are the read buffer itself: nothing is copied.
     #[cfg(feature = "server")]
     pub(crate) fn poll_look<T>(
         &mut self,
@@ -389,9 +396,9 @@ impl TcpStream {
             self.replay.advance(taken);
             return Poll::Ready(Ok(out));
         }
-        let buffered = ready!(self.stream.as_mut().poll_fill_buf(cx))?;
+        let buffered = ready!(self.io.poll_fill_buf(cx))?;
         let (taken, out) = look(buffered);
-        self.stream.as_mut().consume(taken);
+        self.io.consume(taken);
         Poll::Ready(Ok(out))
     }
 
@@ -423,8 +430,8 @@ impl TcpStream {
         if !self.replay.is_empty() {
             return Err(io::Error::other("the stream has bytes put back"));
         }
-        let fd = self.stream.get_ref().0.to_shared_fd();
-        drop(self.stream);
+        let fd = self.io.socket().to_shared_fd();
+        drop(self.io);
         let socket = fd
             .take()
             .await
@@ -445,11 +452,11 @@ impl AsyncRead for TcpStream {
             self.replay.advance(n);
             return Poll::Ready(Ok(()));
         }
-        let buffered = ready!(self.stream.as_mut().poll_fill_buf(cx))?;
+        let buffered = ready!(self.io.poll_fill_buf(cx))?;
         // Empty means end of stream, which an unchanged `out` reports.
         let n = buffered.len().min(out.remaining());
         out.put_slice(&buffered[..n]);
-        self.stream.as_mut().consume(n);
+        self.io.consume(n);
         Poll::Ready(Ok(()))
     }
 }
@@ -460,15 +467,15 @@ impl AsyncWrite for TcpStream {
         cx: &mut Context<'_>,
         data: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.stream.as_mut().poll_write(cx, data)
+        self.io.poll_write(cx, data)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.stream.as_mut().poll_flush(cx)
+        self.io.poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.stream.as_mut().poll_close(cx)
+        self.io.poll_close(cx)
     }
 }
 

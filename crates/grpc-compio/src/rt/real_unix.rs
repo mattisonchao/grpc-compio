@@ -6,9 +6,9 @@ use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
-use compio_io::compat::AsyncStream;
-use futures_io::AsyncBufRead;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+use super::io::SocketIo;
 
 /// The backlog of a listening socket, as for TCP.
 #[cfg(not(compio_sim))]
@@ -55,13 +55,13 @@ impl UnixListener {
 /// A Unix domain socket connection with tokio's I/O traits, which h2 takes.
 #[derive(Debug)]
 pub struct UnixStream {
-    io: Pin<Box<AsyncStream<compio::net::UnixStream>>>,
+    io: SocketIo<compio::net::UnixStream>,
 }
 
 impl UnixStream {
     fn new(stream: compio::net::UnixStream) -> Self {
         UnixStream {
-            io: Box::pin(AsyncStream::new(stream)),
+            io: SocketIo::new(stream),
         }
     }
 
@@ -77,11 +77,10 @@ impl AsyncRead for UnixStream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        let stream = &mut self.io;
-        let available = ready!(stream.as_mut().poll_fill_buf(cx))?;
+        let available = ready!(self.io.poll_fill_buf(cx))?;
         let len = available.len().min(buf.remaining());
         buf.put_slice(&available[..len]);
-        stream.as_mut().consume(len);
+        self.io.consume(len);
         Poll::Ready(Ok(()))
     }
 }
@@ -92,15 +91,15 @@ impl AsyncWrite for UnixStream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        futures_io::AsyncWrite::poll_write(self.io.as_mut(), cx, buf)
+        self.io.poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_io::AsyncWrite::poll_flush(self.io.as_mut(), cx)
+        self.io.poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        futures_io::AsyncWrite::poll_close(self.io.as_mut(), cx)
+        self.io.poll_close(cx)
     }
 }
 
