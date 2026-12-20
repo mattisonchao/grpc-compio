@@ -34,6 +34,8 @@ pub(crate) enum Command {
     /// The channel dropped this subchannel: finish the calls on it, then
     /// stop.
     Drain,
+    /// The endpoint's addresses in a new order, for later dials.
+    Reorder(Rc<[SocketAddr]>),
 }
 
 /// What a subchannel tells its channel.
@@ -67,7 +69,8 @@ pub(crate) enum PickConn {
 /// published connections, and its command queue.
 pub(crate) struct SubchannelHandle {
     pub(crate) endpoint: Endpoint,
-    /// The addresses a resolver found, tried in order; empty to dial the
+    /// The addresses a resolver found when the subchannel was made (later
+    /// updates may reorder them, [`Command::Reorder`]); empty to dial the
     /// endpoint's own host.
     pub(crate) addresses: Rc<[SocketAddr]>,
     pub(crate) conns: Watch<Conns>,
@@ -205,6 +208,8 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
     let mut drained = false;
     let mut growing = false;
     let mut publish = false;
+    // The order later dials try the addresses in.
+    let mut addresses = handle.addresses.clone();
     // Client-side health checking (gRFC A17), when the endpoint asks: it
     // sees the subchannel's states first and reports its own.
     let mut health = handle.endpoint.health_check_service_value().map(|service| {
@@ -254,6 +259,10 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
             let _ = handle.commands.poll_drain(cx, &mut commands);
             for command in commands.drain(..) {
                 events.push(match command {
+                    Command::Reorder(list) => {
+                        addresses = list;
+                        continue;
+                    }
                     Command::Connect => Event::Connect,
                     Command::StreamWanted => Event::StreamWanted,
                     Command::CloseAll(status) => Event::CloseAll { status },
@@ -302,6 +311,15 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
             for action in actions.drain(..) {
                 if let (Some(_), Action::State(state)) = (&health, &action) {
                     health_in.push(health_check::Event::Connectivity(state.clone()));
+                    continue;
+                }
+                if let Action::Dial { conn } = action {
+                    let handle = handle.clone();
+                    let addresses = addresses.clone();
+                    dials.push((
+                        conn,
+                        Box::pin(async move { dial(&handle.endpoint, &addresses).await }),
+                    ));
                     continue;
                 }
                 act(
@@ -462,13 +480,8 @@ fn act(
     publish: &mut bool,
 ) {
     match action {
-        Action::Dial { conn } => {
-            let handle = handle.clone();
-            dials.push((
-                conn,
-                Box::pin(async move { dial(&handle.endpoint, &handle.addresses).await }),
-            ));
-        }
+        // Dials need the current address order: the run loop starts them.
+        Action::Dial { .. } => {}
         Action::CancelDial { conn } => dials.retain(|(c, _)| *c != conn),
         Action::SendPing { conn } => {
             if let Some(o) = open.iter_mut().find(|o| o.id == conn) {

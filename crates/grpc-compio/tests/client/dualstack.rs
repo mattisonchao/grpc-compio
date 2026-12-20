@@ -6,8 +6,12 @@
 
 use crate::common;
 
-use std::future::Future;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::future::{Future, poll_fn};
 use std::net::SocketAddr;
+use std::rc::Rc;
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use common::Trigger;
@@ -138,21 +142,44 @@ impl TestServer {
     }
 }
 
-/// A resolver with one update.
-struct Once(Option<ResolverUpdate>);
+/// A resolver the test feeds endpoint lists.
+#[derive(Clone, Default)]
+struct Feed(Rc<RefCell<(VecDeque<ResolverUpdate>, Option<Waker>)>>);
 
-impl NameResolver for Once {
-    async fn next(&mut self) -> Result<ResolverUpdate, Status> {
-        match self.0.take() {
-            Some(update) => Ok(update),
-            None => std::future::pending().await,
+impl Feed {
+    fn push(&self, endpoints: Vec<ResolvedEndpoint>) {
+        let mut s = self.0.borrow_mut();
+        s.0.push_back(ResolverUpdate::new(endpoints));
+        if let Some(w) = s.1.take() {
+            w.wake();
         }
     }
 }
 
+impl NameResolver for Feed {
+    async fn next(&mut self) -> Result<ResolverUpdate, Status> {
+        poll_fn(|cx| {
+            let mut s = self.0.borrow_mut();
+            match s.0.pop_front() {
+                Some(update) => Poll::Ready(Ok(update)),
+                None => {
+                    s.1 = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+}
+
+fn template() -> Endpoint {
+    Endpoint::from_static("http://backends:50051")
+}
+
 fn channel(endpoints: Vec<ResolvedEndpoint>) -> Channel {
-    let template = Endpoint::from_static("http://backends:50051");
-    Channel::balanced(template, Once(Some(ResolverUpdate::new(endpoints)))).build()
+    let feed = Feed::default();
+    feed.push(endpoints);
+    Channel::balanced(template(), feed).build()
 }
 
 async fn who(c: &Client<Channel>) -> Result<i64, Status> {
@@ -280,6 +307,34 @@ fn a_dual_stack_host_name_connects_on_the_working_family() {
         let (id, took) = timed_call(&channel).await;
         assert_eq!(id, 10);
         assert!(took >= DELAY && took < SOON, "{took:?}");
+        channel.close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn reordered_addresses_keep_the_connection() {
+    rt::test(|| async {
+        let quiet = silent(11, Family::V4).await.unwrap();
+        let server = backend(12, Family::V4).await.unwrap();
+        let quiet_addr = quiet.local_addr().unwrap();
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone()).build();
+        feed.push(vec![ResolvedEndpoint::new([server.addr, quiet_addr])]);
+        let (id, took) = timed_call(&channel).await;
+        assert_eq!(id, 12);
+        assert!(took < DELAY, "{took:?}");
+        // The same endpoint with its addresses in another order (gRFC A61):
+        // its connection stays. A new connection would try the silent
+        // address alone for the attempt delay first.
+        feed.push(vec![ResolvedEndpoint::new([quiet_addr, server.addr])]);
+        rt::sleep(Duration::from_millis(10)).await;
+        for _ in 0..3 {
+            let (id, took) = timed_call(&channel).await;
+            assert_eq!(id, 12);
+            assert!(took < DELAY, "{took:?}");
+        }
+        assert_eq!(dialed(&quiet).await, 0);
         channel.close();
         server.shutdown().await;
     });

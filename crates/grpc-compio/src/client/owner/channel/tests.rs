@@ -34,6 +34,9 @@ fn show(action: &Action) -> String {
             Target::Endpoint(i) => format!("create {id} endpoint {i}"),
         },
         Action::ConnectSubchannel { id } => format!("connect {id}"),
+        Action::ReorderSubchannel { id, addresses } => {
+            format!("reorder {id} {}", addresses[0].ip())
+        }
         Action::RemoveSubchannel { id } => format!("remove {id}"),
         Action::CloseSubchannel { id } => format!("close {id}"),
         Action::Publish => "publish".into(),
@@ -656,4 +659,38 @@ fn a_call_before_the_first_update_wakes_a_policy_that_stays_idle() {
     // With no call waiting, a new endpoint's lazy child stays idle.
     let out = h.resolved(&[1, 2, 3]);
     assert!(!out.contains(&"connect 3".to_owned()), "{out:?}");
+}
+
+#[test]
+fn an_endpoint_whose_addresses_are_reordered_keeps_its_subchannel() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    let endpoint = |ns: &[u8]| {
+        Event::Resolved(Ok(ResolverUpdate::new([ResolvedEndpoint::new(
+            ns.iter().map(|n| addr(*n)),
+        )])))
+    };
+    assert_eq!(
+        h.ev(endpoint(&[1, 2])),
+        ["create 1 10.0.0.1", "connect 1", "publish"]
+    );
+    // The same set of addresses (gRFC A61): the connection stays, and
+    // later dials take the new order.
+    let reordered = h.ev(endpoint(&[2, 1]));
+    assert!(
+        reordered.contains(&"reorder 1 10.0.0.2".to_owned()),
+        "{reordered:?}"
+    );
+    assert!(
+        !reordered
+            .iter()
+            .any(|a| a.starts_with("create") || a.starts_with("remove")),
+        "{reordered:?}"
+    );
+    let again = h.ev(endpoint(&[2, 1]));
+    assert!(!again.iter().any(|a| a.starts_with("reorder")), "{again:?}");
+    // Another set is another endpoint.
+    let grown = h.ev(endpoint(&[2, 1, 3]));
+    assert!(grown.contains(&"create 2 10.0.0.2".to_owned()), "{grown:?}");
+    assert!(grown.contains(&"remove 1".to_owned()), "{grown:?}");
 }

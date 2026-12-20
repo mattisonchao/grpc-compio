@@ -17,6 +17,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::poll_fn;
+use std::net::SocketAddr;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
@@ -92,6 +93,12 @@ pub(crate) enum Action {
     },
     /// Start connecting a subchannel.
     ConnectSubchannel { id: SubchannelId },
+    /// The endpoint's addresses came in a new order: the subchannel's
+    /// later dials try them in this one.
+    ReorderSubchannel {
+        id: SubchannelId,
+        addresses: Rc<[SocketAddr]>,
+    },
     /// The address went away: the subchannel takes no new calls, and closes
     /// once the calls on it end.
     RemoveSubchannel { id: SubchannelId },
@@ -174,6 +181,7 @@ pub(crate) struct ChannelOwner {
     /// What the policy wakes the driver with.
     waker: PolicyWaker,
     subchannels: BTreeMap<SubchannelId, Sub>,
+    /// The subchannels by [`Target::identity`] and security.
     by_target: HashMap<(Target, Option<usize>), SubchannelId>,
     last_id: SubchannelId,
     /// What the policy last published.
@@ -455,12 +463,28 @@ impl ChannelOwner {
                 };
                 let security = dial_security(&e.attributes);
                 let security_key = security.as_ref().map(|s| s.key);
-                let id = match self.by_target.get(&(target.clone(), security_key)) {
-                    Some(id) => *id,
+                let identity = (target.identity(), security_key);
+                let id = match self.by_target.get(&identity) {
+                    Some(id) => {
+                        // The same endpoint, maybe with its addresses in a new
+                        // order: its connections stay, and later dials take
+                        // the new order (gRFC A61).
+                        if let Some(sub) = self.subchannels.get_mut(id)
+                            && sub.target != target
+                            && let Target::Addresses(addresses) = &target
+                        {
+                            sub.target = target.clone();
+                            out.push(Action::ReorderSubchannel {
+                                id: *id,
+                                addresses: addresses.clone(),
+                            });
+                        }
+                        *id
+                    }
                     None => {
                         self.last_id += 1;
                         let id = self.last_id;
-                        self.by_target.insert((target.clone(), security_key), id);
+                        self.by_target.insert(identity, id);
                         self.subchannels.insert(
                             id,
                             Sub {
@@ -518,7 +542,8 @@ impl ChannelOwner {
         }
         for id in removed {
             if let Some(sub) = self.subchannels.remove(&id) {
-                self.by_target.remove(&(sub.target, sub.security));
+                self.by_target
+                    .remove(&(sub.target.identity(), sub.security));
                 out.push(Action::RemoveSubchannel { id });
             }
         }

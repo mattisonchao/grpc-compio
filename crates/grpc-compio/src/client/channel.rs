@@ -1125,6 +1125,11 @@ async fn run(
                             handle.commands.push(SubCommand::Connect);
                         }
                     }
+                    Action::ReorderSubchannel { id, addresses } => {
+                        if let Some((handle, _)) = subchannels.get(&id) {
+                            handle.commands.push(SubCommand::Reorder(addresses));
+                        }
+                    }
                     Action::RemoveSubchannel { id } => {
                         if let Some((handle, task)) = subchannels.remove(&id) {
                             // It finishes its calls on its own.
