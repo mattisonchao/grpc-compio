@@ -294,3 +294,56 @@ fn only_a_taken_probed_port_is_tried_again() {
     let asked = SocketAddr::new(any.ip(), taken);
     assert_eq!(bind(asked, 2).unwrap_err().kind(), io::ErrorKind::AddrInUse);
 }
+/// The instruction builders give the `struct sock_filter` fields as
+/// written.
+#[test]
+fn instructions_are_built_field_by_field() {
+    assert_eq!(
+        stmt(BPF_RET | BPF_K, 7),
+        Insn {
+            code: BPF_RET | BPF_K,
+            jt: 0,
+            jf: 0,
+            k: 7
+        }
+    );
+    assert_eq!(
+        jump(BPF_JMP | BPF_JEQ | BPF_K, 9, 1, 2),
+        Insn {
+            code: BPF_JMP | BPF_JEQ | BPF_K,
+            jt: 1,
+            jf: 2,
+            k: 9
+        }
+    );
+}
+
+/// A socket in no reuseport group can't take the program: steering is
+/// off, with an event saying so, and the socket still works.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_socket_outside_a_group_is_not_steered() {
+    let alone = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let (steered, events) = crate::transport::transport_tests::capture(|| steer(&alone));
+    assert!(!steered);
+    assert!(
+        crate::transport::transport_tests::logged(
+            &events,
+            &["connection-ID steering is off", "127.0.0.1"]
+        ),
+        "{events:?}"
+    );
+    assert!(attach(&alone).is_err());
+}
+
+/// An IPv6 group binds as `UdpSocket::bind` would, its sockets on one
+/// port. Hosts without IPv6 can't bind it at all.
+#[test]
+fn an_ipv6_group_shares_one_port() {
+    let Ok(group) = bind("[::1]:0".parse().unwrap(), 2) else {
+        return;
+    };
+    let port = group[0].local_addr().unwrap().port();
+    assert_eq!(group[1].local_addr().unwrap().port(), port);
+    assert!(group[0].local_addr().unwrap().is_ipv6());
+}

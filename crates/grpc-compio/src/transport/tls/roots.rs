@@ -183,6 +183,39 @@ mod tests {
         let _ = std::fs::remove_file(empty);
     }
 
+    /// A roots file skipped for the OS store is reported with a warning
+    /// naming the file and why.
+    #[test]
+    fn a_skipped_file_is_warned_about() {
+        let system_pem = ca("system");
+        let system = || Ok(store(&system_pem));
+        let bad = file(
+            "bad-pem",
+            "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n",
+        );
+        let (roots, events) = crate::transport::transport_tests::capture(|| {
+            choose(Some(&bad), Some(&system), None).unwrap()
+        });
+        assert_eq!(roots.roots, store(&system_pem).roots);
+        assert!(
+            crate::transport::transport_tests::logged(
+                &events,
+                &["has no usable roots", "invalid PEM in", "bad-pem"]
+            ),
+            "{events:?}"
+        );
+        let _ = std::fs::remove_file(bad);
+    }
+
+    /// The OS trust store: its usable roots, or why there are none.
+    #[test]
+    fn the_os_store_has_roots_or_says_why_not() {
+        match system_roots() {
+            Ok(roots) => assert!(!roots.is_empty()),
+            Err(error) => assert!(error.contains("trust store"), "{error}"),
+        }
+    }
+
     #[test]
     fn the_bundled_roots_come_last() {
         let bundled = store(&ca("bundled"));

@@ -309,4 +309,74 @@ mod tests {
         );
         assert_eq!(SubjectAltNames::of(b"junk"), None);
     }
+
+    /// Each accessor gives its kind of name.
+    #[test]
+    fn accessors_give_each_kind() {
+        let all = names(
+            &["a.example"],
+            &["spiffe://td/a"],
+            &["a@example.com"],
+            &["::1"],
+        );
+        assert_eq!(all.dns_names(), ["a.example"]);
+        assert_eq!(all.uris(), ["spiffe://td/a"]);
+        assert_eq!(all.emails(), ["a@example.com"]);
+        assert_eq!(all.ips(), ["::1".parse::<IpAddr>().unwrap()]);
+    }
+
+    /// A certificate without the extension has no names.
+    #[test]
+    fn a_certificate_without_alternative_names_has_none() {
+        let params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
+        let der = params.self_signed(&key).unwrap().der().to_vec();
+        assert_eq!(SubjectAltNames::of(&der), Some(SubjectAltNames::default()));
+    }
+
+    /// Names of other kinds (a registered ID), and IP addresses that are
+    /// neither 4 nor 16 bytes, are skipped.
+    #[test]
+    fn other_names_and_odd_addresses_are_skipped() {
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        // subjectAltName (2.5.29.17): a SEQUENCE of a 5-byte iPAddress [7],
+        // a registeredID [8] (OID 1.2.3.4) and a dNSName [2].
+        let san = [
+            0x30, 0x10, // SEQUENCE
+            0x87, 0x05, 1, 2, 3, 4, 5, // iPAddress, 5 bytes
+            0x88, 0x03, 0x2a, 0x03, 0x04, // registeredID 1.2.3.4
+            0x82, 0x02, b'a', b'b', // dNSName "ab"
+        ];
+        params
+            .custom_extensions
+            .push(rcgen::CustomExtension::from_oid_content(
+                &[2, 5, 29, 17],
+                san.to_vec(),
+            ));
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
+        let der = params.self_signed(&key).unwrap().der().to_vec();
+        assert_eq!(
+            SubjectAltNames::of(&der),
+            Some(names(&["ab"], &[], &[], &[]))
+        );
+    }
+
+    /// The verifier shows only its type.
+    #[test]
+    fn the_verifier_debug_names_the_type() {
+        let mut roots = rustls::RootCertStore::empty();
+        let params = rcgen::CertificateParams::new(vec!["ca.example".to_owned()]).unwrap();
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
+        roots
+            .add(params.self_signed(&key).unwrap().der().clone())
+            .unwrap();
+        let webpki = WebPkiServerVerifier::builder_with_provider(
+            Arc::new(roots),
+            crate::transport::tls::provider(),
+        )
+        .build()
+        .unwrap();
+        let verifier = NameCheckVerifier::new(webpki, Arc::new(SanMatchers::default()));
+        assert_eq!(format!("{verifier:?}"), "NameCheckVerifier { .. }");
+    }
 }

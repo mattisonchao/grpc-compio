@@ -207,3 +207,78 @@ fn a_config_is_rebuilt_when_the_crls_change() {
     let first = reloading.current();
     assert!(Arc::ptr_eq(&first, &reloading.current()));
 }
+/// What `Debug` shows: a watcher its files and interval, the others only
+/// their type.
+#[test]
+fn debug_shows_the_watched_files_and_no_material() {
+    let dir = dir("debug");
+    let a = pem("a");
+    std::fs::write(dir.join("ca.pem"), &a.0).unwrap();
+    let watcher = PemFileWatcher::builder()
+        .roots(dir.join("ca.pem"))
+        .refresh_interval(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let shown = format!("{watcher:?}");
+    assert!(
+        shown.starts_with("PemFileWatcher { files: Files {")
+            && shown.contains("ca.pem")
+            && shown.contains("interval: 5s"),
+        "{shown}"
+    );
+    let store = CertificateStore::new(identity(&a)).unwrap();
+    assert_eq!(format!("{store:?}"), "CertificateStore { .. }");
+    let reloading = Reloading::new(Arc::new(store), |_: &KeyMaterial| Ok(())).unwrap();
+    assert_eq!(format!("{reloading:?}"), "Reloading { .. }");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A store whose lock a panicking thread poisoned still hands out its
+/// material.
+#[test]
+fn a_poisoned_store_still_hands_out_its_material() {
+    let a = pem("a");
+    let store = Arc::new(CertificateStore::new(identity(&a)).unwrap());
+    let poisoner = store.clone();
+    let panicked = std::thread::spawn(move || {
+        let _held = poisoner.current.write().unwrap();
+        panic!("poisoning the store's lock");
+    })
+    .join();
+    assert!(panicked.is_err());
+    assert!(store.current.is_poisoned());
+    let material = store.material();
+    assert_eq!(material.identity().unwrap().cert.get_ref(), a.0.as_bytes());
+}
+
+/// Once the interval is up, a handshake looks at the files: unchanged
+/// files keep the material quietly, and files that no longer check out
+/// keep it with a warning.
+#[test]
+fn a_handshake_after_the_interval_rereads_the_files() {
+    let dir = dir("interval");
+    let (cert, key) = (dir.join("cert.pem"), dir.join("key.pem"));
+    let a = pem("a");
+    let b = pem("b");
+    std::fs::write(&cert, &a.0).unwrap();
+    std::fs::write(&key, &a.1).unwrap();
+    let watcher = PemFileWatcher::builder()
+        .identity(&cert, &key)
+        .refresh_interval(Duration::ZERO)
+        .build()
+        .unwrap();
+    // The first handshake starts the clock.
+    let first = watcher.material();
+    let (same, events) = crate::transport::transport_tests::capture(|| watcher.material());
+    assert!(Arc::ptr_eq(&first, &same));
+    assert!(events.is_empty(), "{events:?}");
+    // Half a rotation: the new certificate with the old key.
+    std::fs::write(&cert, &b.0).unwrap();
+    let (kept, events) = crate::transport::transport_tests::capture(|| watcher.material());
+    assert!(Arc::ptr_eq(&first, &kept));
+    assert!(
+        crate::transport::transport_tests::logged(&events, &["kept the TLS certificates in use"]),
+        "{events:?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

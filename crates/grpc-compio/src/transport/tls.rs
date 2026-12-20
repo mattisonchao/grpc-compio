@@ -36,6 +36,8 @@ mod reload;
 mod roots;
 mod spiffe;
 pub(crate) mod telemetry;
+#[cfg(all(test, feature = "client", feature = "server"))]
+mod tls_tests;
 #[cfg(feature = "client")]
 mod verify;
 

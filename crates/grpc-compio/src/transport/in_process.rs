@@ -253,6 +253,25 @@ mod tests {
         });
     }
 
+    /// An empty write takes nothing and doesn't wait for room.
+    #[test]
+    fn an_empty_write_takes_nothing() {
+        crate::rt::test(|| async {
+            let (mut a, _b) = duplex();
+            assert_eq!(a.write(b"").await.unwrap(), 0);
+        });
+    }
+
+    /// The listener shows its queue's length; a stream, only its type.
+    #[test]
+    fn debug_shows_the_backlog_length() {
+        let listener = InProcessListener::new();
+        let stream = connect(listener.id()).unwrap();
+        let shown = format!("{listener:?}");
+        assert!(shown.contains("Backlog { queued: 1 }"), "{shown}");
+        assert_eq!(format!("{stream:?}"), "DuplexStream { .. }");
+    }
+
     #[test]
     fn dialing_a_dropped_listener_is_refused() {
         let listener = InProcessListener::new();

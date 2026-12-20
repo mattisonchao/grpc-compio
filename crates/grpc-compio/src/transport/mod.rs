@@ -24,6 +24,8 @@ pub(crate) mod tcp;
 pub(crate) mod tcp_metrics;
 #[cfg(feature = "tls")]
 pub(crate) mod tls;
+#[cfg(test)]
+pub(crate) mod transport_tests;
 
 pub use custom::CompioIo;
 pub use custom::{AsyncRead, AsyncWrite, ReadBuf};
