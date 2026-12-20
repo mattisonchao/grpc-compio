@@ -25,9 +25,21 @@ struct Num {
 
 type Codec = ProstCodec<Num, Num>;
 
-/// `Echo` answers at once; `Sleep` answers after `value` milliseconds.
+/// `Echo` answers at once; `Sleep` answers after `value` milliseconds,
+/// counting the sleeps that have started.
 #[derive(Clone, Default)]
-struct Svc;
+struct Svc {
+    sleeping: Rc<Cell<u32>>,
+}
+
+impl Svc {
+    /// Waits until `n` sleeps have started: the call reached its handler.
+    async fn sleeping(&self, n: u32) {
+        while self.sleeping.get() < n {
+            rt::sleep(Duration::from_millis(1)).await;
+        }
+    }
+}
 
 impl NamedService for Svc {
     const NAME: &'static str = "test.Svc";
@@ -36,10 +48,12 @@ impl NamedService for Svc {
 impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
         let sleep = call.path() == "/test.Svc/Sleep";
+        let sleeping = self.sleeping.clone();
         Grpc::new(Codec::default())
             .unary(call, move |req: Request<Num>| async move {
                 let n = req.into_inner();
                 if sleep {
+                    sleeping.set(sleeping.get() + 1);
                     rt::sleep(Duration::from_millis(n.value as u64)).await;
                 }
                 Ok(Response::new(n))
@@ -56,7 +70,8 @@ fn channel(addr: std::net::SocketAddr) -> Channel {
 
 /// Waits until `channel` has seen its connection close.
 async fn disconnected(channel: &Channel) {
-    let until = rt::now() + Duration::from_secs(5);
+    // Slack for a loaded machine; virtual time on compio-sim.
+    let until = rt::now() + Duration::from_secs(30);
     while channel.is_connected() && rt::now() < until {
         rt::sleep(Duration::from_millis(10)).await;
     }
@@ -82,7 +97,7 @@ fn a_refused_connection_never_serves() {
                 Admission::refuse()
             }
         };
-        let server = start(Svc, Server::builder().connection_gate(gate)).await;
+        let server = start(Svc::default(), Server::builder().connection_gate(gate)).await;
         let err = call(&channel(server.addr), "/test.Svc/Echo", 1)
             .await
             .unwrap_err();
@@ -123,7 +138,7 @@ fn the_call_filter_decides_before_the_handler() {
         });
         let statuses = Statuses::default();
         let server = start(
-            Svc,
+            Svc::default(),
             Server::builder()
                 .observer(statuses.clone())
                 .connection_gate(move |_: &IncomingConnection| {
@@ -176,19 +191,26 @@ impl Generations {
 fn a_drained_connection_finishes_its_calls_and_new_calls_reconnect() {
     rt::test(|| async {
         let generations = Generations::default();
-        let server = start(Svc, Server::builder().connection_gate(generations.gate())).await;
+        let svc = Svc::default();
+        let server = start(
+            svc.clone(),
+            Server::builder().connection_gate(generations.gate()),
+        )
+        .await;
         let channel = channel(server.addr);
         assert_eq!(call(&channel, "/test.Svc/Echo", 1).await.unwrap(), 1);
         assert_eq!(generations.admitted.get(), 1);
         let slow = {
             let channel = channel.clone();
-            rt::spawn(async move { call(&channel, "/test.Svc/Sleep", 200).await })
+            rt::spawn(async move { call(&channel, "/test.Svc/Sleep", 500).await })
         };
-        rt::sleep(Duration::from_millis(50)).await;
+        // Drained once the call is in flight, not after a guess at how long
+        // it takes to get there.
+        svc.sleeping(1).await;
         generations.replace(None);
         rt::sleep(Duration::from_millis(50)).await;
         // The call in flight finishes on the drained connection.
-        assert_eq!(slow.await.unwrap().unwrap(), 200);
+        assert_eq!(slow.await.unwrap().unwrap(), 500);
         disconnected(&channel).await;
         // New calls go over a new connection.
         assert_eq!(call(&channel, "/test.Svc/Echo", 2).await.unwrap(), 2);
@@ -201,15 +223,23 @@ fn a_drained_connection_finishes_its_calls_and_new_calls_reconnect() {
 fn a_drain_grace_cuts_long_calls_short() {
     rt::test(|| async {
         let generations = Generations::default();
-        let server = start(Svc, Server::builder().connection_gate(generations.gate())).await;
+        let svc = Svc::default();
+        let server = start(
+            svc.clone(),
+            Server::builder().connection_gate(generations.gate()),
+        )
+        .await;
         let channel = channel(server.addr);
         let slow = {
             let channel = channel.clone();
             rt::spawn(async move { call(&channel, "/test.Svc/Sleep", 60_000).await })
         };
-        rt::sleep(Duration::from_millis(50)).await;
+        // Drained once the call is in flight: a call that reached the
+        // connection after its GOAWAY would go to a new one instead.
+        svc.sleeping(1).await;
         generations.replace(Some(Duration::from_millis(100)));
-        let err = rt::timeout(Duration::from_secs(5), slow)
+        // Far below the call's 60 s, with slack for a loaded machine.
+        let err = rt::timeout(Duration::from_secs(30), slow)
             .await
             .expect("cut short by the grace")
             .unwrap()

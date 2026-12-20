@@ -31,6 +31,17 @@ type Codec = ProstCodec<Num, Num>;
 #[derive(Clone, Default)]
 struct Svc {
     calls: Rc<Cell<i64>>,
+    /// The `Sleep` calls that reached a handler, on any core.
+    sleeping: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
+impl Svc {
+    /// Waits until `n` `Sleep` calls have reached their handlers.
+    async fn sleeping(&self, n: u32) {
+        while self.sleeping.load(std::sync::atomic::Ordering::SeqCst) < n {
+            rt::sleep(Duration::from_millis(1)).await;
+        }
+    }
 }
 
 impl NamedService for Svc {
@@ -50,7 +61,9 @@ impl Service for Svc {
                 .await
             }
             "/test.Svc/Sleep" => {
+                let sleeping = self.sleeping.clone();
                 grpc.unary(call, |req| async move {
+                    sleeping.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let n = req.into_inner();
                     rt::sleep(Duration::from_millis(n.value as u64)).await;
                     Ok(Response::new(n))
@@ -164,7 +177,8 @@ fn both_transports_serve_one_router_on_one_port() {
 #[test]
 fn one_shutdown_drains_both_transports() {
     rt::test(|| async {
-        let server = start(Svc::default()).await;
+        let svc = Svc::default();
+        let server = start(svc.clone()).await;
         let h2 = server.client(false);
         let h3 = server.client(true);
         // Connect both first, so the calls below are in flight when the
@@ -182,12 +196,13 @@ fn one_shutdown_drains_both_transports() {
         };
         let on_h2 = rt::spawn(slow(h2.clone()));
         let on_h3 = rt::spawn(slow(h3.clone()));
-        rt::sleep(Duration::from_millis(50)).await;
+        // Both calls are in their handlers when the shutdown starts.
+        svc.sleeping(2).await;
         server.stop.fire();
         // Both calls finish; then serving ends.
         assert_eq!(on_h2.await.unwrap().unwrap(), 300);
         assert_eq!(on_h3.await.unwrap().unwrap(), 300);
-        rt::timeout(Duration::from_secs(5), server.serving)
+        rt::timeout(Duration::from_secs(30), server.serving)
             .await
             .expect("serving ends once both drained")
             .unwrap()
