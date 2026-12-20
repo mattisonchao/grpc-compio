@@ -130,6 +130,36 @@ rt::test(|| async {
 - `.cores(n)` gives each node n cores, each serving its own router on the node's port with `SO_REUSEPORT`; `.datacenters(n)` spreads the nodes over datacenters.
 - For compio-sim's `TestSpec`, where the seed draws the cluster and fault workloads break it: `sim::serve(port, |member| async { router })` is a `ClusterSpec::class` main, and `sim::channel_to(&peers, port)` a round-robin channel for a workload.
 
+#### RPC faults
+
+`rt::sim::fault` injects gRPC-level faults at named sites in the client and the server, for the rest of one simulation:
+
+```rust
+use grpc_compio::rt::sim::fault::{self, Fault, Rule, Site};
+
+// The second Put that node 1 receives fails UNAVAILABLE, once.
+fault::inject(
+    Rule::new(Site::ServerCall, Fault::Status(Status::unavailable("injected")))
+        .method("/kv.Kv/Put")
+        .on(&cluster[1])
+        .after(1)
+        .times(1),
+)?;
+fault::chaos(0.05)?;   // a seeded random fault at every site, 5% of the time
+fault::clear();
+```
+
+| Site (name) | Faults |
+|---|---|
+| `ClientCall` (`grpc.client.call`), before the call picks a connection: it never reaches a server | `Status`, `Delay`, `Stall` |
+| `ClientMessage` (`grpc.client.message`), before each request message | `Status`, `Delay` |
+| `ServerCall` (`grpc.server.call`), before the handler | `Status`, `Delay`, `Reset(h2 code)`, `Stall` |
+| `ServerMessage` (`grpc.server.message`), each request message the handler reads | `Status`, `Reset` |
+| `ServerConnection` (`grpc.server.connection`), on accept, before HTTP/2 | `Delay`, `Reset` (close), `Stall`, `GoAway` |
+
+- `inject` refuses a fault the site doesn't take. `probability(p)` draws from the seed, so a run replays.
+- Each site is a compio-sim `buggify` failpoint of the same name, read only once a rule exists. Normal builds contain no fault code. A rule whose site the run never reaches fails the run, as forcing a failpoint does.
+
 ### Seeds, replay and sharding
 
 ```mermaid

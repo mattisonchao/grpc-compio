@@ -388,6 +388,33 @@ impl ChannelShared {
             Some(filters)
         };
 
+        // compio-sim's RPC faults (`rt::sim::fault`): the call fails before it
+        // reaches any server, or waits first, within its deadline.
+        #[cfg(compio_sim)]
+        if let Some(act) = crate::rt::sim::fault::client_call(path) {
+            use crate::rt::sim::fault::Act;
+            // The site takes no other fault.
+            let mut injected = Ok(());
+            if let Act::Wait(delay) = act {
+                let wait = async move {
+                    match delay {
+                        Some(delay) => rt::sleep(delay).await,
+                        None => std::future::pending().await,
+                    }
+                    Ok(())
+                };
+                injected = bounded(deadline, cancel.as_ref(), wait).await;
+            }
+            if let Act::Fail(status) = act {
+                injected = Err(status);
+            }
+            if let Err(status) = injected {
+                if let Some(filters) = &filters {
+                    filters.end(&status);
+                }
+                return Err(status);
+            }
+        }
         let target = PickTarget {
             path,
             extensions: &extensions,
@@ -437,6 +464,8 @@ impl ChannelShared {
                 header_limits: self.header_limits,
             },
         );
+        #[cfg(compio_sim)]
+        stream.inject_faults(crate::rt::sim::fault::client_messages(path));
         if let Some(filters) = filters {
             stream.on_end(move |status| filters.end(status));
         }

@@ -203,6 +203,9 @@ pub(crate) struct CallState<S: ServerStream> {
     headers_hooked: bool,
     /// The status the call ended with, for a hook attached after.
     ended: Option<Status>,
+    /// compio-sim's faults for the request messages (`rt::sim::fault`).
+    #[cfg(compio_sim)]
+    faults: Option<crate::rt::sim::fault::MessageFaults>,
 }
 
 impl<S: ServerStream> CallState<S> {
@@ -231,12 +234,20 @@ impl<S: ServerStream> CallState<S> {
             hooks: Hooks::default(),
             headers_hooked: false,
             ended: None,
+            #[cfg(compio_sim)]
+            faults: None,
         }
     }
 
     /// Records the call's end on its span.
     pub(crate) fn trace(&mut self, trace: CallTrace) {
         self.trace = Some(trace);
+    }
+
+    /// Has compio-sim's RPC faults act on the request messages.
+    #[cfg(compio_sim)]
+    pub(crate) fn inject_faults(&mut self, faults: Option<crate::rt::sim::fault::MessageFaults>) {
+        self.faults = faults;
     }
 
     /// Lets the server's observer follow the messages and the end.
@@ -300,6 +311,23 @@ impl<S: ServerStream> CallState<S> {
         };
         if message.is_some() {
             self.inbound.took();
+        }
+        // compio-sim's RPC faults: the message fails the call, or resets its
+        // stream.
+        #[cfg(compio_sim)]
+        if message.is_some()
+            && let Some(act) = self.faults.as_ref().and_then(|faults| faults.next())
+        {
+            use crate::rt::sim::fault::Act;
+            // The site takes no other fault.
+            if let Act::Reset(code) = act {
+                self.stream.reset(code);
+                let status = Status::cancelled("the server reset the stream");
+                return Poll::Ready(Err(self.fail(status)));
+            }
+            if let Act::Fail(status) = act {
+                return Poll::Ready(Err(self.fail(status)));
+            }
         }
         if message.is_none() && !self.inbound.ended {
             self.give_back(true);

@@ -53,6 +53,16 @@ impl ServerStream for H2ServerStream {
         self.peer_header_limit
     }
 
+    #[cfg(compio_sim)]
+    fn reset(&mut self, code: u32) {
+        let reason = h2::Reason::from(code);
+        match (&mut self.sending, &mut self.respond) {
+            (Some(sending), _) => sending.send_reset(reason),
+            (None, Some(respond)) => respond.send_reset(reason),
+            (None, None) => {}
+        }
+    }
+
     fn poll_data(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
         self.body
             .poll_data(cx)

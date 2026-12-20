@@ -14,29 +14,29 @@ use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
-struct Ask {
+pub(crate) struct Ask {
     /// How long the node takes to answer.
     #[prost(uint64, tag = "1")]
-    sleep_ms: u64,
+    pub(crate) sleep_ms: u64,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
-struct Who {
+pub(crate) struct Who {
     #[prost(uint64, tag = "1")]
-    node: u64,
+    pub(crate) node: u64,
     #[prost(uint64, tag = "2")]
-    core: u64,
+    pub(crate) core: u64,
     #[prost(uint64, tag = "3")]
-    boot: u64,
+    pub(crate) boot: u64,
 }
 
 /// The server encodes `Who` and decodes `Ask`; the client the other way.
-type ServerCodec = ProstCodec<Who, Ask>;
-type ClientCodec = ProstCodec<Ask, Who>;
+pub(crate) type ServerCodec = ProstCodec<Who, Ask>;
+pub(crate) type ClientCodec = ProstCodec<Ask, Who>;
 
 /// Answers with the node, core and boot that built it, after the time the
 /// caller asks for.
-struct WhoService(Who);
+pub(crate) struct WhoService(Who);
 
 impl NamedService for WhoService {
     const NAME: &'static str = "test.Who";
@@ -63,11 +63,15 @@ fn who_service(node: &NodeCx) -> WhoService {
 }
 
 /// A factory serving [`WhoService`].
-async fn router(node: NodeCx) -> grpc_compio::server::Router {
+pub(crate) async fn router(node: NodeCx) -> grpc_compio::server::Router {
     Server::builder().add_service(who_service(&node))
 }
 
-async fn ask(channel: &Channel, sleep_ms: u64, timeout: Duration) -> Result<Who, Status> {
+pub(crate) async fn ask(
+    channel: &Channel,
+    sleep_ms: u64,
+    timeout: Duration,
+) -> Result<Who, Status> {
     let mut request = Request::new(Ask { sleep_ms });
     request.set_timeout(timeout);
     let response = Client::new(channel.clone())
@@ -76,7 +80,7 @@ async fn ask(channel: &Channel, sleep_ms: u64, timeout: Duration) -> Result<Who,
     Ok(response.into_inner())
 }
 
-async fn who(channel: &Channel) -> Result<Who, Status> {
+pub(crate) async fn who(channel: &Channel) -> Result<Who, Status> {
     ask(channel, 0, Duration::from_secs(5)).await
 }
 

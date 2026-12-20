@@ -48,4 +48,12 @@ pub(crate) trait ServerStream: 'static {
     fn peer_header_limit(&self) -> Option<u32> {
         None
     }
+
+    /// Resets the stream with the HTTP/2 error `code`. compio-sim only, for
+    /// `rt::sim::fault`; a transport without stream resets closes the stream
+    /// as it is dropped instead.
+    #[cfg(compio_sim)]
+    fn reset(&mut self, code: u32) {
+        let _ = code;
+    }
 }

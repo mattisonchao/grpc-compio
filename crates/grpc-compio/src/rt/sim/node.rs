@@ -335,6 +335,18 @@ impl From<Node> for Group {
     }
 }
 
+impl From<&Node> for Machine {
+    fn from(node: &Node) -> Self {
+        node.machine()
+    }
+}
+
+impl From<Node> for Machine {
+    fn from(node: Node) -> Self {
+        node.machine()
+    }
+}
+
 /// What a [`Cluster`](super::Cluster)'s factory knows about the node it
 /// builds a router for. The factory runs at every boot of the node, once
 /// per core.

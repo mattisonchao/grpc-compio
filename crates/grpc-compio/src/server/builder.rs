@@ -22,6 +22,8 @@ use crate::channelz::SocketNode;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
 use crate::request::{CallArrived, ConnectInfo};
 use crate::routing::{Core, Placement, Router as RouteRouter};
+#[cfg(compio_sim)]
+use crate::rt::sim::fault::Act;
 use crate::server::redirect::CoreRouting;
 use crate::server::{
     Call, CallFilter, CallHandle, CallState, DynService, NamedService, Outcome, Service, drive,
@@ -1225,6 +1227,17 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
     from: CallSource<'_>,
     open: impl FnOnce() -> G,
 ) {
+    // compio-sim's RPC faults (`rt::sim::fault`) come first: the call is
+    // answered with a status, reset, held until its deadline, or delayed.
+    #[cfg(compio_sim)]
+    let delay = match crate::rt::sim::fault::server_call(head.uri.path()) {
+        // The site takes no GoAway.
+        None | Some(Act::GoAway) => None,
+        Some(Act::Fail(status)) => return refuse_call(head, stream, content_type, status, routes),
+        Some(Act::Reset(code)) => return stream.reset(code),
+        Some(Act::Wait(None)) => return stall(stream, deadline),
+        Some(Act::Wait(delay)) => delay,
+    };
     // An overloaded core sheds the call before spending anything on it.
     let running = match routes.load.run() {
         Ok(running) => running,
@@ -1273,6 +1286,8 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         Some(service) => {
             let open = open();
             let mut state = CallState::new(stream, content_type, DEFAULT_MAX_RECV_MESSAGE_SIZE);
+            #[cfg(compio_sim)]
+            state.inject_faults(crate::rt::sim::fault::server_messages(head.uri.path()));
             state.observe(observed);
             if let Some(held) = buffered {
                 let observer = routes.observer.clone();
@@ -1287,6 +1302,13 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
                 call_type,
             };
             let task = run_call(route, head, state, deadline, panics, (open, running));
+            #[cfg(compio_sim)]
+            let task = async move {
+                if let Some(delay) = delay {
+                    rt::sleep(delay).await;
+                }
+                task.await;
+            };
             rt::spawn(task.instrument(span)).detach();
         }
         None => {
@@ -1385,6 +1407,20 @@ async fn run_call<S: ServerStream, G>(
     if mode == HandlerPanics::Propagate {
         slot.put(payload);
     }
+}
+
+/// Holds a call's stream without a word until its deadline, then drops it:
+/// `Fault::Stall` at `grpc.server.call`.
+#[cfg(compio_sim)]
+fn stall<S: ServerStream>(stream: S, deadline: Option<Instant>) {
+    rt::spawn(async move {
+        let _held = stream;
+        match deadline {
+            Some(deadline) => rt::sleep_until(deadline).await,
+            None => std::future::pending().await,
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

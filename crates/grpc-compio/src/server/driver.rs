@@ -395,6 +395,34 @@ async fn connection_task(
 ) {
     let _ended = ended;
     tracing::debug!(steered = steered.map(display), "connection accepted");
+    // compio-sim's RPC faults (`rt::sim::fault`): the connection is closed,
+    // held without a word, delayed, or told to go away once HTTP/2 starts.
+    #[cfg(compio_sim)]
+    let (goaway, _core_goaway) = {
+        use crate::rt::sim::fault::{self, Act};
+        match fault::server_connection() {
+            None | Some(Act::Fail(_)) => (goaway, None),
+            Some(Act::Reset(_)) => return,
+            Some(Act::Wait(None)) => {
+                let _held = accepted;
+                goaway.until(std::future::pending::<()>()).await;
+                return;
+            }
+            Some(Act::Wait(Some(delay))) => {
+                if goaway.until(rt::sleep(delay)).await.is_none() {
+                    return;
+                }
+                (goaway, None)
+            }
+            Some(Act::GoAway) => {
+                // The core's watch stays, so its drain counts this connection.
+                let gone = Shutdown::default();
+                let fired = gone.watch();
+                gone.fire();
+                (fired, Some(goaway))
+            }
+        }
+    };
     let is_local = accepted.is_local();
     let Accepted {
         conn: stream,

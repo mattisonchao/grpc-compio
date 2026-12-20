@@ -7,3 +7,4 @@ mod cluster;
 #[path = "../common/mod.rs"]
 mod common;
 mod example_kv;
+mod fault;

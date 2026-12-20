@@ -14,9 +14,12 @@
 //! - [`serve`] and [`channel_to`]: the same building blocks for a
 //!   `compio_sim::workload::ClusterSpec`, where compio-sim draws the cluster
 //!   from the seed.
+//! - [`fault`]: RPC-level faults at named sites in the client and the server
+//!   (a status, a delay, a reset stream, a GOAWAY, a stall), by rule, for
+//!   one simulation.
 //!
-//! The module exists only under `--cfg compio_sim` with the `client` and
-//! `server` features, and is hidden, as [`rt`](super) is: it is for tests.
+//! The module exists only under `--cfg compio_sim` (the cluster harness also
+//! needs the `client` and `server` features), and is hidden, as [`rt`](super) is: it is for tests.
 //! Nothing here is covered by the semver promise yet.
 //!
 //! # Example
@@ -47,14 +50,29 @@
 //! # }
 //! ```
 
+// The cluster harness needs both a client and a server.
+#[cfg(all(feature = "client", feature = "server"))]
 mod client;
+#[cfg(all(feature = "client", feature = "server"))]
 mod cluster;
+#[cfg(all(feature = "client", feature = "server"))]
 mod node;
+#[cfg(all(feature = "client", feature = "server"))]
 mod serving;
+#[cfg(all(feature = "client", feature = "server"))]
 mod signal;
+#[cfg(all(feature = "client", feature = "server"))]
 mod spec;
 
+// RPC faults hook into the client and the server alike, so they build with
+// either feature.
+pub mod fault;
+
+#[cfg(all(feature = "client", feature = "server"))]
 pub use self::client::Client;
+#[cfg(all(feature = "client", feature = "server"))]
 pub use self::cluster::{Cluster, ClusterBuilder, ClusterError};
+#[cfg(all(feature = "client", feature = "server"))]
 pub use self::node::{Node, NodeCx};
+#[cfg(all(feature = "client", feature = "server"))]
 pub use self::spec::{channel_to, serve};

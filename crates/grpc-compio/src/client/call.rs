@@ -170,6 +170,9 @@ struct Call {
     expects_one: bool,
     /// A response message has been read.
     received: bool,
+    /// compio-sim's faults for the request messages (`rt::sim::fault`).
+    #[cfg(compio_sim)]
+    faults: Option<crate::rt::sim::fault::MessageFaults>,
 }
 
 impl ClientStream {
@@ -204,6 +207,8 @@ impl ClientStream {
                 header_limits: options.header_limits,
                 expects_one: false,
                 received: false,
+                #[cfg(compio_sim)]
+                faults: None,
             }),
         }
     }
@@ -245,6 +250,8 @@ impl ClientStream {
     /// Queues a message, compressing it first when it asks to be; it goes
     /// out with the next flush or `close_send`, or once the queue fills.
     pub(crate) async fn queue_message(&self, message: ToSend) -> Result<(), Status> {
+        #[cfg(compio_sim)]
+        self.message_fault().await?;
         let full = {
             let mut call = self.call.borrow_mut();
             if call.sending != Sending::Open {
@@ -399,6 +406,34 @@ impl ClientStream {
             return Err(self.call.borrow_mut().abort(status, Reset::Cancel));
         }
         Ok(message)
+    }
+
+    /// Has compio-sim's RPC faults act on the request messages.
+    #[cfg(compio_sim)]
+    pub(crate) fn inject_faults(&self, faults: Option<crate::rt::sim::fault::MessageFaults>) {
+        self.call.borrow_mut().faults = faults;
+    }
+
+    /// compio-sim's RPC fault for the next request message, if a rule
+    /// fires: it fails the call, or waits first.
+    #[cfg(compio_sim)]
+    async fn message_fault(&self) -> Result<(), Status> {
+        use crate::rt::sim::fault::Act;
+        let act = {
+            let call = self.call.borrow();
+            if call.sending != Sending::Open {
+                return Ok(());
+            }
+            call.faults.as_ref().and_then(|faults| faults.next())
+        };
+        // The site takes no other fault.
+        if let Some(Act::Wait(Some(delay))) = act {
+            crate::rt::sleep(delay).await;
+        }
+        if let Some(Act::Fail(status)) = act {
+            return Err(self.call.borrow_mut().abort(status, Reset::Cancel));
+        }
+        Ok(())
     }
 
     /// Calls `on_end` with the call's final status once it is known: the
