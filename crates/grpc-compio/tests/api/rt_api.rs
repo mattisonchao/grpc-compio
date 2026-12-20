@@ -50,7 +50,8 @@ fn a_panicking_task_reports_panicked() {
 #[cfg(not(compio_sim))]
 #[test]
 fn a_task_outlived_by_its_handle_is_cancelled() {
-    let handle = rt::block_on(async { rt::spawn(std::future::pending::<()>()) });
+    // In an `Option`: the handle is the result, not something to await here.
+    let handle = rt::block_on(async { Some(rt::spawn(std::future::pending::<()>())) }).unwrap();
     let result = rt::block_on(handle);
     assert!(matches!(result, Err(JoinError::Cancelled)), "{result:?}");
 }

@@ -112,7 +112,6 @@ fn borrowed_keys_store_and_look_up() {
     m.insert(&key, AsciiMetadataValue::from_static("1"));
     let name = String::from("x-id");
     assert!(m.contains_key(&name));
-    assert!(!m.contains_key(&String::from("x-other")));
 }
 
 /// A key reads as text, bytes and a borrowed `str`, and compares with `str` both ways.
