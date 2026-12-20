@@ -271,6 +271,29 @@ fn client_windows_grow_from_the_configured_size() {
     });
 }
 
+/// A connection window that starts as small as a stream's grows with the
+/// streams' windows.
+#[test]
+fn a_small_client_connection_window_grows_with_the_streams() {
+    rt::test(|| async {
+        let seen = std::rc::Rc::default();
+        let server = window_server(vec![0, 4 * 1024 * 1024, 0], std::rc::Rc::clone(&seen)).await;
+        let link = delaying_relay(server, Duration::from_millis(20)).await;
+        let endpoint = grpc_compio::client::Endpoint::from_shared(format!("http://{link}"))
+            .unwrap()
+            .http2_adaptive_window(true)
+            .initial_stream_window_size(65_535)
+            .initial_connection_window_size(65_535);
+        let client =
+            grpc_compio::client::Grpc::new(grpc_compio::client::Channel::from_endpoint(endpoint));
+        download(&client).await;
+        assert!(download(&client).await >= 4 * 1024 * 1024 - 16 * 1024);
+        download(&client).await;
+        let seen = seen.borrow();
+        assert!(seen[2] > 4 * 65_535, "{seen:?}");
+    });
+}
+
 #[test]
 fn client_keepalive_and_bdp_pings_share_the_connection() {
     rt::test(|| async {

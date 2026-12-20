@@ -14,6 +14,7 @@ mod compression_client;
 mod compression_levels;
 mod compression_server;
 mod custom;
+mod events;
 mod h2_conformance;
 mod h2_limits;
 mod handshaker;
@@ -42,6 +43,8 @@ mod http3_server;
 mod tcp_options;
 #[cfg(feature = "tls")]
 mod tls;
+#[cfg(feature = "tls")]
+mod tls_edges;
 #[cfg(feature = "tls")]
 mod tls_security;
 #[cfg(feature = "tls")]

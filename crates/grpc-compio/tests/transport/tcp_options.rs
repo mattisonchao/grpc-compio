@@ -196,6 +196,18 @@ fn accepted_connections_take_the_listener_options() {
     });
 }
 
+/// Keep-alive with only its idle time set leaves the interval and the probe
+/// count as the system has them.
+#[test]
+fn keepalive_with_only_an_idle_time_keeps_the_system_interval_and_count() {
+    rt::test(|| async {
+        let options = dialed_with(|endpoint| endpoint.tcp_keepalive(Duration::from_secs(21))).await;
+        let (idle, interval, retries) = options.keepalive.expect("keep-alive is on");
+        assert_eq!(idle, Duration::from_secs(21));
+        assert!(interval > Duration::ZERO && retries > 0, "{options:?}");
+    });
+}
+
 #[test]
 fn dialed_connections_have_nodelay_and_no_keepalive_by_default() {
     rt::test(|| async {
