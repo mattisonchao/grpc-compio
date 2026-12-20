@@ -373,11 +373,13 @@ fn keepalive_keeps_a_connection_with_waiting_calls() {
         let h2 = connect(addr).await;
         let a = held(&h2).await;
         let b = held(&h2).await;
-        // Several keep-alive rounds pass while B waits; the client answers.
-        rt::sleep(300 * MS).await;
-        assert_eq!(started.get(), 1);
-        let pings = crate::wire::pings(&frames.borrow().from_server, false);
-        assert!(pings >= 2, "{pings} keep-alive PINGs while B waited");
+        // Keep-alive rounds pass while B waits (two PINGs, however slow
+        // the machine); the client answers them.
+        until("two keep-alive PINGs", || {
+            crate::wire::pings(&frames.borrow().from_server, false) >= 2
+        })
+        .await;
+        assert_eq!(started.get(), 1, "B still waits");
         assert_eq!(a.release(b"a").await.code(), Code::Ok);
         assert_eq!(b.release(b"b").await.code(), Code::Ok);
         server.shutdown().await;
@@ -443,19 +445,30 @@ async fn echo_call(channel: &Channel) -> Result<Vec<u8>, Status> {
         .map(|r| r.into_inner().data)
 }
 
-/// A server shedding past one running call, with a 100 ms pushback, and
-/// that one call held until 30 ms from now.
-async fn busy_for_30ms() -> (common::Running, Rc<Cell<usize>>) {
+/// A server shedding past one running call, with a 100 ms pushback. That
+/// call is running when this returns, and is held until the server has
+/// shed a call: the test's first attempt always finds the server busy,
+/// and a later one finds it free, however slow the machine (no timed
+/// window).
+async fn busy_until_a_call_is_shed() -> (common::Running, Rc<Cell<usize>>) {
     let (service, started) = counted_echo();
+    let events = Events::default();
     let shed = LoadShed::new()
         .concurrency_limit(1)
         .retry_pushback(Duration::from_millis(100));
-    let server = common::start(service, Server::builder().load_shed(shed)).await;
+    let server = Server::builder().load_shed(shed).observer(events.clone());
+    let server = common::start(service, server).await;
     let h2 = connect(server.addr).await;
     let held = held(&h2).await;
-    rt::sleep(10 * MS).await;
+    until("the held call runs", || started.get() == 1).await;
     rt::spawn(async move {
-        rt::sleep(30 * MS).await;
+        until("a call is shed", || {
+            let events = events.0.borrow();
+            events
+                .iter()
+                .any(|event| matches!(event, OverloadEvent::CallShed { .. }))
+        })
+        .await;
         assert_eq!(held.release(b"a").await.code(), Code::Ok);
         drop(h2);
     })
@@ -463,10 +476,19 @@ async fn busy_for_30ms() -> (common::Running, Rc<Cell<usize>>) {
     (server, started)
 }
 
+/// Waits until `done` says so, for at most 10 s.
+async fn until(what: &str, done: impl Fn() -> bool) {
+    let give_up = rt::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(rt::now() < give_up, "{what}: not within 10 s");
+        rt::sleep(MS).await;
+    }
+}
+
 #[test]
 fn a_retry_policy_listing_resource_exhausted_waits_out_the_pushback() {
     rt::test(|| async {
-        let (server, started) = busy_for_30ms().await;
+        let (server, started) = busy_until_a_call_is_shed().await;
         let channel = channel_with(
             &server,
             r#""retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.01s",
@@ -486,7 +508,7 @@ fn a_retry_policy_listing_resource_exhausted_waits_out_the_pushback() {
 #[test]
 fn a_policy_without_resource_exhausted_fails_a_shed_call_at_once() {
     rt::test(|| async {
-        let (server, started) = busy_for_30ms().await;
+        let (server, started) = busy_until_a_call_is_shed().await;
         let channel = channel_with(
             &server,
             r#""retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.01s",
@@ -503,7 +525,7 @@ fn a_policy_without_resource_exhausted_fails_a_shed_call_at_once() {
 #[test]
 fn hedging_sends_the_next_attempt_after_the_pushback() {
     rt::test(|| async {
-        let (server, started) = busy_for_30ms().await;
+        let (server, started) = busy_until_a_call_is_shed().await;
         let channel = channel_with(
             &server,
             r#""hedgingPolicy": {"maxAttempts": 3, "hedgingDelay": "5s",
