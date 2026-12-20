@@ -90,10 +90,10 @@ fn ack_nack_and_versions() {
         assert!(ack.node.is_none());
 
         // An invalid version is NACKed with the last good version; the
-        // watcher hears the error and keeps the old resource.
+        // watcher hears an ambient error and keeps the old resource.
         s.respond(LDS, "2", "b", vec![bad_listener("l1")]);
         match update(&mut w).await {
-            WatchUpdate::Error(e) => assert!(e.message().contains("no api_listener"), "{e}"),
+            WatchUpdate::AmbientError(e) => assert!(e.message().contains("no api_listener"), "{e}"),
             other => panic!("{other:?}"),
         }
         let nack = s.request().await;
@@ -133,7 +133,7 @@ fn does_not_exist() {
         let started = rt::now();
         assert!(matches!(
             update(&mut missing).await,
-            WatchUpdate::DoesNotExist
+            WatchUpdate::Error(e) if e.code() == Code::NotFound
         ));
         assert!(rt::now() - started >= DNE - Duration::from_millis(50));
 
@@ -144,7 +144,9 @@ fn does_not_exist() {
         resource(&mut l1).await;
         s.request().await;
         s.respond(LDS, "2", "b", vec![]);
-        assert!(matches!(update(&mut l1).await, WatchUpdate::DoesNotExist));
+        assert!(
+            matches!(update(&mut l1).await, WatchUpdate::Error(e) if e.code() == Code::NotFound)
+        );
         s.request().await;
 
         // Back again.
@@ -463,7 +465,7 @@ fn the_does_not_exist_timer_waits_for_the_connection() {
         s.request().await;
         assert!(matches!(
             update(&mut missing).await,
-            WatchUpdate::DoesNotExist
+            WatchUpdate::Error(e) if e.code() == Code::NotFound
         ));
         assert!(rt::now() - opened >= DNE - Duration::from_millis(50));
 
@@ -495,7 +497,7 @@ fn a_new_stream_restarts_the_timer_only_for_resources_without_data() {
         s.request().await;
         assert!(matches!(
             update(&mut missing).await,
-            WatchUpdate::DoesNotExist
+            WatchUpdate::Error(e) if e.code() == Code::NotFound
         ));
         // A whole timeout from the new stream, not the rest of the old one.
         assert!(rt::now() - restarted >= DNE - Duration::from_millis(50));

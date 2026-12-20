@@ -29,6 +29,7 @@ pub mod config;
 #[cfg(any(test, feature = "control-plane"))]
 pub mod control_plane;
 pub mod csds;
+mod env;
 // Entry points for the fuzz targets in `fuzz/`; never built otherwise.
 #[cfg(fuzzing)]
 #[doc(hidden)]

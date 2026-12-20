@@ -49,6 +49,8 @@ pub async fn fetch_client_status(
                 Ok(ClientResourceStatus::DoesNotExist) => "DOES_NOT_EXIST",
                 Ok(ClientResourceStatus::Acked) => "ACKED",
                 Ok(ClientResourceStatus::Nacked) => "NACKED",
+                Ok(ClientResourceStatus::ReceivedError) => "RECEIVED_ERROR",
+                Ok(ClientResourceStatus::Timeout) => "TIMEOUT",
                 _ => "UNKNOWN",
             };
             out.push(CsdsEntry {

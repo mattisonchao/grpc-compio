@@ -37,7 +37,7 @@ fn reports_each_resource() {
         // "missing" needs the does-not-exist timer.
         assert!(matches!(
             rt::timeout(WAIT, missing.next()).await.unwrap(),
-            Some(WatchUpdate::DoesNotExist)
+            Some(WatchUpdate::Error(e)) if e.code() == grpc_compio::Code::NotFound
         ));
 
         let listener_sock =
@@ -313,7 +313,9 @@ fn fetch_names_every_status() {
             (ClientResourceStatus::DoesNotExist as i32, "DOES_NOT_EXIST"),
             (ClientResourceStatus::Acked as i32, "ACKED"),
             (ClientResourceStatus::Nacked as i32, "NACKED"),
-            (ClientResourceStatus::Timeout as i32, "UNKNOWN"),
+            (ClientResourceStatus::ReceivedError as i32, "RECEIVED_ERROR"),
+            (ClientResourceStatus::Timeout as i32, "TIMEOUT"),
+            (ClientResourceStatus::Unknown as i32, "UNKNOWN"),
             (99, "UNKNOWN"),
         ];
         let response = ClientStatusResponse {

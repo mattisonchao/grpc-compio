@@ -105,6 +105,8 @@ A cluster whose transport socket is an `Http11ProxyUpstreamTransport` (gRFC A86)
 
 A resource the client can't use is rejected as a whole: the management server gets a NACK naming the field, and the last good version stays in use.
 
+Data errors follow gRFC A88 when `GRPC_EXPERIMENTAL_XDS_DATA_ERROR_HANDLING` is on (`true`, `yes` or `1`; off by default, as in C++): a deleted listener or cluster and an error the server reports for a resource (xRFC TP3) keep the cached resource and reach watchers as `WatchUpdate::AmbientError`, unless the bootstrap server lists `fail_on_data_errors`; `resource_timer_is_transient_error` makes the does-not-exist timer 30 s and `UNAVAILABLE`. Without the variable, a deleted listener or cluster is dropped (a `WatchUpdate::Error` with `NotFound`) unless the server lists `ignore_resource_deletion` (gRFC A53).
+
 Losing the management server doesn't fail calls (gRFC A57). Channels and xDS servers keep the configuration they have while the client reconnects, with backoff. A stream that fails before any response is an error that watchers see, with the reason. Channels and servers that have no configuration yet fail with that error. A stream that ends after a response is normal, and the client reconnects at once. The 15 s does-not-exist timer starts only once a subscription reaches the server, so a slow connection never makes a resource look missing.
 
 ## Watching resources yourself
@@ -120,8 +122,10 @@ let mut watch = client.watch::<Cluster>("my-cluster");
 while let Some(update) = watch.next().await {
     match update {
         WatchUpdate::Resource(cluster) => println!("{:?}", cluster.lb_policy),
-        WatchUpdate::DoesNotExist => println!("gone"),
-        WatchUpdate::Error(e) => println!("still using the last version: {e}"),
+        // gRFC A88: stop using the resource (NotFound: it does not exist).
+        WatchUpdate::Error(e) => println!("unusable ({:?}): {e}", e.code()),
+        // The resource received earlier stays in use.
+        WatchUpdate::AmbientError(e) => println!("still using the last version: {e}"),
         _ => {}
     }
 }

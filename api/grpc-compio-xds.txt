@@ -141,14 +141,18 @@ pub fn grpc_compio_xds::bootstrap::ServerConfig::hash<__H: core::hash::Hasher>(&
 impl core::marker::StructuralPartialEq for grpc_compio_xds::bootstrap::ServerConfig
 pub const grpc_compio_xds::bootstrap::BOOTSTRAP_CONFIG_ENV: &str
 pub const grpc_compio_xds::bootstrap::BOOTSTRAP_FILE_ENV: &str
+pub const grpc_compio_xds::bootstrap::FEATURE_FAIL_ON_DATA_ERRORS: &str
 pub const grpc_compio_xds::bootstrap::FEATURE_IGNORE_RESOURCE_DELETION: &str
+pub const grpc_compio_xds::bootstrap::FEATURE_RESOURCE_TIMER_IS_TRANSIENT_ERROR: &str
 pub const grpc_compio_xds::bootstrap::FEATURE_TRUSTED_XDS_SERVER: &str
 pub mod grpc_compio_xds::client
 #[non_exhaustive] pub enum grpc_compio_xds::client::ResourceStatus
 pub grpc_compio_xds::client::ResourceStatus::Acked
 pub grpc_compio_xds::client::ResourceStatus::DoesNotExist
 pub grpc_compio_xds::client::ResourceStatus::Nacked
+pub grpc_compio_xds::client::ResourceStatus::ReceivedError
 pub grpc_compio_xds::client::ResourceStatus::Requested
+pub grpc_compio_xds::client::ResourceStatus::Timeout
 impl core::clone::Clone for grpc_compio_xds::client::ResourceStatus
 pub fn grpc_compio_xds::client::ResourceStatus::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_xds::client::ResourceStatus
@@ -159,7 +163,7 @@ pub fn grpc_compio_xds::client::ResourceStatus::fmt(&self, &mut core::fmt::Forma
 impl core::marker::Copy for grpc_compio_xds::client::ResourceStatus
 impl core::marker::StructuralPartialEq for grpc_compio_xds::client::ResourceStatus
 #[non_exhaustive] pub enum grpc_compio_xds::client::WatchUpdate<T>
-pub grpc_compio_xds::client::WatchUpdate::DoesNotExist
+pub grpc_compio_xds::client::WatchUpdate::AmbientError(grpc_compio_xds::client::XdsError)
 pub grpc_compio_xds::client::WatchUpdate::Error(grpc_compio_xds::client::XdsError)
 pub grpc_compio_xds::client::WatchUpdate::Resource(alloc::rcs::rc::Rc<T>)
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_xds::client::WatchUpdate<T>
@@ -211,8 +215,9 @@ impl core::clone::Clone for grpc_compio_xds::client::XdsClientBuilder
 pub fn grpc_compio_xds::client::XdsClientBuilder::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_xds::client::XdsClientBuilder
 pub fn grpc_compio_xds::client::XdsClientBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio_xds::client::XdsError(_)
+pub struct grpc_compio_xds::client::XdsError
 impl grpc_compio_xds::client::XdsError
+pub fn grpc_compio_xds::client::XdsError::code(&self) -> grpc_compio::status::Code
 pub fn grpc_compio_xds::client::XdsError::message(&self) -> &str
 impl core::clone::Clone for grpc_compio_xds::client::XdsError
 pub fn grpc_compio_xds::client::XdsError::clone(&self) -> Self

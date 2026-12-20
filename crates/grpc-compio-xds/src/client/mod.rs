@@ -18,8 +18,8 @@
 //! while let Some(update) = watch.next().await {
 //!     match update {
 //!         WatchUpdate::Resource(listener) => println!("{listener:?}"),
-//!         WatchUpdate::DoesNotExist => println!("no such listener"),
-//!         WatchUpdate::Error(e) => println!("xDS error: {e}"),
+//!         WatchUpdate::Error(e) => println!("no listener: {e}"),
+//!         WatchUpdate::AmbientError(e) => println!("still using the last one: {e}"),
 //!         _ => {}
 //!     }
 //! }

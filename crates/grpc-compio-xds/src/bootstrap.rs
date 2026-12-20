@@ -35,11 +35,30 @@ pub const BOOTSTRAP_FILE_ENV: &str = "GRPC_XDS_BOOTSTRAP";
 /// when [`BOOTSTRAP_FILE_ENV`] is unset.
 pub const BOOTSTRAP_CONFIG_ENV: &str = "GRPC_XDS_BOOTSTRAP_CONFIG";
 
-/// The server feature that keeps resources the server stops sending, instead
-/// of treating them as deleted ([gRFC A53]).
+/// The server feature that keeps listeners and clusters the server stops
+/// sending, instead of treating them as deleted ([gRFC A53]). Honored unless
+/// `GRPC_EXPERIMENTAL_XDS_DATA_ERROR_HANDLING` is on: then [gRFC A88] keeps
+/// them by default, and [`FEATURE_FAIL_ON_DATA_ERRORS`] asks for the opposite.
 ///
 /// [gRFC A53]: https://github.com/grpc/proposal/blob/master/A53-xds-ignore-resource-deletion.md
+/// [gRFC A88]: https://github.com/grpc/proposal/blob/master/A88-xds-data-error-handling.md
 pub const FEATURE_IGNORE_RESOURCE_DELETION: &str = "ignore_resource_deletion";
+/// The server feature that drops a cached resource on a data error (a
+/// rejected update, a deletion, or a `NOT_FOUND` or `PERMISSION_DENIED`
+/// error from the server), so calls fail rather than keep using it
+/// ([gRFC A88]). Without it, data errors keep the cached resource. Read only
+/// when `GRPC_EXPERIMENTAL_XDS_DATA_ERROR_HANDLING` is on.
+///
+/// [gRFC A88]: https://github.com/grpc/proposal/blob/master/A88-xds-data-error-handling.md
+pub const FEATURE_FAIL_ON_DATA_ERRORS: &str = "fail_on_data_errors";
+/// The server feature saying the server reports missing resources itself
+/// (xRFC TP3), so the resource timer only catches a slow server: it waits
+/// twice as long and reports `UNAVAILABLE` rather than `NOT_FOUND`
+/// ([gRFC A88]). Read only when `GRPC_EXPERIMENTAL_XDS_DATA_ERROR_HANDLING` is
+/// on.
+///
+/// [gRFC A88]: https://github.com/grpc/proposal/blob/master/A88-xds-data-error-handling.md
+pub const FEATURE_RESOURCE_TIMER_IS_TRANSIENT_ERROR: &str = "resource_timer_is_transient_error";
 /// The server feature that marks a server as trusted ([gRFC A81]).
 ///
 /// [gRFC A81]: https://github.com/grpc/proposal/blob/master/A81-xds-authority-rewriting.md
@@ -111,7 +130,7 @@ pub struct ServerConfig {
     /// bootstrap's `channel_creds`.
     pub channel_creds: ChannelCreds,
     /// The server features the bootstrap lists, such as
-    /// [`FEATURE_IGNORE_RESOURCE_DELETION`].
+    /// [`FEATURE_FAIL_ON_DATA_ERRORS`].
     pub server_features: Vec<String>,
 }
 
@@ -130,7 +149,9 @@ impl ServerConfig {
         self.server_features.iter().any(|f| f == feature)
     }
 
-    /// Whether resources this server stops sending are kept ([gRFC A53]).
+    /// Whether listeners and clusters this server stops sending are kept
+    /// ([gRFC A53]). Honored unless `GRPC_EXPERIMENTAL_XDS_DATA_ERROR_HANDLING`
+    /// is on (gRFC A88).
     ///
     /// [gRFC A53]: https://github.com/grpc/proposal/blob/master/A53-xds-ignore-resource-deletion.md
     pub fn is_resource_deletion_ignored(&self) -> bool {
@@ -630,9 +651,10 @@ mod tests {
         .unwrap();
         assert_eq!(b.servers.len(), 2);
         assert_eq!(b.servers[0].channel_creds, ChannelCreds::Insecure);
+        assert!(b.servers[0].has_feature("ignore_resource_deletion"));
         assert!(b.servers[0].is_resource_deletion_ignored());
         assert!(b.servers[0].has_feature("xds_v3"));
-        assert!(!b.servers[1].is_resource_deletion_ignored());
+        assert!(!b.servers[1].has_feature("ignore_resource_deletion"));
         assert!(!b.servers[0].is_trusted_xds_server());
         assert!(b.servers[1].is_trusted_xds_server());
         assert_eq!(b.node.id, "n1");

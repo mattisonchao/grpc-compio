@@ -82,6 +82,8 @@ fn generic(d: ResourceDump, exclude_contents: bool) -> GenericXdsConfig {
         ResourceStatus::DoesNotExist => ClientResourceStatus::DoesNotExist,
         ResourceStatus::Acked => ClientResourceStatus::Acked,
         ResourceStatus::Nacked => ClientResourceStatus::Nacked,
+        ResourceStatus::ReceivedError => ClientResourceStatus::ReceivedError,
+        ResourceStatus::Timeout => ClientResourceStatus::Timeout,
     };
     GenericXdsConfig {
         xds_config: d
