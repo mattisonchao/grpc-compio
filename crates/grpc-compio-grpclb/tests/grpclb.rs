@@ -31,6 +31,11 @@ use grpc_compio_grpclb::pb::{
 use grpc_compio_grpclb::{GrpclbPolicy, LB_TOKEN_HEADER};
 use serde_json::json;
 
+/// grpc-compio's fake DNS server, for the SRV records of gRFC A5.
+#[allow(dead_code)]
+#[path = "../../grpc-compio/tests/common/dns.rs"]
+mod dns;
+
 #[derive(Clone, PartialEq, prost::Message)]
 struct Ask {}
 
@@ -780,6 +785,41 @@ fn a_refusing_balancer_is_asked_again_with_backoff() {
         w.lb.refuse.set(false);
         until(&c, "a").await;
         assert_eq!(pick(&c).await, "a ta");
+        w.stop_all();
+    });
+}
+
+#[test]
+fn balancers_come_from_dns_srv_records() {
+    use grpc_compio::client::resolver::ResolverRegistry;
+
+    rt::test(|| async {
+        let w = World::start().await;
+        w.lb.greet(vec![server_list(&[E::B(w.a, "ta")])]);
+        // gRFC A5: `_grpclb._tcp.<host>` names the balancer; the host's own
+        // address is the fallback backend.
+        let dns = dns::FakeDns::start().await;
+        dns.ip("svc.test", w.fallback.ip())
+            .srv("_grpclb._tcp.svc.test", "lb.test", w.lb_addr.port())
+            .ip("lb.test", w.lb_addr.ip());
+        let mut registry = Registry::default();
+        registry.register(policy());
+        let policy = Policy::from_json_with(&registry, r#"[{"grpclb": {}}]"#).unwrap();
+        let target = format!("dns://{}/svc.test:{}", dns.addr(), w.fallback.port());
+        let channel =
+            Channel::from_target_with(&target, &ResolverRegistry::default(), policy, |e| {
+                e.dns_srv_queries(true)
+            })
+            .unwrap();
+        let c = Client::new(channel);
+        until(&c, "a").await;
+        assert_eq!(pick(&c).await, "a ta");
+        // Without SRV queries, no balancer: the host's address, in fallback.
+        let policy = Policy::from_json_with(&registry, r#"[{"grpclb": {}}]"#).unwrap();
+        let channel =
+            Channel::from_target_with(&target, &ResolverRegistry::default(), policy, |e| e)
+                .unwrap();
+        assert_eq!(pick(&Client::new(channel)).await, "fallback");
         w.stop_all();
     });
 }

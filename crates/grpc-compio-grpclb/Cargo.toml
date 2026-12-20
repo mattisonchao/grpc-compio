@@ -28,4 +28,7 @@ grpc-compio-build.workspace = true
 workspace = true
 
 [dev-dependencies]
+grpc-compio = { workspace = true, features = ["default", "dns-records"] }
+hickory-proto.workspace = true
 http.workspace = true
+tokio = { workspace = true, features = ["io-util"] }

@@ -1208,15 +1208,17 @@ dependencies = [
 
 [[package]]
 name = "grpc-compio-grpclb"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "futures-core",
  "grpc-compio",
  "grpc-compio-build",
+ "hickory-proto",
  "http",
  "prost",
  "prost-types",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
