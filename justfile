@@ -33,6 +33,11 @@ build:
 check-default:
     cargo check --workspace --all-targets
 
+# `cargo check` under compio-sim; the msrv job runs it too.
+sim-check-default:
+    RUSTFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        cargo check --workspace --all-targets --features {{sim_features}}
+
 # Lint with clippy, warnings as errors.
 lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings

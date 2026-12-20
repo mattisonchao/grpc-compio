@@ -5,7 +5,7 @@ members = ["benches", "crates/grpc-compio", "crates/grpc-compio-build", "crates/
 [workspace.package]
 version = "0.7.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.95"
 license = "Apache-2.0"
 repository = "https://github.com/mattisonchao/grpc-compio"
 keywords = ["grpc", "rpc", "compio", "io-uring", "thread-per-core"]

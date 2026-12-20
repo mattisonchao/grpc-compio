@@ -11,7 +11,7 @@ the private flow in [SECURITY.md](SECURITY.md), never a public issue.
 
 ## Build and test
 
-You need stable Rust (1.88 or newer; `rust-toolchain.toml` picks stable) and
+You need stable Rust (1.95 or newer; `rust-toolchain.toml` picks stable) and
 [`just`](https://github.com/casey/just). Every task is a recipe; `just` lists
 them. The main ones:
 

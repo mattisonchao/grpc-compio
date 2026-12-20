@@ -111,19 +111,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: just features-check
 
+  # The MSRV, as Cargo.toml's rust-version. RUSTUP_TOOLCHAIN overrides
+  # rust-toolchain.toml (channel = stable), which would otherwise build this
+  # job with the newest stable and hide an MSRV break.
   msrv:
-    name: msrv (1.88)
+    name: msrv (1.95)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: "1.95"
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.88
+      - uses: dtolnay/rust-toolchain@1.95
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.40.0
       - uses: Swatinem/rust-cache@v2
       - run: just check-default
+      - run: just sim-check-default
+      - run: rustc --version && rustc --version | grep -q "^rustc 1\.95\."
 
   polling:
     name: compio polling driver

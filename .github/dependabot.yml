@@ -31,7 +31,7 @@ updates:
     schedule:
       interval: weekly
     ignore:
-      # Its tag is the toolchain under test (the MSRV, 1.88), not an action version.
+      # Its tag is the toolchain under test (the MSRV, 1.95), not an action version.
       - dependency-name: "dtolnay/rust-toolchain"
     groups:
       github-actions:

@@ -19,7 +19,7 @@ body:
     attributes:
       label: Platform
       description: OS, kernel version and architecture; the Rust version (`rustc -V`).
-      placeholder: Linux 6.8 x86_64, rustc 1.88.0
+      placeholder: Linux 6.8 x86_64, rustc 1.95.0
     validations:
       required: true
   - type: dropdown

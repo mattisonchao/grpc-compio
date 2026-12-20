@@ -28,7 +28,7 @@ removal, rename or changed default and what to use instead.
 
 ## Minimum supported Rust version
 
-The MSRV is **Rust 1.88**, checked in CI. It is raised only in a minor
+The MSRV is **Rust 1.95**, checked in CI. It is raised only in a minor
 release, never in a patch, and the release notes say so under Upgrading.
 
 ## Companion crates
