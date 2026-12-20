@@ -14,15 +14,18 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use grpc_compio::authz::{
-    AuthorizationPolicy, Cidr, HeaderMatch, Permission, Principal, Rule, StringMatch,
+    AuditCondition, AuditLogger, AuthorizationPolicy, Cidr, HeaderMatch, Permission, Principal,
+    Rule, StringMatch, create_audit_logger,
 };
 use prost::Message;
 
 use crate::pb::envoy::config::core::v3 as core_pb;
 use crate::pb::envoy::config::rbac::v3 as rbac_pb;
 use crate::pb::envoy::extensions::filters::http::rbac::v3 as filter_pb;
+use crate::pb::udpa::r#type::v1 as udpa_type;
+use crate::pb::xds::r#type::v3 as xds_type;
 use crate::resource::matcher::{self, HeaderMatcher, StringMatcher};
-use crate::resource::{VResult, ValidationError, bail};
+use crate::resource::{VResult, ValidationError, bail, decode_msg, struct_json, type_name};
 
 /// The type of the filter's config.
 pub(crate) const RBAC_TYPE: &str = "envoy.extensions.filters.http.rbac.v3.RBAC";
@@ -88,7 +91,10 @@ fn validate_config(config: &filter_pb::Rbac, filter_name: &str) -> VResult<RbacC
         let policy = &rules.policies[name];
         translated.push(policy_rule(name, policy).map_err(|e| e.at(format!("policy {name:?}")))?);
     }
-    let policy = AuthorizationPolicy::new(filter_name);
+    let mut policy = AuthorizationPolicy::new(filter_name);
+    if let Some(options) = &rules.audit_logging_options {
+        policy = audit_logging(options, policy).map_err(|e| e.at("audit_logging_options"))?;
+    }
     let policy = match action {
         rbac_pb::rbac::Action::Log => return Ok(RbacConfig::default()),
         rbac_pb::rbac::Action::Allow => translated
@@ -97,8 +103,9 @@ fn validate_config(config: &filter_pb::Rbac, filter_name: &str) -> VResult<RbacC
         rbac_pb::rbac::Action::Deny => translated
             .into_iter()
             .fold(policy, AuthorizationPolicy::deny_rule)
+            // Unnamed, so audit loggers see no matched rule (as C++).
             .allow_rule(
-                Rule::new("everything else")
+                Rule::new("")
                     .principal(Principal::Any)
                     .permission(Permission::Any),
             ),
@@ -107,6 +114,85 @@ fn validate_config(config: &filter_pb::Rbac, filter_name: &str) -> VResult<RbacC
         policy: Some(Arc::new(policy)),
         source: Vec::new(),
     })
+}
+
+/// The type of the built-in stdout audit logger's config.
+const STDOUT_AUDIT_LOG_TYPE: &str = "envoy.extensions.rbac.audit_loggers.stream.v3.StdoutAuditLog";
+
+/// Adds the audit condition and loggers of `options` to `policy` (gRFC A59),
+/// as C++'s `XdsAuditLoggerRegistry` does: `StdoutAuditLog` is the built-in
+/// `stdout_logger`; a logger in a `TypedStruct` is the registered factory
+/// named by the last part of its type URL, with the struct as its config.
+/// Any other logger, or one no factory has, is skipped when optional and
+/// invalid otherwise; a config its factory refuses is always invalid.
+fn audit_logging(
+    options: &rbac_pb::rbac::AuditLoggingOptions,
+    policy: AuthorizationPolicy,
+) -> VResult<AuthorizationPolicy> {
+    use rbac_pb::rbac::audit_logging_options::AuditCondition as Pb;
+    let condition = match Pb::try_from(options.audit_condition) {
+        Ok(Pb::None) => AuditCondition::None,
+        Ok(Pb::OnDeny) => AuditCondition::OnDeny,
+        Ok(Pb::OnAllow) => AuditCondition::OnAllow,
+        Ok(Pb::OnDenyAndAllow) => AuditCondition::OnDenyAndAllow,
+        Err(_) => bail!(
+            "audit_condition: invalid audit condition {}",
+            options.audit_condition
+        ),
+    };
+    let mut policy = policy.audit_condition(condition);
+    for (i, config) in options.logger_configs.iter().enumerate() {
+        let at = |e: ValidationError| e.at(format!("logger_configs[{i}]"));
+        if let Some(logger) = audit_logger(config).map_err(at)? {
+            policy = policy.audit_logger(logger);
+        }
+    }
+    Ok(policy)
+}
+
+/// One audit logger: `None` when it is unsupported and optional.
+fn audit_logger(
+    config: &rbac_pb::rbac::audit_logging_options::AuditLoggerConfig,
+) -> VResult<Option<Arc<dyn AuditLogger>>> {
+    let Some(any) = config
+        .audit_logger
+        .as_ref()
+        .and_then(|e| e.typed_config.as_ref())
+    else {
+        bail!("audit_logger: no typed_config");
+    };
+    // The registered type and its config; a type that isn't built in and
+    // isn't in a TypedStruct can't name a factory.
+    let (name, json) = match type_name(&any.type_url) {
+        STDOUT_AUDIT_LOG_TYPE => ("stdout_logger", serde_json::Map::new()),
+        "xds.type.v3.TypedStruct" => {
+            let ts: xds_type::TypedStruct = decode_msg(&any.value, "TypedStruct")?;
+            let json = ts.value.as_ref().map(struct_json).unwrap_or_default();
+            return registered(type_name(&ts.type_url), &json, config.is_optional);
+        }
+        "udpa.type.v1.TypedStruct" => {
+            let ts: udpa_type::TypedStruct = decode_msg(&any.value, "TypedStruct")?;
+            let json = ts.value.as_ref().map(struct_json).unwrap_or_default();
+            return registered(type_name(&ts.type_url), &json, config.is_optional);
+        }
+        _ if config.is_optional => return Ok(None),
+        other => bail!("unsupported audit logger type {other}"),
+    };
+    registered(name, &json, config.is_optional)
+}
+
+/// The logger of the registered factory `name`; `None` when no factory has
+/// that name and the logger is optional.
+fn registered(
+    name: &str,
+    json: &serde_json::Map<String, serde_json::Value>,
+    optional: bool,
+) -> VResult<Option<Arc<dyn AuditLogger>>> {
+    match create_audit_logger(name, json).map_err(|e| ValidationError::new(e.to_string()))? {
+        Some(logger) => Ok(Some(logger)),
+        None if optional => Ok(None),
+        None => bail!("unsupported audit logger type {name}"),
+    }
 }
 
 fn policy_rule(name: &str, policy: &rbac_pb::Policy) -> VResult<Rule> {
@@ -1055,6 +1141,302 @@ mod tests {
         .encode_to_vec();
         let err = validate_per_route(&bytes, "r").unwrap_err();
         assert!(err.message().contains("matcher is not supported"), "{err}");
+    }
+
+    // --- Audit logging (gRFC A59) -------------------------------------------
+
+    use grpc_compio::authz::{AuditContext, AuditLoggerFactory, register_audit_logger_factory};
+    use std::sync::Mutex;
+
+    type Seen = Arc<Mutex<Vec<(String, Option<String>, bool, String)>>>;
+
+    /// Records each decision with its config's `tag`.
+    struct Tagged(Seen, String);
+
+    impl AuditLogger for Tagged {
+        fn log(&self, c: &AuditContext<'_>) {
+            self.0.lock().unwrap().push((
+                c.rpc_method().to_owned(),
+                c.matched_rule().map(str::to_owned),
+                c.is_authorized(),
+                self.1.clone(),
+            ));
+        }
+    }
+
+    /// Builds `Tagged` loggers; a config without a string `tag` is refused.
+    struct TaggedFactory(Seen, &'static str);
+
+    impl AuditLoggerFactory for TaggedFactory {
+        fn name(&self) -> &str {
+            self.1
+        }
+
+        fn create(
+            &self,
+            config: &serde_json::Map<String, serde_json::Value>,
+        ) -> Result<Arc<dyn AuditLogger>, Box<dyn std::error::Error + Send + Sync>> {
+            match config.get("tag") {
+                Some(serde_json::Value::String(tag)) => {
+                    Ok(Arc::new(Tagged(self.0.clone(), tag.clone())))
+                }
+                _ => Err("no tag".into()),
+            }
+        }
+    }
+
+    fn tag_struct(tag: Option<&str>) -> Option<prost_types::Struct> {
+        Some(prost_types::Struct {
+            fields: tag
+                .map(|tag| {
+                    (
+                        "tag".to_owned(),
+                        prost_types::Value {
+                            kind: Some(prost_types::value::Kind::StringValue(tag.into())),
+                        },
+                    )
+                })
+                .into_iter()
+                .collect(),
+        })
+    }
+
+    fn logger(
+        any: prost_types::Any,
+        optional: bool,
+    ) -> rbac_pb::rbac::audit_logging_options::AuditLoggerConfig {
+        rbac_pb::rbac::audit_logging_options::AuditLoggerConfig {
+            audit_logger: Some(core_pb::TypedExtensionConfig {
+                name: "logger".into(),
+                typed_config: Some(any),
+            }),
+            is_optional: optional,
+        }
+    }
+
+    fn xds_struct(type_name: &str, tag: Option<&str>) -> prost_types::Any {
+        crate::resource::testutil::any(
+            "xds.type.v3.TypedStruct",
+            &xds_type::TypedStruct {
+                type_url: format!("type.googleapis.com/{type_name}"),
+                value: tag_struct(tag),
+            },
+        )
+    }
+
+    fn udpa_struct(type_name: &str, tag: Option<&str>) -> prost_types::Any {
+        crate::resource::testutil::any(
+            "udpa.type.v1.TypedStruct",
+            &udpa_type::TypedStruct {
+                type_url: format!("type.googleapis.com/{type_name}"),
+                value: tag_struct(tag),
+            },
+        )
+    }
+
+    fn stdout() -> prost_types::Any {
+        prost_types::Any {
+            type_url: format!("type.googleapis.com/{STDOUT_AUDIT_LOG_TYPE}"),
+            value: Vec::new(),
+        }
+    }
+
+    fn audited(
+        action: rbac_pb::rbac::Action,
+        condition: i32,
+        loggers: Vec<rbac_pb::rbac::audit_logging_options::AuditLoggerConfig>,
+    ) -> VResult<RbacConfig> {
+        let bytes = filter_pb::Rbac {
+            rules: Some(rbac_pb::Rbac {
+                action: action as i32,
+                policies: [(
+                    "p".to_owned(),
+                    policy(vec![path_perm("/a.S/Hit")], vec![any_principal()]),
+                )]
+                .into(),
+                audit_logging_options: Some(rbac_pb::rbac::AuditLoggingOptions {
+                    audit_condition: condition,
+                    logger_configs: loggers,
+                }),
+            }),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        validate_filter(&bytes, "authz")
+    }
+
+    const ON_DENY_AND_ALLOW: i32 = 3;
+
+    /// TypedStruct loggers come from the registry with their struct as
+    /// config; StdoutAuditLog is the built-in stdout logger. A DENY config's
+    /// "the rest is allowed" names no rule.
+    #[test]
+    fn audit_loggers_from_the_registry() {
+        use rbac_pb::rbac::Action;
+        let seen = Seen::default();
+        register_audit_logger_factory(TaggedFactory(seen.clone(), "xds_rbac_tests.Tagged"));
+        let take = || std::mem::take(&mut *seen.lock().unwrap());
+
+        let deny = audited(
+            Action::Deny,
+            ON_DENY_AND_ALLOW,
+            vec![
+                logger(xds_struct("xds_rbac_tests.Tagged", Some("xds")), false),
+                logger(udpa_struct("xds_rbac_tests.Tagged", Some("udpa")), false),
+                logger(stdout(), false),
+            ],
+        )
+        .unwrap();
+        assert!(!allowed(&deny, "/a.S/Hit", &[]));
+        assert!(allowed(&deny, "/a.S/Miss", &[]));
+        let hit = |tag: &str| {
+            (
+                "/a.S/Hit".to_owned(),
+                Some("p".to_owned()),
+                false,
+                tag.to_owned(),
+            )
+        };
+        let miss = |tag: &str| ("/a.S/Miss".to_owned(), None, true, tag.to_owned());
+        assert_eq!(take(), [hit("xds"), hit("udpa"), miss("xds"), miss("udpa")]);
+
+        // ON_ALLOW on an ALLOW config: only what a policy matches.
+        let allow = audited(
+            Action::Allow,
+            2,
+            vec![logger(
+                xds_struct("xds_rbac_tests.Tagged", Some("a")),
+                false,
+            )],
+        )
+        .unwrap();
+        assert!(allowed(&allow, "/a.S/Hit", &[]));
+        assert!(!allowed(&allow, "/a.S/Miss", &[]));
+        assert_eq!(
+            take(),
+            [(
+                "/a.S/Hit".to_owned(),
+                Some("p".to_owned()),
+                true,
+                "a".to_owned()
+            )]
+        );
+
+        // NONE, and ON_DENY.
+        let none = audited(
+            Action::Allow,
+            0,
+            vec![logger(
+                xds_struct("xds_rbac_tests.Tagged", Some("n")),
+                false,
+            )],
+        )
+        .unwrap();
+        assert!(allowed(&none, "/a.S/Hit", &[]));
+        assert!(!allowed(&none, "/a.S/Miss", &[]));
+        let on_deny = audited(
+            Action::Allow,
+            1,
+            vec![logger(
+                xds_struct("xds_rbac_tests.Tagged", Some("d")),
+                false,
+            )],
+        )
+        .unwrap();
+        assert!(allowed(&on_deny, "/a.S/Hit", &[]));
+        assert!(!allowed(&on_deny, "/a.S/Miss", &[]));
+        assert_eq!(
+            take(),
+            [("/a.S/Miss".to_owned(), None, false, "d".to_owned())]
+        );
+    }
+
+    /// Unsupported loggers: skipped when optional, refused otherwise. A
+    /// config the factory refuses is refused even when optional.
+    #[test]
+    fn unsupported_audit_loggers() {
+        use rbac_pb::rbac::Action;
+        register_audit_logger_factory(TaggedFactory(Seen::default(), "xds_rbac_tests.Picky"));
+        let refused = |loggers, condition| match audited(Action::Allow, condition, loggers) {
+            Ok(_) => panic!("accepted"),
+            Err(e) => e.to_string(),
+        };
+        let other = || {
+            crate::resource::testutil::any(
+                "google.protobuf.Struct",
+                &prost_types::Struct::default(),
+            )
+        };
+        // Skipped when optional.
+        for any in [
+            other(),
+            xds_struct("xds_rbac_tests.Unknown", None),
+            udpa_struct("xds_rbac_tests.Unknown", None),
+        ] {
+            audited(Action::Allow, ON_DENY_AND_ALLOW, vec![logger(any, true)]).unwrap();
+        }
+        let message = refused(vec![logger(other(), false)], ON_DENY_AND_ALLOW);
+        assert!(
+            message.contains("unsupported audit logger type google.protobuf.Struct"),
+            "{message}"
+        );
+        let message = refused(
+            vec![logger(xds_struct("xds_rbac_tests.Unknown", None), false)],
+            ON_DENY_AND_ALLOW,
+        );
+        assert!(
+            message.contains("unsupported audit logger type xds_rbac_tests.Unknown"),
+            "{message}"
+        );
+        let message = refused(
+            vec![logger(xds_struct("xds_rbac_tests.Picky", None), true)],
+            ON_DENY_AND_ALLOW,
+        );
+        assert!(message.contains("refused its config: no tag"), "{message}");
+        let message = refused(vec![], 9);
+        assert!(message.contains("invalid audit condition 9"), "{message}");
+        let no_config = rbac_pb::rbac::audit_logging_options::AuditLoggerConfig {
+            audit_logger: Some(core_pb::TypedExtensionConfig::default()),
+            is_optional: true,
+        };
+        let message = refused(vec![no_config], ON_DENY_AND_ALLOW);
+        assert!(message.contains("no typed_config"), "{message}");
+        let bad_struct = prost_types::Any {
+            type_url: "type.googleapis.com/xds.type.v3.TypedStruct".into(),
+            value: vec![0xff],
+        };
+        let message = refused(vec![logger(bad_struct, true)], ON_DENY_AND_ALLOW);
+        assert!(message.contains("cannot decode TypedStruct"), "{message}");
+    }
+
+    #[test]
+    fn structs_become_json() {
+        use prost_types::value::Kind;
+        let value = |kind| prost_types::Value { kind: Some(kind) };
+        let s = prost_types::Struct {
+            fields: [
+                ("n".to_owned(), value(Kind::NumberValue(1.5))),
+                ("inf".to_owned(), value(Kind::NumberValue(f64::INFINITY))),
+                ("s".to_owned(), value(Kind::StringValue("x".into()))),
+                ("b".to_owned(), value(Kind::BoolValue(true))),
+                ("null".to_owned(), value(Kind::NullValue(0))),
+                ("unset".to_owned(), prost_types::Value { kind: None }),
+                (
+                    "list".to_owned(),
+                    value(Kind::ListValue(prost_types::ListValue {
+                        values: vec![value(Kind::StructValue(prost_types::Struct::default()))],
+                    })),
+                ),
+            ]
+            .into(),
+        };
+        assert_eq!(
+            serde_json::Value::Object(struct_json(&s)),
+            serde_json::json!({
+                "n": 1.5, "inf": null, "s": "x", "b": true, "null": null, "unset": null,
+                "list": [{}]
+            })
+        );
     }
 }
 

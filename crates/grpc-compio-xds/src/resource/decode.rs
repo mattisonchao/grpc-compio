@@ -97,3 +97,25 @@ fn record_fuzz_seed(bytes: &[u8], what: &str) {
     std::fs::create_dir_all(&dir).expect("create the seed directory");
     std::fs::write(dir.join(format!("{:016x}", hasher.finish())), input).expect("write a seed");
 }
+
+/// A protobuf `Struct` as a JSON object. A number that isn't finite
+/// becomes `null`, as JSON has no such numbers.
+pub(crate) fn struct_json(s: &prost_types::Struct) -> serde_json::Map<String, serde_json::Value> {
+    s.fields
+        .iter()
+        .map(|(key, value)| (key.clone(), value_json(value)))
+        .collect()
+}
+
+fn value_json(value: &prost_types::Value) -> serde_json::Value {
+    use prost_types::value::Kind;
+    use serde_json::Value as J;
+    match &value.kind {
+        None | Some(Kind::NullValue(_)) => J::Null,
+        Some(Kind::NumberValue(n)) => serde_json::Number::from_f64(*n).map_or(J::Null, J::Number),
+        Some(Kind::StringValue(s)) => J::String(s.clone()),
+        Some(Kind::BoolValue(b)) => J::Bool(*b),
+        Some(Kind::StructValue(s)) => J::Object(struct_json(s)),
+        Some(Kind::ListValue(l)) => J::Array(l.values.iter().map(value_json).collect()),
+    }
+}

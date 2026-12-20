@@ -35,7 +35,7 @@ pub use route::RouteConfiguration;
 
 pub(crate) type VResult<T> = Result<T, ValidationError>;
 pub(crate) use self::decode::{
-    check_config_source, decode_msg, duration, extension_type, per_million, type_name,
+    check_config_source, decode_msg, duration, extension_type, per_million, struct_json, type_name,
 };
 pub use self::error::ValidationError;
 pub(crate) use self::macros::bail;

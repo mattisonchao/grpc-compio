@@ -60,7 +60,10 @@ pub(super) fn check_all(
             let matched_rule = match &decision {
                 Decision::Allow { rule } => Some(rule.as_str()),
                 Decision::Deny { rule } => rule.as_deref(),
-            };
+            }
+            // An unnamed rule (an xDS DENY config's catch-all) is no rule to
+            // report: C++ gives "" for both.
+            .filter(|rule| !rule.is_empty());
             let context = AuditContext {
                 rpc_method: facts.path,
                 principal: principal.as_deref(),
