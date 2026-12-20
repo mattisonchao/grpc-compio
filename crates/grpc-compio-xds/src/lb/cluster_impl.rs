@@ -409,7 +409,9 @@ impl EndpointPicker for Picker {
                         .entry(category.clone())
                         .or_default() += 1;
                 }
-                return PickResult::Fail(Status::unavailable(format!(
+                // A drop, not a failure: wait-for-ready calls fail too, as in
+                // C++ (xds_cluster_impl.cc returns PickResult::Drop).
+                return PickResult::Drop(Status::unavailable(format!(
                     "call dropped by load balancing policy: {category}"
                 )));
             }
@@ -423,8 +425,9 @@ impl EndpointPicker for Picker {
                             .uncategorized_drops
                             .set(self.load.uncategorized_drops.get() + 1);
                     }
-                    // The child's tracker is dropped: the call never ran.
-                    return PickResult::Fail(Status::unavailable(format!(
+                    // The child's tracker is dropped: the call never ran. A drop,
+                    // as C++'s circuit breaker drops.
+                    return PickResult::Drop(Status::unavailable(format!(
                         "call dropped: cluster {} has {} requests in flight, its limit",
                         self.cluster, self.max_requests
                     )));
@@ -474,7 +477,7 @@ mod tests {
     fn pick(h: &Harness) -> Result<Picked, String> {
         match h.pick_with(&http::Extensions::new()) {
             PickResult::Ready(p) => Ok(p),
-            PickResult::Fail(s) => Err(s.message().to_owned()),
+            PickResult::Fail(s) | PickResult::Drop(s) => Err(s.message().to_owned()),
             other => panic!("{other:?}"),
         }
     }
@@ -674,8 +677,8 @@ mod more_tests {
         p1.ready([2]);
         let a = ready(&p0);
         let b = ready(&p1);
-        assert!(matches!(pick(&p0), PickResult::Fail(_)));
-        assert!(matches!(pick(&p1), PickResult::Fail(_)));
+        assert!(matches!(pick(&p0), PickResult::Drop(_)));
+        assert!(matches!(pick(&p1), PickResult::Drop(_)));
         drop(a);
         let c = ready(&p1);
         // Two circuit-breaker drops were counted for the cluster.
@@ -689,7 +692,7 @@ mod more_tests {
         h.update(vec![in_locality(1)]).unwrap();
         h.ready([1]);
         let p = ready(&h);
-        assert!(matches!(pick(&h), PickResult::Fail(_)));
+        assert!(matches!(pick(&h), PickResult::Drop(_)));
         // The call ends without an outcome (cancelled): the slot is free.
         drop(p);
         let p = ready(&h);
@@ -709,7 +712,7 @@ mod more_tests {
         assert!(!matches!(h.state(), S::Ready));
         assert!(!matches!(
             pick(&h),
-            PickResult::Ready(_) | PickResult::Fail(_)
+            PickResult::Ready(_) | PickResult::Fail(_) | PickResult::Drop(_)
         ));
         assert!(h.loads.take().is_empty());
     }
@@ -722,7 +725,7 @@ mod more_tests {
         let calls: Vec<_> = (0..3).map(|_| ready(&h)).collect();
         // Lower the limit: the three calls in flight count against it.
         h.reconfigure(&config(2), vec![in_locality(1)]).unwrap();
-        assert!(matches!(pick(&h), PickResult::Fail(_)));
+        assert!(matches!(pick(&h), PickResult::Drop(_)));
         drop(calls);
         ready(&h).tracker.finish(true);
     }
@@ -736,7 +739,7 @@ mod more_tests {
         );
         h.update(vec![in_locality(1)]).unwrap();
         match pick(&h) {
-            PickResult::Fail(s) => {
+            PickResult::Drop(s) => {
                 assert_eq!(s.code(), grpc_compio::Code::Unavailable);
                 assert!(s.message().ends_with(": all"));
             }
@@ -800,7 +803,7 @@ mod more_tests {
         h.ready([1]);
         let p = ready(&h);
         match pick(&h) {
-            PickResult::Fail(s) => assert!(s.message().contains("its limit"), "{s:?}"),
+            PickResult::Drop(s) => assert!(s.message().contains("its limit"), "{s:?}"),
             other => panic!("{other:?}"),
         }
         drop(p);
@@ -863,7 +866,7 @@ mod more_tests {
         h.update(vec![in_locality(1)]).unwrap();
         h.ready([1]);
         let dropped =
-            |h: &Harness| matches!(pick(h), PickResult::Fail(s) if s.message().ends_with(": all"));
+            |h: &Harness| matches!(pick(h), PickResult::Drop(s) if s.message().ends_with(": all"));
         let n = h.publishes;
         h.load_report(1, &LoadReport::default());
         assert_eq!(h.publishes, n + 1);

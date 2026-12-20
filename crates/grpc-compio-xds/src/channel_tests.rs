@@ -743,3 +743,47 @@ fn a_composite_filter_picks_filters_by_header() {
         a.shutdown().await;
     });
 }
+
+/// A call a cluster drops (EDS `drop_overloads`) fails at once even when it
+/// waits for ready, as C++ drops do.
+#[test]
+fn drops_fail_wait_for_ready_calls() {
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        let scenario = Scenario::from_json(&format!(
+            r#"{{
+              "listeners": [{{"name": "svc", "route_config": "rc"}}],
+              "route_configs": [{{"name": "rc", "virtual_hosts": [{{"domains": ["*"],
+                "routes": [{{"prefix": "/", "cluster": "a"}}]}}]}}],
+              "clusters": [{{"name": "a"}}],
+              "endpoints": [{{"name": "a", "addresses": ["{}"],
+                              "drops": [{{"category": "all", "per_million": 1000000}}]}}]
+            }}"#,
+            a.addr
+        ))
+        .unwrap();
+        let fake = Fake::serving(Store::from_scenario(&scenario)).await;
+        let client = fake.client();
+        let channel = Channel::balanced(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+        )
+        .registry(lb::registry(Rc::new(LoadStore::default())))
+        .build();
+        let health = HealthClient::new(channel);
+        let mut req = Request::new(HealthCheckRequest {
+            service: "who".into(),
+        });
+        req.set_wait_for_ready(true);
+        let status = rt::timeout(WAIT, health.check(req))
+            .await
+            .expect("not queued")
+            .unwrap_err();
+        assert_eq!(status.code(), Code::Unavailable);
+        assert!(status.message().contains("dropped"), "{status:?}");
+
+        drop((health, client));
+        fake.shutdown().await;
+        a.shutdown().await;
+    });
+}
