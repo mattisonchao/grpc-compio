@@ -341,7 +341,8 @@ impl SteeringVotes {
     /// Counts the vote of the core that owns `socket`, one of the group's.
     /// The last vote attaches the program through its own socket, since
     /// any socket of a reuseport group attaches it for the whole group (a
-    /// duplicated fd would do too, but compio-sim doesn't simulate `dup`).
+    /// duplicated fd would do too, but compio-sim doesn't simulate `dup`,
+    /// so `try_clone` there yields no socket: compio-sim#33).
     fn vote(&self, socket: &std::net::UdpSocket) {
         if self.votes.fetch_add(1, Ordering::AcqRel) + 1 == self.cores {
             crate::transport::http3::reuseport::steer(socket);
