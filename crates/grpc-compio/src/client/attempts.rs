@@ -157,6 +157,12 @@ pub(crate) struct Attempts {
 }
 
 impl Attempts {
+    /// Whether the call hedges, for compio-sim's timing records.
+    #[cfg(compio_sim)]
+    pub(crate) fn is_hedging(&self) -> bool {
+        matches!(self.policy, Policy::Hedging(_))
+    }
+
     pub(crate) fn new(policy: Policy) -> Self {
         Attempts {
             policy,

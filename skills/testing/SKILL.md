@@ -160,6 +160,31 @@ fault::clear();
 - `inject` refuses a fault the site doesn't take. `probability(p)` draws from the seed, so a run replays.
 - Each site is a compio-sim `buggify` failpoint of the same name, read only once a rule exists. Normal builds contain no fault code. A rule whose site the run never reaches fails the run, as forcing a failpoint does.
 
+#### Timing in virtual time
+
+`rt::sim::timing` records gRPC timing in virtual time, from `timing::record()` until the recorder is dropped:
+
+- `attempts(method)`: each client attempt, with its `kind` (`First`, `Retry`, `Hedge` or `Transparent`), `previous`, start, end, deadline and status.
+- `arrivals(method)`: each call reaching a server, with its `grpc-timeout` and `grpc-previous-rpc-attempts`.
+- `pings()`: keep-alive PINGs sent, acked and received, by side.
+
+Checks against the recordings:
+
+```rust
+let recording = timing::record();
+// ... calls ...
+let attempts = recording.attempts("/kv.Kv/Put");
+// Each retry's wait, after the attempt before it ended: min(initial * multiplier^n, max) ± 20% jitter.
+timing::assert_backoff(&attempts, Backoff::new(ms(100), 2.0, secs(1)))?;
+// Each hedge starts one hedgingDelay after the attempt before it, or when an earlier attempt fails.
+timing::assert_hedging(&attempts, ms(500))?;
+// The calls a server made while serving `outer` end no later than it.
+timing::assert_deadline_propagated(&outer_arrival, &recording.attempts("/kv.Kv/Get"))?;
+let gaps = timing::intervals(recording.pings().iter().map(|p| p.at));
+```
+
+Recordings are independent of each other and last one simulation. Without a recording, the hooks do nothing.
+
 ### Seeds, replay and sharding
 
 ```mermaid

@@ -303,6 +303,8 @@ impl Call {
                         status,
                         reached: Reached::Server,
                     };
+                    #[cfg(compio_sim)]
+                    timing_ended(&self.timing, attempt, &ended);
                     let actions =
                         retrying.decide(|a, ctx| a.on_failed(attempt, failure, rt::now(), ctx));
                     self.attempt_ended(&ended, &actions);
@@ -380,6 +382,8 @@ impl Call {
             }
         }
         let ended = failure.status.clone();
+        #[cfg(compio_sim)]
+        timing_ended(&self.timing, attempt, &ended);
         let actions = retrying.decide(|a, ctx| a.on_failed(attempt, failure, rt::now(), ctx));
         self.attempt_ended(&ended, &actions);
         if let (None, Some(head)) = (index, head)
@@ -433,9 +437,23 @@ impl Call {
             };
             match action {
                 Action::Start {
-                    attempt, previous, ..
+                    attempt,
+                    previous,
+                    transparent,
                 } => {
                     tracing::debug!(attempt, "starting another attempt");
+                    #[cfg(compio_sim)]
+                    if let Some(timing) = &self.timing {
+                        use crate::rt::sim::timing::AttemptKind;
+                        let kind = match (transparent, retrying.attempts.is_hedging()) {
+                            (true, _) => AttemptKind::Transparent,
+                            (false, true) => AttemptKind::Hedge,
+                            (false, false) => AttemptKind::Retry,
+                        };
+                        timing.attempt(attempt, previous, kind);
+                    }
+                    #[cfg(not(compio_sim))]
+                    let _ = transparent;
                     let opening = retrying.open(previous);
                     retrying.others.push((attempt, Other::Opening(opening)));
                 }
@@ -450,6 +468,8 @@ impl Call {
                         stream.reset(Reset::Cancel);
                     }
                     let lost = Status::cancelled("another attempt won");
+                    #[cfg(compio_sim)]
+                    timing_ended(&self.timing, attempt, &lost);
                     self.tap(|tap| tap.on_attempt_end(&lost, false));
                 }
                 Action::Commit { attempt } => self.commit(attempt),
@@ -526,4 +546,18 @@ impl Call {
 /// Whether a Trailers-Only head says `OK`.
 fn trailers_only_ok(headers: &HeaderMap) -> bool {
     Status::from_header_map(headers).is_some_and(|s| s.code() == Code::Ok)
+}
+
+/// Records attempt `attempt`'s end with `status` in compio-sim's timing
+/// records (`rt::sim::timing`), when one is taken. A function of the field,
+/// so the call's retry state can stay borrowed.
+#[cfg(compio_sim)]
+fn timing_ended(
+    timing: &Option<crate::rt::sim::timing::CallTiming>,
+    attempt: u32,
+    status: &Status,
+) {
+    if let Some(timing) = timing {
+        timing.ended(attempt, status);
+    }
 }

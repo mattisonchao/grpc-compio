@@ -466,6 +466,12 @@ impl ChannelShared {
         );
         #[cfg(compio_sim)]
         stream.inject_faults(crate::rt::sim::fault::client_messages(path));
+        // compio-sim's timing records (`rt::sim::timing`), while one is taken.
+        #[cfg(compio_sim)]
+        if let Some(timing) = crate::rt::sim::timing::call(path, deadline) {
+            stream.inject_timing(timing.clone());
+            stream.on_end(move |status| timing.call_ended(status));
+        }
         if let Some(filters) = filters {
             stream.on_end(move |status| filters.end(status));
         }

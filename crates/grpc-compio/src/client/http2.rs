@@ -450,6 +450,11 @@ impl ClientTransport for Http2 {
         // A BDP ping out answers for keep-alive too.
         let sent = pings.bdp_out.get() || pings.send();
         if sent {
+            #[cfg(compio_sim)]
+            {
+                use crate::rt::sim::timing::{PingKind, Side, ping};
+                ping(Side::Client, PingKind::Sent);
+            }
             pings.keepalive_out.set(true);
             pings.keepalive_acked.set(false);
             // The connection's task polls for the ACK.
@@ -749,6 +754,11 @@ fn pings_step<T>(
         }
         if pings.keepalive_out.replace(false) {
             pings.keepalive_acked.set(true);
+            #[cfg(compio_sim)]
+            {
+                use crate::rt::sim::timing::{PingKind, Side, ping};
+                ping(Side::Client, PingKind::Acked);
+            }
             if let Some(waker) = pings.keepalive_waker.take() {
                 waker.wake();
             }

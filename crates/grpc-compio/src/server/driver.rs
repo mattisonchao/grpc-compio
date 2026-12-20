@@ -765,6 +765,11 @@ async fn run_h2<I>(
                 progressed = true;
                 if state.ping_outstanding() {
                     state.handle(conn::Event::PongReceived, now, &mut actions);
+                    #[cfg(compio_sim)]
+                    {
+                        use crate::rt::sim::timing::{PingKind, Side, ping};
+                        ping(Side::Server, PingKind::Acked);
+                    }
                 }
                 if let Some(window) = bdp.as_mut().and_then(|b| b.on_pong(now)) {
                     tracing::trace!(window, "growing the HTTP/2 windows");
@@ -906,6 +911,11 @@ async fn run_h2<I>(
                         }
                         if !sent {
                             state.handle(conn::Event::PingRefused, now, &mut Vec::new());
+                        }
+                        #[cfg(compio_sim)]
+                        if sent && !bdp_ping {
+                            use crate::rt::sim::timing::{PingKind, Side, ping};
+                            ping(Side::Server, PingKind::Sent);
                         }
                     }
                     conn::Action::GoAway(reason) => {

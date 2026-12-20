@@ -173,6 +173,9 @@ struct Call {
     /// compio-sim's faults for the request messages (`rt::sim::fault`).
     #[cfg(compio_sim)]
     faults: Option<crate::rt::sim::fault::MessageFaults>,
+    /// compio-sim's timing records of the attempts (`rt::sim::timing`).
+    #[cfg(compio_sim)]
+    timing: Option<crate::rt::sim::timing::CallTiming>,
 }
 
 impl ClientStream {
@@ -209,6 +212,8 @@ impl ClientStream {
                 received: false,
                 #[cfg(compio_sim)]
                 faults: None,
+                #[cfg(compio_sim)]
+                timing: None,
             }),
         }
     }
@@ -412,6 +417,12 @@ impl ClientStream {
     #[cfg(compio_sim)]
     pub(crate) fn inject_faults(&self, faults: Option<crate::rt::sim::fault::MessageFaults>) {
         self.call.borrow_mut().faults = faults;
+    }
+
+    /// Has compio-sim's timing records follow the attempts.
+    #[cfg(compio_sim)]
+    pub(crate) fn inject_timing(&self, timing: crate::rt::sim::timing::CallTiming) {
+        self.call.borrow_mut().timing = Some(timing);
     }
 
     /// compio-sim's RPC fault for the next request message, if a rule

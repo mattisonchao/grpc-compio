@@ -17,6 +17,8 @@
 //! - [`fault`]: RPC-level faults at named sites in the client and the server
 //!   (a status, a delay, a reset stream, a GOAWAY, a stall), by rule, for
 //!   one simulation.
+//! - [`timing`]: virtual-time records of attempts, arrivals and keep-alive
+//!   PINGs, and checks of retry backoff, hedging and deadline propagation.
 //!
 //! The module exists only under `--cfg compio_sim` (the cluster harness also
 //! needs the `client` and `server` features), and is hidden, as [`rt`](super) is: it is for tests.
@@ -67,6 +69,7 @@ mod spec;
 // RPC faults hook into the client and the server alike, so they build with
 // either feature.
 pub mod fault;
+pub mod timing;
 
 #[cfg(all(feature = "client", feature = "server"))]
 pub use self::client::Client;

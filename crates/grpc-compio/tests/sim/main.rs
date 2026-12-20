@@ -8,3 +8,4 @@ mod cluster;
 mod common;
 mod example_kv;
 mod fault;
+mod timing;

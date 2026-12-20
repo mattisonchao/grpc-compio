@@ -255,6 +255,11 @@ impl<I: AsyncRead + Unpin> AsyncRead for PingWatch<I> {
         this.read.scan(&buf.filled()[before..], |ty, flags, _| {
             if ty == PING && flags & ACK == 0 {
                 seen.pings.set(seen.pings.get() + 1);
+                #[cfg(compio_sim)]
+                {
+                    use crate::rt::sim::timing::{PingKind, Side, ping};
+                    ping(Side::Server, PingKind::Received);
+                }
             }
         });
         Poll::Ready(Ok(()))

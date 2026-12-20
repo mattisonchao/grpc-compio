@@ -1227,6 +1227,16 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
     from: CallSource<'_>,
     open: impl FnOnce() -> G,
 ) {
+    // compio-sim's timing records (`rt::sim::timing`) see every call arrive.
+    #[cfg(compio_sim)]
+    crate::rt::sim::timing::arrival(
+        head.uri.path(),
+        head.extensions
+            .get::<CallArrived>()
+            .map(|arrived| arrived.0),
+        deadline,
+        &head.headers,
+    );
     // compio-sim's RPC faults (`rt::sim::fault`) come first: the call is
     // answered with a status, reset, held until its deadline, or delayed.
     #[cfg(compio_sim)]
