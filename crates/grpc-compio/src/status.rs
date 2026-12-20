@@ -568,8 +568,11 @@ fn recognise_chain(err: &(dyn Error + 'static)) -> Option<Status> {
 /// The code for an HTTP/2 error. A GOAWAY ends the connection, and calls a
 /// connection takes down are `Unavailable`, whatever its error code (gRFC A8:
 /// also ENHANCE_YOUR_CALM, "too_many_pings"). A stream reset follows the
-/// RST_STREAM table of gRPC's HTTP/2 protocol spec. Errors without a reason
-/// (I/O, library errors) and reasons the table leaves out are `Unknown`.
+/// RST_STREAM table of gRPC's HTTP/2 protocol spec, and every reason the
+/// table leaves out (STREAM_CLOSED, HTTP_1_1_REQUIRED, unknown codes) is
+/// `Internal`, as gRPC C++ maps them (grpc/grpc at 9e14164,
+/// src/core/ext/transport/chttp2/transport/http2_status.h:58-77). Errors
+/// without a reason (I/O, library errors) are `Unknown`.
 fn code_for_h2(err: &h2::Error) -> Code {
     if err.is_go_away() {
         return Code::Unavailable;
@@ -578,21 +581,20 @@ fn code_for_h2(err: &h2::Error) -> Code {
         return Code::Unknown;
     };
     match u32::from(reason) {
-        // NO_ERROR, PROTOCOL_ERROR, INTERNAL_ERROR, FLOW_CONTROL_ERROR,
-        // SETTINGS_TIMEOUT, then FRAME_SIZE_ERROR. A reset with NO_ERROR
-        // before a status arrived is still a broken call.
-        0x0..=0x4 | 0x6 => Code::Internal,
         // REFUSED_STREAM: the server did no work, so it is safe to retry.
         0x7 => Code::Unavailable,
         // CANCEL
         0x8 => Code::Cancelled,
-        // COMPRESSION_ERROR, CONNECT_ERROR
-        0x9 | 0xa => Code::Internal,
         // ENHANCE_YOUR_CALM
         0xb => Code::ResourceExhausted,
         // INADEQUATE_SECURITY
         0xc => Code::PermissionDenied,
-        _ => Code::Unknown,
+        // Everything else: NO_ERROR (a reset before a status arrived is
+        // still a broken call), PROTOCOL_ERROR, INTERNAL_ERROR,
+        // FLOW_CONTROL_ERROR, SETTINGS_TIMEOUT, STREAM_CLOSED,
+        // FRAME_SIZE_ERROR, COMPRESSION_ERROR, CONNECT_ERROR,
+        // HTTP_1_1_REQUIRED and unknown codes.
+        _ => Code::Internal,
     }
 }
 
@@ -862,13 +864,13 @@ mod tests {
             (h2::Reason::NO_ERROR, Code::Internal),
             (h2::Reason::PROTOCOL_ERROR, Code::Internal),
             (h2::Reason::FRAME_SIZE_ERROR, Code::Internal),
-            (h2::Reason::STREAM_CLOSED, Code::Unknown),
+            (h2::Reason::STREAM_CLOSED, Code::Internal),
             (h2::Reason::REFUSED_STREAM, Code::Unavailable),
             (h2::Reason::CANCEL, Code::Cancelled),
             (h2::Reason::CONNECT_ERROR, Code::Internal),
             (h2::Reason::ENHANCE_YOUR_CALM, Code::ResourceExhausted),
             (h2::Reason::INADEQUATE_SECURITY, Code::PermissionDenied),
-            (h2::Reason::HTTP_1_1_REQUIRED, Code::Unknown),
+            (h2::Reason::HTTP_1_1_REQUIRED, Code::Internal),
         ];
         for (reason, code) in cases {
             let status = Status::from_error(Box::new(h2::Error::from(reason)));
