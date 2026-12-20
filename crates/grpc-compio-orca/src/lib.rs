@@ -42,9 +42,9 @@
 //! # Client
 //!
 //! [`load_report`] reads a call's report from its trailers, and the
-//! [`client`] module hooks it into calls: [`client::on_load_report`] for
-//! one [`ClientStream`](grpc_compio::client::ClientStream),
-//! [`client::PerCallLoadReports`] for every call on a channel. A
+//! [`client`] module hooks it into calls: a [`client::LoadReportHook`] on
+//! one [`ClientStream`](grpc_compio::client::ClientStream), a
+//! [`client::LoadReportLayer`] on a channel for every call. A
 //! [`client::OobWatcher`] keeps an out-of-band stream to one server open
 //! for any number of listeners.
 //!

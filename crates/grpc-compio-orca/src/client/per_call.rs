@@ -1,92 +1,114 @@
+use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 
-use grpc_compio::client::{ClientStream, GrpcService};
+use grpc_compio::client::ClientStream;
+use grpc_compio::service::{CallHook, ClientLayer, ClientNext};
 use grpc_compio::{Request, Status};
 
 use crate::pb::OrcaLoadReport;
 use crate::report::load_report;
 
-/// Has `listener` called with the load report `stream`'s call ends with,
-/// if it ends with one (a report that doesn't decode is dropped).
+/// A listener for one call's report.
+type Listener = Box<dyn FnOnce(&OrcaLoadReport)>;
+
+/// A [`CallHook`] that hands the load report one call ends with, if it ends
+/// with one, to a listener (a report that doesn't decode is dropped).
+/// Attach it with [`ClientStream::hook`]: code that only sees the stream
+/// (a load balancer, say) uses it directly, and [`LoadReportLayer`]
+/// attaches one to every call a channel makes.
 ///
 /// The report is read from the status the call ends with, so a failed
 /// call's report is seen too. The listener runs inline when the call ends,
 /// on the task that sees the end: it should only record.
-pub fn on_load_report(stream: &ClientStream, listener: impl FnOnce(&OrcaLoadReport) + 'static) {
-    stream.on_end(move |status: &Status| {
-        if let Ok(Some(report)) = load_report(status.metadata()) {
-            listener(&report);
-        }
-    });
+///
+/// ```no_run
+/// # async fn f(stream: grpc_compio::client::ClientStream) {
+/// use grpc_compio_orca::client::LoadReportHook;
+///
+/// stream.hook(LoadReportHook::new(|report| println!("cpu {}", report.cpu_utilization)));
+/// # }
+/// ```
+pub struct LoadReportHook {
+    listener: Cell<Option<Listener>>,
 }
 
-/// A channel (or any [`GrpcService`]) that hands the load report of every
-/// call made through it to a listener.
+impl LoadReportHook {
+    /// A hook calling `listener` with the call's report, once, if there is
+    /// one.
+    pub fn new(listener: impl FnOnce(&OrcaLoadReport) + 'static) -> Self {
+        LoadReportHook {
+            listener: Cell::new(Some(Box::new(listener))),
+        }
+    }
+}
+
+impl fmt::Debug for LoadReportHook {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LoadReportHook").finish_non_exhaustive()
+    }
+}
+
+impl CallHook for LoadReportHook {
+    fn on_end(&self, status: &mut Status) {
+        if let Some(listener) = self.listener.take()
+            && let Ok(Some(report)) = load_report(status.metadata())
+        {
+            listener(&report);
+        }
+    }
+}
+
+/// A [`ClientLayer`] that hands the load report of every call a channel
+/// makes to a listener, through a [`LoadReportHook`] on each call. See
+/// there for when the listener runs.
 ///
 /// ```no_run
 /// use std::cell::Cell;
 /// use std::rc::Rc;
 ///
 /// use grpc_compio::client::Endpoint;
-/// use grpc_compio_orca::client::PerCallLoadReports;
+/// use grpc_compio_orca::client::LoadReportLayer;
 ///
 /// let cpu = Rc::new(Cell::new(0.0));
 /// let seen = cpu.clone();
-/// let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy();
-/// let channel = PerCallLoadReports::new(channel, move |report| {
-///     seen.set(report.cpu_utilization);
-/// });
+/// let channel = Endpoint::from_static("http://[::1]:50051")
+///     .connect_lazy()
+///     .layer(LoadReportLayer::new(move |report| {
+///         seen.set(report.cpu_utilization);
+///     }));
 /// // Make generated clients with `channel` as usual.
 /// ```
-pub struct PerCallLoadReports<S> {
-    inner: S,
+#[derive(Clone)]
+pub struct LoadReportLayer {
     listener: Rc<dyn Fn(&OrcaLoadReport)>,
 }
 
-impl<S> PerCallLoadReports<S> {
-    /// Wraps `inner`, calling `listener` with each call's report. See
-    /// [`on_load_report`] for when it runs.
-    pub fn new(inner: S, listener: impl Fn(&OrcaLoadReport) + 'static) -> Self {
-        PerCallLoadReports {
-            inner,
+impl LoadReportLayer {
+    /// A layer calling `listener` with each call's report.
+    pub fn new(listener: impl Fn(&OrcaLoadReport) + 'static) -> Self {
+        LoadReportLayer {
             listener: Rc::new(listener),
         }
     }
-
-    /// The wrapped channel.
-    pub fn inner(&self) -> &S {
-        &self.inner
-    }
 }
 
-impl<S: Clone> Clone for PerCallLoadReports<S> {
-    fn clone(&self) -> Self {
-        PerCallLoadReports {
-            inner: self.inner.clone(),
-            listener: Rc::clone(&self.listener),
-        }
-    }
-}
-
-impl<S: fmt::Debug> fmt::Debug for PerCallLoadReports<S> {
+impl fmt::Debug for LoadReportLayer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PerCallLoadReports")
-            .field("inner", &self.inner)
-            .finish_non_exhaustive()
+        f.debug_struct("LoadReportLayer").finish_non_exhaustive()
     }
 }
 
-impl<S: GrpcService> GrpcService for PerCallLoadReports<S> {
+impl ClientLayer for LoadReportLayer {
     async fn call(
         &self,
         path: &str,
         request: Request<()>,
-        max_response_size: usize,
+        next: ClientNext<'_>,
     ) -> Result<ClientStream, Status> {
-        let stream = self.inner.call(path, request, max_response_size).await?;
+        let stream = next.run(path, request).await?;
         let listener = Rc::clone(&self.listener);
-        on_load_report(&stream, move |report| listener(report));
+        stream.hook(LoadReportHook::new(move |report| listener(report)));
         Ok(stream)
     }
 }

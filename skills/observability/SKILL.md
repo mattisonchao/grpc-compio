@@ -207,10 +207,10 @@ if let Some(metrics) = CallMetricRecorder::from_request(&request) {
 ```
 
 ```rust
-use grpc_compio_orca::client::{OobWatcher, PerCallLoadReports};
+use grpc_compio_orca::client::{LoadReportLayer, OobWatcher};
 
 // Per-call reports, from each call's trailers.
-let channel = PerCallLoadReports::new(channel, |report| println!("cpu {}", report.cpu_utilization));
+let channel = channel.layer(LoadReportLayer::new(|report| println!("cpu {}", report.cpu_utilization)));
 
 // Out-of-band reports, on a stream; dropping the listener stops them.
 let watcher = OobWatcher::new(backend_channel);

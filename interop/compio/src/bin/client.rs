@@ -41,7 +41,7 @@ use grpc_compio_interop::pb::{
 };
 use grpc_compio_interop::{Flags, payload};
 use grpc_compio_orca::OrcaLoadReport;
-use grpc_compio_orca::client::{OobWatcher, PerCallLoadReports};
+use grpc_compio_orca::client::{LoadReportLayer, OobWatcher};
 use grpc_compio_otel::OtelChannel;
 use opentelemetry::metrics::Meter;
 use prost::Message;
@@ -486,9 +486,9 @@ fn orca_matches(got: &OrcaLoadReport, want: &TestOrcaReport) -> bool {
 async fn orca_per_rpc(channel: Channel) -> CaseResult {
     let seen: Rc<RefCell<Vec<OrcaLoadReport>>> = Rc::default();
     let sink = seen.clone();
-    let channel = PerCallLoadReports::new(channel, move |report| {
+    let channel = channel.layer(LoadReportLayer::new(move |report| {
         sink.borrow_mut().push(report.clone());
-    });
+    }));
     let want = orca_report(0.8210, 0.5847, Some(3456.32), 0.30499);
     let request = SimpleRequest {
         orca_per_query_report: Some(want.clone()),

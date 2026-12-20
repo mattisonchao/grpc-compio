@@ -16,7 +16,7 @@ use grpc_compio::rt;
 use grpc_compio::server::{Listener, ListenerOptions, Router, Server};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Code, Request, Response, Status};
-use grpc_compio_orca::client::{OobWatcher, PerCallLoadReports};
+use grpc_compio_orca::client::{LoadReportLayer, OobWatcher};
 use grpc_compio_orca::{
     BackendMetrics, CallMetricRecorder, OrcaLoadReport, OrcaService, ServerMetricRecorder,
     load_report,
@@ -317,9 +317,9 @@ fn per_call_listener_sees_every_report() {
         .await;
         let seen = Rc::new(RefCell::new(Vec::new()));
         let sink = seen.clone();
-        let channel = PerCallLoadReports::new(server.channel(), move |report| {
+        let channel = server.channel().layer(LoadReportLayer::new(move |report| {
             sink.borrow_mut().push(report.clone());
-        });
+        }));
         let client = EchoClient::new(channel);
 
         client.unary(echo("hi")).await.unwrap();

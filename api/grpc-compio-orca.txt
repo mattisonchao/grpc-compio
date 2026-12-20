@@ -11,6 +11,22 @@ impl core::fmt::Debug for grpc_compio_orca::LoadReportError
 pub fn grpc_compio_orca::LoadReportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for grpc_compio_orca::LoadReportError
 pub fn grpc_compio_orca::LoadReportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_orca::client::LoadReportHook
+impl grpc_compio_orca::client::LoadReportHook
+pub fn grpc_compio_orca::client::LoadReportHook::new(impl core::ops::function::FnOnce(&grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport) + 'static) -> Self
+impl core::fmt::Debug for grpc_compio_orca::client::LoadReportHook
+pub fn grpc_compio_orca::client::LoadReportHook::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::service::hook::CallHook for grpc_compio_orca::client::LoadReportHook
+pub fn grpc_compio_orca::client::LoadReportHook::on_end(&self, &mut grpc_compio::status::Status)
+pub struct grpc_compio_orca::client::LoadReportLayer
+impl grpc_compio_orca::client::LoadReportLayer
+pub fn grpc_compio_orca::client::LoadReportLayer::new(impl core::ops::function::Fn(&grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport) + 'static) -> Self
+impl core::clone::Clone for grpc_compio_orca::client::LoadReportLayer
+pub fn grpc_compio_orca::client::LoadReportLayer::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_orca::client::LoadReportLayer
+pub fn grpc_compio_orca::client::LoadReportLayer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::service::client_layer::ClientLayer for grpc_compio_orca::client::LoadReportLayer
+pub async fn grpc_compio_orca::client::LoadReportLayer::call(&self, &str, grpc_compio::request::Request<()>, grpc_compio::service::client_layer::ClientNext<'_>) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
 pub struct grpc_compio_orca::client::OobListener
 impl core::fmt::Debug for grpc_compio_orca::client::OobListener
 pub fn grpc_compio_orca::client::OobListener::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -25,19 +41,8 @@ impl<T> core::fmt::Debug for grpc_compio_orca::client::OobWatcher<T>
 pub fn grpc_compio_orca::client::OobWatcher<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T> core::ops::drop::Drop for grpc_compio_orca::client::OobWatcher<T>
 pub fn grpc_compio_orca::client::OobWatcher<T>::drop(&mut self)
-pub struct grpc_compio_orca::client::PerCallLoadReports<S>
-impl<S> grpc_compio_orca::client::PerCallLoadReports<S>
-pub fn grpc_compio_orca::client::PerCallLoadReports<S>::inner(&self) -> &S
-pub fn grpc_compio_orca::client::PerCallLoadReports<S>::new(S, impl core::ops::function::Fn(&grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport) + 'static) -> Self
-impl<S: core::clone::Clone> core::clone::Clone for grpc_compio_orca::client::PerCallLoadReports<S>
-pub fn grpc_compio_orca::client::PerCallLoadReports<S>::clone(&self) -> Self
-impl<S: core::fmt::Debug> core::fmt::Debug for grpc_compio_orca::client::PerCallLoadReports<S>
-pub fn grpc_compio_orca::client::PerCallLoadReports<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio_orca::client::PerCallLoadReports<S>
-pub async fn grpc_compio_orca::client::PerCallLoadReports<S>::call(&self, &str, grpc_compio::request::Request<()>, usize) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
 pub const grpc_compio_orca::client::LOAD_REPORT_TRAILER: &str
 pub fn grpc_compio_orca::client::load_report(&grpc_compio::metadata::map::MetadataMap) -> core::result::Result<core::option::Option<grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport>, grpc_compio_orca::LoadReportError>
-pub fn grpc_compio_orca::client::on_load_report(&grpc_compio::client::call::ClientStream, impl core::ops::function::FnOnce(&grpc_compio_orca::pb::xds::data::orca::v3::OrcaLoadReport) + 'static)
 pub mod grpc_compio_orca::pb
 pub mod grpc_compio_orca::pb::xds
 pub mod grpc_compio_orca::pb::xds::data

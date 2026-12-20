@@ -5,8 +5,9 @@
 //! [`Response::trailers`](grpc_compio::Response::trailers) or
 //! [`Streaming::trailers`](grpc_compio::codec::Streaming::trailers). Code
 //! that only sees the [`ClientStream`](grpc_compio::client::ClientStream)
-//! (a load balancer, say) registers a listener with [`on_load_report`], and
-//! [`PerCallLoadReports`] does that for every call made through a channel.
+//! (a load balancer, say) attaches a [`LoadReportHook`] to it, and
+//! [`LoadReportLayer`] does that for every call a channel makes
+//! (`channel.layer(LoadReportLayer::new(listener))`).
 //!
 //! [`OobWatcher`] keeps a `StreamCoreMetrics` stream open to one server
 //! for any number of listeners.
@@ -17,4 +18,4 @@ mod per_call;
 pub use self::oob::{OobListener, OobWatcher};
 pub use crate::report::{LOAD_REPORT_TRAILER, LoadReportError, load_report};
 
-pub use self::per_call::{PerCallLoadReports, on_load_report};
+pub use self::per_call::{LoadReportHook, LoadReportLayer};
