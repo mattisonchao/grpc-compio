@@ -350,3 +350,6 @@ impl Tap for ObservedSpans {
         self.end(status);
     }
 }
+
+#[cfg(test)]
+mod observe_tests;
