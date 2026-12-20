@@ -19,6 +19,7 @@ use compio::quic::h3::server::RequestStream;
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
+use super::quic::{H3Send, Stopped};
 use crate::Status;
 use crate::codec::Chunk;
 use crate::rt;
@@ -28,7 +29,7 @@ use crate::server::stream::{ServerStream, StreamGone};
 use crate::transport::header_limits;
 
 /// The sending half of a request stream.
-pub(super) type SendHalf = RequestStream<compio::quic::h3::SendStream<Chunk>, Chunk>;
+pub(super) type SendHalf = RequestStream<H3Send<Chunk>, Chunk>;
 /// The receiving half of a request stream.
 pub(super) type RecvHalf = RequestStream<compio::quic::RecvStream, Chunk>;
 
@@ -65,13 +66,22 @@ pub(crate) struct H3ServerStream {
     ended: bool,
     /// Completes when the QUIC connection ends.
     connection: Watch,
+    /// Ready once the client stops the response (STOP_SENDING): how an
+    /// abandoned call shows once its request has arrived whole.
+    stopped: Option<Stopped>,
     /// Kept until the response has gone out whole: what counts the call as
     /// open on its connection.
     keep: Option<Box<dyn std::any::Any>>,
 }
 
 impl H3ServerStream {
-    pub(super) fn new(send: SendHalf, recv: RecvHalf, window: usize, connection: Watch) -> Self {
+    pub(super) fn new(
+        send: SendHalf,
+        recv: RecvHalf,
+        window: usize,
+        connection: Watch,
+        stopped: Option<Stopped>,
+    ) -> Self {
         H3ServerStream {
             recv: Some(recv),
             recv_ended: false,
@@ -84,6 +94,7 @@ impl H3ServerStream {
             sending: Sending::Idle(Box::new(send)),
             ended: false,
             connection,
+            stopped,
             keep: None,
         }
     }
@@ -221,6 +232,13 @@ impl ServerStream for H3ServerStream {
     fn poll_reset(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         remember(&mut self.task, cx);
         if self.connection.poll_fired(cx).is_ready() {
+            return Poll::Ready(());
+        }
+        // The client gave up on the call: it stopped the response.
+        if !self.ended
+            && let Some(stopped) = &self.stopped
+            && stopped.poll(cx).is_ready()
+        {
             return Poll::Ready(());
         }
         // Flush the send in flight; a failed one means the client stopped

@@ -1,6 +1,7 @@
 //! Serving calls over HTTP/3: a QUIC endpoint on the current core, its
 //! connections, and their request streams.
 
+mod quic;
 mod stream;
 #[cfg(unix)]
 #[cfg_attr(
@@ -23,6 +24,7 @@ use compio::quic::h3::server::RequestResolver;
 use compio::quic::{Endpoint, EndpointConfig, Incoming, ServerConfig, TransportConfig, VarInt};
 use http::HeaderValue;
 
+use self::quic::H3Quic;
 use self::stream::H3ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::Chunk;
@@ -387,14 +389,15 @@ async fn serve_connection(
     let steered = steered_to(cid_core(&config, &routes), &incoming.orig_dst_cid());
     let handshake = async {
         let connection = incoming.await.map_err(|e| e.to_string())?;
+        let quic = H3Quic::new(connection.clone());
         let h3 = compio::quic::h3::server::builder()
             .max_field_section_size(u64::from(config.header_limits.hard()))
-            .build::<_, Chunk>(connection.clone())
+            .build::<_, Chunk>(quic.clone())
             .await
             .map_err(|e| e.to_string())?;
-        Ok::<_, String>((connection, h3))
+        Ok::<_, String>((connection, quic, h3))
     };
-    let (connection, mut h3) = match waiter
+    let (connection, quic, mut h3) = match waiter
         .until(rt::timeout(config.handshake_timeout, handshake))
         .await
     {
@@ -422,6 +425,7 @@ async fn serve_connection(
             auth: crate::credentials::AuthInfo::TLS,
         },
         peer_certs,
+        quic,
         routes,
         config,
     });
@@ -533,13 +537,15 @@ struct Shared {
     peer_certs: Option<PeerCerts>,
     /// The connection in channelz, when the server reports to it.
     socket: Option<SocketNode>,
+    /// Hands each call the watch on its response stream.
+    quic: H3Quic,
     routes: Rc<Routes>,
     config: Rc<Config>,
 }
 
 /// Reads the head of a request and starts its call.
 async fn start_request(
-    resolver: RequestResolver<compio::quic::Connection, Chunk>,
+    resolver: RequestResolver<H3Quic, Chunk>,
     shared: Rc<Shared>,
     gone: Watch,
     open: CallOpen,
@@ -551,9 +557,10 @@ async fn start_request(
             return;
         }
     };
+    let stopped = shared.quic.claim(stream.id());
     let (send, recv) = stream.split();
     let window = shared.config.initial_stream_window_size as usize;
-    let mut stream = H3ServerStream::new(send, recv, window, gone);
+    let mut stream = H3ServerStream::new(send, recv, window, gone, stopped);
     // The call counts as open on its connection until its response is out.
     stream.hold_until_sent(open);
     let (head, ()) = request.into_parts();
