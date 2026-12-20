@@ -366,6 +366,8 @@ fn client_keepalive_pings_keep_their_interval() {
             .unwrap()
             .http2_keep_alive_interval(Duration::from_secs(10))
             .keep_alive_while_idle(true)
+            // No data flows while it idles: lift the pings-without-data limit (C++'s default is 2).
+            .http2_max_pings_without_data(None)
             .connect_lazy();
         let recording = timing::record();
         who(&channel).await.unwrap();

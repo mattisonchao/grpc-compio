@@ -2,6 +2,7 @@
 //! [`Endpoint::http2_scheme`] names another, as gRPC C++'s
 //! `GRPC_ARG_HTTP2_SCHEME`. Runs on compio and on compio-sim.
 
+#[cfg(feature = "tls")]
 use crate::certs;
 use crate::common;
 
@@ -72,6 +73,7 @@ fn plaintext_sends_http_unless_overridden() {
     });
 }
 
+#[cfg(feature = "tls")]
 #[test]
 fn tls_sends_https_unless_overridden() {
     let pki = certs::Pki::new();
