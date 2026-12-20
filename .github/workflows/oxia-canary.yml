@@ -1,0 +1,92 @@
+name: Oxia canary
+
+# Builds and tests Oxia's Rust workspace (github.com/oxia-db/oxia), the
+# biggest user of grpc-compio, against main: its grpc-compio dependencies are
+# pointed at this checkout (scripts/canary/oxia.sh) and its own recipes run.
+# A break shows up here before a release does.
+#
+# A scheduled run that fails comments on the open issue labeled `canary`, or
+# opens one; the next scheduled run that passes closes it.
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+    inputs:
+      oxia-ref:
+        description: Oxia branch or tag
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oxia-canary
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  OXIA_REF: ${{ inputs.oxia-ref || 'main' }}
+
+jobs:
+  oxia:
+    name: Oxia (${{ inputs.oxia-ref || 'main' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      # Before the toolchains: Go's version comes from Oxia's go.mod.
+      - name: Clone Oxia
+        run: git clone --depth 1 --branch "$OXIA_REF" https://github.com/oxia-db/oxia.git "$RUNNER_TEMP/oxia"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # Oxia's version of just: its justfile may use newer features.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.51.0
+      # The interop tests of gRPC build grpc-go's side.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ runner.temp }}/oxia/crates/oxia-grpc-interop/grpcinterop/go.mod
+          cache-dependency-path: ${{ runner.temp }}/oxia/crates/oxia-grpc-interop/grpcinterop/go.sum
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: oxia-canary
+          workspaces: |
+            ${{ runner.temp }}/oxia -> target
+            ${{ runner.temp }}/oxia -> target/sim
+      - run: scripts/canary/oxia.sh "$RUNNER_TEMP/oxia"
+
+  # Scheduled runs only: a manual run against a branch says nothing about main.
+  report:
+    name: Report
+    needs: oxia
+    if: always() && github.event_name == 'schedule' && needs.oxia.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.oxia.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          open=$(gh issue list --label canary --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ "$RESULT" = success ]; then
+            [ -z "$open" ] || gh issue close "$open" --comment "The Oxia canary passes again: $RUN_URL (main ${GITHUB_SHA::7})."
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" --body "Still failing: $RUN_URL (main ${GITHUB_SHA::7})."
+          else
+            gh label create canary --color B60205 --description "The Oxia canary (oxia-canary.yml) fails" 2>/dev/null || true
+            gh issue create --label canary --title "Oxia canary fails on main" --body "$(printf '%s\n' \
+              "The nightly Oxia canary failed: $RUN_URL" \
+              "" \
+              "main ${GITHUB_SHA::7} breaks Oxia's Rust workspace (oxia-db/oxia main). The job log names the recipe that failed; reproduce with" \
+              "" \
+              '```sh' \
+              'scripts/canary/oxia.sh /tmp/oxia rust-test   # or the recipe that failed' \
+              '```' \
+              "" \
+              "This issue closes when a scheduled run passes.")"
+          fi

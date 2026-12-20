@@ -236,3 +236,9 @@ release-check: check interop publish-check
 # Check that relative links in the Markdown files point at files that exist.
 doc-links:
     python3 scripts/doc-links.py
+
+# Clones Oxia into `dir` unless it is there; needs Go. `just canary-oxia
+# /tmp/oxia rust-test` runs one of its recipes (.github/workflows/oxia-canary.yml).
+# The Oxia canary: Oxia's Rust workspace built and tested against this checkout
+canary-oxia dir *recipes:
+    scripts/canary/oxia.sh {{dir}} {{recipes}}
