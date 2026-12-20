@@ -30,6 +30,7 @@ them. The main ones:
 | `just e2e [filter]`, `just soak` | The multi-process end-to-end scenarios and the soak run (Linux) |
 | `just examples` | Build every skill crate and run its examples |
 | `just fuzz <target> [seconds]`, `just miri`, `just sanitize <address\|thread>` | Fuzzing, Miri and sanitizers, on the pinned nightly |
+| `just grfc-watch` | New or changed gRFCs and gRPC releases since the compatibility table was last updated |
 
 Use the recipes rather than raw cargo commands: the simulator needs both
 `RUSTFLAGS` and `RUSTDOCFLAGS` set, which they do.
@@ -200,6 +201,24 @@ CI runs it every night and on pushes to `main` that touch `interop/`,
 `scripts/interop/` or the workflow. A failed run comments on the open
 `interop-failing` issue, or opens one. Run it yourself when you change
 anything on the wire.
+
+### gRFC tracking
+
+[The compatibility table](skills/reference/compatibility.md#grfcs) lists
+every gRFC and where grpc-compio stands on it. A weekly job keeps it current:
+every Monday it lists new, changed or removed gRFCs, and new gRPC C++, Go,
+Java and tonic releases, since `scripts/grfc-watch/baseline.txt`. It keeps
+one open issue labelled `grfc-watch` with a checklist: update the table, open
+issues for new gaps, move the baseline, then close the issue. No API token is
+needed.
+
+```sh
+just grfc-watch          # what changed since the baseline, as Markdown; nothing printed means nothing changed
+just grfc-watch update   # move the baseline
+```
+
+Commit the new baseline together with the rows it changes in
+compatibility.md.
 
 ## Pull requests
 
