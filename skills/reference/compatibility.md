@@ -39,7 +39,7 @@ The gRFCs grpc-compio implements. The [README](../../README.md#features) groups 
 | [A40](https://github.com/grpc/proposal/blob/master/A40-csds-support.md) | CSDS | grpc-compio-xds |  |
 | [A41](https://github.com/grpc/proposal/blob/master/A41-xds-rbac.md) | xDS RBAC | grpc-compio-xds |  |
 | [A42](https://github.com/grpc/proposal/blob/master/A42-xds-ring-hash-lb-policy.md) | Ring hash | grpc-compio |  |
-| [A43](https://github.com/grpc/proposal/blob/master/A43-grpc-authorization-api.md) | Authorization policy | grpc-compio | Partial: static policies; no file-watcher provider |
+| [A43](https://github.com/grpc/proposal/blob/master/A43-grpc-authorization-api.md) | Authorization policy | grpc-compio | Static and file-watched policies (`PolicyFileWatcher`); `audit_logging_options` accepted, with optional audit loggers only |
 | [A44](https://github.com/grpc/proposal/blob/master/A44-xds-retry.md) | xDS retry | grpc-compio-xds |  |
 | [A45](https://github.com/grpc/proposal/blob/master/A45-retry-stats.md) | Retry stats | grpc-compio-otel | Partial: attempts are visible to observers and OpenTelemetry; no retry-count metrics |
 | [A46](https://github.com/grpc/proposal/blob/master/A46-xds-nack-semantics-improvement.md) | xDS NACK semantics | grpc-compio-xds |  |

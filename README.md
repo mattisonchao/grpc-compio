@@ -49,14 +49,14 @@ Platforms: Linux (x86_64 and arm64, io_uring with a polling fallback) and macOS 
 | ✅ | Service config, name resolution, load balancing | [A21], [A24], [A62], [A42], [A58] | grpc-compio |
 | ✅ | Health checking and reflection | [A17], [A90], [A15] | grpc-compio-health, grpc-compio-reflection |
 | ✅ | TLS, credentials, pluggable authentication | [A54] | grpc-compio |
-| 🟡 | Authorization policies | [A43] | grpc-compio |
+| ✅ | Authorization policies | [A43] | grpc-compio |
 | ✅ | Observability: OpenTelemetry, channelz, binary logging, ORCA | [A66], [A14], [A16], [A51] | grpc-compio-otel, grpc-compio-channelz, grpc-compio-logging, grpc-compio-orca |
 | ✅ | xDS, fault injection, RLS | [A27], [A28], [A36], [A33] | grpc-compio-xds, grpc-compio-fault, grpc-compio-rls |
 | ✅ | HTTP/3 over QUIC | [G2] | grpc-compio |
 | ✅ | Interceptors, overload protection, custom transports | — | grpc-compio |
 | ⭐ | Core routing (server and client) | — | grpc-compio |
 
-✅ supported · 🟡 partial · ⭐ only in grpc-compio · [every gRFC, with notes](skills/reference/compatibility.md#grfcs)
+✅ supported · ⭐ only in grpc-compio · [every gRFC, with notes](skills/reference/compatibility.md#grfcs)
 
 [A6]: https://github.com/grpc/proposal/blob/master/A6-client-retries.md
 [A8]: https://github.com/grpc/proposal/blob/master/A8-client-side-keepalive.md
