@@ -140,7 +140,7 @@ fn validate_hcm(
         None => None,
     };
 
-    let http_filters = validate_filters(&hcm.http_filters)?;
+    let http_filters = validate_filters(&hcm.http_filters, ctx)?;
 
     Ok(HttpConnectionManager {
         route_config,
@@ -149,7 +149,10 @@ fn validate_hcm(
     })
 }
 
-fn validate_filters(filters: &[hcm_pb::HttpFilter]) -> VResult<Vec<HttpFilter>> {
+fn validate_filters(
+    filters: &[hcm_pb::HttpFilter],
+    ctx: &super::DecodeContext,
+) -> VResult<Vec<HttpFilter>> {
     use hcm_pb::http_filter::ConfigType;
     let mut names = HashSet::new();
     let mut out = Vec::new();
@@ -174,15 +177,16 @@ fn validate_filters(filters: &[hcm_pb::HttpFilter]) -> VResult<Vec<HttpFilter>> 
             None => return Err(at(ValidationError::new("no typed_config"))),
         };
         let (type_name, bytes) = extension_type(any).map_err(at)?;
-        let config = match super::filter::top_level(&type_name, bytes).map_err(at)? {
-            Some(c) => c,
-            None if f.is_optional => continue,
-            None => {
-                return Err(at(ValidationError::new(format!(
-                    "unsupported filter type {type_name:?}"
-                ))));
-            }
-        };
+        let config =
+            match super::filter::top_level(&type_name, bytes, &ctx.experiments).map_err(at)? {
+                Some(c) => c,
+                None if f.is_optional => continue,
+                None => {
+                    return Err(at(ValidationError::new(format!(
+                        "unsupported filter type {type_name:?}"
+                    ))));
+                }
+            };
         let last = i + 1 == filters.len();
         let terminal = config.is_terminal();
         if terminal && !last {

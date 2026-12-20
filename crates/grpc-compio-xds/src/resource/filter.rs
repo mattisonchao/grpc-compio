@@ -11,6 +11,10 @@ use std::time::Duration;
 
 use grpc_compio::Code;
 
+use super::composite::{
+    self, EXTENSION_WITH_MATCHER_PER_ROUTE_TYPE, EXTENSION_WITH_MATCHER_TYPE, Side,
+};
+use super::experiments::Experiments;
 use super::{VResult, ValidationError, bail, decode_msg, duration, extension_type};
 use crate::pb::envoy::extensions::filters::common::fault::v3 as common_fault_pb;
 use crate::pb::envoy::extensions::filters::http::fault::v3 as fault_pb;
@@ -47,6 +51,47 @@ pub enum HttpFilterConfig {
     /// GCP authentication (gRFC A83): clients only; it sends each call an
     /// identity token for the audience in its cluster's metadata.
     GcpAuthn(GcpAuthnConfig),
+    /// The composite filter (gRFC A103): picks per call which filters to
+    /// run, by request headers. On clients and servers.
+    Composite(CompositeConfig),
+}
+
+pub use super::composite::CompositeConfig;
+
+/// A filter nested in a composite filter (gRFC A103), by its config's type,
+/// at composite depth `depth`: the filters of `side` (all of them when the
+/// side isn't known, as in a route's override). `name` is its instance
+/// name.
+pub(crate) fn nested(
+    name: &str,
+    type_name: &str,
+    bytes: Option<&[u8]>,
+    side: Side,
+    depth: usize,
+    experiments: &Experiments,
+) -> VResult<HttpFilterConfig> {
+    use crate::server::rbac::{RBAC_TYPE, validate_filter};
+    Ok(match type_name {
+        ROUTER_TYPE => HttpFilterConfig::Router,
+        FAULT_TYPE if side != Side::Server => HttpFilterConfig::Fault(fault(bytes)?),
+        SESSION_TYPE if side != Side::Server => HttpFilterConfig::StatefulSession(session(bytes)?),
+        RBAC_TYPE if side != Side::Client => {
+            let Some(bytes) = bytes else {
+                bail!("RBAC in a TypedStruct is not supported");
+            };
+            HttpFilterConfig::Rbac(validate_filter(bytes, name, experiments)?)
+        }
+        EXTENSION_WITH_MATCHER_TYPE => HttpFilterConfig::Composite(composite::top_level(
+            bytes,
+            side,
+            depth,
+            experiments,
+            &nested,
+        )?),
+        FAULT_TYPE | SESSION_TYPE => bail!("{type_name} is not supported on servers"),
+        RBAC_TYPE => bail!("{type_name} is not supported on clients"),
+        _ => bail!("unsupported filter type {type_name:?}"),
+    })
 }
 
 /// The config of the GCP authentication filter (gRFC A83).
@@ -129,11 +174,19 @@ pub fn code_of_http_status(status: u32) -> Code {
 pub(crate) fn top_level(
     type_name: &str,
     bytes: Option<&[u8]>,
+    experiments: &Experiments,
 ) -> VResult<Option<HttpFilterConfig>> {
     Ok(match type_name {
         ROUTER_TYPE => Some(HttpFilterConfig::Router),
         FAULT_TYPE => Some(HttpFilterConfig::Fault(fault(bytes)?)),
         SESSION_TYPE => Some(HttpFilterConfig::StatefulSession(session(bytes)?)),
+        EXTENSION_WITH_MATCHER_TYPE => Some(HttpFilterConfig::Composite(composite::top_level(
+            bytes,
+            Side::Client,
+            1,
+            experiments,
+            &nested,
+        )?)),
         _ => None,
     })
 }
@@ -292,7 +345,7 @@ fn session_override(bytes: Option<&[u8]>) -> VResult<FilterOverride> {
 /// errors unless marked optional.
 pub(crate) fn overrides(
     map: &std::collections::HashMap<String, prost_types::Any>,
-    experiments: &super::experiments::Experiments,
+    experiments: &Experiments,
 ) -> VResult<FilterOverrides> {
     let mut out = FilterOverrides::new();
     for (name, any) in map {
@@ -318,6 +371,11 @@ pub(crate) fn overrides(
                 fault(bytes).map_err(at)?,
             ))),
             SESSION_ROUTE_TYPE => Some(session_override(bytes).map_err(at)?),
+            EXTENSION_WITH_MATCHER_PER_ROUTE_TYPE => {
+                Some(FilterOverride::Config(HttpFilterConfig::Composite(
+                    composite::per_route(bytes, experiments, &nested).map_err(at)?,
+                )))
+            }
             crate::server::rbac::RBAC_PER_ROUTE_TYPE => {
                 let Some(bytes) = bytes else {
                     return Err(at(ValidationError::new(
@@ -599,9 +657,13 @@ mod session_tests {
         assert_eq!(c.path, "/");
         assert_eq!(c.ttl, Some(Duration::from_secs(60)));
         assert_eq!(
-            top_level(SESSION_TYPE, Some(&enc(&with_cookie("x"))))
-                .unwrap()
-                .map(|c| matches!(c, HttpFilterConfig::StatefulSession(Some(_)))),
+            top_level(
+                SESSION_TYPE,
+                Some(&enc(&with_cookie("x"))),
+                &Default::default()
+            )
+            .unwrap()
+            .map(|c| matches!(c, HttpFilterConfig::StatefulSession(Some(_)))),
             Some(true)
         );
         // No session state: the filter does nothing.

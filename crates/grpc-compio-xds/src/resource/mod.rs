@@ -14,6 +14,7 @@ use std::fmt;
 use std::rc::Rc;
 
 pub mod cluster;
+pub(crate) mod composite;
 mod decode;
 pub mod endpoint;
 mod error;
@@ -29,6 +30,7 @@ pub mod route;
 mod tests;
 #[cfg(test)]
 pub(crate) mod testutil;
+mod unified_matcher;
 
 pub use cluster::Cluster;
 pub use endpoint::ClusterLoadAssignment;

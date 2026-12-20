@@ -604,3 +604,142 @@ fn an_eds_endpoint_is_reached_through_its_proxy() {
         a.shutdown().await;
     });
 }
+
+/// gRFC A103: a client's composite filter runs the filters its matcher
+/// picks by request header (here a fault that aborts), skips them, or fails
+/// the call `UNAVAILABLE` when nothing matches; a route's override replaces
+/// the matcher, and a filter clients don't run fails the call too.
+#[test]
+fn a_composite_filter_picks_filters_by_header() {
+    use crate::pb::envoy::config::route::v3 as r;
+    use crate::pb::envoy::extensions::common::matching::v3::ExtensionWithMatcherPerRoute;
+    use crate::resource::ResourceType;
+    use crate::resource::composite::tests::{
+        etec, execute, extension, matcher, rbac_deny_all, skip,
+    };
+    use crate::resource::composite::{
+        EXTENSION_WITH_MATCHER_PER_ROUTE_TYPE, EXTENSION_WITH_MATCHER_TYPE,
+    };
+    use crate::resource::filter::tests::{abort_all, fault_any};
+    use crate::resource::listener::tests::{hcm_rds, listener_pb};
+    use crate::resource::testutil::any;
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        let store = Store::from_scenario(
+            &Scenario::from_json(&format!(
+                r#"{{"clusters": [{{"name": "a"}}],
+                    "endpoints": [{{"name": "a", "addresses": ["{}"]}}]}}"#,
+                a.addr
+            ))
+            .unwrap(),
+        );
+        let mut hcm = hcm_rds("rc");
+        hcm.http_filters.insert(
+            0,
+            crate::pb::envoy::extensions::filters::network::http_connection_manager::v3::HttpFilter {
+                name: "composite".into(),
+                config_type: Some(
+                    crate::pb::envoy::extensions::filters::network::http_connection_manager::v3::http_filter::ConfigType::TypedConfig(any(
+                        EXTENSION_WITH_MATCHER_TYPE,
+                        &extension(Some(matcher(vec![
+                            ("abort", execute(vec![etec("fault", fault_any(&abort_all(7)))], None)),
+                            ("skip", skip()),
+                        ]))),
+                    )),
+                ),
+                ..Default::default()
+            },
+        );
+        store.set(
+            ResourceType::Listener,
+            "svc",
+            any(
+                "envoy.config.listener.v3.Listener",
+                &listener_pb("svc", &hcm),
+            ),
+        );
+        // Routes: /grpc.health.v1.Health/ goes to "a"; the /rbac/ route's
+        // override picks RBAC, a server filter.
+        let route = |prefix: &str| r::Route {
+            r#match: Some(r::RouteMatch {
+                path_specifier: Some(r::route_match::PathSpecifier::Prefix(prefix.into())),
+                ..Default::default()
+            }),
+            action: Some(r::route::Action::Route(r::RouteAction {
+                cluster_specifier: Some(r::route_action::ClusterSpecifier::Cluster("a".into())),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut rbac_route = route("/grpc.health.v1.Health/");
+        rbac_route
+            .r#match
+            .as_mut()
+            .unwrap()
+            .headers
+            .push(r::HeaderMatcher {
+                name: "x-route".into(),
+                header_match_specifier: Some(
+                    r::header_matcher::HeaderMatchSpecifier::PresentMatch(true),
+                ),
+                ..Default::default()
+            });
+        rbac_route.typed_per_filter_config.insert(
+            "composite".into(),
+            any(
+                EXTENSION_WITH_MATCHER_PER_ROUTE_TYPE,
+                &ExtensionWithMatcherPerRoute {
+                    xds_matcher: Some(matcher(vec![(
+                        "rbac",
+                        execute(vec![etec("authz", rbac_deny_all())], None),
+                    )])),
+                },
+            ),
+        );
+        store.set(
+            ResourceType::RouteConfiguration,
+            "rc",
+            any(
+                "envoy.config.route.v3.RouteConfiguration",
+                &r::RouteConfiguration {
+                    name: "rc".into(),
+                    virtual_hosts: vec![r::VirtualHost {
+                        name: "vh".into(),
+                        domains: vec!["*".into()],
+                        routes: vec![rbac_route, route("/")],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ),
+        );
+        let fake = Fake::serving(store).await;
+        let client = fake.client();
+        let channel = Channel::balanced(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+        )
+        .registry(lb::registry(Rc::new(LoadStore::default())))
+        .build();
+        let health = HealthClient::new(channel);
+        assert_eq!(who(&health, &[("x-mode", "skip")]).await, Ok("a"));
+        assert_eq!(
+            who(&health, &[("x-mode", "abort")]).await,
+            Err(Code::PermissionDenied)
+        );
+        assert_eq!(who(&health, &[]).await, Err(Code::Unavailable));
+        assert_eq!(
+            who(&health, &[("x-route", "1"), ("x-mode", "rbac")]).await,
+            Err(Code::Unavailable)
+        );
+        // The override's matcher replaced the filter's.
+        assert_eq!(
+            who(&health, &[("x-route", "1"), ("x-mode", "skip")]).await,
+            Err(Code::Unavailable)
+        );
+
+        drop((health, client));
+        fake.shutdown().await;
+        a.shutdown().await;
+    });
+}

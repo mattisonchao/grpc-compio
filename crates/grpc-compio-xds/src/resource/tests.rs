@@ -715,7 +715,7 @@ mod filters {
     }
 
     fn top(s: &ss_pb::StatefulSession) -> super::super::VResult<Option<HttpFilterConfig>> {
-        top_level(SESSION_TYPE, Some(&s.encode_to_vec()))
+        top_level(SESSION_TYPE, Some(&s.encode_to_vec()), &Default::default())
     }
 
     fn one_override(any: prost_types::Any) -> super::super::VResult<FilterOverrides> {
@@ -737,7 +737,7 @@ mod filters {
     fn fault_percentage_per_ten_thousand() {
         let grpc = Some(fault_pb::fault_abort::ErrorType::GrpcStatus(14));
         let Some(HttpFilterConfig::Fault(f)) =
-            top_level(FAULT_TYPE, Some(&abort(grpc, 1))).unwrap()
+            top_level(FAULT_TYPE, Some(&abort(grpc, 1)), &Default::default()).unwrap()
         else {
             panic!("not a fault filter");
         };
@@ -763,12 +763,12 @@ mod filters {
         expect_errors(vec![
             (
                 "unknown denominator",
-                top_level(FAULT_TYPE, Some(&abort(grpc, 9))),
+                top_level(FAULT_TYPE, Some(&abort(grpc, 9)), &Default::default()),
                 "abort.percentage: unknown denominator 9",
             ),
             (
                 "abort without error type",
-                top_level(FAULT_TYPE, Some(&abort(None, 0))),
+                top_level(FAULT_TYPE, Some(&abort(None, 0)), &Default::default()),
                 "abort has no error_type",
             ),
             (
@@ -793,7 +793,7 @@ mod filters {
             ),
             (
                 "session filter in a TypedStruct",
-                top_level(SESSION_TYPE, None),
+                top_level(SESSION_TYPE, None, &Default::default()),
                 "StatefulSession in a TypedStruct is not supported",
             ),
         ]);

@@ -1081,3 +1081,46 @@ fn nested_errors_say_where() {
         "not in the bootstrap",
     );
 }
+
+/// gRFC A103: servers take composite filters, whose nested filters must be
+/// ones servers run.
+#[test]
+fn composite_filters_hold_server_filters() {
+    use crate::resource::composite::EXTENSION_WITH_MATCHER_TYPE;
+    use crate::resource::composite::tests::{
+        etec, execute, extension, fault_abort, matcher, rbac_deny_all,
+    };
+    let with = |nested: prost_types::Any| {
+        let composite = hcm_pb::HttpFilter {
+            name: "composite".into(),
+            config_type: Some(hcm_pb::http_filter::ConfigType::TypedConfig(any(
+                EXTENSION_WITH_MATCHER_TYPE,
+                &extension(Some(matcher(vec![(
+                    "a",
+                    execute(vec![etec("n", nested)], None),
+                )]))),
+            ))),
+            ..Default::default()
+        };
+        server_listener(
+            "l",
+            "0.0.0.0",
+            1,
+            vec![chain(
+                "c",
+                None,
+                &hcm_inline(
+                    route_config("rc", vec![serve_prefix("/")]),
+                    vec![composite, router()],
+                ),
+            )],
+            None,
+        )
+    };
+    let s = check(with(rbac_deny_all())).unwrap();
+    assert!(matches!(
+        s.filter_chains[0].http.http_filters[0].config,
+        ServerFilterConfig::Composite(_)
+    ));
+    check_err(with(fault_abort()), "not supported on servers");
+}

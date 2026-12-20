@@ -862,6 +862,7 @@ impl core::fmt::Debug for grpc_compio_xds::resource::filter::FilterOverride
 pub fn grpc_compio_xds::resource::filter::FilterOverride::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::filter::FilterOverride
 #[non_exhaustive] pub enum grpc_compio_xds::resource::filter::HttpFilterConfig
+pub grpc_compio_xds::resource::filter::HttpFilterConfig::Composite(grpc_compio_xds::resource::filter::CompositeConfig)
 pub grpc_compio_xds::resource::filter::HttpFilterConfig::Fault(grpc_compio_fault::config::FaultConfig)
 pub grpc_compio_xds::resource::filter::HttpFilterConfig::GcpAuthn(grpc_compio_xds::resource::filter::GcpAuthnConfig)
 pub grpc_compio_xds::resource::filter::HttpFilterConfig::Rbac(grpc_compio_xds::server::rbac::RbacConfig)
@@ -877,6 +878,15 @@ pub fn grpc_compio_xds::resource::filter::HttpFilterConfig::eq(&self, &Self) -> 
 impl core::fmt::Debug for grpc_compio_xds::resource::filter::HttpFilterConfig
 pub fn grpc_compio_xds::resource::filter::HttpFilterConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::filter::HttpFilterConfig
+pub struct grpc_compio_xds::resource::filter::CompositeConfig
+impl core::clone::Clone for grpc_compio_xds::resource::filter::CompositeConfig
+pub fn grpc_compio_xds::resource::filter::CompositeConfig::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_xds::resource::filter::CompositeConfig
+impl core::cmp::PartialEq for grpc_compio_xds::resource::filter::CompositeConfig
+pub fn grpc_compio_xds::resource::filter::CompositeConfig::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_xds::resource::filter::CompositeConfig
+pub fn grpc_compio_xds::resource::filter::CompositeConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::filter::CompositeConfig
 #[non_exhaustive] pub struct grpc_compio_xds::resource::filter::GcpAuthnConfig
 impl grpc_compio_xds::resource::filter::GcpAuthnConfig
 pub fn grpc_compio_xds::resource::filter::GcpAuthnConfig::cache_size(&self) -> u64
@@ -904,6 +914,7 @@ pub fn grpc_compio_xds::resource::filter::code_of_http_status(u32) -> grpc_compi
 pub type grpc_compio_xds::resource::filter::FilterOverrides = alloc::collections::btree::map::BTreeMap<alloc::string::String, grpc_compio_xds::resource::filter::FilterOverride>
 pub mod grpc_compio_xds::resource::listener
 #[non_exhaustive] pub enum grpc_compio_xds::resource::listener::HttpFilterConfig
+pub grpc_compio_xds::resource::listener::HttpFilterConfig::Composite(grpc_compio_xds::resource::filter::CompositeConfig)
 pub grpc_compio_xds::resource::listener::HttpFilterConfig::Fault(grpc_compio_fault::config::FaultConfig)
 pub grpc_compio_xds::resource::listener::HttpFilterConfig::GcpAuthn(grpc_compio_xds::resource::filter::GcpAuthnConfig)
 pub grpc_compio_xds::resource::listener::HttpFilterConfig::Rbac(grpc_compio_xds::server::rbac::RbacConfig)
@@ -1459,6 +1470,7 @@ pub fn grpc_compio_xds::server::chain::find_duplicate(&[grpc_compio_xds::server:
 pub fn grpc_compio_xds::server::chain::select(&[grpc_compio_xds::server::chain::FilterChainMatch], core::net::socket_addr::SocketAddr, core::net::socket_addr::SocketAddr) -> core::option::Option<usize>
 pub mod grpc_compio_xds::server::listener
 #[non_exhaustive] pub enum grpc_compio_xds::server::listener::ServerFilterConfig
+pub grpc_compio_xds::server::listener::ServerFilterConfig::Composite(grpc_compio_xds::resource::filter::CompositeConfig)
 pub grpc_compio_xds::server::listener::ServerFilterConfig::Rbac(grpc_compio_xds::server::rbac::RbacConfig)
 pub grpc_compio_xds::server::listener::ServerFilterConfig::Router
 impl core::clone::Clone for grpc_compio_xds::server::listener::ServerFilterConfig

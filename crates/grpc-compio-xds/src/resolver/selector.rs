@@ -17,6 +17,7 @@ use grpc_compio::{Status, rt};
 use grpc_compio_fault::{ActiveFault, FaultInjector};
 
 use crate::lb::{AutoHostRewrite, ClusterSelection};
+use crate::resource::composite::Chosen;
 use crate::resource::filter::HttpFilterConfig;
 use crate::resource::route::RetryPolicy as XdsRetryPolicy;
 use crate::routing::{CLUSTER_PREFIX, ClusterRef, RouteTable};
@@ -94,22 +95,94 @@ impl ConfigSelector for XdsConfigSelector {
         if let Some(cluster) = route.cluster_ref {
             config.filters.push(Rc::new(HoldCluster(cluster)));
         } // coverage: unreachable (the route table makes a token for every child)
-        for (name, filter) in route.filters {
-            if let HttpFilterConfig::StatefulSession(Some(cookie)) = &filter
-                && let Some(cluster) = route.child.strip_prefix(CLUSTER_PREFIX)
-            {
-                config
-                    .filters
-                    .push(Rc::new(SessionFilter::new(cookie.clone(), cluster)));
-                continue;
-            }
-            if let HttpFilterConfig::Fault(fault) = filter {
-                config
-                    .filters
-                    .push(Rc::new(FaultFilter(self.fault(name, fault))));
-            }
+        for (name, filter) in &route.filters {
+            self.add_filter(&mut config, name, filter, &route.child, path, md);
         }
         Ok(config)
+    }
+}
+
+impl XdsConfigSelector {
+    /// Adds the call filter of HTTP filter `name` with `filter` to
+    /// `config`, for a call to `path` with `md` routed to `child`.
+    fn add_filter(
+        &self,
+        config: &mut CallConfig,
+        name: &Rc<str>,
+        filter: &HttpFilterConfig,
+        child: &str,
+        path: &str,
+        md: &MetadataMap,
+    ) {
+        match filter {
+            HttpFilterConfig::StatefulSession(Some(cookie)) => {
+                if let Some(cluster) = child.strip_prefix(CLUSTER_PREFIX) {
+                    config
+                        .filters
+                        .push(Rc::new(SessionFilter::new(cookie.clone(), cluster)));
+                }
+            }
+            HttpFilterConfig::Fault(fault) => {
+                let injector = self.fault(name.clone(), *fault);
+                config.filters.push(Rc::new(FaultFilter(injector)));
+            }
+            // gRFC A103: the filters the matcher picks run here, in order.
+            HttpFilterConfig::Composite(composite) => {
+                let header = |header: &str| header_value(md, path, header);
+                match composite.choose(&header, &mut rt::random_u64) {
+                    Chosen::Skip => {}
+                    Chosen::NoMatch => config.filters.push(Rc::new(Fail(Status::unavailable(
+                        "the composite filter matched nothing",
+                    )))),
+                    Chosen::Run(filters) => {
+                        for (nested, filter) in filters {
+                            if matches!(filter, HttpFilterConfig::Rbac(_)) {
+                                config.filters.push(Rc::new(Fail(Status::unavailable(format!(
+                                    "the composite filter picked {nested:?}, which clients don't support"
+                                )))));
+                                return;
+                            }
+                            // Nested instances keep their own fault state.
+                            let name: Rc<str> = Rc::from(format!("{name}/{nested}"));
+                            self.add_filter(config, &name, filter, child, path, md);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A request header as the composite filter's matcher sees it: every value
+/// joined by `,` (binary values in base64, as sent), or the path for
+/// `:path`.
+fn header_value(md: &MetadataMap, path: &str, name: &str) -> Option<String> {
+    if name == ":path" {
+        return Some(path.to_owned());
+    }
+    let headers: &http::HeaderMap = md.as_ref();
+    let mut values = headers.get_all(name).iter();
+    let mut joined = values.next()?.to_str().ok()?.to_owned();
+    for value in values {
+        joined.push(',');
+        joined.push_str(value.to_str().ok()?);
+    }
+    Some(joined)
+}
+
+/// Fails every call (gRFC A103: a composite filter that can't run).
+struct Fail(Status);
+
+impl RouteFilter for Fail {
+    fn new_call(&self, _path: &str) -> Box<dyn RouteFilterCall> {
+        Box::new(Fail(self.0.clone()))
+    }
+}
+
+impl RouteFilterCall for Fail {
+    fn start(&mut self, _request: &mut FilterRequest<'_>) -> FilterStart {
+        FilterStart::fail(self.0.clone())
     }
 }
 

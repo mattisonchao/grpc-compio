@@ -15,7 +15,8 @@ use grpc_compio::server::{CallFilter, IncomingCall};
 
 use super::listener::{ServerFilterConfig, ServerHttpConnectionManager};
 use super::rbac::RbacConfig;
-use crate::resource::filter::{FilterOverride, HttpFilterConfig};
+use crate::resource::composite::Chosen;
+use crate::resource::filter::{CompositeConfig, FilterOverride, HttpFilterConfig};
 use crate::resource::listener::RouteSource;
 use crate::resource::route::{Route, RouteConfiguration};
 
@@ -44,8 +45,14 @@ enum Routes {
 /// The call filter of one filter chain.
 pub(crate) struct ChainFilter {
     routes: Routes,
-    /// The RBAC filters, by instance name, in order.
-    rbac: Vec<(String, RbacConfig)>,
+    /// The RBAC and composite filters, by instance name, in order.
+    filters: Vec<(String, Step)>,
+}
+
+/// A filter of the chain that acts on calls.
+enum Step {
+    Rbac(RbacConfig),
+    Composite(CompositeConfig),
 }
 
 impl ChainFilter {
@@ -62,15 +69,18 @@ impl ChainFilter {
                 cell: rds(name),
             },
         };
-        let rbac = hcm
+        let filters = hcm
             .http_filters
             .iter()
             .filter_map(|f| match &f.config {
-                ServerFilterConfig::Rbac(c) => Some((f.name.clone(), c.clone())),
+                ServerFilterConfig::Rbac(c) => Some((f.name.clone(), Step::Rbac(c.clone()))),
+                ServerFilterConfig::Composite(c) => {
+                    Some((f.name.clone(), Step::Composite(c.clone())))
+                }
                 _ => None,
             })
             .collect();
-        ChainFilter { routes, rbac }
+        ChainFilter { routes, filters }
     }
 
     fn route_config(&self) -> Result<Rc<RouteConfiguration>, Status> {
@@ -134,23 +144,58 @@ impl CallFilter for ChainFilter {
                 "the matched route is not a non-forwarding route",
             ));
         }
-        for (name, config) in &self.rbac {
-            let config = match route
+        for (name, step) in &self.filters {
+            let over = route
                 .filter_overrides
                 .get(name)
-                .or_else(|| vhost.filter_overrides.get(name))
-            {
-                Some(FilterOverride::Config(HttpFilterConfig::Rbac(o))) => o,
+                .or_else(|| vhost.filter_overrides.get(name));
+            match (step, over) {
                 // Disabled on this route.
-                Some(FilterOverride::Disabled) => continue,
-                // Not an RBAC override: the filter's own config.
-                Some(_) | None => config,
-            };
-            if let Some(policy) = &config.policy {
-                policy.check(call)?;
+                (_, Some(FilterOverride::Disabled)) => {}
+                (Step::Rbac(_), Some(FilterOverride::Config(HttpFilterConfig::Rbac(o)))) => {
+                    rbac(o, call)?;
+                }
+                (
+                    Step::Composite(_),
+                    Some(FilterOverride::Config(HttpFilterConfig::Composite(o))),
+                ) => composite(o, call)?,
+                // No override of the filter's kind: its own config.
+                (Step::Rbac(c), _) => rbac(c, call)?,
+                (Step::Composite(c), _) => composite(c, call)?,
             }
         }
         Ok(())
+    }
+}
+
+fn rbac(config: &RbacConfig, call: &IncomingCall<'_>) -> Result<(), Status> {
+    match &config.policy {
+        Some(policy) => policy.check(call),
+        None => Ok(()),
+    }
+}
+
+/// Runs a composite filter (gRFC A103): the filters its matcher picks for
+/// the call, which servers must support.
+fn composite(config: &CompositeConfig, call: &IncomingCall<'_>) -> Result<(), Status> {
+    let header = |name: &str| header_value(call, name);
+    match config.choose(&header, &mut grpc_compio::rt::random_u64) {
+        Chosen::Skip => Ok(()),
+        Chosen::NoMatch => Err(Status::unavailable("the composite filter matched nothing")),
+        Chosen::Run(filters) => {
+            for (name, filter) in filters {
+                match filter {
+                    HttpFilterConfig::Rbac(c) => rbac(c, call)?,
+                    HttpFilterConfig::Composite(c) => composite(c, call)?,
+                    _ => {
+                        return Err(Status::unavailable(format!(
+                            "the composite filter picked {name:?}, which servers don't support"
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        }
     }
 }
 
@@ -420,5 +465,112 @@ mod tests {
             let status = f.check(&IncomingCall::new(&head)).unwrap_err();
             assert_eq!(status.code(), Code::Unavailable);
         }
+    }
+
+    /// gRFC A103: a composite filter runs the server filters its matcher
+    /// picks, skips, or fails the call when nothing matches or it picked a
+    /// filter servers don't run; a route's override replaces its matcher.
+    #[test]
+    fn composite_filters_run_what_they_pick() {
+        use crate::resource::composite::tests::{
+            etec, execute, extension, fault_abort, matcher, rbac_deny_all, skip,
+        };
+        use crate::resource::composite::{EXTENSION_WITH_MATCHER_PER_ROUTE_TYPE, Side, top_level};
+        use crate::resource::filter::nested;
+        use prost::Message;
+        let composite = top_level(
+            Some(
+                &extension(Some(matcher(vec![
+                    ("deny", execute(vec![etec("r", rbac_deny_all())], None)),
+                    ("skip", skip()),
+                    // A composite in the composite, which denies too.
+                    (
+                        "nested",
+                        execute(
+                            vec![etec(
+                                "inner",
+                                any(
+                                    crate::resource::composite::EXTENSION_WITH_MATCHER_TYPE,
+                                    &extension(Some(matcher(vec![(
+                                        "nested",
+                                        execute(vec![etec("r", rbac_deny_all())], None),
+                                    )]))),
+                                ),
+                            )],
+                            None,
+                        ),
+                    ),
+                ])))
+                .encode_to_vec(),
+            ),
+            Side::Server,
+            1,
+            &crate::resource::experiments::Experiments::all(),
+            &nested,
+        )
+        .unwrap();
+        // A route whose override picks a fault filter, which servers can't run.
+        let mut faulty = serve_prefix("/f.S/");
+        faulty.typed_per_filter_config.insert(
+            "composite".into(),
+            any(
+                EXTENSION_WITH_MATCHER_PER_ROUTE_TYPE,
+                &crate::pb::envoy::extensions::common::matching::v3::ExtensionWithMatcherPerRoute {
+                    xds_matcher: Some(matcher(vec![(
+                        "fault",
+                        execute(vec![etec("f", fault_abort())], None),
+                    )])),
+                },
+            ),
+        );
+        // And one that turns it off.
+        let mut off = serve_prefix("/o.S/");
+        off.typed_per_filter_config.insert(
+            "composite".into(),
+            any(
+                "envoy.config.route.v3.FilterConfig",
+                &route_pb::FilterConfig {
+                    disabled: true,
+                    ..Default::default()
+                },
+            ),
+        );
+        let hcm = ServerHttpConnectionManager {
+            routes: RouteSource::Inline(rc(vec![vhost(
+                &["*"],
+                vec![faulty, off, serve_prefix("/")],
+            )])),
+            http_filters: vec![
+                ServerHttpFilter {
+                    name: "composite".into(),
+                    config: ServerFilterConfig::Composite(composite),
+                },
+                ServerHttpFilter {
+                    name: "router".into(),
+                    config: ServerFilterConfig::Router,
+                },
+            ],
+        };
+        let f = ChainFilter::new(&hcm, |_| unreachable!("inline routes"));
+        assert_eq!(check(&f, "svc", "/a.S/M", &[("x-mode", "skip")]), Code::Ok);
+        assert_eq!(
+            check(&f, "svc", "/a.S/M", &[("x-mode", "deny")]),
+            Code::PermissionDenied
+        );
+        assert_eq!(
+            check(&f, "svc", "/a.S/M", &[("x-mode", "nested")]),
+            Code::PermissionDenied
+        );
+        assert_eq!(check(&f, "svc", "/a.S/M", &[]), Code::Unavailable);
+        assert_eq!(
+            check(&f, "svc", "/f.S/M", &[("x-mode", "fault")]),
+            Code::Unavailable
+        );
+        // The override replaced the matcher: "skip" matches nothing there.
+        assert_eq!(
+            check(&f, "svc", "/f.S/M", &[("x-mode", "skip")]),
+            Code::Unavailable
+        );
+        assert_eq!(check(&f, "svc", "/o.S/M", &[]), Code::Ok);
     }
 }
