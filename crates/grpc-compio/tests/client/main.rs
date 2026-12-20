@@ -55,4 +55,5 @@ mod steering_idle;
 mod steering_limit;
 mod targets;
 mod timeout;
+mod user_agent;
 mod wire_errors;

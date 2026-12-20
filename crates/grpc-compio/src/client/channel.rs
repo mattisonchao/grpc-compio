@@ -1106,15 +1106,17 @@ pub(super) fn head_of(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/grpc"),
     );
-    let ours = endpoint.user_agent_value();
-    let agent = match headers.get(header::USER_AGENT) {
-        Some(theirs) => {
-            let both = [theirs.as_bytes(), b" ", ours.as_bytes()].concat();
-            HeaderValue::from_bytes(&both).unwrap_or(ours)
-        }
-        None => ours,
-    };
-    headers.insert(header::USER_AGENT, agent);
+    // The call's own user agent, if any, goes before the channel's.
+    if let Some(ours) = endpoint.user_agent_value() {
+        let agent = match headers.get(header::USER_AGENT) {
+            Some(theirs) => {
+                let both = [theirs.as_bytes(), b" ", ours.as_bytes()].concat();
+                HeaderValue::from_bytes(&both).unwrap_or(ours)
+            }
+            None => ours,
+        };
+        headers.insert(header::USER_AGENT, agent);
+    }
     Ok((uri, headers))
 }
 

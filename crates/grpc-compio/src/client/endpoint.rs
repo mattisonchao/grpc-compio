@@ -33,9 +33,15 @@ pub(crate) struct KeepAlive {
 /// gRPC C++'s `GRPC_ARG_HTTP2_MAX_PINGS_WITHOUT_DATA`.
 const DEFAULT_MAX_PINGS_WITHOUT_DATA: u32 = 2;
 
-/// The user agent calls carry: gRPC's `grpc-<implementation>/<version>`.
-fn default_user_agent() -> HeaderValue {
-    HeaderValue::from_static(concat!("grpc-compio/", env!("CARGO_PKG_VERSION")))
+/// The user agent grpc-compio names itself by: gRPC's
+/// `grpc-<implementation>/<version>`.
+const SURFACE_USER_AGENT: &str = concat!("grpc-compio/", env!("CARGO_PKG_VERSION"));
+
+/// A part of the user agent, checked as a header value.
+fn user_agent_part(part: &str) -> Result<String, Error> {
+    HeaderValue::try_from(part)
+        .map_err(|e| Error::InvalidUri(format!("invalid user agent {part:?}: {e}")))?;
+    Ok(part.to_owned())
 }
 
 /// An endpoint's metrics recorder.
@@ -110,7 +116,12 @@ pub struct Endpoint {
     service_config: Option<super::service_config::ServiceConfig>,
     per_call_buffer: usize,
     channel_buffer: usize,
-    user_agent: HeaderValue,
+    /// The `user-agent` calls carry, joined from the three settings below;
+    /// `None` when they are all empty.
+    user_agent: Option<HeaderValue>,
+    user_agent_prefix: String,
+    user_agent_suffix: String,
+    surface_user_agent: bool,
     channelz: Option<crate::channelz::Channelz>,
     /// The observers every call on the endpoint's channels has.
     observers: super::observe::EndpointObservers,
@@ -179,7 +190,10 @@ impl Endpoint {
             header_limits: HeaderLimits::default(),
             header_table_size: None,
             encoder_header_table_size: None,
-            user_agent: default_user_agent(),
+            user_agent: Some(HeaderValue::from_static(SURFACE_USER_AGENT)),
+            user_agent_prefix: String::new(),
+            user_agent_suffix: String::new(),
+            surface_user_agent: true,
             max_connections: 1,
             connection_group: false,
             tcp: TcpOptions::default(),
@@ -869,16 +883,56 @@ impl Endpoint {
         self.encoder_header_table_size
     }
 
-    /// A user agent, sent before grpc-compio's own.
+    /// A user agent, sent before grpc-compio's own, as gRPC C++'s
+    /// `grpc.primary_user_agent`.
     pub fn user_agent(mut self, user_agent: impl AsRef<str>) -> Result<Self, Error> {
-        let value = format!(
-            "{} {}",
-            user_agent.as_ref(),
-            default_user_agent().to_str().unwrap_or_default()
-        );
-        self.user_agent =
-            HeaderValue::try_from(value).map_err(|e| Error::InvalidUri(e.to_string()))?;
+        self.user_agent_prefix = user_agent_part(user_agent.as_ref())?;
+        self.build_user_agent();
         Ok(self)
+    }
+
+    /// A user agent, sent after grpc-compio's own, as gRPC C++'s
+    /// `grpc.secondary_user_agent`. Calls carry
+    /// `<user_agent> grpc-compio/<version> <suffix>`, leaving out the empty
+    /// parts.
+    pub fn user_agent_suffix(mut self, suffix: impl AsRef<str>) -> Result<Self, Error> {
+        self.user_agent_suffix = user_agent_part(suffix.as_ref())?;
+        self.build_user_agent();
+        Ok(self)
+    }
+
+    /// Whether the user agent names grpc-compio (`grpc-compio/<version>`), as
+    /// gRPC C++'s `grpc.surface_user_agent`. Default true. With `false` and
+    /// no [`user_agent`](Self::user_agent) or
+    /// [`user_agent_suffix`](Self::user_agent_suffix), calls carry only the
+    /// `user-agent` their own metadata has, if any.
+    pub fn surface_user_agent(mut self, send: bool) -> Self {
+        self.surface_user_agent = send;
+        self.build_user_agent();
+        self
+    }
+
+    /// Joins the user agent's non-empty parts.
+    fn build_user_agent(&mut self) {
+        let surface = if self.surface_user_agent {
+            SURFACE_USER_AGENT
+        } else {
+            ""
+        };
+        let parts = [
+            self.user_agent_prefix.as_str(),
+            surface,
+            self.user_agent_suffix.as_str(),
+        ];
+        let joined = parts
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        // Each part is a valid header value, so their join is too.
+        self.user_agent = HeaderValue::try_from(joined)
+            .ok()
+            .filter(|value| !value.is_empty());
     }
 
     /// Dials with TLS, using `config`.
@@ -1284,7 +1338,7 @@ impl Endpoint {
         self.connection_window
     }
 
-    pub(crate) fn user_agent_value(&self) -> HeaderValue {
+    pub(crate) fn user_agent_value(&self) -> Option<HeaderValue> {
         self.user_agent.clone()
     }
 }
