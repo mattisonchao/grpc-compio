@@ -8,6 +8,10 @@ use std::ffi::OsStr;
 /// Turns on gRFC A88's data error handling (off by default, as in C++).
 pub(crate) const XDS_DATA_ERROR_HANDLING: &str = "GRPC_EXPERIMENTAL_XDS_DATA_ERROR_HANDLING";
 
+/// Turns on gRFC A113's normalized endpoint weights for pick_first's weighted
+/// shuffling (off by default, as in C++).
+pub(crate) const PF_WEIGHTED_SHUFFLING: &str = "GRPC_EXPERIMENTAL_PF_WEIGHTED_SHUFFLING";
+
 /// Whether the experiment `name` is on.
 pub(crate) fn enabled(name: &str, default: bool) -> bool {
     parse(std::env::var_os(name).as_deref(), default)

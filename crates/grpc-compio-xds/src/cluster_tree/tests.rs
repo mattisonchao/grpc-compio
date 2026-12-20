@@ -301,3 +301,64 @@ fn draining_endpoints_stay_for_sessions() {
         ["childPolicy"][0]["xds_override_host_experimental"];
     assert_eq!(oh["overrideHostStatus"], json!(["HEALTHY", "DRAINING"]));
 }
+
+// gRFC A113: with GRPC_EXPERIMENTAL_PF_WEIGHTED_SHUFFLING on, weights are
+// normalized (UQ1.31): locality within priority, times endpoint within
+// locality.
+#[test]
+fn weights_are_normalized_for_weighted_shuffling() {
+    let cfg = config(vec![eds_config(
+        "c",
+        vec![
+            vec![
+                locality(
+                    "a",
+                    2,
+                    vec![
+                        ep("10.0.0.1:1", 1, HealthStatus::Healthy),
+                        ep("10.0.0.2:1", 3, HealthStatus::Healthy),
+                        // Left out, and out of the sum.
+                        ep("10.0.0.5:1", 100, HealthStatus::Unhealthy),
+                    ],
+                ),
+                locality("b", 6, vec![ep("10.0.0.3:1", 0, HealthStatus::Unknown)]),
+            ],
+            vec![locality(
+                "c",
+                9,
+                vec![ep("10.0.0.4:1", 7, HealthStatus::Healthy)],
+            )],
+        ],
+    )]);
+    const ONE: u32 = 1 << 31;
+    let weights = |normalize| {
+        let mut namer = PriorityNamer::default();
+        let tree = namer
+            .build_with(&cfg, "c", &BTreeMap::new(), normalize)
+            .unwrap();
+        tree.endpoints.iter().map(|e| e.weight).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        weights(true),
+        [ONE / 4 / 4, ONE / 4 / 4 * 3, ONE / 4 * 3, ONE]
+    );
+    // Off: the raw product.
+    assert_eq!(weights(false), [2, 6, 0, 63]);
+    // The default reads the variable, unset in tests.
+    let mut namer = PriorityNamer::default();
+    let tree = namer.build(&cfg, "c", &BTreeMap::new()).unwrap();
+    assert_eq!(tree.endpoints[1].weight, 6);
+}
+
+#[test]
+fn normalized_weights_round_down_but_not_to_zero() {
+    use super::priority_namer::normalized_weight;
+    assert_eq!(normalized_weight(1, 1, 1, 1), 1 << 31);
+    assert_eq!(normalized_weight(1, 3, 1, 1), (1u64 << 31) as u32 / 3);
+    assert_eq!(
+        normalized_weight(1, u64::from(u32::MAX), 1, u64::from(u32::MAX)),
+        1
+    );
+    // Zero weights and sums count as 1 (never in validated resources).
+    assert_eq!(normalized_weight(0, 0, 0, 0), 1 << 31);
+}
