@@ -267,3 +267,85 @@ fn trace_memory_applies_to_nodes_registered_after_it() {
         assert_eq!(info.trace.events.len(), 2);
     });
 }
+
+/// Nested channels trace their creation and deletion as channel children,
+/// a channel can take its state from a function, and the nodes and the
+/// registry describe themselves.
+#[test]
+fn nested_channels_live_states_and_debug() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let channel = channelz.channel("dns:///outer");
+        channel.state_from(|| ConnectivityState::Ready);
+        let nested = channel.channel("dns:///inner");
+        let nested_id = nested.id();
+        assert_eq!(
+            format!("{nested:?}"),
+            format!("ChannelNode {{ id: {nested_id}, .. }}")
+        );
+        drop(nested);
+
+        let info = channelz.channel_info(channel.id()).await.unwrap();
+        assert_eq!(info.state, ConnectivityState::Ready);
+        let children: Vec<_> = info
+            .trace
+            .events
+            .iter()
+            .filter_map(|e| match &e.child {
+                Some(TraceChild::Channel(child)) => Some((e.description.as_str(), child.id)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            children,
+            [
+                ("Child channel created", nested_id),
+                ("Child channel deleted", nested_id),
+            ]
+        );
+
+        let server = channelz.server("s");
+        let socket = server.socket(None, None);
+        assert_eq!(
+            format!("{server:?}"),
+            format!("ServerNode {{ id: {}, .. }}", server.id())
+        );
+        assert!(format!("{socket:?}").contains(&socket.id().to_string()));
+        assert_eq!(format!("{channelz:?}"), "Channelz { entities: 3 }");
+    });
+}
+
+/// Asking for an entity as the wrong kind finds nothing: a socket is no
+/// server, and a channel no socket.
+#[test]
+fn the_wrong_kind_is_not_found() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let server = channelz.server("s");
+        let socket = server.socket(None, None);
+        let channel = channelz.channel("c");
+        assert!(channelz.server_info(socket.id()).await.is_none());
+        assert!(channelz.socket_info(channel.id()).await.is_none());
+    });
+}
+
+/// A scope whose runtime ended answers the ask it was left with, and every
+/// later ask, with nothing.
+#[cfg(not(compio_sim))]
+#[test]
+fn a_scope_whose_runtime_ended_answers_with_nothing() {
+    use std::future::Future;
+    use std::task::{Context, Waker};
+
+    let channelz = Channelz::new();
+    let channel = rt::block_on(async {
+        let channel = channelz.channel("orphan");
+        // Asked, but the runtime ends before the scope's pump answers.
+        let mut info = std::pin::pin!(channelz.channel_info(channel.id()));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(info.as_mut().poll(&mut cx).is_pending());
+        channel
+    });
+    let info = rt::block_on(channelz.channel_info(channel.id()));
+    assert!(info.is_none());
+}

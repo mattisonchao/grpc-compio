@@ -64,4 +64,5 @@ mod steering_limit;
 mod targets;
 mod timeout;
 mod user_agent;
+mod tracked_channel;
 mod wire_errors;
