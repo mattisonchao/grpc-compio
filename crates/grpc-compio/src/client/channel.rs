@@ -6,6 +6,7 @@
 //! and pick a connection without awaiting anyone; only a snapshot that says
 //! to queue makes them wait for the next one.
 
+use crate::util::later;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -874,7 +875,7 @@ fn deadline_of(metadata: &MetadataMap, default: Option<Duration>) -> Option<Inst
         (Some(asked), Some(default)) => Some(asked.min(default)),
         (asked, default) => asked.or(default),
     };
-    timeout.map(|t| rt::now() + t)
+    timeout.map(|t| later(rt::now(), t))
 }
 
 /// Sets a stream's `grpc-timeout` to the time left until the call's

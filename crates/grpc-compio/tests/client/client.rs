@@ -464,6 +464,42 @@ fn endpoint_timeout_is_the_default_deadline() {
     });
 }
 
+// `Duration::MAX` means "never" for every timeout knob, on both sides: no
+// `Instant + Duration` overflow panic (it once panicked on every call).
+#[test]
+fn duration_max_timeouts_mean_never() {
+    rt::test(|| async {
+        let builder = Server::builder()
+            .timeout(Duration::MAX)
+            .http2_keepalive_interval(Duration::MAX)
+            .http2_keepalive_timeout(Duration::MAX)
+            .max_connection_idle(Duration::MAX)
+            .max_connection_age(Duration::MAX)
+            .max_connection_age_grace(Duration::MAX)
+            .handshake_timeout(Duration::MAX);
+        let server = start(Svc::default(), builder).await;
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .timeout(Duration::MAX)
+            .connect_timeout(Duration::MAX)
+            .idle_timeout(Duration::MAX)
+            .http2_keep_alive_interval(Duration::MAX)
+            .keep_alive_timeout(Duration::MAX)
+            .connect_backoff(Duration::from_millis(10), 1.6, Duration::MAX);
+        let c = Client::new(endpoint.connect_lazy());
+        for _ in 0..2 {
+            let mut req = Request::new(num(7));
+            req.set_timeout(Duration::MAX);
+            let resp = c
+                .unary(req, "/test.Svc/Echo", Codec::default())
+                .await
+                .unwrap();
+            assert_eq!(resp.into_inner().value, 7);
+        }
+        server.shutdown().await;
+    });
+}
+
 #[test]
 fn dropping_response_stream_cancels_the_call() {
     rt::test(|| async {

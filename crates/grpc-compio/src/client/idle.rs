@@ -6,6 +6,7 @@
 //! core); the channel's driver asks the timer what to do when its deadline
 //! comes, and tells it when a call has woken the channel up.
 
+use crate::util::later;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -97,7 +98,7 @@ impl IdleTimer {
         IdleTimer {
             timeout,
             idle: false,
-            deadline: timeout.map(|t| now + t),
+            deadline: timeout.map(|t| later(now, t)),
             seen_started: 0,
         }
     }
@@ -127,12 +128,12 @@ impl IdleTimer {
         let moved = started != self.seen_started;
         self.seen_started = started;
         if activity.active() > 0 {
-            self.deadline = Some(now + timeout);
+            self.deadline = Some(later(now, timeout));
             return IdleAction::Wait;
         }
         // Counted from when the last call ended, not from the look that
         // found it ended.
-        if let Some(at) = activity.quiet_since().map(|since| since + timeout)
+        if let Some(at) = activity.quiet_since().map(|since| later(since, timeout))
             && at > now
         {
             self.deadline = Some(at);
@@ -143,7 +144,7 @@ impl IdleTimer {
             self.deadline = None;
             return IdleAction::EnterIdle;
         }
-        self.deadline = Some(now + timeout);
+        self.deadline = Some(later(now, timeout));
         IdleAction::Wait
     }
 
@@ -151,7 +152,7 @@ impl IdleTimer {
     pub(crate) fn on_exit_idle(&mut self, now: Instant, activity: &Activity) {
         self.idle = false;
         self.seen_started = activity.started();
-        self.deadline = self.timeout.map(|t| now + t);
+        self.deadline = self.timeout.map(|t| later(now, t));
     }
 }
 
@@ -160,6 +161,18 @@ mod tests {
     use super::*;
 
     const MIN: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn a_duration_max_timeout_never_goes_idle() {
+        let t0 = Instant::now();
+        let activity = Activity::new();
+        let mut timer = IdleTimer::new(Some(Duration::MAX), t0);
+        let far = t0 + Duration::from_secs(50 * 365 * 24 * 3600);
+        assert!(timer.poll_timeout().is_some_and(|at| at > far));
+        assert_eq!(timer.on_timer(far, &activity), IdleAction::Wait);
+        timer.on_exit_idle(far, &activity);
+        assert!(timer.poll_timeout().is_some_and(|at| at > far));
+    }
 
     #[test]
     fn goes_idle_after_a_quiet_timeout() {

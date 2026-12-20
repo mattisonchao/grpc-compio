@@ -503,7 +503,7 @@ fn limits(config: &Config) -> Limits {
         // ±10%, so connections made together don't all go together.
         max_age: config.max_connection_age.map(|age| {
             let unit = (rt::random_u64() >> 11) as f64 / (1u64 << 53) as f64;
-            age.mul_f64(0.9 + 0.2 * unit)
+            crate::util::scale(age, 0.9 + 0.2 * unit)
         }),
         age_grace: config.max_connection_age_grace,
         ping_policy: config.keepalive_min_time.map(|min_time| PingPolicy {

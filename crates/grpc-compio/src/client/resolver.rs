@@ -6,6 +6,7 @@
 //! A channel target names its resolver by scheme ([`TargetUri`]); the
 //! [`ResolverRegistry`] maps schemes to [`ResolverBuilder`]s.
 
+use crate::util::later;
 use std::cell::RefCell;
 use std::fmt;
 use std::future::{Future, poll_fn};
@@ -177,7 +178,7 @@ impl Resolver for DnsResolver {
             Ok(addresses) => {
                 self.failures = 0;
                 self.due = match self.refresh {
-                    Some(refresh) => Due::At(now + refresh),
+                    Some(refresh) => Due::At(later(now, refresh)),
                     None => Due::WhenAsked,
                 };
                 Ok(addresses)
@@ -193,7 +194,7 @@ impl Resolver for DnsResolver {
     fn resolve_now(&mut self) {
         let now = rt::now();
         let earliest = match self.last {
-            Some(last) => (last + self.min_between).max(now),
+            Some(last) => later(last, self.min_between).max(now),
             None => now,
         };
         self.due = match self.due {

@@ -11,6 +11,7 @@
 //! [`Http3Cache`] is the sans-IO state machine, with the time passed in;
 //! each core keeps one ([`with_cache`]).
 
+use crate::util::later;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -116,7 +117,7 @@ impl Http3Cache {
             Parsed::Http3(None) => false,
             Parsed::Http3(Some((port, max_age))) => {
                 let entry = self.servers.entry(authority.to_owned()).or_default();
-                entry.advertised = Some((port, now + max_age));
+                entry.advertised = Some((port, later(now, max_age)));
                 entry.retry_at.is_none_or(|at| at <= now)
             }
         }
@@ -149,7 +150,7 @@ impl Http3Cache {
             .saturating_mul(1 << entry.failures.min(16))
             .min(MAX_BACKOFF);
         entry.failures = entry.failures.saturating_add(1);
-        entry.retry_at = Some(now + backoff);
+        entry.retry_at = Some(later(now, backoff));
     }
 }
 

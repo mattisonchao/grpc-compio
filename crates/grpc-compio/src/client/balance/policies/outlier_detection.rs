@@ -5,6 +5,7 @@
 //! after `baseEjectionTime` times the number of times in a row it was
 //! ejected (at most `maxEjectionTime`).
 
+use crate::util::later;
 use std::any::Any;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -326,7 +327,7 @@ impl OutlierDetection {
     /// The work of each interval.
     fn sweep(&mut self, now: Instant, out: &mut Output) {
         self.timer_start = Some(now);
-        self.next_sweep = Some(now + self.config.interval);
+        self.next_sweep = Some(later(now, self.config.interval));
         for t in self.endpoints.values_mut() {
             t.last = t.counter.take_results();
         }
@@ -345,7 +346,7 @@ impl OutlierDetection {
                 None => t.multiplier = t.multiplier.saturating_sub(1),
                 Some(at) => {
                     let ejection = base.saturating_mul(t.multiplier).min(max);
-                    if now >= at + ejection {
+                    if now >= later(at, ejection) {
                         self.uneject(id, now, out);
                     }
                 }
@@ -378,7 +379,7 @@ impl LoadBalancer for OutlierDetection {
         }
         if self.config.ejects() {
             let start = *self.timer_start.get_or_insert(now);
-            self.next_sweep = Some((start + self.config.interval).max(now));
+            self.next_sweep = Some(later(start, self.config.interval).max(now));
         } else {
             self.timer_start = None;
             self.next_sweep = None;

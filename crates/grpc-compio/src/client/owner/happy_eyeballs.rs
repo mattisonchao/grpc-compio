@@ -16,6 +16,7 @@
 //! it asks for, reports how they end with the current time, and calls
 //! [`Race::tick`] at [`Race::poll_timeout`].
 
+use crate::util::later;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -127,7 +128,7 @@ impl Race {
         let index = self.next;
         self.next += 1;
         // The last address waits for its attempt to end.
-        self.timer = (self.next < self.attempts.len()).then(|| now + self.delay);
+        self.timer = (self.next < self.attempts.len()).then(|| later(now, self.delay));
         Next::Attempt(index)
     }
 

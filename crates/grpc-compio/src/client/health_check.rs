@@ -17,6 +17,7 @@
 //!   answered (the backoff starts over), after a backoff delay if not,
 //!   reporting `TransientFailure` meanwhile.
 
+use crate::util::later;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -155,7 +156,7 @@ impl HealthCheck {
                     self.backoff.reset();
                     self.start(actions);
                 } else {
-                    self.retry_at = Some(now + self.backoff.next_delay());
+                    self.retry_at = Some(later(now, self.backoff.next_delay()));
                     let why = Status::unavailable(format!(
                         "health check of {:?} failed: {}",
                         self.service,

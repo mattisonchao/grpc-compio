@@ -15,6 +15,7 @@
 //! out-of-band settings (`enableOobLoadReport`, `oobReportingPeriod`) are
 //! parsed and kept for when the client has ORCA's out-of-band stream.
 
+use crate::util::later;
 use std::any::Any;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -229,7 +230,7 @@ impl WeightedRoundRobin {
         }
         let picker = Edf::new(ready, &weights, &mut self.rng);
         out.publish(SubchannelState::Ready, Rc::new(picker));
-        self.next_update = Some(now + self.config.weight_update_period);
+        self.next_update = Some(later(now, self.config.weight_update_period));
     }
 
     /// Records a scheduler update's metrics (gRFC A78): each endpoint's

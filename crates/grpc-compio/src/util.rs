@@ -41,3 +41,57 @@ pub(crate) mod base64 {
         }
     }
 }
+
+/// How far off [`later`] puts a time that overflows the clock: a century,
+/// which no timer reaches.
+const NEVER: std::time::Duration = std::time::Duration::from_secs(100 * 365 * 24 * 60 * 60);
+
+/// `at` plus `after`, or a century after `at` when the sum overflows the
+/// clock. `Instant + Duration` panics on overflow, and a timeout of
+/// `Duration::MAX` (from a builder, or a peer's `alt-svc` max age) means
+/// "never", not a crash.
+pub(crate) fn later(at: std::time::Instant, after: std::time::Duration) -> std::time::Instant {
+    at.checked_add(after)
+        .unwrap_or_else(|| at + NEVER.min(after))
+}
+
+/// `duration` times `factor`, saturating at `Duration::MAX` (zero for a
+/// factor that is negative or NaN). `Duration::mul_f64` panics past the
+/// maximum, and a configured `Duration::MAX` means "never".
+pub(crate) fn scale(duration: std::time::Duration, factor: f64) -> std::time::Duration {
+    std::time::Duration::try_from_secs_f64(duration.as_secs_f64() * factor).unwrap_or(
+        if factor > 0.0 {
+            std::time::Duration::MAX
+        } else {
+            std::time::Duration::ZERO
+        },
+    )
+}
+
+#[cfg(test)]
+mod later_tests {
+    use std::time::{Duration, Instant};
+
+    use super::{NEVER, later, scale};
+
+    #[test]
+    fn adds_or_saturates_a_century_on() {
+        let t0 = Instant::now();
+        assert_eq!(
+            later(t0, Duration::from_secs(1)),
+            t0 + Duration::from_secs(1)
+        );
+        assert_eq!(later(t0, Duration::MAX), t0 + NEVER);
+        assert_eq!(later(t0, Duration::from_secs(u64::MAX / 2)), t0 + NEVER);
+    }
+
+    #[test]
+    fn scales_or_saturates() {
+        let s = Duration::from_secs(10);
+        assert_eq!(scale(s, 1.5), Duration::from_secs(15));
+        assert_eq!(scale(Duration::MAX, 1.1), Duration::MAX);
+        assert_eq!(scale(Duration::MAX, 0.9), Duration::MAX.mul_f64(0.9));
+        assert_eq!(scale(s, -1.0), Duration::ZERO);
+        assert_eq!(scale(s, f64::NAN), Duration::ZERO);
+    }
+}

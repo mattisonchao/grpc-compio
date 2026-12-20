@@ -17,6 +17,7 @@
 //! [`Subchannel::poll_timeout`]. It never reads the clock or does I/O, so
 //! the tests below drive every case with fake time.
 
+use crate::util::later;
 use std::time::{Duration, Instant};
 
 use super::backoff::{Backoff, BackoffConfig, MIN_CONNECT_TIMEOUT};
@@ -383,7 +384,7 @@ impl Subchannel {
             .skip(1)
             .filter_map(move |(id, up)| {
                 let timeout = timeout?;
-                (up.streams == 0).then_some((id, up.idle_since + timeout))
+                (up.streams == 0).then_some((id, later(up.idle_since, timeout)))
             })
     }
 
@@ -438,7 +439,7 @@ impl Subchannel {
                 if let (Some(up), Some(interval)) = (self.up_mut(conn), interval)
                     && let Ping::Due(due) = up.ping
                 {
-                    up.ping = Ping::Due(due.max(at + interval));
+                    up.ping = Ping::Due(due.max(later(at, interval)));
                 }
             }
             Event::PingAcked { conn } => {
@@ -446,7 +447,7 @@ impl Subchannel {
                 if let (Some(up), Some(interval)) = (self.up_mut(conn), interval)
                     && let Ping::Awaiting(_) = up.ping
                 {
-                    up.ping = Ping::Due(now + interval);
+                    up.ping = Ping::Due(later(now, interval));
                 }
             }
             Event::GoAway {
@@ -527,7 +528,7 @@ impl Subchannel {
         self.conns.push(Conn {
             id: conn,
             phase: Phase::Dialing {
-                deadline: now + timeout,
+                deadline: later(now, timeout),
                 timeout,
             },
         });
@@ -545,7 +546,7 @@ impl Subchannel {
 
     fn dial_succeeded(&mut self, conn: ConnId, now: Instant, out: &mut Vec<Action>) {
         let ping = match self.keep_alive_interval {
-            Some(interval) => Ping::Due(now + interval),
+            Some(interval) => Ping::Due(later(now, interval)),
             None => Ping::Off,
         };
         let Some(c) = self.conns.iter_mut().find(|c| c.id == conn) else {
@@ -577,9 +578,9 @@ impl Subchannel {
         if self.usable().next().is_some() {
             // An extra connection: keep using the ones that are up, and
             // wait before trying another.
-            self.scale_after = Some(now + delay);
+            self.scale_after = Some(later(now, delay));
         } else if self.conns.is_empty() {
-            self.failure = Some((now + delay, status));
+            self.failure = Some((later(now, delay), status));
         }
     }
 
@@ -674,14 +675,14 @@ impl Subchannel {
                     Ping::Due(at) if at <= now => {
                         if up.streams > 0 || self.config.keep_alive.is_some_and(|k| k.while_idle) {
                             let wait = self.config.keep_alive.map_or(Duration::ZERO, |k| k.timeout);
-                            up.ping = Ping::Awaiting(now + wait);
+                            up.ping = Ping::Awaiting(later(now, wait));
                             out.push(Action::SendPing { conn: id });
                         } else {
                             // Nothing to keep alive: look again an interval
                             // later. (A driver can't cheaply see each
                             // stream open, so there is no waking on one.)
                             let interval = self.keep_alive_interval.unwrap_or_default();
-                            up.ping = Ping::Due(now + interval);
+                            up.ping = Ping::Due(later(now, interval));
                         }
                     }
                     Ping::Awaiting(at) if at <= now => {

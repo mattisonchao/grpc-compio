@@ -90,7 +90,7 @@ pub async fn sleep_until(deadline: Instant) {
 
 /// `future`'s output, or [`Elapsed`] if `duration` passes first.
 pub async fn timeout<F: Future>(duration: Duration, future: F) -> Result<F::Output, Elapsed> {
-    timeout_at(now() + duration, future).await
+    timeout_at(crate::util::later(now(), duration), future).await
 }
 
 /// `future`'s output, or [`Elapsed`] if `deadline` comes first.

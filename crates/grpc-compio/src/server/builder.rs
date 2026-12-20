@@ -1,6 +1,7 @@
 //! The server: builder, router, accepting connections and serving their
 //! calls.
 
+use crate::util::later;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
@@ -1149,7 +1150,7 @@ pub(super) fn prepare<S: ServerStream>(
     let _ = peer_certs;
     // The server's cap applies whether or not the client set a timeout.
     let timeout = [start.timeout, config.timeout].into_iter().flatten().min();
-    Some((head, start.content_type, timeout.map(|t| arrived + t)))
+    Some((head, start.content_type, timeout.map(|t| later(arrived, t))))
 }
 
 /// Where a call came from, as far as the server knows: the span of the

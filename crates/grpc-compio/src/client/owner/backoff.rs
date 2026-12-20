@@ -52,12 +52,11 @@ impl Backoff {
     /// The wait after one more failure in a row.
     pub(crate) fn next_delay(&mut self) -> Duration {
         let base = self.current;
-        let grown = base.as_secs_f64() * self.config.multiplier;
-        self.current = Duration::from_secs_f64(grown.min(self.config.max.as_secs_f64()));
+        self.current = crate::util::scale(base, self.config.multiplier).min(self.config.max);
         // A factor in [1 - jitter, 1 + jitter].
         let unit = (self.next_random() >> 11) as f64 / (1u64 << 53) as f64;
         let factor = 1.0 + self.config.jitter * (2.0 * unit - 1.0);
-        base.mul_f64(factor.max(0.0))
+        crate::util::scale(base, factor)
     }
 
     /// The wait the next failure will back off for, without counting it.
@@ -101,6 +100,24 @@ mod tests {
             want = (want * 1.6).min(120.0);
         }
         assert_eq!(secs[12], 120.0);
+    }
+
+    #[test]
+    fn duration_max_saturates() {
+        for initial in [Duration::from_secs(1), Duration::MAX] {
+            let mut b = Backoff::new(
+                BackoffConfig {
+                    initial,
+                    max: Duration::MAX,
+                    ..BackoffConfig::default()
+                },
+                7,
+            );
+            for _ in 0..200 {
+                b.next_delay();
+            }
+            assert!(b.next_delay() > Duration::from_secs(u64::MAX / 2));
+        }
     }
 
     #[test]

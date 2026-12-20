@@ -246,8 +246,8 @@ impl Cache {
                 self.size = self.size - entry.size + size;
                 entry.size = size;
                 entry.answer = Some(Rc::new(answer));
-                entry.expires = now + self.settings.max_age;
-                entry.stale_at = now + self.settings.stale_age;
+                entry.expires = later(now, self.settings.max_age);
+                entry.stale_at = later(now, self.settings.stale_age);
                 entry.backoff = None;
                 entry.failures = 0;
                 self.evict(keys);
@@ -360,6 +360,14 @@ fn backoff(failures: u32, random: f64) -> Duration {
     let base = BACKOFF_INITIAL.as_secs_f64() * BACKOFF_MULTIPLIER.powi(failures as i32 - 1);
     let base = base.min(BACKOFF_MAX.as_secs_f64());
     Duration::from_secs_f64(base * (1.0 + BACKOFF_JITTER * (2.0 * random - 1.0)))
+}
+
+/// `at` plus `after`, or a century on when that overflows the clock
+/// (`Instant + Duration` panics; a configured `max_age` may be huge).
+fn later(at: Instant, after: Duration) -> Instant {
+    const CENTURY: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+    at.checked_add(after)
+        .unwrap_or_else(|| at + CENTURY.min(after))
 }
 
 #[cfg(test)]
@@ -519,6 +527,23 @@ mod tests {
             Pick::Fail(s) => assert!(s.message().contains("throttled"), "{s:?}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_huge_max_age_never_expires() {
+        // `max_age` may be huge with a `stale_age`; adding it to now once
+        // overflowed the clock and panicked.
+        let mut c = Cache::new(Settings {
+            max_age: Duration::MAX,
+            stale_age: Duration::MAX,
+            size_limit: 1 << 20,
+        });
+        let t0 = Instant::now();
+        let k = keys("a");
+        c.request(&k, t0, 0.9).unwrap();
+        c.response(&k, Ok(answer("t")), t0, 0.5);
+        c.expire(t0 + 1000 * SEC);
+        assert!(view(&c, &k).is_some());
     }
 
     #[test]

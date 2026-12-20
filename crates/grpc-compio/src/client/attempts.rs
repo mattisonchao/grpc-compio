@@ -19,6 +19,7 @@
 //! follows that attempt; the owner only records its success for
 //! throttling.
 
+use crate::util::later;
 use std::time::Instant;
 
 use super::RetryStats;
@@ -181,7 +182,7 @@ impl Attempts {
         if let Policy::Hedging(policy) = &self.policy
             && self.counted < policy.max_attempts()
         {
-            self.timer = Some(now + policy.hedging_delay());
+            self.timer = Some(later(now, policy.hedging_delay()));
         }
         actions
     }
@@ -265,7 +266,7 @@ impl Attempts {
                         .on_failure(&policy, code, pushback, ctx.throttler(), jitter);
                 match decision {
                     RetryDecision::RetryAfter(delay) => {
-                        self.timer = Some(now + delay);
+                        self.timer = Some(later(now, delay));
                         Vec::new()
                     }
                     RetryDecision::NotRetryable
@@ -286,7 +287,7 @@ impl Attempts {
                 }
                 HedgingDecision::SendNextAfter(delay) => {
                     if self.counted < policy.max_attempts() && !self.hedging_stopped {
-                        self.timer = Some(now + delay);
+                        self.timer = Some(later(now, delay));
                         if delay.is_zero() {
                             return self.on_timer(now, ctx);
                         }
@@ -319,7 +320,7 @@ impl Attempts {
                 }
                 let action = self.start_attempt(true, now);
                 if self.counted < policy.max_attempts() {
-                    self.timer = Some(now + policy.hedging_delay());
+                    self.timer = Some(later(now, policy.hedging_delay()));
                 }
                 vec![action]
             }

@@ -19,6 +19,7 @@
 //!
 //! Calls other cores hand over (inbox messages) are taken until the end.
 
+use crate::util::later;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -186,7 +187,7 @@ impl CoreState {
                 } else {
                     (self.delay * 2).min(MAX_ACCEPT_DELAY)
                 };
-                self.paused_until = Some(now + self.delay);
+                self.paused_until = Some(later(now, self.delay));
             }
             Event::IncomingEnded => {
                 if self.phase == Phase::Accepting {

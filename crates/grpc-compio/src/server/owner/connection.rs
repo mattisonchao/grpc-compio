@@ -19,6 +19,7 @@
 //!    answers or not.
 //! 4. **Closed**: nothing more happens; the driver drops the connection.
 
+use crate::util::later;
 use std::time::{Duration, Instant};
 
 /// When keep-alive pings a quiet client, and how long the answer may take.
@@ -182,9 +183,9 @@ struct Pinger {
 impl Pinger {
     fn deadline(&self) -> Instant {
         match self.ping_sent {
-            None => self.last_read + self.config.interval,
+            None => later(self.last_read, self.config.interval),
             // A busy client may be slow to answer; anything read counts.
-            Some(sent) => self.last_read.max(sent) + self.config.timeout,
+            Some(sent) => later(self.last_read.max(sent), self.config.timeout),
         }
     }
 }
@@ -229,7 +230,7 @@ impl ConnState {
         ConnState {
             limits,
             phase: Phase::Handshaking,
-            handshake_deadline: now + limits.handshake_timeout,
+            handshake_deadline: later(now, limits.handshake_timeout),
             pinger: None,
             open_calls: 0,
             idle_since: now,
@@ -317,7 +318,7 @@ impl ConnState {
                 }
                 Phase::Serving | Phase::Draining => {
                     if let Some(grace) = grace {
-                        let end = now + grace;
+                        let end = later(now, grace);
                         self.drain_deadline = Some(self.drain_deadline.map_or(end, |d| d.min(end)));
                     }
                     self.drain(DrainReason::Requested, now, out);
@@ -361,7 +362,7 @@ impl ConnState {
 
     fn idle_deadline(&self) -> Option<Instant> {
         let idle = self.limits.max_idle?;
-        (self.idle_armed && self.open_calls == 0).then(|| self.idle_since + idle)
+        (self.idle_armed && self.open_calls == 0).then(|| later(self.idle_since, idle))
     }
 
     fn start_serving(&mut self, now: Instant) {
@@ -376,7 +377,7 @@ impl ConnState {
         });
         self.idle_since = now;
         self.idle_armed = self.limits.max_idle.is_some();
-        self.age_deadline = self.limits.max_age.map(|age| now + age);
+        self.age_deadline = self.limits.max_age.map(|age| later(now, age));
     }
 
     /// Acts on every deadline that has passed by `now`.
@@ -427,7 +428,7 @@ impl ConnState {
         {
             self.age_deadline = None;
             // The grace runs even when something else started the drain.
-            self.grace_deadline = self.limits.age_grace.map(|grace| now + grace);
+            self.grace_deadline = self.limits.age_grace.map(|grace| later(now, grace));
             self.drain(DrainReason::Age, now, out);
         }
         if let Some(idle) = self.idle_deadline()

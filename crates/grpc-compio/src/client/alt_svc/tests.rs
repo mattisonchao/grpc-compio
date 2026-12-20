@@ -97,3 +97,17 @@ fn a_failure_before_any_advertisement_still_backs_off() {
     assert!(!cache.advertised("a:1", r#"h3=":2""#, now));
     assert_eq!(cache.http3_port("a:1", now + FIRST_BACKOFF), Some(2));
 }
+
+#[test]
+fn a_huge_max_age_from_the_server_never_expires() {
+    // `ma` is the server's to choose; u64::MAX seconds once overflowed the
+    // clock and panicked.
+    let mut cache = Http3Cache::default();
+    let t0 = Instant::now();
+    let header = format!(r#"h3=":2"; ma={}"#, u64::MAX);
+    assert!(cache.advertised("a:1", &header, t0));
+    assert_eq!(
+        cache.http3_port("a:1", t0 + Duration::from_secs(50 * 365 * 24 * 3600)),
+        Some(2)
+    );
+}
