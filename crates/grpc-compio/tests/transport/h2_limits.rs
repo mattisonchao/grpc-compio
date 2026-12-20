@@ -261,39 +261,70 @@ async fn goaway_code(io: &mut (impl AsyncRead + Unpin)) -> Option<u32> {
     Some(u32::from_be_bytes([p[4], p[5], p[6], p[7]]))
 }
 
+/// Asserts that the peer on `io` closes the connection over `code`: with a
+/// GOAWAY carrying it, or by ending the connection before we read one. A
+/// peer that closes with bytes of ours unread resets the connection, and
+/// the reset can discard its GOAWAY before we read it (#151). A GOAWAY with
+/// another code fails.
+async fn assert_closed_over(io: &mut (impl AsyncRead + Unpin), code: u32) {
+    let got = goaway_code(io).await;
+    assert!(
+        got.is_none() || got == Some(code),
+        "GOAWAY {got:?}, not {code}"
+    );
+}
+
 /// A raw HTTP/2 server for one connection: gives back the client's
 /// SETTINGS, after sending empty SETTINGS of its own and an ACK.
+///
+/// A connection that ends (EOF or a reset) before its preface and SETTINGS
+/// is skipped, and the next one taken. On compio a client may connect and
+/// go at once: a channel of another test that dials a port freed and bound
+/// again here, and is dropped when its test ends (#151).
 async fn raw_server() -> (SocketAddr, rt::JoinHandle<(rt::TcpStream, Vec<(u16, u32)>)>) {
     let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
     let addr = listener.local_addr().unwrap();
     let accepted = rt::spawn(async move {
-        let (mut io, _) = listener.accept().await.unwrap();
-        let mut preface = [0u8; 24];
-        io.read_exact(&mut preface).await.unwrap();
-        assert_eq!(&preface[..], PREFACE);
-        let theirs = until(&mut io, SETTINGS)
-            .await
-            .expect("the client's SETTINGS");
-        let mut hello = settings(&[]);
-        hello.extend(frame(SETTINGS, ACK, 0, &[]));
-        send(&mut io, &hello).await;
-        (io, entries(&theirs.payload))
+        loop {
+            let (mut io, _) = listener.accept().await.unwrap();
+            if let Some(theirs) = raw_handshake(&mut io).await {
+                return (io, theirs);
+            }
+        }
     });
     (addr, accepted)
 }
 
+/// The server side of the HTTP/2 handshake on `io`: the client's SETTINGS,
+/// or `None` if the connection ends first.
+async fn raw_handshake(io: &mut rt::TcpStream) -> Option<Vec<(u16, u32)>> {
+    let mut preface = [0u8; 24];
+    io.read_exact(&mut preface).await.ok()?;
+    assert_eq!(&preface[..], PREFACE);
+    let theirs = until(io, SETTINGS).await?;
+    let mut hello = settings(&[]);
+    hello.extend(frame(SETTINGS, ACK, 0, &[]));
+    send_ok(io, &hello).await.ok()?;
+    Some(entries(&theirs.payload))
+}
+
 /// An h2 server on one connection to `listener`, whose every request gets
-/// `answer`.
+/// `answer`. As [`raw_server`], it skips connections that end before the
+/// handshake does.
 async fn h2_server(answer: impl Fn(&mut h2::server::SendResponse<Bytes>) + 'static) -> SocketAddr {
     let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
     let addr = listener.local_addr().unwrap();
     rt::spawn(async move {
-        let (io, _) = listener.accept().await.unwrap();
-        let mut conn = h2::server::handshake(io).await.unwrap();
+        let mut conn = loop {
+            let (io, _) = listener.accept().await.unwrap();
+            if let Ok(conn) = h2::server::handshake(io).await {
+                break conn;
+            }
+        };
         while let Some(Ok((_request, mut respond))) = conn.accept().await {
             answer(&mut respond);
         }
@@ -427,7 +458,8 @@ fn the_server_drops_a_client_that_sends_a_frame_over_its_size() {
         let server = start(Svc::default(), Server::builder()).await;
         let (mut io, _) = raw_client(server.addr).await;
         send(&mut io, &unknown_frame(20_000)).await;
-        assert_eq!(goaway_code(&mut io).await, Some(FRAME_SIZE_ERROR));
+        // It closes with the frame's payload unread.
+        assert_closed_over(&mut io, FRAME_SIZE_ERROR).await;
         drop(io);
         server.shutdown().await;
     });
@@ -463,7 +495,8 @@ fn the_channel_drops_a_server_that_sends_a_frame_over_its_size() {
             bytes.extend(frame(PING, 0, 0, b"12345678"));
             send(&mut io, &bytes).await;
             if dropped {
-                assert_eq!(goaway_code(&mut io).await, Some(FRAME_SIZE_ERROR));
+                // It may close with our PING unread.
+                assert_closed_over(&mut io, FRAME_SIZE_ERROR).await;
                 let status = calling.await.unwrap().unwrap_err();
                 assert_eq!(status.code(), Code::Unavailable, "{status:?}");
             } else {
