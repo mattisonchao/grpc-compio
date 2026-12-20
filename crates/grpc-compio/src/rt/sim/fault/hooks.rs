@@ -34,6 +34,8 @@ impl From<Fault> for Act {
             Fault::Reset(code) => Act::Reset(code),
             Fault::GoAway => Act::GoAway,
             Fault::Stall => Act::Wait(None),
+            // The RPC sites never take these (`Rule::check` refuses them).
+            Fault::Io(_) | Fault::Short => Act::Wait(Some(Duration::ZERO)),
         }
     }
 }
@@ -100,5 +102,65 @@ impl MessageFaults {
         self.registry
             .decide(self.site, Some(&self.method))
             .map(Act::from)
+    }
+}
+
+/// The fault of the first rule that fires at `site`, for a call to `method`
+/// (`None` at a site outside calls), on the calling task's machine; `None`
+/// when no rule fires, or none was ever injected for `site` (which draws
+/// nothing). For sites outside grpc-compio, such as `grpc.xds.update`.
+#[doc(hidden)]
+pub fn hit(site: Site, method: Option<&str>) -> Option<Fault> {
+    decide_fault(site, method)
+}
+
+fn decide_fault(site: Site, method: Option<&str>) -> Option<Fault> {
+    registry(site)?.decide(site, method)
+}
+
+/// An I/O error of `kind`, as a fault injects it.
+fn injected(kind: std::io::ErrorKind) -> std::io::Error {
+    std::io::Error::new(kind, "injected by rt::sim::fault")
+}
+
+/// At a dial, an accept or a TLS handshake (`site`): fails, waits or stalls
+/// as a rule says, before the operation starts.
+#[allow(dead_code, reason = "each site is used by some features")]
+pub(crate) async fn io_step(site: Site) -> std::io::Result<()> {
+    match decide_fault(site, None) {
+        Some(Fault::Io(kind)) => Err(injected(kind)),
+        // compio's own timer: `rt::sleep` is the `grpc.timer` site.
+        Some(Fault::Delay(delay)) => {
+            compio::time::sleep(delay).await;
+            Ok(())
+        }
+        Some(Fault::Stall) => std::future::pending().await,
+        _ => Ok(()),
+    }
+}
+
+/// What a read or a write does at `site`.
+pub(crate) enum IoAct {
+    /// Fail with this error.
+    Fail(std::io::Error),
+    /// Move at most one byte.
+    Short,
+}
+
+/// `grpc.transport.read` or `grpc.transport.write`, once the operation is
+/// ready to move bytes.
+pub(crate) fn io(site: Site) -> Option<IoAct> {
+    match decide_fault(site, None)? {
+        Fault::Io(kind) => Some(IoAct::Fail(injected(kind))),
+        Fault::Short => Some(IoAct::Short),
+        _ => None,
+    }
+}
+
+/// `grpc.timer`: how late a timer starting now fires.
+pub(crate) fn timer_delay() -> Duration {
+    match decide_fault(Site::Timer, None) {
+        Some(Fault::Delay(delay)) => delay,
+        _ => Duration::ZERO,
     }
 }

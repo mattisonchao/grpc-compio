@@ -22,11 +22,59 @@ pub enum Site {
     ServerMessage,
     /// `grpc.server.connection`: a server accepts a connection.
     ServerConnection,
+    /// `grpc.client.connect`: the client dials an address over TCP or QUIC.
+    ClientConnect,
+    /// `grpc.server.accept`: a server's listener accepts the next connection.
+    ServerAccept,
+    /// `grpc.transport.read`: a read from a TCP or Unix socket.
+    Read,
+    /// `grpc.transport.write`: a write to a TCP or Unix socket.
+    Write,
+    /// `grpc.timer`: a timer starts (`rt::sleep`, `sleep_until`,
+    /// `timeout`, `timeout_at`).
+    Timer,
+    /// `grpc.tls.handshake`: a TLS handshake starts, on the client or the
+    /// server.
+    TlsHandshake,
+    /// `grpc.client.stream`: a call's response headers or message arrive at
+    /// the client, over HTTP/2 or HTTP/3.
+    ClientStream,
+    /// `grpc.client.pick`: the load balancer picks a connection for a call.
+    ClientPick,
+    /// `grpc.client.attempt`: an attempt of a call after the first starts (a
+    /// retry, a hedge or a transparent retry), before its stream opens. The
+    /// first attempt is `grpc.client.call`'s.
+    ClientAttempt,
+    /// `grpc.xds.update`: an xDS client receives a resource update.
+    XdsUpdate,
+    /// `grpc.server.shutdown`: a server connection starts draining (over
+    /// HTTP/2).
+    ServerShutdown,
 }
 
 impl Site {
     /// Every site.
-    pub const ALL: [Site; 5] = [
+    pub const ALL: [Site; 16] = [
+        Site::ClientCall,
+        Site::ClientMessage,
+        Site::ServerCall,
+        Site::ServerMessage,
+        Site::ServerConnection,
+        Site::ClientConnect,
+        Site::ServerAccept,
+        Site::Read,
+        Site::Write,
+        Site::Timer,
+        Site::TlsHandshake,
+        Site::ClientStream,
+        Site::ClientPick,
+        Site::ClientAttempt,
+        Site::XdsUpdate,
+        Site::ServerShutdown,
+    ];
+
+    /// The RPC-level sites, which [`chaos`](super::chaos) covers.
+    pub const RPC: [Site; 5] = [
         Site::ClientCall,
         Site::ClientMessage,
         Site::ServerCall,
@@ -42,12 +90,32 @@ impl Site {
             Site::ServerCall => "grpc.server.call",
             Site::ServerMessage => "grpc.server.message",
             Site::ServerConnection => "grpc.server.connection",
+            Site::ClientConnect => "grpc.client.connect",
+            Site::ServerAccept => "grpc.server.accept",
+            Site::Read => "grpc.transport.read",
+            Site::Write => "grpc.transport.write",
+            Site::Timer => "grpc.timer",
+            Site::TlsHandshake => "grpc.tls.handshake",
+            Site::ClientStream => "grpc.client.stream",
+            Site::ClientPick => "grpc.client.pick",
+            Site::ClientAttempt => "grpc.client.attempt",
+            Site::XdsUpdate => "grpc.xds.update",
+            Site::ServerShutdown => "grpc.server.shutdown",
         }
     }
 
     /// Whether the site is in a call, so a rule can match its method.
     fn has_method(self) -> bool {
-        self != Site::ServerConnection
+        matches!(
+            self,
+            Site::ClientCall
+                | Site::ClientMessage
+                | Site::ServerCall
+                | Site::ServerMessage
+                | Site::ClientStream
+                | Site::ClientPick
+                | Site::ClientAttempt
+        )
     }
 
     /// Whether the site can inject `fault`.
@@ -60,6 +128,16 @@ impl Site {
                 | (Site::ServerCall, Status(_) | Delay(_) | Reset(_) | Stall)
                 | (Site::ServerMessage, Status(_) | Reset(_))
                 | (Site::ServerConnection, Delay(_) | Reset(_) | Stall | GoAway)
+                | (Site::ClientConnect, Io(_) | Delay(_) | Stall)
+                | (Site::ServerAccept, Io(_))
+                | (Site::Read | Site::Write, Io(_) | Short)
+                | (Site::Timer, Delay(_))
+                | (Site::TlsHandshake, Io(_) | Delay(_) | Stall)
+                | (Site::ClientStream, Reset(_) | GoAway)
+                | (Site::ClientPick, Status(_))
+                | (Site::ClientAttempt, Status(_) | Delay(_))
+                | (Site::XdsUpdate, Status(_))
+                | (Site::ServerShutdown, Reset(_))
         )
     }
 }
@@ -90,18 +168,28 @@ pub enum Fault {
     /// server, at a server site as the server's answer.
     Status(Status),
     /// The call, message or connection waits this long first, within the
-    /// call's deadline.
+    /// call's deadline. At `grpc.timer`, the timer fires this much late.
     Delay(Duration),
     /// The server resets the call's stream with this HTTP/2 error code
     /// (`RST_STREAM`; 8 is `CANCEL`). At `grpc.server.connection`, the
-    /// connection is closed before HTTP/2 starts.
+    /// connection is closed before HTTP/2 starts; at `grpc.server.shutdown`,
+    /// it is closed at once instead of draining. At `grpc.client.stream`, the
+    /// client takes the call's stream as reset by the server with this code.
     Reset(u32),
     /// The server tells the connection to go away (`GOAWAY`) as soon as
-    /// HTTP/2 starts: the client opens no new calls on it.
+    /// HTTP/2 starts: the client opens no new calls on it. At
+    /// `grpc.client.stream`, the client takes the connection as told to go
+    /// away: the call goes on, and new calls use another connection.
     GoAway,
     /// Nothing happens, ever: the call waits until its deadline or until it
     /// is cancelled; a connection is held open without a word.
     Stall,
+    /// The I/O operation (a dial, an accept, a read, a write, a TLS
+    /// handshake) fails with an error of this kind.
+    Io(std::io::ErrorKind),
+    /// A read or a write moves at most one byte: the peer sees the bytes
+    /// in tiny pieces, as a slow or fragmenting network delivers them.
+    Short,
 }
 
 impl Fault {
@@ -113,6 +201,8 @@ impl Fault {
             Fault::Reset(_) => "Reset",
             Fault::GoAway => "GoAway",
             Fault::Stall => "Stall",
+            Fault::Io(_) => "Io",
+            Fault::Short => "Short",
         }
     }
 }

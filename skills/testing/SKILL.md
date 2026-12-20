@@ -145,7 +145,8 @@ fault::inject(
         .after(1)
         .times(1),
 )?;
-fault::chaos(0.05)?;   // a seeded random fault at every site, 5% of the time
+fault::chaos(0.05)?;   // a seeded random fault at every RPC site (`Site::RPC`), 5% of the time
+fault::chaos_on([Site::Read, Site::ClientPick], 0.01)?;   // or at the sites you pick
 fault::clear();
 ```
 
@@ -156,9 +157,19 @@ fault::clear();
 | `ServerCall` (`grpc.server.call`), before the handler | `Status`, `Delay`, `Reset(h2 code)`, `Stall` |
 | `ServerMessage` (`grpc.server.message`), each request message the handler reads | `Status`, `Reset` |
 | `ServerConnection` (`grpc.server.connection`), on accept, before HTTP/2 | `Delay`, `Reset` (close), `Stall`, `GoAway` |
+| `ClientConnect` (`grpc.client.connect`), a TCP or QUIC dial | `Io(kind)`, `Delay`, `Stall` |
+| `ServerAccept` (`grpc.server.accept`), the listener's next accept; a temporary kind makes the server back off and retry, another kind ends `serve` | `Io(kind)` |
+| `Read` / `Write` (`grpc.transport.read` / `.write`), each TCP or Unix socket read or write | `Io(kind)`, `Short` (one byte at a time) |
+| `Timer` (`grpc.timer`), each `rt` timer: it fires late | `Delay` |
+| `TlsHandshake` (`grpc.tls.handshake`), client or server | `Io(kind)`, `Delay`, `Stall` |
+| `ClientStream` (`grpc.client.stream`), a response head arriving over HTTP/2 or HTTP/3: reset as by the server, or GOAWAY | `Reset(h2 code)`, `GoAway` |
+| `ClientPick` (`grpc.client.pick`), the LB pick: fail-fast calls fail, wait-for-ready ones queue | `Status` |
+| `ClientAttempt` (`grpc.client.attempt`), a retry or hedge before its stream opens | `Status`, `Delay` |
+| `XdsUpdate` (`grpc.xds.update`), an xDS update: its resources are rejected (NACK) | `Status` |
+| `ServerShutdown` (`grpc.server.shutdown`), an HTTP/2 connection starting to drain: closed at once instead | `Reset` |
 
 - `inject` refuses a fault the site doesn't take. `probability(p)` draws from the seed, so a run replays.
-- Each site is a compio-sim `buggify` failpoint of the same name, read only once a rule exists. Normal builds contain no fault code. A rule whose site the run never reaches fails the run, as forcing a failpoint does.
+- Each site is a compio-sim `buggify` failpoint of the same name, read only once a rule exists: until then it draws nothing from the seed, so adding sites leaves existing seeds as they were. Normal builds contain no fault code. A rule whose site the run never reaches fails the run, as forcing a failpoint does.
 
 #### Timing in virtual time
 

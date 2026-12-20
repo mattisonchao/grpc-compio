@@ -496,6 +496,9 @@ impl ServerTls {
     where
         I: AsyncRead + AsyncWrite + Unpin,
     {
+        // `grpc.tls.handshake`, as on the client.
+        #[cfg(compio_sim)]
+        crate::rt::sim::fault::io_step(crate::rt::sim::fault::Site::TlsHandshake).await?;
         let acceptor = tokio_rustls::TlsAcceptor::from(self.source.current());
         let stream = acceptor.accept(io).await?;
         let session = stream.get_ref().1;
@@ -1137,6 +1140,10 @@ impl ClientTls {
     where
         I: AsyncRead + AsyncWrite + Unpin,
     {
+        // `grpc.tls.handshake`: under compio-sim a fault rule can fail, delay
+        // or stall the handshake.
+        #[cfg(compio_sim)]
+        crate::rt::sim::fault::io_step(crate::rt::sim::fault::Site::TlsHandshake).await?;
         let connector = tokio_rustls::TlsConnector::from(self.source.current());
         let stream = connector.connect(self.server_name.clone(), io).await?;
         let session = stream.get_ref().1;

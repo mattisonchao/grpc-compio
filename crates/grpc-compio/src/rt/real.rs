@@ -123,6 +123,10 @@ pub async fn sleep(duration: Duration) {
 /// Completes at `deadline` (at once if it has passed); never, for a
 /// deadline 50 years or more off.
 pub async fn sleep_until(deadline: Instant) {
+    // `grpc.timer`: under compio-sim a fault rule can make the timer late.
+    // `sleep` comes here too.
+    #[cfg(compio_sim)]
+    let deadline = crate::util::later(deadline, super::sim::fault::timer_delay());
     loop {
         match arm(now(), deadline) {
             Arm::Never => std::future::pending::<()>().await,
@@ -144,6 +148,9 @@ pub async fn timeout<F: Future>(duration: Duration, future: F) -> Result<F::Outp
 /// `future`'s output, or [`Elapsed`] if `deadline` comes first. A deadline
 /// 50 years or more off never comes.
 pub async fn timeout_at<F: Future>(deadline: Instant, future: F) -> Result<F::Output, Elapsed> {
+    // `grpc.timer`, as for `sleep_until`. `timeout` comes here too.
+    #[cfg(compio_sim)]
+    let deadline = crate::util::later(deadline, super::sim::fault::timer_delay());
     let mut future = std::pin::pin!(future);
     loop {
         match arm(now(), deadline) {
@@ -423,12 +430,18 @@ impl TcpStream {
         addr: SocketAddr,
         options: SocketOptions,
     ) -> io::Result<Self> {
+        #[cfg(compio_sim)]
+        super::sim::fault::io_step(super::sim::fault::Site::ClientConnect).await?;
         let socket = options.socket_for(addr).await?;
         TcpStream::wrap(socket.connect(addr).await?, &TcpOptions::default())
     }
 
     /// Opens a connection to `addr` with `options`.
     pub(crate) async fn connect_with(addr: SocketAddr, options: &TcpOptions) -> io::Result<Self> {
+        // `grpc.client.connect`: under compio-sim a fault rule can fail,
+        // delay or stall the dial.
+        #[cfg(compio_sim)]
+        super::sim::fault::io_step(super::sim::fault::Site::ClientConnect).await?;
         let socket = match options.bind_address(addr) {
             None => compio::net::TcpStream::connect(addr).await?,
             Some(local) => {
@@ -545,7 +558,16 @@ impl AsyncRead for TcpStream {
         let buffered = ready!(self.io.poll_fill_buf(cx))?;
         // Empty means end of stream, which an unchanged `out` reports.
         let len = buffered.len();
-        let n = len.min(out.remaining());
+        #[cfg_attr(not(compio_sim), allow(unused_mut))]
+        let mut n = len.min(out.remaining());
+        // `grpc.transport.read`: under compio-sim a fault rule can fail the
+        // read or shorten it to one byte.
+        #[cfg(compio_sim)]
+        match super::sim::fault::io(super::sim::fault::Site::Read) {
+            Some(super::sim::fault::IoAct::Fail(error)) => return Poll::Ready(Err(error)),
+            Some(super::sim::fault::IoAct::Short) => n = n.min(1),
+            None => {}
+        }
         out.put_slice(&buffered[..n]);
         self.io.consume(n);
         self.note_read(fresh && len > 0, len, n);
@@ -559,6 +581,14 @@ impl AsyncWrite for TcpStream {
         cx: &mut Context<'_>,
         data: &[u8],
     ) -> Poll<io::Result<usize>> {
+        // `grpc.transport.write`: under compio-sim a fault rule can fail the
+        // write or shorten it to one byte.
+        #[cfg(compio_sim)]
+        let data = match super::sim::fault::io(super::sim::fault::Site::Write) {
+            Some(super::sim::fault::IoAct::Fail(error)) => return Poll::Ready(Err(error)),
+            Some(super::sim::fault::IoAct::Short) => &data[..data.len().min(1)],
+            None => data,
+        };
         let written = ready!(self.io.poll_write(cx, data))?;
         self.unflushed += written;
         Poll::Ready(Ok(written))

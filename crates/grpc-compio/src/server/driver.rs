@@ -315,7 +315,13 @@ fn accept_on(
     listener: Option<&Rc<Listener>>,
 ) -> Option<impl Future<Output = io::Result<Option<Accepted>>> + use<>> {
     let listener = listener?.clone();
-    Some(async move { listener.accept().await })
+    Some(async move {
+        // `grpc.server.accept`: under compio-sim a fault rule can fail the
+        // accept, leaving the connection waiting for the next one.
+        #[cfg(compio_sim)]
+        crate::rt::sim::fault::io_step(crate::rt::sim::fault::Site::ServerAccept).await?;
+        listener.accept().await
+    })
 }
 
 fn timer_at(deadline: Option<Instant>) -> Option<impl Future<Output = ()>> {
@@ -1016,6 +1022,20 @@ where
                         }
                     }
                     conn::Action::GoAway(reason) => {
+                        // `grpc.server.shutdown`: under compio-sim a fault rule
+                        // can close the connection at once instead.
+                        #[cfg(compio_sim)]
+                        if let Some(crate::rt::sim::fault::Fault::Reset(code)) =
+                            crate::rt::sim::fault::hit(
+                                crate::rt::sim::fault::Site::ServerShutdown,
+                                None,
+                            )
+                        {
+                            tracing::debug!(?reason, code, "closing at once (injected)");
+                            connection.abrupt_shutdown(h2::Reason::from(code));
+                            progressed = true;
+                            continue;
+                        }
                         tracing::debug!(?reason, "sending GOAWAY");
                         connection.graceful_shutdown();
                         // h2 sends the GOAWAY when polled.

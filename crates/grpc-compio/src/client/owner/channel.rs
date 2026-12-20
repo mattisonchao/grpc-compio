@@ -865,6 +865,21 @@ impl<H> Snapshot<H> {
         if self.shut {
             return Pick::Fail(shut_down());
         }
+        // `grpc.client.pick`: under compio-sim a fault rule can fail the pick,
+        // as a picker that fails it: a wait-for-ready call queues for the
+        // next picker instead.
+        #[cfg(compio_sim)]
+        if let Some(crate::rt::sim::fault::Fault::Status(status)) =
+            crate::rt::sim::fault::hit(crate::rt::sim::fault::Site::ClientPick, Some(call.path))
+        {
+            return match wait_for_ready {
+                true => Pick::Queue {
+                    exit_idle: false,
+                    connect: None,
+                },
+                false => Pick::Fail(status),
+            };
+        }
         if let Some(choose) = custom
             && self.state.is_ready()
             && !self.ready.is_empty()

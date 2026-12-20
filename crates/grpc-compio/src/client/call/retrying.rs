@@ -128,6 +128,23 @@ impl Retrying {
     }
 }
 
+/// `grpc.client.attempt`, under compio-sim: a fault rule can fail the
+/// attempt before it opens its stream (as if the server had answered with
+/// the status), or delay it.
+#[cfg(compio_sim)]
+fn attempt_fault(opening: OpenFuture, path: &str) -> OpenFuture {
+    use crate::rt::sim::fault::{self, Fault, Site};
+    match fault::hit(Site::ClientAttempt, Some(path)) {
+        Some(Fault::Status(status)) => Box::pin(async move { Err(status) }),
+        Some(Fault::Delay(delay)) => Box::pin(async move {
+            // compio's own timer: `rt::sleep` is the `grpc.timer` site.
+            compio::time::sleep(delay).await;
+            opening.await
+        }),
+        _ => opening,
+    }
+}
+
 /// A uniform random number in `[0, 1)`, from the top 53 bits.
 fn jitter() -> f64 {
     (rt::random_u64() >> 11) as f64 / (1u64 << 53) as f64
@@ -486,6 +503,8 @@ impl Call {
                     };
                     // The attempt's pick and connection are its span's.
                     let opening: OpenFuture = Box::pin(retrying.open(previous).instrument(span));
+                    #[cfg(compio_sim)]
+                    let opening = attempt_fault(opening, retrying.uri.path());
                     retrying.others.push((attempt, Other::Opening(opening)));
                 }
                 Action::Cancel { attempt } => {

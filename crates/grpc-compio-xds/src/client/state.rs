@@ -476,6 +476,18 @@ impl AdsState {
 
         let mut errors = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        // `grpc.xds.update`: under compio-sim a fault rule can reject every
+        // resource of the update, which NACKs it.
+        #[cfg(compio_sim)]
+        let injected = match grpc_compio::rt::sim::fault::hit(
+            grpc_compio::rt::sim::fault::Site::XdsUpdate,
+            None,
+        ) {
+            Some(grpc_compio::rt::sim::fault::Fault::Status(status)) => {
+                Some(status.message().to_owned())
+            }
+            _ => None,
+        };
         let (mut valid, mut invalid) = (0, 0);
         for (i, any) in resp.resources.iter().enumerate() {
             let (name, result) = match ty.decode(any, &self.servers[server].decode) {
@@ -485,6 +497,11 @@ impl AdsState {
                     errors.push(format!("resource {i}: {e}"));
                     continue;
                 }
+            };
+            #[cfg(compio_sim)]
+            let result = match &injected {
+                Some(message) => Err(crate::resource::ValidationError::new(message.clone())),
+                None => result,
             };
             if !seen.insert(name.clone()) {
                 invalid += 1;

@@ -137,6 +137,11 @@ async fn dial(
     server_name: &str,
     config: ClientConfig,
 ) -> Result<(compio::quic::Endpoint, compio::quic::Connection), String> {
+    // `grpc.client.connect`, as for TCP.
+    #[cfg(compio_sim)]
+    crate::rt::sim::fault::io_step(crate::rt::sim::fault::Site::ClientConnect)
+        .await
+        .map_err(|e| e.to_string())?;
     let local: SocketAddr = bind.unwrap_or_else(|| match addr {
         SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
         SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
@@ -230,6 +235,8 @@ async fn handshake(
         driver: RefCell::new(Some(driver)),
         window,
         scheme,
+        #[cfg(compio_sim)]
+        going_away: Cell::new(false),
     }))
 }
 
@@ -280,6 +287,10 @@ pub(crate) struct Http3 {
     /// The `:scheme` calls send: `https` unless the endpoint sets one
     /// (`Endpoint::http2_scheme`).
     scheme: Scheme,
+    /// A `grpc.client.stream` fault took the connection as told to go
+    /// away, under compio-sim.
+    #[cfg(compio_sim)]
+    going_away: Cell<bool>,
 }
 
 impl Http3 {
@@ -289,19 +300,7 @@ impl Http3 {
             return closed;
         }
         match error {
-            StreamError::RemoteTerminate { code, .. } => {
-                let code_of = match *code {
-                    H3Code::H3_REQUEST_CANCELLED if expired => Code::DeadlineExceeded,
-                    H3Code::H3_REQUEST_CANCELLED => Code::Cancelled,
-                    H3Code::H3_REQUEST_REJECTED => Code::Unavailable,
-                    H3Code::H3_EXCESSIVE_LOAD => Code::ResourceExhausted,
-                    _ => Code::Internal,
-                };
-                Status::new(
-                    code_of,
-                    format!("stream terminated by RESET_STREAM with error code: {code:?}"),
-                )
-            }
+            StreamError::RemoteTerminate { code, .. } => reset_status(*code, expired),
             StreamError::ConnectionError(_) => unavailable(error.to_string()),
             StreamError::HeaderTooBig { .. } => too_big(error),
             _ => Status::internal(error.to_string()),
@@ -316,6 +315,21 @@ impl Http3 {
             .get()
             .then(|| Status::cancelled("grpc: the client connection is closing"))
     }
+}
+
+/// The status of a call whose stream the server reset with `code`.
+fn reset_status(code: H3Code, expired: bool) -> Status {
+    let code_of = match code {
+        H3Code::H3_REQUEST_CANCELLED if expired => Code::DeadlineExceeded,
+        H3Code::H3_REQUEST_CANCELLED => Code::Cancelled,
+        H3Code::H3_REQUEST_REJECTED => Code::Unavailable,
+        H3Code::H3_EXCESSIVE_LOAD => Code::ResourceExhausted,
+        _ => Code::Internal,
+    };
+    Status::new(
+        code_of,
+        format!("stream terminated by RESET_STREAM with error code: {code:?}"),
+    )
 }
 
 impl Drop for Http3 {
@@ -335,6 +349,10 @@ impl ClientTransport for Http3 {
 
     fn is_ended(&self) -> bool {
         // A connection the server is closing (GOAWAY) takes no new calls.
+        #[cfg(compio_sim)]
+        if self.going_away.get() {
+            return true;
+        }
         self.ended.is_set() || self.calls.closing.get() || self.send_request.is_closing()
     }
 
@@ -354,13 +372,23 @@ impl ClientTransport for Http3 {
                 return Err(closed);
             }
             let head = with_scheme(head, self.scheme.clone());
+            #[cfg(compio_sim)]
+            let fault = crate::rt::sim::fault::hit(
+                crate::rt::sim::fault::Site::ClientStream,
+                Some(head.uri().path()),
+            );
             let mut send_request = self.send_request.clone();
             let stream = send_request
                 .send_request(head)
                 .await
                 .map_err(|e| self.status_of(&e, false))?;
             let (send, recv) = stream.split();
-            let call = H3Call::new(self, send, recv);
+            #[cfg_attr(not(compio_sim), allow(unused_mut))]
+            let mut call = H3Call::new(self, send, recv);
+            #[cfg(compio_sim)]
+            {
+                call.fault = fault;
+            }
             Ok(Box::new(call) as Box<dyn CallStream>)
         })
     }
@@ -474,6 +502,10 @@ struct H3Call {
     /// The task reading the response, which also drives the sends: a send
     /// queued from another task (the request body's) wakes it.
     receiver: Option<Waker>,
+    /// What `grpc.client.stream` injects when the response head arrives,
+    /// under compio-sim.
+    #[cfg(compio_sim)]
+    fault: Option<crate::rt::sim::fault::Fault>,
 }
 
 impl H3Call {
@@ -508,6 +540,8 @@ impl H3Call {
             held: 0,
             reader: None,
             receiver: None,
+            #[cfg(compio_sim)]
+            fault: None,
         }
     }
 
@@ -628,6 +662,33 @@ fn peer_of(connection: &compio::quic::Connection) -> Peer {
     }
 }
 
+#[cfg(compio_sim)]
+impl H3Call {
+    /// `grpc.client.stream`, as the response head arrives: as on HTTP/2,
+    /// with the HTTP/2 code taken to its HTTP/3 counterpart.
+    fn inject_fault(&mut self, expired: bool) -> Option<Status> {
+        use crate::rt::sim::fault::Fault;
+        match self.fault.take()? {
+            Fault::Reset(code) => {
+                let code = match h2::Reason::from(code) {
+                    h2::Reason::CANCEL => H3Code::H3_REQUEST_CANCELLED,
+                    h2::Reason::REFUSED_STREAM => H3Code::H3_REQUEST_REJECTED,
+                    h2::Reason::ENHANCE_YOUR_CALM => H3Code::H3_EXCESSIVE_LOAD,
+                    _ => H3Code::H3_INTERNAL_ERROR,
+                };
+                self.reset(Reset::Cancel);
+                Some(reset_status(code, expired))
+            }
+            Fault::GoAway => {
+                self.http3.going_away.set(true);
+                self.http3.ended.nudge();
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
 fn code(reset: Reset) -> H3Code {
     match reset {
         Reset::Cancel => H3Code::H3_REQUEST_CANCELLED,
@@ -732,6 +793,10 @@ impl CallStream for H3Call {
             }
             Some(Ok(response)) => {
                 self.receiving = Receiving::Body(Box::new(recv));
+                #[cfg(compio_sim)]
+                if let Some(status) = self.inject_fault(expired) {
+                    return Poll::Ready(Err(status));
+                }
                 let (head, ()) = response.into_parts();
                 // A response head with a status is the whole response
                 // (Trailers-Only); one with messages never has one.

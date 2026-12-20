@@ -291,7 +291,7 @@ fn chaos_breaks_some_calls_and_lets_others_through() {
     rt::test(|| async {
         let (_cluster, channel, _) = counted().await;
         let ids = fault::chaos(0.3).unwrap();
-        assert_eq!(ids.len(), Site::ALL.len());
+        assert_eq!(ids.len(), Site::RPC.len());
         let (mut ok, mut failed) = (0, 0);
         // A second apart: a call made while the channel backs off after a
         // broken connection fails at once, so calls close together could all
@@ -385,9 +385,21 @@ fn sites_have_stable_names() {
             "grpc.client.message",
             "grpc.server.call",
             "grpc.server.message",
-            "grpc.server.connection"
+            "grpc.server.connection",
+            "grpc.client.connect",
+            "grpc.server.accept",
+            "grpc.transport.read",
+            "grpc.transport.write",
+            "grpc.timer",
+            "grpc.tls.handshake",
+            "grpc.client.stream",
+            "grpc.client.pick",
+            "grpc.client.attempt",
+            "grpc.xds.update",
+            "grpc.server.shutdown",
         ]
     );
+    assert_eq!(Site::RPC, Site::ALL[..5]);
     assert_eq!(Site::ServerCall.to_string(), "grpc.server.call");
     for site in Site::ALL {
         assert_eq!(site.name().parse::<Site>().unwrap(), site);

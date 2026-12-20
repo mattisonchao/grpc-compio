@@ -444,9 +444,20 @@ impl ClientTransport for Http2 {
                 self.status_of(&e, false)
             };
             poll_fn(|cx| send.poll_ready(cx)).await.map_err(failed)?;
+            #[cfg(compio_sim)]
+            let fault = crate::rt::sim::fault::hit(
+                crate::rt::sim::fault::Site::ClientStream,
+                Some(head.uri().path()),
+            );
             let (response, stream) = send.send_request(head, false).map_err(failed)?;
             self.note_sent();
-            Ok(Box::new(H2Call::new(self, response, stream)) as Box<dyn CallStream>)
+            #[cfg_attr(not(compio_sim), allow(unused_mut))]
+            let mut call = H2Call::new(self, response, stream);
+            #[cfg(compio_sim)]
+            {
+                call.fault = fault;
+            }
+            Ok(Box::new(call) as Box<dyn CallStream>)
         })
     }
 
@@ -558,6 +569,10 @@ pub(crate) struct H2Call {
     send: Option<SendStream<Chunk>>,
     response: Response,
     refused: bool,
+    /// What `grpc.client.stream` injects when the response head arrives,
+    /// under compio-sim.
+    #[cfg(compio_sim)]
+    fault: Option<crate::rt::sim::fault::Fault>,
 }
 
 enum Response {
@@ -578,6 +593,8 @@ impl H2Call {
             send: Some(send),
             response: Response::Head(response),
             refused: false,
+            #[cfg(compio_sim)]
+            fault: None,
         }
     }
 
@@ -602,6 +619,32 @@ impl H2Call {
         }
         self.response = Response::Gone;
         self.http2.closed.borrow().clone()
+    }
+}
+
+#[cfg(compio_sim)]
+impl H2Call {
+    /// `grpc.client.stream`, as the response head arrives: the stream is
+    /// reset as by the server (the server did see the call, so it is never
+    /// taken as refused), or the connection is taken as told to go away.
+    fn inject_fault(&mut self) -> Option<Status> {
+        use crate::rt::sim::fault::Fault;
+        match self.fault.take()? {
+            Fault::Reset(code) => {
+                let reason = Reason::from(code);
+                if let Some(mut send) = self.send.take() {
+                    send.send_reset(reason);
+                }
+                self.response = Response::Gone;
+                Some(self.http2.status_of(&h2::Error::from(reason), false))
+            }
+            Fault::GoAway => {
+                self.http2.going_away.set(true);
+                self.http2.ended.nudge();
+                None
+            }
+            _ => None,
+        }
     }
 }
 
@@ -688,6 +731,10 @@ impl CallStream for H2Call {
         };
         match ready!(Pin::new(response).poll(cx)) {
             Ok(response) => {
+                #[cfg(compio_sim)]
+                if let Some(status) = self.inject_fault() {
+                    return Poll::Ready(Err(status));
+                }
                 let (head, body) = response.into_parts();
                 self.http2.note_alt_svc(&head.headers);
                 let end_stream = body.is_end_stream();

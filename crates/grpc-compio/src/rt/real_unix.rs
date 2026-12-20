@@ -66,7 +66,15 @@ impl AsyncRead for UnixStream {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let available = ready!(self.io.poll_fill_buf(cx))?;
-        let len = available.len().min(buf.remaining());
+        #[cfg_attr(not(compio_sim), allow(unused_mut))]
+        let mut len = available.len().min(buf.remaining());
+        // `grpc.transport.read`, as on TCP.
+        #[cfg(compio_sim)]
+        match super::sim::fault::io(super::sim::fault::Site::Read) {
+            Some(super::sim::fault::IoAct::Fail(error)) => return Poll::Ready(Err(error)),
+            Some(super::sim::fault::IoAct::Short) => len = len.min(1),
+            None => {}
+        }
         buf.put_slice(&available[..len]);
         self.io.consume(len);
         Poll::Ready(Ok(()))
@@ -79,6 +87,13 @@ impl AsyncWrite for UnixStream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        // `grpc.transport.write`, as on TCP.
+        #[cfg(compio_sim)]
+        let buf = match super::sim::fault::io(super::sim::fault::Site::Write) {
+            Some(super::sim::fault::IoAct::Fail(error)) => return Poll::Ready(Err(error)),
+            Some(super::sim::fault::IoAct::Short) => &buf[..buf.len().min(1)],
+            None => buf,
+        };
         self.io.poll_write(cx, buf)
     }
 

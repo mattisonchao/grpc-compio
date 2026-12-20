@@ -1,7 +1,8 @@
-//! RPC-level faults for simulated tests: a call or a message fails with a
-//! status, waits, stalls or has its stream reset; a connection is closed,
-//! delayed, stalled or told to GOAWAY. Rules pick the faults, for the rest
-//! of one simulation.
+//! Faults for simulated tests: a call or a message fails with a status,
+//! waits, stalls or has its stream reset; a connection is closed, delayed,
+//! stalled or told to GOAWAY; a dial, an accept, a read, a write or a TLS
+//! handshake fails; a timer is late; a pick, an attempt or an xDS update
+//! fails. Rules pick the faults, for the rest of one simulation.
 //!
 //! The faults happen at named sites in grpc-compio's client and server:
 //!
@@ -12,6 +13,17 @@
 //! | [`Site::ServerCall`] `grpc.server.call` | A call arrives, before its handler | `Status`, `Delay`, `Reset`, `Stall` |
 //! | [`Site::ServerMessage`] `grpc.server.message` | Each request message the handler reads | `Status`, `Reset` |
 //! | [`Site::ServerConnection`] `grpc.server.connection` | A connection is accepted, before HTTP/2: `Reset` closes it | `Delay`, `Reset`, `Stall`, `GoAway` |
+//! | [`Site::ClientConnect`] `grpc.client.connect` | The client dials an address (TCP or QUIC) | `Io`, `Delay`, `Stall` |
+//! | [`Site::ServerAccept`] `grpc.server.accept` | A listener accepts the next connection: an `Io` error leaves it waiting | `Io` |
+//! | [`Site::Read`] `grpc.transport.read` | A read from a TCP or Unix socket, once bytes or the end are there | `Io`, `Short` |
+//! | [`Site::Write`] `grpc.transport.write` | A write to a TCP or Unix socket | `Io`, `Short` |
+//! | [`Site::Timer`] `grpc.timer` | A timer starts (`rt::sleep`, `sleep_until`, `timeout`, `timeout_at`): `Delay` makes it late | `Delay` |
+//! | [`Site::TlsHandshake`] `grpc.tls.handshake` | A TLS handshake starts, on the client or the server | `Io`, `Delay`, `Stall` |
+//! | [`Site::ClientStream`] `grpc.client.stream` | A call's response head arrives (HTTP/2 or HTTP/3): `Reset` as from the server, `GoAway` as a GOAWAY | `Reset`, `GoAway` |
+//! | [`Site::ClientPick`] `grpc.client.pick` | The load balancer picks for a call: a fail-fast call fails, a wait-for-ready one queues | `Status` |
+//! | [`Site::ClientAttempt`] `grpc.client.attempt` | A retry or hedged attempt starts, before its stream opens | `Status`, `Delay` |
+//! | [`Site::XdsUpdate`] `grpc.xds.update` | An xDS client gets an update: `Status` rejects its resources (a NACK) | `Status` |
+//! | [`Site::ServerShutdown`] `grpc.server.shutdown` | An HTTP/2 connection starts draining: `Reset` closes it at once instead | `Reset` |
 //!
 //! A site is also found by its name: `"grpc.server.call".parse::<Site>()`.
 //!
@@ -66,11 +78,13 @@ mod hooks;
 mod registry;
 mod rule;
 
+pub use self::hooks::hit;
 #[allow(
     unused_imports,
     reason = "each hook is used by the client or the server"
 )]
 pub(crate) use self::hooks::{Act, MessageFaults};
+pub(crate) use self::hooks::{IoAct, io, io_step, timer_delay};
 #[allow(
     unused_imports,
     reason = "each hook is used by the client or the server"
@@ -78,5 +92,5 @@ pub(crate) use self::hooks::{Act, MessageFaults};
 pub(crate) use self::hooks::{
     client_call, client_messages, server_call, server_connection, server_messages,
 };
-pub use self::registry::{chaos, clear, inject, remove};
+pub use self::registry::{SiteStats, chaos, chaos_on, clear, inject, remove, stats};
 pub use self::rule::{Fault, FaultError, Rule, RuleId, Site};
