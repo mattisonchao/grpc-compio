@@ -413,6 +413,12 @@ fn quic_config(config: &Config) -> Result<ServerConfig, Error> {
     config.http3_quic.apply(&mut transport);
     let mut quic = ServerConfig::with_crypto(Arc::new(crypto));
     quic.transport_config(Arc::new(transport));
+    // Connection migration (RFC 9000 §9): a client whose address changes,
+    // by a NAT rebinding or a move to another network, keeps its
+    // connection; QUIC validates the new path before trusting it with more
+    // than it received. Calls see the new address (`H3Quic::remote_address`),
+    // and steering keeps the connection on its core by connection ID.
+    quic.migration(true);
     Ok(quic)
 }
 
@@ -607,11 +613,17 @@ async fn start_request(
     let Adapted::Call(stream) = adapt(shared.config.adapter.as_ref(), &mut head, stream) else {
         return;
     };
+    // The client's address as of this call: a migrated or rebound
+    // connection has moved since it was accepted.
+    let info = ConnectInfo {
+        remote: Some(shared.quic.remote_address()),
+        ..shared.info
+    };
     let Some((mut head, mut stream, content_type, deadline)) = prepare(
         head,
         stream,
         Malformed::AtOnce,
-        shared.info,
+        info,
         shared.peer_certs.as_ref(),
         None,
         &shared.config,

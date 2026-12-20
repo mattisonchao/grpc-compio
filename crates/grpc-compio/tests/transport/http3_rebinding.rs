@@ -1,9 +1,11 @@
-//! NAT rebinding over HTTP/3 on a per-core server: every core serves its own
-//! UDP socket on one port (`SO_REUSEPORT`). When a client's NAT gives it a new
-//! source port, the kernel would hash the new address to any core's socket; the
-//! steering program sends the datagrams to the core named in their connection
-//! ID instead, so the connection keeps working. Linux only (the program is
-//! Linux's).
+//! QUIC connection migration on the server: a client's address changes (a
+//! NAT rebinding, or a client moving to a new network) and the connection
+//! follows it, as quinn validates the new path, with each call seeing the
+//! client's address of the moment. On a per-core server every core serves
+//! its own UDP socket on one port (`SO_REUSEPORT`); the kernel would hash
+//! the new address to any core's socket, so the steering program sends the
+//! datagrams to the core named in their connection ID instead. Linux only
+//! (the program is Linux's).
 
 #![cfg(target_os = "linux")]
 
@@ -33,11 +35,14 @@ struct Msg {
     /// The core that answered.
     #[prost(uint32, tag = "1")]
     core: u32,
+    /// The client port the handler saw.
+    #[prost(uint32, tag = "2")]
+    port: u32,
 }
 
 type Codec = ProstCodec<Msg, Msg>;
 
-/// Answers with the core it runs on.
+/// Answers with the core it runs on and the client's port.
 struct Where {
     core: u32,
 }
@@ -50,10 +55,10 @@ impl Service for Where {
     async fn call(&self, call: Call) -> Status {
         let core = self.core;
         Grpc::new(Codec::default())
-            .unary(
-                call,
-                move |_req| async move { Ok(Response::new(Msg { core })) },
-            )
+            .unary(call, move |req| async move {
+                let port = req.remote_addr().map_or(0, |addr| u32::from(addr.port()));
+                Ok(Response::new(Msg { core, port }))
+            })
             .await
     }
 }
@@ -136,6 +141,9 @@ struct NatState {
     server: SocketAddr,
     /// The client's address, once it has sent.
     client: Cell<Option<SocketAddr>>,
+    /// How many client addresses it has seen: a new one for each new
+    /// connection the client dials, from a new socket.
+    clients: Cell<usize>,
     /// The current outside socket, and its generation; a reply task whose
     /// generation is past ends. `u64::MAX` once the NAT stops.
     outside: RefCell<(Rc<UdpSocket>, u64)>,
@@ -150,6 +158,7 @@ impl Nat {
             inside,
             server,
             client: Cell::new(None),
+            clients: Cell::new(0),
             outside: RefCell::new((outside, 0)),
         });
         state.relay_replies();
@@ -165,7 +174,9 @@ impl Nat {
                         return;
                     }
                     let Ok((n, from)) = result else { return };
-                    state.client.set(Some(from));
+                    if state.client.replace(Some(from)) != Some(from) {
+                        state.clients.set(state.clients.get() + 1);
+                    }
                     let _ = outside.send_to(buf[..n].to_vec(), state.server).await;
                 }
             }
@@ -192,8 +203,9 @@ impl Nat {
         poke(&outside, &old).await;
     }
 
-    /// Ends both tasks and waits for them.
-    async fn stop(self) {
+    /// Ends both tasks and waits for them. Returns how many client
+    /// addresses it saw.
+    async fn stop(self) -> usize {
         let outside = {
             let mut current = self.state.outside.borrow_mut();
             current.1 = u64::MAX;
@@ -202,6 +214,7 @@ impl Nat {
         poke(&outside, &self.state.inside).await;
         poke(&self.state.inside, &outside).await;
         self.outbound.await.unwrap();
+        self.state.clients.get()
     }
 }
 
@@ -236,7 +249,9 @@ impl NatState {
 }
 
 /// Calls `addr` through a NAT that moves to a new source port 16 times, and
-/// checks every call runs on the core the first one ran on.
+/// checks every call runs on the core the first one ran on, over the one
+/// connection (QUIC migrates it to each new address), with its handler
+/// seeing the client's address of the moment.
 async fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
     let nat = Nat::start(addr).await;
     let endpoint = Endpoint::from_shared(format!("https://{}", nat.inside))
@@ -251,9 +266,10 @@ async fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
         client
             .unary(req, "/test.Where/Where", Codec::default())
             .await
-            .map(|reply| reply.into_inner().core)
+            .map(|reply| reply.into_inner())
     };
     let first = call().await.unwrap();
+    let mut port = first.port;
     for rebinding in 1..=16 {
         // Lets the server validate the path the last call moved it to
         // before the next rebind. A validation that times out (3 PTOs,
@@ -264,13 +280,18 @@ async fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
         // TODO: remove once a quinn-proto release has #2660.
         rt::sleep(Duration::from_millis(100)).await;
         nat.rebind().await;
-        let core = call()
+        let reply = call()
             .await
             .unwrap_or_else(|e| panic!("call after rebinding {rebinding} failed: {e:?}"));
-        assert_eq!(core, first, "the connection moved cores");
+        assert_eq!(reply.core, first.core, "the connection moved cores");
+        assert_ne!(
+            reply.port, port,
+            "the handler sees the client's new address"
+        );
+        port = reply.port;
     }
     client.inner().close();
-    nat.stop().await;
+    assert_eq!(nat.stop().await, 1, "one connection, never dialed again");
 }
 
 /// Sockets from `bind_http3_per_core`, each served by hand on its core: a
@@ -309,5 +330,35 @@ fn serve_per_core_http3_survives_nat_rebinding() {
             server.shutdown();
             server.wait().await.unwrap();
         })
+    });
+}
+
+/// One server on one UDP socket, no reuseport group and no steering:
+/// QUIC's own migration keeps the connection across 16 client address
+/// changes, validating each new path, and its handlers see each new
+/// address.
+#[test]
+fn a_single_socket_server_follows_a_migrating_client() {
+    rt::test(|| async {
+        let pki = certs::Pki::new();
+        let stop = Rc::new(Cell::new(false));
+        let stopped = {
+            let stop = stop.clone();
+            async move {
+                while !stop.get() {
+                    rt::sleep(Duration::from_millis(5)).await;
+                }
+            }
+        };
+        let router = Server::builder()
+            .tls_config(pki.server())
+            .unwrap()
+            .add_service(Where { core: 0 });
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
+        let serving = rt::spawn(router.serve_http3_with_socket(socket, stopped));
+        calls_survive_rebinding(addr, &pki).await;
+        stop.set(true);
+        serving.await.unwrap().unwrap();
     });
 }

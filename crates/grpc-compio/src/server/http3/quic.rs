@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
 use std::marker::PhantomData;
+use std::net::SocketAddr;
 use std::pin::pin;
 use std::rc::{Rc, Weak};
 use std::task::{Context, Poll, ready};
@@ -40,6 +41,12 @@ impl H3Quic {
             connection,
             unclaimed: Rc::default(),
         }
+    }
+
+    /// The client's address now: it changes when the client migrates the
+    /// connection or a NAT rebinds it, and QUIC moves to the new path.
+    pub(super) fn remote_address(&self) -> SocketAddr {
+        self.connection.remote_address()
     }
 
     /// The watch on request stream `id`'s sending half, for its call; once.
