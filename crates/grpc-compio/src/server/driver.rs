@@ -628,17 +628,17 @@ async fn run_connection<I>(
                 match goaway.until(sniffed).await {
                     Some(Ok(Ok(sniffed))) => sniffed,
                     None | Some(Err(_)) | Some(Ok(Err(_))) => {
+                        // Nothing was sent on it: closed at once, no linger.
                         tracing::debug!("connection closed before its protocol was known");
-                        linger::close(closing).await;
                         return;
                     }
                 }
             }
         };
-        match protocol {
+        let lingers = match protocol {
             Protocol::Http2 => {
                 let io = Prefixed::new(prefix, io);
-                run_h2(io, info, peer_certs, security, conn, routes, config, goaway).await;
+                run_h2(io, info, peer_certs, security, conn, routes, config, goaway).await
             }
             Protocol::Http1 => {
                 let peer = super::http1::Peer {
@@ -648,9 +648,12 @@ async fn run_connection<I>(
                     filter: conn.filter.as_deref(),
                 };
                 super::http1::serve(io, prefix, peer, &routes, &config, &goaway).await;
+                true
             }
+        };
+        if lingers {
+            linger::close(closing).await;
         }
-        linger::close(closing).await;
         return;
     }
     // Only a connection that got past the HTTP/2 handshake lingers (#155).

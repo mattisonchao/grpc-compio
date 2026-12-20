@@ -103,3 +103,14 @@ mod tls {
         });
     }
 }
+
+/// With HTTP/1 on, a silent connection whose protocol was never told.
+#[cfg(feature = "http1")]
+#[test]
+fn a_silent_connection_to_an_http1_server_does_not_hold_the_shutdown() {
+    rt::test(|| async {
+        let server = start(answers(), Server::builder().accept_http1(true)).await;
+        let _silent = rt::TcpStream::connect(server.addr).await.unwrap();
+        returns_promptly(server).await;
+    });
+}
