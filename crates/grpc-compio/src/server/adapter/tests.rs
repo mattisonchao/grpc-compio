@@ -22,6 +22,8 @@ enum Sent {
     Trailers(Option<String>),
     Finished,
     Released(usize),
+    #[cfg_attr(not(compio_sim), allow(dead_code))]
+    Reset(u32),
 }
 
 #[derive(Default)]
@@ -103,6 +105,11 @@ impl ServerStream for Fake {
 
     fn peer_header_limit(&self) -> Option<u32> {
         Some(7)
+    }
+
+    #[cfg(compio_sim)]
+    fn reset(&mut self, code: u32) {
+        self.push(Sent::Reset(code));
     }
 }
 
@@ -487,4 +494,18 @@ fn debug_names_the_decision() {
     let respond = format!("{:?}", Adapt::Respond(Response::new(Bytes::new())));
     assert!(respond.starts_with("Respond("), "{respond}");
     assert_eq!(format!("{:?}", Adapter(Rc::new(ByPath))), "HttpAdapter");
+}
+
+/// A reset (compio-sim's fault injection) reaches the transport with its
+/// code, translated or not, and ends the response.
+#[cfg(compio_sim)]
+#[test]
+fn a_reset_goes_through_with_its_code() {
+    for path in ["/x", "/translate"] {
+        let fake = Fake::default();
+        let mut stream = adapted(path, &fake).expect("a call");
+        stream.reset(0x2);
+        assert_eq!(fake.sent(), [Sent::Reset(0x2)]);
+        assert!(stream.send_trailers(HeaderMap::new()).is_err());
+    }
 }
