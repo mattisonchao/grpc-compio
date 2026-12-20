@@ -77,6 +77,13 @@ impl Locality {
     }
 }
 
+/// An endpoint attribute: the endpoint's host name as the resolver knows
+/// it, such as xDS's `Endpoint.hostname`, or a LOGICAL_DNS cluster's name
+/// and port. A policy may send calls to the endpoint with it as their
+/// `:authority` (xDS authority rewriting, gRFC A81).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hostname(pub Rc<str>);
+
 /// A per-call attribute, in the request's extensions: the hash ring_hash
 /// places the call by, as the xDS config selector computes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
