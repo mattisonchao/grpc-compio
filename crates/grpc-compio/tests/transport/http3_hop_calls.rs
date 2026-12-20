@@ -738,18 +738,9 @@ fn http3_client_cancel_mid_stream_reaches_the_owner_and_frees_the_relay() {
 
 /// A client that gives up on a unary call while the owner's handler waits
 /// (its request sent whole, no response yet) ends the call on the owner:
-/// the handler is dropped, and the call ends CANCELLED there.
-///
-/// Fails today, and not because of the hop: a call that stays on its
-/// accepting core misses the cancel the same way. The client stops the
-/// response side (STOP_SENDING, H3_REQUEST_CANCELLED); its request side has
-/// already finished. The server's `H3ServerStream::poll_reset`
-/// (`src/server/http3/stream.rs`) sees a reset only when the connection
-/// ends, a send in flight fails, or a read ahead over the window fails; with
-/// the request ended and nothing being sent, none of these happens, so the
-/// call (and, here, the relay) runs until its handler or deadline ends it.
+/// the handler is dropped, and the call ends CANCELLED there: the server
+/// sees the client's STOP_SENDING although the call is idle.
 #[test]
-#[ignore = "HTTP/3 server misses STOP_SENDING while idle; see the comment"]
 fn http3_unary_cancel_while_the_owner_waits_reaches_the_owner() {
     let cluster = Cluster::start(2, plain);
     let key = owned_by_1();
