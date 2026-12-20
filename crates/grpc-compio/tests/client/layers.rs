@@ -598,3 +598,25 @@ fn hooks_see_messages_with_write_options() {
         server.shutdown().await;
     });
 }
+
+/// A client-streaming request message over the client's
+/// `max_encoding_message_size` fails the call, and `on_end` sees that
+/// status: the request doesn't end early with the server answering OK for
+/// the messages before it.
+#[test]
+fn an_oversized_streamed_request_fails_the_call() {
+    rt::test(|| async {
+        let server = start(Svc(Rc::default()), Server::builder()).await;
+        let log = Log::default();
+        let c = Client::new(channel(server.addr).layer(Tagging(log.clone())))
+            .max_encoding_message_size(4);
+        let words = stream::iter(["a", "much too long"].map(msg));
+        let got = c
+            .client_streaming(with_id("big", words), "/test.Svc/Concat", Codec::default())
+            .await;
+        let err = got.expect_err("the oversized message was dropped silently");
+        assert_eq!(err.code(), Code::ResourceExhausted, "{err:?}");
+        assert_eq!(ends(&log, "big"), ["end big ResourceExhausted"]);
+        server.shutdown().await;
+    });
+}

@@ -387,7 +387,8 @@ fn single_response<M>(mut metadata: MetadataMap, message: M, stream: &ClientStre
 /// Sends every message of `messages` with its options, then ends the
 /// request: after the stream's end, or right after a last message, with no
 /// flush between so the end rides on its DATA frame. Stops early when the
-/// call has ended; its status comes with the response.
+/// call has ended; its status comes with the response. A message that fails
+/// to encode ends the call with that error and resets the stream.
 async fn send_all<S, C>(stream: &ClientStream, messages: S, codec: &mut C, sender: Sender)
 where
     S: Stream,
@@ -413,8 +414,15 @@ where
             break;
         };
         let (message, options) = next.into().into_parts();
-        let Ok(bytes) = sender.encode(&mut encoder, message, options, &mut buf) else {
-            break;
+        let bytes = match sender.encode(&mut encoder, message, options, &mut buf) {
+            Ok(bytes) => bytes,
+            Err(status) => {
+                // The call fails with the encode error (RESOURCE_EXHAUSTED
+                // over the limit), as gRPC C++ fails it: the request must
+                // not end cleanly without this message.
+                stream.abort(status);
+                return;
+            }
         };
         if sender.send(stream, bytes).await.is_err() || options.is_last_message() {
             break;

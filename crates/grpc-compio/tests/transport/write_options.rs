@@ -280,3 +280,60 @@ fn raw_last_message_ends_the_request_on_its_frame() {
         server.shutdown().await;
     });
 }
+
+/// A request message over the client's send limit in the middle of a client
+/// stream fails the call with RESOURCE_EXHAUSTED, as gRPC C++ does: the
+/// request doesn't end cleanly with the messages before it.
+#[test]
+fn an_oversized_stream_message_fails_the_call() {
+    rt::test(|| async {
+        let server = start(Svc, Server::builder()).await;
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+        let c = Client::new(endpoint.connect_lazy()).max_encoding_message_size(100);
+        let small = Msg { text: "x".into() };
+        let requests = stream::iter([small.clone(), msg(2), small]);
+        let result = rt::timeout(
+            WAIT,
+            c.client_streaming(Request::new(requests), "/test.Opts/Count", Codec::default()),
+        )
+        .await
+        .expect("the call ends");
+        match result {
+            Ok(reply) => panic!("call succeeded with {:?}", reply.into_inner()),
+            Err(status) => assert_eq!(status.code(), grpc_compio::Code::ResourceExhausted),
+        }
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// The same on a bidi stream: the response stream ends with
+/// RESOURCE_EXHAUSTED.
+#[test]
+fn an_oversized_bidi_message_fails_the_call() {
+    rt::test(|| async {
+        let server = start(Svc, Server::builder()).await;
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+        let c = Client::new(endpoint.connect_lazy()).max_encoding_message_size(100);
+        let small = Msg { text: "x".into() };
+        let requests = stream::iter([small.clone(), msg(2), small]);
+        let ended = rt::timeout(WAIT, async {
+            let mut responses = c
+                .streaming(Request::new(requests), "/test.Opts/Echo", Codec::default())
+                .await?
+                .into_inner();
+            while responses.message().await?.is_some() {}
+            Ok::<_, Status>(())
+        })
+        .await
+        .expect("the call ends");
+        let status = ended.expect_err("the oversized message was dropped silently");
+        assert_eq!(
+            status.code(),
+            grpc_compio::Code::ResourceExhausted,
+            "{status:?}"
+        );
+        c.inner().close();
+        server.shutdown().await;
+    });
+}

@@ -526,6 +526,14 @@ impl ClientStream {
         self.deadline
     }
 
+    /// Ends the call early with `status`, resetting the stream (RST_STREAM
+    /// with CANCEL): for an error on the client's side, such as a request
+    /// message that can't be encoded. Returns the call's final status, as
+    /// its hooks left it, which is what the caller gets.
+    pub(crate) fn abort(&self, status: Status) -> Status {
+        self.call.borrow_mut().abort(status, Reset::Cancel)
+    }
+
     /// The deadline passed: ends the call with `DeadlineExceeded`.
     pub(crate) fn expire(&self) -> Status {
         self.call
