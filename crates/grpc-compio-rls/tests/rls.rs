@@ -100,7 +100,11 @@ impl RouteLookupService for FakeRls {
         match self.table.borrow().get(&user) {
             Some(Ok(targets)) => Ok(Response::new(RouteLookupResponse {
                 targets: targets.clone(),
-                header_data: format!("data-for-{user}"),
+                header_data: match user.as_str() {
+                    "nohdr" => String::new(),
+                    "badhdr" => "bad\nvalue".to_owned(),
+                    _ => format!("data-for-{user}"),
+                },
                 extensions: Vec::new(),
             })),
             Some(Err(code)) => Err(Status::new(*code, "lookup refused")),
@@ -532,4 +536,519 @@ fn invalid_policy_configs_are_refused() {
             "{bad}"
         );
     }
+}
+
+/// Each malformed field of the JSON forms, and invalid proto durations,
+/// are refused.
+#[test]
+fn malformed_configs_are_refused() {
+    use grpc_compio_rls::RlsConfig;
+    use grpc_compio_rls::pb::RouteLookupConfig;
+
+    let good =
+        json!({"grpcKeybuilders": [{"names": [{"service": "s"}]}], "lookupService": "rls:1"});
+    assert!(RouteLookup::from_json(&good).is_ok());
+    let with = |patch: serde_json::Value| {
+        let mut config = good.clone();
+        for (k, v) in patch.as_object().unwrap() {
+            config[k] = v.clone();
+        }
+        config
+    };
+    let builder = |patch: serde_json::Value| {
+        let mut b = json!({"names": [{"service": "s"}]});
+        for (k, v) in patch.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        with(json!({"grpcKeybuilders": [b]}))
+    };
+    for bad in [
+        json!([]),
+        with(json!({"lookupService": 1})),
+        with(json!({"grpcKeybuilders": 1})),
+        with(json!({"cacheSizeBytes": "lots"})),
+        with(json!({"cacheSizeBytes": true})),
+        builder(json!({"headers": [{"key": "k", "names": [1]}]})),
+        builder(json!({"headers": [{"key": "k", "names": ["n"], "requiredMatch": "yes"}]})),
+        builder(json!({"constantKeys": {"k": 1}})),
+        builder(json!({"constantKeys": {"": "v"}})),
+    ] {
+        assert!(RouteLookup::from_json(&bad).is_err(), "{bad}");
+    }
+    assert!(RouteLookup::from_json(&with(json!({"cacheSizeBytes": "1024"}))).is_ok());
+
+    let proto = |timeout: prost_types::Duration| RouteLookupConfig {
+        grpc_keybuilders: Vec::new(),
+        lookup_service: "rls:1".to_owned(),
+        lookup_service_timeout: Some(timeout),
+        ..Default::default()
+    };
+    for (seconds, nanos) in [(-1, 0), (0, -1), (0, 1_000_000_000)] {
+        let err = RouteLookup::from_proto(&proto(prost_types::Duration { seconds, nanos }));
+        assert!(err.is_err(), "{seconds}s {nanos}ns");
+    }
+
+    let err = RlsConfig::from_json(
+        r#"{"childPolicy": [{"pick_first": {}}], "childPolicyConfigTargetFieldName": "t"}"#,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("routeLookupConfig"), "{err}");
+}
+
+// --- The policy driven directly ----------------------------------------------
+
+use std::time::Instant;
+
+use grpc_compio::client::lb::{
+    BuildContext, EndpointId, EndpointPicker, EndpointState, FieldErrors, LbConfig, LoadBalancer,
+    LoadReport, Output, PickArgs, PickResult, Picked, PolicyBuilder, SubchannelState, Update,
+};
+use serde_json::{Map, Value};
+
+/// A child policy that names its target in its picks: it picks endpoint
+/// `target.len()`. It refuses the target `bad`, stays silent for `quiet`,
+/// fails for `failing`, and publishes again on `exit_idle`, on a load
+/// report and once on a timer.
+struct Probe;
+
+#[derive(Debug)]
+struct ProbeConfig(String);
+
+struct ProbeLb {
+    target: String,
+    due: Option<Instant>,
+}
+
+struct ProbePicker(EndpointId);
+
+impl EndpointPicker for ProbePicker {
+    fn pick(&self, _call: &PickArgs<'_>) -> PickResult {
+        PickResult::Ready(Picked::new(self.0))
+    }
+}
+
+impl PolicyBuilder for Probe {
+    fn name(&self) -> &'static str {
+        "probe"
+    }
+
+    fn parse_config(
+        &self,
+        config: &Map<String, Value>,
+        path: &str,
+        _registry: &Registry,
+        errors: &mut FieldErrors,
+    ) -> Option<Rc<dyn LbConfig>> {
+        let target = config.get("target").and_then(Value::as_str).unwrap_or("");
+        if target == "bad" {
+            errors.add(path, "the probe refuses target bad");
+            return None;
+        }
+        Some(Rc::new(ProbeConfig(target.to_owned())))
+    }
+}
+
+impl LbConfig for ProbeConfig {
+    fn name(&self) -> &'static str {
+        "probe"
+    }
+
+    fn build(&self, _ctx: &BuildContext) -> Box<dyn LoadBalancer> {
+        Box::new(ProbeLb {
+            target: self.0.clone(),
+            due: None,
+        })
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl ProbeLb {
+    fn publish(&self, out: &mut Output) {
+        match self.target.as_str() {
+            "quiet" => {}
+            "failing" => out.publish_fixed(SubchannelState::TransientFailure(Status::unavailable(
+                "failing child",
+            ))),
+            target => out.publish(
+                SubchannelState::Ready,
+                Rc::new(ProbePicker(target.len() as EndpointId)),
+            ),
+        }
+    }
+}
+
+impl LoadBalancer for ProbeLb {
+    fn update(&mut self, _update: Update, now: Instant, out: &mut Output) -> Result<(), Status> {
+        self.due.get_or_insert(now);
+        self.publish(out);
+        Ok(())
+    }
+
+    fn endpoint_state(&mut self, _: EndpointId, _: &SubchannelState, _: Instant, _: &mut Output) {}
+
+    fn load_report(&mut self, _: EndpointId, _: &LoadReport, _: Instant, out: &mut Output) {
+        self.publish(out);
+    }
+
+    fn exit_idle(&mut self, _now: Instant, out: &mut Output) {
+        self.publish(out);
+    }
+
+    fn timer(&mut self, _now: Instant, out: &mut Output) {
+        self.due = None;
+        self.publish(out);
+    }
+
+    fn poll_timeout(&self) -> Option<Instant> {
+        self.due
+    }
+}
+
+/// An RLS policy config over probe children.
+fn probe_config(registry: &Registry, lookup: serde_json::Value) -> Rc<dyn LbConfig> {
+    registry
+        .parse(&json!([{"rls_experimental": {
+            "routeLookupConfig": lookup,
+            "childPolicy": [{"probe": {}}],
+            "childPolicyConfigTargetFieldName": "target",
+        }}]))
+        .unwrap()
+}
+
+fn probe_registry() -> Registry {
+    let mut registry = Registry::default();
+    registry.register(RlsPolicy::new("service.example.com"));
+    registry.register(Probe);
+    registry
+}
+
+/// Picks for `user` until the policy has an answer for it, running the
+/// policy's timer in between, as a channel would on its wake.
+async fn pick_for(
+    lb: &mut Box<dyn LoadBalancer>,
+    picker: &mut Rc<dyn EndpointPicker>,
+    user: &str,
+) -> PickResult {
+    let mut metadata = grpc_compio::metadata::MetadataMap::new();
+    metadata.insert("x-user", MetadataValue::try_from(user).unwrap());
+    let extensions = http::Extensions::new();
+    for _ in 0..500 {
+        let result = picker.pick(&PickArgs::new("/test.Svc/Who", &metadata, &extensions));
+        if !matches!(result, PickResult::Queue) {
+            return result;
+        }
+        rt::sleep(Duration::from_millis(5)).await;
+        let mut out = Output::default();
+        lb.timer(rt::now(), &mut out);
+        if let Some(update) = out.state {
+            *picker = update.picker;
+        }
+    }
+    PickResult::Queue
+}
+
+fn picked(result: &PickResult) -> (EndpointId, Option<String>) {
+    match result {
+        PickResult::Ready(p) => (
+            p.endpoint,
+            p.metadata()
+                .and_then(|m| m.get(grpc_compio_rls::RLS_DATA_HEADER))
+                .map(|v| v.to_str().unwrap().to_owned()),
+        ),
+        other => panic!("wanted a pick, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_policy_driven_directly() {
+    rt::test(|| async {
+        let world = World::start().await;
+        world.rls.answer("alice", Ok(vec!["aa".into()]));
+        world.rls.answer("nohdr", Ok(vec!["aa".into()]));
+        world.rls.answer("badhdr", Ok(vec!["aa".into()]));
+        world.rls.answer("empty", Ok(vec![]));
+        world.rls.answer("refused", Ok(vec!["bad".into()]));
+        world.rls.answer("silent", Ok(vec!["quiet".into()]));
+        let registry = probe_registry();
+        let lookup = json!({
+            "grpcKeybuilders": [{
+                "names": [{"service": "test.Svc"}],
+                "headers": [{"key": "user", "names": ["x-user"]}],
+            }],
+            "lookupService": format!("http://{}", world.rls_addr),
+            "lookupServiceTimeout": "2s",
+            "maxAge": "60s",
+            "staleAge": "0.05s",
+        });
+        let config = probe_config(&registry, lookup.clone());
+        assert!(format!("{config:?}").starts_with("RlsConfig"));
+        let mut lb = config.build(&BuildContext::detached(1));
+        let mut endpoint = EndpointState::new(7, "10.0.0.7:1");
+        endpoint.path = vec![Rc::from("aa")];
+        let mut out = Output::default();
+        let update = |config: &Rc<dyn LbConfig>| Update {
+            endpoints: Ok(vec![endpoint.clone()]),
+            config: config.clone(),
+        };
+        lb.update(update(&config), rt::now(), &mut out).unwrap();
+        let mut picker = out.state.take().unwrap().picker;
+
+        // Header data: attached, empty, or not a header value.
+        let alice = pick_for(&mut lb, &mut picker, "alice").await;
+        assert_eq!(picked(&alice), (2, Some("data-for-alice".to_owned())));
+        assert_eq!(
+            picked(&pick_for(&mut lb, &mut picker, "nohdr").await),
+            (2, None)
+        );
+        assert_eq!(
+            picked(&pick_for(&mut lb, &mut picker, "badhdr").await),
+            (2, None)
+        );
+        // An answer without targets is a failed lookup; a target whose
+        // child config is refused; a target
+        // whose child hasn't published yet.
+        let PickResult::Fail(status) = pick_for(&mut lb, &mut picker, "empty").await else {
+            panic!("no targets should fail");
+        };
+        assert!(status.message().contains("no targets"), "{status:?}");
+        let PickResult::Fail(status) = pick_for(&mut lb, &mut picker, "refused").await else {
+            panic!("a refused child should fail");
+        };
+        assert!(status.message().contains("\"bad\""), "{status:?}");
+        assert!(matches!(
+            pick_for(&mut lb, &mut picker, "silent").await,
+            PickResult::Queue
+        ));
+
+        // A stale answer is still used, and looked up again in the
+        // background, as stale.
+        rt::sleep(Duration::from_millis(100)).await;
+        assert_eq!(picked(&pick_for(&mut lb, &mut picker, "alice").await).0, 2);
+        for _ in 0..200 {
+            let mut out = Output::default();
+            lb.timer(rt::now(), &mut out);
+            if world.rls.requests_for("alice").len() >= 2 {
+                break;
+            }
+            rt::sleep(Duration::from_millis(5)).await;
+        }
+        let requests = world.rls.requests_for("alice");
+        assert_eq!(requests.last().unwrap().reason, Reason::Stale as i32);
+
+        // Children that publish again on exit_idle, a load report, and a
+        // timer republish the policy.
+        let mut out = Output::default();
+        lb.exit_idle(rt::now(), &mut out);
+        assert!(out.state.is_some());
+        let mut out = Output::default();
+        lb.load_report(7, &LoadReport::default(), rt::now(), &mut out);
+        assert!(out.state.is_some());
+
+        // A new route lookup config starts a new cache.
+        let mut changed = lookup.clone();
+        changed["cacheSizeBytes"] = json!(1024);
+        let config = probe_config(&registry, changed);
+        let mut out = Output::default();
+        lb.update(update(&config), rt::now(), &mut out).unwrap();
+        let mut picker = out.state.take().unwrap().picker;
+        assert_eq!(picked(&pick_for(&mut lb, &mut picker, "alice").await).0, 2);
+        world.stop.fire();
+    });
+}
+
+/// A policy whose only child fails is in TRANSIENT_FAILURE; a lookup
+/// service that isn't a usable target fails the lookups.
+#[test]
+fn the_policy_fails_with_its_children_and_its_lookup_service() {
+    rt::test(|| async {
+        let registry = probe_registry();
+        let config = probe_config(
+            &registry,
+            json!({
+                "grpcKeybuilders": [{"names": [{"service": "test.Svc"}],
+                    "headers": [{"key": "user", "names": ["x-user"]}]}],
+                "lookupService": "ftp://lookup.example.com:1",
+                "defaultTarget": "failing",
+            }),
+        );
+        let mut lb = config.build(&BuildContext::detached(1));
+        let mut out = Output::default();
+        lb.update(
+            Update {
+                endpoints: Ok(Vec::new()),
+                config,
+            },
+            rt::now(),
+            &mut out,
+        )
+        .unwrap();
+        let update = out.state.take().unwrap();
+        assert!(update.state.is_failure(), "{:?}", update.state);
+        let mut picker = update.picker;
+        // The lookup fails at once; with the failing default target, so
+        // does the call.
+        let result = pick_for(&mut lb, &mut picker, "anyone").await;
+        assert!(matches!(result, PickResult::Fail(_)), "{result:?}");
+    });
+}
+
+/// Targets with a scheme are used as they are; answers without targets,
+/// or whose targets have no channel, fall back to the default target or
+/// fail with the first target's error; a lookup service without a channel
+/// fails every lookup; dropping the channel stops its owner.
+#[test]
+fn rls_channel_targets_and_failures() {
+    rt::test(|| async {
+        let world = World::start().await;
+        world
+            .rls
+            .answer("scheme", Ok(vec![format!("http://{}", world.target("a"))]));
+        world.rls.answer("none", Ok(vec![]));
+        world.rls.answer("broken", Ok(vec!["broken:1".into()]));
+        let c = world.client(world.config(json!({})));
+        assert!(format!("{:?}", c.inner()).starts_with("RlsChannel"));
+        assert_eq!(who(&c, "scheme").await.unwrap().name, "a");
+        let err = who(&c, "none").await.unwrap_err();
+        assert!(err.message().contains("no targets"), "{err:?}");
+
+        // A connector that has no channel for `broken:1`, nor for the
+        // default target `nowhere:1`.
+        let connect = |target: &str| -> Result<grpc_compio::client::Channel, Status> {
+            if target.starts_with("broken") || target.starts_with("nowhere") {
+                return Err(Status::unavailable(format!("no channel for {target}")));
+            }
+            Ok(
+                grpc_compio::client::Endpoint::from_shared(format!("http://{target}"))
+                    .unwrap()
+                    .connect_lazy(),
+            )
+        };
+        let config = world.config(json!({}));
+        let c = Client::new(RlsChannel::from_connector(config, "h", connect));
+        let err = who(&c, "broken").await.unwrap_err();
+        assert_eq!(err.message(), "no channel for broken:1");
+        let config = world.config(json!({"defaultTarget": "nowhere:1"}));
+        let c = Client::new(RlsChannel::from_connector(config, "h", connect));
+        let err = who(&c, "broken").await.unwrap_err();
+        assert_eq!(err.message(), "no channel for nowhere:1");
+
+        // No channel to the lookup service: every lookup fails.
+        let config = world.config(json!({}));
+        let lookup = world.rls_addr.to_string();
+        let c = Client::new(RlsChannel::from_connector(
+            config,
+            "h",
+            move |target: &str| {
+                if target == lookup {
+                    return Err(Status::unavailable("no lookup channel"));
+                }
+                connect(target)
+            },
+        ));
+        let err = who(&c, "scheme").await.unwrap_err();
+        assert!(err.message().contains("no lookup channel"), "{err:?}");
+
+        // The owner parks; dropping the last clone wakes it to stop.
+        drop(c);
+        // A channel dropped before its owner first runs.
+        drop(RlsChannel::new(world.config(json!({})), "h"));
+        rt::sleep(Duration::from_millis(10)).await;
+        world.stop.fire();
+    });
+}
+
+/// A cache too small for any entry keeps only the newest answer: the
+/// other lookup in flight is evicted before its answer comes back.
+#[test]
+fn a_tiny_cache_evicts_lookups_in_flight() {
+    rt::test(|| async {
+        let world = World::start().await;
+        world.rls.answer("one", Ok(vec![world.target("a")]));
+        world.rls.answer("two", Ok(vec![world.target("b")]));
+        let c = Rc::new(world.client(world.config(json!({"cacheSizeBytes": "1"}))));
+        let other = {
+            let c = c.clone();
+            rt::spawn(async move { who(&c, "two").await.map(|r| r.name) })
+        };
+        let one = who(&c, "one").await.map(|r| r.name);
+        let two = other.await.unwrap();
+        // Each call is answered, even when its entry was evicted.
+        assert!(one.is_ok() || two.is_ok(), "{one:?} {two:?}");
+        world.stop.fire();
+    });
+}
+
+/// Policy configs whose child policy entries aren't objects are refused;
+/// `Debug` and the key builders' emptiness.
+#[test]
+fn odd_child_policies_and_formatting() {
+    let registry = probe_registry();
+    let lookup =
+        json!({"grpcKeybuilders": [{"names": [{"service": "s"}]}], "lookupService": "rls:1"});
+    for child_policy in [json!([1]), json!([{"probe": 1}])] {
+        let bad = json!([{"rls_experimental": {
+            "routeLookupConfig": lookup,
+            "childPolicy": child_policy,
+            "childPolicyConfigTargetFieldName": "target",
+        }}]);
+        assert!(registry.parse(&bad).is_err(), "{bad}");
+    }
+    let bad_lookup = json!([{"rls_experimental": {
+        "routeLookupConfig": {"lookupService": 1},
+        "childPolicy": [{"probe": {}}],
+        "childPolicyConfigTargetFieldName": "target",
+    }}]);
+    assert!(registry.parse(&bad_lookup).is_err());
+
+    let debug = format!("{:?}", RlsPolicy::new("h"));
+    assert!(debug.contains("subscriber: false"), "{debug}");
+    assert!(
+        !RouteLookup::from_json(&lookup)
+            .unwrap()
+            .key_builders
+            .is_empty()
+    );
+    let none = json!({"grpcKeybuilders": [], "lookupService": "rls:1"});
+    assert!(
+        RouteLookup::from_json(&none)
+            .unwrap()
+            .key_builders
+            .is_empty()
+    );
+}
+
+/// A policy whose children never change on `exit_idle` or a load report
+/// doesn't publish again.
+#[test]
+fn the_policy_stays_put_when_its_children_do() {
+    rt::test(|| async {
+        let registry = probe_registry();
+        let config = probe_config(
+            &registry,
+            json!({
+                "grpcKeybuilders": [{"names": [{"service": "test.Svc"}]}],
+                "lookupService": "rls.example.com:1",
+                "defaultTarget": "quiet",
+            }),
+        );
+        let mut lb = config.build(&BuildContext::detached(1));
+        let mut out = Output::default();
+        lb.update(
+            Update {
+                endpoints: Ok(Vec::new()),
+                config,
+            },
+            rt::now(),
+            &mut out,
+        )
+        .unwrap();
+        let mut out = Output::default();
+        lb.exit_idle(rt::now(), &mut out);
+        assert!(out.state.is_none());
+        lb.load_report(99, &LoadReport::default(), rt::now(), &mut out);
+        assert!(out.state.is_none());
+    });
 }
