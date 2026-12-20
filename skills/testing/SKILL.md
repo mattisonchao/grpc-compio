@@ -67,9 +67,9 @@ fn says_hello() {
 }
 ```
 
-Run it with `RUSTFLAGS="--cfg compio_sim" cargo test`. Your crate must build on the compio that compio-sim runs: take `compio` under `[target.'cfg(not(compio_sim))'.dependencies]` and `compio-dst` (same version, `-dst.1`) under `[target.'cfg(compio_sim)'.dependencies]`, as grpc-compio's manifests do, with `compio-sim` as a dev-dependency there. It should declare the cfg with `[lints.rust] unexpected_cfgs = { level = "warn", check-cfg = ["cfg(compio_sim)"] }`. Tips:
+Run it with `RUSTFLAGS="--cfg compio_sim" cargo test`. Your crate must build on the compio that compio-sim runs: take `compio` under `[target.'cfg(not(compio_sim))'.dependencies]` and `compio-dst` (same version, `-dst.2`) under `[target.'cfg(compio_sim)'.dependencies]`, as grpc-compio's manifests do, with `compio-sim` as a dev-dependency there. It should declare the cfg with `[lints.rust] unexpected_cfgs = { level = "warn", check-cfg = ["cfg(compio_sim)"] }`. Tips:
 
-- Make sockets and files through compio or `grpc_compio::rt`. `std::net`, `socket2` and `std::fs` reach the real machine; under the cfg, `Listener::bind` skips `ListenerOptions::configure`, and an HTTP/3 server takes a compio socket through `serve_http3_with_compio_socket` (or binds its own with `serve_http3_with_shutdown`) rather than a std one through `serve_http3_with_socket`. Files that belong to the host (certificates, bootstrap files, key and binary logs) go through `rt::on_the_real_disk`, which runs them outside the simulation.
+- Make sockets and files through compio or `grpc_compio::rt`. `std::fs` reaches the real machine (compio-sim 0.3 simulates `std::net` and socket2 sockets as well); under the cfg, `Listener::bind` skips `ListenerOptions::configure`, and an HTTP/3 server takes a compio socket through `serve_http3_with_compio_socket` (or binds its own with `serve_http3_with_shutdown`) rather than a std one through `serve_http3_with_socket`. Files that belong to the host (certificates, bootstrap files, key and binary logs) go through `rt::on_the_real_disk`, which runs them outside the simulation.
 - compio-sim runs no OS threads. Run per-core work on the cores of a simulated process (`compio_sim::process::Builder::new(name).cores(n)` and `process::spawn_on_core`). Run a thread that must stay through `compio_sim::outside_simulation`, and join it there. For per-core servers, call `PerCoreServer::start` (not `serve_per_core`) inside such a process, and `wait` (not `join`).
 - compio buffers writes: flush after writing to an `rt::TcpStream` by hand, as h2 does.
 - Machines: `compio_sim::process::spawn(name, main)` starts a process on a machine of its own. Read its address with `process.machine().ip()`; its name resolves in DNS. `compio_sim::net::add_host` and `remove_host` change DNS answers.
@@ -95,7 +95,7 @@ async fn start_server() -> SocketAddr {
 
 - A test that can't run on one runtime says why in a comment next to its `#[cfg(not(compio_sim))]` (or `#[cfg(compio_sim)]`), so the gap is found again when compio-sim closes it.
 - `rt` is how tests reach the runtime, but it isn't a stable API yet: what each item does and which are settled is in the `grpc_compio::rt` module docs (hidden from docs.rs; read them in `crates/grpc-compio/src/rt/mod.rs`).
-- An escape fails the run on compio-sim: a socket from `std::net` or `socket2`, a `std::fs` file outside `rt::on_the_real_disk`, a `std::thread`. A delay measured on the wall clock (`std::thread::sleep`) doesn't move virtual time.
+- An escape fails the run on compio-sim: a `std::fs` file outside `rt::on_the_real_disk`, a `std::thread`. A delay measured on the wall clock (`std::thread::sleep`) doesn't move virtual time.
 
 ### Seeds, replay and sharding
 
@@ -115,10 +115,9 @@ flowchart LR
 
 What compio-sim doesn't simulate yet, and the tests that stay on real compio because of it:
 
-- **OS threads.** `serve_per_core`, `serve_per_core_with` and `PerCoreServer::join`, and any test that runs two real runtimes on two threads (a restart through `serve_per_core`, the authorization file watcher across cores, health shared by two cores, HTTP/3 routing between cores). Use `PerCoreServer::start` and `wait` on simulated cores instead where you can.
-- **Dual-stack tests, not ported yet.** compio-sim 0.2.1 gives each machine an IPv6 address (`Machine::ip6()`), but the dual-stack tests (gRFC A61) still use the old simulator's hosts, so they run on compio only until they are ported.
-- **Sockets made outside compio.** A `std` or socket2 socket is an escape, so `Accepted::from_std` with a std listener is tested on compio only, and `ListenerOptions::configure` (which needs a real socket) isn't called under the cfg.
-- **Kernel steering and address changes.** `SO_REUSEPORT` steering programs (`SO_ATTACH_REUSEPORT_CBPF`), NAT rebinding of a UDP peer and moving a socket between simulated cores aren't simulated, so the tests that depend on them run on compio only.
+- **OS threads.** `serve_per_core`, `serve_per_core_with` and `PerCoreServer::join`, and any test that runs two real runtimes on two threads (a restart through `serve_per_core`, the authorization file watcher across cores, health shared by two cores). Use `PerCoreServer::start` and `wait` on simulated cores instead where you can.
+- **Sockets made outside compio.** compio-sim 0.3 simulates `std` and socket2 sockets too, but grpc-compio still builds its listeners and UDP sockets through compio under the cfg, so `ListenerOptions::configure` isn't called there, and `Accepted::from_std` with a std listener is tested on compio only.
+- **HTTP/3 steering tests, not ported yet.** compio-sim 0.3 runs `SO_REUSEPORT` steering programs (`SO_ATTACH_REUSEPORT_CBPF`) and NAT rebinding of a UDP peer, but the HTTP/3 rebinding tests still run on OS threads, so they run on compio only until they are ported (#27).
 
 ## Interop
 

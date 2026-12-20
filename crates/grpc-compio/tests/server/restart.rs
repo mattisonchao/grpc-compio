@@ -71,6 +71,22 @@ fn a_server_binds_a_port_that_still_has_connections() {
     });
 }
 
+/// The control for the test above: without `SO_REUSEADDR` the same bind
+/// fails, as on Linux (compio-sim follows it from 0.3), so the listener's
+/// option is what makes it work.
+#[test]
+fn a_port_that_still_has_connections_needs_reuseaddr() {
+    rt::test(|| async {
+        let (addr, _connection) = port_with_a_live_connection().await;
+        let socket = compio::net::TcpSocket::new_v4().await.unwrap();
+        let bound = socket.bind(addr).await;
+        if cfg!(any(target_os = "linux", compio_sim)) {
+            let err = bound.expect_err("bound without SO_REUSEADDR");
+            assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse, "{err:?}");
+        }
+    });
+}
+
 #[test]
 fn a_server_restarts_on_its_port_right_after_serving() {
     rt::test(|| async {
