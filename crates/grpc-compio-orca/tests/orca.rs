@@ -402,12 +402,16 @@ fn out_of_band_reports() {
         // at its interval, and both listeners get every report.
         let fast = Seen::default();
         let fast_listener = watcher.register(Duration::ZERO, fast.listener());
-        fast.wait_for(4).await;
+        fast.wait_for(7).await;
         assert_eq!(calls.of(STREAM_CORE_METRICS), 2);
         {
+            // The server raised the interval to its 20 ms minimum. One gap
+            // can arrive short when the report before it was delivered
+            // late (slow CI machines), so measure four gaps: at least
+            // 80 ms when sent, and nowhere near 0 had it not been raised.
             let seen = fast.0.borrow();
-            // The server raised the interval to its minimum.
-            assert!(seen[3].0 - seen[2].0 >= 16 * MS);
+            let gaps = seen[6].0 - seen[2].0;
+            assert!(gaps >= 60 * MS, "{gaps:?}");
         }
         let before = slow.len();
         slow.wait_for(before + 1).await;
