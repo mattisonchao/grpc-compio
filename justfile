@@ -191,6 +191,7 @@ semver_tool := "0.52.0"
 # main (0.9.0) compares with the latest 0.8.x release from its release branch,
 # a release branch with its previous patch, and a tagged release with the one
 # before it.
+# A published crate that the baseline doesn't have yet is skipped, with a note.
 semver-check baseline="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -209,8 +210,16 @@ semver-check baseline="":
     fi
     [ -n "$baseline" ] || { echo "semver-check: no release tag to compare with (fetch the tags)"; exit 1; }
     echo "semver-check: $version against $baseline"
+    # A crate new since the baseline has nothing to compare with: skip it.
+    released=$(git grep -h -E '^name = "' "$baseline" -- '*/Cargo.toml' | sed -E 's/^name = "([^"]+)".*/\1/')
     args=()
-    for crate in {{published}}; do args+=(-p "$crate"); done
+    for crate in {{published}}; do
+        if grep -qx "$crate" <<<"$released"; then
+            args+=(-p "$crate")
+        else
+            echo "semver-check: skipping $crate, new since $baseline"
+        fi
+    done
     cargo semver-checks check-release "${args[@]}" --all-features --baseline-rev "$baseline"
 
 # cargo-deny and cargo-audit, pinned so local runs match CI.
