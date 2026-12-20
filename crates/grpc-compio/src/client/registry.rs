@@ -162,13 +162,14 @@ pub trait ResolverBuilder: 'static {
 ///
 /// | Target | Resolves to |
 /// | --- | --- |
-/// | `dns:[//authority/]host[:port]` | the host's addresses, looked up again when a connection fails, at most once every 30 s |
+/// | `dns:[//authority/]host[:port]` | the host's addresses, looked up again when a connection fails, at most once every 30 s; with the `dns-records` feature, an authority (`dns://8.8.8.8/host`, port 53 by default) names the DNS server to ask |
 /// | `ipv4:addr[:port][,addr[:port],...]` | those addresses |
 /// | `ipv6:addr` or `ipv6:[addr]:port`, comma separated | those addresses |
 /// | `unix:path`, `unix:///absolute/path` | that Unix domain socket |
 /// | `passthrough:///host:port` | the address as given, looked up once if it is a name |
 ///
-/// A missing port is 443. `dns` takes no authority (no other DNS server).
+/// A missing port is 443. Without the `dns-records` feature, `dns` takes no
+/// authority (no other DNS server).
 #[derive(Clone)]
 pub struct ResolverRegistry {
     builders: HashMap<String, Rc<dyn ResolverBuilder>>,
@@ -346,15 +347,42 @@ impl ResolverBuilder for Dns {
     }
 
     fn build(&self, target: &TargetUri) -> Result<Resolution, Error> {
-        if !target.authority().is_empty() {
-            return Err(invalid(target, "a DNS server authority is not supported"));
-        }
         let (host, port) =
             host_port(target.endpoint()).ok_or_else(|| invalid(target, "not host[:port]"))?;
-        Ok(Resolution::Resolver(BoxResolver::new(DnsResolver::new(
-            host, port,
-        ))))
+        let resolver = DnsResolver::new(host, port);
+        if target.authority().is_empty() {
+            return Ok(Resolution::Resolver(BoxResolver::new(resolver)));
+        }
+        #[cfg(feature = "dns-records")]
+        {
+            let server = dns_server(target.authority())
+                .ok_or_else(|| invalid(target, "the DNS server is not ip[:port]"))?;
+            Ok(Resolution::Resolver(BoxResolver::new(
+                resolver.nameservers(server),
+            )))
+        }
+        #[cfg(not(feature = "dns-records"))]
+        Err(invalid(
+            target,
+            "a DNS server authority needs the dns-records feature",
+        ))
     }
+}
+
+/// The DNS server a `dns://<server>/` authority names: an IP address, IPv6
+/// in brackets if a port follows, on port 53 unless one is given.
+#[cfg(feature = "dns-records")]
+fn dns_server(authority: &str) -> Option<SocketAddr> {
+    if let Ok(addr) = authority.parse::<SocketAddr>() {
+        return Some(addr);
+    }
+    let ip = authority
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(authority);
+    ip.parse::<IpAddr>()
+        .ok()
+        .map(|ip| SocketAddr::new(ip, super::resolver::dns_records::DNS_PORT))
 }
 
 /// `ipv4:` and `ipv6:`: a fixed, comma-separated list of addresses.

@@ -112,8 +112,14 @@ fn standard_schemes() {
             "ipv4://host/10.0.0.1",
             "unix:",
             "unix://host/a",
+            #[cfg(not(feature = "dns-records"))]
             "dns://8.8.8.8/example.com",
             "dns:///host:notaport",
+            "dns://8.8.8.8/host:notaport",
+            #[cfg(feature = "dns-records")]
+            "dns://dns.example/example.com",
+            #[cfg(feature = "dns-records")]
+            "dns://8.8.8.8:x/example.com",
         ] {
             assert!(registry.build(bad).is_err(), "{bad}");
         }
@@ -163,4 +169,20 @@ fn custom_schemes() {
         assert_eq!(target.scheme(), "fixed");
         assert_eq!(addresses(r).await, [addr("10.9.8.7:5")]);
     });
+}
+
+#[cfg(feature = "dns-records")]
+#[test]
+fn a_dns_authority_is_an_ip_and_maybe_a_port() {
+    let server = |s: &str| super::dns_server(s);
+    assert_eq!(server("8.8.8.8"), Some(addr("8.8.8.8:53")));
+    assert_eq!(server("8.8.8.8:5353"), Some(addr("8.8.8.8:5353")));
+    assert_eq!(server("::1"), Some(addr("[::1]:53")));
+    assert_eq!(server("[::1]"), Some(addr("[::1]:53")));
+    assert_eq!(server("[::1]:5353"), Some(addr("[::1]:5353")));
+    assert_eq!(server("dns.example"), None);
+    assert_eq!(server("8.8.8.8:x"), None);
+    let registry = ResolverRegistry::new();
+    assert!(registry.build("dns://8.8.8.8/example.com").is_ok());
+    assert!(registry.build("dns://[::1]:5353/example.com:80").is_ok());
 }

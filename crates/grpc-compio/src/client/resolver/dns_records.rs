@@ -100,7 +100,6 @@ pub(crate) struct DnsConfig {
 }
 
 impl DnsConfig {
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by dns:// targets"))]
     /// Asks only `server`, as a `dns://<server>/` target authority says.
     pub(crate) fn server(server: SocketAddr) -> Self {
         DnsConfig {
@@ -303,7 +302,6 @@ pub(crate) async fn query(
         .unwrap_or(Err(DnsError::Timeout))
 }
 
-#[cfg_attr(not(test), allow(dead_code, reason = "used by dns:// targets"))]
 /// `host`'s addresses, each with `port`, from `config`'s servers: IPv6
 /// first, as `getaddrinfo` orders them. An IP address is its own answer.
 /// No addresses at all is an error, as from `getaddrinfo`.

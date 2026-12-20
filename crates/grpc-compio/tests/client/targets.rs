@@ -170,11 +170,34 @@ fn bad_targets_are_errors() {
     for target in [
         "ipv4:not-an-ip:80",
         "ipv6:127.0.0.1",
+        // Without the dns-records feature, a DNS server can't be named;
+        // with it, only by address.
+        #[cfg(not(feature = "dns-records"))]
         "dns://8.8.8.8/example.com",
+        "dns://dns.example/example.com",
         "unix:",
         "localhost:notaport",
     ] {
         let err = Channel::from_target(target).unwrap_err();
         assert!(matches!(err, Error::InvalidUri(_)), "{target}: {err}");
     }
+}
+
+/// `dns://<server>/host:port` asks that DNS server for the host's
+/// addresses, as gRPC C++ does.
+#[cfg(feature = "dns-records")]
+#[test]
+fn a_dns_authority_names_the_dns_server() {
+    rt::test(|| async {
+        let server = serve().await;
+        let dns = common::dns::FakeDns::start().await;
+        dns.ip("svc.test", std::net::Ipv4Addr::LOCALHOST);
+        let target = format!("dns://{}/svc.test:{}", dns.addr(), server.addr.port());
+        let channel = Channel::from_target(&target).unwrap();
+        reaches(&channel).await;
+        let asked: Vec<String> = dns.queries().into_iter().map(|(name, ..)| name).collect();
+        assert!(asked.iter().all(|name| name == "svc.test"), "{asked:?}");
+        assert!(!asked.is_empty());
+        server.shutdown().await;
+    });
 }

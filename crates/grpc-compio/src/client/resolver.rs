@@ -114,6 +114,10 @@ pub struct DnsResolver {
     last: Option<Instant>,
     /// Lookups that failed in a row.
     failures: u32,
+    /// The DNS servers to ask through grpc-compio's own DNS client, as a
+    /// `dns://<server>/` target names one; `None` for `getaddrinfo`.
+    #[cfg(feature = "dns-records")]
+    dns: Option<dns_records::DnsConfig>,
 }
 
 /// When [`DnsResolver`] looks its name up next.
@@ -136,6 +140,8 @@ impl DnsResolver {
             due: Due::Now,
             last: None,
             failures: 0,
+            #[cfg(feature = "dns-records")]
+            dns: None,
         }
     }
 
@@ -156,6 +162,26 @@ impl DnsResolver {
         self
     }
 
+    /// Asks the DNS server at `server` instead of the system's resolver,
+    /// with grpc-compio's own DNS client (A and AAAA records), for a
+    /// `dns://<server>/host` target.
+    #[cfg(feature = "dns-records")]
+    pub(crate) fn nameservers(mut self, server: SocketAddr) -> Self {
+        self.dns = Some(dns_records::DnsConfig::server(server));
+        self
+    }
+
+    /// `host`'s addresses with this resolver's port.
+    async fn lookup(&self, host: &str) -> std::io::Result<Vec<SocketAddr>> {
+        #[cfg(feature = "dns-records")]
+        if let Some(config) = &self.dns {
+            // Boxed: the DNS client's future is large, and would grow every
+            // resolver future that holds a `DnsResolver::next`.
+            return Box::pin(dns_records::lookup_ip(config, host, self.port)).await;
+        }
+        rt::lookup_host(host, self.port).await
+    }
+
     /// The wait before retrying after `failures` failed lookups in a row:
     /// 1 s, doubling up to 30 s.
     fn retry_after(failures: u32) -> Duration {
@@ -174,7 +200,7 @@ impl Resolver for DnsResolver {
             Due::WhenAsked => std::future::pending().await,
         }
         let host = self.host.trim_start_matches('[').trim_end_matches(']');
-        let result = rt::lookup_host(host, self.port).await;
+        let result = self.lookup(host).await;
         let now = rt::now();
         self.last = Some(now);
         match result {
