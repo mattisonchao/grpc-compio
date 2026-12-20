@@ -50,7 +50,7 @@ grpc-compio-build = "0.9"                               # was: tonic-build / ton
 | `gzip`, `deflate`, `zstd` | the same names |
 | — | `http3`, and the compio drivers `io-uring` and `polling` |
 
-The companion crates follow the same pattern: tonic-health → grpc-compio-health, tonic-reflection → grpc-compio-reflection. [cargo features](../reference/cargo-features.md) lists them all.
+The companion crates follow the same pattern: tonic-health → grpc-compio-health, tonic-reflection → grpc-compio-reflection, tonic-types → grpc-compio-types. [cargo features](../reference/cargo-features.md) lists them all.
 
 ## Codegen
 
@@ -74,6 +74,7 @@ The generated code differs from tonic's in three ways that matter when you port 
 
 - **The service trait uses `async fn`.** Remove `#[tonic::async_trait]`. The trait has no `Send + Sync + 'static` bound, and its futures don't need to be `Send`.
 - **Stream types need not be `Send`.** `type FooStream = Pin<Box<dyn Stream<..> + Send>>` becomes any `'static` stream: `LocalBoxStream<'static, Result<T, Status>>` and `.boxed_local()`, or a concrete type ([`echo.rs`](src/echo.rs) shows both).
+- **`use_arc_self(true)` is `use_rc_self(true)`** (`use_arc_self` is its doc alias). Generated methods take `self: Rc<Self>` instead of `self: Arc<Self>`, since handlers run on one core and need no `Send`. Replace `Arc` with `std::rc::Rc` in the impl, and `FooServer::from_arc(arc)` with `FooServer::from_rc(rc)`.
 - **Generated client methods take `&self`,** not `&mut self`. You don't clone a client per call, and several calls can run at once from one client.
 
 ## Types
@@ -90,6 +91,29 @@ The generated code differs from tonic's in three ways that matter when you port 
 
 `Status` builders (`Status::new`, `invalid_argument`, `with_details`, `with_metadata`) and the `Code` variants match tonic. A unary handler can also set trailers with `Response::set_trailers`. [errors-and-metadata](../errors-and-metadata/SKILL.md) has the details.
 
+## Rich error details
+
+tonic-types becomes grpc-compio-types: `use tonic_types::StatusExt` → `use grpc_compio_types::StatusExt`. `ErrorDetails`, `ErrorDetail`, `RpcStatusExt` and the `pb` types keep their names, and so do the writers: `Status::with_error_details`, `with_error_details_and_metadata`, `with_error_details_vec` and `with_error_details_vec_and_metadata`. The readers drop `get_`, as every getter in grpc-compio does. Each keeps tonic's name as a doc alias, so a docs.rs search for it finds the new name.
+
+| tonic-types | grpc-compio-types |
+|---|---|
+| `check_error_details()` | `check_error_details()` |
+| `get_error_details()` | `error_details()` |
+| `check_error_details_vec()` | `check_error_details_vec()` |
+| `get_error_details_vec()` | `error_details_vec()` |
+| `get_details_retry_info()` | `retry_info()` |
+| `get_details_debug_info()` | `debug_info()` |
+| `get_details_quota_failure()` | `quota_failure()` |
+| `get_details_error_info()` | `error_info()` |
+| `get_details_precondition_failure()` | `precondition_failure()` |
+| `get_details_bad_request()` | `bad_request()` |
+| `get_details_request_info()` | `request_info()` |
+| `get_details_resource_info()` | `resource_info()` |
+| `get_details_help()` | `help()` |
+| `get_details_localized_message()` | `localized_message()` |
+
+Behavior follows gRPC C++. The code and message of the `google.rpc.Status` written into `grpc-status-details-bin` always match the call's status. A status with no details reads as `Ok(ErrorDetails::new())`, not as an error. A detail of a type the crate doesn't know comes back as `ErrorDetail::Unknown(prost_types::Any)` instead of being dropped. [errors-and-metadata](../errors-and-metadata/SKILL.md#rich-error-details) shows both sides.
+
 ## Builders
 
 `Endpoint` and `Server` take tonic's methods with tonic's names: `timeout`, `connect_timeout`, `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries`, `tcp_nodelay`, the `http2_*` keep-alive and window settings, `tls_config`, `user_agent`, `concurrency_limit_per_connection`, `add_service`, `add_optional_service`, `serve`, `serve_with_shutdown`, `serve_with_incoming`, `layer`. Where they differ:
@@ -100,6 +124,21 @@ The generated code differs from tonic's in three ways that matter when you port 
 - **Settings that belong to tower** (`buffer_size`, `executor`, a `ServiceBuilder` over a channel) have no equivalent: there's no worker task to buffer for. Use `channel.layer(..)` for the rest.
 
 Defaults follow gRPC C++ where tonic's differ (keep-alive, message limits, connect timeout). [client](../client/SKILL.md) and [server](../server/SKILL.md) list them.
+
+## Routes
+
+tonic's `Routes` and `RoutesBuilder` map one to one to `grpc_compio::server::{Routes, RoutesBuilder}`: `Routes::new(svc)`, `Routes::default()`, `add_service`, and on the builder `&mut add_service` and `routes()`. `Server::builder().add_routes(routes)` (also on `Router`) adds them to a server. A later service with the same name replaces an earlier one, and the routes' fallback, if any, replaces the router's. `Routes` also has `add_optional_service`, `add_service_named` and `fallback`.
+
+```rust
+let mut builder = Routes::builder();
+builder.add_service(EchoServer::new(EchoService::default()));
+if with_health {
+    builder.add_service(reporter.service().into_server());
+}
+Server::builder().add_routes(builder.routes()).serve(addr).await?;
+```
+
+What `Routes` doesn't have is the axum side (`into_axum_router`, `prepare`, `into_router`): see [What has no equivalent](#what-has-no-equivalent). [server](../server/SKILL.md#routes-built-apart) has the rest.
 
 ## The per-core, `!Send` model
 
@@ -166,7 +205,7 @@ In tests, use `grpc_compio::rt` (`spawn`, `sleep`, `timeout`) so the same test a
 ## What has no equivalent
 
 - **grpc-web.** Planned as a companion crate ([#85](https://github.com/mattisonchao/grpc-compio/issues/85)).
-- **axum and tower glue:** `Routes::into_axum_router`, serving gRPC and plain HTTP routes from one axum app. Serve the HTTP endpoints (health pages, metrics, REST) on another port with any HTTP server, and keep gRPC on its own. If the axum app only caught extra gRPC paths (a proxy, a gateway), use `Router::fallback(service)`: it takes every call no service takes, and `call.path()` says which.
+- **axum and tower glue:** `Routes::into_axum_router`, `prepare` and `into_router`, and serving gRPC and plain HTTP routes from one axum app. grpc-compio isn't built on tower or hyper, and its handlers are `!Send` and per core. There are two ways to port. Serve the HTTP endpoints (health pages, metrics, REST) on another port with any HTTP server, and keep gRPC on its own port. Or, if the axum app only caught extra gRPC paths (a proxy, a gateway), use `Router::fallback(service)` or `Routes::fallback(service)`: it takes every call no service takes, and `call.path()` says which.
 - **`tls-aws-lc`**, the `Send` client (`Channel` across threads) and tower middleware: see above.
 
 What grpc-compio adds that tonic lacks (name resolution, load-balancing policies, service config with retries and hedging, wait-for-ready, call credentials, RBAC, channelz, ORCA, xDS, HTTP/3) is in the [skills index](../README.md).
