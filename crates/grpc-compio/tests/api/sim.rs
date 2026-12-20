@@ -50,12 +50,17 @@ fn seeds_explore_different_interleavings() {
     );
 }
 
+/// Fifty minutes of virtual sleep take no wall time. One simulation, as
+/// `rt::test` would run it for every seed (twice each), and the bound is
+/// for one run.
 #[test]
 fn virtual_time_skips_long_sleeps() {
     let wall = std::time::Instant::now();
-    rt::test(|| async {
+    let mut sim = compio_sim::Builder::new().seed(1).build().unwrap();
+    sim.block_on(async {
         rt::sleep(Duration::from_secs(3000)).await;
-    });
+    })
+    .unwrap();
     assert!(wall.elapsed() < Duration::from_secs(1));
 }
 
