@@ -90,6 +90,7 @@ let router = Server::builder().add_routes(builder.routes());
 | `tcp_nodelay` | on | `TCP_NODELAY` on each connection, when the server binds its own listener (`serve`, `serve_per_core`); otherwise `ListenerOptions::tcp_nodelay` |
 | `tcp_tx_zerocopy` | off (`None`) | Writes of at least this many bytes go zero-copy (io_uring `SEND_ZC`; C++ suggests 16 KiB), when the server binds its own listener. See [performance](../performance/SKILL.md#zero-copy-sends) |
 | `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries` | off | TCP keep-alive (idle time, probe interval, probe count; tonic's setters) on each connection, likewise; `ListenerOptions` takes the same three setters |
+| `tcp_user_timeout` | the `http2_keepalive_timeout` (20 s) while keep-alive PINGs are on | `TCP_USER_TIMEOUT` (gRFC A18, Linux only): how long sent data may go unacknowledged before the kernel drops the connection; `None` leaves it unset. `ListenerOptions::tcp_user_timeout` sets it per listener and wins |
 | `observer` | none | A `CallObserver` that sees every call start and end |
 | `tls_config` | plain h2c | Serve TLS (`tls` feature); clients must pick HTTP/2 with ALPN |
 | `core` / `route_by` | calls stay where they arrive | Run each call on the core that owns its key, with your own `Router` and `Placement` ([core-routing](../core-routing/SKILL.md)) |

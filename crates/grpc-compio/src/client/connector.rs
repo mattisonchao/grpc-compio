@@ -176,6 +176,15 @@ impl TcpConnector {
         self
     }
 
+    /// Sets `TCP_USER_TIMEOUT` (gRFC A18): how long sent data may go
+    /// unacknowledged before the kernel drops the connection. Unset (and
+    /// `None`) leaves the option unset: the connector knows nothing of the
+    /// channel's keep-alive. Linux only: elsewhere the setting does nothing.
+    pub fn tcp_user_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.tcp.set_user_timeout(timeout.into());
+        self
+    }
+
     /// Dials `target` over TCP.
     pub async fn dial(&self, target: &DialTarget) -> io::Result<rt::TcpStream> {
         let addresses = match target.addresses() {
