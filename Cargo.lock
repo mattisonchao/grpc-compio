@@ -2204,6 +2204,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "skill-core-routing"
+version = "0.7.0"
+dependencies = [
+ "grpc-compio",
+ "prost",
+]
+
+[[package]]
 name = "skill-getting-started"
 version = "0.7.0"
 dependencies = [
