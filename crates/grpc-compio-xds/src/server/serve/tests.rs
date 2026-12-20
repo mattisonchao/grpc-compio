@@ -27,7 +27,7 @@ use crate::server::listener::tests::{
     chain, hcm_inline, hcm_rds, rbac_filter, rbac_rules, route_config, serve_prefix,
     server_listener, server_listener_any, tls_socket,
 };
-use crate::testing::{DNE, Fake, Store, WAIT};
+use crate::testing::{DNE, Fake, Gate, GateMode, Store, WAIT};
 
 const TEMPLATE: &str = "grpc/server?xds.resource.listening_address=%s";
 
@@ -98,7 +98,7 @@ impl Running {
     }
 }
 
-fn bootstrap(fake: &Fake, providers: &str) -> Bootstrap {
+fn bootstrap(management: SocketAddr, providers: &str) -> Bootstrap {
     Bootstrap::from_json(&format!(
         r#"{{
             "xds_servers": [{{"server_uri": "{}", "channel_creds": [{{"type": "insecure"}}]}}],
@@ -106,7 +106,7 @@ fn bootstrap(fake: &Fake, providers: &str) -> Bootstrap {
             "server_listener_resource_name_template": "{TEMPLATE}",
             "certificate_providers": {{ {providers} }}
         }}"#,
-        fake.addr()
+        management
     ))
     .unwrap()
 }
@@ -116,7 +116,16 @@ async fn start(
     providers: &str,
     configure: impl FnOnce(XdsServer) -> XdsServer,
 ) -> Running {
-    let client = XdsClient::builder(bootstrap(fake, providers))
+    start_at(fake.addr(), providers, configure).await
+}
+
+/// A server whose management server is at `management`.
+async fn start_at(
+    management: SocketAddr,
+    providers: &str,
+    configure: impl FnOnce(XdsServer) -> XdsServer,
+) -> Running {
+    let client = XdsClient::builder(bootstrap(management, providers))
         .does_not_exist_timeout(DNE)
         .initial_reconnect_backoff(Duration::from_millis(50))
         .build();
@@ -805,4 +814,44 @@ fn listener_names_bracket_ipv6() {
         listener_name("fixed", "1.2.3.4:5".parse().unwrap()),
         "fixed"
     );
+}
+
+// gRFC A57: losing the management server is not a reason to stop serving.
+// A server with a listener keeps serving with it while every stream to the
+// management server fails, for longer than the does-not-exist timeout; a
+// server that never got one does not serve, and says why.
+#[test]
+fn serving_continues_while_the_management_server_is_unreachable() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        let fake = Fake::serving(store.clone()).await;
+        let gate = Gate::start(fake.addr(), GateMode::Pass).await;
+        let server = start_at(gate.addr(), "", |x| x).await;
+        set_listener(&store, &server.name, simple(server.addr));
+        server.serving().await;
+
+        gate.set(GateMode::Refuse);
+        gate.cut();
+        rt::sleep(5 * DNE).await;
+        assert_eq!(server.status(), Some(ServingStatus::Serving));
+        assert_eq!(
+            call(&channel(server.addr), "/test.Svc/Get").await.unwrap(),
+            7
+        );
+
+        let cold = start_at(gate.addr(), "", |x| x).await;
+        cold.wait_for(
+            |s| matches!(s, ServingStatus::NotServing(why) if why.contains("xDS stream failed")),
+        )
+        .await;
+        assert_eq!(
+            code(&channel(cold.addr), "/test.Svc/Get").await,
+            Code::Unavailable
+        );
+
+        drop(gate);
+        cold.shutdown().await;
+        server.shutdown().await;
+        fake.shutdown().await;
+    });
 }

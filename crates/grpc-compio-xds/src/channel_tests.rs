@@ -336,3 +336,59 @@ fn virtual_hosts_match_the_channel_default_authority() {
         fake.shutdown().await;
     });
 }
+
+// gRFC A57: losing the management server is not a reason to fail calls.
+// Once the channel has its configuration, it keeps using it while every
+// stream to the server fails, for longer than the does-not-exist timeout.
+// A channel that never got a configuration fails its calls, with the
+// reason.
+#[test]
+fn calls_keep_working_while_the_management_server_is_unreachable() {
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        let b = Backend::start(ServingStatus::NotServing).await;
+        let fake = Fake::serving(Store::from_scenario(&scenario(a.addr, b.addr))).await;
+        let gate = Gate::start(fake.addr(), GateMode::Pass).await;
+        let channel = |client: &crate::client::XdsClient| {
+            let channel = Channel::balanced(
+                Endpoint::from_static("http://svc"),
+                XdsResolver::new(client, "xds:///svc").unwrap(),
+            )
+            .registry(lb::registry(Rc::new(LoadStore::default())))
+            .build();
+            HealthClient::new(channel)
+        };
+        let client = client_builder(gate.addr()).build();
+        let health = channel(&client);
+        assert_eq!(who(&health, &[("x-route", "a")]).await, Ok("a"));
+        assert_eq!(who(&health, &[]).await, Ok("b"));
+
+        // The management server becomes unreachable.
+        gate.set(GateMode::Refuse);
+        gate.cut();
+        let until = rt::now() + 5 * DNE;
+        while rt::now() < until {
+            assert_eq!(who(&health, &[("x-route", "a")]).await, Ok("a"));
+            assert_eq!(who(&health, &[]).await, Ok("b"));
+            rt::sleep(DNE / 3).await;
+        }
+
+        // A channel with nothing cached fails its calls.
+        let other = client_builder(gate.addr()).build();
+        let cold = channel(&other);
+        let req = Request::new(HealthCheckRequest {
+            service: "who".into(),
+        });
+        let err = rt::timeout(WAIT, cold.check(req))
+            .await
+            .expect("in time")
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable, "{err}");
+        assert!(err.message().contains("xDS stream failed"), "{err}");
+
+        drop((health, cold, client, other, gate));
+        fake.shutdown().await;
+        a.shutdown().await;
+        b.shutdown().await;
+    });
+}
