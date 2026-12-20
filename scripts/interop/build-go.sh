@@ -6,7 +6,8 @@
 # peer (interop/go/richerror) into go-richerror, and our
 # CONNECT proxy (interop/go/connect-proxy) into go-connect-proxy, and the
 # HTTP/3 peer on connect-go and quic-go (interop/go/connect-h3, its own
-# module, pinned by its go.mod) into connect-h3.
+# module, pinned by its go.mod) into connect-h3, and the steering interop
+# client (interop/go/steer) into go-steer-client.
 # Skips the interop binaries when they exist for that version; the peer is
 # small and always rebuilt, so edits to it take effect.
 set -euo pipefail
@@ -45,6 +46,11 @@ mkdir -p "${src}/interop/compio_richerror"
 cp "${INTEROP_DIR}/go/richerror/main.go" "${src}/interop/compio_richerror/main.go"
 (cd "${src}" && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/go-richerror" ./interop/compio_richerror)
 
+log "building the steering client against grpc-go ${GRPC_GO_VERSION}"
+mkdir -p "${src}/interop/compio_steer"
+cp "${INTEROP_DIR}/go/steer/main.go" "${src}/interop/compio_steer/main.go"
+(cd "${src}" && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/go-steer-client" ./interop/compio_steer)
+
 # Our CONNECT proxy for proxy.sh: standard library only, so it builds on
 # its own, outside any module.
 log "building the CONNECT proxy"
@@ -52,4 +58,4 @@ CGO_ENABLED=0 GO111MODULE=off "${GO}" build -trimpath -o "${INTEROP_BIN}/go-conn
   "${INTEROP_DIR}/go/connect-proxy/main.go"
 log "building the connect-go HTTP/3 peer"
 (cd "${INTEROP_DIR}/go/connect-h3" && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/connect-h3" .)
-log "grpc-go binaries: ${INTEROP_BIN}/go-interop-{client,server}, go-introspect, go-richerror, go-connect-proxy, connect-h3"
+log "grpc-go binaries: ${INTEROP_BIN}/go-interop-{client,server}, go-introspect, go-richerror, go-connect-proxy, go-steer-client, connect-h3"

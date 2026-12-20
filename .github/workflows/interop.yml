@@ -5,7 +5,8 @@ name: Interop
 # scripts/interop/validate.sh, and grpc-compio's own interop client and
 # server (interop/compio) run against all of them in both directions. With
 # phase 0.2, health and reflection run against grpc-go and gRPC C++, and
-# gRPC over HTTP/3 against grpc-dotnet and connect-go.
+# gRPC over HTTP/3 against grpc-dotnet and connect-go. The steering interop
+# runs stock grpc-go, grpc-java and grpc-js clients against a steered server.
 # Manual runs only for now.
 on:
   workflow_dispatch:
@@ -111,6 +112,22 @@ jobs:
             echo "### Interop matrix (phase ${{ inputs.phase }})"
             echo
             cat "${{ runner.temp }}/report.md" 2>/dev/null || echo "no report"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Steering (#26): stock grpc-go, grpc-java and grpc-js clients steer
+      # calls to their owner core with the recipes of
+      # skills/core-routing/generic-clients.md (Java and Node in Docker).
+      - name: Steering interop (grpc-go, grpc-java, grpc-js)
+        if: ${{ !cancelled() }}
+        run: |
+          scripts/interop/build-steer.sh
+          scripts/interop/steer.sh | tee "${{ runner.temp }}/steer.md"
+      - name: Steering summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### Steering interop"
+            echo
+            grep "^|" "${{ runner.temp }}/steer.md" 2>/dev/null || echo "no report"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload logs
         if: ${{ always() }}

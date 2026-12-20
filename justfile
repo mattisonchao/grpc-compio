@@ -264,6 +264,13 @@ interop-retry *args: interop-build
 interop-proxy *args: interop-build
     scripts/interop/proxy.sh {{args}}
 
+# Steering interop: stock grpc-go, grpc-java and grpc-js clients steer calls
+# to their owner core on interop-steer-server (Go, and Docker for Java and Node).
+interop-steer *args: interop-build
+    scripts/interop/build-go.sh
+    scripts/interop/build-steer.sh
+    scripts/interop/steer.sh {{args}}
+
 # Compare the gRFC A66 metrics of grpc-compio's client and server with gRPC C++'s (Docker).
 interop-obs *args: interop-build
     scripts/interop/build-cpp.sh

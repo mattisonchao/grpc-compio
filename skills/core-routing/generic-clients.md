@@ -227,7 +227,7 @@ func shardID(ctx context.Context, _ string) (uint64, bool) {
 // reply, err := kv.NewStoreClient(pool.For(7)).Get(ctx, &kv.GetRequest{Shard: 7})
 ```
 
-The code above (imports: `bytes`, `context`, `errors`, `fmt`, `net`, `strconv`, `strings`, `sync`, `time`, `google.golang.org/grpc`, `google.golang.org/grpc/metadata`) builds with grpc-go 1.86 and Go 1.26. The dialer is tested against a fake CONNECT server: it returns the socket with the bytes after the reply unread, reports a different `X-Core-Id` as `ErrWrongCore`, and fails on `400`. For streaming calls, add a `grpc.StreamClientInterceptor` that reads `ClientStream.Header()` the same way.
+The code above (imports: `bytes`, `context`, `errors`, `fmt`, `net`, `strconv`, `strings`, `sync`, `time`, `google.golang.org/grpc`, `google.golang.org/grpc/metadata`) builds with grpc-go 1.86 and Go 1.26. The steering interop (`scripts/interop/steer.sh`) runs it, with the pool and interceptor below, against a grpc-compio server over plaintext and TLS. The dialer is also tested against a fake CONNECT server: it returns the socket with the bytes after the reply unread, reports a different `X-Core-Id` as `ErrWrongCore`, and fails on `400`. For streaming calls, add a `grpc.StreamClientInterceptor` that reads `ClientStream.Header()` the same way.
 
 A custom dialer disables grpc-go's own proxy support (`HTTPS_PROXY`): the steered connection always dials the server directly. See [Through a real HTTP proxy](#through-a-real-http-proxy).
 
@@ -267,7 +267,7 @@ ManagedChannel channelFor(int k) {
 
 - `cores` is a `ConcurrentHashMap<Integer, ManagedChannel>`. The ordinary channel is built the same way without `proxyDetector`, with `new LearnOwner(-1)`.
 - The detector resolves the name itself and uses the first address. If the name has several addresses (several servers), steer to an IP address, since a core number means something only on the server that sent the hint.
-- The TLS server name and `:authority` come from the channel's target, not the CONNECT target (check). `overrideAuthority(String)` sets them explicitly if your version differs.
+- The TLS server name and `:authority` come from the channel's target, not the CONNECT target (grpc-java 1.86.0, tested by the steering interop over plaintext and TLS). `overrideAuthority(String)` sets them explicitly if you need another name.
 - A custom detector replaces grpc-java's default one, which reads the system proxy settings.
 
 The interceptor reads the hint from the headers, or from the trailers of a Trailers-Only response:
@@ -308,17 +308,22 @@ API names checked against the grpc-java javadoc: `ProxyDetector.proxyFor`, `Http
 
 ## Node (@grpc/grpc-js)
 
-grpc-js has HTTP CONNECT support for proxies. Its channel options `grpc.http_connect_target` (the CONNECT target) and `grpc.http_connect_creds` (a `Proxy-Authorization` value) are what its own `http_proxy` handling sets. Setting the target directly on a channel steers it: the channel dials its own target, the server, and sends `CONNECT core-K:<port>` there. These two options are not in grpc-js's documented option list (check, and test against your version). The server ignores headers, so `grpc.http_connect_creds` isn't needed.
+grpc-js has HTTP CONNECT support for proxies. Its channel options `grpc.http_connect_target` (the CONNECT target) and `grpc.http_connect_creds` (a `Proxy-Authorization` value) are what its own `http_proxy` handling sets. Setting the target directly on a channel steers it: the channel dials its own target, the server, and sends `CONNECT core-K:<port>` there. These two options are not in grpc-js's documented option list. The server ignores headers, so `grpc.http_connect_creds` isn't needed.
+
+What grpc-js 1.14.7 does with them (tested by the steering interop, `scripts/interop/steer.sh`):
+
+- **The target is a URI.** Write `dns:///core-K:<port>`. A bare `core-K:<port>` reads as the scheme `core-K`, so grpc-js sends `CONNECT <port>:443` (the server answers `400`) on plaintext, and throws `Invalid target` on TLS.
+- **TLS checks the CONNECT target's name** (`core-K`) unless `grpc.ssl_target_name_override` names the server.
+- **`:authority` stays the channel's target** (`host:port`) without any option.
 
 ```js
 const grpc = require('@grpc/grpc-js');
 
 function steeredClient(Client, host, port, k, credentials) {
   return new Client(`${host}:${port}`, credentials, {
-    'grpc.http_connect_target': `core-${k}:${port}`, // undocumented (check)
+    'grpc.http_connect_target': `dns:///core-${k}:${port}`, // undocumented: a URI
     'grpc.enable_http_proxy': 0,                     // ignore http_proxy / grpc_proxy
     'grpc.ssl_target_name_override': host,           // TLS checks the real name, not core-K
-    'grpc.default_authority': `${host}:${port}`,
     'grpc.client_idle_timeout_ms': 30000,
   });
 }
@@ -334,7 +339,7 @@ call.on('status', (status) => learn(key, status.metadata.get('compio-owner-core'
 
 `learn` parses a decimal, ignores anything else (including `undefined`), and, on a steered client, marks its core down when the hint names that core. As in Java, you never see `X-Core-Id`.
 
-If `grpc.http_connect_target` doesn't behave this way in your grpc-js version, grpc-js has no documented hook for a custom socket (no `createConnection`). Your fallback is the ordinary connection, where calls work through the hop.
+If `grpc.http_connect_target` doesn't behave this way in your grpc-js version (check against the steering interop), grpc-js has no documented hook for a custom socket (no `createConnection`). Your fallback is the ordinary connection, where calls work through the hop.
 
 ## Through a real HTTP proxy
 

@@ -26,6 +26,7 @@ All versions are pinned in [versions.env](versions.env).
 | `interop/go/connect-h3/` | our HTTP/3 interop client and server on connect-go and quic-go (its own Go module) |
 | `interop/go/introspect/` | our health and reflection peer, built against the pinned grpc-go |
 | `interop/go/richerror/` | our rich error details peer, built against the pinned grpc-go |
+| `interop/go/steer/`, `interop/java/`, `interop/node/` | the steering interop clients for grpc-go, grpc-java and grpc-js |
 | `interop/rust/Cargo.lock` | lock file for the grpc-rust interop build (upstream has none) |
 | `interop/compio/` | grpc-compio's own interop client and server |
 | `interop/.cache/` | sources, binaries, logs (not in git; `INTEROP_CACHE` moves it) |
@@ -35,6 +36,8 @@ All versions are pinned in [versions.env](versions.env).
 | `scripts/interop/http3.sh` | gRPC over HTTP/3, both ways, with grpc-dotnet and connect-go |
 | `scripts/interop/run.sh` | run interop cases, grouped by release phase, with one client against one server |
 | `scripts/interop/validate.sh` | run every client against every server and print a table |
+| `scripts/interop/steer.sh` | steering: stock Go, Java and Node clients steer calls to their owner core |
+| `scripts/interop/build-steer.sh` | build the Java and Node steering clients (Docker) |
 | `scripts/interop/lb.sh` | load balancing: our client against several servers of one implementation |
 | `scripts/interop/fetch-h2spec.sh` | fetch the pinned h2spec for HTTP/2 conformance of our server |
 | `scripts/interop/update-protos.sh` | re-vendor the protos after a version bump |
@@ -260,6 +263,41 @@ testdata carry byte for byte.
 Results (2026-12-20, linux/arm64, connect-go v1.21.1, quic-go v0.66.0): connect
 to connect, grpc-compio to connect and connect to grpc-compio each pass all 14
 cases. grpc-dotnet's pairs run on the Interop workflow.
+
+## Steering stock clients to a core (0.9)
+
+`scripts/interop/steer.sh` (`just interop-steer`) checks the recipes of
+[generic-clients.md](../skills/core-routing/generic-clients.md) with stock
+grpc-go, grpc-java and @grpc/grpc-js clients against grpc-compio's
+`interop-steer-server` (`interop/compio`). The server runs
+`grpc.testing.TestService/EmptyCall` on 4 cores and routes each call by its
+`x-route-key` header (key `k` lives on core `k % 4`). Each response names,
+in `x-served-core` and `x-authority`, the core that ran it and the
+`:authority` it came with.
+
+Each client runs over plaintext and over TLS (CONNECT before TLS), for keys
+0 to 7:
+
+- a call on the ordinary connection runs on the key's owner and carries
+  `compio-owner-core` naming it;
+- the same call on a connection steered to that core runs there, carries no
+  hint, and keeps the server's real name as `:authority`;
+- a connection steered past the server's cores still serves, through the
+  hop (grpc-go: `ErrWrongCore` from `X-Core-Id`; Java and Node: the hint).
+
+| Client | How it steers | Version |
+| --- | --- | --- |
+| grpc-go (`interop/go/steer`) | a `grpc.WithContextDialer` that sends `CONNECT core-K` | `GRPC_GO_VERSION` |
+| grpc-java (`interop/java/steer`, Docker) | a `ProxyDetector` naming the server as proxy and `core-K` as target | `GRPC_JAVA_VERSION` |
+| grpc-js (`interop/node/steer`, Docker) | `grpc.http_connect_target: dns:///core-K:<port>` | `GRPC_JS_VERSION` |
+
+Over TLS, Java and Node dial `foo.test.google.fr` (the test certificate's
+name, mapped to 127.0.0.1) without overrides, to check where they take the
+TLS name and `:authority` from. Found on the first run (2026-12-20), and
+fixed in the guide: grpc-js reads `grpc.http_connect_target` as a URI, so it
+needs the `dns:///` prefix, and checks the certificate against `core-K`
+unless `grpc.ssl_target_name_override` is set. grpc-java takes both from the
+channel's target. All pass (2026-12-20).
 
 ## xDS (0.6)
 

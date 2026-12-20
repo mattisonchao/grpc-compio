@@ -17,6 +17,10 @@ name = "interop-server"
 path = "src/bin/server.rs"
 
 [[bin]]
+name = "interop-steer-server"
+path = "src/bin/steer_server.rs"
+
+[[bin]]
 name = "interop-introspect"
 path = "src/bin/introspect.rs"
 
