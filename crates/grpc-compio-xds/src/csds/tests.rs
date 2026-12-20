@@ -150,13 +150,14 @@ fn reports_each_resource() {
     });
 }
 
-/// CSDS joins channelz in the admin services: one call adds both.
+/// CSDS joins channelz in the admin services: one call adds both (#111).
 #[test]
 fn csds_is_an_admin_service() {
     use grpc_compio::channelz::Channelz;
     use grpc_compio_channelz::ChannelzClient;
-    use grpc_compio_channelz::admin::AdminServices;
     use grpc_compio_channelz::pb::GetServersRequest;
+
+    use crate::admin::{add_admin_services, admin_services};
 
     rt::test(|| async {
         let store = std::rc::Rc::new(Store::default());
@@ -167,8 +168,7 @@ fn csds_is_an_admin_service() {
         rt::timeout(WAIT, good.next()).await.unwrap().unwrap();
 
         let channelz = Channelz::new();
-        let admin = AdminServices::new(&channelz)
-            .add_service(CsdsService::new([client.clone()]).into_server());
+        let admin = admin_services(&channelz, CsdsService::new([client.clone()]));
         assert_eq!(
             admin.names(),
             [
@@ -189,9 +189,12 @@ fn csds_is_an_admin_service() {
             }
         };
         let serving = rt::spawn(
-            admin
-                .add_to(Server::builder())
-                .serve_with_listener(listener_sock, signal),
+            add_admin_services(
+                Server::builder(),
+                &channelz,
+                CsdsService::new([client.clone()]),
+            )
+            .serve_with_listener(listener_sock, signal),
         );
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()

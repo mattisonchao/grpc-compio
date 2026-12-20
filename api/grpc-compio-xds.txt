@@ -1,4 +1,7 @@
 pub mod grpc_compio_xds
+pub mod grpc_compio_xds::admin
+pub fn grpc_compio_xds::admin::add_admin_services(grpc_compio::server::builder::Server, &grpc_compio::channelz::registry::Channelz, grpc_compio_xds::csds::CsdsService) -> grpc_compio::server::builder::Router
+pub fn grpc_compio_xds::admin::admin_services(&grpc_compio::channelz::registry::Channelz, grpc_compio_xds::csds::CsdsService) -> grpc_compio_channelz::admin::AdminServices
 pub mod grpc_compio_xds::bootstrap
 #[non_exhaustive] pub enum grpc_compio_xds::bootstrap::BootstrapError
 pub grpc_compio_xds::bootstrap::BootstrapError::Invalid(alloc::string::String)

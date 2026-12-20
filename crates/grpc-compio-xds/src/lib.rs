@@ -1,5 +1,6 @@
 //! xDS for grpc-compio.
 //!
+//! - [`admin`]: channelz and CSDS added to a server in one call.
 //! - [`bootstrap`]: the bootstrap configuration (gRFC A27, A47).
 //! - [`client`]: the xDS client, which watches resources over ADS.
 //! - [`cluster_tree`]: the priority and locality tree of a cluster.
@@ -19,6 +20,7 @@
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+pub mod admin;
 pub mod bootstrap;
 pub(crate) mod certs;
 pub mod client;

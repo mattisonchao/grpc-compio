@@ -134,13 +134,13 @@ Dropping the last watch of a resource unsubscribes it.
 ```rust
 use grpc_compio::channelz::Channelz;
 use grpc_compio::server::Server;
-use grpc_compio_channelz::admin::AdminServices;
+use grpc_compio_xds::admin::add_admin_services;
 use grpc_compio_xds::csds::CsdsService;
 
 # async fn admin(client: grpc_compio_xds::client::XdsClient) -> Result<(), Box<dyn std::error::Error>> {
-AdminServices::new(&Channelz::new())
-    .add_service(CsdsService::new([client]).into_server())
-    .add_to(Server::builder())
+// Channelz and CSDS in one call (C++ AddAdminServices). `admin_services`
+// returns the AdminServices instead, to add more before serving.
+add_admin_services(Server::builder(), &Channelz::new(), CsdsService::new([client]))
     .serve("[::1]:50052".parse()?)
     .await?;
 # Ok(())
