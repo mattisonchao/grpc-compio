@@ -1,0 +1,347 @@
+# Steering stock gRPC clients to a core
+
+How a Go, Java or Node client, using its stock gRPC library, sends each call to the grpc-compio core that owns it. The wire contract is in [wire.md](wire.md); this guide turns it into client code.
+
+None of this is required. A client that ignores it works: every call that lands on the wrong core is hopped to its owner. Steering saves that hop.
+
+## The model
+
+1. **Learn.** A response whose call didn't land on its owner core carries `compio-owner-core: K` in its headers (in the trailers for a Trailers-Only response). Read it, parse it as a decimal, and store `key → K`, where `key` is the route key the call sent. Bound the cache (an LRU). Ignore a value that doesn't parse, and never fail a call over it.
+2. **Pick.** Before a call, look up its key. Unknown key: send the call on the ordinary connection.
+3. **Steer.** Known key, core `K`: send the call on a connection steered to `K`. Open it lazily: dial the server's usual address and port, send `CONNECT core-K:<port>` before TLS and HTTP/2, read the `200` reply, then run TLS and HTTP/2 on the same socket as usual.
+4. **Check.** The reply's `X-Core-Id` names the core that actually serves the connection. If it isn't `K` (the server has fewer cores than you thought), stop steering to `K`. Java and Node don't show you the reply; there, a response on the core-`K` connection that still carries `compio-owner-core: K` means the same thing: a call that runs on the core its connection was steered to gets no hint.
+5. **Pool.** Keep one connection (or a few) per core, opened lazily; send a call on the ordinary connection while its core's connection is opening. Close a core's connection after 30 s without calls, and reopen it on the next call. A core whose connection fails (anything but `200`, a timeout) is marked down for a while; its calls go on the ordinary connection meanwhile.
+
+Steer only to a server that sent you a hint. A server without core routing doesn't parse `CONNECT`; it reads the bytes as HTTP/2 and drops the connection.
+
+The client's choice is never trusted: the server recomputes each call's owner and hops it if needed. A stale cache costs one hop, and that hop's hint corrects it.
+
+## What the server accepts
+
+On a server with `route_by`, the first bytes of every TCP connection decide:
+
+- **`CONNECT core-K:<port> HTTP/1.1`** (or `HTTP/1.0`), K in range: `HTTP/1.1 200 OK` with `X-Core-Id: K`, and the connection is served on core K.
+- **K out of range:** still `200`, served on the accepting core, which `X-Core-Id` names. Calls work through the hop, and their responses carry hints.
+- **A `200` connection may still be closed** before HTTP/2 starts (core K at its connection limit, or shutting down). Treat it like a failed dial.
+- **Any other CONNECT:** another target (`CONNECT example.com:443`, `core-012`, `Core-1`), another HTTP version, `Content-Length` or `Transfer-Encoding`, folded header lines, or a bare CR or LF. The reply is `HTTP/1.1 400 Bad Request` and the server closes the connection. The server is never an open proxy.
+- **Limits:** the request head, with its final `\r\n\r\n`, must be at most 1 KiB, or the reply is `400`. It must arrive within 5 s, or the server closes the connection without a reply. A connection that sends nothing for 5 s is closed too.
+- **Anything else** (an HTTP/2 preface, a TLS ClientHello): served unchanged, as an ordinary connection.
+
+TLS comes after CONNECT, never around it: the CONNECT exchange is plaintext, then the TLS handshake runs on the same socket. The server name for SNI and certificate checks, and `:authority`, stay the server's real name, never `core-K`. You may send the ClientHello right after the CONNECT head without waiting for the reply; the server keeps those bytes.
+
+Read the reply up to its `\r\n\r\n` and not one byte further. On a plaintext connection the server's HTTP/2 SETTINGS can follow the reply in the same packet, and a reader that buffers past the head loses them.
+
+This guide covers HTTP/2, which the libraries below use. On HTTP/3 the core travels in the QUIC connection ID instead of a CONNECT; see [wire.md](wire.md#http3-connection-ids-that-name-the-core).
+
+## Go (grpc-go)
+
+grpc-go takes a custom dialer, `grpc.WithContextDialer`, which can do the CONNECT itself. The dialer below writes the request, reads the reply one byte at a time up to `\r\n\r\n`, checks `200` and `X-Core-Id`, and returns the socket. grpc-go then runs TLS (if configured) and HTTP/2 on it, with the server name taken from the client's target, as usual.
+
+```go
+// SteerTo returns a dialer that steers each new connection to core k.
+func SteerTo(k uint32) func(context.Context, string) (net.Conn, error) {
+	return func(ctx context.Context, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		if err := handshake(ctx, conn, addr, k); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
+}
+
+// ErrWrongCore: the server serves the connection on another core. Stop steering to Want.
+type ErrWrongCore struct{ Want, Got uint32 }
+
+func (e ErrWrongCore) Error() string {
+	return fmt.Sprintf("asked for core %d, served on core %d", e.Want, e.Got)
+}
+
+func handshake(ctx context.Context, conn net.Conn, addr string, k uint32) error {
+	deadline := time.Now().Add(5 * time.Second) // the server's own limit
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	conn.SetDeadline(deadline)
+	defer conn.SetDeadline(time.Time{})
+
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	target := fmt.Sprintf("core-%d:%s", k, port)
+	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
+		return err
+	}
+	// One byte at a time, never past "\r\n\r\n": what follows is TLS or HTTP/2.
+	head, b := make([]byte, 0, 64), make([]byte, 1)
+	for !bytes.HasSuffix(head, []byte("\r\n\r\n")) {
+		if len(head) == 1024 {
+			return fmt.Errorf("CONNECT reply head over 1 KiB")
+		}
+		if _, err := conn.Read(b); err != nil {
+			return fmt.Errorf("reading CONNECT reply: %w", err)
+		}
+		head = append(head, b[0])
+	}
+	lines := strings.Split(strings.TrimSuffix(string(head), "\r\n\r\n"), "\r\n")
+	if status := strings.Fields(lines[0]); len(status) < 2 || status[1] != "200" {
+		return fmt.Errorf("CONNECT core-%d refused: %q", k, lines[0])
+	}
+	for _, line := range lines[1:] {
+		name, value, ok := strings.Cut(line, ":")
+		if !ok || !strings.EqualFold(name, "X-Core-Id") {
+			continue
+		}
+		got, err := strconv.ParseUint(strings.TrimSpace(value), 10, 32)
+		if err == nil && uint32(got) != k {
+			return ErrWrongCore{Want: k, Got: uint32(got)}
+		}
+	}
+	return nil
+}
+```
+
+A pool keeps the ordinary `ClientConn` and one `ClientConn` per core, each created with `grpc.NewClient` (which does no I/O until the first call). `grpc.WithIdleTimeout(30*time.Second)` drops a core's TCP connection after 30 s without calls; the `ClientConn` reconnects on the next one. A failed dial marks the core down, and its calls go on the ordinary connection.
+
+```go
+type Pool struct {
+	target string
+	opts   []grpc.DialOption
+	keyOf  func(ctx context.Context, method string) (uint64, bool)
+
+	mu     sync.Mutex
+	plain  *grpc.ClientConn
+	cores  map[uint32]*grpc.ClientConn
+	owners map[uint64]uint32    // key → core; bound it (an LRU) in production
+	down   map[uint32]time.Time // don't steer to these cores until then
+}
+
+func NewPool(target string, keyOf func(context.Context, string) (uint64, bool),
+	opts ...grpc.DialOption) (*Pool, error) {
+	p := &Pool{target: target, opts: opts, keyOf: keyOf,
+		cores: map[uint32]*grpc.ClientConn{}, owners: map[uint64]uint32{},
+		down: map[uint32]time.Time{}}
+	plain, err := grpc.NewClient(target, append(opts,
+		grpc.WithChainUnaryInterceptor(p.learn(0, false)))...)
+	if err != nil {
+		return nil, err
+	}
+	p.plain = plain
+	return p, nil
+}
+
+// For returns the connection for a call with this key.
+func (p *Pool) For(key uint64) *grpc.ClientConn {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	k, ok := p.owners[key]
+	if !ok || time.Now().Before(p.down[k]) {
+		return p.plain
+	}
+	if cc, ok := p.cores[k]; ok {
+		return cc
+	}
+	dial := SteerTo(k)
+	cc, err := grpc.NewClient(p.target, append(p.opts,
+		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+			conn, err := dial(ctx, addr)
+			if err != nil {
+				p.markDown(k, err)
+			}
+			return conn, err
+		}),
+		grpc.WithIdleTimeout(30*time.Second),
+		grpc.WithChainUnaryInterceptor(p.learn(k, true)))...)
+	if err != nil {
+		return p.plain
+	}
+	p.cores[k] = cc
+	return cc
+}
+
+func (p *Pool) markDown(k uint32, err error) {
+	wait := 30 * time.Second
+	var wrong ErrWrongCore
+	if errors.As(err, &wrong) {
+		wait = 10 * time.Minute // this server won't serve core k
+	}
+	p.mu.Lock()
+	p.down[k] = time.Now().Add(wait)
+	cc := p.cores[k]
+	delete(p.cores, k)
+	p.mu.Unlock()
+	if cc != nil {
+		go cc.Close() // not from inside its own dialer
+	}
+}
+```
+
+The interceptor reads the hint with `grpc.Header` (and `grpc.Trailer`, for a Trailers-Only response). On a steered connection, a hint naming that connection's own core means the steering didn't take:
+
+```go
+func (p *Pool) learn(k uint32, steered bool) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
+		invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		var header, trailer metadata.MD
+		err := invoker(ctx, method, req, reply, cc,
+			append(opts, grpc.Header(&header), grpc.Trailer(&trailer))...)
+		values := append(header.Get("compio-owner-core"), trailer.Get("compio-owner-core")...)
+		key, ok := p.keyOf(ctx, method)
+		if !ok || len(values) != 1 {
+			return err // no hint: the call ran on its owner
+		}
+		owner, perr := strconv.ParseUint(values[0], 10, 32)
+		if perr != nil {
+			return err // never fail a call over the hint
+		}
+		if steered && uint32(owner) == k {
+			p.markDown(k, ErrWrongCore{Want: k})
+		}
+		p.mu.Lock()
+		p.owners[key] = uint32(owner)
+		p.mu.Unlock()
+		return err
+	}
+}
+```
+
+`keyOf` returns the key the call sends, for example from its outgoing metadata:
+
+```go
+func shardID(ctx context.Context, _ string) (uint64, bool) {
+	md, _ := metadata.FromOutgoingContext(ctx)
+	v := md.Get("shard-id")
+	if len(v) != 1 {
+		return 0, false
+	}
+	key, err := strconv.ParseUint(v[0], 10, 64)
+	return key, err == nil
+}
+
+// pool, _ := NewPool("10.0.0.1:50051", shardID, grpc.WithTransportCredentials(creds))
+// ctx = metadata.AppendToOutgoingContext(ctx, "shard-id", "7")
+// reply, err := kv.NewStoreClient(pool.For(7)).Get(ctx, &kv.GetRequest{Shard: 7})
+```
+
+The code above (imports: `bytes`, `context`, `errors`, `fmt`, `net`, `strconv`, `strings`, `sync`, `time`, `google.golang.org/grpc`, `google.golang.org/grpc/metadata`) builds with grpc-go 1.86 and Go 1.26. The dialer is tested against a fake CONNECT server: it returns the socket with the bytes after the reply unread, reports a different `X-Core-Id` as `ErrWrongCore`, and fails on `400`. For streaming calls, add a `grpc.StreamClientInterceptor` that reads `ClientStream.Header()` the same way.
+
+A custom dialer disables grpc-go's own proxy support (`HTTPS_PROXY`): the steered connection always dials the server directly. See [Through a real HTTP proxy](#through-a-real-http-proxy).
+
+## Java (grpc-java)
+
+grpc-java sends HTTP CONNECT itself when its `ProxyDetector` returns an `HttpConnectProxiedSocketAddress`. To steer, name the server itself as the "proxy" and `core-K` as the target. You never see the reply, so the `X-Core-Id` check becomes the hint check described in [The model](#the-model).
+
+```java
+import io.grpc.*;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.util.concurrent.TimeUnit;
+
+static ProxyDetector steerTo(int k) {
+  return target -> {
+    InetSocketAddress server = (InetSocketAddress) target;
+    // The target usually arrives unresolved, and the proxy address must be resolved.
+    InetSocketAddress proxy = server.isUnresolved()
+        ? new InetSocketAddress(InetAddress.getByName(server.getHostString()), server.getPort())
+        : server;
+    return HttpConnectProxiedSocketAddress.newBuilder()
+        .setProxyAddress(proxy)
+        .setTargetAddress(InetSocketAddress.createUnresolved("core-" + k, server.getPort()))
+        .build();
+  };
+}
+
+// One channel per core, created on first use.
+ManagedChannel channelFor(int k) {
+  return cores.computeIfAbsent(k, core -> ManagedChannelBuilder.forTarget("db.example.com:50051")
+      .proxyDetector(steerTo(core))
+      .idleTimeout(30, TimeUnit.SECONDS)
+      .intercept(new LearnOwner(core))
+      .build());
+}
+```
+
+- `cores` is a `ConcurrentHashMap<Integer, ManagedChannel>`. The ordinary channel is built the same way without `proxyDetector`, with `new LearnOwner(-1)`.
+- The detector resolves the name itself and uses the first address. If the name has several addresses (several servers), steer to an IP address, since a core number means something only on the server that sent the hint.
+- The TLS server name and `:authority` come from the channel's target, not the CONNECT target (check). `overrideAuthority(String)` sets them explicitly if your version differs.
+- A custom detector replaces grpc-java's default one, which reads the system proxy settings.
+
+The interceptor reads the hint from the headers, or from the trailers of a Trailers-Only response:
+
+```java
+final class LearnOwner implements ClientInterceptor {
+  static final Metadata.Key<String> OWNER =
+      Metadata.Key.of("compio-owner-core", Metadata.ASCII_STRING_MARSHALLER);
+  private final int steeredTo; // -1 on the ordinary channel
+
+  LearnOwner(int steeredTo) { this.steeredTo = steeredTo; }
+
+  @Override
+  public <Q, R> ClientCall<Q, R> interceptCall(MethodDescriptor<Q, R> method, CallOptions options, Channel next) {
+    return new ForwardingClientCall.SimpleForwardingClientCall<Q, R>(next.newCall(method, options)) {
+      @Override
+      public void start(Listener<R> listener, Metadata headers) {
+        Long key = keyOf(method, headers); // the key this call sends, or null
+        super.start(new ForwardingClientCallListener.SimpleForwardingClientCallListener<R>(listener) {
+          @Override public void onHeaders(Metadata h) { learn(key, h.get(OWNER)); super.onHeaders(h); }
+          @Override public void onClose(Status s, Metadata t) { learn(key, t.get(OWNER)); super.onClose(s, t); }
+        }, headers);
+      }
+    };
+  }
+
+  private void learn(Long key, String value) {
+    if (key == null || value == null) return;
+    int owner;
+    try { owner = Integer.parseUnsignedInt(value); } catch (NumberFormatException e) { return; }
+    if (owner == steeredTo) markDown(steeredTo);  // steering didn't take
+    owners.put(key, owner);                        // your bounded key → core cache
+  }
+}
+```
+
+API names checked against the grpc-java javadoc: `ProxyDetector.proxyFor`, `HttpConnectProxiedSocketAddress.newBuilder().setProxyAddress/.setTargetAddress`, `ManagedChannelBuilder.proxyDetector/.idleTimeout/.overrideAuthority/.intercept`, the `Forwarding*` classes and `Metadata.Key.of`. `HttpConnectProxiedSocketAddress` and `proxyDetector` are marked experimental.
+
+## Node (@grpc/grpc-js)
+
+grpc-js has HTTP CONNECT support for proxies. Its channel options `grpc.http_connect_target` (the CONNECT target) and `grpc.http_connect_creds` (a `Proxy-Authorization` value) are what its own `http_proxy` handling sets. Setting the target directly on a channel steers it: the channel dials its own target, the server, and sends `CONNECT core-K:<port>` there. These two options are not in grpc-js's documented option list (check, and test against your version). The server ignores headers, so `grpc.http_connect_creds` isn't needed.
+
+```js
+const grpc = require('@grpc/grpc-js');
+
+function steeredClient(Client, host, port, k, credentials) {
+  return new Client(`${host}:${port}`, credentials, {
+    'grpc.http_connect_target': `core-${k}:${port}`, // undocumented (check)
+    'grpc.enable_http_proxy': 0,                     // ignore http_proxy / grpc_proxy
+    'grpc.ssl_target_name_override': host,           // TLS checks the real name, not core-K
+    'grpc.default_authority': `${host}:${port}`,
+    'grpc.client_idle_timeout_ms': 30000,
+  });
+}
+```
+
+Read the hint from the call's events:
+
+```js
+const call = client.get(request, metadata, (err, reply) => { /* ... */ });
+call.on('metadata', (md) => learn(key, md.get('compio-owner-core')[0]));
+call.on('status', (status) => learn(key, status.metadata.get('compio-owner-core')[0]));
+```
+
+`learn` parses a decimal, ignores anything else (including `undefined`), and, on a steered client, marks its core down when the hint names that core. As in Java, you never see `X-Core-Id`.
+
+If `grpc.http_connect_target` doesn't behave this way in your grpc-js version, grpc-js has no documented hook for a custom socket (no `createConnection`). Your fallback is the ordinary connection, where calls work through the hop.
+
+## Through a real HTTP proxy
+
+Steering needs a direct TCP path to one server: no proxy, or only a layer-4 pass-through.
+
+- **Never send `CONNECT core-K` to a real proxy.** It would look up a host named `core-K` and fail, or reach some other machine with that name.
+- **Steering replaces the library's proxy handling.** Go's custom dialer ignores `HTTPS_PROXY`, Java's custom detector replaces the system proxy settings, and in Node `grpc.http_connect_target` takes the place a proxy would use. If your network only lets traffic out through a proxy, don't steer; use the ordinary connection, which can still go through the proxy.
+- **Two CONNECTs work in Go only.** Dial the proxy, send `CONNECT server:port` and read its reply, then run the `CONNECT core-K` handshake inside the tunnel. Java and Node send only one CONNECT, so they can't steer through a proxy.
+- **Layer-4 load balancers** pass CONNECT through, but a core number means something only on the server that sent the hint. Behind a balancer with several servers, the steered connection may reach another server. That still works, but through the hop, so steer to a server's own address.
+- **Layer-7 proxies** (anything that terminates HTTP/2) don't pass CONNECT through to the server. Hints still reach the client, but there is no way to act on them.
