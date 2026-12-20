@@ -66,7 +66,7 @@ The gRFCs grpc-compio implements. The [README](../../README.md#features) groups 
 | [A75](https://github.com/grpc/proposal/blob/master/A75-xds-aggregate-cluster-behavior-fixes.md) | Aggregate cluster fixes | grpc-compio-xds |  |
 | [A76](https://github.com/grpc/proposal/blob/master/A76-ring-hash-improvements.md) | Ring hash improvements | grpc-compio |  |
 | [A78](https://github.com/grpc/proposal/blob/master/A78-grpc-metrics-wrr-pf-xds.md) | WRR, pick_first and XdsClient metrics | grpc-compio-otel | Partial: per-attempt labels; no WRR, pick_first or XdsClient metrics, no locality label |
-| [A81](https://github.com/grpc/proposal/blob/master/A81-xds-authority-rewriting.md) | xDS authority rewriting | grpc-compio-xds | Partial: `trusted_xds_server` is parsed; no rewriting |
+| [A81](https://github.com/grpc/proposal/blob/master/A81-xds-authority-rewriting.md) | xDS authority rewriting | grpc-compio-xds | `auto_host_rewrite` honoured only from a `trusted_xds_server`; each attempt uses its endpoint's hostname; not gated by an env var |
 | [A82](https://github.com/grpc/proposal/blob/master/A82-xds-system-root-certs.md) | xDS system root certificates | grpc-compio-xds |  |
 | [A90](https://github.com/grpc/proposal/blob/master/A90-health-service-list-method.md) | Health service List method | grpc-compio-health |  |
 | [A96](https://github.com/grpc/proposal/blob/master/A96-retry-otel-stats.md) | OpenTelemetry retry metrics | grpc-compio-otel | `grpc.client.call.retries`, `transparent_retries`, `hedges`, `retry_delay`; off by default (`OtelChannel::enable_metrics`) |
