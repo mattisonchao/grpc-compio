@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use grpc_compio::client::ChildChannelConfig;
 use grpc_compio::metrics::{MetricsRecorder, MetricsScope};
 
 use super::metrics::RecorderSetting;
@@ -22,6 +23,7 @@ pub struct XdsClientBuilder {
     /// The C++ experiment guards, when set instead of read from the
     /// environment (tests).
     pub(super) experiments: Option<Experiments>,
+    pub(super) child_channels: Option<ChildChannelConfig>,
 }
 
 impl XdsClientBuilder {
@@ -70,6 +72,20 @@ impl XdsClientBuilder {
         self
     }
 
+    /// Settings for the channels the client opens to its management
+    /// servers, for ADS and LRS (gRFC A110): give it the
+    /// [`child_channel_config`](grpc_compio::client::Endpoint::child_channel_config)
+    /// of the channel or server it serves, so their observers and metrics
+    /// cover the control plane too. The client's transport security and
+    /// server URI, from the bootstrap, win over the configurators.
+    ///
+    /// A client shared by several channels uses the settings it was built
+    /// with, as gRFC A110 says of a shared xDS client: the first parent's.
+    pub fn child_channel_config(mut self, config: impl Into<Option<ChildChannelConfig>>) -> Self {
+        self.child_channels = config.into();
+        self
+    }
+
     /// Builds the client. No connection is made until the first watch.
     pub fn build(self) -> XdsClient {
         let metrics = match &self.metrics {
@@ -79,6 +95,7 @@ impl XdsClientBuilder {
         XdsClient {
             inner: Rc::new(Inner {
                 metrics,
+                child_channels: self.child_channels,
                 node: node_pb(&self.bootstrap.node),
                 decode: DecodeContext {
                     certificate_providers: self

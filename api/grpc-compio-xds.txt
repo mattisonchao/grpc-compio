@@ -240,6 +240,7 @@ pub struct grpc_compio_xds::client::XdsClient
 impl grpc_compio_xds::client::XdsClient
 pub fn grpc_compio_xds::client::XdsClient::bootstrap(&self) -> &grpc_compio_xds::bootstrap::Bootstrap
 pub fn grpc_compio_xds::client::XdsClient::builder(grpc_compio_xds::bootstrap::Bootstrap) -> grpc_compio_xds::client::XdsClientBuilder
+pub fn grpc_compio_xds::client::XdsClient::child_channel_config(&self) -> core::option::Option<&grpc_compio::client::child_channel::ChildChannelConfig>
 pub async fn grpc_compio_xds::client::XdsClient::dump(&self) -> alloc::vec::Vec<grpc_compio_xds::client::ResourceDump>
 pub fn grpc_compio_xds::client::XdsClient::new(grpc_compio_xds::bootstrap::Bootstrap) -> Self
 pub fn grpc_compio_xds::client::XdsClient::watch<T: grpc_compio_xds::resource::XdsResource>(&self, &str) -> grpc_compio_xds::client::ResourceWatch<T>
@@ -250,6 +251,7 @@ pub fn grpc_compio_xds::client::XdsClient::fmt(&self, &mut core::fmt::Formatter<
 pub struct grpc_compio_xds::client::XdsClientBuilder
 impl grpc_compio_xds::client::XdsClientBuilder
 pub fn grpc_compio_xds::client::XdsClientBuilder::build(self) -> grpc_compio_xds::client::XdsClient
+pub fn grpc_compio_xds::client::XdsClientBuilder::child_channel_config(self, impl core::convert::Into<core::option::Option<grpc_compio::client::child_channel::ChildChannelConfig>>) -> Self
 pub fn grpc_compio_xds::client::XdsClientBuilder::does_not_exist_timeout(self, core::time::Duration) -> Self
 pub fn grpc_compio_xds::client::XdsClientBuilder::initial_reconnect_backoff(self, core::time::Duration) -> Self
 pub fn grpc_compio_xds::client::XdsClientBuilder::metrics_recorder(self, alloc::rcs::arc::Arc<dyn grpc_compio::metrics::MetricsRecorder>, impl core::convert::Into<alloc::string::String>) -> Self

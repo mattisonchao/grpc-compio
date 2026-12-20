@@ -294,6 +294,9 @@ impl ChannelShared {
             if delay != super::owner::happy_eyeballs::CONNECTION_ATTEMPT_DELAY {
                 owner.set_attempt_delay(delay);
             }
+            if let Some(children) = defaults.child_channels() {
+                owner.set_child_channels(children.clone());
+            }
         }
         *driver = Some(rt::spawn(run(
             owner,

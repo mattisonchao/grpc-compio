@@ -41,7 +41,7 @@ impl LrsClient {
     ) -> Self {
         let server = &client.bootstrap().servers[0];
         let state = LrsState::new(client.node_pb().clone(), initial_backoff, rt::now());
-        let driver = match crate::client::channel_for(server) {
+        let driver = match crate::client::channel_for(server, client.child_channel_config()) {
             Ok(channel) => rt::spawn(run(state, channel, loads)),
             // The ADS calls to the same server fail with the same error.
             Err(error) => {

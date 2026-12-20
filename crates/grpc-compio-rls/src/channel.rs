@@ -16,7 +16,7 @@ use std::pin::pin;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
 
-use grpc_compio::client::{Channel, ClientStream, Endpoint, GrpcService};
+use grpc_compio::client::{Channel, ChildChannelConfig, ClientStream, Endpoint, GrpcService};
 use grpc_compio::metadata::{Ascii, MetadataValue};
 use grpc_compio::{Request, Status, rt};
 
@@ -131,15 +131,32 @@ impl RlsChannel<Channel> {
     /// (`http://...`) is used as it is, others (`host:port`) get
     /// `http://`.
     pub fn new(config: RouteLookup, host: impl Into<String>) -> Self {
-        RlsChannel::from_connector(config, host, |target: &str| {
+        Self::with_child_channels(config, host, None)
+    }
+
+    /// [`new`](Self::new), with `children` applied to the channels it opens
+    /// to its targets and to the lookup service (gRFC A110), before their
+    /// URIs: give it the parent channel's
+    /// [`child_channel_config`](grpc_compio::client::Endpoint::child_channel_config).
+    pub fn with_child_channels(
+        config: RouteLookup,
+        host: impl Into<String>,
+        children: impl Into<Option<ChildChannelConfig>>,
+    ) -> Self {
+        let children = children.into();
+        RlsChannel::from_connector(config, host, move |target: &str| {
             let uri = if target.contains("://") {
                 target.to_owned()
             } else {
                 format!("http://{target}")
             };
-            Endpoint::from_shared(uri)
-                .map(|endpoint| endpoint.connect_lazy())
-                .map_err(|e| Status::unavailable(format!("invalid RLS target {target:?}: {e}")))
+            let endpoint = Endpoint::from_shared(uri)
+                .map_err(|e| Status::unavailable(format!("invalid RLS target {target:?}: {e}")))?;
+            let endpoint = match &children {
+                Some(children) => children.apply(endpoint),
+                None => endpoint,
+            };
+            Ok(endpoint.connect_lazy())
         })
     }
 }

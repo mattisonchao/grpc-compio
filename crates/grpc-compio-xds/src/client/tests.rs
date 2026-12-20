@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use grpc_compio::Code;
+use grpc_compio::client::ChildChannelConfig;
 use grpc_compio::rt;
 
 use super::*;
@@ -766,8 +767,10 @@ fn no_server_is_an_error() {
 #[test]
 fn a_malformed_server_uri_still_gives_a_channel() {
     rt::test(|| async {
-        let _channel =
-            super::xds_client::channel_for(&crate::bootstrap::ServerConfig::insecure("not a uri"));
+        let _channel = super::xds_client::channel_for(
+            &crate::bootstrap::ServerConfig::insecure("not a uri"),
+            None,
+        );
     });
 }
 
@@ -894,5 +897,62 @@ fn returns_to_the_primary_once_it_answers() {
         drop((w, client, gate));
         primary.shutdown().await;
         fallback.shutdown().await;
+    });
+}
+
+/// Records the method of each call it sees. `Send` and `Sync`, so it can go
+/// on an endpoint.
+#[derive(Clone, Default)]
+struct Paths(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+struct Unseen;
+
+impl grpc_compio::service::CallSpan for Unseen {
+    fn on_end(self, _status: &grpc_compio::Status, _elapsed: Duration) {}
+}
+
+impl grpc_compio::service::CallObserver for Paths {
+    type Span = Unseen;
+
+    fn on_start(&self, call: &grpc_compio::service::CallInfo<'_>) -> Unseen {
+        let mut seen = self.0.lock().expect("not poisoned");
+        seen.push(call.path().to_owned());
+        Unseen
+    }
+}
+
+#[test]
+fn the_management_server_channel_takes_the_child_channel_config() {
+    rt::test(|| async {
+        let fake = Fake::start().await;
+        let seen = Paths::default();
+        let children = ChildChannelConfig::new().configure({
+            let seen = seen.clone();
+            move |e| e.observer(seen.clone())
+        });
+        let client = fake.client_builder().child_channel_config(children).build();
+        let mut w = client.watch::<Listener>("l1");
+        let mut s = fake.next_stream().await;
+        s.request().await;
+        s.respond(LDS, "1", "a", vec![listener("l1", "r")]);
+        resource(&mut w).await;
+        assert_eq!(
+            *seen.0.lock().expect("not poisoned"),
+            ["/envoy.service.discovery.v3.AggregatedDiscoveryService/StreamAggregatedResources"]
+        );
+        // Components opening channels for the client's parent start from
+        // the same settings, which carry on to their children.
+        let side = client
+            .child_channel_config()
+            .expect("given above")
+            .endpoint("http://side.example.com")
+            .expect("a valid URI");
+        assert!(side.child_channels().is_some());
+        // Without one, nothing.
+        assert!(fake.client().child_channel_config().is_none());
+
+        drop(w);
+        drop(client);
+        fake.shutdown().await;
     });
 }

@@ -29,7 +29,7 @@ use grpc_compio::client::lb::{
     LoadReport, Output, PickArgs, PickResult, PickerUpdate, PolicyBuilder, PolicyWaker, Registry,
     SubchannelState, Update, config_of,
 };
-use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::client::{Channel, ChildChannelConfig, Endpoint};
 use grpc_compio::metadata::{Ascii, MetadataMap, MetadataValue};
 use grpc_compio::{Request, Status, rt};
 use serde_json::{Map, Value};
@@ -201,6 +201,7 @@ impl LbConfig for Config {
             child_errors: HashMap::new(),
             shared: Rc::new(Shared::new(ctx.waker().clone())),
             lookups: None,
+            child_channels: ctx.child_channels().cloned(),
             published: None,
             last_now: None,
             subscriptions: HashMap::new(),
@@ -265,6 +266,8 @@ struct RlsLb {
     child_errors: HashMap<String, Status>,
     shared: Rc<Shared>,
     lookups: Option<RouteLookupServiceClient<Channel>>,
+    /// The settings of the lookup channel (gRFC A110): the parent channel's.
+    child_channels: Option<ChildChannelConfig>,
     /// The cache generation last published.
     published: Option<u64>,
     /// When the policy last ran.
@@ -370,6 +373,12 @@ impl RlsLb {
             };
             match Endpoint::from_shared(uri) {
                 Ok(endpoint) => {
+                    // The child settings first: the lookup service's URI
+                    // is ours.
+                    let endpoint = match &self.child_channels {
+                        Some(children) => children.apply(endpoint),
+                        None => endpoint,
+                    };
                     self.lookups = Some(RouteLookupServiceClient::new(endpoint.connect_lazy()));
                 }
                 Err(e) => {

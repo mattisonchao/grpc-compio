@@ -356,11 +356,14 @@ fn expired_answers_are_looked_up_again() {
 
 // --- The rls_experimental policy --------------------------------------------
 
+use grpc_compio::client::ChildChannelConfig;
 use grpc_compio::client::lb::Policy;
 use grpc_compio::client::lb::Registry;
 use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio_rls::{RlsPolicy, TargetSubscriber};
+use std::sync::{Arc, Mutex};
 
 /// Hands out one update, then nothing more.
 struct OneUpdate(Option<ResolverUpdate>);
@@ -404,6 +407,18 @@ impl World {
         extra: serde_json::Value,
         subscriptions: &Subscriptions,
     ) -> Client<Channel> {
+        let template = Endpoint::from_static("http://service.example.com");
+        self.policy_client_on(template, extra, subscriptions)
+    }
+
+    /// [`policy_client`](Self::policy_client), with the channel made from
+    /// `template`.
+    fn policy_client_on(
+        &self,
+        template: Endpoint,
+        extra: serde_json::Value,
+        subscriptions: &Subscriptions,
+    ) -> Client<Channel> {
         let mut lookup = json!({
             "grpcKeybuilders": [{
                 "names": [{"service": "test.Svc"}],
@@ -427,13 +442,10 @@ impl World {
             .backends
             .iter()
             .map(|(name, addr)| ResolvedEndpoint::new([*addr]).with_path(vec![Rc::from(*name)]));
-        let channel = Channel::balanced(
-            Endpoint::from_static("http://service.example.com"),
-            OneUpdate(Some(ResolverUpdate::new(endpoints))),
-        )
-        .policy(policy)
-        .registry(registry)
-        .build();
+        let channel = Channel::balanced(template, OneUpdate(Some(ResolverUpdate::new(endpoints))))
+            .policy(policy)
+            .registry(registry)
+            .build();
         Client::new(channel)
     }
 }
@@ -516,6 +528,83 @@ fn expired_answers_drop_their_targets() {
             "{:?}",
             subscriptions.0.borrow()
         );
+        world.stop.fire();
+    });
+}
+
+/// Records the method of each call it sees. `Send` and `Sync`, so it can
+/// go on an endpoint.
+#[derive(Clone, Default)]
+struct Paths(Arc<Mutex<Vec<String>>>);
+
+struct Unseen;
+
+impl CallSpan for Unseen {
+    fn on_end(self, _status: &Status, _elapsed: Duration) {}
+}
+
+impl CallObserver for Paths {
+    type Span = Unseen;
+
+    fn on_start(&self, call: &CallInfo<'_>) -> Unseen {
+        self.0
+            .lock()
+            .expect("not poisoned")
+            .push(call.path().to_owned());
+        Unseen
+    }
+}
+
+impl Paths {
+    fn seen(&self) -> Vec<String> {
+        self.0.lock().expect("not poisoned").clone()
+    }
+}
+
+const LOOKUP: &str = "/grpc.lookup.v1.RouteLookupService/RouteLookup";
+
+#[test]
+fn the_lookup_channel_takes_the_child_channel_config() {
+    rt::test(|| async {
+        let world = World::start().await;
+        world.rls.answer("erin", Ok(vec!["a".into()]));
+        let (parent, child) = (Paths::default(), Paths::default());
+        let children = ChildChannelConfig::new().configure({
+            let child = child.clone();
+            move |e| e.observer(child.clone())
+        });
+        let template = Endpoint::from_static("http://service.example.com")
+            .observer(parent.clone())
+            .child_channel_config(children);
+        let c = world.policy_client_on(template, json!({}), &Subscriptions::default());
+        assert_eq!(who_on(&c, "erin").await.unwrap(), "a");
+        // The lookup went on the child channel, with its observer; the
+        // parent saw only its own call, and doesn't apply the config.
+        assert_eq!(child.seen(), [LOOKUP]);
+        assert_eq!(parent.seen(), ["/test.Svc/Who"]);
+        world.stop.fire();
+    });
+}
+
+#[test]
+fn an_rls_channel_gives_its_channels_the_child_channel_config() {
+    rt::test(|| async {
+        let world = World::start().await;
+        world.rls.answer("fay", Ok(vec![world.target("b")]));
+        let child = Paths::default();
+        let children = ChildChannelConfig::new().configure({
+            let child = child.clone();
+            move |e| e.observer(child.clone())
+        });
+        let channel = RlsChannel::with_child_channels(
+            world.config(json!({})),
+            "service.example.com",
+            children,
+        );
+        let c = Client::new(channel);
+        assert_eq!(who(&c, "fay").await.unwrap().name, "b");
+        // The lookup, and the call on the target's channel.
+        assert_eq!(child.seen(), [LOOKUP, "/test.Svc/Who"]);
         world.stop.fire();
     });
 }

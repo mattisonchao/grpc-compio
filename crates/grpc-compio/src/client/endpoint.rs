@@ -142,6 +142,9 @@ pub struct Endpoint {
     metrics_recorder: Option<RecorderSetting>,
     /// The `grpc.target` they record, instead of the channel's URI.
     metrics_target: Option<std::sync::Arc<str>>,
+    /// Settings for the child channels the endpoint's channels make
+    /// (gRFC A110), carried for them and not applied here.
+    child_channels: Option<super::ChildChannelConfig>,
     #[cfg(feature = "tls")]
     tls: Option<crate::transport::tls::ClientTls>,
     /// `tls_handshake_timeout`.
@@ -227,6 +230,7 @@ impl Endpoint {
             trace_propagator: None,
             metrics_recorder: None,
             metrics_target: None,
+            child_channels: None,
             #[cfg(feature = "tls")]
             tls: None,
             #[cfg(feature = "tls")]
@@ -883,6 +887,25 @@ impl Endpoint {
     pub fn metrics_target(mut self, target: impl Into<String>) -> Self {
         self.metrics_target = Some(std::sync::Arc::from(target.into()));
         self
+    }
+
+    /// Settings for the child channels this endpoint's channels make on
+    /// their own (gRFC A110): their load-balancing policies (as RLS's
+    /// lookup channel) get it in
+    /// [`BuildContext::child_channels`](super::lb::BuildContext::child_channels).
+    /// The endpoint's own channels don't apply it. `None` (the default)
+    /// leaves child channels with their components' defaults.
+    pub fn child_channel_config(
+        mut self,
+        config: impl Into<Option<super::ChildChannelConfig>>,
+    ) -> Self {
+        self.child_channels = config.into();
+        self
+    }
+
+    /// The settings for child channels, if any were given.
+    pub fn child_channels(&self) -> Option<&super::ChildChannelConfig> {
+        self.child_channels.as_ref()
     }
 
     /// What the channel's policies and subchannels record into: the

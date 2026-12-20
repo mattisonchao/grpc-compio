@@ -27,6 +27,7 @@ use http::uri::Authority;
 use super::subchannel::SubchannelLabels;
 use crate::ConnectivityState;
 use crate::Status;
+use crate::client::ChildChannelConfig;
 use crate::client::balance::policies::OptionalLabels;
 use crate::client::balance::policies::Registry;
 use crate::client::balance::policies::{
@@ -265,6 +266,8 @@ pub(crate) struct ChannelOwner {
     metrics: MetricsScope,
     /// pick_first's Happy Eyeballs connection attempt delay.
     attempt_delay: Duration,
+    /// The settings for the child channels the policy makes (gRFC A110).
+    child_channels: Option<ChildChannelConfig>,
 }
 
 impl ChannelOwner {
@@ -302,6 +305,7 @@ impl ChannelOwner {
             out: Output::default(),
             metrics: MetricsScope::disabled(),
             attempt_delay: CONNECTION_ATTEMPT_DELAY,
+            child_channels: None,
         }
     }
 
@@ -331,10 +335,19 @@ impl ChannelOwner {
         self.lb = GracefulSwitch::new(self.context());
     }
 
-    /// What the policy is built with: a fresh seed, the waker, the metrics.
+    /// Gives the policy `config` for the child channels it makes. Called
+    /// before the first event: the policy is built anew.
+    pub(crate) fn set_child_channels(&mut self, config: ChildChannelConfig) {
+        self.child_channels = Some(config);
+        self.lb = GracefulSwitch::new(self.context());
+    }
+
+    /// What the policy is built with: a fresh seed, the waker, the metrics,
+    /// the attempt delay and the child channel settings.
     fn context(&mut self) -> BuildContext {
         BuildContext::new(self.rng.next_u64(), self.waker.clone())
             .with_metrics(self.metrics.clone())
+            .with_child_channels(self.child_channels.clone())
             .with_attempt_delay(self.attempt_delay)
     }
 

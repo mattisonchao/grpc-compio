@@ -9,7 +9,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use grpc_compio::Code;
-use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::client::{Channel, ChildChannelConfig, Endpoint};
 use grpc_compio::metrics::MetricsScope;
 use grpc_compio::rt;
 use grpc_compio::transport::{ClientTlsConfig, PemFileWatcher};
@@ -62,6 +62,8 @@ pub(super) struct Inner {
     pub(super) next_watcher: Cell<WatcherId>,
     /// Where it records its metrics.
     pub(super) metrics: MetricsScope,
+    /// The settings of the channels it opens (gRFC A110).
+    pub(super) child_channels: Option<ChildChannelConfig>,
 }
 
 pub(super) struct Server {
@@ -84,6 +86,7 @@ impl XdsClient {
             initial_backoff: BackoffConfig::default().initial,
             metrics: None,
             experiments: None,
+            child_channels: None,
         }
     }
 
@@ -127,6 +130,15 @@ impl XdsClient {
     /// The bootstrap the client was built from.
     pub fn bootstrap(&self) -> &Bootstrap {
         &self.inner.bootstrap
+    }
+
+    /// The settings for the channels the client opens (gRFC A110), as
+    /// [`XdsClientBuilder::child_channel_config`] gave them. Components
+    /// that open channels of their own for the client's parent (as gRFC
+    /// A102's side channels) start them from
+    /// [`ChildChannelConfig::endpoint`].
+    pub fn child_channel_config(&self) -> Option<&ChildChannelConfig> {
+        self.inner.child_channels.as_ref()
     }
 
     /// Watches the resource `name` of type `T`. The resource is subscribed
@@ -198,9 +210,10 @@ impl XdsClient {
                 ..BackoffConfig::default()
             },
         };
+        let children = self.inner.child_channels.as_ref();
         let channels = servers
             .iter()
-            .map(channel_for)
+            .map(|s| channel_for(s, children))
             .collect::<Result<Vec<_>, _>>()?;
         let metrics = DriverMetrics::new(
             self.inner.metrics.clone(),
@@ -223,22 +236,33 @@ impl XdsClient {
     }
 }
 
-/// The channel to `server`, with its channel credentials.
+/// The channel to `server`, with its channel credentials, and with the
+/// child channel settings `children` (gRFC A110) applied first, so the
+/// server's URI and credentials win.
 ///
 /// # Errors
 ///
 /// When its TLS credentials can't be set up: a file that can't be read,
 /// a key that isn't the certificate's.
-pub(crate) fn channel_for(server: &ServerConfig) -> Result<Channel, String> {
+pub(crate) fn channel_for(
+    server: &ServerConfig,
+    children: Option<&ChildChannelConfig>,
+) -> Result<Channel, String> {
+    let child = |endpoint: Endpoint| match children {
+        Some(children) => children.apply(endpoint),
+        None => endpoint,
+    };
     let uri = server
         .server_uri
         .strip_prefix("dns:///")
         .unwrap_or(&server.server_uri);
     match &server.channel_creds {
-        ChannelCreds::Insecure => Ok(Endpoint::from_shared(format!("http://{uri}"))
-            .map(|e| e.connect_lazy())
+        ChannelCreds::Insecure => {
             // A malformed URI fails every call on the channel instead.
-            .unwrap_or_else(|_| Endpoint::from_static("http://invalid.invalid:1").connect_lazy())),
+            let endpoint = Endpoint::from_shared(format!("http://{uri}"))
+                .unwrap_or_else(|_| Endpoint::from_static("http://invalid.invalid:1"));
+            Ok(child(endpoint).connect_lazy())
+        }
         ChannelCreds::Tls(creds) => {
             let failed = |e: &dyn std::fmt::Display| {
                 format!(
@@ -263,7 +287,7 @@ pub(crate) fn channel_for(server: &ServerConfig) -> Result<Channel, String> {
             let endpoint = Endpoint::from_shared(format!("https://{uri}"))
                 .or_else(|_| Endpoint::from_shared("https://invalid.invalid:1".to_owned()))
                 .map_err(|e| failed(&e))?;
-            Ok(endpoint
+            Ok(child(endpoint)
                 .tls_config(tls)
                 .map_err(|e| failed(&e))?
                 .connect_lazy())

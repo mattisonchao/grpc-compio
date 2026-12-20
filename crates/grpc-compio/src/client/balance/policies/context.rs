@@ -8,6 +8,7 @@ use std::task::{Context, Waker};
 use std::time::Duration;
 
 use super::OptionalLabels;
+use crate::client::ChildChannelConfig;
 use crate::client::owner::happy_eyeballs::CONNECTION_ATTEMPT_DELAY;
 use crate::metrics::MetricsScope;
 
@@ -93,8 +94,9 @@ impl fmt::Debug for PolicyWaker {
 
 /// What [`LbConfig::build`](super::LbConfig::build) gets: the policy's seed,
 /// the channel's [`PolicyWaker`], where the policy records its metrics
-/// ([`MetricsScope`], with the channel's target), and the locality the
-/// policy balances within, if a parent named one. A parent builds each child
+/// ([`MetricsScope`], with the channel's target), the locality the policy
+/// balances within, if a parent named one, and the settings for the child
+/// channels it makes ([`ChildChannelConfig`], gRFC A110). A parent builds each child
 /// with [`with_seed`](Self::with_seed), so children share the rest.
 #[derive(Clone, Debug)]
 pub struct BuildContext {
@@ -106,6 +108,7 @@ pub struct BuildContext {
     /// pick_first's Happy Eyeballs connection attempt delay (the
     /// endpoint's `happy_eyeballs_delay`).
     attempt_delay: Duration,
+    child_channels: Option<ChildChannelConfig>,
 }
 
 impl BuildContext {
@@ -118,6 +121,7 @@ impl BuildContext {
             locality: None,
             labels: OptionalLabels::default(),
             attempt_delay: CONNECTION_ATTEMPT_DELAY,
+            child_channels: None,
         }
     }
 
@@ -149,6 +153,16 @@ impl BuildContext {
         self.locality.as_deref()
     }
 
+    /// The settings for the child channels the policy makes (as RLS's
+    /// lookup channel): the channel's
+    /// [`Endpoint::child_channel_config`](crate::client::Endpoint::child_channel_config).
+    /// A policy opens each child channel from
+    /// [`ChildChannelConfig::endpoint`] when it is set. `None` outside a
+    /// channel that has one.
+    pub fn child_channels(&self) -> Option<&ChildChannelConfig> {
+        self.child_channels.as_ref()
+    }
+
     /// The same waker, metrics, locality and labels, with another seed: for
     /// a child.
     pub fn with_seed(&self, seed: u64) -> Self {
@@ -174,6 +188,12 @@ impl BuildContext {
     /// How long pick_first waits between the attempts of a pass.
     pub(crate) fn attempt_delay(&self) -> Duration {
         self.attempt_delay
+    }
+
+    /// This context with `config` for the child channels the policy makes.
+    pub fn with_child_channels(mut self, config: impl Into<Option<ChildChannelConfig>>) -> Self {
+        self.child_channels = config.into();
+        self
     }
 
     /// This context for a policy balancing within `locality`.

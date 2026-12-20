@@ -24,7 +24,7 @@ use grpc_compio::client::lb::{
     PolicyWaker, Registry, RequestHash, SubchannelState, Update,
 };
 use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
-use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
+use grpc_compio::client::{Channel, ChildChannelConfig, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -1013,5 +1013,177 @@ fn a_label_set_again_replaces_its_value() {
         let all: Vec<(&str, &str)> = picked.labels().collect();
         assert_eq!(all, [("a", "2"), (LOCALITY_LABEL, "here")]);
         assert_eq!(Picked::new(2).locality(), None);
+    });
+}
+
+/// Builds the tagging policy, keeping the child channel settings its
+/// context had (gRFC A110).
+struct ChildMaker(Rc<RefCell<Vec<Option<ChildChannelConfig>>>>);
+
+#[derive(Debug)]
+struct ChildMakerConfig(Rc<RefCell<Vec<Option<ChildChannelConfig>>>>);
+
+impl PolicyBuilder for ChildMaker {
+    fn name(&self) -> &'static str {
+        "child_maker"
+    }
+
+    fn parse_config(
+        &self,
+        _config: &Map<String, Value>,
+        _path: &str,
+        _registry: &Registry,
+        _errors: &mut FieldErrors,
+    ) -> Option<Rc<dyn LbConfig>> {
+        Some(Rc::new(ChildMakerConfig(self.0.clone())))
+    }
+}
+
+impl LbConfig for ChildMakerConfig {
+    fn name(&self) -> &'static str {
+        "child_maker"
+    }
+
+    fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
+        // A child of the policy gets the same settings.
+        let child = ctx.with_seed(7);
+        assert_eq!(
+            child.child_channels().is_some(),
+            ctx.child_channels().is_some(),
+            "a child context keeps the settings"
+        );
+        self.0.borrow_mut().push(ctx.child_channels().cloned());
+        Box::new(TaggingPolicy { first: None })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Records the method of each call it sees. `Send` and `Sync`, so it can go
+/// on an endpoint.
+#[derive(Clone, Default)]
+struct Paths(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+struct Unseen;
+
+impl CallSpan for Unseen {
+    fn on_end(self, _status: &Status, _elapsed: std::time::Duration) {}
+}
+
+impl CallObserver for Paths {
+    type Span = Unseen;
+
+    fn on_start(&self, call: &CallInfo<'_>) -> Unseen {
+        let mut seen = self.0.lock().expect("not poisoned");
+        seen.push(call.path().to_owned());
+        Unseen
+    }
+}
+
+impl Paths {
+    fn seen(&self) -> Vec<String> {
+        self.0.lock().expect("not poisoned").clone()
+    }
+}
+
+#[test]
+fn a_policy_opens_child_channels_with_the_channels_child_config() {
+    rt::test(|| async {
+        let servers = backends(2).await;
+        let built = Rc::new(RefCell::new(Vec::new()));
+        let mut registry = Registry::default();
+        registry.register(ChildMaker(built.clone()));
+        let policy = Policy::from_json_with(&registry, r#"[{"child_maker": {}}]"#).unwrap();
+        let (parent, child, grandchild_seen) =
+            (Paths::default(), Paths::default(), Paths::default());
+        let children = ChildChannelConfig::new()
+            .configure({
+                let child = child.clone();
+                move |e| e.observer(child.clone())
+            })
+            // Configurators run in order; the component's URI still wins.
+            .configure(|e| e.timeout(std::time::Duration::from_secs(30)));
+        let feed = Feed::default();
+        let channel = Channel::balanced(
+            template()
+                .observer(parent.clone())
+                .child_channel_config(children),
+            feed.clone(),
+        )
+        .policy(policy)
+        .registry(registry)
+        .build();
+        feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([servers
+            [0]
+        .addr])])));
+        let c = Client::new(channel.clone());
+        let mut req = Request::new(Num { value: 0 });
+        req.set_wait_for_ready(true);
+        who_with(&c, req).await.unwrap();
+
+        // The policy's context had the settings; open a child channel the
+        // way a component does.
+        let config = built.borrow()[0]
+            .clone()
+            .expect("the channel's child config");
+        let endpoint = config
+            .endpoint(format!("http://{}", servers[1].addr))
+            .expect("a valid URI");
+        assert_eq!(endpoint.uri().port_u16(), Some(servers[1].addr.port()));
+        // It carries the settings on to its own children.
+        let grandchild = endpoint
+            .child_channels()
+            .expect("carried on")
+            .apply(Endpoint::from_static("http://grandchild").observer(grandchild_seen.clone()));
+        assert!(grandchild.child_channels().is_some());
+        let child_channel = endpoint.connect_lazy();
+        let on_child = Client::new(child_channel.clone());
+        assert_eq!(who(&on_child).await.unwrap(), 2);
+        // The child observer saw only the child channel's call; the parent
+        // doesn't apply its child config to itself.
+        assert_eq!(child.seen(), ["/test.Who/Who"]);
+        assert_eq!(parent.seen(), ["/test.Who/Who"]);
+        assert!(grandchild_seen.seen().is_empty());
+        child_channel.close();
+        stop(channel, servers).await;
+    });
+}
+
+#[test]
+fn a_channel_without_child_config_gives_its_policy_none() {
+    rt::test(|| async {
+        let servers = backends(1).await;
+        let built = Rc::new(RefCell::new(Vec::new()));
+        let mut registry = Registry::default();
+        registry.register(ChildMaker(built.clone()));
+        let policy = Policy::from_json_with(&registry, r#"[{"child_maker": {}}]"#).unwrap();
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone())
+            .policy(policy)
+            .registry(registry)
+            .build();
+        feed.push(Ok(ResolverUpdate::new([ResolvedEndpoint::new([servers
+            [0]
+        .addr])])));
+        let c = Client::new(channel.clone());
+        let mut req = Request::new(Num { value: 0 });
+        req.set_wait_for_ready(true);
+        who_with(&c, req).await.unwrap();
+        assert!(
+            built.borrow().iter().all(Option::is_none),
+            "{:?}",
+            built.borrow()
+        );
+        assert!(template().child_channels().is_none());
+        assert!(
+            template()
+                .child_channel_config(ChildChannelConfig::new())
+                .child_channel_config(None)
+                .child_channels()
+                .is_none()
+        );
+        stop(channel, servers).await;
     });
 }

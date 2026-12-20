@@ -14,6 +14,7 @@ mod balance;
 mod balanced;
 mod call;
 mod channel;
+mod child_channel;
 mod config_selector;
 mod connector;
 mod core_aware;
@@ -49,6 +50,7 @@ use std::future::Future;
 pub use self::balanced::Balanced;
 pub(crate) use self::call::ResponseSource;
 pub use self::call::{ClientStream, RetryStats};
+pub use self::child_channel::ChildChannelConfig;
 pub use self::config_selector::{
     CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };

@@ -268,6 +268,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_rls::KeyBuilders
 pub struct grpc_compio_rls::RlsChannel<C>
 impl grpc_compio_rls::RlsChannel<grpc_compio::client::handle::Channel>
 pub fn grpc_compio_rls::RlsChannel<grpc_compio::client::handle::Channel>::new(grpc_compio_rls::RouteLookup, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio_rls::RlsChannel<grpc_compio::client::handle::Channel>::with_child_channels(grpc_compio_rls::RouteLookup, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<core::option::Option<grpc_compio::client::child_channel::ChildChannelConfig>>) -> Self
 impl<C: grpc_compio::client::GrpcService> grpc_compio_rls::RlsChannel<C>
 pub fn grpc_compio_rls::RlsChannel<C>::from_connector(grpc_compio_rls::RouteLookup, impl core::convert::Into<alloc::string::String>, impl core::ops::function::Fn(&str) -> core::result::Result<C, grpc_compio::status::Status> + 'static) -> Self
 impl<C: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio_rls::RlsChannel<C>
