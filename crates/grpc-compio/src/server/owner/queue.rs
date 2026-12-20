@@ -11,7 +11,8 @@
 //! start or answer one) and counts the running ones. The driver reports a
 //! call that started running ([`CallQueue::opened`]) and one that ended
 //! ([`CallQueue::ended`]), then takes the calls [`CallQueue::next`] lets
-//! start.
+//! start. A waiting call the client gave up on leaves at once, through
+//! [`CallQueue::remove_where`], and gives its place back.
 
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -126,6 +127,32 @@ impl<T> CallQueue<T> {
         }
         self.waiting = kept;
         self.earliest = self.find_earliest();
+    }
+
+    /// Takes out every waiting call `gone` picks, pushing it onto `out`. The
+    /// others keep their order. `gone` sees each waiting call once, in
+    /// order. It runs on every wake of the driver while calls wait, so it
+    /// allocates nothing; removals are rare.
+    pub(crate) fn remove_where(&mut self, mut gone: impl FnMut(&mut T) -> bool, out: &mut Vec<T>) {
+        let mut removed = false;
+        let mut i = 0;
+        while let Some((call, _)) = self.waiting.get_mut(i) {
+            if gone(call) {
+                let (call, _) = self.waiting.remove(i).expect("index `i` was just read");
+                out.push(call);
+                removed = true;
+            } else {
+                i += 1;
+            }
+        }
+        if removed {
+            self.earliest = self.find_earliest();
+        }
+    }
+
+    /// Whether no call waits.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
     }
 
     /// When the next waiting call's deadline passes, if one has a deadline.

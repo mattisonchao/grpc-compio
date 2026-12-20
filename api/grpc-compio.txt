@@ -2550,6 +2550,8 @@ pub grpc_compio::service::OverloadEvent::CallShed
 pub grpc_compio::service::OverloadEvent::CallShed::peer: core::option::Option<core::net::socket_addr::SocketAddr>
 pub grpc_compio::service::OverloadEvent::ConnectionRefused
 pub grpc_compio::service::OverloadEvent::ConnectionRefused::peer: core::option::Option<core::net::socket_addr::SocketAddr>
+pub grpc_compio::service::OverloadEvent::QueuedCallCancelled
+pub grpc_compio::service::OverloadEvent::QueuedCallCancelled::peer: core::option::Option<core::net::socket_addr::SocketAddr>
 impl core::clone::Clone for grpc_compio::service::OverloadEvent
 pub fn grpc_compio::service::OverloadEvent::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio::service::OverloadEvent

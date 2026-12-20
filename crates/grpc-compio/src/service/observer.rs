@@ -86,7 +86,8 @@ pub enum OverloadEvent {
     /// A call waits for room on its connection, behind
     /// [`Server::concurrency_limit_per_connection`](crate::server::Server::concurrency_limit_per_connection).
     /// It starts (or its deadline ends it) later, as any call: through
-    /// [`on_start`](CallObserver::on_start).
+    /// [`on_start`](CallObserver::on_start), unless the client cancels it
+    /// first ([`QueuedCallCancelled`](Self::QueuedCallCancelled)).
     CallQueued {
         /// The client's address.
         peer: Option<SocketAddr>,
@@ -106,6 +107,14 @@ pub enum OverloadEvent {
     /// (failed while it ran). Not reported as [`CallShed`](Self::CallShed)
     /// as well. The observer sees the call end, as every call.
     CallOverMemoryBudget {
+        /// The client's address.
+        peer: Option<SocketAddr>,
+    },
+    /// The client cancelled a call while it waited (a
+    /// [`CallQueued`](Self::CallQueued) one): it left the queue at once,
+    /// giving back its place there. It never started, so the observer never
+    /// sees it start or end.
+    QueuedCallCancelled {
         /// The client's address.
         peer: Option<SocketAddr>,
     },

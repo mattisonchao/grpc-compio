@@ -31,6 +31,7 @@ use super::owner::core::{self as core, ConnId, CoreState};
 use super::owner::queue::{CallQueue, Offer};
 use super::ping_watch::PingWatch;
 use super::shutdown::{Shutdown, Watch};
+use super::stream::ServerStream;
 use crate::channelz::{Security, SocketNode};
 use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
@@ -559,6 +560,7 @@ async fn run_h2<I>(
     // Calls past the connection's concurrency limit wait here.
     let mut queue = config.concurrency_limit().map(CallQueue::<Checked>::new);
     let mut expired = Vec::new();
+    let mut cancelled = Vec::new();
     // Calls are counted only when idleness or the limit matters.
     let call_ends = (limits.max_idle.is_some() || queue.is_some()).then(Commands::new);
     // ...or when pings need a call open to be allowed. A call waiting in the
@@ -648,6 +650,22 @@ async fn run_h2<I>(
                 state.handle(conn::Event::Timer, now, &mut actions);
             }
             if let Some(queue) = &mut queue {
+                // A waiting call the client reset leaves at once, giving
+                // back its place on the connection and on the core. It never
+                // started, so it ends unanswered and unobserved but for the
+                // event. Polling registers this task for each reset.
+                if !queue.is_empty() {
+                    queue
+                        .remove_where(|call| call.stream.poll_reset(cx).is_ready(), &mut cancelled);
+                    for call in cancelled.drain(..) {
+                        tracing::trace!("a waiting call was cancelled");
+                        let peer = peer.info.remote;
+                        let event = OverloadEvent::QueuedCallCancelled { peer };
+                        routes.observer.overload(event);
+                        // Releases its `Waiting` mark and its h2 stream.
+                        drop(call);
+                    }
+                }
                 queue.expire(now, &mut expired);
                 for call in expired.drain(..) {
                     call.refuse(Status::deadline_exceeded("deadline exceeded"), &routes);

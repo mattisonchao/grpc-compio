@@ -713,3 +713,106 @@ fn a_reset_call_frees_its_bytes() {
         server.shutdown().await;
     });
 }
+
+// Bug hunt (server): a call cancelled while it waits must leave the queue
+// at once, giving back its connection's and its core's queue slot.
+
+#[test]
+fn a_call_cancelled_while_waiting_frees_its_connection_queue_slot() {
+    rt::test(|| async {
+        let (service, started) = counted_echo();
+        let events = Events::default();
+        let server = Server::builder()
+            .observer(events.clone())
+            .concurrency_limit_per_connection(1)
+            .max_queued_calls_per_connection(1);
+        let server = common::start(service, server).await;
+        let h2 = connect(server.addr).await;
+        let a = held(&h2).await;
+        let mut b = held(&h2).await;
+        rt::sleep(10 * MS).await;
+        // The client gives up on B while it waits.
+        b.tx.send_reset(h2::Reason::CANCEL);
+        rt::sleep(10 * MS).await;
+        // B's slot is free: C waits instead of being shed.
+        let c = held(&h2).await;
+        rt::sleep(10 * MS).await;
+        let shed = events
+            .0
+            .borrow()
+            .iter()
+            .filter(|e| matches!(e, OverloadEvent::CallShed { .. }))
+            .count();
+        assert_eq!(
+            shed, 0,
+            "C was shed: cancelled B still holds the only queue slot"
+        );
+        let cancelled = events
+            .0
+            .borrow()
+            .iter()
+            .filter(|e| matches!(e, OverloadEvent::QueuedCallCancelled { .. }))
+            .count();
+        assert_eq!(cancelled, 1, "B's cancel is reported once");
+        assert_eq!(a.release(b"a").await.code(), Code::Ok);
+        assert_eq!(c.release(b"c").await.code(), Code::Ok);
+        server.shutdown().await;
+        drop(started);
+    });
+}
+
+#[test]
+fn a_call_cancelled_while_waiting_frees_its_core_queue_slot() {
+    rt::test(|| async {
+        let (service, _started) = counted_echo();
+        let server = Server::builder()
+            .concurrency_limit_per_connection(1)
+            .load_shed(LoadShed::new().max_queued_calls(1));
+        let server = common::start(service, server).await;
+        let one = connect(server.addr).await;
+        let two = connect(server.addr).await;
+        let a = held(&one).await;
+        let mut b = held(&one).await;
+        rt::sleep(10 * MS).await;
+        b.tx.send_reset(h2::Reason::CANCEL);
+        rt::sleep(10 * MS).await;
+        // Connection two: C runs, D waits in the core slot B gave back.
+        let c = held(&two).await;
+        let mut d = held(&two).await;
+        let early = rt::timeout(20 * MS, &mut d.response).await;
+        assert!(
+            early.is_err(),
+            "D was answered at once ({:?}): the core still counts cancelled B as waiting",
+            early
+                .ok()
+                .map(|r| r.map(|r| r.headers().get("grpc-message").cloned()))
+        );
+        assert_eq!(a.release(b"a").await.code(), Code::Ok);
+        assert_eq!(c.release(b"c").await.code(), Code::Ok);
+        assert_eq!(
+            d.release(b"d").await.code(),
+            Code::Ok,
+            "D runs once C ended"
+        );
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_call_cancelled_while_waiting_never_runs_its_handler() {
+    rt::test(|| async {
+        let (service, started) = counted_echo();
+        let server = Server::builder().concurrency_limit_per_connection(1);
+        let server = common::start(service, server).await;
+        let h2 = connect(server.addr).await;
+        let a = held(&h2).await;
+        let mut b = held(&h2).await;
+        rt::sleep(10 * MS).await;
+        b.tx.send_reset(h2::Reason::CANCEL);
+        rt::sleep(10 * MS).await;
+        assert_eq!(a.release(b"a").await.code(), Code::Ok);
+        rt::sleep(10 * MS).await;
+        assert_eq!(started.get(), 1, "cancelled B's handler ran once A ended");
+        server.shutdown().await;
+    });
+}

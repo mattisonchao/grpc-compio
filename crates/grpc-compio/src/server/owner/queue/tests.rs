@@ -114,3 +114,66 @@ fn waiting_calls_expire_at_their_deadlines() {
     assert!(out.is_empty(), "call 3 has no deadline");
     assert_eq!(q.len(), 1);
 }
+
+#[test]
+fn calls_given_up_on_leave_the_queue_in_order() {
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    let mut q = queue(1, 3);
+    assert_eq!(arrive(&mut q, 1, None), Offer::Start(1));
+    arrive(&mut q, 2, Some(at(10)));
+    arrive(&mut q, 3, None);
+    arrive(&mut q, 4, Some(at(20)));
+    assert_eq!(arrive(&mut q, 5, None), Offer::Full(5));
+
+    let mut out = Vec::new();
+    q.remove_where(|call| *call == 2, &mut out);
+    assert_eq!(out, [2]);
+    assert_eq!(q.len(), 2);
+    // Call 2's deadline went with it.
+    assert_eq!(q.poll_timeout(), Some(at(20)));
+    // Its place is free at once.
+    assert_eq!(arrive(&mut q, 6, None), Offer::Queued);
+    assert_eq!(q.running(), 1, "a call that leaves the queue never ran");
+
+    // The rest start in the order they came.
+    q.ended();
+    assert_eq!(q.next(), Some(3));
+    q.opened();
+    q.ended();
+    assert_eq!(q.next(), Some(4));
+    assert_eq!(q.poll_timeout(), None);
+    q.opened();
+    q.ended();
+    assert_eq!(q.next(), Some(6));
+}
+
+#[test]
+fn removing_nothing_keeps_the_queue_as_it_was() {
+    let t0 = Instant::now();
+    let mut q = queue(1, 4);
+    assert_eq!(arrive(&mut q, 1, None), Offer::Start(1));
+    arrive(&mut q, 2, Some(t0));
+    arrive(&mut q, 3, None);
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    q.remove_where(
+        |call| {
+            seen.push(*call);
+            false
+        },
+        &mut out,
+    );
+    assert_eq!(seen, [2, 3], "each waiting call is asked once, in order");
+    assert!(out.is_empty());
+    assert_eq!(q.len(), 2);
+    assert_eq!(q.poll_timeout(), Some(t0));
+
+    // Every call can go, and the queue is empty after.
+    q.remove_where(|_| true, &mut out);
+    assert_eq!(out, [2, 3]);
+    assert_eq!(q.len(), 0);
+    assert_eq!(q.poll_timeout(), None);
+    q.ended();
+    assert_eq!(q.next(), None);
+}
