@@ -120,4 +120,11 @@ impl ServerStream for H2ServerStream {
         let sending = self.sending.as_mut().ok_or(StreamGone)?;
         sending.send_trailers(trailers).map_err(|_| StreamGone)
     }
+
+    fn finish_body(&mut self) -> Result<(), StreamGone> {
+        let sending = self.sending.as_mut().ok_or(StreamGone)?;
+        sending
+            .send_data(Chunk::end(), true)
+            .map_err(|_| StreamGone)
+    }
 }

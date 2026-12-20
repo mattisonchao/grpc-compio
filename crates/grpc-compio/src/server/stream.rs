@@ -14,7 +14,7 @@ use http::{HeaderMap, Response};
 use crate::codec::Chunk;
 
 /// Why a stream failed: the peer reset it, or the connection broke.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct StreamGone;
 
 /// The server side of one call's stream: the request body coming in, and the
@@ -42,6 +42,13 @@ pub(crate) trait ServerStream: 'static {
 
     /// Ends the response with trailers.
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone>;
+
+    /// Ends the response after its data, without trailers: for responses
+    /// whose status travels in the body, as grpc-web's does. Transports
+    /// that can't end a body without a header block send empty trailers.
+    fn finish_body(&mut self) -> Result<(), StreamGone> {
+        self.send_trailers(HeaderMap::new())
+    }
 
     /// The most metadata the client takes in one header block, if it said:
     /// its `SETTINGS_MAX_HEADER_LIST_SIZE`.

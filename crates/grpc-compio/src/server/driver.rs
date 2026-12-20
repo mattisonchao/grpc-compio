@@ -16,6 +16,7 @@ use http::Request;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::Instrument;
 
+use super::adapter::{Adapted, AdaptedStream, adapt};
 use super::builder::{CallSource, Config, CoreRoutes, PeerCerts, prepare, refuse_call, start_call};
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
@@ -379,6 +380,9 @@ struct PerConnection {
     drain: Option<Rc<DrainInner>>,
     /// The core the connection is steered to (`CONNECT core-K`), if any.
     steered: Option<CoreId>,
+    /// Whether TLS (ALPN) settled on HTTP/1.1: `None` when it didn't say.
+    #[cfg(feature = "http1")]
+    alpn_http1: Option<bool>,
 }
 
 /// The task of one accepted connection: CONNECT steering when the server
@@ -454,10 +458,13 @@ async fn connection_task(
         tracing::debug!(remote = ?info.remote, "refused by the connection gate");
         return;
     }
-    let conn = PerConnection {
+    #[cfg_attr(not(all(feature = "tls", feature = "http1")), allow(unused_mut))]
+    let mut conn = PerConnection {
         filter: admission.filter,
         drain: admission.drain,
         steered,
+        #[cfg(feature = "http1")]
+        alpn_http1: None,
     };
     #[cfg(feature = "tls")]
     let tls = match admission.tls {
@@ -470,8 +477,16 @@ async fn connection_task(
     #[cfg(feature = "tls")]
     if let Some(tls) = tls {
         info.auth = AuthInfo::TLS;
-        let handshake = rt::timeout(tls.timeout(), tls.accept(stream));
-        let (io, certs) = match goaway.until(handshake).await {
+        let accept = async {
+            #[cfg(feature = "http1")]
+            if config.accept_http1 {
+                return tls.accept_with_http1(stream).await;
+            }
+            let (io, certs) = tls.accept(stream).await?;
+            Ok::<_, io::Error>((io, certs, None))
+        };
+        let handshake = rt::timeout(tls.timeout(), accept);
+        let (io, certs, alpn_http1) = match goaway.until(handshake).await {
             None => {
                 tracing::debug!(reason = "the server is shutting down", "connection closed");
                 return;
@@ -491,6 +506,12 @@ async fn connection_task(
                 return;
             }
         };
+        #[cfg(feature = "http1")]
+        {
+            conn.alpn_http1 = alpn_http1;
+        }
+        #[cfg(not(feature = "http1"))]
+        let _: Option<bool> = alpn_http1;
         let security = Some(io.security());
         return run_connection(io, info, certs, security, conn, routes, config, goaway).await;
     }
@@ -571,7 +592,50 @@ async fn run_connection<I>(
 ) where
     I: AsyncRead + AsyncWrite + Unpin + 'static,
 {
-    let (io, closing) = linger::Shared::new(io);
+    #[cfg_attr(not(feature = "http1"), allow(unused_mut))]
+    let (mut io, closing) = linger::Shared::new(io);
+    #[cfg(feature = "http1")]
+    if config.accept_http1 {
+        use super::http1::{Prefixed, Protocol};
+
+        // TLS may have settled it (ALPN); otherwise the first bytes tell.
+        let known = match conn.alpn_http1 {
+            Some(true) => Some(Protocol::Http1),
+            Some(false) => Some(Protocol::Http2),
+            None => None,
+        };
+        let (protocol, prefix) = match known {
+            Some(protocol) => (protocol, bytes::BytesMut::new()),
+            None => {
+                let sniffed = rt::timeout(config.handshake_timeout, super::http1::sniff(&mut io));
+                match goaway.until(sniffed).await {
+                    Some(Ok(Ok(sniffed))) => sniffed,
+                    None | Some(Err(_)) | Some(Ok(Err(_))) => {
+                        tracing::debug!("connection closed before its protocol was known");
+                        linger::close(closing).await;
+                        return;
+                    }
+                }
+            }
+        };
+        match protocol {
+            Protocol::Http2 => {
+                let io = Prefixed::new(prefix, io);
+                run_h2(io, info, peer_certs, security, conn, routes, config, goaway).await;
+            }
+            Protocol::Http1 => {
+                let peer = super::http1::Peer {
+                    info,
+                    certs: peer_certs.as_ref(),
+                    socket: None,
+                    filter: conn.filter.as_deref(),
+                };
+                super::http1::serve(io, prefix, peer, &routes, &config, &goaway).await;
+            }
+        }
+        linger::close(closing).await;
+        return;
+    }
     run_h2(io, info, peer_certs, security, conn, routes, config, goaway).await;
     linger::close(closing).await;
 }
@@ -992,7 +1056,7 @@ struct Peer<'a> {
 /// connection has room.
 struct Checked {
     head: http::request::Parts,
-    stream: H2ServerStream,
+    stream: AdaptedStream<H2ServerStream>,
     content_type: http::HeaderValue,
     deadline: Option<Instant>,
     /// Counts it waiting on the core while it waits.
@@ -1015,10 +1079,13 @@ fn check_request(
     routes: &Rc<CoreRoutes>,
     config: &Config,
 ) -> Option<Checked> {
-    let (head, body) = request.into_parts();
-    let mut stream = H2ServerStream::new(body, respond)
+    let (mut head, body) = request.into_parts();
+    let stream = H2ServerStream::new(body, respond)
         .advertise(config.alt_svc.clone())
         .with_peer_header_limit(peer.header_limit.get());
+    let Adapted::Call(mut stream) = adapt(config.adapter.as_ref(), &mut head, stream) else {
+        return None;
+    };
     let (head, content_type, deadline) = prepare(head, &mut stream, peer.info, peer.certs, config)?;
     // The call filters decide before the call goes anywhere.
     if let Err(status) = routes.filter(peer.filter, &head) {
@@ -1091,7 +1158,7 @@ fn serve_request<G: 'static>(
 /// A call's head, stream, response content type and deadline.
 type CallParts = (
     http::request::Parts,
-    H2ServerStream,
+    AdaptedStream<H2ServerStream>,
     http::HeaderValue,
     Option<Instant>,
 );

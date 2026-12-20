@@ -10,6 +10,7 @@
 //! tonic's paths name the same types: `transport::Server` and
 //! `transport::server::Router`.
 
+pub(crate) mod adapter;
 pub(crate) mod builder;
 mod call;
 mod commands;
@@ -18,6 +19,8 @@ mod driver;
 pub(crate) mod gate;
 mod grpc;
 pub(crate) mod head;
+#[cfg(feature = "http1")]
+mod http1;
 pub(crate) mod http2;
 #[cfg(feature = "http3")]
 mod http3;
@@ -49,6 +52,7 @@ use std::future::Future;
 use bytes::Bytes;
 use http::HeaderMap;
 
+pub use self::adapter::{Adapt, BodyTranslator, HttpAdapter};
 pub use self::builder::{HandlerPanics, Router, Server};
 pub(crate) use self::call::{CallState, Outcome, drive, trailers_only};
 pub use self::gate::{

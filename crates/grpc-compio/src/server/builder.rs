@@ -98,6 +98,11 @@ pub(super) struct Config {
     pub(super) http3_core: Option<crate::routing::CoreId>,
     /// Decides per connection how to serve it.
     pub(super) gate: Option<Gate>,
+    /// Looks at each request before it is checked as gRPC.
+    pub(super) adapter: Option<super::adapter::Adapter>,
+    /// Whether plaintext connections may speak HTTP/1.1.
+    #[cfg(feature = "http1")]
+    pub(super) accept_http1: bool,
     /// Which core-routing settings were given, checked before serving.
     pub(super) routing: RoutingSettings,
 }
@@ -178,6 +183,9 @@ impl Default for Config {
             http3_steering: true,
             #[cfg(feature = "http3")]
             http3_core: None,
+            adapter: None,
+            #[cfg(feature = "http1")]
+            accept_http1: false,
             routing: RoutingSettings::default(),
         }
     }
@@ -712,6 +720,37 @@ impl Server {
         self
     }
 
+    /// Has `adapter` look at every request before the server checks it as
+    /// gRPC: it can turn a request in another HTTP shape (grpc-web, with
+    /// `grpc-compio-web`) into a call, or answer it itself. Setting it again
+    /// replaces it. See [`HttpAdapter`](super::HttpAdapter).
+    pub fn http_adapter(mut self, adapter: impl super::HttpAdapter) -> Self {
+        self.config.adapter = Some(super::adapter::Adapter(Rc::new(adapter)));
+        self
+    }
+
+    /// Lets connections speak HTTP/1.1 as well as HTTP/2, as tonic's
+    /// setting of the same name. Off by default. With TLS, ALPN offers
+    /// `http/1.1` after `h2` and the client's choice decides; without TLS
+    /// (or ALPN), the first bytes do.
+    ///
+    /// HTTP/1.1 carries only the requests the server's
+    /// [`http_adapter`](Self::http_adapter) translates, such as grpc-web
+    /// from browsers (`grpc-compio-web`); plain gRPC needs HTTP/2, so other
+    /// requests are answered `505 HTTP Version Not Supported`. A connection
+    /// serves one request at a time, in order, and keeps the connection
+    /// between them unless the client asks to close it. Calls run on the
+    /// core that accepted the connection, even with
+    /// [`route_by`](Self::route_by). An idle connection closes after the
+    /// [`handshake_timeout`](Self::handshake_timeout); a server shutting
+    /// down closes it once its call ends.
+    #[cfg(feature = "http1")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http1")))]
+    pub fn accept_http1(mut self, accept: bool) -> Self {
+        self.config.accept_http1 = accept;
+        self
+    }
+
     /// Adds a service and returns a router to add more and serve.
     pub fn add_service<S: NamedService + Service>(&mut self, service: S) -> Router {
         self.router().add_service(service)
@@ -1038,6 +1077,13 @@ impl Router {
     /// [`Layer`](crate::service::Layer).
     pub fn layer(mut self, layer: impl Layer) -> Self {
         self.routes.layers.push(layer);
+        self
+    }
+
+    /// Has `adapter` look at every request first: see
+    /// [`Server::http_adapter`].
+    pub fn http_adapter(mut self, adapter: impl super::HttpAdapter) -> Self {
+        self.config.adapter = Some(super::adapter::Adapter(Rc::new(adapter)));
         self
     }
 

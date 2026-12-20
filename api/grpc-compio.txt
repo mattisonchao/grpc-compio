@@ -2324,6 +2324,12 @@ pub fn grpc_compio::routing::Router::route(&self, &str, &grpc_compio::metadata::
 impl<F> grpc_compio::routing::Router for F where F: core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> grpc_compio::routing::Route + core::clone::Clone + 'static
 pub fn F::route(&self, &str, &grpc_compio::metadata::MetadataMap) -> grpc_compio::routing::Route
 pub mod grpc_compio::server
+#[non_exhaustive] pub enum grpc_compio::server::Adapt
+pub grpc_compio::server::Adapt::Pass
+pub grpc_compio::server::Adapt::Respond(http::response::Response<bytes::bytes::Bytes>)
+pub grpc_compio::server::Adapt::Translate(alloc::boxed::Box<dyn grpc_compio::server::BodyTranslator>)
+impl core::fmt::Debug for grpc_compio::server::Adapt
+pub fn grpc_compio::server::Adapt::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum grpc_compio::server::HandlerPanics
 pub grpc_compio::server::HandlerPanics::Answer
 pub grpc_compio::server::HandlerPanics::Propagate
@@ -2528,6 +2534,7 @@ pub fn grpc_compio::server::Router::add_routes(self, grpc_compio::server::Routes
 pub fn grpc_compio::server::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
 pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
+pub fn grpc_compio::server::Router::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
 pub fn grpc_compio::server::Router::layer(self, impl grpc_compio::service::Layer) -> Self
 pub async fn grpc_compio::server::Router::serve(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
 pub async fn grpc_compio::server::Router::serve_with_incoming<S, C>(self, S) -> core::result::Result<(), grpc_compio::transport::Error> where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::server::Accepted>
@@ -2572,6 +2579,7 @@ impl core::fmt::Debug for grpc_compio::server::RoutesBuilder
 pub fn grpc_compio::server::RoutesBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Server
 impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::accept_http1(self, bool) -> Self
 pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_routes(&mut self, grpc_compio::server::Routes) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
@@ -2596,6 +2604,7 @@ pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::con
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
+pub fn grpc_compio::server::Server::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
 pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Layer) -> Self
@@ -2625,6 +2634,12 @@ impl core::default::Default for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::default() -> Self
 impl core::fmt::Debug for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub trait grpc_compio::server::BodyTranslator: core::marker::Send + 'static
+pub fn grpc_compio::server::BodyTranslator::request_data(&mut self, bytes::bytes::Bytes) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status>
+pub fn grpc_compio::server::BodyTranslator::request_end(&mut self) -> core::result::Result<(), grpc_compio::Status>
+pub fn grpc_compio::server::BodyTranslator::response_data(&mut self, bytes::bytes::Bytes) -> bytes::bytes::Bytes
+pub fn grpc_compio::server::BodyTranslator::response_head(&mut self, &mut http::response::Parts, bool)
+pub fn grpc_compio::server::BodyTranslator::response_trailers(&mut self, http::header::map::HeaderMap) -> bytes::bytes::Bytes
 pub trait grpc_compio::server::CallFilter: 'static
 pub fn grpc_compio::server::CallFilter::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
 impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status> + 'static> grpc_compio::server::CallFilter for F
@@ -2633,6 +2648,8 @@ pub trait grpc_compio::server::ConnectionGate: 'static
 pub fn grpc_compio::server::ConnectionGate::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
 impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission + 'static> grpc_compio::server::ConnectionGate for F
 pub fn F::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
+pub trait grpc_compio::server::HttpAdapter: 'static
+pub fn grpc_compio::server::HttpAdapter::adapt(&self, &mut http::request::Parts) -> grpc_compio::server::Adapt
 pub trait grpc_compio::server::NamedService
 pub const grpc_compio::server::NamedService::NAME: &'static str
 impl<S: grpc_compio::server::NamedService, I> grpc_compio::server::NamedService for grpc_compio::service::InterceptedService<S, I>
@@ -2800,6 +2817,12 @@ pub use grpc_compio::transport::CertificateDer
 pub use grpc_compio::transport::ReadBuf
 pub use grpc_compio::transport::rustls
 pub mod grpc_compio::transport::server
+#[non_exhaustive] pub enum grpc_compio::transport::server::Adapt
+pub grpc_compio::transport::server::Adapt::Pass
+pub grpc_compio::transport::server::Adapt::Respond(http::response::Response<bytes::bytes::Bytes>)
+pub grpc_compio::transport::server::Adapt::Translate(alloc::boxed::Box<dyn grpc_compio::server::BodyTranslator>)
+impl core::fmt::Debug for grpc_compio::server::Adapt
+pub fn grpc_compio::server::Adapt::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum grpc_compio::transport::server::HandlerPanics
 pub grpc_compio::transport::server::HandlerPanics::Answer
 pub grpc_compio::transport::server::HandlerPanics::Propagate
@@ -3004,6 +3027,7 @@ pub fn grpc_compio::server::Router::add_routes(self, grpc_compio::server::Routes
 pub fn grpc_compio::server::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
 pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
+pub fn grpc_compio::server::Router::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
 pub fn grpc_compio::server::Router::layer(self, impl grpc_compio::service::Layer) -> Self
 pub async fn grpc_compio::server::Router::serve(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
 pub async fn grpc_compio::server::Router::serve_with_incoming<S, C>(self, S) -> core::result::Result<(), grpc_compio::transport::Error> where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::server::Accepted>
@@ -3048,6 +3072,7 @@ impl core::fmt::Debug for grpc_compio::server::RoutesBuilder
 pub fn grpc_compio::server::RoutesBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Server
 impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::accept_http1(self, bool) -> Self
 pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_routes(&mut self, grpc_compio::server::Routes) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
@@ -3072,6 +3097,7 @@ pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::con
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
+pub fn grpc_compio::server::Server::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
 pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Layer) -> Self
@@ -3101,6 +3127,12 @@ impl core::default::Default for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::default() -> Self
 impl core::fmt::Debug for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub trait grpc_compio::transport::server::BodyTranslator: core::marker::Send + 'static
+pub fn grpc_compio::transport::server::BodyTranslator::request_data(&mut self, bytes::bytes::Bytes) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status>
+pub fn grpc_compio::transport::server::BodyTranslator::request_end(&mut self) -> core::result::Result<(), grpc_compio::Status>
+pub fn grpc_compio::transport::server::BodyTranslator::response_data(&mut self, bytes::bytes::Bytes) -> bytes::bytes::Bytes
+pub fn grpc_compio::transport::server::BodyTranslator::response_head(&mut self, &mut http::response::Parts, bool)
+pub fn grpc_compio::transport::server::BodyTranslator::response_trailers(&mut self, http::header::map::HeaderMap) -> bytes::bytes::Bytes
 pub trait grpc_compio::transport::server::CallFilter: 'static
 pub fn grpc_compio::transport::server::CallFilter::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
 impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status> + 'static> grpc_compio::server::CallFilter for F
@@ -3109,6 +3141,8 @@ pub trait grpc_compio::transport::server::ConnectionGate: 'static
 pub fn grpc_compio::transport::server::ConnectionGate::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
 impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission + 'static> grpc_compio::server::ConnectionGate for F
 pub fn F::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
+pub trait grpc_compio::transport::server::HttpAdapter: 'static
+pub fn grpc_compio::transport::server::HttpAdapter::adapt(&self, &mut http::request::Parts) -> grpc_compio::server::Adapt
 pub trait grpc_compio::transport::server::NamedService
 pub const grpc_compio::transport::server::NamedService::NAME: &'static str
 impl<S: grpc_compio::server::NamedService, I> grpc_compio::server::NamedService for grpc_compio::service::InterceptedService<S, I>
@@ -3338,6 +3372,7 @@ impl grpc_compio::transport::ServerNameCheck for grpc_compio::transport::SanMatc
 pub fn grpc_compio::transport::SanMatchers::check(&self, &grpc_compio::transport::SubjectAltNames) -> bool
 pub struct grpc_compio::transport::Server
 impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::accept_http1(self, bool) -> Self
 pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_routes(&mut self, grpc_compio::server::Routes) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
@@ -3362,6 +3397,7 @@ pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::con
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
+pub fn grpc_compio::server::Server::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
 pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Layer) -> Self

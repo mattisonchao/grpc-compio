@@ -1153,6 +1153,7 @@ dependencies = [
  "h2",
  "hickory-proto",
  "http",
+ "httparse",
  "libc",
  "percent-encoding",
  "prost",

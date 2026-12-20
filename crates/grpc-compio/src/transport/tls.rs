@@ -502,7 +502,46 @@ impl ServerTls {
         let certs = session.peer_certificates().map(owned_chain);
         Ok((TlsIo { inner: stream }, certs))
     }
+
+    /// The handshake of a server that takes HTTP/1.1 as well: ALPN offers
+    /// `http/1.1` after the configured protocols. Says which protocol the
+    /// client picked: `Some(true)` for HTTP/1.1, `Some(false)` for HTTP/2,
+    /// `None` when it picked none (the first bytes tell). A client that
+    /// picked something else is refused.
+    #[cfg(feature = "http1")]
+    pub(crate) async fn accept_with_http1<I>(
+        &self,
+        io: I,
+    ) -> io::Result<(
+        TlsIo<tokio_rustls::server::TlsStream<I>>,
+        Option<PeerCerts>,
+        Option<bool>,
+    )>
+    where
+        I: AsyncRead + AsyncWrite + Unpin,
+    {
+        // A copy per connection, as the configuration can be reloaded.
+        let mut config = ServerConfig::clone(&self.source.current());
+        config.alpn_protocols.push(ALPN_HTTP1.to_vec());
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let stream = acceptor.accept(io).await?;
+        let session = stream.get_ref().1;
+        let http1 = match session.alpn_protocol() {
+            None => None,
+            Some(ALPN_HTTP1) => Some(true),
+            selected => {
+                require_h2(selected)?;
+                Some(false)
+            }
+        };
+        let certs = session.peer_certificates().map(owned_chain);
+        Ok((TlsIo { inner: stream }, certs, http1))
+    }
 }
+
+/// ALPN's name for HTTP/1.1.
+#[cfg(feature = "http1")]
+const ALPN_HTTP1: &[u8] = b"http/1.1";
 
 /// A certificate chain the peer sent, kept past its TLS session.
 pub(crate) fn owned_chain(chain: &[CertificateDer<'_>]) -> PeerCerts {

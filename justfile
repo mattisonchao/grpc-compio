@@ -9,7 +9,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # the hooks compio-sim needs.
 sim_flags := "--cfg compio_sim"
 # Simulated runs build every optional feature.
-sim_features := "grpc-compio/tls,grpc-compio/tls-webpki-roots,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3,grpc-compio/dns-records"
+sim_features := "grpc-compio/tls,grpc-compio/tls-webpki-roots,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3,grpc-compio/dns-records,grpc-compio/http1"
 
 # The cargo profile of the compio-sim test runs (Cargo.toml: opt-level 1, debug
 # assertions on). Left out when the arguments pick a profile themselves, as the

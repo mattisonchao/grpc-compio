@@ -572,6 +572,10 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
         self.inner.send_trailers(trailers)
     }
 
+    fn finish_body(&mut self) -> Result<(), StreamGone> {
+        self.inner.finish_body()
+    }
+
     fn peer_header_limit(&self) -> Option<u32> {
         self.inner.peer_header_limit()
     }
@@ -609,6 +613,10 @@ impl ServerStream for Box<dyn ServerStream + Send> {
 
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
         (**self).send_trailers(trailers)
+    }
+
+    fn finish_body(&mut self) -> Result<(), StreamGone> {
+        (**self).finish_body()
     }
 
     fn peer_header_limit(&self) -> Option<u32> {

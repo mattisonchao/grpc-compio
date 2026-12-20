@@ -31,6 +31,7 @@ use crate::codec::Chunk;
 use crate::request::ConnectInfo;
 use crate::routing::CoreId;
 use crate::rt;
+use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
     CallSource, Config, CoreRoutes, PeerCerts, Router, prepare, refuse_call, start_call,
 };
@@ -564,7 +565,10 @@ async fn start_request(
     let mut stream = H3ServerStream::new(send, recv, window, gone, stopped);
     // The call counts as open on its connection until its response is out.
     stream.hold_until_sent(open);
-    let (head, ()) = request.into_parts();
+    let (mut head, ()) = request.into_parts();
+    let Adapted::Call(mut stream) = adapt(shared.config.adapter.as_ref(), &mut head, stream) else {
+        return;
+    };
     let Some((mut head, content_type, deadline)) = prepare(
         head,
         &mut stream,

@@ -135,7 +135,6 @@ impl Chunk {
     }
 
     /// Nothing: ends a stream without sending more.
-    #[cfg(any(feature = "client", test))]
     pub(crate) fn end() -> Self {
         Chunk::raw(Bytes::new())
     }
