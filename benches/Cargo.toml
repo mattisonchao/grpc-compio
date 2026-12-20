@@ -28,6 +28,10 @@ name = "compio-client"
 path = "src/bin/compio_client.rs"
 
 [[bin]]
+name = "bench-compare"
+path = "src/bin/bench_compare.rs"
+
+[[bin]]
 name = "qps-worker"
 path = "src/bin/qps_worker.rs"
 
@@ -44,8 +48,10 @@ required-features = ["tonic"]
 [dependencies]
 futures-channel.workspace = true
 futures-util.workspace = true
-grpc-compio = { workspace = true, features = ["default"] }
+grpc-compio = { workspace = true, features = ["default", "http3"] }
 hdrhistogram.workspace = true
+# The HTTP/3 server's self-signed certificate.
+rcgen.workspace = true
 prost.workspace = true
 prost-types.workspace = true
 tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "net", "time"] }

@@ -97,6 +97,7 @@ async fn worker(mut client: BenchClient<Channel>, options: Options, window: Wind
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::from_args()?;
+    options.h2_without_routing("tonic")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(options.threads)
         .enable_all()

@@ -176,6 +176,7 @@ dependencies = [
  "prost",
  "prost-types",
  "protoc-bin-vendored",
+ "rcgen",
  "tokio",
  "tonic",
  "tonic-prost",

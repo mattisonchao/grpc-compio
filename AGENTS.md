@@ -14,7 +14,7 @@ All tasks run through [`just`](https://github.com/casey/just); `just` lists them
 | `just sim-shard <first> <seeds> [args]` | Seeds `first..first+seeds` on compio-sim, each run twice (`COMPIO_SIM_CHECK_DETERMINISM=0`: once); CI's deep run, sharded, runs each seed once (add `--release` for many seeds) |
 | `just lint`, `just sim-lint`, `just doc`, `just fmt` | The individual checks |
 | `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
-| `just bench` | Benchmarks against tonic; performance changes report numbers before and after |
+| `just bench` | Benchmarks against tonic; performance changes report numbers before and after (`just bench-regress` compares two builds) |
 | `just style` | Style-guide findings (report-only for now; see [Style](#style)) |
 | `just module-files` | Checks that `lib.rs` and `mod.rs` files hold declarations only (part of `just check`; see [Style](#style)) |
 | `just release-check` | A release, locally: the full check, interop and packaging. CI runs the deep simulator run (1024 seeds, `just sim-shard`) on every push to main or a release branch, and a release publishes only a commit whose CI passed |

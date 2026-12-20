@@ -187,6 +187,12 @@ bench-qps *args:
     cargo build --release -p benches --bin qps-worker
     benches/qps/run.sh {{args}}
 
+# Compare two builds of the benchmark binaries (directories holding
+# compio-server, compio-client and, in the head one, bench-compare) in paired
+# rounds, and flag regressions.
+bench-regress base head:
+    benches/regress.sh {{base}} {{head}}
+
 # Check that every published crate packages and builds.
 publish-check:
     cargo publish --dry-run --workspace

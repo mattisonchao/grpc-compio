@@ -7,13 +7,17 @@
 //! `benches/run.sh` turns into `benches/RESULTS.md`.
 //!
 //! [`qps`] is a worker for gRPC's own benchmark driver (`qps_json_driver`).
+//! [`compare`] turns paired runs of two builds into a regression verdict
+//! (`benches/regress.sh`).
 
+pub mod compare;
 // The worker runs real processes against C++'s driver: the real runtime only.
 pub mod qps;
 // Used by the worker's generated protos only.
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
@@ -56,6 +60,106 @@ impl fmt::Display for Rpc {
     }
 }
 
+/// The protocol a workload runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    /// HTTP/2 over TCP, in cleartext.
+    H2,
+    /// HTTP/3 over QUIC (TLS 1.3, with a self-signed certificate).
+    H3,
+}
+
+impl FromStr for Transport {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "h2" => Ok(Transport::H2),
+            "h3" => Ok(Transport::H3),
+            _ => Err(format!("unknown transport {s:?} (h2 or h3)")),
+        }
+    }
+}
+
+impl fmt::Display for Transport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Transport::H2 => "h2",
+            Transport::H3 => "h3",
+        })
+    }
+}
+
+/// How calls find their core (grpc-compio only; see `grpc_compio::routing`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Routing {
+    /// No core routing: each call runs on the core that accepted its
+    /// connection.
+    None,
+    /// The server routes each call by its `bench-key` to the key's owner
+    /// core, and a plain client sends it wherever its connection landed, so
+    /// most calls hop between server cores.
+    Hop,
+    /// The same server, with a `CoreAwareChannel` client that steers each
+    /// key's calls to its owner core: no hops once the channel has learned
+    /// where each key lives.
+    Steer,
+}
+
+impl FromStr for Routing {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "none" => Ok(Routing::None),
+            "hop" => Ok(Routing::Hop),
+            "steer" => Ok(Routing::Steer),
+            _ => Err(format!("unknown routing {s:?} (none, hop or steer)")),
+        }
+    }
+}
+
+impl fmt::Display for Routing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Routing::None => "none",
+            Routing::Hop => "hop",
+            Routing::Steer => "steer",
+        })
+    }
+}
+
+/// The metadata key that carries a call's routing key.
+pub const KEY_HEADER: &str = "bench-key";
+
+/// The core-routing router the benchmark server and the steering client
+/// share: the `bench-key` header's number is the key; a call without one
+/// runs where it arrived.
+pub fn key_router(
+    _path: &str,
+    metadata: &grpc_compio::metadata::MetadataMap,
+) -> grpc_compio::routing::Route {
+    use grpc_compio::routing::{Route, RouteKey};
+    match metadata
+        .get(KEY_HEADER)
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+    {
+        Some(key) => Route::Key(RouteKey::from(key)),
+        None => Route::Here,
+    }
+}
+
+/// Key `k` lives on core `k % cores`.
+#[derive(Debug, Clone, Copy)]
+pub struct ModuloPlacement(pub u32);
+
+impl grpc_compio::routing::Placement for ModuloPlacement {
+    fn lookup(&self, key: grpc_compio::routing::RouteKey) -> grpc_compio::routing::Lookup {
+        use grpc_compio::routing::{CoreId, Lookup};
+        Lookup::Core(CoreId::new((key.get() % u64::from(self.0)) as u32))
+    }
+}
+
 /// Command-line options shared by the servers and clients.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -73,6 +177,16 @@ pub struct Options {
     pub duration: Duration,
     /// How long to run before measuring (client only).
     pub warmup: Duration,
+    /// HTTP/2 or HTTP/3 (grpc-compio only).
+    pub transport: Transport,
+    /// Core routing (grpc-compio only).
+    pub routing: Routing,
+    /// Client: connections per client core (default 1). More connections
+    /// show the server's memory per connection.
+    pub connections: usize,
+    /// Where the HTTP/3 server writes its certificate (`cert.pem`) and the
+    /// client reads it.
+    pub tls_dir: PathBuf,
 }
 
 impl Options {
@@ -91,6 +205,10 @@ impl Options {
             concurrency: 1,
             duration: Duration::from_secs(2),
             warmup: Duration::from_millis(500),
+            transport: Transport::H2,
+            routing: Routing::None,
+            connections: 1,
+            tls_dir: std::env::temp_dir().join("grpc-compio-bench-tls"),
         };
         let mut args = args.into_iter();
         while let Some(name) = args.next() {
@@ -104,11 +222,15 @@ impl Options {
                 "--concurrency" => options.concurrency = value.parse().map_err(|e| bad(&e))?,
                 "--duration" => options.duration = secs(&value).map_err(|e| bad(&e))?,
                 "--warmup" => options.warmup = secs(&value).map_err(|e| bad(&e))?,
+                "--transport" => options.transport = value.parse().map_err(|e| bad(&e))?,
+                "--routing" => options.routing = value.parse().map_err(|e| bad(&e))?,
+                "--connections" => options.connections = value.parse().map_err(|e| bad(&e))?,
+                "--tls-dir" => options.tls_dir = value.into(),
                 _ => return Err(format!("unknown option {name}")),
             }
         }
-        if options.threads == 0 || options.concurrency == 0 {
-            return Err("--threads and --concurrency must be at least 1".into());
+        if options.threads == 0 || options.concurrency == 0 || options.connections == 0 {
+            return Err("--threads, --concurrency and --connections must be at least 1".into());
         }
         Ok(options)
     }
@@ -123,6 +245,43 @@ impl Options {
     pub fn workers_on(&self, core: usize) -> usize {
         let threads = self.client_threads();
         self.concurrency / threads + usize::from(core < self.concurrency % threads)
+    }
+
+    /// The first worker of client core `core`, counting over all cores: a
+    /// worker's number is also its routing key, so keys spread evenly over
+    /// the server cores.
+    pub fn first_worker_on(&self, core: usize) -> usize {
+        (0..core).map(|c| self.workers_on(c)).sum()
+    }
+
+    /// Fails unless these are the h2 options without core routing, for
+    /// `framework`'s binaries, which have neither.
+    pub fn h2_without_routing(&self, framework: &str) -> Result<(), String> {
+        if self.transport != Transport::H2 || self.routing != Routing::None {
+            return Err(format!(
+                "{framework} runs h2 without core routing only (got {} with routing {})",
+                self.transport, self.routing
+            ));
+        }
+        Ok(())
+    }
+
+    /// The certificate file of the HTTP/3 server.
+    pub fn cert_path(&self) -> PathBuf {
+        self.tls_dir.join("cert.pem")
+    }
+
+    /// The workload's name in result lines: the RPC kind, with the
+    /// transport and routing when they aren't the defaults.
+    pub fn workload(&self) -> String {
+        let mut name = self.rpc.to_string();
+        if self.transport != Transport::H2 {
+            name = format!("{name}/{}", self.transport);
+        }
+        if self.routing != Routing::None {
+            name = format!("{name}/{}", self.routing);
+        }
+        name
     }
 }
 
@@ -210,7 +369,7 @@ impl Recorder {
         let us = |q: f64| self.histogram.value_at_quantile(q) as f64 / 1_000.0;
         format!(
             "RESULT\t{framework}\t{}\t{}\t{}\t{:.0}\t{:.1}\t{:.1}\t{:.1}\t{}",
-            options.rpc,
+            options.workload(),
             options.size,
             options.concurrency,
             self.histogram.len() as f64 / secs,
@@ -309,6 +468,69 @@ mod tests {
         assert!(parse(&["--rpc", "bidi"]).is_err());
         assert!(parse(&["--size"]).is_err());
         assert!(parse(&["--concurrency", "0"]).is_err());
+        assert!(parse(&["--connections", "0"]).is_err());
+        assert!(parse(&["--bogus", "1"]).is_err());
+        assert_eq!(
+            (o.transport, o.routing, o.connections),
+            (Transport::H2, Routing::None, 1)
+        );
+        assert_eq!(o.workload(), "ping-pong");
+    }
+
+    #[test]
+    fn parses_transport_and_routing() {
+        let o = parse(&[
+            "--transport",
+            "h3",
+            "--routing",
+            "steer",
+            "--connections",
+            "4",
+            "--tls-dir",
+            "/x",
+        ])
+        .unwrap();
+        assert_eq!(
+            (o.transport, o.routing, o.connections),
+            (Transport::H3, Routing::Steer, 4)
+        );
+        assert_eq!(o.cert_path(), PathBuf::from("/x/cert.pem"));
+        assert_eq!(o.workload(), "unary/h3/steer");
+        assert!(o.h2_without_routing("tonic").is_err());
+        assert!(parse(&[]).unwrap().h2_without_routing("tonic").is_ok());
+        assert_eq!(
+            parse(&["--routing", "hop"]).unwrap().workload(),
+            "unary/hop"
+        );
+        assert_eq!(
+            parse(&["--routing", "none"]).unwrap().routing,
+            Routing::None
+        );
+        assert_eq!(
+            parse(&["--transport", "h2"]).unwrap().transport,
+            Transport::H2
+        );
+        assert!(parse(&["--transport", "h1"]).is_err());
+        assert!(parse(&["--routing", "x"]).is_err());
+        for s in ["unary", "server-stream", "ping-pong"] {
+            assert_eq!(s.parse::<Rpc>().unwrap().to_string(), s);
+        }
+    }
+
+    #[test]
+    fn routes_by_the_key_header() {
+        use grpc_compio::metadata::MetadataMap;
+        use grpc_compio::routing::{Lookup, Placement, Route, RouteKey};
+        let mut metadata = MetadataMap::new();
+        assert!(matches!(key_router("/p", &metadata), Route::Here));
+        metadata.insert(KEY_HEADER, "7".parse().unwrap());
+        assert!(matches!(key_router("/p", &metadata), Route::Key(k) if k.get() == 7));
+        metadata.insert(KEY_HEADER, "x".parse().unwrap());
+        assert!(matches!(key_router("/p", &metadata), Route::Here));
+        match ModuloPlacement(3).lookup(RouteKey::from(7)) {
+            Lookup::Core(core) => assert_eq!(core.get(), 1),
+            _ => panic!("modulo placement always names a core"),
+        }
     }
 
     #[test]
@@ -317,6 +539,8 @@ mod tests {
         assert_eq!(o.client_threads(), 3);
         let workers: Vec<_> = (0..3).map(|c| o.workers_on(c)).collect();
         assert_eq!(workers, [6, 5, 5]);
+        let firsts: Vec<_> = (0..3).map(|c| o.first_worker_on(c)).collect();
+        assert_eq!(firsts, [0, 6, 11]);
         let o = parse(&["--threads", "8", "--concurrency", "1"]).unwrap();
         assert_eq!(o.client_threads(), 1);
         assert_eq!(o.workers_on(0), 1);

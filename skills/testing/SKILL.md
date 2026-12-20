@@ -147,3 +147,7 @@ The matrix covers unary and every streaming kind, empty and large messages, meta
 ## Benchmarks
 
 `just bench` runs `benches/run.sh`: unary, server streaming and ping-pong at several message sizes and concurrencies, against tonic on the same machine, and writes [benches/RESULTS.md](../../benches/RESULTS.md) (QPS, p50/p99/p999 latency, server peak memory). Tune it with environment variables such as `THREADS=4`, `DURATION=1`, `RPCS="unary ping-pong"`, `SIZES`, `CONCURRENCY` and `FRAMEWORKS`.
+
+The grpc-compio binaries also take `--transport h3` (HTTP/3, with a self-signed certificate the server writes to `--tls-dir`), `--routing hop|steer` (core routing by a `bench-key` header: `hop` with a plain `Channel`, so most calls hop between server cores, `steer` with a `CoreAwareChannel`) and `--connections N` (channels per client core, for memory per connection).
+
+`just bench-regress BASE_BIN HEAD_BIN` runs `benches/regress.sh`, which compares two builds of `compio-server` and `compio-client` in paired, interleaved rounds on one machine (`ROUNDS=8` by default). It flags a workload when the median head/base ratio is past the threshold (throughput 10% lower, or p99 25% higher) and a one-sided sign test over the rounds agrees (p <= 0.05: at least 7 of 8 rounds worse). Pairing inside a round cancels most of a shared machine's drift. Still, on a loaded machine, read the spread of an A/A run (the same build on both sides) before trusting a verdict.
