@@ -32,6 +32,16 @@ base64 = "0.23"
 bytes = "1"
 compio = { version = "0.19.2", default-features = false, features = ["runtime", "net", "time"] }
 compio-io = { version = "0.10.1", features = ["compat"] }
+# Simulated builds (`--cfg compio_sim`) only: compio 0.19.2 with the hooks
+# compio-sim needs, as the interim compio-dst crates, and compio-sim on them.
+# The compio-dst crates keep compio's library names (`compio`, `compio_io`),
+# so the code is the same in both builds. Members take `compio`/`compio-io`
+# under `cfg(not(compio_sim))` and these under `cfg(compio_sim)`; once compio
+# ships the hooks, only these manifests change.
+compio-dst = { version = "=0.19.2-dst.1", default-features = false, features = ["runtime", "net", "time"] }
+compio-dst-io = { version = "=0.10.1-dst.1", features = ["compat"] }
+compio-sim = { version = "=0.1.0", default-features = false }
+fastrand = "2"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-channel = "0.3"
 futures-core = "0.3"
@@ -76,7 +86,7 @@ tonic-prost-build = "0.14"
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(grpc_compio_sim)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(grpc_compio_sim)", "cfg(compio_sim)"] }
 
 [workspace.lints.clippy]
 dbg_macro = "warn"

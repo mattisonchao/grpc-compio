@@ -23,8 +23,8 @@ client = ["dep:serde_json"]
 server = ["dep:serde_json"]
 # compio drivers. With both on Linux, compio uses io_uring and falls back to
 # polling where io_uring is unavailable. macOS uses polling (kqueue).
-io-uring = ["compio/io-uring"]
-polling = ["compio/polling"]
+io-uring = ["compio/io-uring", "compio-dst/io-uring"]
+polling = ["compio/polling", "compio-dst/polling"]
 # The protobuf codec, on prost.
 prost = ["dep:prost"]
 # TLS on rustls (ring provider), with ALPN `h2`; x509-parser reads client
@@ -46,7 +46,7 @@ deflate = ["dep:flate2"]
 zstd = ["dep:zstd"]
 # gRPC over HTTP/3 (QUIC on compio-quic and h3, gRFC G2), with the
 # TLS of the `tls` feature.
-http3 = ["tls", "compio/h3", "compio/ring"]
+http3 = ["tls", "compio/h3", "compio/ring", "compio-dst/h3", "compio-dst/ring"]
 
 [dependencies]
 base64.workspace = true
@@ -74,9 +74,21 @@ zstd = { workspace = true, optional = true }
 
 # The real runtime. Builds with `--cfg grpc_compio_sim` use the deterministic
 # runtime instead (src/rt/sim).
-[target.'cfg(not(grpc_compio_sim))'.dependencies]
+[target.'cfg(not(any(grpc_compio_sim, compio_sim)))'.dependencies]
 compio.workspace = true
 compio-io.workspace = true
+futures-io.workspace = true
+libc.workspace = true
+
+# compio-sim (`--cfg compio_sim`): the same compio release with the hooks
+# compio-sim needs (compio-dst, whose libraries are still `compio` and
+# `compio_io`), and compio-sim itself.
+[target.'cfg(compio_sim)'.dependencies]
+compio-dst = { workspace = true, features = ["fs"] }
+compio-dst-io.workspace = true
+compio-sim.workspace = true
+# h3 draws GREASE values from fastrand; `rt::test` seeds it from the run.
+fastrand.workspace = true
 futures-io.workspace = true
 libc.workspace = true
 

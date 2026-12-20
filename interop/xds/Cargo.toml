@@ -13,7 +13,6 @@ name = "xds-interop"
 path = "src/main.rs"
 
 [dependencies]
-compio = { workspace = true, features = ["macros"] }
 grpc-compio = { workspace = true, features = ["default", "tls"] }
 grpc-compio-channelz.workspace = true
 grpc-compio-rls.workspace = true
@@ -26,3 +25,10 @@ grpc-compio-build.workspace = true
 
 [lints]
 workspace = true
+
+# compio, or the same release with compio-sim's hooks under `--cfg compio_sim`.
+[target.'cfg(not(compio_sim))'.dependencies]
+compio = { workspace = true, features = ["macros"] }
+
+[target.'cfg(compio_sim)'.dependencies]
+compio-dst = { workspace = true, features = ["macros"] }

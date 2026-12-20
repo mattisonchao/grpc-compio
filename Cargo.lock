@@ -167,6 +167,7 @@ name = "benches"
 version = "0.7.0"
 dependencies = [
  "compio",
+ "compio-dst",
  "futures-channel",
  "futures-util",
  "grpc-compio",
@@ -338,6 +339,212 @@ dependencies = [
 ]
 
 [[package]]
+name = "compio-dst"
+version = "0.19.2-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59c58dcd96680f090c899ccbbe72b39e7038433c5e1245630c6f5b28ae6c261"
+dependencies = [
+ "compio-buf",
+ "compio-dst-driver",
+ "compio-dst-fs",
+ "compio-dst-io",
+ "compio-dst-macros",
+ "compio-dst-net",
+ "compio-dst-quic",
+ "compio-dst-runtime",
+ "compio-dst-tls",
+ "compio-dst-ws",
+ "compio-log",
+]
+
+[[package]]
+name = "compio-dst-driver"
+version = "0.12.6-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "855ab2dc68927ca25c72bd88109f39bd4baf15fe61666a0d8762c4631951e31a"
+dependencies = [
+ "bitflags",
+ "cfg_aliases",
+ "compio-buf",
+ "compio-log",
+ "compio-send-wrapper",
+ "crossbeam-queue",
+ "flume",
+ "futures-util",
+ "io-uring",
+ "libc",
+ "linux-raw-sys",
+ "mod_use",
+ "once_cell",
+ "pastey",
+ "polling",
+ "rustix",
+ "smallvec",
+ "socket2",
+ "synchrony",
+ "thin-cell",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "compio-dst-executor"
+version = "0.1.4-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3ed80584945676a6ffe5830fac9d6ece0c022f773c03552a01ff107dda3444a"
+dependencies = [
+ "compio-log",
+ "compio-send-wrapper",
+ "crossbeam-queue",
+ "loom",
+ "slotmap",
+]
+
+[[package]]
+name = "compio-dst-fs"
+version = "0.12.1-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8df561cd6d86a502b870c0000e70d16e08a3c0d7adf56afe1fbc3ec0255794ff"
+dependencies = [
+ "cfg_aliases",
+ "compio-buf",
+ "compio-dst-driver",
+ "compio-dst-io",
+ "compio-dst-runtime",
+ "futures-util",
+ "libc",
+ "pin-project-lite",
+ "rustix",
+ "widestring",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "compio-dst-io"
+version = "0.10.1-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b7a8f6bd5853bd70a66edf9656085f31bcbca91c0215c95500968fe66a2c609"
+dependencies = [
+ "bytemuck",
+ "compio-buf",
+ "futures-util",
+ "libc",
+ "pastey",
+ "pin-project-lite",
+ "rustix",
+ "synchrony",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "compio-dst-macros"
+version = "0.2.1-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ebb0c385c8149aa3729015671ce012d4927309ed4399a185f3f66ff656676f9b"
+dependencies = [
+ "darling",
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "compio-dst-net"
+version = "0.12.5-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df6e7abd7c2763c6ec99756d0fc4288243383cd9eeb7770b9dee05aa0692a05f"
+dependencies = [
+ "compio-buf",
+ "compio-dst-driver",
+ "compio-dst-io",
+ "compio-dst-runtime",
+ "either",
+ "futures-util",
+ "libc",
+ "once_cell",
+ "pin-project-lite",
+ "socket2",
+ "synchrony",
+ "widestring",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "compio-dst-quic"
+version = "0.8.2-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2d7f9b7b8983ad9ca4eb04ae175a9c4bb12752a869bfbf933fabd842abf80ce"
+dependencies = [
+ "cfg_aliases",
+ "compio-buf",
+ "compio-dst-io",
+ "compio-dst-net",
+ "compio-dst-runtime",
+ "compio-log",
+ "flume",
+ "futures-util",
+ "h3",
+ "h3-datagram",
+ "libc",
+ "quinn-proto",
+ "rustc-hash",
+ "rustls",
+ "synchrony",
+ "thiserror",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "compio-dst-runtime"
+version = "0.12.6-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c60f0fa65d3ede1e0017bb8322604ec5b138146577fabbed349021261d7a5c49"
+dependencies = [
+ "compio-buf",
+ "compio-dst-driver",
+ "compio-dst-executor",
+ "compio-dst-io",
+ "compio-log",
+ "compio-send-wrapper",
+ "futures-util",
+ "libc",
+ "pin-project-lite",
+ "scoped-tls",
+ "synchrony",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "compio-dst-tls"
+version = "0.10.0-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "937f98e6d52ab1c92fc325ca1d6bb3a8926988501fca3cfb7bad590ea42accd9"
+dependencies = [
+ "compio-buf",
+ "compio-dst-io",
+ "futures-rustls",
+ "futures-util",
+ "rustls",
+]
+
+[[package]]
+name = "compio-dst-ws"
+version = "0.4.0-dst.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3595b9ad3fa7930244365cf190ea1c1c6dd6f8b8b5ac00501d161a9272998f41"
+dependencies = [
+ "async-tungstenite",
+ "compio-buf",
+ "compio-dst-io",
+ "compio-dst-net",
+ "compio-dst-tls",
+ "compio-log",
+ "futures-util",
+ "pin-project-lite",
+ "tungstenite",
+]
+
+[[package]]
 name = "compio-executor"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -464,6 +671,25 @@ dependencies = [
  "cfg-if",
  "loom",
 ]
+
+[[package]]
+name = "compio-sim"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7da56f9c5a47b955b2fd9e5fc56604fb4c97e9ab593e8852c7147713618923f3"
+dependencies = [
+ "compio-dst",
+ "compio-sim-buggify",
+ "libc",
+ "socket2",
+ "thiserror",
+]
+
+[[package]]
+name = "compio-sim-buggify"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5528a5cd3e95e3afab87761030d667643ed890ac138ba40243f6f07b105f5e"
 
 [[package]]
 name = "compio-tls"
@@ -888,7 +1114,11 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "compio",
+ "compio-dst",
+ "compio-dst-io",
  "compio-io",
+ "compio-sim",
+ "fastrand",
  "flate2",
  "futures-core",
  "futures-io",
@@ -963,6 +1193,7 @@ version = "0.7.0"
 dependencies = [
  "bytes",
  "compio",
+ "compio-dst",
  "flate2",
  "futures-channel",
  "futures-util",
@@ -1082,6 +1313,7 @@ name = "grpc-compio-xds-interop"
 version = "0.7.0"
 dependencies = [
  "compio",
+ "compio-dst",
  "grpc-compio",
  "grpc-compio-build",
  "grpc-compio-channelz",
@@ -2217,6 +2449,7 @@ name = "skill-getting-started"
 version = "0.7.0"
 dependencies = [
  "compio",
+ "compio-dst",
  "grpc-compio",
  "grpc-compio-build",
  "prost",
@@ -2235,6 +2468,7 @@ name = "skill-load-balancing"
 version = "0.7.0"
 dependencies = [
  "compio",
+ "compio-dst",
  "grpc-compio",
  "grpc-compio-build",
  "prost",
@@ -2245,6 +2479,7 @@ name = "skill-streaming"
 version = "0.7.0"
 dependencies = [
  "compio",
+ "compio-dst",
  "futures-util",
  "grpc-compio",
  "grpc-compio-build",
@@ -2256,6 +2491,7 @@ name = "skill-transports"
 version = "0.7.0"
 dependencies = [
  "compio",
+ "compio-dst",
  "grpc-compio",
  "grpc-compio-build",
  "prost",

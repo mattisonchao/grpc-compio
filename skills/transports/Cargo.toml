@@ -13,7 +13,6 @@ name = "custom-transport"
 path = "src/custom.rs"
 
 [dependencies]
-compio = { workspace = true, features = ["macros"] }
 grpc-compio = { workspace = true, features = ["default"] }
 prost.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
@@ -23,3 +22,10 @@ grpc-compio-build.workspace = true
 
 [lints]
 workspace = true
+
+# compio, or the same release with compio-sim's hooks under `--cfg compio_sim`.
+[target.'cfg(not(compio_sim))'.dependencies]
+compio = { workspace = true, features = ["macros"] }
+
+[target.'cfg(compio_sim)'.dependencies]
+compio-dst = { workspace = true, features = ["macros"] }

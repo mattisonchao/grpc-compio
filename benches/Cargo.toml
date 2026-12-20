@@ -42,7 +42,6 @@ path = "src/bin/tonic_client.rs"
 required-features = ["tonic"]
 
 [dependencies]
-compio = { workspace = true }
 futures-channel.workspace = true
 futures-util.workspace = true
 grpc-compio = { workspace = true, features = ["default"] }
@@ -60,3 +59,10 @@ tonic-prost-build = { workspace = true, optional = true }
 
 [lints]
 workspace = true
+
+# compio, or the same release with compio-sim's hooks under `--cfg compio_sim`.
+[target.'cfg(not(compio_sim))'.dependencies]
+compio = { workspace = true }
+
+[target.'cfg(compio_sim)'.dependencies]
+compio-dst = { workspace = true }

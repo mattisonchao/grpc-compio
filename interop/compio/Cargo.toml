@@ -21,7 +21,6 @@ name = "interop-introspect"
 path = "src/bin/introspect.rs"
 
 [dependencies]
-compio = { workspace = true, features = ["macros"] }
 futures-channel.workspace = true
 futures-util.workspace = true
 bytes.workspace = true
@@ -41,3 +40,10 @@ grpc-compio-build.workspace = true
 
 [lints]
 workspace = true
+
+# compio, or the same release with compio-sim's hooks under `--cfg compio_sim`.
+[target.'cfg(not(compio_sim))'.dependencies]
+compio = { workspace = true, features = ["macros"] }
+
+[target.'cfg(compio_sim)'.dependencies]
+compio-dst = { workspace = true, features = ["macros"] }
