@@ -1,6 +1,7 @@
 //! `ClientStream::on_event`: a wrapper around a channel sees each message's
 //! size on the wire and the end of each attempt but the last, as gRFC A66's
-//! per-attempt metrics need. Runs on compio and under the deterministic
+//! per-attempt metrics need, then what the call's attempts came to, as
+//! gRFC A45's retry stats need. Runs on compio and under the deterministic
 //! runtime.
 
 use crate::common;
@@ -11,7 +12,7 @@ use std::rc::Rc;
 use bytes::Bytes;
 use common::*;
 use grpc_compio::client::{
-    CallEvent, Channel, ClientStream, Endpoint, Grpc as Client, GrpcService,
+    CallEvent, Channel, ClientStream, Endpoint, Grpc as Client, GrpcService, RetryStats,
 };
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -32,6 +33,8 @@ enum Seen {
     Sent(usize),
     Received(usize),
     Attempt(Code, bool),
+    /// `CallEvent::CallEnded`.
+    Ended(RetryStats),
     End(Code),
 }
 
@@ -58,6 +61,7 @@ impl GrpcService for Recording {
                     status,
                     transparent_retry,
                 } => Seen::Attempt(status.code(), *transparent_retry),
+                CallEvent::CallEnded { retry_stats } => Seen::Ended(*retry_stats),
                 _ => unreachable!(),
             });
         });
@@ -109,7 +113,12 @@ fn sizes_on_the_wire_then_the_end() {
         .unwrap();
         assert_eq!(
             *seen.borrow(),
-            [Seen::Sent(3), Seen::Received(3), Seen::End(Code::Ok)]
+            [
+                Seen::Sent(3),
+                Seen::Received(3),
+                Seen::Ended(RetryStats::default()),
+                Seen::End(Code::Ok),
+            ]
         );
         c.inner().inner.close();
         server.shutdown().await;
@@ -184,9 +193,17 @@ fn a_transparent_retry_ends_the_first_attempt_and_resends() {
                 Seen::Attempt(Code::Unavailable, true),
                 Seen::Sent(3),
                 Seen::Received(3),
+                Seen::Ended(one_transparent_retry()),
                 Seen::End(Code::Ok),
             ]
         );
         c.inner().inner.close();
     });
+}
+
+/// What a call with one transparent retry, made at once, comes to.
+fn one_transparent_retry() -> RetryStats {
+    let mut stats = RetryStats::default();
+    stats.transparent_retries = 1;
+    stats
 }

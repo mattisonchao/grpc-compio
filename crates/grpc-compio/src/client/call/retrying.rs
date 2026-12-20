@@ -168,7 +168,7 @@ impl Call {
         };
         if retrying.buffer.push(message, compressed).is_err() {
             tracing::debug!("the request outgrew the retry buffer; committing");
-            let actions = retrying.attempts.on_buffer_overflow();
+            let actions = retrying.attempts.on_buffer_overflow(rt::now());
             self.apply(actions);
             // Committed (the message goes to the committed attempt) or
             // failed (the send fails on the call's status).
@@ -215,9 +215,11 @@ impl Call {
     }
 
     /// Cancels every attempt but the primary one, and forgets the retry
-    /// state: the call has ended or committed.
+    /// state, keeping what the attempts came to: the call has ended or
+    /// committed.
     pub(super) fn drop_attempts(&mut self) {
         if let Some(retrying) = self.retrying.take() {
+            self.retry_stats = retrying.attempts.stats(rt::now);
             for (_, other) in retrying.others {
                 if let Other::Open(mut stream) = other {
                     stream.reset(Reset::Cancel);

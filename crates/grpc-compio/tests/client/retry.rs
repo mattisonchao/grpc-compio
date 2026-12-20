@@ -1,7 +1,8 @@
 //! Retries and hedging (gRFC A6) on real calls, from the service config:
 //! backoff and maxAttempts, the statuses retried, pushback, replay of the
-//! request, commit points, the replay buffer limit, hedged attempts and
-//! retry throttling. Runs on compio and under the deterministic runtime.
+//! request, commit points, the replay buffer limit, hedged attempts,
+//! retry throttling, and the retry stats of gRFC A45. Runs on compio and
+//! under the deterministic runtime.
 
 use crate::common;
 
@@ -13,7 +14,9 @@ use bytes::Bytes;
 use common::script::*;
 use common::*;
 use grpc_compio::client::service_config::ServiceConfig;
-use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
+use grpc_compio::client::{
+    CallEvent, Channel, ClientStream, Endpoint, Grpc as Client, GrpcService, RetryStats,
+};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::server::Call;
 use grpc_compio::transport::Server;
@@ -452,6 +455,126 @@ fn throttling_stops_retries_and_successes_restore_them() {
         failing.set(true);
         unary(&channel, 1).await.unwrap_err();
         assert_eq!(attempts.borrow().len(), 8, "one retry, then throttled");
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+/// A channel that keeps what each call's attempts came to.
+#[derive(Clone)]
+struct Recorded {
+    inner: Channel,
+    stats: Rc<RefCell<Vec<RetryStats>>>,
+}
+
+impl Recorded {
+    fn new(inner: Channel) -> Self {
+        Recorded {
+            inner,
+            stats: Rc::default(),
+        }
+    }
+
+    /// The one call's stats.
+    fn only(&self) -> RetryStats {
+        let stats = self.stats.borrow();
+        assert_eq!(stats.len(), 1, "{stats:?}");
+        stats[0]
+    }
+}
+
+impl GrpcService for Recorded {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        let stream = self.inner.call(path, request, max_response_size).await?;
+        let stats = self.stats.clone();
+        stream.on_event(move |event| {
+            if let CallEvent::CallEnded { retry_stats } = event {
+                stats.borrow_mut().push(*retry_stats);
+            }
+        });
+        Ok(stream)
+    }
+}
+
+async fn recorded_unary(channel: &Recorded, len: usize) -> Result<u8, Status> {
+    Client::new(channel.clone())
+        .unary(
+            Request::new(Blob { data: vec![7; len] }),
+            &path("Call"),
+            ProstCodec::<Blob, Blob>::default(),
+        )
+        .await
+        .map(|r| r.into_inner().data[0])
+}
+
+/// gRFC A45: a call reports its retries and the backoff it waited out.
+#[test]
+fn retry_stats_count_retries_and_their_backoff() {
+    rt::test(|| async {
+        let (server, _attempts) = serve(|n| {
+            if n < 2 {
+                Answer::Fail(Code::Unavailable)
+            } else {
+                Answer::Ok
+            }
+        })
+        .await;
+        let channel = Recorded::new(with_config(&server, RETRY, None));
+        let start = rt::now();
+        assert_eq!(recorded_unary(&channel, 10).await.unwrap(), 2);
+        let elapsed = rt::now() - start;
+        let stats = channel.only();
+        assert_eq!(
+            (stats.retries, stats.transparent_retries, stats.hedges),
+            (2, 0, 0)
+        );
+        // Two backoffs: about 50 ms, then about 100 ms (±20 %), within the
+        // call.
+        assert!(
+            stats.retry_delay >= 120 * MS && stats.retry_delay <= elapsed,
+            "{stats:?} in {elapsed:?}"
+        );
+
+        drop(channel);
+        server.shutdown().await;
+
+        // A call that fails at once: no retries, no delay.
+        let (server, _) = serve(|_| Answer::Fail(Code::PermissionDenied)).await;
+        let channel = Recorded::new(with_config(&server, RETRY, None));
+        let err = recorded_unary(&channel, 10).await.unwrap_err();
+        assert_eq!(err.code(), Code::PermissionDenied);
+        assert_eq!(channel.only(), RetryStats::default());
+        drop(channel);
+        server.shutdown().await;
+    });
+}
+
+/// gRFC A45: hedged attempts count as hedges, and while one is in flight
+/// there is no delay.
+#[test]
+fn retry_stats_count_hedges() {
+    rt::test(|| async {
+        let (server, _attempts) = serve(|n| {
+            if n == 0 {
+                Answer::SlowOk(Duration::from_secs(2))
+            } else {
+                Answer::Ok
+            }
+        })
+        .await;
+        let channel = Recorded::new(with_config(&server, HEDGE, None));
+        assert_eq!(recorded_unary(&channel, 10).await.unwrap(), 1);
+        let stats = channel.only();
+        assert_eq!(
+            (stats.retries, stats.transparent_retries, stats.hedges),
+            (0, 0, 1)
+        );
+        assert_eq!(stats.retry_delay, Duration::ZERO);
         drop(channel);
         server.shutdown().await;
     });

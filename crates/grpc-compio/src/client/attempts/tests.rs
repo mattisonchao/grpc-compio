@@ -426,7 +426,7 @@ fn buffer_overflow_commits() {
     a.start(t0);
     a.on_timer(t0 + ms(100), ctx());
     assert_eq!(
-        a.on_buffer_overflow(),
+        a.on_buffer_overflow(t0 + ms(100)),
         [Action::Cancel { attempt: 1 }, Action::Commit { attempt: 0 }]
     );
     assert_eq!(a.poll_timeout(), None);
@@ -435,8 +435,125 @@ fn buffer_overflow_commits() {
     let mut a = Attempts::new(retry(3));
     a.start(t0);
     a.on_failed(0, failed(Code::Unavailable), t0, ctx());
-    let out = a.on_buffer_overflow();
+    let out = a.on_buffer_overflow(t0);
     assert_eq!(fail_code(&out), Some(Code::Unavailable));
     assert_eq!(a.poll_timeout(), None);
-    assert!(a.on_buffer_overflow().is_empty());
+    assert!(a.on_buffer_overflow(t0).is_empty());
+}
+
+/// What the call's attempts came to, failing if it reads the clock (no
+/// gap is open).
+fn settled_stats(a: &Attempts) -> RetryStats {
+    a.stats(|| panic!("no gap open: the clock isn't needed"))
+}
+
+fn stats(retries: u32, transparent_retries: u32, hedges: u32, retry_delay: Duration) -> RetryStats {
+    RetryStats {
+        retries,
+        transparent_retries,
+        hedges,
+        retry_delay,
+    }
+}
+
+#[test]
+fn a_single_attempt_has_no_retry_stats() {
+    let t0 = Instant::now();
+    let mut a = Attempts::new(Policy::Single);
+    a.start(t0);
+    a.on_headers(0);
+    assert_eq!(settled_stats(&a), RetryStats::default());
+}
+
+#[test]
+fn retries_count_and_their_backoff_is_the_delay() {
+    let t0 = Instant::now();
+    let mut a = Attempts::new(retry(3));
+    a.start(t0);
+    a.on_failed(0, failed(Code::Unavailable), t0 + ms(10), ctx());
+    let t1 = a.poll_timeout().unwrap();
+    // Waiting out the backoff: the gap so far counts.
+    assert_eq!(
+        a.stats(|| t1 - ms(1)),
+        stats(0, 0, 0, t1 - ms(1) - (t0 + ms(10)))
+    );
+    assert_eq!(a.on_timer(t1, ctx()), [start(1, 1)]);
+    a.on_failed(1, failed(Code::Unavailable), t1 + ms(5), ctx());
+    let t2 = a.poll_timeout().unwrap();
+    // The timer fires late: the attempt starts then.
+    assert_eq!(a.on_timer(t2 + ms(3), ctx()), [start(2, 2)]);
+    a.on_headers(2);
+    let delay = (t1 - (t0 + ms(10))) + (t2 + ms(3) - (t1 + ms(5)));
+    assert_eq!(settled_stats(&a), stats(2, 0, 0, delay));
+}
+
+#[test]
+fn a_call_that_fails_waits_until_its_end() {
+    let t0 = Instant::now();
+    let mut a = Attempts::new(retry(3));
+    a.start(t0);
+    a.on_failed(0, failed(Code::Unavailable), t0, ctx());
+    // The call ends (its deadline, say) during the backoff.
+    assert_eq!(a.stats(|| t0 + ms(30)), stats(0, 0, 0, ms(30)));
+}
+
+#[test]
+fn transparent_retries_are_counted_apart() {
+    let t0 = Instant::now();
+    let mut a = Attempts::new(retry(2));
+    a.start(t0);
+    let refused = failed_at(Code::Unavailable, Reached::Unprocessed);
+    assert_eq!(a.on_failed(0, refused, t0 + ms(4), ctx()), [again(1, 0)]);
+    assert_eq!(settled_stats(&a), stats(0, 1, 0, Duration::ZERO));
+    a.on_failed(1, failed(Code::Unavailable), t0 + ms(6), ctx());
+    let t1 = a.poll_timeout().unwrap();
+    assert_eq!(a.on_timer(t1, ctx()), [start(2, 1)]);
+    a.on_headers(2);
+    assert_eq!(settled_stats(&a), stats(1, 1, 0, t1 - (t0 + ms(6))));
+}
+
+#[test]
+fn hedges_count_and_overlap_is_no_delay() {
+    let t0 = Instant::now();
+    let mut a = Attempts::new(hedging(3, "1s"));
+    a.start(t0);
+    let t1 = a.poll_timeout().unwrap();
+    assert_eq!(a.on_timer(t1, ctx()), [start(1, 1)]);
+    // Attempt 0 fails while 1 is in flight: no gap.
+    a.on_failed(0, pushback(Code::Unavailable, "200"), t1 + ms(1), ctx());
+    a.on_headers(1);
+    assert_eq!(settled_stats(&a), stats(0, 0, 1, Duration::ZERO));
+}
+
+#[test]
+fn a_hedge_held_back_by_pushback_is_delay() {
+    let t0 = Instant::now();
+    let mut a = Attempts::new(hedging(3, "1s"));
+    a.start(t0);
+    a.on_failed(0, pushback(Code::Unavailable, "200"), t0 + ms(10), ctx());
+    let t1 = a.poll_timeout().unwrap();
+    assert_eq!(t1, t0 + ms(210));
+    assert_eq!(a.on_timer(t1, ctx()), [start(1, 1)]);
+    a.on_headers(1);
+    assert_eq!(settled_stats(&a), stats(0, 0, 1, ms(200)));
+}
+
+#[test]
+fn a_call_failed_at_once_has_no_delay() {
+    let t0 = Instant::now();
+    let mut a = Attempts::new(retry(3));
+    a.start(t0);
+    let out = a.on_failed(0, failed(Code::PermissionDenied), t0 + ms(5), ctx());
+    assert_eq!(fail_code(&out), Some(Code::PermissionDenied));
+    assert_eq!(settled_stats(&a), RetryStats::default());
+
+    // Out of attempts after a retry: the backoff counts, nothing after.
+    let mut a = Attempts::new(retry(2));
+    a.start(t0);
+    a.on_failed(0, failed(Code::Unavailable), t0, ctx());
+    let t1 = a.poll_timeout().unwrap();
+    a.on_timer(t1, ctx());
+    let out = a.on_failed(1, failed(Code::Unavailable), t1 + ms(5), ctx());
+    assert_eq!(fail_code(&out), Some(Code::Unavailable));
+    assert_eq!(settled_stats(&a), stats(1, 0, 0, t1 - t0));
 }

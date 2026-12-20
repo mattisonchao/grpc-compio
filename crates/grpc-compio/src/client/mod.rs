@@ -42,7 +42,7 @@ use std::rc::Rc;
 pub use self::balance::policies as lb;
 pub use self::balance::{Backend, ConfiguredPolicy, PickInfo, Picker, Policy};
 pub(crate) use self::call::ResponseSource;
-pub use self::call::{CallEvent, ClientStream};
+pub use self::call::{CallEvent, ClientStream, RetryStats};
 use self::channel::ChannelShared;
 pub use self::config_selector::{
     CallConfig, CallFilter, ClientCallFilter, ConfigSelector, FilterRequest, FilterStart,

@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::task::{Context, Poll, ready};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderMap, Request, StatusCode};
@@ -106,7 +106,7 @@ enum Receiving {
 type Hook = Box<dyn FnOnce(&Status, Option<&MetadataMap>)>;
 
 /// Something that happened on a call, as [`ClientStream::on_event`] reports
-/// it: its messages and its attempts, for metrics (gRFC A66).
+/// it: its messages and its attempts, for metrics (gRFCs A66 and A45).
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum CallEvent<'a> {
@@ -134,6 +134,35 @@ pub enum CallEvent<'a> {
         /// Whether the call goes on with a transparent retry of it.
         transparent_retry: bool,
     },
+    /// The call ended: what its attempts came to. Reported once, after
+    /// every other event and just before the [`on_end`](ClientStream::on_end)
+    /// hooks run.
+    CallEnded {
+        /// Its retries, transparent retries, hedged attempts and the time
+        /// it spent waiting between attempts.
+        retry_stats: RetryStats,
+    },
+}
+
+/// What a call's attempts came to (gRFC A45): how many it made after the
+/// first, by kind, and how long it went without one in flight. A call
+/// without a retry or hedging policy can still make one transparent retry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RetryStats {
+    /// Attempts made under the retry policy after the first, transparent
+    /// retries not included.
+    pub retries: u32,
+    /// Transparent retries: attempts that stand in for one the server
+    /// refused unprocessed, made without using up the policy's attempts.
+    pub transparent_retries: u32,
+    /// Attempts made under the hedging policy after the first.
+    pub hedges: u32,
+    /// The total time with no attempt in flight between the call's first
+    /// attempt and its end: retry backoff, a hedging delay after every
+    /// attempt failed, and the moments between an attempt's end and the
+    /// next one's start.
+    pub retry_delay: Duration,
 }
 
 type EventHook = Box<dyn Fn(&CallEvent<'_>)>;
@@ -156,6 +185,8 @@ struct Call {
     cancel: Option<CancellationHandle>,
     /// Its attempts, until it commits to one.
     retrying: Option<Retrying>,
+    /// What its attempts came to, once `retrying` is gone.
+    retry_stats: RetryStats,
     /// The channel's retry throttling, which a successful call refills.
     throttle: Option<Throttle>,
     deadline: Option<Instant>,
@@ -191,6 +222,7 @@ impl ClientStream {
                 call_hooks: Hooks::default(),
                 cancel: options.cancel,
                 retrying,
+                retry_stats: RetryStats::default(),
                 throttle,
                 deadline: options.deadline,
                 released_early: 0,
@@ -427,7 +459,9 @@ impl ClientStream {
     /// Calls `on_event` with what happens on the call from now on: each
     /// message sent and received, with its size on the wire, and the end of
     /// each attempt but the last (whose end is the call's: see
-    /// [`on_end`](Self::on_end)). For metrics, such as gRFC A66's.
+    /// [`on_end`](Self::on_end)), then, as the call ends, what its attempts
+    /// came to ([`CallEvent::CallEnded`]). For metrics, such as gRFC A66's
+    /// and A45's.
     ///
     /// It runs inline, while the call is busy: it should only record, and
     /// must not use this stream.
@@ -638,6 +672,9 @@ impl Call {
         self.call_hooks.end(&mut status);
         self.status = Some(status.clone());
         self.drop_attempts();
+        self.emit(&CallEvent::CallEnded {
+            retry_stats: self.retry_stats,
+        });
         if status.code() == Code::Ok
             && let Some(throttle) = &self.throttle
         {

@@ -21,6 +21,7 @@
 
 use std::time::Instant;
 
+use super::RetryStats;
 use super::service_config::{
     HedgingDecision, HedgingPolicy, Pushback, RetryDecision, RetryPolicy, RetryState,
     RetryThrottler,
@@ -146,6 +147,12 @@ pub(crate) struct Attempts {
     /// The status of the last attempt that failed, which the call fails
     /// with when it runs out of attempts.
     last_failure: Option<Status>,
+    /// The attempts made after the first, and the time spent with none in
+    /// flight before the current gap (gRFC A45).
+    stats: RetryStats,
+    /// Since when no attempt has been in flight, while the call waits for
+    /// its next one.
+    idle_since: Option<Instant>,
 }
 
 impl Attempts {
@@ -161,6 +168,8 @@ impl Attempts {
             hedging_stopped: false,
             used_unprocessed_retry: false,
             last_failure: None,
+            stats: RetryStats::default(),
+            idle_since: None,
         }
     }
 
@@ -168,7 +177,7 @@ impl Attempts {
     /// the second.
     pub(crate) fn start(&mut self, now: Instant) -> Vec<Action> {
         debug_assert!(self.attempts.is_empty(), "started twice");
-        let actions = vec![self.start_attempt(true)];
+        let actions = vec![self.start_attempt(true, now)];
         if let Policy::Hedging(policy) = &self.policy
             && self.counted < policy.max_attempts()
         {
@@ -192,6 +201,18 @@ impl Attempts {
     #[cfg(test)]
     pub(crate) fn started(&self) -> u32 {
         self.attempts.len() as u32
+    }
+
+    /// The call's retries, transparent retries and hedged attempts so far,
+    /// and the total time it has spent with no attempt in flight (gRFC
+    /// A45), counting a gap still open now. It reads the clock, `now`, only
+    /// when there is one.
+    pub(crate) fn stats(&self, now: impl FnOnce() -> Instant) -> RetryStats {
+        let mut stats = self.stats;
+        if let Some(since) = self.idle_since {
+            stats.retry_delay += now().saturating_duration_since(since);
+        }
+        stats
     }
 
     /// Whether the call is over for this owner: committed, or failed.
@@ -222,18 +243,21 @@ impl Attempts {
         if self.is_settled() {
             return Vec::new();
         }
+        if self.in_flight_attempts().next().is_none() {
+            self.idle_since = Some(now);
+        }
         let Failure { status, reached } = failure;
 
         if self.transparent_retry(reached) {
             self.last_failure = Some(status);
-            return vec![self.start_attempt(false)];
+            return vec![self.start_attempt(false, now)];
         }
 
         let code = status.code();
         let pushback = Pushback::from_metadata(status.metadata());
         self.last_failure = Some(status);
         match self.policy.clone() {
-            Policy::Single => self.fail(),
+            Policy::Single => self.fail(now),
             Policy::Retry(policy) => {
                 let jitter = ctx.jitter;
                 let decision =
@@ -247,18 +271,18 @@ impl Attempts {
                     RetryDecision::NotRetryable
                     | RetryDecision::PushbackStop
                     | RetryDecision::Throttled
-                    | RetryDecision::AttemptsExhausted => self.fail(),
+                    | RetryDecision::AttemptsExhausted => self.fail(now),
                 }
             }
             Policy::Hedging(policy) => match policy.on_failure(code, pushback, ctx.throttler()) {
                 HedgingDecision::Fail => {
                     let mut actions = self.cancel_all_but(None);
-                    actions.extend(self.fail());
+                    actions.extend(self.fail(now));
                     actions
                 }
                 HedgingDecision::StopHedging => {
                     self.stop_hedging();
-                    self.fail_if_idle()
+                    self.fail_if_idle(now)
                 }
                 HedgingDecision::SendNextAfter(delay) => {
                     if self.counted < policy.max_attempts() && !self.hedging_stopped {
@@ -268,7 +292,7 @@ impl Attempts {
                         }
                         Vec::new()
                     } else {
-                        self.fail_if_idle()
+                        self.fail_if_idle(now)
                     }
                 }
             },
@@ -284,16 +308,16 @@ impl Attempts {
         self.timer = None;
         match self.policy.clone() {
             Policy::Single => Vec::new(),
-            Policy::Retry(_) => vec![self.start_attempt(true)],
+            Policy::Retry(_) => vec![self.start_attempt(true, now)],
             Policy::Hedging(policy) => {
                 if self.hedging_stopped || self.counted >= policy.max_attempts() {
-                    return self.fail_if_idle();
+                    return self.fail_if_idle(now);
                 }
                 if ctx.throttler().is_some_and(|t| !t.allows_retry()) {
                     self.stop_hedging();
-                    return self.fail_if_idle();
+                    return self.fail_if_idle(now);
                 }
-                let action = self.start_attempt(true);
+                let action = self.start_attempt(true, now);
                 if self.counted < policy.max_attempts() {
                     self.timer = Some(now + policy.hedging_delay());
                 }
@@ -306,7 +330,7 @@ impl Attempts {
     /// it commits to the earliest attempt in flight. With none in flight (a
     /// retry waiting out its backoff) it fails with the last attempt's
     /// status.
-    pub(crate) fn on_buffer_overflow(&mut self) -> Vec<Action> {
+    pub(crate) fn on_buffer_overflow(&mut self, now: Instant) -> Vec<Action> {
         if self.is_settled() {
             return Vec::new();
         }
@@ -314,7 +338,7 @@ impl Attempts {
         let earliest = self.in_flight_attempts().next();
         match earliest {
             Some(attempt) => self.commit(attempt),
-            None => self.fail(),
+            None => self.fail(now),
         }
     }
 
@@ -342,12 +366,25 @@ impl Attempts {
         }
     }
 
-    /// Starts a new attempt; `counted` unless it is a transparent retry,
-    /// which stands in for the attempt before it and so has as many
+    /// Starts a new attempt at `now`; `counted` unless it is a transparent
+    /// retry, which stands in for the attempt before it and so has as many
     /// previous attempts.
-    fn start_attempt(&mut self, counted: bool) -> Action {
+    fn start_attempt(&mut self, counted: bool, now: Instant) -> Action {
         let attempt = self.attempts.len() as u32;
         let previous = self.counted.saturating_sub(u32::from(!counted));
+        if let Some(since) = self.idle_since.take() {
+            self.stats.retry_delay += now.saturating_duration_since(since);
+        }
+        if !counted {
+            self.stats.transparent_retries += 1;
+        } else if attempt > 0 {
+            match self.policy {
+                Policy::Retry(_) => self.stats.retries += 1,
+                Policy::Hedging(_) => self.stats.hedges += 1,
+                // A single attempt is never followed by a counted one.
+                Policy::Single => {}
+            }
+        }
         if counted {
             self.counted += 1;
         }
@@ -388,16 +425,20 @@ impl Attempts {
     }
 
     /// Fails the call if no attempt is in flight; otherwise waits for them.
-    fn fail_if_idle(&mut self) -> Vec<Action> {
+    fn fail_if_idle(&mut self, now: Instant) -> Vec<Action> {
         if self.in_flight_attempts().next().is_some() {
             return Vec::new();
         }
-        self.fail()
+        self.fail(now)
     }
 
-    fn fail(&mut self) -> Vec<Action> {
+    /// Fails the call at `now`, which ends its wait for another attempt.
+    fn fail(&mut self, now: Instant) -> Vec<Action> {
         self.failed = true;
         self.timer = None;
+        if let Some(since) = self.idle_since.take() {
+            self.stats.retry_delay += now.saturating_duration_since(since);
+        }
         let status = self
             .last_failure
             .take()
