@@ -69,11 +69,12 @@ sequenceDiagram
 `grpc-compio-otel` records [gRFC A66](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md) metrics with the names grpc-go and gRPC C++ use:
 
 ```rust
-use grpc_compio_otel::{OtelChannel, OtelObserver};
+use grpc_compio_otel::OtelObserver;
 
 let meter = opentelemetry::global::meter("grpc-compio");
 let server = Server::builder().observer(OtelObserver::new(&meter));
-let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///[::1]:50051"));
+let channel = channel.observer(OtelObserver::client(&meter, "dns:///[::1]:50051"));
+let client = GreeterClient::new(channel);
 ```
 
 The instruments, their attributes and how sizes and attempts are counted are in [observability](../observability/SKILL.md), with channelz, call logs and ORCA.

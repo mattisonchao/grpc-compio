@@ -333,6 +333,52 @@ fn overload_protection_is_counted() {
 }
 
 #[test]
+fn queued_calls_the_client_cancels_are_counted() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let server = Server::builder()
+            .timeout(Duration::from_secs(2))
+            .concurrency_limit_per_connection(1);
+        let server = serve(&metrics, server).await;
+        let c = client(server.addr);
+        // Holds the connection's only slot for 300 ms.
+        let sleeping = {
+            let c = c.clone();
+            rt::spawn(async move {
+                let mut req = Request::new(num(0));
+                req.set_timeout(Duration::from_millis(300));
+                c.unary(req, "/test.Svc/Sleep", Codec::default()).await
+            })
+        };
+        rt::sleep(Duration::from_millis(20)).await;
+        // Waits behind it; dropped after 50 ms, which resets it.
+        let dropped = rt::timeout(
+            Duration::from_millis(50),
+            c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default()),
+        )
+        .await;
+        assert!(dropped.is_err(), "the queued call was still waiting");
+        let cancelled = "grpc_compio.server.call.queued_cancelled";
+        rt::timeout(Duration::from_secs(5), async {
+            while metrics.counter(cancelled, &[]) == 0 {
+                rt::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the cancel is counted");
+        assert_eq!(metrics.counter(cancelled, &[]), 1);
+        assert_eq!(metrics.unit(cancelled), "{call}");
+        assert_eq!(metrics.counter("grpc_compio.server.call.queued", &[]), 1);
+        assert_eq!(
+            sleeping.await.unwrap().unwrap_err().code(),
+            Code::DeadlineExceeded
+        );
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
 fn calls_past_the_memory_budget_are_counted() {
     rt::test(|| async {
         let metrics = Metrics::new();

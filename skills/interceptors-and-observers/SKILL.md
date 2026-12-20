@@ -267,11 +267,11 @@ let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy().observe
 `grpc-compio-otel` records gRFC A66's metrics with these hooks (see [observability](../observability/SKILL.md)).
 
 ```rust
-use grpc_compio_otel::{OtelChannel, OtelObserver};
+use grpc_compio_otel::OtelObserver;
 
 let meter = opentelemetry::global::meter("grpc-compio");
-let server = Server::builder().observer(OtelObserver::new(&meter));                // grpc.server.call.*
-let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///greeter:50051")); // grpc.client.*
+let server = Server::builder().observer(OtelObserver::new(&meter));                       // grpc.server.call.*
+let channel = channel.observer(OtelObserver::client(&meter, "dns:///greeter:50051")); // grpc.client.*
 ```
 
 ## See also

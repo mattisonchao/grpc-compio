@@ -1,18 +1,4 @@
 pub mod grpc_compio_otel
-pub struct grpc_compio_otel::OtelChannel<S>
-impl<S> grpc_compio_otel::OtelChannel<S>
-pub fn grpc_compio_otel::OtelChannel<S>::enable_metrics<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
-pub fn grpc_compio_otel::OtelChannel<S>::inner(&self) -> &S
-pub fn grpc_compio_otel::OtelChannel<S>::new(S, &opentelemetry::metrics::meter::Meter, impl core::convert::Into<alloc::string::String>) -> Self
-pub fn grpc_compio_otel::OtelChannel<S>::optional_labels<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
-pub fn grpc_compio_otel::OtelChannel<S>::record_all_methods(self, bool) -> Self
-pub fn grpc_compio_otel::OtelChannel<S>::target(&self) -> &str
-impl<S: core::clone::Clone> core::clone::Clone for grpc_compio_otel::OtelChannel<S>
-pub fn grpc_compio_otel::OtelChannel<S>::clone(&self) -> Self
-impl<S: core::fmt::Debug> core::fmt::Debug for grpc_compio_otel::OtelChannel<S>
-pub fn grpc_compio_otel::OtelChannel<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio_otel::OtelChannel<S>
-pub async fn grpc_compio_otel::OtelChannel<S>::call(&self, &str, grpc_compio::request::Request<()>, usize) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
 pub struct grpc_compio_otel::OtelMetrics
 impl grpc_compio_otel::OtelMetrics
 pub fn grpc_compio_otel::OtelMetrics::builder() -> grpc_compio_otel::OtelMetricsBuilder
@@ -40,8 +26,12 @@ impl core::fmt::Debug for grpc_compio_otel::OtelMetricsBuilder
 pub fn grpc_compio_otel::OtelMetricsBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio_otel::OtelObserver
 impl grpc_compio_otel::OtelObserver
+pub fn grpc_compio_otel::OtelObserver::client(&opentelemetry::metrics::meter::Meter, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio_otel::OtelObserver::enable_metrics<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
 pub fn grpc_compio_otel::OtelObserver::new(&opentelemetry::metrics::meter::Meter) -> Self
+pub fn grpc_compio_otel::OtelObserver::optional_labels<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
 pub fn grpc_compio_otel::OtelObserver::record_all_methods(self, bool) -> Self
+pub fn grpc_compio_otel::OtelObserver::target(&self) -> core::option::Option<&str>
 impl core::clone::Clone for grpc_compio_otel::OtelObserver
 pub fn grpc_compio_otel::OtelObserver::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_otel::OtelObserver
@@ -50,10 +40,13 @@ impl grpc_compio::service::observer::CallObserver for grpc_compio_otel::OtelObse
 pub type grpc_compio_otel::OtelObserver::Span = grpc_compio_otel::OtelSpan
 pub fn grpc_compio_otel::OtelObserver::on_overload(&self, grpc_compio::service::observer::OverloadEvent)
 pub fn grpc_compio_otel::OtelObserver::on_start(&self, &grpc_compio::service::observer::CallInfo<'_>) -> grpc_compio_otel::OtelSpan
-pub struct grpc_compio_otel::OtelSpan
+pub struct grpc_compio_otel::OtelSpan(_)
 impl core::fmt::Debug for grpc_compio_otel::OtelSpan
 pub fn grpc_compio_otel::OtelSpan::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::service::observer::CallSpan for grpc_compio_otel::OtelSpan
+pub fn grpc_compio_otel::OtelSpan::on_attempt_end(&self, &grpc_compio::status::Status)
 pub fn grpc_compio_otel::OtelSpan::on_end(self, &grpc_compio::status::Status, core::time::Duration)
+pub fn grpc_compio_otel::OtelSpan::on_locality(&self, &str)
 pub fn grpc_compio_otel::OtelSpan::on_message_received_bytes(&self, usize)
 pub fn grpc_compio_otel::OtelSpan::on_message_sent_bytes(&self, usize)
+pub fn grpc_compio_otel::OtelSpan::on_retry_stats(&self, grpc_compio::client::call::RetryStats)

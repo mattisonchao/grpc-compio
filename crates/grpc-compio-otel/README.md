@@ -7,7 +7,7 @@ servers and clients, with the instrument names, units and attributes of gRFC
 dashboards built for other gRPC implementations work unchanged.
 
 ```rust,ignore
-use grpc_compio_otel::{OtelChannel, OtelObserver};
+use grpc_compio_otel::OtelObserver;
 
 let meter = opentelemetry::global::meter("my-service");
 
@@ -18,8 +18,10 @@ Server::builder()
     .serve(addr)
     .await?;
 
-// Client: wrap the channel; the target becomes the grpc.target attribute.
-let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///greeter:50051"));
+// Client: an observer on each core's channel; the target becomes the
+// grpc.target attribute.
+let channel = channel.observer(OtelObserver::client(&meter, "dns:///greeter:50051"));
+let client = GreeterClient::new(channel);
 ```
 
 - Guide: [observability skill](https://github.com/mattisonchao/grpc-compio/blob/main/skills/observability/SKILL.md)

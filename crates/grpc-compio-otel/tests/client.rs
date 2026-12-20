@@ -1,4 +1,4 @@
-//! `OtelChannel`: A66's client metrics for each kind of call, for calls
+//! `OtelObserver::client`: A66's client metrics for each kind of call, for calls
 //! that fail, run past their deadline, are cancelled or never connect;
 //! A78's split of a call into attempts (a transparent retry); and A96's
 //! retry metrics. Runs on compio and on compio-sim.
@@ -13,7 +13,7 @@ use futures_util::StreamExt;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::server::Server;
 use grpc_compio::{Code, GrpcMethod, Request, rt};
-use grpc_compio_otel::OtelChannel;
+use grpc_compio_otel::OtelObserver;
 
 const STARTED: &str = "grpc.client.attempt.started";
 const ATTEMPT: &str = "grpc.client.attempt.duration";
@@ -24,13 +24,13 @@ const CALL: &str = "grpc.client.call.duration";
 const TARGET: &str = "test-target";
 const RECORDED: &str = "dns:///test-target";
 
-fn client(metrics: &Metrics, addr: SocketAddr) -> Client<OtelChannel<Channel>> {
+fn client(metrics: &Metrics, addr: SocketAddr) -> Client<Channel> {
     let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-    Client::new(OtelChannel::new(
-        endpoint.connect_lazy(),
-        &metrics.meter(),
-        TARGET,
-    ))
+    Client::new(
+        endpoint
+            .connect_lazy()
+            .observer(OtelObserver::client(&metrics.meter(), TARGET)),
+    )
 }
 
 /// A request to `test.Svc/<method>` as a generated client makes it: named
@@ -116,7 +116,7 @@ fn every_call_kind_with_its_sizes() {
             one_call(&metrics, name, "OK").await;
             assert_eq!(sizes(&metrics, name, "OK"), (sent, rcvd), "{name}");
         }
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -154,7 +154,7 @@ fn units_and_attributes() {
                 "{name}"
             );
         }
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -172,32 +172,32 @@ fn generic_calls_are_other_unless_asked() {
 
         let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
         let all = Client::new(
-            OtelChannel::new(endpoint.connect_lazy(), &metrics.meter(), TARGET)
-                .record_all_methods(true),
+            endpoint
+                .connect_lazy()
+                .observer(OtelObserver::client(&metrics.meter(), TARGET).record_all_methods(true)),
         );
         all.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
             .await
             .unwrap();
         one_call(&metrics, "test.Svc/Echo", "OK").await;
-        c.inner().inner().close();
-        all.inner().inner().close();
+        c.inner().close();
+        all.inner().close();
         server.shutdown().await;
     });
 }
 
 #[test]
 fn targets_are_canonical() {
-    let metrics = Metrics::new();
-    let channel = || Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
-    let meter = metrics.meter();
+    let meter = Metrics::new().meter();
     assert_eq!(
-        OtelChannel::new(channel(), &meter, TARGET).target(),
-        RECORDED
+        OtelObserver::client(&meter, TARGET).target(),
+        Some(RECORDED)
     );
     assert_eq!(
-        OtelChannel::new(channel(), &meter, "xds:///svc").target(),
-        "xds:///svc"
+        OtelObserver::client(&meter, "xds:///svc").target(),
+        Some("xds:///svc")
     );
+    assert_eq!(OtelObserver::new(&meter).target(), None);
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn errors() {
             .unwrap_err();
         assert_eq!(err.code(), Code::Unimplemented);
         one_call(&metrics, "test.Svc/Nope", "UNIMPLEMENTED").await;
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -236,7 +236,7 @@ fn deadline_exceeded() {
         // Connect first: the deadline is about the call, and a dial that
         // outlasts it under load would end the call before its attempt
         // started, with no attempt metrics.
-        c.inner().inner().ready().await.unwrap();
+        c.inner().ready().await.unwrap();
         let mut req = named(num(0), "Sleep");
         req.set_timeout(Duration::from_millis(50));
         let err = c
@@ -246,7 +246,7 @@ fn deadline_exceeded() {
         assert_eq!(err.code(), Code::DeadlineExceeded);
         let seconds = one_call(&metrics, "test.Svc/Sleep", "DEADLINE_EXCEEDED").await;
         assert!(seconds >= 0.05, "{seconds}");
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -270,7 +270,7 @@ fn cancelled_by_dropping_the_call() {
         assert!(metrics.points(CALL).is_empty());
         drop(s);
         one_call(&metrics, "test.Svc/Forever", "CANCELLED").await;
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -292,7 +292,7 @@ fn unavailable_when_nothing_listens() {
         one_call(&metrics, "test.Svc/Echo", "UNAVAILABLE").await;
         // It never got a stream: nothing sent.
         assert_eq!(sizes(&metrics, "test.Svc/Echo", "UNAVAILABLE"), (0.0, 0.0));
-        c.inner().inner().close();
+        c.inner().close();
     });
 }
 
@@ -331,7 +331,7 @@ fn a_transparent_retry_is_a_second_attempt() {
         assert_eq!(metrics.histogram(RCVD, &refused), (1, 0.0));
         assert_eq!(metrics.histogram(SENT, &ok), (1, 3.0));
         assert_eq!(metrics.histogram(RCVD, &ok), (1, 3.0));
-        c.inner().inner().close();
+        c.inner().close();
     });
 }
 
@@ -353,7 +353,7 @@ fn sizes_are_compressed_bytes() {
         // 2000 messages of 2 bytes would be 4000; each gzip stream is
         // larger than its two bytes, so more shows these are compressed.
         assert!(sent > 4000.0, "{sent}");
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -366,11 +366,7 @@ const RETRY_METRICS: [&str; 4] = [RETRIES, TRANSPARENT, HEDGES, DELAY];
 
 /// A client of `addr` whose `test.Svc/Fail` has `policy` (a `retryPolicy`
 /// or `hedgingPolicy`), recording A96's instruments too.
-fn retrying_client(
-    metrics: &Metrics,
-    addr: SocketAddr,
-    policy: &str,
-) -> Client<OtelChannel<Channel>> {
+fn retrying_client(metrics: &Metrics, addr: SocketAddr, policy: &str) -> Client<Channel> {
     let config = format!(
         r#"{{"methodConfig": [{{"name": [{{"service": "test.Svc", "method": "Fail"}}], {policy}}}]}}"#
     ).parse::<grpc_compio::client::service_config::ServiceConfig>()
@@ -379,8 +375,9 @@ fn retrying_client(
         .unwrap()
         .service_config(config);
     Client::new(
-        OtelChannel::new(endpoint.connect_lazy(), &metrics.meter(), TARGET)
-            .enable_metrics(RETRY_METRICS),
+        endpoint
+            .connect_lazy()
+            .observer(OtelObserver::client(&metrics.meter(), TARGET).enable_metrics(RETRY_METRICS)),
     )
 }
 
@@ -429,7 +426,7 @@ fn retries_and_their_delay() {
             3,
             "three attempts, two of them retries"
         );
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -472,7 +469,7 @@ fn a_call_without_retries() {
             .collect();
         assert_eq!(keys, [["grpc.method", "grpc.target"]; 2]);
         assert_eq!(metrics.unit(DELAY), "s");
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -484,10 +481,9 @@ fn transparent_retries_are_their_own() {
         let metrics = Metrics::new();
         let addr = refuse_first().await;
         let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-        let c = Client::new(
-            OtelChannel::new(endpoint.connect_lazy(), &metrics.meter(), TARGET)
-                .enable_metrics(RETRY_METRICS),
-        );
+        let c = Client::new(endpoint.connect_lazy().observer(
+            OtelObserver::client(&metrics.meter(), TARGET).enable_metrics(RETRY_METRICS),
+        ));
         c.unary(named(num(300), "Echo"), "/test.Svc/Echo", Codec::default())
             .await
             .unwrap();
@@ -501,7 +497,7 @@ fn transparent_retries_are_their_own() {
         // The retry starts as the refusal arrives.
         assert_eq!(metrics.histogram(DELAY, &echo), (1, 0.0));
         assert_eq!(metrics.unit(TRANSPARENT), "{transparent_retry}");
-        c.inner().inner().close();
+        c.inner().close();
     });
 }
 
@@ -529,7 +525,7 @@ fn hedges_are_their_own() {
         assert!(metrics.points(RETRIES).is_empty());
         assert!(metrics.points(TRANSPARENT).is_empty());
         assert_eq!(metrics.unit(HEDGES), "{hedge}");
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -550,7 +546,7 @@ fn retry_metrics_are_off_by_default() {
         for name in RETRY_METRICS {
             assert!(metrics.points(name).is_empty(), "{name}");
         }
-        c.inner().inner().close();
+        c.inner().close();
     });
 }
 
@@ -581,6 +577,6 @@ fn a_call_dropped_while_opening_still_ends() {
             (1, 1),
             "the attempt started but never ended"
         );
-        c.inner().inner().close();
+        c.inner().close();
     });
 }

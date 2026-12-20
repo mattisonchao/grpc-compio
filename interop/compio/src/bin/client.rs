@@ -42,14 +42,14 @@ use grpc_compio_interop::pb::{
 use grpc_compio_interop::{Flags, payload};
 use grpc_compio_orca::OrcaLoadReport;
 use grpc_compio_orca::client::{LoadReportLayer, OobWatcher};
-use grpc_compio_otel::OtelChannel;
+use grpc_compio_otel::OtelObserver;
 use opentelemetry::metrics::Meter;
 use prost::Message;
 
 /// The client every case calls through: a channel wrapped by grpc-compio-otel,
 /// which records gRFC A66 metrics (into `--metrics_file` when set, else
 /// nowhere).
-type Client = TestServiceClient<OtelChannel<Channel>>;
+type Client = TestServiceClient<Channel>;
 type CaseResult = Result<(), String>;
 
 const ECHO_INITIAL: &str = "x-grpc-test-echo-initial";
@@ -583,7 +583,9 @@ struct Wrap {
 
 impl Wrap {
     fn client(&self, channel: Channel) -> Client {
-        TestServiceClient::new(OtelChannel::new(channel, &self.meter, self.target.clone()))
+        TestServiceClient::new(
+            channel.observer(OtelObserver::client(&self.meter, self.target.clone())),
+        )
     }
 }
 

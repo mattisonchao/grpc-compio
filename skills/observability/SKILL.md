@@ -22,22 +22,23 @@ flowchart LR
       orca["BackendMetrics: load in trailers"]
     end
     subgraph client["client (per core)"]
-      w["OtelChannel / LoggedChannel / PerCallLoadReports"] --> ch["Channel"]
+      w["observers: OtelObserver, CallLog, BinaryLog; layers: LoadReportLayer"] --> ch["Channel"]
     end
     ch -- "calls" --> obs
     admin["admin port: Channelz service"] -.-> cz
 ```
 
-Observers add up: each `observer(..)` on a server, a channel or an endpoint sees every call, in the order they were added. A client takes the same `CallObserver` as a server (`channel.observer(..)`, or `endpoint.observer(..)` for a `Send` one).
+Observers add up: each `observer(..)` on a server, a channel or an endpoint sees every call, in the order they were added. A client takes the same `CallObserver` as a server (`channel.observer(..)`, or `endpoint.observer(..)` for a `Send` one). Client layers (`channel.layer(..)`) stack the same way, and the client type stays `FooClient<Channel>`.
 
 ## OpenTelemetry metrics
 
 ```rust
-use grpc_compio_otel::{OtelChannel, OtelObserver};
+use grpc_compio_otel::OtelObserver;
 
 let meter = opentelemetry::global::meter("grpc-compio"); // shared by all cores
 let server = Server::builder().observer(OtelObserver::new(&meter));
-let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///greeter:50051"));
+let channel = channel.observer(OtelObserver::client(&meter, "dns:///greeter:50051"));
+let client = GreeterClient::new(channel);
 ```
 
 | Instrument | Kind | Unit | Attributes |
@@ -54,23 +55,24 @@ let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///greete
 
 - **`grpc.method`** is `package.Service/Method`. Methods the server doesn't serve and generic client calls are recorded as `other`, unless `.record_all_methods(true)` is set. Each core keeps up to 1024 names, then uses `other`.
 - **`grpc.status`** is the code's name, or `CANCELLED` for calls reset or dropped first.
-- **`grpc.target`** is the target you pass to `OtelChannel::new`. A target without a scheme gets `dns:///`.
+- **`grpc.target`** is the target you pass to `OtelObserver::client`. A target without a scheme gets `dns:///`.
 - **Sizes** are bytes on the wire (compressed, without the 5-byte prefix).
 - **Attempts.** Each retry or hedge is an attempt, and so is a transparent retry.
 - **Retry metrics (gRFC A96).** Off by default, as A96 marks them experimental. Turn them on by name:
 
   ```rust
-  let channel = OtelChannel::new(channel, &meter, "dns:///greeter:50051").enable_metrics([
+  let otel = OtelObserver::client(&meter, "dns:///greeter:50051").enable_metrics([
       "grpc.client.call.retries",             // {retry}, recorded only when above 0
       "grpc.client.call.transparent_retries", // {transparent_retry}, only when above 0
       "grpc.client.call.hedges",              // {hedge}, only when above 0
       "grpc.client.call.retry_delay",         // s, every call: time with no attempt in flight
   ]);
+  let channel = channel.observer(otel);
   ```
 
-  Each is a histogram recorded once per call, as it ends, with `grpc.method` and `grpc.target`. Without the OTel crate, a client observer gets the same numbers from `CallSpan::on_retry_stats`.
-- **Overload protection.** `OtelObserver` also counts what [overload protection](../server/SKILL.md#overload-protection) did, outside A66 and without attributes: `grpc_compio.server.connection.refused` (`{connection}`), `grpc_compio.server.call.queued`, `grpc_compio.server.call.shed` and `grpc_compio.server.call.over_memory_budget` (`{call}`). A shed call (or one failed past the memory budget) is also an ordinary A66 call with `grpc.status` `RESOURCE_EXHAUSTED`.
-- **Per core.** Both types are `!Send`: build one per core.
+  Each is a histogram recorded once per call, as it ends, with `grpc.method` and `grpc.target`. Without the OTel crate, your own client `CallObserver` gets the same numbers from `CallSpan::on_retry_stats`.
+- **Overload protection.** `OtelObserver` also counts what [overload protection](../server/SKILL.md#overload-protection) did, outside A66 and without attributes: `grpc_compio.server.connection.refused` (`{connection}`), `grpc_compio.server.call.queued`, `grpc_compio.server.call.shed`, `grpc_compio.server.call.over_memory_budget` and `grpc_compio.server.call.queued_cancelled` (a queued call the client cancelled before it started) (`{call}`). A shed call (or one failed past the memory budget) is also an ordinary A66 call with `grpc.status` `RESOURCE_EXHAUSTED`.
+- **Per core.** `OtelObserver` is `!Send`: build one per core, for the server and for each channel.
 
 ### Load-balancing and xDS client metrics (gRFC A78)
 
@@ -89,8 +91,8 @@ let metrics = Arc::new(
 );
 let endpoint = Endpoint::from_static("http://greeter:50051").metrics_recorder(metrics.clone());
 let xds = XdsClient::builder(bootstrap).metrics_recorder(metrics, "xds:///greeter").build();
-let client = GreeterClient::new(
-    OtelChannel::new(channel, &meter, "xds:///greeter").optional_labels(["grpc.lb.locality"]),
+let channel = channel.observer(
+    OtelObserver::client(&meter, "xds:///greeter").optional_labels(["grpc.lb.locality"]),
 );
 ```
 
@@ -102,7 +104,7 @@ let client = GreeterClient::new(
 | `grpc.xds_client.resources` (gauge) | the xDS client | `grpc.target`, `grpc.xds.authority`, `grpc.xds.cache_state`, `grpc.xds.resource_type` |
 
 - **`grpc.target`** is the endpoint's `metrics_target`: by default the target given to `Channel::from_target`, else the endpoint's URI. Set it to `xds:///service` for an xDS channel, and give a server's xDS client `#server`.
-- **`grpc.lb.locality`** is `{region=.., zone=.., sub_zone=..}` under xDS, or empty. With `OtelChannel::optional_labels`, the attempt duration and size histograms carry it too.
+- **`grpc.lb.locality`** is `{region=.., zone=.., sub_zone=..}` under xDS, or empty. With `OtelObserver::optional_labels`, the attempt duration and size histograms carry it too.
 - **Gauges per core.** Each core's xDS client reports its own view; the gauge shows the latest.
 - **Other plugins.** Any `grpc_compio::metrics::MetricsRecorder` works; `grpc_compio::metrics::registry()` lists every metric with its unit and labels.
 

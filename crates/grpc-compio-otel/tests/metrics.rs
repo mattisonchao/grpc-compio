@@ -1,7 +1,7 @@
 //! gRFC A78 in OpenTelemetry: `OtelMetrics` records the metrics of
 //! load-balancing policies and the xDS client with their names, units and
 //! labels, only those enabled, with optional labels only when asked for; and
-//! `OtelChannel` puts the locality a pick names on the attempt metrics.
+//! `OtelObserver::client` puts the locality a pick names on the attempt metrics.
 //! Runs on compio and on compio-sim.
 
 mod common;
@@ -24,7 +24,7 @@ use grpc_compio::metrics::{
 };
 use grpc_compio::transport::Server;
 use grpc_compio::{Request, Status, rt};
-use grpc_compio_otel::{OtelChannel, OtelMetrics};
+use grpc_compio_otel::{OtelMetrics, OtelObserver};
 use serde_json::{Map, Value};
 
 const SUCCEEDED: &str = "grpc.lb.pick_first.connection_attempts_succeeded";
@@ -229,10 +229,15 @@ fn attempts_record_the_locality_their_pick_named() {
             policy,
         );
         let meter = metrics.meter();
-        let with = Client::new(
-            OtelChannel::new(channel.clone(), &meter, "with").optional_labels(["grpc.lb.locality"]),
+        let with =
+            Client::new(channel.clone().observer(
+                OtelObserver::client(&meter, "with").optional_labels(["grpc.lb.locality"]),
+            ));
+        let without = Client::new(
+            channel
+                .clone()
+                .observer(OtelObserver::client(&meter, "without")),
         );
-        let without = Client::new(OtelChannel::new(channel.clone(), &meter, "without"));
         for client in [&with, &without] {
             client
                 .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
