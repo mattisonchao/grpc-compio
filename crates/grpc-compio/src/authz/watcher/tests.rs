@@ -15,8 +15,19 @@ fn file(test: &str, contents: &str) -> PathBuf {
         "grpc-compio-authz-{}-{test}.json",
         std::process::id()
     ));
-    std::fs::write(&path, contents).unwrap();
+    write(&path, contents);
     path
+}
+
+/// Writes `contents` to `path` on the real disk, where the watcher reads
+/// it (outside compio-sim's simulation).
+fn write(path: &Path, contents: impl AsRef<[u8]>) {
+    crate::rt::on_the_real_disk(|| std::fs::write(path, contents)).unwrap();
+}
+
+/// Removes `path` from the real disk.
+fn remove(path: &Path) {
+    crate::rt::on_the_real_disk(|| std::fs::remove_file(path)).unwrap();
 }
 
 #[test]
@@ -26,7 +37,7 @@ fn reads_the_file_when_built() {
     assert_eq!(watcher.policy().name(), "v1");
     assert_eq!(watcher.path(), path);
     assert_eq!(watcher.refresh_interval(), INTERVAL);
-    std::fs::remove_file(path).unwrap();
+    remove(&path);
 }
 
 #[test]
@@ -34,7 +45,7 @@ fn an_invalid_first_file_fails() {
     let path = file("invalid-first", r#"{"name": "v1"}"#);
     let err = PolicyFileWatcher::new(&path, INTERVAL).unwrap_err();
     assert!(err.to_string().contains("allow_rules"), "{err}");
-    std::fs::remove_file(&path).unwrap();
+    remove(&path);
 
     let err = PolicyFileWatcher::new(&path, INTERVAL).unwrap_err();
     assert!(err.to_string().contains("can't read"), "{err}");
@@ -45,7 +56,7 @@ fn a_zero_interval_fails() {
     let path = file("zero", &policy("v1"));
     let err = PolicyFileWatcher::new(&path, Duration::ZERO).unwrap_err();
     assert!(err.to_string().contains("refresh interval"), "{err}");
-    std::fs::remove_file(path).unwrap();
+    remove(&path);
 }
 
 #[test]
@@ -55,26 +66,26 @@ fn reload_takes_new_contents_and_keeps_the_last_good_policy() {
     assert!(!watcher.reload().unwrap(), "the contents didn't change");
     assert_eq!(watcher.shared.version.load(Ordering::Acquire), 0);
 
-    std::fs::write(&path, policy("v2")).unwrap();
+    write(&path, policy("v2"));
     assert!(watcher.reload().unwrap());
     assert_eq!(watcher.policy().name(), "v2");
     assert_eq!(watcher.shared.version.load(Ordering::Acquire), 1);
 
-    std::fs::write(&path, "{ not json").unwrap();
+    write(&path, "{ not json");
     assert!(watcher.reload().is_err());
     assert_eq!(watcher.policy().name(), "v2");
     assert_eq!(watcher.shared.version.load(Ordering::Acquire), 1);
 
     // A file that went away keeps the policy too.
-    std::fs::remove_file(&path).unwrap();
+    remove(&path);
     assert!(watcher.reload().is_err());
     assert_eq!(watcher.policy().name(), "v2");
 
     // Good contents after bad ones take effect.
-    std::fs::write(&path, policy("v3")).unwrap();
+    write(&path, policy("v3"));
     assert!(watcher.reload().unwrap());
     assert_eq!(watcher.policy().name(), "v3");
-    std::fs::remove_file(path).unwrap();
+    remove(&path);
 }
 
 /// A core copies the policy again only when the version moved.
@@ -92,12 +103,12 @@ fn a_core_copies_a_new_policy_once() {
         assert!(Rc::ptr_eq(&first, &watched.current()), "copied again");
         assert_eq!(first.name(), "v1");
 
-        std::fs::write(&path, policy("v2")).unwrap();
+        write(&path, policy("v2"));
         watcher.reload().unwrap();
         let second = watched.current();
         assert_eq!(second.name(), "v2");
         assert!(Rc::ptr_eq(&second, &watched.current()), "copied again");
-        std::fs::remove_file(path).unwrap();
+        remove(&path);
     });
 }
 
@@ -108,17 +119,17 @@ fn the_refresh_task_reads_the_file_every_interval() {
         let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
         let task = rt::spawn(refresh(Arc::downgrade(&watcher.shared)));
 
-        std::fs::write(&path, policy("v2")).unwrap();
+        write(&path, policy("v2"));
         rt::sleep(INTERVAL / 2).await;
         assert_eq!(watcher.policy().name(), "v1", "read before the interval");
         rt::sleep(INTERVAL).await;
         assert_eq!(watcher.policy().name(), "v2");
 
         // Bad contents are skipped, and the task goes on.
-        std::fs::write(&path, "[]").unwrap();
+        write(&path, "[]");
         rt::sleep(INTERVAL).await;
         assert_eq!(watcher.policy().name(), "v2");
-        std::fs::write(&path, policy("v3")).unwrap();
+        write(&path, policy("v3"));
         rt::sleep(INTERVAL).await;
         assert_eq!(watcher.policy().name(), "v3");
 
@@ -128,7 +139,7 @@ fn the_refresh_task_reads_the_file_every_interval() {
             .await
             .expect("the refresh task stopped")
             .unwrap();
-        std::fs::remove_file(path).unwrap();
+        remove(&path);
     });
 }
 
@@ -151,7 +162,7 @@ fn one_refresh_task_per_watcher() {
             shared.upgrade().is_none(),
             "the task kept the watcher alive"
         );
-        std::fs::remove_file(path).unwrap();
+        remove(&path);
     });
 }
 
@@ -165,7 +176,7 @@ fn a_stopped_refresh_task_lets_another_core_take_over() {
         drop(rt::spawn(refresh(Arc::downgrade(&watcher.shared))));
         rt::yield_now().await;
         assert!(!watcher.shared.refreshing.load(Ordering::Acquire));
-        std::fs::remove_file(path).unwrap();
+        remove(&path);
     });
 }
 
@@ -184,17 +195,17 @@ fn a_core_checking_a_call_takes_over_from_a_stopped_task() {
 
         // Another core checks a call: it reads the file at once, as the
         // stopped task may have missed a change, then every interval.
-        std::fs::write(&path, policy("v2")).unwrap();
+        write(&path, policy("v2"));
         let Source::Watched(watched) = &policies.sources[0] else {
             unreachable!("one watched policy")
         };
         assert_eq!(watched.current().name(), "v2");
         assert!(watcher.shared.refreshing.load(Ordering::Acquire));
-        std::fs::write(&path, policy("v3")).unwrap();
+        write(&path, policy("v3"));
         rt::sleep(INTERVAL * 3 / 2).await;
         assert_eq!(watcher.policy().name(), "v3");
         drop(policies);
         drop(watcher);
-        std::fs::remove_file(path).unwrap();
+        remove(&path);
     });
 }

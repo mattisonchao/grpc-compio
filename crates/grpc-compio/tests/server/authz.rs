@@ -343,7 +343,7 @@ fn policy_file(test: &str, contents: &str) -> std::path::PathBuf {
         "grpc-compio-authz-it-{}-{test}.json",
         std::process::id()
     ));
-    std::fs::write(&path, contents).unwrap();
+    common::real_fs::write(&path, contents).unwrap();
     path
 }
 
@@ -375,7 +375,7 @@ fn a_watched_policy_file_changes_for_new_calls() {
             assert_denied(call(server.addr, "/test.Svc/Put", &[]).await);
         }
 
-        std::fs::write(&path, allowing("/test.Svc/Put")).unwrap();
+        common::real_fs::write(&path, allowing("/test.Svc/Put")).unwrap();
         watcher.reload().unwrap();
         for server in [&first, &second] {
             assert_denied(call(server.addr, "/test.Svc/Get", &[]).await);
@@ -384,7 +384,7 @@ fn a_watched_policy_file_changes_for_new_calls() {
 
         // Contents that don't parse keep the last good policy, whether
         // read now or by the servers.
-        std::fs::write(&path, r#"{"name": "broken"}"#).unwrap();
+        common::real_fs::write(&path, r#"{"name": "broken"}"#).unwrap();
         assert!(watcher.reload().is_err());
         rt::sleep(interval * 3).await;
         for server in [&first, &second] {
@@ -393,7 +393,7 @@ fn a_watched_policy_file_changes_for_new_calls() {
         }
 
         // The servers read the file again by themselves.
-        std::fs::write(&path, allowing("/test.Svc/Get")).unwrap();
+        common::real_fs::write(&path, allowing("/test.Svc/Get")).unwrap();
         rt::sleep(interval * 3).await;
         for server in [&first, &second] {
             assert_eq!(call(server.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
@@ -402,7 +402,7 @@ fn a_watched_policy_file_changes_for_new_calls() {
         assert_eq!(svc.handled.get(), 8);
         first.shutdown().await;
         second.shutdown().await;
-        std::fs::remove_file(path).unwrap();
+        common::real_fs::remove_file(path).unwrap();
     });
 }
 
@@ -424,7 +424,7 @@ fn watched_and_fixed_policies_chain() {
         // The file allows it; the fixed policy doesn't.
         assert_denied(call(server.addr, "/test.Svc/Delete", &[]).await);
         server.shutdown().await;
-        std::fs::remove_file(path).unwrap();
+        common::real_fs::remove_file(path).unwrap();
     });
 }
 

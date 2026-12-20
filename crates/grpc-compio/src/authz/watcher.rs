@@ -199,7 +199,8 @@ impl Shared {
 }
 
 fn read(path: &Path) -> Result<String, PolicyError> {
-    std::fs::read_to_string(path)
+    // Host configuration: on the real disk, outside compio-sim.
+    crate::rt::on_the_real_disk(|| std::fs::read_to_string(path))
         .map_err(|e| PolicyError::Invalid(format!("can't read {}: {e}", path.display())))
 }
 
