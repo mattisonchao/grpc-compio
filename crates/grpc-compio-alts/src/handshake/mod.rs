@@ -1,0 +1,18 @@
+//! The ALTS handshake as a sans-IO state machine: it takes the peer's bytes
+//! and the handshaker service's responses, and says what to do next (send a
+//! request to the service, send bytes to the peer, read from the peer, or
+//! stop with the result). It does no I/O; `handshaker_client` drives it.
+
+mod error;
+mod machine;
+mod options;
+mod result;
+
+pub(crate) use error::HandshakeError;
+pub(crate) use machine::Action;
+pub(crate) use machine::Handshake;
+pub(crate) use options::ClientOptions;
+pub(crate) use options::ServerOptions;
+pub(crate) use result::HandshakeResult;
+#[cfg(test)]
+pub(crate) use result::service_account;
