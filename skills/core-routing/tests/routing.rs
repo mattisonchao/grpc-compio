@@ -4,17 +4,19 @@
 //! the two cores share one thread here, which works
 //! the same as one thread each.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Poll, Waker};
+use std::time::Duration;
 
 use grpc_compio::client::{CoreAwareChannel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::routing::{Core, Placement, RouteKey};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Request, Response, Status, rt};
 use skill_core_routing::{HashPlacement, Table, TablePlacement, by_header};
 
@@ -44,6 +46,27 @@ impl Service for Where {
                 Ok(Response::new(Msg { core }))
             })
             .await
+    }
+}
+
+/// Counts the calls a core ran for another core, as the skill shows.
+#[derive(Clone, Default)]
+struct Hops(Rc<Cell<u64>>);
+
+struct Untracked;
+
+impl CallSpan for Untracked {
+    fn on_end(self, _status: &Status, _elapsed: Duration) {}
+}
+
+impl CallObserver for Hops {
+    type Span = Untracked;
+
+    fn on_start(&self, call: &CallInfo<'_>) -> Untracked {
+        if call.is_handed_off() {
+            self.0.set(self.0.get() + 1);
+        }
+        Untracked
     }
 }
 
@@ -92,8 +115,9 @@ impl Cores {
     }
 }
 
-/// Serves every core of a group, routing by `placement(core)`.
-async fn serve<P: Placement>(cores: u32, placement: impl Fn(&Core) -> P) -> Cores {
+/// Serves every core of a group, routing by `placement(core)`, each core
+/// counting the calls handed to it in `hops`.
+async fn serve<P: Placement>(cores: u32, placement: impl Fn(&Core) -> P, hops: &Hops) -> Cores {
     let stop = Stop::default();
     let mut addrs = Vec::new();
     let mut serving = Vec::new();
@@ -104,7 +128,8 @@ async fn serve<P: Placement>(cores: u32, placement: impl Fn(&Core) -> P) -> Core
         addrs.push(listener.local_addr().unwrap());
         let mut server = Server::builder()
             .core(&core)
-            .route_by(placement(&core), by_header("tenant"));
+            .route_by(placement(&core), by_header("tenant"))
+            .observer(hops.clone());
         let stopped = stop.clone().wait();
         let router = server.add_service(Where {
             core: core.id().get(),
@@ -130,7 +155,7 @@ fn tenant(name: &str) -> Request<Msg> {
 fn a_table_places_tenants_and_calls_follow() {
     rt::test(|| async {
         let table = Table::new(2);
-        let cores = serve(2, |_core| TablePlacement::new(&table)).await;
+        let cores = serve(2, |_core| TablePlacement::new(&table), &Hops::default()).await;
         let tenants = ["a", "b", "c", "d"];
         for addr in &cores.addrs {
             let channel =
@@ -162,7 +187,7 @@ fn a_table_places_tenants_and_calls_follow() {
 fn a_hash_places_keys_without_a_table() {
     rt::test(|| async {
         let placement = HashPlacement::new(2);
-        let cores = serve(2, |core| HashPlacement::new(core.count())).await;
+        let cores = serve(2, |core| HashPlacement::new(core.count()), &Hops::default()).await;
         let c = Client::new(
             Endpoint::from_shared(format!("http://{}", cores.addrs[1]))
                 .unwrap()
@@ -199,4 +224,73 @@ fn the_table_is_shared_across_threads() {
         .collect();
     let owners: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
     assert!(owners.iter().all(|owner| *owner == owners[0]));
+}
+
+/// A call for core 1's key, sent to core 0, hops once and names its owner;
+/// the channel then steers the key's calls to core 1, and they stop hopping
+/// (on compio; compio-sim moves no socket between cores yet).
+#[test]
+fn steered_calls_stop_hopping() {
+    rt::test(|| async {
+        let placement = HashPlacement::new(2);
+        let hops = Hops::default();
+        let cores = serve(2, |core| HashPlacement::new(core.count()), &hops).await;
+        let shard = (0..u64::MAX)
+            .find(|shard| placement.owner(RouteKey::from(*shard)).get() == 1)
+            .unwrap();
+        let channel = CoreAwareChannel::new(
+            Endpoint::from_shared(format!("http://{}", cores.addrs[0])).unwrap(),
+        )
+        .route_by(by_header("tenant"));
+        let c = Client::new(channel.clone());
+        let ask = || {
+            c.unary(
+                tenant(&shard.to_string()),
+                "/test.Where/Ask",
+                Codec::default(),
+            )
+        };
+
+        let first = ask().await.unwrap();
+        let hint = first.metadata().get("compio-owner-core").unwrap();
+        assert_eq!(hint.to_str().unwrap(), "1");
+        assert_eq!(first.into_inner().core, 1);
+        assert_eq!(hops.0.get(), 1, "the first call hopped");
+
+        if cfg!(compio_sim) {
+            // compio-sim moves no socket between cores yet: a steered
+            // connection is served where it lands, and calls keep working
+            // by the hop.
+            for _ in 0..5 {
+                assert_eq!(ask().await.unwrap().into_inner().core, 1);
+            }
+            channel.shutdown();
+            cores.stop().await;
+            return;
+        }
+        // The steered connection opens in the background; until it is up,
+        // calls take the ordinary connection and hop.
+        rt::timeout(Duration::from_secs(10), async {
+            while ask()
+                .await
+                .unwrap()
+                .metadata()
+                .get("compio-owner-core")
+                .is_some()
+            {
+                rt::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("calls move to a connection steered to core 1");
+        let hopped = hops.0.get();
+        for _ in 0..5 {
+            let reply = ask().await.unwrap();
+            assert!(reply.metadata().get("compio-owner-core").is_none());
+            assert_eq!(reply.into_inner().core, 1);
+        }
+        assert_eq!(hops.0.get(), hopped, "steered calls don't hop");
+        channel.shutdown();
+        cores.stop().await;
+    });
 }
