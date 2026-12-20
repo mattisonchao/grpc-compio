@@ -96,6 +96,15 @@ pub(super) struct Config {
     pub(super) http3_core: Option<crate::routing::CoreId>,
     /// Decides per connection how to serve it.
     pub(super) gate: Option<Gate>,
+    /// Which core-routing settings were given, checked before serving.
+    pub(super) routing: RoutingSettings,
+}
+
+/// Which of [`Server::core`] and [`Server::route_by`] a server was given.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct RoutingSettings {
+    core: bool,
+    route_by: bool,
 }
 
 /// A connection gate, in a config that is `Debug` and `Clone`.
@@ -157,6 +166,7 @@ impl Default for Config {
             http3_steering: true,
             #[cfg(feature = "http3")]
             http3_core: None,
+            routing: RoutingSettings::default(),
         }
     }
 }
@@ -697,6 +707,7 @@ impl Server {
     /// them from its core's inbox.
     pub fn core(mut self, core: &Core) -> Self {
         self.core.set_core(core);
+        self.config.routing.core = true;
         self
     }
 
@@ -758,11 +769,14 @@ impl Server {
     /// }
     /// ```
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Serving panics if the server has no [`core`](Self::core).
+    /// Routing needs the core the server serves as: without
+    /// [`core`](Self::core), every `serve*` method returns
+    /// [`Error::Config`] before it binds or accepts anything.
     pub fn route_by(mut self, placement: impl Placement, router: impl RouteRouter) -> Self {
         self.core.set_route(placement, router);
+        self.config.routing.route_by = true;
         self
     }
 
@@ -969,6 +983,7 @@ impl Router {
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        self.check_settings()?;
         let listener = Listener::bind(addr, ListenerOptions::new().tcp(self.config.tcp))
             .await
             .map_err(|source| Error::Bind { addr, source })?;
@@ -984,6 +999,7 @@ impl Router {
         listener: Listener,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        self.check_settings()?;
         let (routes, config) = self.ready(&listener);
         super::driver::run_core(listener, signal, routes, config).await
     }
@@ -1016,6 +1032,19 @@ impl Router {
     {
         self.serve_with_listener(Listener::from_incoming(incoming), signal)
             .await
+    }
+
+    /// Fails on settings the server can't serve with. Every `serve*` method
+    /// checks them first, before it binds or accepts anything.
+    pub(super) fn check_settings(&self) -> Result<(), Error> {
+        let routing = self.config.routing;
+        if routing.route_by && !routing.core {
+            return Err(Error::Config(
+                "Server::route_by needs Server::core: give the server the Core it serves as"
+                    .to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     /// The routes and settings to serve with on `listener`'s core.

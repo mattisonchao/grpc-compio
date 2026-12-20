@@ -81,7 +81,7 @@ request.metadata_mut().insert("shard-id", "7".parse()?);
 let reply = client.get(request).await?;
 ```
 
-- `route_by` without `core_group` panics when the server starts serving.
+- `route_by` without `core` is a setup mistake: every `serve*` method returns `transport::Error::Config` before it binds anything.
 - While it serves, the server drains its core's inbox itself. If you took it with `CoreGroup::take_inbox` first, drain it yourself on that thread (`rt::spawn(inbox.run())`). You can also send your own work to a core with `group.handle(id).send(job)` or `.spawn(|| async { .. })`.
 
 ## A call on the wrong core

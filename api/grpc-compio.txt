@@ -3022,6 +3022,7 @@ pub grpc_compio::transport::Error::Accept(core::io::error::Error)
 pub grpc_compio::transport::Error::Bind
 pub grpc_compio::transport::Error::Bind::addr: core::net::socket_addr::SocketAddr
 pub grpc_compio::transport::Error::Bind::source: core::io::error::Error
+pub grpc_compio::transport::Error::Config(alloc::string::String)
 pub grpc_compio::transport::Error::Connect(grpc_compio::Status)
 pub grpc_compio::transport::Error::InvalidUri(alloc::string::String)
 pub grpc_compio::transport::Error::Io(core::io::error::Error)

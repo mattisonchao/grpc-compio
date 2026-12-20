@@ -60,6 +60,7 @@ impl Router {
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        self.check_settings()?;
         let socket = bind_udp(addr).await?;
         self.serve_http3_with_compio_socket(socket, signal).await
     }
@@ -92,6 +93,7 @@ impl Router {
         socket: compio::net::UdpSocket,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        self.check_settings()?;
         let quic = quic_config(&self.config)?;
         let mut routes = self.routes;
         routes.core.check();
@@ -131,6 +133,7 @@ impl Router {
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        self.check_settings()?;
         let listener = Listener::bind(addr, ListenerOptions::new())
             .await
             .map_err(|source| Error::Bind { addr, source })?;
@@ -170,6 +173,7 @@ impl Router {
         socket: compio::net::UdpSocket,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        self.check_settings()?;
         let quic = quic_config(&self.config)?;
         // h2 responses point clients at HTTP/3 on this port, for a day.
         let port = socket.local_addr()?.port();

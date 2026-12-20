@@ -25,6 +25,7 @@ mod per_core;
 mod ping_enforcement;
 mod redirect;
 mod restart;
+mod route_by_config;
 mod server_streaming;
 mod server_unary;
 mod steering;

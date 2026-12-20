@@ -1094,23 +1094,6 @@ fn serve_per_core_routes_to_the_owner() {
     server.join().unwrap();
 }
 
-/// `route_by` without `core` is a mistake, caught when serving starts.
-#[cfg(not(compio_sim))]
-#[test]
-#[should_panic(expected = "Server::route_by needs Server::core")]
-fn route_by_needs_a_core() {
-    rt::block_on(async {
-        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-            .await
-            .unwrap();
-        let mut server = Server::builder().route_by(HashPlacement::new(2), shard_router);
-        let _ = server
-            .add_service(Shard { core: 0 })
-            .serve_with_listener(listener, async {})
-            .await;
-    });
-}
-
 /// What the layered cluster's hooks saw, on every core.
 static HOPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
