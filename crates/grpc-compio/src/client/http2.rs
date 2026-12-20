@@ -180,6 +180,8 @@ impl Http2 {
             .enable_push(false)
             .initial_window_size(stream_window)
             .initial_connection_window_size(connection_window)
+            // A burst of small messages within the window is no attack.
+            .data_frame_budget(crate::transport::small_data_frame_budget(connection_window))
             .max_header_list_size(limits.h2_limit());
         if let Some(size) = endpoint.max_frame_size_value() {
             builder.max_frame_size(size);

@@ -575,7 +575,9 @@ async fn run_h2<I>(
     );
     builder
         .initial_window_size(stream_window)
-        .initial_connection_window_size(connection_window);
+        .initial_connection_window_size(connection_window)
+        // A burst of small messages within the window is no attack.
+        .data_frame_budget(crate::transport::small_data_frame_budget(connection_window));
     if let Some(max) = config.max_concurrent_streams {
         builder.max_concurrent_streams(max);
     }
