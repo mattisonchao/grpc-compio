@@ -1,11 +1,13 @@
-//! gRFC A80's TCP metrics for one connection: its reads and writes as they
-//! happen, its opening and closing, and on Linux what the kernel's
+//! gRFC A80's TCP metrics for one connection: each socket read and the
+//! bytes each flush writes, as they happen, its opening and closing, and on Linux what the kernel's
 //! `TCP_INFO` says about it.
 //!
 //! `TCP_INFO` is sampled when the connection reads or writes, once the
 //! sampling time has come (first at 10–110 % of
 //! [`RECORD_INTERVAL`], then every 90–110 %), and once more when the
-//! socket closes. Counters record what changed since the last sample.
+//! socket closes, with no timer of its own: a connection with no I/O at
+//! all is sampled only when it closes. Counters record what changed since
+//! the last sample.
 
 #[cfg(all(target_os = "linux", not(compio_sim)))]
 use std::cell::Cell;

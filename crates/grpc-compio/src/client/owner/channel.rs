@@ -24,6 +24,7 @@ use std::time::Instant;
 
 use http::uri::Authority;
 
+use super::subchannel::SubchannelLabels;
 use crate::ConnectivityState;
 use crate::Status;
 use crate::client::balance::policies::OptionalLabels;
@@ -34,7 +35,6 @@ use crate::client::balance::policies::{
     SubchannelState, Update, fixed_picker,
 };
 use crate::client::balance::{Policy, SubchannelId, Target};
-use super::subchannel::SubchannelLabels;
 use crate::client::config_selector::ConfigSelector;
 use crate::client::lb::{EndpointLabels, LOCALITY_LABEL, Locality, locality_label};
 use crate::client::resolver::{ResolvedEndpoint, ResolverUpdate};

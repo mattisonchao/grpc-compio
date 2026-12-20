@@ -472,9 +472,7 @@ impl TcpStream {
     /// consumed; `fresh`: the socket was read for them.
     fn note_read(&mut self, fresh: bool, len: usize, taken: usize) {
         self.unread = len - taken.min(len);
-        if fresh
-            && let Some((observer, socket)) = &self.observed.0
-        {
+        if fresh && let Some((observer, socket)) = &self.observed.0 {
             observer.read(len, Socket(socket));
         }
     }
