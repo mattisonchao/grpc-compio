@@ -39,7 +39,8 @@ In short:
 - **Unsafe:** only where there is no safe way, inside a safe abstraction, with a `# Safety` doc section and a `// SAFETY:` comment on every `unsafe` block and impl.
 - **Panics:** a panic is a bug. Outside tests, use `expect("why it can't fail")`, not `unwrap()`; document `# Panics`; give `assert!` a message that says more than the condition. Never `catch_unwind`.
 - **APIs:** borrow (`&str`, `&[T]`, `Option<&T>`), don't clone to dodge the borrow checker; return iterators rather than `Vec` in library code; an `enum` instead of a `bool` parameter whose meaning isn't obvious; implement standard traits (`FromStr`, `Default`, `From`) instead of look-alike methods; `#[must_use]` on error types and on functions whose result must be used; `#[non_exhaustive]` on public enums and option structs that may grow.
-- **Names:** `new`, `try_new`, `from_*` constructors; `foo`/`foo_mut`/`set_foo`/`take_foo`/`with_foo` accessors; extension traits end in `Ext`; no abbreviations a newcomer wouldn't know.
+- **Names:** `new`, `try_new`, `from_*` constructors; `foo`/`foo_mut`/`set_foo`/`take_foo`/`with_foo` accessors; extension traits end in `Ext`; no abbreviations a newcomer wouldn't know. The full getter, setter, builder and field rules are in [style/api.md](style/api.md).
+- **Module files:** `lib.rs` and `mod.rs` hold declarations only: docs, `mod` and `pub use` lines, public trait definitions and type aliases. No `impl` blocks, functions or types with behavior; those live in files named after the module or type ([style/api.md](style/api.md#module-files)).
 - **Code:** write out the type for `.into()`, `.parse()` and long iterator chains; prefer `if let`/`let else` over check-then-unwrap; no `Iterator::for_each`; macros only when a function can't do it.
 
 Exceptions for grpc-compio, where its model needs them:
