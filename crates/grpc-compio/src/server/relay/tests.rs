@@ -94,6 +94,8 @@ struct FakeState {
     request: std::collections::VecDeque<Bytes>,
     request_ended: bool,
     reset: bool,
+    /// The send window, when limited: a send waits until it fits.
+    window: Option<usize>,
     seen: Vec<Seen>,
     waker: Option<Waker>,
 }
@@ -121,6 +123,25 @@ impl Fake {
         if let Some(w) = s.waker.take() {
             w.wake();
         }
+    }
+
+    /// Limits the send window to `n` bytes.
+    fn limit_window(&self, n: usize) {
+        self.0.borrow_mut().window = Some(n);
+    }
+
+    /// Opens the send window by `n` bytes.
+    fn grant(&self, n: usize) {
+        let mut s = self.0.borrow_mut();
+        *s.window.as_mut().expect("a limited window") += n;
+        if let Some(w) = s.waker.take() {
+            w.wake();
+        }
+    }
+
+    /// The request pieces not read yet.
+    fn unread(&self) -> usize {
+        self.0.borrow().request.len()
     }
 
     fn seen(&self) -> Vec<Seen> {
@@ -159,13 +180,19 @@ impl ServerStream for Fake {
         Ok(())
     }
 
-    fn poll_capacity(
-        &mut self,
-        _cx: &mut Context<'_>,
-        _len: usize,
-    ) -> Poll<Result<(), StreamGone>> {
-        if self.0.borrow().reset {
+    fn poll_capacity(&mut self, cx: &mut Context<'_>, len: usize) -> Poll<Result<(), StreamGone>> {
+        let mut state = self.0.borrow_mut();
+        let s = &mut *state;
+        if s.reset {
             return Poll::Ready(Err(StreamGone));
+        }
+        match &mut s.window {
+            None => {}
+            Some(window) if *window >= len => *window -= len,
+            Some(_) => {
+                s.waker = Some(cx.waker().clone());
+                return Poll::Pending;
+            }
         }
         Poll::Ready(Ok(()))
     }
@@ -256,5 +283,162 @@ fn the_owner_waits_for_room() {
         drop(owner);
         relaying.await.unwrap();
         assert_eq!(fake.seen(), [Seen::Data(OUTBOUND_LIMIT + 5)]);
+    });
+}
+
+#[test]
+fn a_response_far_past_the_bound_goes_out_as_the_window_opens() {
+    rt::test(|| async {
+        let fake = Fake::default();
+        fake.limit_window(0);
+        let (mut owner, end) = pair();
+        let relaying = rt::spawn(run(end, fake.clone()));
+        let messages = 8;
+        let sent_all = Rc::new(std::cell::Cell::new(false));
+        let sending = {
+            let sent_all = sent_all.clone();
+            rt::spawn(async move {
+                owner.send_headers(Response::new(()), false).unwrap();
+                for _ in 0..messages {
+                    poll_fn(|cx| owner.poll_capacity(cx, OUTBOUND_LIMIT))
+                        .await
+                        .unwrap();
+                    owner.send_data(chunk(OUTBOUND_LIMIT)).unwrap();
+                }
+                owner.send_trailers(HeaderMap::new()).unwrap();
+                sent_all.set(true);
+            })
+        };
+        // Each message is its five-byte prefix and the limit.
+        let total = messages * (OUTBOUND_LIMIT + 5);
+        let step = 16 * 1024;
+        let mut granted = 0;
+        while granted < total / 2 {
+            fake.grant(step);
+            granted += step;
+            rt::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(
+            !sent_all.get(),
+            "the owner sent everything with half the window: the relay held it all"
+        );
+        while granted < total {
+            fake.grant(step);
+            granted += step;
+            rt::sleep(Duration::from_millis(1)).await;
+        }
+        rt::timeout(Duration::from_secs(5), sending)
+            .await
+            .expect("the owner gets room as the window opens")
+            .unwrap();
+        rt::timeout(Duration::from_secs(5), relaying)
+            .await
+            .expect("the relay ends with the call")
+            .unwrap();
+        let mut expected = vec![Seen::Headers(false)];
+        expected.extend((0..messages).map(|_| Seen::Data(OUTBOUND_LIMIT + 5)));
+        expected.push(Seen::Trailers);
+        assert_eq!(fake.seen(), expected);
+    });
+}
+
+#[test]
+fn a_reset_wakes_an_owner_waiting_for_room() {
+    rt::test(|| async {
+        let fake = Fake::default();
+        fake.limit_window(0);
+        let (mut owner, end) = pair();
+        let relaying = rt::spawn(run(end, fake.clone()));
+        owner.send_data(chunk(OUTBOUND_LIMIT)).unwrap();
+        let waiting = rt::timeout(
+            Duration::from_millis(50),
+            poll_fn(|cx| owner.poll_capacity(cx, 10)),
+        )
+        .await;
+        assert!(waiting.is_err(), "no room while the stream has no window");
+        fake.reset();
+        let room = rt::timeout(
+            Duration::from_secs(5),
+            poll_fn(|cx| owner.poll_capacity(cx, 10)),
+        )
+        .await
+        .expect("the reset wakes the owner");
+        assert!(room.is_err(), "the stream is gone");
+        drop(owner);
+        rt::timeout(Duration::from_secs(5), relaying)
+            .await
+            .expect("the relay ends")
+            .unwrap();
+        assert_eq!(fake.seen(), []);
+    });
+}
+
+#[test]
+fn a_reset_wakes_an_owner_waiting_for_request_data() {
+    rt::test(|| async {
+        let fake = Fake::default();
+        let (mut owner, end) = pair();
+        let relaying = rt::spawn(run(end, fake.clone()));
+        fake.push(b"first");
+        assert_eq!(data(&mut owner).await.unwrap().unwrap(), "first");
+        let reset = {
+            let fake = fake.clone();
+            rt::spawn(async move {
+                rt::sleep(Duration::from_millis(20)).await;
+                fake.reset();
+            })
+        };
+        let next = rt::timeout(Duration::from_secs(5), data(&mut owner))
+            .await
+            .expect("the reset wakes the owner");
+        assert!(next.unwrap().is_err(), "the request failed");
+        reset.await.unwrap();
+        drop(owner);
+        rt::timeout(Duration::from_secs(5), relaying)
+            .await
+            .expect("the relay ends")
+            .unwrap();
+    });
+}
+
+#[test]
+fn the_relay_ends_when_the_owner_drops_mid_response() {
+    rt::test(|| async {
+        let fake = Fake::default();
+        let (mut owner, end) = pair();
+        let relaying = rt::spawn(run(end, fake.clone()));
+        owner.send_headers(Response::new(()), false).unwrap();
+        owner.send_data(chunk(10)).unwrap();
+        // No trailers, and the request never ends: dropping the real stream
+        // then resets it.
+        drop(owner);
+        rt::timeout(Duration::from_secs(5), relaying)
+            .await
+            .expect("the relay ends once the owner is gone")
+            .unwrap();
+        assert_eq!(fake.seen(), [Seen::Headers(false), Seen::Data(15)]);
+    });
+}
+
+#[test]
+fn the_relay_stops_reading_once_the_owner_answered_early() {
+    rt::test(|| async {
+        let fake = Fake::default();
+        let (mut owner, end) = pair();
+        let relaying = rt::spawn(run(end, fake.clone()));
+        fake.push(b"first");
+        assert_eq!(data(&mut owner).await.unwrap().unwrap(), "first");
+        // The owner answers before the request ends, as a handler that
+        // fails early does.
+        owner.send_headers(Response::new(()), false).unwrap();
+        owner.send_trailers(HeaderMap::new()).unwrap();
+        drop(owner);
+        rt::timeout(Duration::from_secs(5), relaying)
+            .await
+            .expect("the relay ends without the end of the request")
+            .unwrap();
+        fake.push(b"late");
+        assert_eq!(fake.unread(), 1, "nothing reads for an owner that is done");
+        assert_eq!(fake.seen(), [Seen::Headers(false), Seen::Trailers]);
     });
 }
