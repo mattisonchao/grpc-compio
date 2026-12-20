@@ -431,7 +431,8 @@ impl Server {
     }
 
     /// When each core sheds load: turns new calls away at once, with
-    /// `RESOURCE_EXHAUSTED`, past a number of running or waiting calls. See
+    /// `RESOURCE_EXHAUSTED`, past a number of running or waiting calls or a
+    /// memory budget for request bytes. See
     /// [`LoadShed`]. Default: no limits.
     ///
     /// `RESOURCE_EXHAUSTED` is what gRPC C++ answers when its resource quota

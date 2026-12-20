@@ -64,7 +64,7 @@ let router = Server::builder()
 | `max_connections` | no limit | Most connections each core serves; past it, new ones are closed at accept ([overload](#overload-protection)) |
 | `concurrency_limit_per_connection` | no limit | Most calls each connection runs; the rest wait, deadlines running |
 | `max_queued_calls_per_connection` | the limit | Most calls waiting on one connection; past it, calls are shed |
-| `load_shed` | off | `LoadShed`: shed calls past a core's running or waiting calls, with `RESOURCE_EXHAUSTED` |
+| `load_shed` | off | `LoadShed`: shed calls past a core's running or waiting calls, or its memory budget for request bytes, with `RESOURCE_EXHAUSTED` |
 | `tcp_nodelay` | on | `TCP_NODELAY` on each connection, when the server binds its own listener (`serve`, `serve_per_core`); otherwise `ListenerOptions::tcp_nodelay` |
 | `tcp_keepalive` | off | TCP keep-alive (`TcpKeepalive`: idle, interval, retries) on each connection, likewise; otherwise `ListenerOptions::tcp_keepalive` |
 | `observer` | none | A `CallObserver` that sees every call start and end |
@@ -180,6 +180,7 @@ Server::builder()
         LoadShed::new()
             .max_calls(2_000)          // running on the core
             .max_queued_calls(1_000)   // waiting on the core's connections
+            .max_buffered_bytes(64 << 20) // request bytes held for handlers
             .retry_pushback(Duration::from_millis(100)),
     );
 ```
@@ -195,7 +196,9 @@ flowchart LR
     q -->|yes| w["waits; starts when a call ends, or its deadline ends it"]
     q -->|no| shed["RESOURCE_EXHAUSTED"]
     w --> run
-    run -->|yes| h["handler runs"]
+    run -->|yes| b{"core below max_buffered_bytes?"}
+    b -->|yes| h["handler runs"]
+    b -->|no| shed
     run -->|no| shed
 ```
 
@@ -204,7 +207,8 @@ flowchart LR
 - **Shed calls** end `RESOURCE_EXHAUSTED` at once (Trailers-Only), before authorization or the handler run; observers see them start and end. That is what gRPC C++ answers when its resource quota runs out, and what gRPC's status codes give a server out of resources (tonic's `load_shed` answers `UNAVAILABLE`; gRPC C++ wins where they differ). `max_queued_calls_per_connection(0)` sheds at the limit instead of waiting, as tonic's `load_shed` in front of its concurrency limit does.
 - **Retries.** A shed call was seen by the server, so clients never retry it transparently. A retry or hedging policy that lists `RESOURCE_EXHAUSTED` does; `retry_pushback` adds gRFC A6's `grpc-retry-pushback-ms`, and grpc-compio clients (and other gRPC clients) then wait that long instead of their backoff, or for hedging, send the next attempt then.
 - **Graceful shutdown and keep-alive** go on as usual: waiting calls are accepted streams, so after GOAWAY they still run, in turn; keep-alive pings a connection whose calls wait like any other.
-- **Seeing it:** `CallObserver::on_overload` hears each refused connection, waiting call and shed call; `grpc-compio-otel` counts them (see [observability](../observability/SKILL.md)); channelz counts shed calls as failed.
+- **Memory budget.** `max_buffered_bytes` counts the request bytes the server has read from the transport and holds for handlers (the message a handler waits for, and those it hasn't asked for yet), per core; bytes still in the HTTP/2 or HTTP/3 flow-control window don't count. A message stops counting once its handler takes it, and a call's bytes once it ends, fails or is reset. While the core holds the budget or more, new calls are shed. A running call fails `RESOURCE_EXHAUSTED` when a message starts arriving whose missing bytes would take the core past the budget: it is checked once, as soon as its 5-byte prefix announces its length, so a large message fails before it arrives; a message that arrived whole is always handed over. gRPC C++ likewise turns new calls away while its resource quota is under memory pressure.
+- **Seeing it:** `CallObserver::on_overload` hears each refused connection, waiting call, shed call and call past the memory budget; `grpc-compio-otel` counts them (see [observability](../observability/SKILL.md)); channelz counts shed calls as failed.
 
 ## When a handler panics
 

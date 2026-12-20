@@ -69,7 +69,7 @@ let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///greete
   ```
 
   Each is a histogram recorded once per call, as it ends, with `grpc.method` and `grpc.target`. Without the OTel crate, a `GrpcService` wrapper gets the same numbers from `ClientStream::on_event` as `CallEvent::CallEnded { retry_stats }`.
-- **Overload protection.** `OtelObserver` also counts what [overload protection](../server/SKILL.md#overload-protection) did, outside A66 and without attributes: `grpc_compio.server.connection.refused` (`{connection}`), `grpc_compio.server.call.queued` and `grpc_compio.server.call.shed` (`{call}`). A shed call is also an ordinary A66 call with `grpc.status` `RESOURCE_EXHAUSTED`.
+- **Overload protection.** `OtelObserver` also counts what [overload protection](../server/SKILL.md#overload-protection) did, outside A66 and without attributes: `grpc_compio.server.connection.refused` (`{connection}`), `grpc_compio.server.call.queued`, `grpc_compio.server.call.shed` and `grpc_compio.server.call.over_memory_budget` (`{call}`). A shed call (or one failed past the memory budget) is also an ordinary A66 call with `grpc.status` `RESOURCE_EXHAUSTED`.
 - **Per core.** Both types are `!Send`: build one per core.
 
 ### Load-balancing and xDS client metrics (gRFC A78)
