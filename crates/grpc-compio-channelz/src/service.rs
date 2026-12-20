@@ -205,7 +205,7 @@ fn state(state: ConnectivityState) -> pb::ChannelConnectivityState {
         ConnectivityState::Ready => State::Ready,
         ConnectivityState::TransientFailure => State::TransientFailure,
         ConnectivityState::Shutdown => State::Shutdown,
-        _ => State::Unknown,
+        _ => State::Unknown, // coverage: unreachable (no other variant; non_exhaustive)
     };
     pb::ChannelConnectivityState {
         state: state.into(),
@@ -318,7 +318,7 @@ fn trace(trace: &ChannelTrace) -> pb::ChannelTrace {
                     Severity::Info => Wire::CtInfo,
                     Severity::Warning => Wire::CtWarning,
                     Severity::Error => Wire::CtError,
-                    _ => Wire::CtUnknown,
+                    _ => Wire::CtUnknown, // coverage: unreachable (no other variant; non_exhaustive)
                 }
                 .into(),
                 timestamp: timestamp(Some(event.at)),
@@ -327,7 +327,7 @@ fn trace(trace: &ChannelTrace) -> pb::ChannelTrace {
                     TraceChild::Subchannel(child) => {
                         Some(ChildRef::SubchannelRef(subchannel_ref(child)))
                     }
-                    _ => None,
+                    _ => None, // coverage: unreachable (no other variant; non_exhaustive)
                 }),
             })
             .collect(),

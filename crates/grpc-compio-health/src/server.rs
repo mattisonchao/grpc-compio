@@ -99,7 +99,7 @@ impl Registry {
         }
         if !pumps.iter().any(|w| w.will_wake(cx.waker())) {
             pumps.push(cx.waker().clone());
-        }
+        } // coverage: unreachable (a pump is polled only after a wake, which empties this list)
         Poll::Pending
     }
 }
@@ -298,6 +298,7 @@ async fn run_pump(registry: Arc<Registry>, local: Weak<Local>, mut since: u64) {
     loop {
         poll_fn(|cx| registry.poll_moved(&mut since, cx)).await;
         let Some(local) = local.upgrade() else {
+            // coverage: unreachable (Local owns the pump task; dropping it cancels the pump)
             break;
         };
         // In order of stream key: a hash map's order differs from run to run,
@@ -308,7 +309,7 @@ async fn run_pump(registry: Arc<Registry>, local: Weak<Local>, mut since: u64) {
         drop(local);
         wakers.into_iter().for_each(Waker::wake);
     }
-}
+} // coverage: unreachable (the loop only ends at the break above)
 
 /// One core's `grpc.health.v1.Health` implementation.
 ///
