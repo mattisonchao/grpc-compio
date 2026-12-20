@@ -239,15 +239,28 @@ impl CallSpan for Span {
 let server = Server::builder().observer(CountErrors::default());
 ```
 
-- `CallInfo`: `path()` (`/package.Service/Method`), `metadata()` as the client sent it, `remote_addr()`, and `call_type()`.
+- `CallInfo`: `path()` (`/package.Service/Method`), `metadata()` as the client sent it, `remote_addr()`, `call_type()`, and `is_client()`.
 - `CallType` is `Unary`, `ClientStreaming`, `ServerStreaming` or `BidiStreaming`; `None` when the service doesn't say (generated services do).
 - `CallSpan::on_message_received` (the handler took a request message) and `on_message_sent` (a response message went to the transport) are optional.
 - More optional hooks: `on_message_received_bytes(size)` and `on_message_sent_bytes(size)` with the size on the wire; `on_request_message(bytes)` and `on_response_message(bytes)` with each message's plain serialized bytes; `on_request_end` (the client half-closed), `on_response_headers(metadata)` and `on_cancel` (the client reset the call). `CallInfo` also has `authority()` and `deadline()`. Loggers and metrics in [observability](../observability/SKILL.md) are built on them.
-- `on_end` runs exactly once per call, with the status the client was sent, `DeadlineExceeded` when the deadline passed, or `Cancelled` when the client reset the call or the connection broke.
+- `on_end` runs exactly once per call, after every `CallHook`, with the status the client was sent, `DeadlineExceeded` when the deadline passed, or `Cancelled` when the client reset the call or the connection broke.
+- Observers add up: each `Server::observer(..)` sees every call, in the order they were added.
 - `CallObserver::on_overload(OverloadEvent)` (optional) hears what [overload protection](../server/SKILL.md#overload-protection) did: `ConnectionRefused`, `CallQueued`, `CallShed` or `CallOverMemoryBudget` (a call shed, or failed while it ran, past `LoadShed::max_buffered_bytes`), each with the client's address. A shed or expired waiting call also starts and ends as usual.
 - Observers are built per core (in the `serve_per_core` factory), so they can use `Rc` and `Cell`. Hooks run inline: record only.
 
-`CallObserver` is server only. On the client, a `ClientLayer` with a `CallHook` covers most of it; for read-only views, a layer (or your own `GrpcService`) can use `ClientStream::on_end(f)` to see each call's final status, `ClientStream::on_event(f)` for message sizes and attempts, and `ClientStream::tap(t)` (a `CallTap`) for headers, messages and trailers, as `grpc-compio-otel` and `grpc-compio-logging` do.
+### On a client
+
+The same `CallObserver` works on a client: `channel.observer(o)` on one channel (it returns a `Channel`, sharing the connections), or `endpoint.observer(o)` on every channel made from an endpoint (`o` must be `Send + Sync` there, as the endpoint is). Observers add up, after the endpoint's.
+
+```rust
+let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy().observer(CountErrors::default());
+```
+
+- `on_start` runs when the call is made on the channel, before its layers and call credentials: `CallInfo::metadata()` is what the caller set, `call_type()` is known for generated clients, `remote_addr()` is `None` (nothing is picked yet), and `is_client()` is true.
+- "Sent" and "received" are the client's: `on_request_message` / `on_message_sent_bytes` for each request message, `on_response_message` / `on_message_received_bytes` for each response message, `on_request_end` when the caller half-closes, `on_response_headers`, then `on_response_trailers`.
+- Client-only hooks: `on_locality` (the pick's locality, gRFC A78), `on_attempt_end(status)` and `on_transparent_retry()` between attempts, and `on_retry_stats(RetryStats)` right before the end (gRFC A45).
+- `on_end` runs once with the status the caller gets, also for a call that never reached a server (a layer refused it, no connection) and with `Cancelled` for a call the caller dropped (after `on_cancel`).
+- An observer can't change the call. To change it, use a `ClientLayer` and attach a `CallHook` with `stream.hook(h)`.
 
 ## OpenTelemetry
 

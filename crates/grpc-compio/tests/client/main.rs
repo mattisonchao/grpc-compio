@@ -31,6 +31,7 @@ mod layers;
 mod lb_api;
 mod lb_policies;
 mod method_path;
+mod observer;
 mod pick_authority;
 mod proxy;
 mod resolver;

@@ -11,7 +11,7 @@ use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
-use grpc_compio::{Code, Request, Response, Status, rt};
+use grpc_compio::{Code, GrpcMethod, Request, Response, Status, rt};
 use skill_client_metrics::ClientMetrics;
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -21,6 +21,16 @@ struct Num {
 }
 
 type Codec = ProstCodec<Num, Num>;
+
+/// A request to `method`, as a generated client makes it: naming its
+/// method, so observers know the call's kind.
+fn generated<T>(method: &'static str, message: T) -> Request<T> {
+    let mut request = Request::new(message);
+    request
+        .extensions_mut()
+        .insert(GrpcMethod::new("test.Svc", method));
+    request
+}
 
 struct Svc;
 
@@ -125,11 +135,11 @@ fn calls_are_counted_under_go_grpc_prometheus_names() {
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
             .connect_lazy();
-        let c = Client::new(metrics.channel(channel.clone()));
+        let c = Client::new(channel.clone().observer(metrics.clone()));
 
         for value in 0..3 {
             c.unary(
-                Request::new(Num { value }),
+                generated("Echo", Num { value }),
                 "/test.Svc/Echo",
                 Codec::default(),
             )
@@ -138,7 +148,7 @@ fn calls_are_counted_under_go_grpc_prometheus_names() {
         }
         let err = c
             .unary(
-                Request::new(Num { value: 1 }),
+                generated("Fail", Num { value: 1 }),
                 "/test.Svc/Fail",
                 Codec::default(),
             )
@@ -146,12 +156,12 @@ fn calls_are_counted_under_go_grpc_prometheus_names() {
             .unwrap_err();
         assert_eq!(err.code(), Code::NotFound);
         let input = futures_util::stream::iter((1..=4).map(|value| Num { value }));
-        c.client_streaming(Request::new(input), "/test.Svc/Sum", Codec::default())
+        c.client_streaming(generated("Sum", input), "/test.Svc/Sum", Codec::default())
             .await
             .unwrap();
         let replies = c
             .server_streaming(
-                Request::new(Num { value: 5 }),
+                generated("Count", Num { value: 5 }),
                 "/test.Svc/Count",
                 Codec::default(),
             )
@@ -160,7 +170,11 @@ fn calls_are_counted_under_go_grpc_prometheus_names() {
         assert_eq!(replies.into_inner().count().await, 5);
         let input = futures_util::stream::iter((1..=2).map(|value| Num { value }));
         let replies = c
-            .streaming(Request::new(input), "/test.Svc/Double", Codec::default())
+            .streaming(
+                generated("Double", input),
+                "/test.Svc/Double",
+                Codec::default(),
+            )
             .await
             .unwrap();
         assert_eq!(replies.into_inner().count().await, 2);

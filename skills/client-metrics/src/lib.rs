@@ -1,11 +1,11 @@
 //! go-grpc-prometheus's client metrics, built from grpc-compio's client
-//! hooks: the example of the client-metrics skill.
+//! call observers: the example of the client-metrics skill.
 //!
-//! [`MetricsChannel`] wraps a channel. For each call it reads the call's
-//! kind from the request (a [`CallType`], set by `Grpc` and generated
-//! clients), counts the start, taps the call ([`CallTap`]) for the
-//! messages sent and received, and takes the status and time at its end
-//! ([`ClientStream::on_end`]). [`ClientMetrics::render`] writes them in the
+//! [`ClientMetrics`] is a [`CallObserver`], set on a channel with
+//! `channel.observer(metrics.clone())`. For each call it reads the call's
+//! kind ([`CallInfo::call_type`], known for generated clients), counts the
+//! start, counts the messages sent and received, and takes the status and
+//! time at its end ([`CallSpan::on_end`]). [`ClientMetrics::render`] writes them in the
 //! Prometheus text format under go-grpc-prometheus's names:
 //!
 //! | Metric | Kind | Labels |
@@ -24,11 +24,10 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::Duration;
 
-use grpc_compio::client::{CallTap, ClientStream, GrpcService};
-use grpc_compio::service::CallType;
-use grpc_compio::{Code, Request, Status, rt};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan, CallType};
+use grpc_compio::{Code, Status};
 
 /// The bucket bounds of `grpc_client_handling_seconds`, in seconds: the
 /// Prometheus client libraries' default buckets.
@@ -66,15 +65,6 @@ impl ClientMetrics {
     /// An empty store.
     pub fn new() -> Self {
         ClientMetrics::default()
-    }
-
-    /// Wraps `inner` (a `Channel`, or any `GrpcService`) so that its calls
-    /// are counted here.
-    pub fn channel<S>(&self, inner: S) -> MetricsChannel<S> {
-        MetricsChannel {
-            inner,
-            metrics: self.clone(),
-        }
     }
 
     /// The value of the counter `name` (one of the `_total` names) for
@@ -159,8 +149,8 @@ impl ClientMetrics {
         *map(&mut store).entry(labels.clone()).or_insert(0) += 1;
     }
 
-    fn end(&self, labels: &Labels, status: &Status, started: Instant) {
-        let seconds = rt::now().saturating_duration_since(started).as_secs_f64();
+    fn end(&self, labels: &Labels, status: &Status, elapsed: Duration) {
+        let seconds = elapsed.as_secs_f64();
         let mut store = self.store.borrow_mut();
         *store
             .handled
@@ -175,62 +165,47 @@ impl ClientMetrics {
     }
 }
 
-/// A channel whose calls are counted in a [`ClientMetrics`].
-#[derive(Clone)]
-pub struct MetricsChannel<S> {
-    inner: S,
-    metrics: ClientMetrics,
-}
+/// Counts every call on the channels it is set on: `channel.observer(metrics.clone())`.
+impl CallObserver for ClientMetrics {
+    type Span = CallMetrics;
 
-impl<S: GrpcService> GrpcService for MetricsChannel<S> {
-    async fn call(
-        &self,
-        path: &str,
-        request: Request<()>,
-        max_response_size: usize,
-    ) -> Result<ClientStream, Status> {
-        let kind = type_name(request.extensions().get::<CallType>().copied());
+    fn on_start(&self, call: &CallInfo<'_>) -> CallMetrics {
+        let path = call.path();
         let (service, method) = path
             .strip_prefix('/')
             .and_then(|p| p.rsplit_once('/'))
             .unwrap_or(("unknown", path));
-        let labels: Labels = (kind, service.to_owned(), method.to_owned());
-        let started = rt::now();
-        self.metrics.add(|s| &mut s.started, &labels);
-        match self.inner.call(path, request, max_response_size).await {
-            Ok(stream) => {
-                let labels = Rc::new(labels);
-                stream.tap(Messages {
-                    metrics: self.metrics.clone(),
-                    labels: labels.clone(),
-                });
-                let metrics = self.metrics.clone();
-                stream.on_end(move |status| metrics.end(&labels, status, started));
-                Ok(stream)
-            }
-            Err(status) => {
-                self.metrics.end(&labels, &status, started);
-                Err(status)
-            }
+        let labels: Labels = (type_name(call.call_type()), service.into(), method.into());
+        self.add(|s| &mut s.started, &labels);
+        CallMetrics {
+            metrics: self.clone(),
+            labels,
         }
     }
 }
 
-/// Counts a call's messages: each request message the application sent,
-/// once (a retry's replay doesn't count again), and each response message
-/// it got.
-struct Messages {
+/// One call's metrics: its messages and its end.
+pub struct CallMetrics {
     metrics: ClientMetrics,
-    labels: Rc<Labels>,
+    labels: Labels,
 }
 
-impl CallTap for Messages {
-    fn on_message_sent(&self, _message: &[u8]) {
+impl CallSpan for CallMetrics {
+    /// Each request message the application sent, once (a retry's replay
+    /// doesn't count again).
+    fn on_request_message(&self, _message: &[u8]) {
         self.metrics.add(|s| &mut s.sent, &self.labels);
     }
 
-    fn on_message_received(&self, _message: &[u8]) {
+    /// Each response message it got.
+    fn on_response_message(&self, _message: &[u8]) {
         self.metrics.add(|s| &mut s.received, &self.labels);
+    }
+
+    /// Once per call, with the status the caller gets, and the time since
+    /// the call was made.
+    fn on_end(self, status: &Status, elapsed: Duration) {
+        self.metrics.end(&self.labels, status, elapsed);
     }
 }
 
@@ -241,7 +216,7 @@ fn type_name(kind: Option<CallType>) -> &'static str {
         Some(CallType::ClientStreaming) => "client_stream",
         Some(CallType::ServerStreaming) => "server_stream",
         Some(CallType::BidiStreaming) => "bidi_stream",
-        // A call opened on a channel directly, not through `Grpc`.
+        // A call not made by a generated client.
         _ => "unknown",
     }
 }

@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use http::{HeaderMap, Request, StatusCode};
 
-use super::tap::CallTap;
+use super::observe::ObservedSpans;
+use super::tap::{CallTap, EventTap, Tap, UserTap};
 use super::transport::{CallStream, OpenFuture, Reset};
 use crate::channelz::SocketCounters;
 use crate::codec::compression::compress;
@@ -174,8 +175,6 @@ pub struct RetryStats {
     pub retry_delay: Duration,
 }
 
-type EventHook = Box<dyn Fn(&CallEvent<'_>)>;
-
 struct Call {
     stream: Box<dyn CallStream>,
     outbox: Outbox,
@@ -187,8 +186,9 @@ struct Call {
     /// The call's final status, once known.
     status: Option<Status>,
     hooks: Vec<Hook>,
-    events: Vec<EventHook>,
-    taps: Vec<Box<dyn CallTap>>,
+    /// What sees the call's events: its observers, and the hooks set with
+    /// `tap` and `on_event`.
+    taps: Vec<Box<dyn Tap>>,
     /// The hooks layers attached to the call.
     call_hooks: Hooks,
     cancel: Option<CancellationHandle>,
@@ -231,7 +231,6 @@ impl ClientStream {
                 trailers: None,
                 status: None,
                 hooks: Vec::new(),
-                events: Vec::new(),
                 taps: Vec::new(),
                 call_hooks: Hooks::default(),
                 cancel: options.cancel,
@@ -332,7 +331,7 @@ impl ClientStream {
                 true => plain.as_ref(),
             };
             if let Some(seen) = seen {
-                call.tap(|tap| tap.on_message_sent(seen));
+                call.tap(|tap| tap.on_message_queued(seen));
             }
             let to_primary = call.buffer_message(&message, compressed);
             if call.sending != Sending::Open {
@@ -342,7 +341,7 @@ impl ClientStream {
             if to_primary {
                 let size = message.len();
                 call.outbox.push(message, compressed)?;
-                call.emit(&CallEvent::MessageSent { size });
+                call.tap(|tap| tap.on_message_sent(size));
                 if let Some(socket) = &call.socket {
                     socket.message_sent();
                 }
@@ -476,14 +475,28 @@ impl ClientStream {
     /// It runs inline, while the call is busy: it should only record, and
     /// must not use this stream.
     pub fn on_event(&self, on_event: impl Fn(&CallEvent<'_>) + 'static) {
+        self.add_tap(Box::new(EventTap(Box::new(on_event))));
+    }
+
+    /// Has `spans` see this call's events from now on, and its end.
+    pub(crate) fn observe(&self, spans: ObservedSpans) {
+        self.add_tap(Box::new(spans));
+    }
+
+    /// Has `tap` see this call's events from now on. When the attempt in
+    /// flight has a locality, `tap` hears it at once; on a call that has
+    /// ended already, `tap` sees only its end, at once.
+    pub(crate) fn add_tap(&self, tap: Box<dyn Tap>) {
         let mut call = self.call.borrow_mut();
-        // The attempt in flight was picked already: tell its locality now.
-        if call.status.is_none()
-            && let Some(locality) = call.stream.locality()
-        {
-            on_event(&CallEvent::Locality { locality });
+        if let Some(status) = &call.status {
+            tap.on_end(status, call.retry_stats);
+            return;
         }
-        call.events.push(Box::new(on_event));
+        // The attempt in flight was picked already: tell its locality now.
+        if let Some(locality) = call.stream.locality() {
+            tap.on_locality(locality);
+        }
+        call.taps.push(tap);
     }
 
     /// The address of the server the call went to, when its connection has
@@ -505,7 +518,10 @@ impl ClientStream {
     /// Has `tap` see this call's events from now on, after the taps set
     /// before it.
     pub fn tap(&self, tap: impl CallTap) {
-        self.call.borrow_mut().taps.push(Box::new(tap));
+        self.call
+            .borrow_mut()
+            .taps
+            .push(Box::new(UserTap(Box::new(tap))));
     }
 
     /// Has `hook` see, and change, this call's request messages, response
@@ -592,6 +608,7 @@ impl Drop for ClientStream {
     fn drop(&mut self) {
         let call = self.call.get_mut();
         if call.status.is_none() {
+            call.tap(|tap| tap.on_cancel());
             call.abort(Status::cancelled("the call was dropped"), Reset::Cancel);
         }
     }
@@ -599,7 +616,7 @@ impl Drop for ClientStream {
 
 impl Call {
     /// Runs `event` on each tap.
-    fn tap(&self, event: impl Fn(&dyn CallTap)) {
+    fn tap(&self, event: impl Fn(&dyn Tap)) {
         for tap in &self.taps {
             event(tap.as_ref());
         }
@@ -693,13 +710,6 @@ impl Call {
         }
     }
 
-    /// Tells the event hooks about `event`.
-    fn emit(&self, event: &CallEvent<'_>) {
-        for hook in &self.events {
-            hook(event);
-        }
-    }
-
     /// Ends the call with `status` if it hasn't ended, running its hooks.
     /// Returns the call's final status.
     fn end(&mut self, status: Status) -> Status {
@@ -714,9 +724,10 @@ impl Call {
         self.call_hooks.end(&mut status);
         self.status = Some(status.clone());
         self.drop_attempts();
-        self.emit(&CallEvent::CallEnded {
-            retry_stats: self.retry_stats,
-        });
+        let retry_stats = self.retry_stats;
+        for tap in std::mem::take(&mut self.taps) {
+            tap.on_end(&status, retry_stats);
+        }
         if status.code() == Code::Ok
             && let Some(throttle) = &self.throttle
         {
@@ -769,6 +780,9 @@ impl Call {
             return None;
         }
         self.cancel = None;
+        if self.status.is_none() {
+            self.tap(|tap| tap.on_cancel());
+        }
         Some(self.abort(Status::cancelled("the call was cancelled"), Reset::Cancel))
     }
 
@@ -880,8 +894,7 @@ impl Call {
                     self.released_early -= early;
                     self.stream.release_capacity(used - early);
                     let size = self.deframer.last_wire_len();
-                    self.emit(&CallEvent::MessageReceived { size });
-                    self.tap(|tap| tap.on_message_received(&message));
+                    self.tap(|tap| tap.on_message_received(&message, size));
                     if let Some(socket) = &self.socket {
                         socket.message_received();
                     }

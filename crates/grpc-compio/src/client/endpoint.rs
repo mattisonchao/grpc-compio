@@ -102,6 +102,8 @@ pub struct Endpoint {
     channel_buffer: usize,
     user_agent: HeaderValue,
     channelz: Option<crate::channelz::Channelz>,
+    /// The observers every call on the endpoint's channels has.
+    observers: super::observe::EndpointObservers,
     /// Where the channel's policies record their metrics (gRFC A78).
     metrics_recorder: Option<RecorderSetting>,
     /// The `grpc.target` they record, instead of the channel's URI.
@@ -171,6 +173,7 @@ impl Endpoint {
             per_call_buffer: super::replay::DEFAULT_PER_CALL_LIMIT,
             channel_buffer: super::replay::DEFAULT_PER_CHANNEL_LIMIT,
             channelz: None,
+            observers: Default::default(),
             metrics_recorder: None,
             metrics_target: None,
             #[cfg(feature = "tls")]
@@ -544,6 +547,31 @@ impl Endpoint {
 
     pub(crate) fn channelz_value(&self) -> Option<&crate::channelz::Channelz> {
         self.channelz.as_ref()
+    }
+
+    /// Has `observer` see every call on the channels made from this
+    /// endpoint, after the observers added before it: for metrics, tracing
+    /// and logging. See [`Channel::observer`](super::Channel::observer),
+    /// which adds an observer to one channel. A balanced channel takes this
+    /// setting from its first endpoint (or its template).
+    ///
+    /// The endpoint is `Send`, so `observer` must be too: channels on every
+    /// core share it. An observer that isn't `Send` goes on each core's
+    /// channel with [`Channel::observer`](super::Channel::observer).
+    pub fn observer(mut self, observer: impl crate::service::CallObserver + Send + Sync) -> Self {
+        self.observers.push(observer);
+        self
+    }
+
+    pub(crate) fn observers_value(&self) -> &super::observe::EndpointObservers {
+        &self.observers
+    }
+
+    /// This endpoint without its observers: for the channels a channel
+    /// that observes its calls itself opens underneath.
+    pub(crate) fn without_observers(mut self) -> Self {
+        self.observers = Default::default();
+        self
     }
 
     /// Has the load-balancing policies of channels made from this endpoint

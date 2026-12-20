@@ -141,6 +141,7 @@ impl CallObserver for Recorder {
     type Span = Span;
 
     fn on_start(&self, call: &CallInfo<'_>) -> Span {
+        assert!(!call.is_client());
         let mut log = self.0.borrow_mut();
         log.push(Seen {
             method: call.path().to_owned(),
@@ -711,5 +712,29 @@ fn handed_off_calls_are_reported_on_their_owner_core() {
             #[cfg(compio_sim)]
             runner.await.unwrap();
         }
+    });
+}
+
+#[test]
+fn observers_add_up() {
+    rt::test(|| async {
+        let (first, second) = (Recorder::default(), Recorder::default());
+        let builder = Server::builder()
+            .observer(first.clone())
+            .observer(second.clone());
+        let server = start(Svc, builder).await;
+        let c = client(server.addr);
+        c.unary(Request::new(num(7)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        // Both see the call, start to end: a second observer doesn't
+        // replace the first.
+        for rec in [&first, &second] {
+            let seen = rec.one("/test.Svc/Echo").await;
+            assert_eq!(seen.ends, [Code::Ok]);
+            assert_eq!((seen.received, seen.sent), (1, 1));
+        }
+        c.inner().close();
+        server.shutdown().await;
     });
 }

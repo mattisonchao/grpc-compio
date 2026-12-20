@@ -281,6 +281,12 @@ impl ChannelShared {
 
     /// Opens a call on a connection the picker chooses, as the call's
     /// [`CallConfig`](super::CallConfig) from the channel's selector says.
+    /// When a call with request `metadata` must end, by its own timeout
+    /// and the endpoint's default.
+    pub(crate) fn deadline_of(&self, metadata: &MetadataMap) -> Option<Instant> {
+        deadline_of(metadata, self.default_timeout)
+    }
+
     pub(crate) async fn call(
         self: &Rc<Self>,
         path: &str,

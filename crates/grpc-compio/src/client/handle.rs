@@ -7,6 +7,7 @@ use super::channel::ChannelShared;
 use super::config_selector::ConfigSelector;
 use super::endpoint::Endpoint;
 use super::lb::Policy;
+use super::observe::ClientObservers;
 use super::resolver::{NameResolver, Resolution, ResolverRegistry};
 use super::{Balanced, GrpcService, registry};
 use crate::ConnectivityState;
@@ -27,6 +28,8 @@ pub struct Channel {
     pub(super) credentials: Option<Rc<crate::credentials::Binding>>,
     /// The layers every call goes through, outermost first.
     pub(super) layers: ClientLayers,
+    /// The observers that see every call.
+    pub(super) observers: ClientObservers,
 }
 
 impl fmt::Debug for Channel {
@@ -64,6 +67,7 @@ impl Channel {
     pub(crate) fn new(endpoint: Endpoint) -> Self {
         Channel {
             credentials: endpoint.call_credentials_binding(),
+            observers: ClientObservers::from_endpoint(endpoint.observers_value()),
             shared: ChannelShared::from_list(vec![endpoint], Policy::PickFirst),
             layers: ClientLayers::default(),
         }
@@ -87,6 +91,10 @@ impl Channel {
             credentials: endpoints
                 .first()
                 .and_then(Endpoint::call_credentials_binding),
+            observers: endpoints
+                .first()
+                .map(|first| ClientObservers::from_endpoint(first.observers_value()))
+                .unwrap_or_default(),
             shared: ChannelShared::from_list(endpoints, Policy::RoundRobin),
             layers: ClientLayers::default(),
         }
@@ -136,8 +144,10 @@ impl Channel {
     /// ```
     pub fn balanced(template: Endpoint, resolver: impl NameResolver) -> Balanced {
         let credentials = template.call_credentials_binding();
+        let observers = ClientObservers::from_endpoint(template.observers_value());
         Balanced {
             credentials,
+            observers,
             make: Box::new(move |policy, registry| {
                 ChannelShared::from_resolver(template, resolver, policy, registry)
             }),
@@ -361,8 +371,77 @@ impl Channel {
         self
     }
 
+    /// This channel, with `observer` seeing every call made on it, after
+    /// the observers added before it (and the
+    /// [endpoint's](Endpoint::observer)): for metrics, tracing and logging.
+    /// See [`CallObserver`](crate::service::CallObserver): the same trait
+    /// as a server's.
+    ///
+    /// The observer sees a call start when it is made on the channel, before
+    /// the channel's layers, and then each of its messages, its response
+    /// headers and trailers, its attempts, and its end, with the status the
+    /// caller gets. It sees calls that fail before they reach a server too.
+    /// It can't change a call: a [`ClientLayer`](crate::service::ClientLayer)
+    /// can.
+    ///
+    /// The channel it gives shares this one's connections, credentials,
+    /// layers and balancing; calls made on this one aren't observed by
+    /// `observer`. It is still a `Channel`, so a generated client's type
+    /// doesn't change.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use grpc_compio::client::Endpoint;
+    /// use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
+    /// use grpc_compio::Status;
+    ///
+    /// /// Logs how long each call took, and how it ended.
+    /// struct Timing;
+    ///
+    /// struct Span(String);
+    ///
+    /// impl CallObserver for Timing {
+    ///     type Span = Span;
+    ///     fn on_start(&self, call: &CallInfo<'_>) -> Span {
+    ///         Span(call.path().to_owned())
+    ///     }
+    /// }
+    ///
+    /// impl CallSpan for Span {
+    ///     fn on_end(self, status: &Status, elapsed: Duration) {
+    ///         println!("{}: {:?} in {elapsed:?}", self.0, status.code());
+    ///     }
+    /// }
+    ///
+    /// let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy().observer(Timing);
+    /// ```
+    pub fn observer(mut self, observer: impl crate::service::CallObserver) -> Self {
+        self.observers.push(std::rc::Rc::new(observer));
+        self
+    }
+
     /// Opens a call past the layers.
     async fn open(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        self.observers
+            .open(request, |request| {
+                self.open_unobserved(path, request, max_response_size)
+            })
+            .await
+    }
+
+    /// When a call with `request` must end, by its own timeout and the
+    /// endpoint's default.
+    pub(crate) fn deadline_of(&self, request: &Request<()>) -> Option<std::time::Instant> {
+        self.shared.deadline_of(request.metadata())
+    }
+
+    async fn open_unobserved(
         &self,
         path: &str,
         mut request: Request<()>,
@@ -393,6 +472,23 @@ impl CallTarget for Channel {
 
 impl GrpcService for Channel {
     async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        let deadline = |request: &Request<()>| self.deadline_of(request);
+        self.observers
+            .call(path, request, deadline, |request| {
+                self.call_layers(path, request, max_response_size)
+            })
+            .await
+    }
+}
+
+impl Channel {
+    /// Runs a call through the layers, then opens it.
+    async fn call_layers(
         &self,
         path: &str,
         request: Request<()>,

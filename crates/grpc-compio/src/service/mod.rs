@@ -28,5 +28,7 @@ pub(crate) use self::layer::{DynLayer, ServerLayers};
 #[cfg(feature = "server")]
 pub use self::layer::{Layer, Layered, Next};
 pub use self::observer::{CallInfo, CallObserver, CallSpan, CallType, OverloadEvent};
+#[cfg(feature = "client")]
+pub(crate) use self::observer::{ClientSpan, DynObserver, DynSpan, Spans};
 #[cfg(feature = "server")]
 pub(crate) use self::observer::{ObservedCall, Observer};

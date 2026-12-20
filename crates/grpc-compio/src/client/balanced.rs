@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use super::channel::ChannelShared;
 use super::lb::Policy;
+use super::observe::ClientObservers;
 use super::{Channel, lb};
 use crate::service::ClientLayers;
 
@@ -10,6 +11,7 @@ use crate::service::ClientLayers;
 #[must_use = "a channel is made by `build`"]
 pub struct Balanced {
     pub(super) credentials: Option<Rc<crate::credentials::Binding>>,
+    pub(super) observers: ClientObservers,
     pub(super) make: Box<dyn FnOnce(Policy, Rc<lb::Registry>) -> Rc<ChannelShared>>,
     pub(super) policy: Policy,
     pub(super) registry: Option<lb::Registry>,
@@ -37,6 +39,7 @@ impl Balanced {
             shared: (self.make)(self.policy, registry),
             credentials: self.credentials,
             layers: ClientLayers::default(),
+            observers: self.observers,
         }
     }
 }

@@ -41,7 +41,7 @@ The gRFCs grpc-compio implements. The [README](../../README.md#features) groups 
 | [A42](https://github.com/grpc/proposal/blob/master/A42-xds-ring-hash-lb-policy.md) | Ring hash | grpc-compio |  |
 | [A43](https://github.com/grpc/proposal/blob/master/A43-grpc-authorization-api.md) | Authorization policy | grpc-compio | Static and file-watched policies (`PolicyFileWatcher`); `audit_logging_options` accepted, with optional audit loggers only |
 | [A44](https://github.com/grpc/proposal/blob/master/A44-xds-retry.md) | xDS retry | grpc-compio-xds |  |
-| [A45](https://github.com/grpc/proposal/blob/master/A45-retry-stats.md) | Retry stats | grpc-compio-otel | Partial: metrics in OpenTelemetry form (A96); `RetryStats` on `CallEvent::CallEnded` for other observers; no per-attempt span attributes |
+| [A45](https://github.com/grpc/proposal/blob/master/A45-retry-stats.md) | Retry stats | grpc-compio-otel | Partial: metrics in OpenTelemetry form (A96); `RetryStats` in `CallSpan::on_retry_stats` for other observers; no per-attempt span attributes |
 | [A46](https://github.com/grpc/proposal/blob/master/A46-xds-nack-semantics-improvement.md) | xDS NACK semantics | grpc-compio-xds |  |
 | [A47](https://github.com/grpc/proposal/blob/master/A47-xds-federation.md) | xDS federation | grpc-compio-xds |  |
 | [A48](https://github.com/grpc/proposal/blob/master/A48-xds-least-request-lb-policy.md) | Least request | grpc-compio |  |

@@ -24,7 +24,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, Request, Uri};
 
-use super::{Call, CallEvent, Reopen, Sending, missing_grpc_status};
+use super::{Call, Reopen, Sending, missing_grpc_status};
 use crate::client::attempts::{Action, Attempts, Ctx, Failure, Policy, Reached};
 use crate::client::replay::ReplayBuffer;
 use crate::client::service_config::RetryThrottler;
@@ -292,9 +292,7 @@ impl Call {
                         retrying.others[i].1 = Other::Open(stream);
                     }
                     if let Some(locality) = locality {
-                        self.emit(&CallEvent::Locality {
-                            locality: &locality,
-                        });
+                        self.tap(|tap| tap.on_locality(&locality));
                     }
                     return Some(Poll::Pending);
                 }
@@ -411,10 +409,7 @@ impl Call {
                 }
             )
         });
-        self.emit(&CallEvent::AttemptEnded {
-            status,
-            transparent_retry,
-        });
+        self.tap(|tap| tap.on_attempt_end(status, transparent_retry));
     }
 
     /// Carries out `actions`. With `head`, the attempt that gave it is the
@@ -454,10 +449,8 @@ impl Call {
                     {
                         stream.reset(Reset::Cancel);
                     }
-                    self.emit(&CallEvent::AttemptEnded {
-                        status: &Status::cancelled("another attempt won"),
-                        transparent_retry: false,
-                    });
+                    let lost = Status::cancelled("another attempt won");
+                    self.tap(|tap| tap.on_attempt_end(&lost, false));
                 }
                 Action::Commit { attempt } => self.commit(attempt),
                 Action::Fail(status) => {
@@ -518,7 +511,7 @@ impl Call {
         }
         // Sent anew on this attempt.
         for size in sizes {
-            self.emit(&CallEvent::MessageSent { size });
+            self.tap(|tap| tap.on_message_sent(size));
         }
         if closed {
             self.sending = Sending::Open;

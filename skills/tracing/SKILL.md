@@ -62,7 +62,7 @@ sequenceDiagram
     S->>P: on_end with Status and elapsed
 ```
 
-`CallInfo` gives `path()`, `metadata()`, `remote_addr()` and `call_type()`. Set one with `Server::builder().observer(my_observer)`. On a client, `ClientStream::on_end(f)` runs `f` with a call's final status.
+`CallInfo` gives `path()`, `metadata()`, `remote_addr()` and `call_type()`. Set one with `Server::builder().observer(my_observer)`. A client takes the same trait: `channel.observer(my_observer)`, or `endpoint.observer(..)` for every channel made from an endpoint; `CallInfo::is_client()` tells the sides apart.
 
 ## OpenTelemetry metrics: grpc-compio-otel
 

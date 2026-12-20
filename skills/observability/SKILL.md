@@ -28,7 +28,7 @@ flowchart LR
     admin["admin port: Channelz service"] -.-> cz
 ```
 
-A server takes **one** observer (`Server::builder().observer(..)`). Client wrappers stack: each one wraps the next channel.
+Observers add up: each `observer(..)` on a server, a channel or an endpoint sees every call, in the order they were added. A client takes the same `CallObserver` as a server (`channel.observer(..)`, or `endpoint.observer(..)` for a `Send` one).
 
 ## OpenTelemetry metrics
 
@@ -68,7 +68,7 @@ let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///greete
   ]);
   ```
 
-  Each is a histogram recorded once per call, as it ends, with `grpc.method` and `grpc.target`. Without the OTel crate, a `GrpcService` wrapper gets the same numbers from `ClientStream::on_event` as `CallEvent::CallEnded { retry_stats }`.
+  Each is a histogram recorded once per call, as it ends, with `grpc.method` and `grpc.target`. Without the OTel crate, a client observer gets the same numbers from `CallSpan::on_retry_stats`.
 - **Overload protection.** `OtelObserver` also counts what [overload protection](../server/SKILL.md#overload-protection) did, outside A66 and without attributes: `grpc_compio.server.connection.refused` (`{connection}`), `grpc_compio.server.call.queued`, `grpc_compio.server.call.shed` and `grpc_compio.server.call.over_memory_budget` (`{call}`). A shed call (or one failed past the memory budget) is also an ordinary A66 call with `grpc.status` `RESOURCE_EXHAUSTED`.
 - **Per core.** Both types are `!Send`: build one per core.
 

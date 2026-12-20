@@ -1158,6 +1158,7 @@ pub fn grpc_compio::client::Channel::state(&self, bool) -> grpc_compio::Connecti
 pub async fn grpc_compio::client::Channel::wait_for_state_change(&self, grpc_compio::ConnectivityState) -> grpc_compio::ConnectivityState
 impl grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
+pub fn grpc_compio::client::Channel::observer(self, impl grpc_compio::service::CallObserver) -> Self
 impl core::clone::Clone for grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::Channel
@@ -1248,6 +1249,7 @@ pub fn grpc_compio::client::Endpoint::max_connections_per_address(self, impl cor
 pub fn grpc_compio::client::Endpoint::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::metrics_recorder(self, alloc::rcs::arc::Arc<dyn grpc_compio::metrics::MetricsRecorder>) -> Self
 pub fn grpc_compio::client::Endpoint::metrics_target(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio::client::Endpoint::observer(self, impl grpc_compio::service::CallObserver + core::marker::Send + core::marker::Sync) -> Self
 pub fn grpc_compio::client::Endpoint::proxy(self, impl core::convert::Into<core::option::Option<grpc_compio::client::Proxy>>) -> Self
 pub fn grpc_compio::client::Endpoint::retry_buffer_size(self, usize, usize) -> Self
 pub fn grpc_compio::client::Endpoint::service_config(self, grpc_compio::client::service_config::ServiceConfig) -> Self
@@ -2621,6 +2623,7 @@ impl<'a> grpc_compio::service::CallInfo<'a>
 pub fn grpc_compio::service::CallInfo<'a>::authority(&self) -> core::option::Option<&'a str>
 pub fn grpc_compio::service::CallInfo<'a>::call_type(&self) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::CallInfo<'a>::deadline(&self) -> core::option::Option<std::time::Instant>
+pub fn grpc_compio::service::CallInfo<'a>::is_client(&self) -> bool
 pub fn grpc_compio::service::CallInfo<'a>::is_handed_off(&self) -> bool
 pub fn grpc_compio::service::CallInfo<'a>::metadata(&self) -> &'a grpc_compio::metadata::MetadataMap
 pub fn grpc_compio::service::CallInfo<'a>::path(&self) -> &'a str
@@ -2690,8 +2693,10 @@ pub type grpc_compio::service::CallObserver::Span: grpc_compio::service::CallSpa
 pub fn grpc_compio::service::CallObserver::on_overload(&self, grpc_compio::service::OverloadEvent)
 pub fn grpc_compio::service::CallObserver::on_start(&self, &grpc_compio::service::CallInfo<'_>) -> Self::Span
 pub trait grpc_compio::service::CallSpan: 'static
+pub fn grpc_compio::service::CallSpan::on_attempt_end(&self, &grpc_compio::Status)
 pub fn grpc_compio::service::CallSpan::on_cancel(&self)
 pub fn grpc_compio::service::CallSpan::on_end(self, &grpc_compio::Status, core::time::Duration)
+pub fn grpc_compio::service::CallSpan::on_locality(&self, &str)
 pub fn grpc_compio::service::CallSpan::on_message_received(&self)
 pub fn grpc_compio::service::CallSpan::on_message_received_bytes(&self, usize)
 pub fn grpc_compio::service::CallSpan::on_message_sent(&self)
@@ -2700,6 +2705,9 @@ pub fn grpc_compio::service::CallSpan::on_request_end(&self)
 pub fn grpc_compio::service::CallSpan::on_request_message(&self, &[u8])
 pub fn grpc_compio::service::CallSpan::on_response_headers(&self, &grpc_compio::metadata::MetadataMap)
 pub fn grpc_compio::service::CallSpan::on_response_message(&self, &[u8])
+pub fn grpc_compio::service::CallSpan::on_response_trailers(&self, &grpc_compio::metadata::MetadataMap)
+pub fn grpc_compio::service::CallSpan::on_retry_stats(&self, grpc_compio::client::RetryStats)
+pub fn grpc_compio::service::CallSpan::on_transparent_retry(&self)
 pub trait grpc_compio::service::ClientLayer: 'static
 pub fn grpc_compio::service::ClientLayer::call<'a>(&'a self, &'a str, grpc_compio::Request<()>, grpc_compio::service::ClientNext<'a>) -> impl core::future::future::Future<Output = core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>> + 'a
 impl<I: grpc_compio::service::Interceptor> grpc_compio::service::ClientLayer for grpc_compio::service::Intercept<I>
@@ -3071,6 +3079,7 @@ pub fn grpc_compio::client::Channel::state(&self, bool) -> grpc_compio::Connecti
 pub async fn grpc_compio::client::Channel::wait_for_state_change(&self, grpc_compio::ConnectivityState) -> grpc_compio::ConnectivityState
 impl grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
+pub fn grpc_compio::client::Channel::observer(self, impl grpc_compio::service::CallObserver) -> Self
 impl core::clone::Clone for grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::Channel
@@ -3144,6 +3153,7 @@ pub fn grpc_compio::client::Endpoint::max_connections_per_address(self, impl cor
 pub fn grpc_compio::client::Endpoint::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::metrics_recorder(self, alloc::rcs::arc::Arc<dyn grpc_compio::metrics::MetricsRecorder>) -> Self
 pub fn grpc_compio::client::Endpoint::metrics_target(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio::client::Endpoint::observer(self, impl grpc_compio::service::CallObserver + core::marker::Send + core::marker::Sync) -> Self
 pub fn grpc_compio::client::Endpoint::proxy(self, impl core::convert::Into<core::option::Option<grpc_compio::client::Proxy>>) -> Self
 pub fn grpc_compio::client::Endpoint::retry_buffer_size(self, usize, usize) -> Self
 pub fn grpc_compio::client::Endpoint::service_config(self, grpc_compio::client::service_config::ServiceConfig) -> Self

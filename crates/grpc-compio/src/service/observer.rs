@@ -1,12 +1,15 @@
-//! Call observers: sync hooks at the start and end of each call on a
-//! server, and at each event in between, for metrics, tracing and logging.
+//! Call observers: sync hooks at the start and end of each call, on a
+//! server or a client, and at each event in between, for metrics, tracing
+//! and logging.
 
 #[cfg(feature = "server")]
 use std::cell::Cell;
-use std::net::SocketAddr;
-use std::time::{Duration, Instant};
 #[cfg(feature = "server")]
-use std::{fmt, rc::Rc};
+use std::fmt;
+use std::net::SocketAddr;
+#[cfg(feature = "server")]
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use crate::Status;
 #[cfg(feature = "server")]
@@ -19,13 +22,24 @@ use crate::server::redirect::HandedOff;
 #[cfg(feature = "server")]
 use crate::{Code, rt};
 
-/// Sees every call a server serves start, and makes a [`CallSpan`] that
-/// sees its messages and its end. Set with
-/// [`Server::observer`](crate::server::Server::observer).
+/// Sees every call start, and makes a [`CallSpan`] that sees its messages
+/// and its end. The same trait serves both sides: set it on a server with
+/// [`Server::observer`](crate::server::Server::observer), and on a client
+/// with [`Channel::observer`](crate::client::Channel::observer) or
+/// [`Endpoint::observer`](crate::client::Endpoint::observer). Observers
+/// add up: each one set sees every call, in the order they were set.
 ///
 /// The hooks are sync and run on the call's core, inline with the call: they
-/// should only record. This is the place for metrics (calls, codes,
-/// latency, message counts) and tracing, in place of tower layers.
+/// should only record, and can't change the call (a
+/// [`CallHook`](crate::service::CallHook) can). This is the place for
+/// metrics (calls, codes, latency, message counts), tracing and logging, in
+/// place of tower layers.
+///
+/// On a client, [`on_start`](Self::on_start) runs when the call is made on
+/// the channel, before the channel's layers and call credentials, and the
+/// span then sees the call as it goes to the wire: what the
+/// [`CallSpan`] hooks name the request is what the client sends, and the
+/// response what it receives.
 ///
 /// ```
 /// use std::cell::Cell;
@@ -61,12 +75,13 @@ pub trait CallObserver: 'static {
     /// What follows one call from its start to its end.
     type Span: CallSpan;
 
-    /// A call has started: its head arrived and names a service.
+    /// A call has started: on a server, its head arrived and names a
+    /// service; on a client, the caller made it on the channel.
     fn on_start(&self, call: &CallInfo<'_>) -> Self::Span;
 
     /// The server's overload protection acted: it refused a connection,
     /// made a call wait, shed one, or failed one past its memory budget.
-    /// See [`OverloadEvent`]. Empty by default.
+    /// See [`OverloadEvent`]. Empty by default; never called on a client.
     fn on_overload(&self, event: OverloadEvent) {
         let _ = event;
     }
@@ -126,75 +141,145 @@ pub enum OverloadEvent {
 ///
 /// Every hook but [`on_end`](CallSpan::on_end) has an empty default. The
 /// hooks that carry bytes see the bytes the call has anyway: nothing is
-/// copied for them.
+/// copied for them. "Sent" and "received" are from the side observing: a
+/// server receives requests and sends responses, a client the other way
+/// round.
 pub trait CallSpan: 'static {
-    /// The handler took a request message.
+    /// A message was received: on a server, the handler took a request
+    /// message; on a client, the caller read a response message.
     fn on_message_received(&self) {}
 
-    /// A response message went out to the transport.
+    /// A message went out to the transport: a response message on a
+    /// server, a request message on a client.
     fn on_message_sent(&self) {}
 
-    /// The handler took a request message of `size` bytes on the wire: as
-    /// the client sent it (compressed, if it was), without its 5-byte prefix.
-    /// By default this calls [`on_message_received`](Self::on_message_received).
+    /// A message of `size` bytes on the wire was received (see
+    /// [`on_message_received`](Self::on_message_received)): as the peer
+    /// sent it (compressed, if it was), without its 5-byte prefix. By
+    /// default this calls
+    /// [`on_message_received`](Self::on_message_received).
     fn on_message_received_bytes(&self, size: usize) {
         let _ = size;
         self.on_message_received();
     }
 
-    /// A response message of `size` bytes on the wire went out to the
-    /// transport: compressed, if the call compresses, without its 5-byte
-    /// prefix. By default this calls
-    /// [`on_message_sent`](Self::on_message_sent).
+    /// A message of `size` bytes on the wire went out to the transport (see
+    /// [`on_message_sent`](Self::on_message_sent)): compressed, if the call
+    /// compresses, without its 5-byte prefix. On a client that retries, a
+    /// new attempt that replays the request reports each message sent anew.
+    /// By default this calls [`on_message_sent`](Self::on_message_sent).
     fn on_message_sent_bytes(&self, size: usize) {
         let _ = size;
         self.on_message_sent();
     }
 
-    /// The handler took the request message `message`: its serialized
-    /// bytes, decompressed, without the gRPC prefix. Called right before
-    /// [`on_message_received`](CallSpan::on_message_received).
+    /// The request message `message`, as serialized bytes without the gRPC
+    /// prefix. On a server, the handler took it (decompressed), right
+    /// before [`on_message_received`](CallSpan::on_message_received). On a
+    /// client, the caller queued it, before compression; a message queued
+    /// already compressed
+    /// ([`ClientStream::send_compressed_message`](crate::client::ClientStream::send_compressed_message))
+    /// isn't seen, since the client never has its plain bytes.
     fn on_request_message(&self, message: &[u8]) {
         let _ = message;
     }
 
-    /// The handler read past the last request message: the client ended
-    /// the request (half-close). Called at most once, after every request
-    /// message the handler took.
+    /// The request ended (half-close). On a server, the handler read past
+    /// the last request message; on a client, the caller ended the
+    /// request. Called at most once, after every request message.
     fn on_request_end(&self) {}
 
-    /// The response headers are settled, with the handler's `metadata`:
-    /// they go out now, or with the first response message, which comes
-    /// right after. Not called for a response that is only a status
-    /// (Trailers-Only).
+    /// The response headers, with their `metadata`. On a server, they are
+    /// settled: they go out now, or with the first response message, which
+    /// comes right after. On a client, they arrived. Not called for a
+    /// response that is only a status (Trailers-Only).
     fn on_response_headers(&self, metadata: &MetadataMap) {
         let _ = metadata;
     }
 
-    /// The response message `message` went out to the transport: its
-    /// serialized bytes, before compression, without the gRPC prefix.
-    /// Called right before [`on_message_sent`](CallSpan::on_message_sent),
-    /// except for a message the handler compressed itself
+    /// The response message `message`, as serialized bytes without the
+    /// gRPC prefix. On a server, it went out to the transport (before
+    /// compression), right before
+    /// [`on_message_sent`](CallSpan::on_message_sent), except for a message
+    /// the handler compressed itself
     /// ([`Responses::send_compressed_message`](crate::server::Responses::send_compressed_message)),
-    /// whose plain bytes the server never sees.
+    /// whose plain bytes the server never sees. On a client, the caller
+    /// read it (decompressed), right before
+    /// [`on_message_received`](CallSpan::on_message_received).
     fn on_response_message(&self, message: &[u8]) {
         let _ = message;
     }
 
-    /// The client reset the call or the connection broke: nothing more is
-    /// sent. Called right before [`on_end`](CallSpan::on_end), which then
-    /// has `Cancelled`.
+    /// Client only: the response's trailers arrived (with `grpc-status`
+    /// and the rest of the status), or its only header block, for a
+    /// Trailers-Only response. A call that ends without them (cancelled,
+    /// past its deadline, or broken) has none.
+    fn on_response_trailers(&self, trailers: &MetadataMap) {
+        let _ = trailers;
+    }
+
+    /// Client only: the pick of an attempt named the locality of its
+    /// endpoint, as gRFC A78's `grpc.lb.locality` label (xDS clusters do):
+    /// `{region=..., zone=..., sub_zone=...}`. Told when the attempt's
+    /// stream opens, so after the
+    /// [`on_attempt_end`](Self::on_attempt_end) of the attempt before. An
+    /// attempt whose pick named no locality tells nothing.
+    fn on_locality(&self, locality: &str) {
+        let _ = locality;
+    }
+
+    /// Client only: an attempt ended with `status`, and the call goes on
+    /// with another (gRFC A6): a retry, a hedged attempt, or a transparent
+    /// retry of a stream the server refused unprocessed. A hedged attempt
+    /// cancelled because another won ends with `CANCELLED`. The last
+    /// attempt's end is the call's: see [`on_end`](Self::on_end).
+    fn on_attempt_end(&self, status: &Status) {
+        let _ = status;
+    }
+
+    /// Client only: the attempt that just ended
+    /// ([`on_attempt_end`](Self::on_attempt_end), called right before) is
+    /// followed by a transparent retry, which doesn't count against the
+    /// retry policy.
+    fn on_transparent_retry(&self) {}
+
+    /// Client only: what the call's attempts came to (gRFC A45): its
+    /// retries, transparent retries, hedged attempts, and the time it spent
+    /// waiting between attempts. Called once, right before
+    /// [`on_end`](Self::on_end), for every call that opened a stream.
+    #[cfg(feature = "client")]
+    fn on_retry_stats(&self, stats: crate::client::RetryStats) {
+        let _ = stats;
+    }
+
+    /// The call was cancelled: on a server, the client reset it or the
+    /// connection broke, so nothing more is sent; on a client, the caller
+    /// cancelled it or dropped it. Called right before
+    /// [`on_end`](CallSpan::on_end), which then has `Cancelled`.
     fn on_cancel(&self) {}
 
     /// The call ended, `elapsed` after it started. Called exactly once per
-    /// call, with the status the client was sent: the handler's or an
-    /// interceptor's, `DeadlineExceeded` when the deadline passed, or
+    /// call, after every [`CallHook`](crate::service::CallHook) of the call
+    /// ran, with the status they left.
+    ///
+    /// On a server, that is the status the client was sent: the handler's
+    /// or an interceptor's, `DeadlineExceeded` when the deadline passed, or
     /// `Cancelled` when the client reset the call or the connection broke
-    /// (nothing is sent then).
+    /// (nothing is sent then). On a client, it is the status the caller
+    /// gets, also for a call that failed before it reached a server (no
+    /// connection, a layer that refused it) or that was dropped while
+    /// opening (`Cancelled`).
     fn on_end(self, status: &Status, elapsed: Duration);
 }
 
 /// What an observer learns about a call when it starts.
+///
+/// On a client: the [`path`](Self::path), the request's
+/// [`metadata`](Self::metadata) as the caller set it (before the channel's
+/// layers and call credentials run), the [`deadline`](Self::deadline), the
+/// [`authority`](Self::authority) the request overrides, if any, and the
+/// [`call_type`](Self::call_type) for a generated client. No server has
+/// been picked yet, so [`remote_addr`](Self::remote_addr) is `None`.
 #[derive(Debug)]
 pub struct CallInfo<'a> {
     path: &'a str,
@@ -204,6 +289,7 @@ pub struct CallInfo<'a> {
     call_type: Option<CallType>,
     deadline: Option<Instant>,
     handed_off: bool,
+    client: bool,
 }
 
 impl<'a> CallInfo<'a> {
@@ -218,24 +304,28 @@ impl<'a> CallInfo<'a> {
         self.authority
     }
 
-    /// When the call's deadline passes: the client's `grpc-timeout` or the
-    /// server's own cap, whichever comes first.
+    /// When the call's deadline passes. On a server: the client's
+    /// `grpc-timeout` or the server's own cap, whichever comes first. On a
+    /// client: the request's timeout, or the endpoint's default.
     pub fn deadline(&self) -> Option<Instant> {
         self.deadline
     }
 
-    /// The call's request metadata, as the client sent it.
+    /// The call's request metadata: as the client sent it, on a server; as
+    /// the caller set it, on a client.
     pub fn metadata(&self) -> &'a MetadataMap {
         self.metadata
     }
 
-    /// The client's address, when the transport has one.
+    /// The client's address, when the transport has one. Always `None` on
+    /// a client.
     pub fn remote_addr(&self) -> Option<SocketAddr> {
         self.remote_addr
     }
 
-    /// The kind of method called, when the service knows it (generated
-    /// services do; see [`Service::call_type`]).
+    /// The kind of method called: on a server, when the service knows it
+    /// (generated services do; see [`Service::call_type`]); on a client,
+    /// when a generated client made the call.
     ///
     /// [`Service::call_type`]: crate::server::Service::call_type
     pub fn call_type(&self) -> Option<CallType> {
@@ -252,6 +342,37 @@ impl<'a> CallInfo<'a> {
     /// [`route_by`]: crate::server::Server::route_by
     pub fn is_handed_off(&self) -> bool {
         self.handed_off
+    }
+
+    /// Whether a client is making the call ([`Channel::observer`]), rather
+    /// than a server serving it ([`Server::observer`]): for an observer
+    /// set on both sides that treats them apart.
+    ///
+    /// [`Channel::observer`]: crate::client::Channel::observer
+    /// [`Server::observer`]: crate::server::Server::observer
+    pub fn is_client(&self) -> bool {
+        self.client
+    }
+
+    /// The call a client makes.
+    #[cfg(feature = "client")]
+    pub(crate) fn client(
+        path: &'a str,
+        authority: Option<&'a str>,
+        metadata: &'a MetadataMap,
+        call_type: Option<CallType>,
+        deadline: Option<Instant>,
+    ) -> Self {
+        CallInfo {
+            path,
+            authority,
+            metadata,
+            remote_addr: None,
+            call_type,
+            deadline,
+            handed_off: false,
+            client: true,
+        }
     }
 }
 
@@ -282,14 +403,14 @@ impl CallType {
     }
 }
 
-/// A `CallObserver` behind a pointer, so the server isn't generic over it.
-#[cfg(feature = "server")]
-trait DynObserver {
+/// A `CallObserver` behind a pointer, so servers and channels aren't
+/// generic over it.
+pub(crate) trait DynObserver {
     fn start(&self, call: &CallInfo<'_>) -> Box<dyn DynSpan>;
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
     fn overload(&self, event: OverloadEvent);
 }
 
-#[cfg(feature = "server")]
 impl<O: CallObserver> DynObserver for O {
     fn start(&self, call: &CallInfo<'_>) -> Box<dyn DynSpan> {
         Box::new(self.on_start(call))
@@ -300,17 +421,68 @@ impl<O: CallObserver> DynObserver for O {
     }
 }
 
-#[cfg(feature = "server")]
-trait DynSpan {
+/// A `CallSpan` behind a pointer.
+pub(crate) trait DynSpan {
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
     fn received(&self, message: &[u8], size: usize);
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
     fn sent(&self, message: Option<&[u8]>, size: usize);
     fn request_end(&self);
     fn response_headers(&self, metadata: &MetadataMap);
     fn cancel(&self);
     fn end(self: Box<Self>, status: &Status, elapsed: Duration);
+    #[cfg(feature = "client")]
+    fn client(&self) -> &dyn ClientSpan;
 }
 
-#[cfg(feature = "server")]
+/// The client's view of a `CallSpan`: messages in the client's direction,
+/// and the client-only events.
+#[cfg(feature = "client")]
+pub(crate) trait ClientSpan {
+    fn request_message(&self, message: &[u8]);
+    fn sent_bytes(&self, size: usize);
+    fn response_message(&self, message: &[u8], size: usize);
+    fn response_trailers(&self, trailers: &MetadataMap);
+    fn locality(&self, locality: &str);
+    fn attempt_end(&self, status: &Status, transparent_retry: bool);
+    fn retry_stats(&self, stats: crate::client::RetryStats);
+}
+
+#[cfg(feature = "client")]
+impl<S: CallSpan> ClientSpan for S {
+    fn request_message(&self, message: &[u8]) {
+        self.on_request_message(message);
+    }
+
+    fn sent_bytes(&self, size: usize) {
+        self.on_message_sent_bytes(size);
+    }
+
+    fn response_message(&self, message: &[u8], size: usize) {
+        self.on_response_message(message);
+        self.on_message_received_bytes(size);
+    }
+
+    fn response_trailers(&self, trailers: &MetadataMap) {
+        self.on_response_trailers(trailers);
+    }
+
+    fn locality(&self, locality: &str) {
+        self.on_locality(locality);
+    }
+
+    fn attempt_end(&self, status: &Status, transparent_retry: bool) {
+        self.on_attempt_end(status);
+        if transparent_retry {
+            self.on_transparent_retry();
+        }
+    }
+
+    fn retry_stats(&self, stats: crate::client::RetryStats) {
+        self.on_retry_stats(stats);
+    }
+}
+
 impl<S: CallSpan> DynSpan for S {
     fn received(&self, message: &[u8], size: usize) {
         self.on_request_message(message);
@@ -339,13 +511,18 @@ impl<S: CallSpan> DynSpan for S {
     fn end(self: Box<Self>, status: &Status, elapsed: Duration) {
         (*self).on_end(status, elapsed);
     }
+
+    #[cfg(feature = "client")]
+    fn client(&self) -> &dyn ClientSpan {
+        self
+    }
 }
 
 /// A server's observer and its channelz hook, if it has them.
 #[cfg(feature = "server")]
 #[derive(Clone, Default)]
 pub(crate) struct Observer {
-    user: Option<Rc<dyn DynObserver>>,
+    user: Vec<Rc<dyn DynObserver>>,
     channelz: Option<ChannelzHook>,
 }
 
@@ -368,7 +545,7 @@ struct Serving {
 impl fmt::Debug for Observer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Observer")
-            .field("user", &self.user.as_ref().map(|_| "CallObserver"))
+            .field("user", &self.user.len())
             .field("channelz", &self.channelz.is_some())
             .finish()
     }
@@ -376,9 +553,9 @@ impl fmt::Debug for Observer {
 
 #[cfg(feature = "server")]
 impl Observer {
-    /// Has `observer` see every call, in place of any earlier one.
-    pub(crate) fn set(&mut self, observer: impl CallObserver) {
-        self.user = Some(Rc::new(observer));
+    /// Has `observer` see every call too, after the ones added before it.
+    pub(crate) fn add(&mut self, observer: impl CallObserver) {
+        self.user.push(Rc::new(observer));
     }
 
     /// Reports the server's calls and connections to `channelz`.
@@ -405,7 +582,7 @@ impl Observer {
 
     /// Tells the observer, if any, what overload protection did.
     pub(crate) fn overload(&self, event: OverloadEvent) {
-        if let Some(observer) = &self.user {
+        for observer in &self.user {
             observer.overload(event);
         }
     }
@@ -434,7 +611,7 @@ impl Observer {
             .channelz
             .as_ref()
             .and_then(|hook| hook.serving.as_ref());
-        if self.user.is_none() && serving.is_none() {
+        if self.user.is_empty() && serving.is_none() {
             return None;
         }
         // From when the request head arrived, as the deadline: a call that
@@ -453,7 +630,7 @@ impl Observer {
             }
             Tally { calls, socket }
         });
-        let span = self.user.as_ref().map(|observer| {
+        let span = (!self.user.is_empty()).then(|| {
             let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
             let info = CallInfo {
                 path: head.uri.path(),
@@ -466,10 +643,11 @@ impl Observer {
                 call_type,
                 deadline,
                 handed_off: head.extensions.get::<HandedOff>().is_some(),
+                client: false,
             };
-            let span = observer.start(&info);
+            let spans = self.user.iter().map(|o| o.start(&info)).collect();
             head.headers = metadata.into_headers();
-            span
+            Spans(spans)
         });
         Some(ObservedCall {
             span,
@@ -492,7 +670,7 @@ struct Tally {
 /// `end`, or as `Cancelled` when dropped before that.
 #[cfg(feature = "server")]
 pub(crate) struct ObservedCall {
-    span: Option<Box<dyn DynSpan>>,
+    span: Option<Spans>,
     start: Instant,
     tally: Option<Tally>,
     request_ended: Cell<bool>,
@@ -575,6 +753,48 @@ impl Drop for ObservedCall {
     fn drop(&mut self) {
         if self.span.is_some() || self.tally.is_some() {
             self.end_with(&Status::cancelled("the call was dropped"));
+        }
+    }
+}
+
+/// The spans of every observer of one call, in the order the observers
+/// were added.
+pub(crate) struct Spans(pub(crate) Vec<Box<dyn DynSpan>>);
+
+impl Spans {
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    fn received(&self, message: &[u8], size: usize) {
+        self.0.iter().for_each(|s| s.received(message, size));
+    }
+
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    fn sent(&self, message: Option<&[u8]>, size: usize) {
+        self.0.iter().for_each(|s| s.sent(message, size));
+    }
+
+    pub(crate) fn request_end(&self) {
+        self.0.iter().for_each(|s| s.request_end());
+    }
+
+    pub(crate) fn response_headers(&self, metadata: &MetadataMap) {
+        self.0.iter().for_each(|s| s.response_headers(metadata));
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.0.iter().for_each(|s| s.cancel());
+    }
+
+    pub(crate) fn end(self, status: &Status, elapsed: Duration) {
+        for span in self.0 {
+            span.end(status, elapsed);
+        }
+    }
+
+    /// Runs `event` on each span's client view.
+    #[cfg(feature = "client")]
+    pub(crate) fn each(&self, event: impl Fn(&dyn ClientSpan)) {
+        for span in &self.0 {
+            event(span.client());
         }
     }
 }

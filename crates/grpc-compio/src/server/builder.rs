@@ -525,10 +525,11 @@ impl Server {
         self
     }
 
-    /// Has `observer` see every call start and end, for metrics and
-    /// tracing. See [`CallObserver`].
+    /// Has `observer` see every call start and end, for metrics, tracing
+    /// and logging, after the observers added before it: each one sees
+    /// every call. See [`CallObserver`].
     pub fn observer(mut self, observer: impl CallObserver) -> Self {
-        self.observer.set(observer);
+        self.observer.add(observer);
         self
     }
 

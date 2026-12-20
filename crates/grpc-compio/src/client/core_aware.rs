@@ -12,10 +12,12 @@ use std::time::Duration;
 
 use super::endpoint::Target;
 use super::hints::{HintCache, OWNER_CORE, parse_owner_core};
+use super::observe::ClientObservers;
 use super::owner::channel::shut_down;
 use super::owner::queue::Queue;
 use super::steering::{STEERED_IDLE, SteerTo};
-use super::{CallTap, Channel, ClientStream, ConnectivityState, Endpoint, GrpcService};
+use super::tap::Tap;
+use super::{Channel, ClientStream, ConnectivityState, Endpoint, GrpcService};
 use crate::metadata::MetadataMap;
 use crate::routing::{CoreId, Route, RouteKey, Router};
 use crate::service::{CallTarget, ClientLayers, ClientNext};
@@ -99,6 +101,10 @@ pub struct CoreAwareChannel {
     router: Option<Rc<RouteFn>>,
     /// The layers every call goes through, outermost first.
     layers: ClientLayers,
+    /// The endpoint's observers: they see each call once, before the
+    /// layers, whichever connection takes it (the channels underneath
+    /// observe nothing).
+    observers: ClientObservers,
 }
 
 struct Shared {
@@ -163,6 +169,8 @@ impl CoreAwareChannel {
     /// first call. Without [`route_by`](Self::route_by) it finds no keys,
     /// and works as a plain [`Channel`].
     pub fn new(endpoint: Endpoint) -> Self {
+        let observers = ClientObservers::from_endpoint(endpoint.observers_value());
+        let endpoint = endpoint.without_observers();
         CoreAwareChannel {
             shared: Rc::new(Shared {
                 base: endpoint.connect_lazy(),
@@ -176,6 +184,7 @@ impl CoreAwareChannel {
             }),
             router: None,
             layers: ClientLayers::default(),
+            observers,
         }
     }
 
@@ -267,6 +276,19 @@ impl CoreAwareChannel {
         request: Request<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
+        self.observers
+            .open(request, |request| {
+                self.open_unobserved(path, request, max_response_size)
+            })
+            .await
+    }
+
+    async fn open_unobserved(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
         let shared = &self.shared;
         if shared.shut.get() {
             return Err(shut_down());
@@ -305,12 +327,12 @@ impl CoreAwareChannel {
             None => shared.base.call(path, request, max_response_size).await?,
         };
         if let Some(key) = key {
-            stream.tap(HintTap {
+            stream.add_tap(Box::new(HintTap {
                 key,
                 steered,
                 heard: shared.heard.clone(),
                 headers_seen: Cell::new(false),
-            });
+            }));
         }
         Ok(stream)
     }
@@ -402,7 +424,7 @@ impl HintTap {
     }
 }
 
-impl CallTap for HintTap {
+impl Tap for HintTap {
     fn on_headers(&self, headers: &MetadataMap) {
         self.headers_seen.set(true);
         self.hear(headers);
@@ -433,6 +455,23 @@ impl CallTarget for CoreAwareChannel {
 
 impl GrpcService for CoreAwareChannel {
     async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        let deadline = |request: &Request<()>| self.shared.base.deadline_of(request);
+        self.observers
+            .call(path, request, deadline, |request| {
+                self.call_layers(path, request, max_response_size)
+            })
+            .await
+    }
+}
+
+impl CoreAwareChannel {
+    /// Runs a call through the layers, then opens it.
+    async fn call_layers(
         &self,
         path: &str,
         request: Request<()>,
