@@ -16,8 +16,8 @@ use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Request, Response, Status, rt};
 use grpc_compio_fault::{
-    ABORT_GRPC_HEADER, AbortSource, DELAY_HEADER, DelaySource, FaultAbort, FaultChannel,
-    FaultConfig, FaultDelay, FaultInjector, FractionalPercent,
+    ABORT_GRPC_HEADER, AbortSource, DELAY_HEADER, DelaySource, FaultAbort, FaultConfig, FaultDelay,
+    FaultInjector, FaultLayer, FractionalPercent,
 };
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -98,14 +98,21 @@ async fn start() -> Running {
     }
 }
 
-fn client(server: &Running, config: FaultConfig) -> Client<FaultChannel<Channel>> {
-    let channel = Endpoint::from_shared(format!("http://{}", server.addr))
-        .unwrap()
-        .connect_lazy();
-    Client::new(FaultChannel::new(channel, FaultInjector::new(config)))
+fn client(server: &Running, config: FaultConfig) -> Client<Channel> {
+    client_with(server, FaultInjector::new(config))
 }
 
-async fn echo(c: &Client<FaultChannel<Channel>>, request: Request<Num>) -> Result<i64, Status> {
+/// A client whose channel injects `injector`'s faults; keep a clone of it
+/// to read its count.
+fn client_with(server: &Running, injector: FaultInjector) -> Client<Channel> {
+    let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+        .unwrap()
+        .connect_lazy()
+        .layer(FaultLayer::new(injector));
+    Client::new(channel)
+}
+
+async fn echo(c: &Client<Channel>, request: Request<Num>) -> Result<i64, Status> {
     c.unary(request, "/test.Svc/Echo", Codec::default())
         .await
         .map(|r| r.into_inner().value)
@@ -129,15 +136,15 @@ fn abort(source: AbortSource, percent: u32) -> Option<FaultAbort> {
 fn fixed_delay() {
     rt::test(|| async {
         let server = start().await;
-        let c = client(
-            &server,
+        let injector = FaultInjector::new(
             FaultConfig::new().delay(delay(DelaySource::Fixed(Duration::from_millis(300)), 100)),
         );
+        let c = client_with(&server, injector.clone());
         let started = rt::now();
         assert_eq!(echo(&c, Request::new(Num { value: 4 })).await.unwrap(), 4);
         assert!(rt::now() - started >= Duration::from_millis(300));
         assert_eq!(server.reached.get(), 1);
-        assert_eq!(c.inner().injector().active(), 0, "ended with the call");
+        assert_eq!(injector.active(), 0, "ended with the call");
         server.stop.fire();
     });
 }
@@ -246,12 +253,12 @@ fn percentage_picks_a_share_of_calls() {
 fn max_active_faults() {
     rt::test(|| async {
         let server = start().await;
-        let c = client(
-            &server,
+        let injector = FaultInjector::new(
             FaultConfig::new()
                 .delay(delay(DelaySource::Fixed(Duration::from_millis(300)), 100))
                 .max_active_faults(2),
         );
+        let c = client_with(&server, injector.clone());
         let started = rt::now();
         let calls: Vec<_> = (0..5)
             .map(|i| {
@@ -269,7 +276,7 @@ fn max_active_faults() {
             }
         }
         assert_eq!(delayed, 2, "only two faults at once");
-        assert_eq!(c.inner().injector().active(), 0);
+        assert_eq!(injector.active(), 0);
         server.stop.fire();
     });
 }

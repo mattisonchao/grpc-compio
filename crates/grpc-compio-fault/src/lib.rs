@@ -10,19 +10,20 @@
 //!   and a random source. Plain logic.
 //! - [`FaultInjector`]: decides for each call and counts the faults
 //!   active, for `max_active_faults`.
-//! - [`FaultChannel`]: a channel wrapper applying an injector to every
-//!   call: it waits out the delay (within the call's deadline), then
-//!   fails the call or starts it.
+//! - [`FaultLayer`]: a client layer applying an injector to every call a
+//!   channel makes (`channel.layer(FaultLayer::new(injector))`): it waits
+//!   out the delay (within the call's deadline), then fails the call or
+//!   opens it.
 
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-mod channel;
 mod config;
 mod injector;
+mod layer;
 
-pub use self::channel::FaultChannel;
 pub use self::injector::{ActiveFault, FaultInjector};
+pub use self::layer::FaultLayer;
 pub use config::{
     ABORT_GRPC_HEADER, ABORT_HTTP_HEADER, ABORT_PERCENTAGE_HEADER, AbortSource, DELAY_HEADER,
     DELAY_PERCENTAGE_HEADER, DelaySource, Denominator, Fault, FaultAbort, FaultConfig, FaultDelay,

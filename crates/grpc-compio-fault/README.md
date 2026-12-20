@@ -6,10 +6,10 @@ share of calls, abort a share with a status, take either from request
 headers, and cap how many faults are active at once.
 
 ```rust,ignore
-use grpc_compio_fault::{FaultChannel, FaultConfig, FaultDelay, FaultInjector};
+use grpc_compio_fault::{FaultConfig, FaultDelay, FaultInjector, FaultLayer};
 
 let config = FaultConfig::new().delay(delay);
-let channel = FaultChannel::new(channel, FaultInjector::new(config));
+let channel = channel.layer(FaultLayer::new(FaultInjector::new(config)));
 ```
 
 `grpc-compio-xds` configures it from xDS routes.

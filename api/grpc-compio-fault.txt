@@ -72,17 +72,6 @@ impl core::fmt::Debug for grpc_compio_fault::FaultAbort
 pub fn grpc_compio_fault::FaultAbort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio_fault::FaultAbort
 impl core::marker::StructuralPartialEq for grpc_compio_fault::FaultAbort
-pub struct grpc_compio_fault::FaultChannel<S>
-impl<S> grpc_compio_fault::FaultChannel<S>
-pub fn grpc_compio_fault::FaultChannel<S>::injector(&self) -> &grpc_compio_fault::FaultInjector
-pub fn grpc_compio_fault::FaultChannel<S>::inner(&self) -> &S
-pub fn grpc_compio_fault::FaultChannel<S>::new(S, grpc_compio_fault::FaultInjector) -> Self
-impl<S: core::clone::Clone> core::clone::Clone for grpc_compio_fault::FaultChannel<S>
-pub fn grpc_compio_fault::FaultChannel<S>::clone(&self) -> Self
-impl<S: core::fmt::Debug> core::fmt::Debug for grpc_compio_fault::FaultChannel<S>
-pub fn grpc_compio_fault::FaultChannel<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio_fault::FaultChannel<S>
-pub async fn grpc_compio_fault::FaultChannel<S>::call(&self, &str, grpc_compio::request::Request<()>, usize) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
 #[non_exhaustive] pub struct grpc_compio_fault::FaultConfig
 pub grpc_compio_fault::FaultConfig::abort: core::option::Option<grpc_compio_fault::FaultAbort>
 pub grpc_compio_fault::FaultConfig::delay: core::option::Option<grpc_compio_fault::FaultDelay>
@@ -129,6 +118,16 @@ impl core::clone::Clone for grpc_compio_fault::FaultInjector
 pub fn grpc_compio_fault::FaultInjector::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_fault::FaultInjector
 pub fn grpc_compio_fault::FaultInjector::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_fault::FaultLayer
+impl grpc_compio_fault::FaultLayer
+pub fn grpc_compio_fault::FaultLayer::injector(&self) -> &grpc_compio_fault::FaultInjector
+pub fn grpc_compio_fault::FaultLayer::new(grpc_compio_fault::FaultInjector) -> Self
+impl core::clone::Clone for grpc_compio_fault::FaultLayer
+pub fn grpc_compio_fault::FaultLayer::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_fault::FaultLayer
+pub fn grpc_compio_fault::FaultLayer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::service::client_layer::ClientLayer for grpc_compio_fault::FaultLayer
+pub async fn grpc_compio_fault::FaultLayer::call(&self, &str, grpc_compio::request::Request<()>, grpc_compio::service::client_layer::ClientNext<'_>) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
 #[non_exhaustive] pub struct grpc_compio_fault::FractionalPercent
 pub grpc_compio_fault::FractionalPercent::denominator: grpc_compio_fault::Denominator
 pub grpc_compio_fault::FractionalPercent::numerator: u32
