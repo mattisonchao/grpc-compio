@@ -430,7 +430,7 @@ impl RlsLb {
                     _ => connecting = true,
                 }
                 children.insert(name.to_string(), update.clone());
-            }
+            } // coverage: unreachable (every child has a state)
         }
         // Calls with keys not looked up yet still need the picker, so it
         // is published in every state.
@@ -552,7 +552,7 @@ impl RlsPicker {
         // A child not made yet: the next picker has it.
         Some(match self.children.get(target) {
             Some(child) => child.picker.pick(call),
-            None => PickResult::Queue,
+            None => PickResult::Queue, // coverage: unreachable (the picker is replaced whenever a target gets a child)
         })
     }
 
@@ -583,7 +583,7 @@ impl EndpointPicker for RlsPicker {
                 }
                 let picked = self
                     .pick_targets(&answer.targets, call)
-                    .unwrap_or_else(|| PickResult::Fail(Status::unavailable("no RLS targets")));
+                    .unwrap_or_else(|| PickResult::Fail(Status::unavailable("no RLS targets"))); // coverage: unreachable (an answer has at least one target)
                 with_header_data(picked, &answer.header_data)
             }
             Pick::Fail(status) => self.fallback(status, call),

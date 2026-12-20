@@ -243,7 +243,7 @@ fn first_child<C: Clone>(snapshot: &Snapshot<C>, targets: &[String]) -> Result<C
             Some(Err(status)) => {
                 first_error.get_or_insert_with(|| status.clone());
             }
-            None => {}
+            None => {} // coverage: unreachable (the owner makes a channel for every target an answer names)
         }
     }
     Err(first_error.unwrap_or_else(|| Status::unavailable("no channel for the RLS targets")))
@@ -259,7 +259,7 @@ fn default_child<C: Clone>(
         Some(target) => match snapshot.children.get(target) {
             Some(Ok(child)) => Ok(child.clone()),
             Some(Err(error)) => Err(error.clone()),
-            None => Err(status),
+            None => Err(status), // coverage: unreachable (the default target has a channel from the first snapshot on)
         },
         None => Err(status),
     }
@@ -272,7 +272,7 @@ async fn next_snapshot<C>(shared: &Shared<C>, version: u64) -> Result<(), Status
             return Poll::Ready(Ok(()));
         }
         if shared.closed.get() {
-            return Poll::Ready(Err(Status::unavailable("the RLS channel is closed")));
+            return Poll::Ready(Err(Status::unavailable("the RLS channel is closed"))); // coverage: unreachable (a waiting call borrows its channel, which so stays open)
         }
         shared.waiters.borrow_mut().push(cx.waker().clone());
         Poll::Pending
@@ -324,7 +324,7 @@ impl<C: GrpcService> Owner<C> {
             if self.shared.closed.get() {
                 // Waiting calls see the channel closed.
                 for waker in self.shared.waiters.take() {
-                    waker.wake();
+                    waker.wake(); // coverage: unreachable (a waiting call borrows its channel, which so stays open)
                 }
                 return;
             }
