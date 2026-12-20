@@ -102,6 +102,8 @@ Clusters with an `UpstreamTlsContext` get TLS from the bootstrap's `certificate_
 
 A resource the client can't use is rejected as a whole: the management server gets a NACK naming the field, and the last good version stays in use.
 
+Losing the management server doesn't fail calls (gRFC A57). Channels and xDS servers keep the configuration they have while the client reconnects, with backoff. A stream that fails before any response is an error that watchers see, with the reason. Channels and servers that have no configuration yet fail with that error. A stream that ends after a response is normal, and the client reconnects at once. The 15 s does-not-exist timer starts only once a subscription reaches the server, so a slow connection never makes a resource look missing.
+
 ## Watching resources yourself
 
 `XdsClient` is usable without a channel, for tools or custom resolvers:
