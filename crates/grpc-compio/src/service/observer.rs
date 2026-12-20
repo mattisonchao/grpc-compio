@@ -41,6 +41,11 @@ use crate::{Code, rt};
 /// [`CallSpan`] hooks name the request is what the client sends, and the
 /// response what it receives.
 ///
+/// [`on_start`](Self::on_start) runs inside the call's `tracing` span
+/// (`grpc.server`, or a generated client's `grpc.client`), so an observer
+/// can keep [`tracing::Span::current`] and report the call's later events
+/// into it.
+///
 /// ```
 /// use std::cell::Cell;
 /// use std::rc::Rc;

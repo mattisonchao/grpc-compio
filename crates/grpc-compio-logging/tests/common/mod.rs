@@ -18,6 +18,10 @@ use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::transport::Error;
 use grpc_compio::{Code, Response, Status, rt};
 
+mod logs;
+#[allow(unused_imports)]
+pub use logs::*;
+
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct Num {
     #[prost(int64, tag = "1")]

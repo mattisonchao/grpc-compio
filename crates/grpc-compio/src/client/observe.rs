@@ -99,6 +99,11 @@ struct Observers {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Observed(u64);
 
+/// The span of a call made by a generated client (`grpc.client`), which its
+/// observers start in.
+#[derive(Clone)]
+pub(crate) struct TraceSpan(pub(crate) tracing::Span);
+
 thread_local! {
     static NEXT_ID: Cell<u64> = const { Cell::new(0) };
 }
@@ -141,7 +146,13 @@ impl ClientObservers {
         let label = request.extensions().get::<TelemetryLabel>();
         let info = CallInfo::client(path, authority, request.metadata(), call_type, deadline)
             .with_telemetry_label(label.map(TelemetryLabel::as_str));
-        let spans = Spans(observers.list.iter().map(|o| o.start(&info)).collect());
+        // Observers start in the call's span, when it has one, so what
+        // they record joins the call's trace.
+        let start_all = || Spans(observers.list.iter().map(|o| o.start(&info)).collect());
+        let spans = match request.extensions().get::<TraceSpan>() {
+            Some(span) => span.0.in_scope(start_all),
+            None => start_all(),
+        };
         let id = NEXT_ID.with(|next| next.replace(next.get() + 1));
         observers
             .parked

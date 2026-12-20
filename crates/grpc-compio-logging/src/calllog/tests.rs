@@ -1,106 +1,138 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
 use grpc_compio::{Code, Status};
 
 use super::*;
 use crate::capture::{Event, Recorder, Side};
-
-#[test]
-fn dates() {
-    for (secs, want) in [
-        (0, "1970-01-01T00:00:00.000000000Z"),
-        (951_782_400, "2000-02-29T00:00:00.000000000Z"),
-        (1_766_050_200, "2025-12-18T09:30:00.000000000Z"),
-        (4_107_542_399, "2100-02-28T23:59:59.000000000Z"),
-        (4_107_542_400, "2100-03-01T00:00:00.000000000Z"),
-    ] {
-        assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_secs(secs)), want);
-    }
-    let t = UNIX_EPOCH + Duration::new(1, 5);
-    assert_eq!(rfc3339(t), "1970-01-01T00:00:01.000000005Z");
-}
-
-fn memory() -> (Rc<RefCell<Vec<LogEntry>>>, impl Sink) {
-    let entries = Rc::new(RefCell::new(Vec::new()));
-    let sink = {
-        let entries = entries.clone();
-        move |entry| entries.borrow_mut().push(entry)
-    };
-    (entries, sink)
-}
+use crate::test_logs::capture;
 
 #[test]
 fn events_and_limits_of_a_rule() {
-    let (entries, sink) = memory();
     let rule = Rule::all()
         .events(Events::ALL.without(EventKind::ClientHalfClose))
         .payloads(8, 2);
-    let log = CallLog::new(Config::new().client(rule), sink);
-    assert!(log.inner.start(Side::Server, "/a.B/C").is_none());
-    let call = log.inner.start(Side::Client, "/a.B/C").unwrap();
-    let mut metadata = MetadataMap::new();
-    metadata.insert("x-a", MetadataValue::from_static("1"));
-    metadata.insert("x-bb", MetadataValue::from_static("22"));
-    call.record(Event::ClientHeader {
-        metadata: &metadata,
-        authority: None,
-        timeout: Some(Duration::from_millis(1500)),
-        peer: None,
+    let log = CallLog::new(Config::new().client(rule));
+    let logged = capture(|| {
+        assert!(log.inner.start(Side::Server, "/a.B/C").is_none());
+        let call = log.inner.start(Side::Client, "/a.B/C").unwrap();
+        let mut metadata = MetadataMap::new();
+        metadata.insert("x-a", MetadataValue::from_static("1"));
+        metadata.insert("x-bb", MetadataValue::from_static("22"));
+        call.record(Event::ClientHeader {
+            metadata: &metadata,
+            authority: Some("host"),
+            timeout: Some(Duration::from_millis(1500)),
+            peer: Some("10.0.0.1:5000".parse().unwrap()),
+        });
+        call.record(Event::ClientMessage(b"abc"));
+        call.record(Event::ClientHalfClose);
+        let mut status = Status::with_details(Code::Aborted, "stop", b"\x01".to_vec().into());
+        status
+            .metadata_mut()
+            .insert("x-t", MetadataValue::from_static("t"));
+        call.record(Event::ServerTrailer {
+            metadata: status.metadata(),
+            status: &status,
+        });
+        call.record(Event::Cancel);
     });
-    call.record(Event::ClientMessage(b"abc"));
-    call.record(Event::ClientHalfClose);
-    let mut status = Status::with_details(Code::Aborted, "stop", b"\x01".to_vec().into());
-    status
-        .metadata_mut()
-        .insert("x-t", MetadataValue::from_static("t"));
-    call.record(Event::ServerTrailer {
-        metadata: status.metadata(),
-        status: &status,
-    });
-    let entries = entries.borrow();
-    let kinds: Vec<_> = entries.iter().map(|e| e.kind).collect();
+    let kinds: Vec<_> = logged.iter().map(|e| e.message.as_str()).collect();
     assert_eq!(
         kinds,
         [
-            EventKind::ClientHeader,
-            EventKind::ClientMessage,
-            EventKind::ServerTrailer
+            "client_header",
+            "client_message",
+            "server_trailer",
+            "cancel"
         ]
     );
-    let seq: Vec<_> = entries.iter().map(|e| e.sequence_id).collect();
-    assert_eq!(seq, [1, 2, 3], "only logged entries are numbered");
-    let header = &entries[0];
+    assert!(logged.iter().all(|e| e.target == "grpc_compio::calllog"));
+    let seq: Vec<_> = logged
+        .iter()
+        .map(|e| e.field("sequence_id").unwrap())
+        .collect();
     assert_eq!(
-        (header.service_name.as_str(), header.method_name.as_str()),
-        ("a.B", "C")
+        seq,
+        ["1", "2", "3", "4"],
+        "only logged entries are numbered"
     );
-    assert_eq!(header.payload.metadata, [("x-a".into(), b"1".to_vec())]);
-    assert!(header.payload_truncated, "x-bb did not fit");
-    let message = &entries[1];
-    assert_eq!(message.payload.message_length, Some(3));
-    assert_eq!(message.payload.message.as_deref(), Some(&b"ab"[..]));
-    assert!(message.payload_truncated);
-    let trailer = &entries[2];
-    assert_eq!(trailer.payload.status_code, Some(Code::Aborted));
-    assert!(!trailer.payload_truncated);
+    let id = logged[0].field("call_id").unwrap();
+    assert!(logged.iter().all(|e| e.field("call_id") == Some(id)));
 
-    let json = header.to_json();
-    assert_eq!(json["type"], "CLIENT_HEADER");
-    assert_eq!(json["logger"], "CLIENT");
-    assert_eq!(json["serviceName"], "a.B");
-    assert_eq!(json["payload"]["metadata"]["x-a"], "1");
-    assert_eq!(json["payload"]["timeout"], "1.5s");
-    assert_eq!(json["payloadTruncated"], true);
-    let json = message.to_json();
-    assert_eq!(json["payload"]["message"], "YWI=");
-    assert_eq!(json["payload"]["messageLength"], 3);
-    let json = trailer.to_json();
-    assert_eq!(json["payload"]["statusCode"], "ABORTED");
-    assert_eq!(json["payload"]["statusMessage"], "stop");
-    assert_eq!(json["payload"]["statusDetails"], "AQ==");
-    assert_eq!(json["payload"]["metadata"]["x-t"], "t");
-    assert!(json.get("payloadTruncated").is_none());
+    let header = &logged[0];
+    assert_eq!(header.field("logger"), Some("CLIENT"));
+    assert_eq!(header.field("service_name"), Some("a.B"));
+    assert_eq!(header.field("method_name"), Some("C"));
+    assert_eq!(header.field("authority"), Some("host"));
+    assert_eq!(header.field("peer"), Some("10.0.0.1:5000"));
+    assert_eq!(header.field("timeout_us"), Some("1500000"));
+    assert_eq!(header.field("metadata"), Some(r#"{"x-a":"1"}"#));
+    assert_eq!(
+        header.field("payload_truncated"),
+        Some("true"),
+        "x-bb did not fit"
+    );
+    assert_eq!(header.field("message_data"), None);
+
+    let message = &logged[1];
+    assert_eq!(message.field("message_length"), Some("3"));
+    assert_eq!(message.field("message_data"), Some("YWI="));
+    assert_eq!(message.field("payload_truncated"), Some("true"));
+    assert_eq!(message.field("metadata"), None);
+
+    let trailer = &logged[2];
+    assert_eq!(trailer.field("status_code"), Some("ABORTED"));
+    assert_eq!(trailer.field("status_message"), Some("stop"));
+    assert_eq!(trailer.field("status_details"), Some("AQ=="));
+    assert_eq!(trailer.field("metadata"), Some(r#"{"x-t":"t"}"#));
+    assert_eq!(trailer.field("payload_truncated"), None);
+
+    // A cancel carries nothing but the call.
+    let cancel = &logged[3];
+    for field in ["metadata", "status_code", "message_length", "timeout_us"] {
+        assert_eq!(cancel.field(field), None, "{field}");
+    }
+}
+
+#[test]
+fn binary_metadata_is_base64() {
+    let log = CallLog::new(Config::new().server(Rule::all().payloads(usize::MAX, usize::MAX)));
+    let logged = capture(|| {
+        let call = log.inner.start(Side::Server, "/a.B/C").unwrap();
+        let mut metadata = MetadataMap::new();
+        metadata.insert_bin("x-c-bin", MetadataValue::from_bytes(b"\x00\x01"));
+        call.record(Event::ServerHeader {
+            metadata: &metadata,
+        });
+        // A status without details has none.
+        let status = Status::ok("");
+        call.record(Event::ServerTrailer {
+            metadata: &MetadataMap::new(),
+            status: &status,
+        });
+    });
+    assert_eq!(logged[0].field("logger"), Some("SERVER"));
+    assert_eq!(logged[0].field("metadata"), Some(r#"{"x-c-bin":"AAE="}"#));
+    assert_eq!(logged[1].field("status_code"), Some("OK"));
+    assert_eq!(logged[1].field("status_details"), None);
+    assert_eq!(logged[1].field("metadata"), Some("{}"));
+}
+
+#[test]
+fn no_subscriber_logs_no_call() {
+    let log = CallLog::new(Config::new().client(Rule::all()));
+    // No subscriber is interested in the target here.
+    assert!(log.inner.start(Side::Client, "/a.B/C").is_none());
+}
+
+#[test]
+fn every_code_has_its_name() {
+    use crate::emit::code_name;
+    let names: Vec<_> = (0..17).map(|c| code_name(Code::from_i32(c))).collect();
+    assert_eq!(names[0], "OK");
+    assert_eq!(names[4], "DEADLINE_EXCEEDED");
+    assert_eq!(names[16], "UNAUTHENTICATED");
+    let unique: std::collections::BTreeSet<_> = names.iter().collect();
+    assert_eq!(unique.len(), 17);
 }

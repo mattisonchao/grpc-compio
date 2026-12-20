@@ -99,6 +99,9 @@ impl<T: GrpcService> Grpc<T> {
     ) -> Result<ClientStream, Status> {
         let (metadata, mut extensions, ()) = request.into_parts();
         extensions.insert(call_type);
+        if let Some(trace) = trace.as_ref().filter(|t| !t.span().is_disabled()) {
+            extensions.insert(super::observe::TraceSpan(trace.span().clone()));
+        }
         let mut headers = metadata.into_headers();
         headers.remove(ENCODING_HEADER);
         headers.remove(ACCEPT_ENCODING_HEADER);

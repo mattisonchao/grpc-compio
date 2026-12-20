@@ -1,5 +1,8 @@
-use std::rc::Rc;
 use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use prost::Message as _;
 
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
 use grpc_compio::{Code, Status};
@@ -9,6 +12,7 @@ use super::pb::grpc_log_entry::{EventType, Logger, Payload};
 use super::pb::{GrpcLogEntry, Metadata};
 use super::*;
 use crate::capture::{Event, Recorder, Side};
+use crate::test_logs::capture;
 
 fn metadata(pairs: &[(&'static str, &'static str)]) -> MetadataMap {
     let mut map = MetadataMap::new();
@@ -97,28 +101,34 @@ fn addresses() {
 
 #[test]
 fn records_number_their_entries() {
-    #[derive(Default)]
-    struct Memory(std::cell::RefCell<Vec<GrpcLogEntry>>);
-    impl Sink for Memory {
-        fn write(&self, entry: GrpcLogEntry) {
-            self.0.borrow_mut().push(entry);
-        }
-    }
-    let memory = Rc::new(Memory::default());
-    let log = BinaryLog::new("a.B/*{h:0;m:1}".parse().unwrap(), memory.clone());
-    assert!(log.inner.start(Side::Client, "/x.Y/Z").is_none());
-    let call = log.inner.start(Side::Client, "/a.B/C").unwrap();
-    let md = metadata(&[("x-a", "1")]);
-    call.record(Event::ClientHeader {
-        metadata: &md,
-        authority: None,
-        timeout: Some(Duration::from_millis(1500)),
-        peer: None,
+    let log = BinaryLog::new("a.B/*{h:0;m:1}".parse().unwrap());
+    let logged = capture(|| {
+        assert!(log.inner.start(Side::Client, "/x.Y/Z").is_none());
+        let call = log.inner.start(Side::Client, "/a.B/C").unwrap();
+        let md = metadata(&[("x-a", "1")]);
+        call.record(Event::ClientHeader {
+            metadata: &md,
+            authority: None,
+            timeout: Some(Duration::from_millis(1500)),
+            peer: None,
+        });
+        call.record(Event::ClientMessage(b"ab"));
+        call.record(Event::ClientHalfClose);
+        call.record(Event::Cancel);
     });
-    call.record(Event::ClientMessage(b"ab"));
-    call.record(Event::ClientHalfClose);
-    call.record(Event::Cancel);
-    let entries = memory.0.borrow();
+    assert!(logged.iter().all(|e| e.target == "grpc_compio::binarylog"));
+    let entries: Vec<GrpcLogEntry> = logged
+        .iter()
+        .map(|e| {
+            let bytes = STANDARD.decode(e.field("grpc_log_entry").unwrap()).unwrap();
+            GrpcLogEntry::decode(&bytes[..]).unwrap()
+        })
+        .collect();
+    // The event's own fields agree with the entry.
+    assert_eq!(logged[0].field("method_name"), Some("C"));
+    assert_eq!(logged[0].field("service_name"), Some("a.B"));
+    assert_eq!(logged[1].field("message_data"), Some("YQ=="));
+    assert_eq!(logged[1].field("message_length"), Some("2"));
     let seq: Vec<_> = entries.iter().map(|e| e.sequence_id_within_call).collect();
     assert_eq!(seq, [1, 2, 3, 4]);
     assert!(entries.iter().all(|e| e.call_id == entries[0].call_id));

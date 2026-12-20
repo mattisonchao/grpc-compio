@@ -24,6 +24,7 @@ pub(crate) enum Side {
 }
 
 /// One event of a call, in the terms of gRFC A16.
+#[derive(Clone, Copy)]
 pub(crate) enum Event<'a> {
     /// The request headers. `timeout` is what was left of the deadline
     /// when the call started.
@@ -72,6 +73,9 @@ pub(crate) fn next_call_id() -> u64 {
 /// not pick have an empty span.
 pub struct LogSpan {
     record: Option<Box<dyn CallRecord>>,
+    /// The span current when the call started (its `grpc.server` or
+    /// `grpc.client` span): its events go there, wherever they happen.
+    span: tracing::Span,
     side: Side,
     cancelled: Cell<bool>,
     /// A client call's trailers, kept until the status comes with the end.
@@ -97,8 +101,13 @@ impl LogSpan {
             Side::Server
         };
         let record = recorder.start(side, call.path());
+        let span = match record {
+            Some(_) => tracing::Span::current(),
+            None => tracing::Span::none(),
+        };
         if let Some(record) = &record {
             let now = rt::now();
+            let _in = span.enter();
             record.record(Event::ClientHeader {
                 metadata: call.metadata(),
                 authority: call.authority(),
@@ -108,6 +117,7 @@ impl LogSpan {
         }
         LogSpan {
             record,
+            span,
             side,
             cancelled: Cell::new(false),
             trailers: RefCell::new(None),
@@ -116,7 +126,7 @@ impl LogSpan {
 
     fn record(&self, event: Event<'_>) {
         if let Some(record) = &self.record {
-            record.record(event);
+            self.span.in_scope(|| record.record(event));
         }
     }
 }

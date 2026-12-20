@@ -4,6 +4,8 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use prost::Message as _;
+
 use grpc_compio::Status;
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::service::{CallInfo, CallObserver};
@@ -13,14 +15,14 @@ use super::pb::grpc_log_entry::{EventType, Logger, Payload};
 use super::pb::{
     Address, ClientHeader, GrpcLogEntry, Message, Metadata, MetadataEntry, ServerHeader, Trailer,
 };
-use super::sink::Sink;
 use crate::capture::{self, CallRecord, Event, LogSpan, Recorder, Side};
+use crate::emit::{BINARYLOG_TARGET, Entry, Payload as Fields, kind_of};
 
-/// A binary log: logs the calls its [`Filter`] picks into its [`Sink`].
+/// A binary log: logs the calls its [`Filter`] picks as `tracing` events
+/// under the `grpc_compio::binarylog` target, each with its encoded
+/// `GrpcLogEntry` (see the [module docs](super)).
 ///
-/// Cheap to clone (an `Rc`) and `!Send`: build one per core. To share one
-/// file between cores, give each core's log a clone of the same
-/// [`FileSink`](super::FileSink).
+/// Cheap to clone (an `Rc`) and `!Send`: build one per core.
 #[derive(Clone)]
 pub struct BinaryLog {
     pub(super) inner: Rc<Inner>,
@@ -28,25 +30,21 @@ pub struct BinaryLog {
 
 pub(super) struct Inner {
     filter: Filter,
-    sink: Rc<dyn Sink>,
 }
 
 impl fmt::Debug for BinaryLog {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BinaryLog")
             .field("filter", &self.inner.filter)
-            .finish_non_exhaustive()
+            .finish()
     }
 }
 
 impl BinaryLog {
-    /// A log of the calls `filter` picks, written to `sink`.
-    pub fn new(filter: Filter, sink: impl Sink) -> Self {
+    /// A log of the calls `filter` picks.
+    pub fn new(filter: Filter) -> Self {
         BinaryLog {
-            inner: Rc::new(Inner {
-                filter,
-                sink: Rc::new(sink),
-            }),
+            inner: Rc::new(Inner { filter }),
         }
     }
 
@@ -68,49 +66,72 @@ impl CallObserver for BinaryLog {
 
 impl Recorder for Inner {
     fn start(&self, side: Side, method: &str) -> Option<Box<dyn CallRecord>> {
+        if !tracing::enabled!(target: BINARYLOG_TARGET, tracing::Level::INFO) {
+            return None;
+        }
         let limits = self.filter.limits(method)?;
+        let name = method.strip_prefix('/').unwrap_or(method);
+        let (service, short) = name.rsplit_once('/').unwrap_or(("", name));
         Some(Box::new(Call {
-            sink: self.sink.clone(),
             id: capture::next_call_id(),
             sequence: Cell::new(0),
+            side,
             logger: match side {
                 Side::Client => Logger::Client,
                 Side::Server => Logger::Server,
             },
+            service: service.into(),
+            short: short.into(),
             method: method.to_owned(),
             limits,
         }))
     }
 }
 
-/// One logged call: numbers its entries and writes them.
+/// One logged call: numbers its entries and emits them.
 pub(super) struct Call {
-    sink: Rc<dyn Sink>,
     id: u64,
     sequence: Cell<u64>,
+    side: Side,
     logger: Logger,
+    /// `pkg.Service` and `Method`, for the event's fields.
+    service: Box<str>,
+    short: Box<str>,
+    /// `/pkg.Service/Method`, for the entry.
     method: String,
     limits: Limits,
 }
 
 impl CallRecord for Call {
     fn record(&self, event: Event<'_>) {
-        let (kind, payload, truncated, peer) = entry_parts(&self.method, self.limits, event);
+        let fields = Fields::of(&event, self.limits.header_bytes, self.limits.message_bytes);
+        let kind = kind_of(&event);
+        let (r#type, payload, truncated, peer) = entry_parts(&self.method, self.limits, event);
         let sequence = self.sequence.get() + 1;
         self.sequence.set(sequence);
-        self.sink.write(GrpcLogEntry {
+        let entry = GrpcLogEntry {
             timestamp: Some(timestamp(SystemTime::now())),
             call_id: self.id,
             sequence_id_within_call: sequence,
-            r#type: kind as i32,
+            r#type: r#type as i32,
             logger: self.logger as i32,
             payload,
             payload_truncated: truncated,
             peer: peer.map(address),
-        });
+        };
+        let entry_bytes = entry.encode_to_vec();
+        Entry {
+            call_id: self.id,
+            sequence_id: sequence,
+            kind,
+            side: self.side,
+            service_name: &self.service,
+            method_name: &self.short,
+            payload: fields,
+        }
+        .emit(Some(&entry_bytes));
     }
 }
-
 /// The type, payload, truncation and peer of the entry for `event` of a
 /// call to `method`.
 fn entry_parts(

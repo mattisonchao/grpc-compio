@@ -1452,9 +1452,12 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         propagator.0.extract(&metadata, trace.span());
         head.headers = metadata.into_headers();
     }
-    let observed = routes
-        .observer
-        .start(&mut head, call_type, deadline, from.socket);
+    // Observers start in the call's span, so what they record joins it.
+    let observed = trace.span().in_scope(|| {
+        routes
+            .observer
+            .start(&mut head, call_type, deadline, from.socket)
+    });
     // The authorization policy comes first: a denied client learns nothing
     // about which methods exist.
     let denied = routes.authz.check(&head).err();

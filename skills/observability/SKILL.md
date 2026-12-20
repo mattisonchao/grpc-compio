@@ -9,7 +9,7 @@ description: Watch grpc-compio services in production - OpenTelemetry metrics (g
 |---|---|---|
 | Metrics: call counts, latency, message sizes | `grpc-compio-otel` | server observer, channel wrapper |
 | What is connected right now, and why it failed | `grpc-compio-channelz` (+ `grpc_compio::channelz`) | server and endpoint |
-| A record of every call's headers and messages | `grpc-compio-logging` | server observer, channel wrapper |
+| A record of every call's headers and messages, as `tracing` events | `grpc-compio-logging` | server observer, channel observer |
 | Backends telling clients how loaded they are | `grpc-compio-orca` | service wrapper, OOB service, client wrapper |
 
 Spans and events for logs are in [tracing](../tracing/SKILL.md).
@@ -149,16 +149,15 @@ let channel = Endpoint::from_static("http://[::1]:50051").channelz(&channelz).co
 
 ## Binary logs and call logs
 
-`grpc-compio-logging` logs each call as events: client header, client messages, half-close, server header, server messages, then a trailer (with the status), or a cancel. Both loggers are observers, on a server or on a channel.
+`grpc-compio-logging` logs each call as events: client header, client messages, half-close, server header, server messages, then a trailer (with the status), or a cancel. Both loggers are observers, on a server or on a channel, and each entry is a `tracing` event at `INFO`, inside the call's `grpc.server` or `grpc.client` span. Your subscriber decides where entries go: see the recipes below.
 
-**Binary logs** (gRFC A16) write `grpc.binarylog.v1.GrpcLogEntry` records, picked by the `GRPC_BINARY_LOG_FILTER` syntax:
+**Binary logs** (gRFC A16) emit `grpc.binarylog.v1.GrpcLogEntry` records under the `grpc_compio::binarylog` target, picked by the `GRPC_BINARY_LOG_FILTER` syntax:
 
 ```rust
-use grpc_compio_logging::binarylog::{BinaryLog, FileSink, Filter};
+use grpc_compio_logging::binarylog::{BinaryLog, Filter};
 
-let sink = FileSink::create("/var/log/grpc.binlog")?; // clones share the file across cores
 let filter = Filter::from_env()?.unwrap_or_default(); // GRPC_BINARY_LOG_FILTER
-let log = BinaryLog::new(filter, sink.clone());       // per core
+let log = BinaryLog::new(filter);                     // per core
 let server = Server::builder().observer(log.clone());
 let client = GreeterClient::new(channel.observer(log.clone()));
 ```
@@ -170,16 +169,14 @@ let client = GreeterClient::new(channel.observer(log.clone()));
 | `pkg.Svc/Get{m}`, `-pkg.Svc/Secret` | full messages without headers; not that method |
 
 - **Precedence.** A method's own pattern beats its service's, which beats `*`.
-- **Entries.** Each call has one `call_id`, with `sequence_id_within_call` counting from 1. Server entries carry the client's address and the authority.
+- **Entries.** Each call has one `call_id`, with `sequence_id_within_call` counting from 1. Server entries carry the client's address and the authority. The event's `grpc_log_entry` field is the encoded entry in base64; its other fields are the call log's (below).
 - **Messages** are logged uncompressed.
 - **Metadata** leaves out what gRPC and the transport handle (`grpc-*` except `grpc-trace-bin`, `content-type`, `user-agent`, `te`).
-- **Reading a log.** `FileSink` writes each entry as a 4-byte length and the encoded entry; `read_entries` reads them back. `flush()` writes out the buffer and reports the first failed write.
-- **Other sinks.** Implement `Sink` for anything else.
 
-**Call logs** (gRPC observability logging) are structured entries with rules per method and event:
+**Call logs** (gRPC observability logging) emit structured events under the `grpc_compio::calllog` target, with rules per method and event:
 
 ```rust
-use grpc_compio_logging::calllog::{CallLog, Config, LogEntry};
+use grpc_compio_logging::calllog::{CallLog, Config};
 
 let config = Config::from_json(r#"{
   "server_rpc_events": [
@@ -189,11 +186,102 @@ let config = Config::from_json(r#"{
   ],
   "client_rpc_events": [{"methods": ["pkg.Svc/*"]}]
 }"#)?;
-let log = CallLog::new(config, |entry: LogEntry| println!("{}", entry.to_json()));
+let log = CallLog::new(config);
 ```
 
 - **Rules.** The first rule whose `methods` match decides: excluded, or which `events` (all by default) and how many metadata and message bytes to keep (0 by default).
-- **Sinks.** Any `Fn(LogEntry)` is a sink. `LogEntry::to_json()` uses the field names of gRPC observability logs (`callId`, `sequenceId`, `type`, `payload`, ...).
+- **Fields.** The message is the event's kind (`client_header`, `server_header`, `client_message`, `server_message`, `client_half_close`, `server_trailer`, `cancel`). Fields, where they apply: `call_id`, `sequence_id`, `logger` (`CLIENT`/`SERVER`), `service_name`, `method_name`, `authority`, `peer`, `timeout_us`, `metadata` (a JSON object, `-bin` values in base64), `status_code` (such as `NOT_FOUND`), `status_message`, `status_details` (base64), `message_length`, `message_data` (base64, within the limit) and `payload_truncated`.
+- **Cost.** With no subscriber interested in a logger's target, no call is logged; otherwise a call no rule picks costs one lookup.
+
+### Log recipes
+
+These run in CI (`crates/grpc-compio-logging/tests/recipes.rs`).
+
+**JSON lines** with `tracing-subscriber` (features `fmt`, `json`, `env-filter`): one JSON object per entry, with the call's span.
+
+```rust
+tracing_subscriber::fmt()
+    .json()
+    // The call log's events, and the call spans (grpc_compio::trace) they go to.
+    .with_env_filter("grpc_compio::calllog=info,grpc_compio::trace=info")
+    .init();
+```
+
+**Rolling files** with `tracing-appender`:
+
+```rust
+use tracing_subscriber::prelude::*;
+
+let (writer, _guard) = tracing_appender::non_blocking(
+    tracing_appender::rolling::daily("/var/log/my-service", "calls.log"),
+);
+tracing_subscriber::registry()
+    .with(
+        tracing_subscriber::fmt::layer()
+            .json()
+            .with_writer(writer)
+            .with_filter(tracing_subscriber::filter::Targets::new()
+                .with_target("grpc_compio::calllog", tracing::Level::INFO)
+                .with_target("grpc_compio::trace", tracing::Level::INFO)),
+    )
+    .init();
+// Keep `_guard` alive: dropping it flushes the file.
+```
+
+**OpenTelemetry logs** with `opentelemetry-appender-tracing` (not `tracing-opentelemetry`, which is for spans): each entry becomes a log record with its fields as attributes, linked to the active trace when spans are bridged too.
+
+```rust
+use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
+use tracing_subscriber::prelude::*;
+
+let provider = opentelemetry_sdk::logs::SdkLoggerProvider::builder()
+    .with_batch_exporter(exporter) // OTLP, ...
+    .build();
+tracing_subscriber::registry()
+    .with(OpenTelemetryTracingBridge::new(&provider).with_filter(
+        tracing_subscriber::filter::Targets::new()
+            .with_target("grpc_compio::calllog", tracing::Level::INFO),
+    ))
+    .init();
+```
+
+**A binary log file**, as gRPC tools read them: a small layer appends each `grpc_log_entry` as a 4-byte big-endian length and the encoded entry (the format `FileSink` wrote before 0.9).
+
+```rust
+use std::io::Write;
+use std::sync::Mutex;
+
+use base64::Engine;
+use tracing_subscriber::layer::{Context, Layer};
+
+struct BinaryLogFile(Mutex<std::io::BufWriter<std::fs::File>>);
+
+impl<S: tracing::Subscriber> Layer<S> for BinaryLogFile {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        if event.metadata().target() != "grpc_compio::binarylog" {
+            return;
+        }
+        struct Entry(Option<Vec<u8>>);
+        impl tracing::field::Visit for Entry {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                if field.name() == "grpc_log_entry" {
+                    self.0 = base64::engine::general_purpose::STANDARD.decode(value).ok();
+                }
+            }
+            fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+        }
+        let mut entry = Entry(None);
+        event.record(&mut entry);
+        if let Some(bytes) = entry.0 {
+            let mut out = self.0.lock().unwrap();
+            let _ = out.write_all(&(bytes.len() as u32).to_be_bytes());
+            let _ = out.write_all(&bytes);
+        }
+    }
+}
+```
+
+Read it back with `prost`: a loop of a 4-byte length and `GrpcLogEntry::decode` (`grpc_compio_logging::binarylog::pb`).
 
 ## ORCA load reports
 

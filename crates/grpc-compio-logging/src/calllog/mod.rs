@@ -1,49 +1,49 @@
-//! Call logs (gRPC observability logging): a structured entry for each
+//! Call logs (gRPC observability logging): a `tracing` event for each
 //! chosen event of each chosen call, with its payload truncated as the
-//! [`Config`] says, handed to a [`Sink`].
+//! [`Config`] says.
 //!
 //! ```
-//! use std::cell::RefCell;
-//! use std::rc::Rc;
-//!
 //! use grpc_compio::server::Server;
-//! use grpc_compio_logging::calllog::{CallLog, Config, LogEntry, Rule};
+//! use grpc_compio_logging::calllog::{CallLog, Config, Rule};
 //!
 //! let config = Config::new()
 //!     .server(Rule::all().payloads(1024, 256))
 //!     .client(Rule::all());
-//! // Any `Fn(LogEntry)` is a sink; here, one line of JSON per entry.
-//! let log = CallLog::new(config, |entry: LogEntry| println!("{}", entry.to_json()));
+//! let log = CallLog::new(config);
 //!
 //! let server = Server::builder().observer(log.clone());
 //! ```
 //!
-//! An entry carries the call's id (process-wide, shared with binary logs),
-//! its sequence number among the call's logged entries (from 1), the side
-//! that logged it, the service and method, and the event's payload: the
-//! application's metadata (as in binary logs: not `grpc-*` but
-//! `grpc-trace-bin`, nor `content-type`, `user-agent`, `te`), the timeout,
-//! the status, or the message and its length.
+//! Each entry is an `INFO` event under the `grpc_compio::calllog` target,
+//! inside the call's `grpc.server` or `grpc.client` span. Its message is
+//! the event's kind: `client_header`, `server_header`, `client_message`,
+//! `server_message`, `client_half_close`, `server_trailer` or `cancel`.
+//! Its fields, when they apply to the kind:
+//!
+//! | Field | Value |
+//! |---|---|
+//! | `call_id` | the call's id, unique in the process and shared with binary logs |
+//! | `sequence_id` | the entry's place among the call's logged entries, from 1 |
+//! | `logger` | `CLIENT` or `SERVER` |
+//! | `service_name`, `method_name` | `pkg.Service` and `Method` |
+//! | `authority`, `peer` | the call's authority and the client's address (the server's client header) |
+//! | `timeout_us` | what was left of the deadline when the call started (client header) |
+//! | `metadata` | the application's metadata as a JSON object (headers and trailers): not `grpc-*` but `grpc-trace-bin`, nor `content-type`, `user-agent`, `te`; `-bin` values in base64 |
+//! | `status_code`, `status_message`, `status_details` | the status (trailer): the code's name such as `DEADLINE_EXCEEDED`, the message, and `grpc-status-details-bin` in base64 |
+//! | `message_length`, `message_data` | a message's length, and its bytes in base64 up to the limit |
+//! | `payload_truncated` | `true` when metadata or message bytes were left out |
+//!
+//! Any `tracing` subscriber takes them: `tracing-subscriber`'s JSON
+//! formatter gives one JSON object per entry, `tracing-appender` writes
+//! them to rolling files, and `opentelemetry-appender-tracing` sends them
+//! as OpenTelemetry log records. See the observability skill for each
+//! recipe. With no subscriber interested in the target, a call isn't
+//! logged at all.
 
 mod call_log;
 mod config;
-mod entry;
-mod logger;
 #[cfg(test)]
 mod tests;
 
 pub use self::call_log::CallLog;
-use self::call_log::{code_name, rfc3339};
 pub use self::config::{Config, ConfigError, EventKind, Events, MethodPattern, Rule};
-pub use self::entry::{LogEntry, Payload};
-pub use self::logger::Logger;
-
-/// Takes the entries of a [`CallLog`], one at a time, in the order the
-/// events happened on each call.
-///
-/// `log` runs inline with the call, on its core: a sink should be quick
-/// (buffer, or hand off). Any `Fn(LogEntry)` is a sink.
-pub trait Sink: 'static {
-    /// Takes one entry.
-    fn log(&self, entry: LogEntry);
-}

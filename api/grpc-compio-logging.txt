@@ -282,21 +282,10 @@ pub fn grpc_compio_logging::binarylog::FilterError::fmt(&self, &mut core::fmt::F
 impl core::fmt::Display for grpc_compio_logging::binarylog::FilterError
 pub fn grpc_compio_logging::binarylog::FilterError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_logging::binarylog::FilterError
-#[non_exhaustive] pub enum grpc_compio_logging::binarylog::ReadError
-pub grpc_compio_logging::binarylog::ReadError::Decode(prost::error::DecodeError)
-pub grpc_compio_logging::binarylog::ReadError::Truncated
-impl core::convert::From<prost::error::DecodeError> for grpc_compio_logging::binarylog::ReadError
-pub fn grpc_compio_logging::binarylog::ReadError::from(prost::error::DecodeError) -> Self
-impl core::error::Error for grpc_compio_logging::binarylog::ReadError
-pub fn grpc_compio_logging::binarylog::ReadError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
-impl core::fmt::Debug for grpc_compio_logging::binarylog::ReadError
-pub fn grpc_compio_logging::binarylog::ReadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio_logging::binarylog::ReadError
-pub fn grpc_compio_logging::binarylog::ReadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio_logging::binarylog::BinaryLog
 impl grpc_compio_logging::binarylog::BinaryLog
 pub fn grpc_compio_logging::binarylog::BinaryLog::filter(&self) -> &grpc_compio_logging::binarylog::Filter
-pub fn grpc_compio_logging::binarylog::BinaryLog::new(grpc_compio_logging::binarylog::Filter, impl grpc_compio_logging::binarylog::Sink) -> Self
+pub fn grpc_compio_logging::binarylog::BinaryLog::new(grpc_compio_logging::binarylog::Filter) -> Self
 impl core::clone::Clone for grpc_compio_logging::binarylog::BinaryLog
 pub fn grpc_compio_logging::binarylog::BinaryLog::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_logging::binarylog::BinaryLog
@@ -304,17 +293,6 @@ pub fn grpc_compio_logging::binarylog::BinaryLog::fmt(&self, &mut core::fmt::For
 impl grpc_compio::service::observer::CallObserver for grpc_compio_logging::binarylog::BinaryLog
 pub type grpc_compio_logging::binarylog::BinaryLog::Span = grpc_compio_logging::LogSpan
 pub fn grpc_compio_logging::binarylog::BinaryLog::on_start(&self, &grpc_compio::service::observer::CallInfo<'_>) -> grpc_compio_logging::LogSpan
-pub struct grpc_compio_logging::binarylog::FileSink
-impl grpc_compio_logging::binarylog::FileSink
-pub fn grpc_compio_logging::binarylog::FileSink::create(impl core::convert::AsRef<std::path::Path>) -> core::io::error::Result<grpc_compio_logging::binarylog::FileSink>
-pub fn grpc_compio_logging::binarylog::FileSink::flush(&self) -> core::io::error::Result<()>
-pub fn grpc_compio_logging::binarylog::FileSink::from_file(std::fs::File) -> grpc_compio_logging::binarylog::FileSink
-impl core::clone::Clone for grpc_compio_logging::binarylog::FileSink
-pub fn grpc_compio_logging::binarylog::FileSink::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio_logging::binarylog::FileSink
-pub fn grpc_compio_logging::binarylog::FileSink::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl grpc_compio_logging::binarylog::Sink for grpc_compio_logging::binarylog::FileSink
-pub fn grpc_compio_logging::binarylog::FileSink::write(&self, grpc_compio_logging::binarylog::pb::GrpcLogEntry)
 pub struct grpc_compio_logging::binarylog::Filter
 impl grpc_compio_logging::binarylog::Filter
 pub fn grpc_compio_logging::binarylog::Filter::from_env() -> core::result::Result<core::option::Option<grpc_compio_logging::binarylog::Filter>, grpc_compio_logging::binarylog::FilterError>
@@ -354,15 +332,6 @@ pub fn grpc_compio_logging::binarylog::Limits::fmt(&self, &mut core::fmt::Format
 impl core::marker::Copy for grpc_compio_logging::binarylog::Limits
 impl core::marker::StructuralPartialEq for grpc_compio_logging::binarylog::Limits
 pub const grpc_compio_logging::binarylog::FILTER_ENV: &str
-pub trait grpc_compio_logging::binarylog::Sink: 'static
-pub fn grpc_compio_logging::binarylog::Sink::write(&self, grpc_compio_logging::binarylog::pb::GrpcLogEntry)
-impl grpc_compio_logging::binarylog::Sink for grpc_compio_logging::binarylog::FileSink
-pub fn grpc_compio_logging::binarylog::FileSink::write(&self, grpc_compio_logging::binarylog::pb::GrpcLogEntry)
-impl<S: grpc_compio_logging::binarylog::Sink + ?core::marker::Sized> grpc_compio_logging::binarylog::Sink for alloc::rcs::arc::Arc<S>
-pub fn alloc::rcs::arc::Arc<S>::write(&self, grpc_compio_logging::binarylog::pb::GrpcLogEntry)
-impl<S: grpc_compio_logging::binarylog::Sink + ?core::marker::Sized> grpc_compio_logging::binarylog::Sink for alloc::rcs::rc::Rc<S>
-pub fn alloc::rcs::rc::Rc<S>::write(&self, grpc_compio_logging::binarylog::pb::GrpcLogEntry)
-pub fn grpc_compio_logging::binarylog::read_entries(&[u8]) -> core::result::Result<alloc::vec::Vec<grpc_compio_logging::binarylog::pb::GrpcLogEntry>, grpc_compio_logging::binarylog::ReadError>
 pub mod grpc_compio_logging::calllog
 #[non_exhaustive] pub enum grpc_compio_logging::calllog::ConfigError
 pub grpc_compio_logging::calllog::ConfigError::Event(alloc::string::String)
@@ -408,24 +377,10 @@ impl core::marker::StructuralPartialEq for grpc_compio_logging::calllog::EventKi
 impl core::str::traits::FromStr for grpc_compio_logging::calllog::EventKind
 pub type grpc_compio_logging::calllog::EventKind::Err = grpc_compio_logging::calllog::ConfigError
 pub fn grpc_compio_logging::calllog::EventKind::from_str(&str) -> core::result::Result<Self, grpc_compio_logging::calllog::ConfigError>
-pub enum grpc_compio_logging::calllog::Logger
-pub grpc_compio_logging::calllog::Logger::Client
-pub grpc_compio_logging::calllog::Logger::Server
-impl grpc_compio_logging::calllog::Logger
-pub fn grpc_compio_logging::calllog::Logger::as_str(self) -> &'static str
-impl core::clone::Clone for grpc_compio_logging::calllog::Logger
-pub fn grpc_compio_logging::calllog::Logger::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio_logging::calllog::Logger
-impl core::cmp::PartialEq for grpc_compio_logging::calllog::Logger
-pub fn grpc_compio_logging::calllog::Logger::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_logging::calllog::Logger
-pub fn grpc_compio_logging::calllog::Logger::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio_logging::calllog::Logger
-impl core::marker::StructuralPartialEq for grpc_compio_logging::calllog::Logger
 pub struct grpc_compio_logging::calllog::CallLog
 impl grpc_compio_logging::calllog::CallLog
 pub fn grpc_compio_logging::calllog::CallLog::config(&self) -> &grpc_compio_logging::calllog::Config
-pub fn grpc_compio_logging::calllog::CallLog::new(grpc_compio_logging::calllog::Config, impl grpc_compio_logging::calllog::Sink) -> Self
+pub fn grpc_compio_logging::calllog::CallLog::new(grpc_compio_logging::calllog::Config) -> Self
 impl core::clone::Clone for grpc_compio_logging::calllog::CallLog
 pub fn grpc_compio_logging::calllog::CallLog::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_logging::calllog::CallLog
@@ -475,27 +430,6 @@ impl core::iter::traits::collect::FromIterator<grpc_compio_logging::calllog::Eve
 pub fn grpc_compio_logging::calllog::Events::from_iter<I: core::iter::traits::collect::IntoIterator<Item = grpc_compio_logging::calllog::EventKind>>(I) -> Self
 impl core::marker::Copy for grpc_compio_logging::calllog::Events
 impl core::marker::StructuralPartialEq for grpc_compio_logging::calllog::Events
-#[non_exhaustive] pub struct grpc_compio_logging::calllog::LogEntry
-pub grpc_compio_logging::calllog::LogEntry::authority: core::option::Option<alloc::string::String>
-pub grpc_compio_logging::calllog::LogEntry::call_id: u64
-pub grpc_compio_logging::calllog::LogEntry::kind: grpc_compio_logging::calllog::EventKind
-pub grpc_compio_logging::calllog::LogEntry::logger: grpc_compio_logging::calllog::Logger
-pub grpc_compio_logging::calllog::LogEntry::method_name: alloc::string::String
-pub grpc_compio_logging::calllog::LogEntry::payload: grpc_compio_logging::calllog::Payload
-pub grpc_compio_logging::calllog::LogEntry::payload_truncated: bool
-pub grpc_compio_logging::calllog::LogEntry::peer: core::option::Option<core::net::socket_addr::SocketAddr>
-pub grpc_compio_logging::calllog::LogEntry::sequence_id: u64
-pub grpc_compio_logging::calllog::LogEntry::service_name: alloc::string::String
-pub grpc_compio_logging::calllog::LogEntry::timestamp: std::time::SystemTime
-impl grpc_compio_logging::calllog::LogEntry
-pub fn grpc_compio_logging::calllog::LogEntry::to_json(&self) -> serde_json::value::Value
-impl core::clone::Clone for grpc_compio_logging::calllog::LogEntry
-pub fn grpc_compio_logging::calllog::LogEntry::clone(&self) -> Self
-impl core::cmp::PartialEq for grpc_compio_logging::calllog::LogEntry
-pub fn grpc_compio_logging::calllog::LogEntry::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio_logging::calllog::LogEntry
-pub fn grpc_compio_logging::calllog::LogEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_logging::calllog::LogEntry
 pub struct grpc_compio_logging::calllog::MethodPattern(_)
 impl grpc_compio_logging::calllog::MethodPattern
 pub fn grpc_compio_logging::calllog::MethodPattern::matches(&self, &str) -> bool
@@ -512,23 +446,6 @@ impl core::marker::StructuralPartialEq for grpc_compio_logging::calllog::MethodP
 impl core::str::traits::FromStr for grpc_compio_logging::calllog::MethodPattern
 pub type grpc_compio_logging::calllog::MethodPattern::Err = grpc_compio_logging::calllog::ConfigError
 pub fn grpc_compio_logging::calllog::MethodPattern::from_str(&str) -> core::result::Result<Self, grpc_compio_logging::calllog::ConfigError>
-#[non_exhaustive] pub struct grpc_compio_logging::calllog::Payload
-pub grpc_compio_logging::calllog::Payload::message: core::option::Option<alloc::vec::Vec<u8>>
-pub grpc_compio_logging::calllog::Payload::message_length: core::option::Option<usize>
-pub grpc_compio_logging::calllog::Payload::metadata: alloc::vec::Vec<(alloc::string::String, alloc::vec::Vec<u8>)>
-pub grpc_compio_logging::calllog::Payload::status_code: core::option::Option<grpc_compio::status::Code>
-pub grpc_compio_logging::calllog::Payload::status_details: core::option::Option<alloc::vec::Vec<u8>>
-pub grpc_compio_logging::calllog::Payload::status_message: core::option::Option<alloc::string::String>
-pub grpc_compio_logging::calllog::Payload::timeout: core::option::Option<core::time::Duration>
-impl core::clone::Clone for grpc_compio_logging::calllog::Payload
-pub fn grpc_compio_logging::calllog::Payload::clone(&self) -> Self
-impl core::cmp::PartialEq for grpc_compio_logging::calllog::Payload
-pub fn grpc_compio_logging::calllog::Payload::eq(&self, &Self) -> bool
-impl core::default::Default for grpc_compio_logging::calllog::Payload
-pub fn grpc_compio_logging::calllog::Payload::default() -> Self
-impl core::fmt::Debug for grpc_compio_logging::calllog::Payload
-pub fn grpc_compio_logging::calllog::Payload::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio_logging::calllog::Payload
 #[non_exhaustive] pub struct grpc_compio_logging::calllog::Rule
 pub grpc_compio_logging::calllog::Rule::events: grpc_compio_logging::calllog::Events
 pub grpc_compio_logging::calllog::Rule::exclude: bool
@@ -549,10 +466,6 @@ pub fn grpc_compio_logging::calllog::Rule::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio_logging::calllog::Rule
 pub fn grpc_compio_logging::calllog::Rule::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_logging::calllog::Rule
-pub trait grpc_compio_logging::calllog::Sink: 'static
-pub fn grpc_compio_logging::calllog::Sink::log(&self, grpc_compio_logging::calllog::LogEntry)
-impl<F: core::ops::function::Fn(grpc_compio_logging::calllog::LogEntry) + 'static> grpc_compio_logging::calllog::Sink for F
-pub fn F::log(&self, grpc_compio_logging::calllog::LogEntry)
 pub struct grpc_compio_logging::LogSpan
 impl core::fmt::Debug for grpc_compio_logging::LogSpan
 pub fn grpc_compio_logging::LogSpan::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
