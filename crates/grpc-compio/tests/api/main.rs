@@ -4,6 +4,7 @@
 //! One test binary per area: fewer binaries build and link faster. Each module
 //! was a test file of its own.
 
+mod accessors;
 mod codec;
 mod codegen;
 mod codec_api;
