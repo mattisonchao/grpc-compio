@@ -174,7 +174,14 @@ fn a_stopped_refresh_task_lets_another_core_take_over() {
         assert!(!watcher.shared.refreshing.swap(true, Ordering::AcqRel));
         // As if the core running the task stopped its runtime.
         drop(rt::spawn(refresh(Arc::downgrade(&watcher.shared))));
-        rt::yield_now().await;
+        // compio drops the cancelled task's future before this task runs again;
+        // compio-sim may run this task first, so wait a bounded few turns.
+        for _ in 0..100 {
+            if !watcher.shared.refreshing.load(Ordering::Acquire) {
+                break;
+            }
+            rt::yield_now().await;
+        }
         assert!(!watcher.shared.refreshing.load(Ordering::Acquire));
         remove(&path);
     });
@@ -190,7 +197,14 @@ fn a_core_checking_a_call_takes_over_from_a_stopped_task() {
         // The core that ran the task stopped its runtime, dropping it.
         assert!(!watcher.shared.refreshing.swap(true, Ordering::AcqRel));
         drop(rt::spawn(refresh(Arc::downgrade(&watcher.shared))));
-        rt::yield_now().await;
+        // compio drops the cancelled task's future before this task runs again;
+        // compio-sim may run this task first, so wait a bounded few turns.
+        for _ in 0..100 {
+            if !watcher.shared.refreshing.load(Ordering::Acquire) {
+                break;
+            }
+            rt::yield_now().await;
+        }
         assert!(!watcher.shared.refreshing.load(Ordering::Acquire));
 
         // Another core checks a call: it reads the file at once, as the
