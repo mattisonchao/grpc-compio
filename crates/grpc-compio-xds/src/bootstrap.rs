@@ -756,6 +756,38 @@ mod tests {
                 r#"{"xds_servers": [{"server_uri": "x", "channel_creds": [{"type": "insecure"}]}], "certificate_providers": {"p": {}}}"#,
                 "no \"plugin_name\"",
             ),
+            (
+                r#"{"xds_servers": [{"server_uri": "x", "channel_creds": {}}]}"#,
+                "\"channel_creds\" must be an array",
+            ),
+            (
+                r#"{"xds_servers": [{"server_uri": "x", "channel_creds": [1]}]}"#,
+                "each channel_creds entry must be an object",
+            ),
+            (
+                r#"{"xds_servers": [{"server_uri": "x", "channel_creds": [{"type": "insecure"}]}], "server_listener_resource_name_template": 1}"#,
+                "\"server_listener_resource_name_template\" must be a string",
+            ),
+            (
+                r#"{"xds_servers": [{"server_uri": "x", "channel_creds": [{"type": "insecure"}]}], "authorities": []}"#,
+                "\"authorities\" must be an object",
+            ),
+            (
+                r#"{"xds_servers": [{"server_uri": "x", "channel_creds": [{"type": "insecure"}]}], "authorities": {"a": 1}}"#,
+                "authority \"a\" must be an object",
+            ),
+            (
+                r#"{"xds_servers": [{"server_uri": "x", "channel_creds": [{"type": "insecure"}]}], "certificate_providers": []}"#,
+                "\"certificate_providers\" must be an object",
+            ),
+            (
+                r#"{"xds_servers": [{"server_uri": "x", "channel_creds": [{"type": "insecure"}]}], "certificate_providers": {"p": 1}}"#,
+                "certificate provider \"p\" must be an object",
+            ),
+            (
+                r#"{"xds_servers": [{"server_uri": "x", "channel_creds": [{"type": "insecure"}]}], "node": {"locality": 1}}"#,
+                "\"node.locality\" must be an object",
+            ),
         ];
         for (text, want) in cases {
             let got = err(text);
@@ -781,5 +813,15 @@ mod tests {
             Bootstrap::from_sources(Some(path.into()), None),
             Err(BootstrapError::Read { .. })
         ));
+    }
+
+    /// `from_env` reads the same two variables `from_sources` takes.
+    #[test]
+    fn from_env_reads_the_bootstrap_variables() {
+        let want = Bootstrap::from_sources(
+            std::env::var_os(BOOTSTRAP_FILE_ENV),
+            std::env::var(BOOTSTRAP_CONFIG_ENV).ok(),
+        );
+        assert_eq!(format!("{:?}", Bootstrap::from_env()), format!("{want:?}"));
     }
 }

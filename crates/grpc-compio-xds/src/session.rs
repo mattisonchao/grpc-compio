@@ -296,6 +296,29 @@ mod tests {
         let s = from_request([value], "grpc-session").unwrap();
         assert_eq!(s.addresses, addrs);
     }
+
+    /// A cookie without a path or a TTL sets neither attribute.
+    #[test]
+    fn set_cookie_without_path_or_ttl() {
+        let bare = SessionCookie {
+            name: "s".into(),
+            path: String::new(),
+            ttl: None,
+        };
+        let set = set_cookie(&bare, &["10.0.0.1:80".parse().unwrap()], "c");
+        assert_eq!(
+            set,
+            format!("s={}; HttpOnly", STANDARD.encode("10.0.0.1:80;c"))
+        );
+    }
+
+    /// A cookie header pair without `=` is skipped, not the whole header.
+    #[test]
+    fn skips_a_pair_without_a_value() {
+        let v = STANDARD.encode("10.0.0.1:80;c");
+        let s = from_request([format!("flag; grpc-session={v}").as_str()], "grpc-session").unwrap();
+        assert_eq!(s.cluster, "c");
+    }
 }
 
 #[cfg(test)]
