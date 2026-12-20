@@ -204,4 +204,17 @@ mod tests {
         assert_eq!(count.0.load(Ordering::Relaxed), 1);
         assert!(drained.as_mut().poll(&mut cx).is_ready());
     }
+
+    /// A shutdown prints whether it fired and how many watch it.
+    #[test]
+    fn shutdowns_print_their_state() {
+        let shutdown = Shutdown::default();
+        let watch = shutdown.watch();
+        assert_eq!(
+            format!("{shutdown:?}"),
+            "Shutdown { fired: false, watches: 1 }"
+        );
+        shutdown.fire();
+        assert_eq!(format!("{watch:?}"), "Watch { fired: true }");
+    }
 }

@@ -343,4 +343,53 @@ mod tests {
         let call_filter: Rc<dyn CallFilter> = Rc::new(|_: &IncomingCall<'_>| Ok(()));
         assert!(Admission::serve().call_filter(call_filter).filter.is_some());
     }
+
+    /// Admissions and drains print what they hold.
+    #[test]
+    fn admissions_and_drains_print_what_they_hold() {
+        let drain = Drain::new();
+        let printed = format!("{:?}", Admission::refuse().drain_on(&drain));
+        assert!(printed.starts_with("Admission { refused: true, filter: false, drain: true"));
+        drain.fire(Some(Duration::from_secs(2)));
+        assert_eq!(format!("{drain:?}"), "Drain { fired: Some(Some(2s)) }");
+    }
+
+    /// A call reads its authority from `host` when the URI has none, and its
+    /// addresses, security and client certificates from the connection.
+    #[test]
+    fn an_incoming_call_reads_the_connection() {
+        let (mut head, ()) = http::Request::builder()
+            .uri("/pkg.Svc/Call")
+            .header("host", "by-host:1")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let bare = IncomingCall::new(&head);
+        assert_eq!(bare.authority(), Some("by-host:1"));
+        assert_eq!(bare.local_addr(), None);
+        assert_eq!(bare.auth_info(), None);
+        #[cfg(feature = "tls")]
+        assert!(bare.peer_certs().is_none());
+        let local: SocketAddr = "127.0.0.1:50051".parse().unwrap();
+        head.extensions.insert(ConnectInfo {
+            local: Some(local),
+            remote: None,
+            auth: crate::credentials::AuthInfo::INSECURE,
+        });
+        #[cfg(feature = "tls")]
+        {
+            let cert = crate::transport::CertificateDer::from(vec![1, 2, 3]);
+            let chain = std::sync::Arc::new(vec![cert]);
+            head.extensions
+                .insert(crate::request::PeerCertificates(chain));
+        }
+        let call = IncomingCall::new(&head);
+        assert_eq!(call.local_addr(), Some(local));
+        assert_eq!(
+            call.auth_info(),
+            Some(crate::credentials::AuthInfo::INSECURE)
+        );
+        #[cfg(feature = "tls")]
+        assert_eq!(call.peer_certs().unwrap()[0].as_ref(), [1, 2, 3]);
+    }
 }

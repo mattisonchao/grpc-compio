@@ -2010,4 +2010,71 @@ mod tests {
             "{debug}"
         );
     }
+
+    /// `None` keeps the default HTTP/2 windows.
+    #[test]
+    fn windows_take_none_for_the_default() {
+        let server = Server::builder()
+            .initial_stream_window_size(7)
+            .initial_stream_window_size(None)
+            .initial_connection_window_size(9)
+            .initial_connection_window_size(None);
+        assert_eq!(server.config.initial_stream_window_size, 7);
+        assert_eq!(server.config.initial_connection_window_size, 9);
+    }
+
+    /// HTTP/3 steering is on by default and can be turned off.
+    #[cfg(feature = "http3")]
+    #[test]
+    fn http3_steering_can_be_turned_off() {
+        assert!(Server::builder().config.http3_steering);
+        assert!(
+            !Server::builder()
+                .http3_steering(false)
+                .config
+                .http3_steering
+        );
+    }
+
+    /// A server and its router print their settings: the gate and filter by
+    /// name, the core it serves, its services by name, sorted.
+    #[test]
+    fn servers_and_routers_print_their_settings() {
+        struct Echo;
+        impl Service for Echo {
+            async fn call(&self, _call: Call) -> Status {
+                Status::ok("")
+            }
+        }
+        let core = crate::routing::Core::group(2).nth(1).unwrap();
+        let mut server = Server::builder()
+            .connection_gate(|_: &super::super::IncomingConnection| {
+                super::super::Admission::serve()
+            })
+            .call_filter(|_: &super::super::IncomingCall<'_>| Ok(()))
+            .core(&core);
+        let printed = format!("{server:?}");
+        assert!(printed.contains("ConnectionGate"), "{printed}");
+        assert!(printed.contains("CallFilter"), "{printed}");
+        assert!(printed.contains("cores: Some(2)"), "{printed}");
+        let router = server
+            .add_service_named("pkg.B", Echo)
+            .add_service_named("pkg.A", Echo)
+            .fallback(Echo);
+        let printed = format!("{router:?}");
+        assert!(
+            printed.contains(r#"services: ["pkg.A", "pkg.B"]"#),
+            "{printed}"
+        );
+        assert!(printed.contains("fallback: true"), "{printed}");
+    }
+
+    /// A panic kept before the core polls is resumed on its first poll.
+    #[test]
+    #[should_panic(expected = "kept")]
+    fn a_panic_kept_before_the_first_poll_is_resumed() {
+        let slot = PanicSlot::default();
+        slot.put(Box::new("kept"));
+        slot.resume(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+    }
 }

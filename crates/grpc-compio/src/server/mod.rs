@@ -40,6 +40,9 @@ pub(crate) mod relay;
 mod requests;
 mod responses;
 mod routes;
+
+#[cfg(test)]
+mod server_tests;
 mod service_call;
 mod shutdown;
 mod steering;

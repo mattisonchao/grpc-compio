@@ -115,4 +115,14 @@ mod tests {
         drop(commands);
         sender.send(4);
     }
+
+    /// A queue prints how many commands wait in it.
+    #[test]
+    fn queues_print_what_waits() {
+        let commands = Commands::new();
+        let sender = commands.sender();
+        sender.send(1);
+        assert_eq!(format!("{commands:?}"), "Commands { queued: 1 }");
+        assert_eq!(format!("{sender:?}"), "CommandSender");
+    }
 }
