@@ -865,3 +865,63 @@ fn endpoints_with_other_metric_labels_get_their_own_subchannel() {
     let labels = metric_labels(&attributes);
     assert_eq!((&*labels.locality, &*labels.backend_service), ("mine", ""));
 }
+
+/// Calls select nothing in particular: a stand-in for a resolver's
+/// selector.
+struct Marker;
+
+impl ConfigSelector for Marker {
+    fn select(&self, _path: &str, _md: &MetadataMap) -> Result<crate::client::CallConfig, Status> {
+        Ok(crate::client::CallConfig::default())
+    }
+}
+
+/// gRPC C++ client_channel.cc, `OnResolverResultChangedLocked`: a valid
+/// service config is used whole, none falls back to the channel's own, and
+/// an invalid one keeps the last valid config and selector.
+#[test]
+fn the_resolvers_service_config_and_selector_are_kept_as_cpp_keeps_them() {
+    const TIMEOUT: &str = r#"{"methodConfig": [{"name": [{"service": "s"}], "timeout": "2s"}]}"#;
+    let timeout = |owner: &ChannelOwner| {
+        let config = owner.view().service_config.cloned()?;
+        let call = config.select("/s/m", &MetadataMap::new()).unwrap();
+        call.timeout
+    };
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    let selector: Rc<dyn ConfigSelector> = Rc::new(Marker);
+    let with = |json: Option<&str>, selector: Option<&Rc<dyn ConfigSelector>>| {
+        let mut update = update(&[1]);
+        update.service_config = json.map(str::to_owned);
+        update.config_selector = selector.cloned();
+        Event::Resolved(Ok(update))
+    };
+
+    // A valid config with a selector: both are taken.
+    h.ev(with(Some(TIMEOUT), Some(&selector)));
+    assert_eq!(timeout(&h.owner), Some(Duration::from_secs(2)));
+    assert!(Rc::ptr_eq(
+        h.owner.view().config_selector.unwrap(),
+        &selector
+    ));
+
+    // An invalid one: the last valid config and its selector stay.
+    h.ev(with(Some("{not json"), None));
+    assert_eq!(timeout(&h.owner), Some(Duration::from_secs(2)));
+    assert!(Rc::ptr_eq(
+        h.owner.view().config_selector.unwrap(),
+        &selector
+    ));
+
+    // None: the channel's own config, and no selector.
+    h.ev(with(None, None));
+    assert_eq!(timeout(&h.owner), None);
+    assert!(h.owner.view().config_selector.is_none());
+
+    // The snapshot carries what the view shows.
+    h.ev(with(Some(TIMEOUT), None));
+    let snapshot: Snapshot<u8> =
+        Snapshot::new(h.owner.view(), BTreeMap::new(), Box::new([]), Box::new([]));
+    assert!(snapshot.service_config().is_some());
+    assert!(snapshot.config_selector().is_none());
+}

@@ -41,7 +41,7 @@ use super::owner::channel::{
 use super::owner::queue::Queue;
 use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT, ReplayBuffer};
 use super::resolver::{NameResolver, ResolverUpdate};
-use super::service_config::RetryThrottler;
+use super::service_config::{RetryThrottler, RetryThrottling, ServiceConfig};
 use super::subchannel::{
     self, Command as SubCommand, PickConn, Report, SubchannelHandle, SubchannelMetrics,
 };
@@ -160,6 +160,11 @@ pub(crate) struct ChannelShared {
     selector: RefCell<Rc<dyn ConfigSelector>>,
     /// The service config's retry throttling, shared by the channel's calls.
     throttle: Rc<Cell<Option<RetryThrottler>>>,
+    /// The retry throttling of the channel's own service config.
+    default_throttling: Option<RetryThrottling>,
+    /// The resolver's service config the throttle last followed; `None`:
+    /// the channel's own.
+    throttling_from: RefCell<Option<Rc<ServiceConfig>>>,
     /// What all of the channel's calls keep for replay.
     buffers: BufferPool,
     per_call_buffer: usize,
@@ -194,7 +199,8 @@ impl ChannelShared {
             .and_then(Endpoint::service_config_value)
             .cloned()
             .unwrap_or_default();
-        let throttle = config.retry_throttling().copied().map(RetryThrottler::new);
+        let default_throttling = config.retry_throttling().copied();
+        let throttle = default_throttling.map(RetryThrottler::new);
         let header_limits = source
             .defaults()
             .map(Endpoint::header_limits)
@@ -221,6 +227,8 @@ impl ChannelShared {
             activity: Activity::new(),
             selector: RefCell::new(Rc::new(config)),
             throttle: Rc::new(Cell::new(throttle)),
+            default_throttling,
+            throttling_from: RefCell::new(None),
             buffers: BufferPool::new(channel_buffer),
             per_call_buffer,
             header_limits,
@@ -865,14 +873,42 @@ impl ChannelShared {
         }
     }
 
-    /// The selector of a new call: the one the resolver gave, else the
-    /// channel's own (its service config, or one set by the application).
+    /// The selector of a new call, as gRPC C++ chooses it (client_channel.cc,
+    /// `UpdateServiceConfigInDataPlaneLocked`): the one the resolver gave,
+    /// else the resolver's service config, else the channel's own (its
+    /// service config, or one set by the application). The retry throttle
+    /// follows the service config in force.
     fn config_selector(&self) -> Rc<dyn ConfigSelector> {
         let (snapshot, _) = self.board.current();
-        match snapshot.config_selector() {
-            Some(selector) => Rc::clone(selector),
-            None => Rc::clone(&self.selector.borrow()),
+        let resolver_config = snapshot.service_config();
+        self.follow_throttling(resolver_config);
+        match (snapshot.config_selector(), resolver_config) {
+            (Some(selector), _) => Rc::clone(selector),
+            (None, Some(config)) => Rc::clone(config) as Rc<dyn ConfigSelector>,
+            (None, None) => Rc::clone(&self.selector.borrow()),
         }
+    }
+
+    /// Moves the retry throttle to the policy of the service config in
+    /// force (`resolver_config`, else the channel's own), when that config
+    /// changed since the last call.
+    fn follow_throttling(&self, resolver_config: Option<&Rc<ServiceConfig>>) {
+        let mut applied = self.throttling_from.borrow_mut();
+        let same = match (&*applied, resolver_config) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        let policy = match resolver_config {
+            Some(config) => config.retry_throttling().copied(),
+            None => self.default_throttling,
+        };
+        self.throttle
+            .set(RetryThrottler::follow(self.throttle.get(), policy));
+        *applied = resolver_config.cloned();
     }
 
     /// Replaces the selector that configures each new call.

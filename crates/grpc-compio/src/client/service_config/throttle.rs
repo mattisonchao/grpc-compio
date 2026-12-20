@@ -67,6 +67,27 @@ impl RetryThrottler {
             *self = RetryThrottler::new(policy);
         }
     }
+
+    /// The bucket a channel uses once `policy` is in force, after
+    /// `previous`, as gRPC C++ replaces its throttler on a new service
+    /// config (retry_throttle.cc, `RetryThrottler::Create`): the same
+    /// policy keeps the bucket, a new one starts with the same fraction of
+    /// its tokens, and no policy drops it.
+    pub(crate) fn follow(previous: Option<Self>, policy: Option<RetryThrottling>) -> Option<Self> {
+        let policy = policy?;
+        let Some(previous) = previous else {
+            return Some(RetryThrottler::new(policy));
+        };
+        if previous.policy == policy {
+            return Some(previous);
+        }
+        let milli_tokens = u64::from(previous.milli_tokens) * u64::from(policy.max_milli_tokens)
+            / u64::from(previous.policy.max_milli_tokens);
+        Some(RetryThrottler {
+            policy,
+            milli_tokens: u32::try_from(milli_tokens).unwrap_or(policy.max_milli_tokens),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -185,5 +206,27 @@ mod tests {
         t.update(policy(10, 600));
         assert_eq!(t.tokens(), 10.0);
         assert_eq!(t.policy(), policy(10, 600));
+    }
+
+    #[test]
+    fn follow_scales_the_tokens_to_a_new_policy() {
+        // None in force: none, before and after.
+        assert_eq!(RetryThrottler::follow(None, None), None);
+        let mut t = RetryThrottler::follow(None, Some(policy(10, 500))).unwrap();
+        assert_eq!(t.tokens(), 10.0);
+        for _ in 0..4 {
+            t.record_failure();
+        }
+        // The same policy keeps the bucket.
+        let same = RetryThrottler::follow(Some(t), Some(policy(10, 500))).unwrap();
+        assert_eq!(same.tokens(), 6.0);
+        // A new one keeps the fraction: 6 of 10 is 12 of 20.
+        let grown = RetryThrottler::follow(Some(t), Some(policy(20, 500))).unwrap();
+        assert_eq!(grown.tokens(), 12.0);
+        assert_eq!(grown.policy(), policy(20, 500));
+        let ratio = RetryThrottler::follow(Some(t), Some(policy(10, 100))).unwrap();
+        assert_eq!(ratio.tokens(), 6.0);
+        // No policy drops it.
+        assert_eq!(RetryThrottler::follow(Some(t), None), None);
     }
 }

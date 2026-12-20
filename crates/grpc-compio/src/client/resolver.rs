@@ -405,11 +405,13 @@ impl fmt::Debug for ManualResolver {
 pub struct ResolverUpdate {
     /// The endpoints. An empty list fails calls until one arrives.
     pub endpoints: Vec<ResolvedEndpoint>,
-    /// A service config, as JSON. The channel uses its load-balancing
-    /// policy (looked up in the channel's [`Registry`](super::lb::Registry));
-    /// without one, the channel's own policy applies. An invalid config is
-    /// ignored in favour of the last valid one, or fails calls if there was
-    /// none.
+    /// A service config, as JSON. The channel uses all of it, as gRPC C++
+    /// does: its load-balancing policy (looked up in the channel's
+    /// [`Registry`](super::lb::Registry)), its method configs (timeouts,
+    /// retry and hedging policies, wait-for-ready, message limits) and its
+    /// retry throttling. Without one, the channel's own config applies. An
+    /// invalid config is ignored in favour of the last valid one (with the
+    /// config selector that came with it), or fails calls if there was none.
     pub service_config: Option<String>,
     /// What chooses each call's config, if the resolver has one (xDS does).
     pub config_selector: Option<Rc<dyn ConfigSelector>>,

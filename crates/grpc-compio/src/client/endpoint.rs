@@ -325,9 +325,12 @@ impl Endpoint {
     /// The service config the channel's calls follow: each call's timeout,
     /// wait-for-ready, message size limits, and retry or hedging policy
     /// come from its method's config, and its `retryThrottling` limits the
-    /// retries of all of them. A resolver that supplies its own
-    /// [`ConfigSelector`](super::ConfigSelector) takes its place, as does
-    /// [`Channel::set_config_selector`](super::Channel::set_config_selector).
+    /// retries of all of them. It is the channel's default: a service config
+    /// from the resolver ([`ResolverUpdate::service_config`](super::resolver::ResolverUpdate::service_config))
+    /// takes its place while the resolver gives one, and so does a resolver's
+    /// own [`ConfigSelector`](super::ConfigSelector) for choosing each call's
+    /// config. [`Channel::set_config_selector`](super::Channel::set_config_selector)
+    /// replaces it as well.
     ///
     /// ```
     /// # use grpc_compio::client::Endpoint;

@@ -256,7 +256,9 @@ impl Channel {
     /// Configures every new call on this channel (and its clones) with
     /// `selector`, in place of the service config from
     /// [`Endpoint::service_config`]. Calls already started keep their
-    /// config. The service config's retry throttling still applies.
+    /// config. The service config's retry throttling still applies. A
+    /// resolver's service config or config selector, while it gives one,
+    /// takes precedence over this one.
     ///
     /// ```
     /// use grpc_compio::Status;

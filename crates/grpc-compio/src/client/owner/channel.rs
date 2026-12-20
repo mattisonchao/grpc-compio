@@ -124,6 +124,9 @@ pub(crate) struct View<'a> {
     pub(crate) state: &'a SubchannelState,
     pub(crate) picker: &'a Rc<dyn EndpointPicker>,
     pub(crate) config_selector: Option<&'a Rc<dyn ConfigSelector>>,
+    /// The resolver's service config, if its latest result had a valid one
+    /// (or an invalid one after a valid one).
+    pub(crate) service_config: Option<&'a Rc<ServiceConfig>>,
     /// Whether a resolver result has arrived (always, without a resolver).
     pub(crate) resolved: bool,
     /// Shut down for good: every call fails.
@@ -219,6 +222,9 @@ pub(crate) struct ChannelOwner {
     /// resolver (`Some(None)`: one that names no policy); `None` before
     /// any.
     resolver_config: Option<Option<Rc<dyn LbConfig>>>,
+    /// The last valid service config from the resolver; `None` when its
+    /// latest result had none, so the channel's own applies.
+    service_config: Option<Rc<ServiceConfig>>,
     /// The resolver's config selector, if it gave one.
     /// The resolver's attributes from its last update.
     attributes: Attributes,
@@ -278,6 +284,7 @@ impl ChannelOwner {
             resolver_error: None,
             own: Vec::new(),
             own_changed: false,
+            service_config: None,
             config_selector: None,
             lb: GracefulSwitch::new(BuildContext::new(rng.next_u64(), waker.clone())),
             waker,
@@ -342,6 +349,7 @@ impl ChannelOwner {
             state: &self.state,
             picker: &self.picker,
             config_selector: self.config_selector.as_ref(),
+            service_config: self.service_config.as_ref(),
             resolved: self.latest.is_some(),
             shut: self.shut,
         }
@@ -501,19 +509,31 @@ impl ChannelOwner {
         }
     }
 
-    /// Reads the service config of an update. An invalid one keeps the last
-    /// valid one; with none before, it is the update's error.
-    fn take_service_config(&mut self, json: Option<&str>) -> Result<(), Status> {
+    /// Takes the service config and config selector of an update, as gRPC
+    /// C++ does (client_channel.cc, `OnResolverResultChangedLocked`): none
+    /// means the channel's own config; a valid one is used whole, its
+    /// policy and its method configs; an invalid one keeps the last valid
+    /// config and selector, and with none before it is the update's error.
+    fn take_service_config(
+        &mut self,
+        json: Option<&str>,
+        selector: Option<Rc<dyn ConfigSelector>>,
+    ) -> Result<(), Status> {
         let Some(json) = json else {
             self.resolver_config = Some(None);
+            self.service_config = None;
+            self.config_selector = selector;
             return Ok(());
         };
-        let selected = json
-            .parse::<ServiceConfig>()
-            .and_then(|sc| self.registry.select(&sc));
-        match selected {
-            Ok(config) => {
-                self.resolver_config = Some(config);
+        let parsed = json.parse::<ServiceConfig>().and_then(|sc| {
+            let policy = self.registry.select(&sc)?;
+            Ok((sc, policy))
+        });
+        match parsed {
+            Ok((config, policy)) => {
+                self.resolver_config = Some(policy);
+                self.service_config = Some(Rc::new(config));
+                self.config_selector = selector;
                 Ok(())
             }
             Err(e) if self.resolver_config.is_some() => {
@@ -534,8 +554,7 @@ impl ChannelOwner {
         out: &mut Vec<Action>,
     ) {
         let update = update.and_then(|update| {
-            self.take_service_config(update.service_config.as_deref())?;
-            self.config_selector = update.config_selector;
+            self.take_service_config(update.service_config.as_deref(), update.config_selector)?;
             self.attributes = update.attributes;
             Ok(update.endpoints)
         });
@@ -746,6 +765,7 @@ pub(crate) struct Snapshot<H> {
     ready: Box<[H]>,
     ready_ids: Box<[SubchannelId]>,
     config_selector: Option<Rc<dyn ConfigSelector>>,
+    service_config: Option<Rc<ServiceConfig>>,
     resolved: bool,
     /// The channel was shut down: every call fails, even one that waits
     /// for ready.
@@ -800,6 +820,7 @@ impl<H> Snapshot<H> {
             ready: Box::new([]),
             ready_ids: Box::new([]),
             config_selector: None,
+            service_config: None,
             resolved: false,
             shut: false,
         }
@@ -827,6 +848,7 @@ impl<H> Snapshot<H> {
             ready,
             ready_ids,
             config_selector: view.config_selector.cloned(),
+            service_config: view.service_config.cloned(),
             resolved: view.resolved,
             shut: view.shut,
         }
@@ -883,8 +905,6 @@ impl<H> Snapshot<H> {
         self.state.is_ready()
     }
 
-    /// The resolver's config selector, for the call path to consult.
-    #[allow(dead_code)]
     /// The channel's connectivity state, as this snapshot shows it.
     pub(crate) fn connectivity(&self) -> ConnectivityState {
         if self.shut {
@@ -903,8 +923,14 @@ impl<H> Snapshot<H> {
         self.resolved
     }
 
+    /// The resolver's config selector, for the call path to consult.
     pub(crate) fn config_selector(&self) -> Option<&Rc<dyn ConfigSelector>> {
         self.config_selector.as_ref()
+    }
+
+    /// The resolver's service config; `None` leaves the channel's own.
+    pub(crate) fn service_config(&self) -> Option<&Rc<ServiceConfig>> {
+        self.service_config.as_ref()
     }
 }
 

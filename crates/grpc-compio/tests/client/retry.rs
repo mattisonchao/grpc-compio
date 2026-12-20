@@ -595,3 +595,99 @@ fn retry_stats_count_hedges() {
         server.shutdown().await;
     });
 }
+
+/// A resolver that gives one update, with a service config if `config`,
+/// then nothing more.
+struct OneUpdate(Option<(std::net::SocketAddr, Option<String>)>);
+
+impl grpc_compio::client::resolver::NameResolver for OneUpdate {
+    async fn next(&mut self) -> Result<grpc_compio::client::resolver::ResolverUpdate, Status> {
+        use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
+        match self.0.take() {
+            Some((addr, config)) => {
+                let update = ResolverUpdate::new([ResolvedEndpoint::new([addr])]);
+                Ok(match config {
+                    Some(config) => update.with_service_config(config),
+                    None => update,
+                })
+            }
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// A channel to `running` through a resolver that gives `config`, with
+/// `own` as the channel's own service config.
+fn resolved_with(running: &Running, config: Option<String>, own: &str) -> Channel {
+    let template = Endpoint::from_static("http://backends:50051")
+        .service_config(own.parse::<ServiceConfig>().unwrap());
+    Channel::balanced(template, OneUpdate(Some((running.addr, config)))).build()
+}
+
+/// #131: a resolver's service config applies whole, as in gRPC C++
+/// (client_channel.cc, `OnResolverResultChangedLocked`): its method configs
+/// (a retry policy and a timeout) and its retry throttling, in place of the
+/// channel's own config.
+#[test]
+fn a_resolvers_service_config_sets_retries_timeouts_and_throttling() {
+    // The channel's own config: a long timeout, no retries.
+    const OWN: &str =
+        r#"{"methodConfig": [{"name": [{"service": "e2e.Core"}], "timeout": "30s"}]}"#;
+    rt::test(|| async {
+        let (server, attempts) = serve(|n| match n {
+            0 | 1 => Answer::Fail(Code::Unavailable),
+            2 => Answer::Ok,
+            _ => Answer::SlowOk(Duration::from_secs(1)),
+        })
+        .await;
+        let config = format!(
+            r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}],
+                "timeout": "0.3s", {RETRY}}}]}}"#
+        );
+        let channel = resolved_with(&server, Some(config), OWN);
+        // Retried twice, as the resolver's retry policy says.
+        assert_eq!(unary(&channel, 1).await.unwrap(), 2);
+        assert_eq!(
+            previous(&attempts),
+            [None, Some("1".into()), Some("2".into())]
+        );
+        // The resolver's timeout, not the channel's 30 s.
+        let start = rt::now();
+        let err = unary(&channel, 1).await.unwrap_err();
+        assert_eq!(err.code(), Code::DeadlineExceeded, "{err:?}");
+        let took = rt::now() - start;
+        assert!(took >= 250 * MS && took < 900 * MS, "{took:?}");
+        drop(channel);
+        server.shutdown().await;
+
+        // Its retry throttling: maxTokens 4 stops retries at 2 tokens.
+        let (server, attempts) = serve(|_| Answer::Fail(Code::Unavailable)).await;
+        let config = format!(
+            r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {RETRY}}}],
+                "retryThrottling": {{"maxTokens": 4, "tokenRatio": 1}}}}"#
+        );
+        let channel = resolved_with(&server, Some(config), OWN);
+        // 4 -> 3 (retry) -> 2 (stop): two attempts.
+        unary(&channel, 1).await.unwrap_err();
+        assert_eq!(attempts.borrow().len(), 2);
+        // 2 -> 1: throttled at once.
+        unary(&channel, 1).await.unwrap_err();
+        assert_eq!(attempts.borrow().len(), 3);
+        drop(channel);
+        server.shutdown().await;
+
+        // No service config from the resolver: the channel's own, with no
+        // retries.
+        let (server, attempts) = serve(|n| match n {
+            0 => Answer::Fail(Code::Unavailable),
+            _ => Answer::Ok,
+        })
+        .await;
+        let channel = resolved_with(&server, None, OWN);
+        let err = unary(&channel, 1).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable, "{err:?}");
+        assert_eq!(attempts.borrow().len(), 1);
+        drop(channel);
+        server.shutdown().await;
+    });
+}
