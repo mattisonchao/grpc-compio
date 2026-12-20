@@ -418,7 +418,7 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                     dials.push((
                         conn,
                         Box::pin(async move {
-                            let log = Handshakes::default();
+                            let log = Handshakes::new(handle.metrics.scope.untargeted());
                             let dialed = dial(&handle.endpoint, &addresses, &log).await;
                             (dialed, log.take())
                         }),

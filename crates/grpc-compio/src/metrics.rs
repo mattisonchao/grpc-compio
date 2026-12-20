@@ -82,6 +82,18 @@ pub const TLS_HANDSHAKE_RESULT: &str = "grpc.tls.handshake.result";
 /// (`grpc.tls.handshake.resumed`, gRFC A118): `FULL_HANDSHAKE` or
 /// `RESUMED_HANDSHAKE`.
 pub const TLS_HANDSHAKE_RESUMED: &str = "grpc.tls.handshake.resumed";
+/// The optional label of a TCP metric naming the connection's local IP
+/// address (`network.local.address`, gRFC A80).
+pub const NETWORK_LOCAL_ADDRESS: &str = "network.local.address";
+/// The optional label naming the connection's local port
+/// (`network.local.port`, gRFC A80).
+pub const NETWORK_LOCAL_PORT: &str = "network.local.port";
+/// The optional label naming the peer's IP address (`network.peer.address`,
+/// gRFC A80).
+pub const NETWORK_PEER_ADDRESS: &str = "network.peer.address";
+/// The optional label naming the peer's port (`network.peer.port`, gRFC
+/// A80).
+pub const NETWORK_PEER_PORT: &str = "network.peer.port";
 
 /// What kind of instrument a metric is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,7 +419,134 @@ pub static SERVER_TLS_HANDSHAKES: MetricDescriptor = experimental(
     &[TLS_HANDSHAKE_RESUMED],
 );
 
-static REGISTRY: [&MetricDescriptor; 20] = [
+/// A gRFC A80 TCP metric: experimental, no required labels, and the
+/// optional network address labels.
+const fn tcp(
+    name: &'static str,
+    description: &'static str,
+    unit: &'static str,
+    kind: InstrumentKind,
+) -> MetricDescriptor {
+    experimental(name, description, unit, kind, &[], &NETWORK_LABELS)
+}
+
+/// The optional labels of every gRFC A80 TCP metric.
+const NETWORK_LABELS: [&str; 4] = [
+    NETWORK_LOCAL_ADDRESS,
+    NETWORK_LOCAL_PORT,
+    NETWORK_PEER_ADDRESS,
+    NETWORK_PEER_PORT,
+];
+
+/// `grpc.tcp.min_rtt`: the kernel's estimate of the connection's minimum
+/// round trip time, in seconds ([gRFC A80]; Linux `TCP_INFO`).
+///
+/// [gRFC A80]: https://github.com/grpc/proposal/blob/master/A80-tcp-telemetry.md
+pub static TCP_MIN_RTT: MetricDescriptor = tcp(
+    "grpc.tcp.min_rtt",
+    "EXPERIMENTAL. TCP's current estimate of minimum round trip time (RTT). It can be used as an indication of the network health between two endpoints.",
+    "s",
+    InstrumentKind::Histogram,
+);
+/// `grpc.tcp.delivery_rate`: the connection's most recent throughput while
+/// the application didn't limit it, in bytes per second (gRFC A80).
+pub static TCP_DELIVERY_RATE: MetricDescriptor = tcp(
+    "grpc.tcp.delivery_rate",
+    "EXPERIMENTAL. TCP's most recent measure of the connection's \"non-app-limited\" throughput. The term non-app-limited means that the link is saturated by the application. The delivery rate is only reported when it is non-app-limited.",
+    "By/s",
+    InstrumentKind::Histogram,
+);
+/// `grpc.tcp.packets_sent`: packets TCP sent, retransmissions included
+/// (gRFC A80).
+pub static TCP_PACKETS_SENT: MetricDescriptor = tcp(
+    "grpc.tcp.packets_sent",
+    "EXPERIMENTAL. Total packets sent by TCP including retransmissions and spurious retransmissions.",
+    "{packet}",
+    InstrumentKind::Counter,
+);
+/// `grpc.tcp.packets_retransmitted`: packets TCP sent again (gRFC A80).
+pub static TCP_PACKETS_RETRANSMITTED: MetricDescriptor = tcp(
+    "grpc.tcp.packets_retransmitted",
+    "EXPERIMENTAL. Total packets sent by TCP except those sent for the first time. A packet may be retransmitted multiple times and will be counted multiple times as retransmitted. Retransmission counts include spurious retransmissions.",
+    "{packet}",
+    InstrumentKind::Counter,
+);
+/// `grpc.tcp.packets_spurious_retransmitted`: retransmissions later found
+/// unneeded (gRFC A80).
+pub static TCP_PACKETS_SPURIOUS_RETRANSMITTED: MetricDescriptor = tcp(
+    "grpc.tcp.packets_spurious_retransmitted",
+    "EXPERIMENTAL. Total packets retransmitted by TCP that were later found to be unnecessary. These packets are acknowledged for the second time or more. Multiple spurious retransmissions for the same packet are counted multiple times.",
+    "{packet}",
+    InstrumentKind::Counter,
+);
+/// `grpc.tcp.recurring_retransmits`: times the latest segment was
+/// retransmitted on a timeout and still unacknowledged when the connection
+/// closed (gRFC A80).
+pub static TCP_RECURRING_RETRANSMITS: MetricDescriptor = tcp(
+    "grpc.tcp.recurring_retransmits",
+    "EXPERIMENTAL. The number of times the latest TCP packet (TCP sequence) was retransmitted due to expiration of TCP retransmission timer (RTO), and not acknowledged at the time the connection was closed.",
+    "{packet}",
+    InstrumentKind::Counter,
+);
+/// `grpc.tcp.bytes_sent`: bytes TCP sent, retransmissions included (gRFC
+/// A80).
+pub static TCP_BYTES_SENT: MetricDescriptor = tcp(
+    "grpc.tcp.bytes_sent",
+    "EXPERIMENTAL. Total bytes sent by TCP including retransmissions and spurious retransmissions.",
+    "By",
+    InstrumentKind::Counter,
+);
+/// `grpc.tcp.bytes_retransmitted`: bytes TCP sent again (gRFC A80).
+pub static TCP_BYTES_RETRANSMITTED: MetricDescriptor = tcp(
+    "grpc.tcp.bytes_retransmitted",
+    "EXPERIMENTAL. Total bytes sent by TCP except those sent for the first time. A byte sequence may be retransmitted multiple times and will be counted multiple times as retransmitted. Retransmission counts include spurious retransmissions.",
+    "By",
+    InstrumentKind::Counter,
+);
+/// `grpc.tcp.connections_created`: TCP connections made (gRFC A80).
+pub static TCP_CONNECTIONS_CREATED: MetricDescriptor = tcp(
+    "grpc.tcp.connections_created",
+    "EXPERIMENTAL. Number of TCP connections created.",
+    "{connection}",
+    InstrumentKind::Counter,
+);
+/// `grpc.tcp.connection_count`: TCP connections open (gRFC A80).
+pub static TCP_CONNECTION_COUNT: MetricDescriptor = tcp(
+    "grpc.tcp.connection_count",
+    "EXPERIMENTAL. Number of active TCP connections.",
+    "{connection}",
+    InstrumentKind::UpDownCounter,
+);
+/// `grpc.tcp.syscall_writes`: writes to TCP sockets (gRFC A80).
+pub static TCP_SYSCALL_WRITES: MetricDescriptor = tcp(
+    "grpc.tcp.syscall_writes",
+    "EXPERIMENTAL. The number of times we invoked the sendmsg (or sendmmsg) syscall and wrote data to the TCP socket.",
+    "{syscall}",
+    InstrumentKind::Counter,
+);
+/// `grpc.tcp.write_size`: the bytes of each write (gRFC A80).
+pub static TCP_WRITE_SIZE: MetricDescriptor = tcp(
+    "grpc.tcp.write_size",
+    "EXPERIMENTAL. The number of bytes offered to each syscall_write.",
+    "By",
+    InstrumentKind::Histogram,
+);
+/// `grpc.tcp.syscall_reads`: reads from TCP sockets (gRFC A80).
+pub static TCP_SYSCALL_READS: MetricDescriptor = tcp(
+    "grpc.tcp.syscall_reads",
+    "EXPERIMENTAL. The number of times we invoked the recvmsg (or recvmmsg or zero copy getsockopt) syscall and read data from the TCP socket.",
+    "{syscall}",
+    InstrumentKind::Counter,
+);
+/// `grpc.tcp.read_size`: the bytes of each read (gRFC A80).
+pub static TCP_READ_SIZE: MetricDescriptor = tcp(
+    "grpc.tcp.read_size",
+    "EXPERIMENTAL. The number of bytes received by each syscall_read.",
+    "By",
+    InstrumentKind::Histogram,
+);
+
+static REGISTRY: [&MetricDescriptor; 34] = [
     &WRR_RR_FALLBACK,
     &WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE,
     &WRR_ENDPOINT_WEIGHT_STALE,
@@ -428,6 +567,20 @@ static REGISTRY: [&MetricDescriptor; 20] = [
     &OUTLIER_DETECTION_EJECTIONS_UNENFORCED,
     &CLIENT_TLS_HANDSHAKES,
     &SERVER_TLS_HANDSHAKES,
+    &TCP_MIN_RTT,
+    &TCP_DELIVERY_RATE,
+    &TCP_PACKETS_SENT,
+    &TCP_PACKETS_RETRANSMITTED,
+    &TCP_PACKETS_SPURIOUS_RETRANSMITTED,
+    &TCP_RECURRING_RETRANSMITS,
+    &TCP_BYTES_SENT,
+    &TCP_BYTES_RETRANSMITTED,
+    &TCP_CONNECTIONS_CREATED,
+    &TCP_CONNECTION_COUNT,
+    &TCP_SYSCALL_WRITES,
+    &TCP_WRITE_SIZE,
+    &TCP_SYSCALL_READS,
+    &TCP_READ_SIZE,
 ];
 
 /// Descriptors other crates registered ([`register_metric`]).
@@ -772,6 +925,16 @@ impl MetricsScope {
         }
     }
 
+    /// The same recorders, without `grpc.target`: for metrics that have
+    /// none, as gRFC A80's.
+    #[cfg(feature = "client")]
+    pub(crate) fn untargeted(&self) -> Self {
+        MetricsScope {
+            targeted: false,
+            ..self.clone()
+        }
+    }
+
     /// Records nothing.
     pub fn disabled() -> Self {
         Self::default()
@@ -1073,8 +1236,8 @@ mod tests {
         assert_eq!(names.len(), registry().len(), "duplicate metric names");
         for d in registry() {
             assert!(!d.enabled_by_default, "{} is experimental", d.name);
-            // Server metrics have no target.
-            if !d.name.starts_with("grpc.server.") {
+            // Server and TCP metrics have no target.
+            if !d.name.starts_with("grpc.server.") && !d.name.starts_with("grpc.tcp.") {
                 assert_eq!(d.labels[0], TARGET, "{} starts with the target", d.name);
             }
             assert!(d.description.starts_with("EXPERIMENTAL"));

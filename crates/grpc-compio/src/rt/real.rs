@@ -301,6 +301,50 @@ impl TcpListener {
     }
 }
 
+/// What a [`TcpStream`] tells about its socket (gRFC A80): each read from
+/// it with its size, the bytes each flush sent, and its closing. Each call
+/// gets the socket, to sample it.
+pub(crate) trait TcpObserver {
+    /// A read from the socket got `n` bytes.
+    fn read(&self, n: usize, socket: Socket<'_>);
+    /// A flush sent `n` bytes to the socket.
+    fn wrote(&self, n: usize, socket: Socket<'_>);
+    /// The stream is being dropped, which closes the socket.
+    fn closed(&self, socket: Socket<'_>);
+}
+
+/// The socket under a [`TcpStream`], as a [`TcpObserver`] sees it.
+#[derive(Clone, Copy)]
+pub(crate) struct Socket<'a>(#[allow(dead_code)] &'a compio::net::TcpStream);
+
+impl Socket<'_> {
+    /// The kernel's `TCP_INFO` for the connection: Linux only.
+    #[cfg(all(target_os = "linux", not(compio_sim)))]
+    pub(crate) fn tcp_info(self) -> io::Result<super::tcp_info::TcpInfo> {
+        use std::os::fd::AsFd;
+        super::tcp_info::tcp_info(self.0.as_fd())
+    }
+}
+
+/// A stream's observer, if any, with a handle on the socket of its own to
+/// sample it as the stream closes.
+#[derive(Default)]
+struct Observed(Option<(std::rc::Rc<dyn TcpObserver>, compio::net::TcpStream)>);
+
+impl Drop for Observed {
+    fn drop(&mut self) {
+        if let Some((observer, socket)) = &self.0 {
+            observer.closed(Socket(socket));
+        }
+    }
+}
+
+impl std::fmt::Debug for Observed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "Observed" } else { "None" })
+    }
+}
+
 /// A TCP connection, with the tokio I/O traits h2 works with.
 ///
 /// Reads take a buffer from the runtime's pool when data arrives (on
@@ -318,6 +362,13 @@ pub struct TcpStream {
     /// kept for a move to another core.
     #[cfg_attr(any(compio_sim, not(feature = "server")), allow(dead_code))]
     tx_zerocopy: Option<usize>,
+    /// Told about the socket's I/O, once [`observe`](Self::observe)d.
+    observed: Observed,
+    /// Bytes of the last read not consumed yet: the next read that finds
+    /// none left reads the socket.
+    unread: usize,
+    /// Bytes written since the last flush.
+    unflushed: usize,
 }
 
 impl TcpStream {
@@ -347,6 +398,9 @@ impl TcpStream {
             peer,
             replay: Bytes::new(),
             tx_zerocopy,
+            observed: Observed::default(),
+            unread: 0,
+            unflushed: 0,
         }
     }
 
@@ -408,6 +462,23 @@ impl TcpStream {
         self.peer
     }
 
+    /// Tells `observer` about the socket's reads, flushes and closing from
+    /// now on (gRFC A80).
+    pub(crate) fn observe(&mut self, observer: std::rc::Rc<dyn TcpObserver>) {
+        self.observed = Observed(Some((observer, self.io.socket().clone())));
+    }
+
+    /// Notes that a read handed out `len` bytes and `taken` of them were
+    /// consumed; `fresh`: the socket was read for them.
+    fn note_read(&mut self, fresh: bool, len: usize, taken: usize) {
+        self.unread = len - taken.min(len);
+        if fresh
+            && let Some((observer, socket)) = &self.observed.0
+        {
+            observer.read(len, Socket(socket));
+        }
+    }
+
     /// Looks at the bytes ready to be read, reading once if none are
     /// buffered: `look` gets them and says how many it takes, and only
     /// those are consumed; the rest are read as usual later. An empty slice
@@ -425,9 +496,12 @@ impl TcpStream {
             self.replay.advance(taken);
             return Poll::Ready(Ok(out));
         }
+        let fresh = self.unread == 0;
         let buffered = ready!(self.io.poll_fill_buf(cx))?;
+        let len = buffered.len();
         let (taken, out) = look(buffered);
         self.io.consume(taken);
+        self.note_read(fresh && len > 0, len, taken);
         Poll::Ready(Ok(out))
     }
 
@@ -481,11 +555,14 @@ impl AsyncRead for TcpStream {
             self.replay.advance(n);
             return Poll::Ready(Ok(()));
         }
+        let fresh = self.unread == 0;
         let buffered = ready!(self.io.poll_fill_buf(cx))?;
         // Empty means end of stream, which an unchanged `out` reports.
-        let n = buffered.len().min(out.remaining());
+        let len = buffered.len();
+        let n = len.min(out.remaining());
         out.put_slice(&buffered[..n]);
         self.io.consume(n);
+        self.note_read(fresh && len > 0, len, n);
         Poll::Ready(Ok(()))
     }
 }
@@ -496,11 +573,20 @@ impl AsyncWrite for TcpStream {
         cx: &mut Context<'_>,
         data: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.io.poll_write(cx, data)
+        let written = ready!(self.io.poll_write(cx, data))?;
+        self.unflushed += written;
+        Poll::Ready(Ok(written))
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.io.poll_flush(cx)
+        ready!(self.io.poll_flush(cx))?;
+        let flushed = std::mem::take(&mut self.unflushed);
+        if flushed > 0
+            && let Some((observer, socket)) = &self.observed.0
+        {
+            observer.wrote(flushed, Socket(socket));
+        }
+        Poll::Ready(Ok(()))
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {

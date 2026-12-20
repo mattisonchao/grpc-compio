@@ -18,6 +18,7 @@ pub(crate) mod in_process;
 pub(crate) mod io;
 pub(crate) mod peer_settings;
 pub(crate) mod tcp;
+pub(crate) mod tcp_metrics;
 #[cfg(feature = "tls")]
 pub(crate) mod tls;
 

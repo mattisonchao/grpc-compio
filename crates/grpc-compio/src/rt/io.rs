@@ -205,7 +205,6 @@ where
     }
 
     /// The socket underneath.
-    #[cfg(feature = "server")]
     pub(crate) fn socket(&self) -> &S {
         match self {
             SocketIo::Pooled(io) => &io.socket,

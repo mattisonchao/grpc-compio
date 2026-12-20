@@ -434,7 +434,7 @@ async fn connection_task(
         custom,
     } = accepted;
     // Only TCP connections the server accepted itself are steered.
-    let (stream, steered) = match (stream, routes.core.steering()) {
+    let (mut stream, steered) = match (stream, routes.core.steering()) {
         (Conn::Tcp(tcp), Some(core)) if steered.is_none() && !custom => {
             match steering::steer(tcp, core, &goaway).await {
                 Steered::Here(stream, steered) => (stream, steered),
@@ -443,6 +443,10 @@ async fn connection_task(
         }
         (stream, _) => (stream, steered),
     };
+    // Counted once, by the core that serves it (gRFC A80).
+    if let Conn::Tcp(tcp) = &mut stream {
+        crate::transport::tcp_metrics::observe(tcp, &config.metrics);
+    }
     if config.local_only {
         if !is_local {
             tracing::debug!(remote = ?info.remote, "refused: local credentials need a local peer");

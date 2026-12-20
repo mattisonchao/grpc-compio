@@ -522,7 +522,12 @@ fn pick_first_and_subchannels_record_connection_attempts() {
         // One connection opened and closed: none open now.
         assert_eq!(recorder.sum("grpc.subchannel.open_connections"), 0.0);
         assert_eq!(recorder.of("grpc.subchannel.open_connections").len(), 2);
-        for r in recorder.take() {
+        // The TCP metrics (gRFC A80) have no target: not checked here.
+        let records = recorder
+            .take()
+            .into_iter()
+            .filter(|r| !r.name.starts_with("grpc.tcp."));
+        for r in records {
             assert_eq!(r.labels, ["static:///backends"], "{r:?}");
             match r.name {
                 "grpc.subchannel.disconnections" => {

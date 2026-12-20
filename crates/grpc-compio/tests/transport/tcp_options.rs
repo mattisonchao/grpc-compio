@@ -312,3 +312,95 @@ fn a_server_binding_its_own_listeners_takes_the_builder_options() {
         }
     );
 }
+
+/// Waits until `recorder`'s `name` sums to at least `at_least`.
+async fn summed(recorder: &grpc_compio::metrics::TestRecorder, name: &str, at_least: f64) -> f64 {
+    for _ in 0..500 {
+        if recorder.sum(name) >= at_least {
+            break;
+        }
+        rt::sleep(Duration::from_millis(10)).await;
+    }
+    recorder.sum(name)
+}
+
+/// gRFC A80: both ends count their TCP connections, and their reads and
+/// writes with sizes, labelled with the connection's addresses; on Linux,
+/// what `TCP_INFO` says once the connection closes.
+#[test]
+fn tcp_connections_record_their_metrics() {
+    use std::sync::Arc;
+
+    use grpc_compio::Request;
+    use grpc_compio::client::GrpcService;
+    use grpc_compio::metrics::TestRecorder;
+
+    rt::test(|| async {
+        let at_server = Arc::new(TestRecorder::default());
+        let server =
+            crate::common::start(Okay, Server::builder().metrics_recorder(at_server.clone())).await;
+        let at_client = Arc::new(TestRecorder::default());
+        let channel = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .metrics_recorder(at_client.clone())
+            .connect_lazy();
+        let stream = GrpcService::call(&channel, "/test.Okay/M", Request::new(()), usize::MAX)
+            .await
+            .unwrap();
+        drop(stream);
+        for (side, recorder) in [("client", &at_client), ("server", &at_server)] {
+            assert_eq!(
+                summed(recorder, "grpc.tcp.connections_created", 1.0).await,
+                1.0,
+                "{side}"
+            );
+            assert_eq!(recorder.sum("grpc.tcp.connection_count"), 1.0, "{side}");
+            assert!(
+                summed(recorder, "grpc.tcp.syscall_reads", 1.0).await >= 1.0,
+                "{side}"
+            );
+            assert!(recorder.sum("grpc.tcp.syscall_writes") >= 1.0, "{side}");
+            // Each read and write recorded its size.
+            let reads = recorder.of("grpc.tcp.read_size");
+            assert_eq!(reads.len() as f64, recorder.sum("grpc.tcp.syscall_reads"));
+            assert!(reads.iter().all(|r| r.value > 0.0), "{side}");
+            let writes = recorder.of("grpc.tcp.syscall_writes");
+            let created = &recorder.of("grpc.tcp.connections_created")[0];
+            // No required labels; the four addresses as optional ones.
+            assert!(created.labels.is_empty());
+            assert_eq!(created.optional_labels.len(), 4);
+            assert_eq!(writes[0].optional_labels, created.optional_labels);
+        }
+        // The two ends name the same connection, from each side.
+        let client_end = at_client.of("grpc.tcp.connections_created")[0]
+            .optional_labels
+            .clone();
+        let server_end = at_server.of("grpc.tcp.connections_created")[0]
+            .optional_labels
+            .clone();
+        assert_eq!(client_end[2..], server_end[..2]);
+        assert_eq!(client_end[..2], server_end[2..]);
+        assert_eq!(server_end[1], server.addr.port().to_string());
+
+        // Closed: none open, and on Linux the kernel's counts.
+        channel.close();
+        server.shutdown().await;
+        for (side, recorder) in [("client", &at_client), ("server", &at_server)] {
+            for _ in 0..500 {
+                if recorder.of("grpc.tcp.connection_count").len() >= 2 {
+                    break;
+                }
+                rt::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(recorder.sum("grpc.tcp.connection_count"), 0.0, "{side}");
+            if cfg!(all(target_os = "linux", not(compio_sim))) {
+                assert!(recorder.sum("grpc.tcp.bytes_sent") > 0.0, "{side}");
+                assert!(recorder.sum("grpc.tcp.packets_sent") > 0.0, "{side}");
+                assert_eq!(recorder.of("grpc.tcp.min_rtt").len(), 1, "{side}");
+                assert_eq!(recorder.sum("grpc.tcp.bytes_retransmitted"), 0.0, "{side}");
+            } else {
+                assert!(recorder.of("grpc.tcp.bytes_sent").is_empty(), "{side}");
+            }
+        }
+    });
+}

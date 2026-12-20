@@ -18,8 +18,8 @@ use opentelemetry::metrics::{
 
 /// Records the metrics grpc-compio's load-balancing policies, subchannels
 /// and xDS client record outside calls ([gRFC A79]), into OpenTelemetry
-/// instruments of the names, units and labels [gRFC A78], A91, A94 and A118
-/// give them, and those other components [registered](grpc_compio::metrics::register_metric):
+/// instruments of the names, units and labels [gRFC A78], A80, A91, A94 and
+/// A118 give them, and those other components [registered](grpc_compio::metrics::register_metric):
 ///
 /// | Instrument | Kind | Unit | Labels |
 /// |---|---|---|---|
@@ -38,6 +38,7 @@ use opentelemetry::metrics::{
 /// | `grpc.lb.outlier_detection.ejections_unenforced` | counter | `{ejection}` | `grpc.target`, `grpc.lb.outlier_detection.detection_method`, `grpc.lb.outlier_detection.unenforced_reason`, `grpc.lb.backend_service` (optional) |
 /// | `grpc.client.tls.handshakes` | counter | `{handshake}` | `grpc.target`, `grpc.tls.handshake.result`, `grpc.tls.handshake.resumed`, `grpc.lb.locality`, `grpc.lb.backend_service` (optional) |
 /// | `grpc.server.tls.handshakes` | counter | `{handshake}` | `grpc.tls.handshake.result`, `grpc.tls.handshake.resumed` (optional) |
+/// | `grpc.tcp.*` (gRFC A80: connections, reads and writes; on Linux, `TCP_INFO`) | counters, histograms, `connection_count` up/down | | `network.local.address`, `network.local.port`, `network.peer.address`, `network.peer.port` (optional) |
 /// | `grpc.xds_client.connected` | callback gauge | `{bool}` | `grpc.target`, `grpc.xds.server` |
 /// | `grpc.xds_client.server_failure` | counter | `{failure}` | `grpc.target`, `grpc.xds.server` |
 /// | `grpc.xds_client.resource_updates_valid` | counter | `{resource}` | `grpc.target`, `grpc.xds.server`, `grpc.xds.resource_type` |

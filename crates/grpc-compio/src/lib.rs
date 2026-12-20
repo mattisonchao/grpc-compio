@@ -78,9 +78,19 @@
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-// The metadata module is forked from tonic and keeps its `unsafe` casts between
-// `#[repr(transparent)]` wrappers and `http` header types. No other module uses
-// `unsafe`.
+// The workspace denies `unsafe`; it is allowed in four modules only, each
+// block with a `SAFETY` comment:
+// - `metadata` (here): casts between the `#[repr(transparent)]` key and value
+//   wrappers and `http`'s header types, and a header value made from bytes
+//   already checked.
+// - `codec::buffer`: `EncodeBuf` implements `bytes::BufMut`, an `unsafe`
+//   trait, by forwarding to `BytesMut`.
+// - `transport::http3::reuseport` (Linux, `http3`): `setsockopt` with a
+//   pointer, to attach the `SO_REUSEPORT` steering program, an option neither
+//   std nor socket2 has.
+// - `rt::tcp_info` (Linux, not compio-sim): `getsockopt(TCP_INFO)` into a
+//   `repr(C)` struct, for gRFC A80's TCP metrics; neither std, socket2,
+//   rustix nor libc's struct has the fields A80 reads.
 #[allow(unsafe_code)]
 pub mod metadata;
 

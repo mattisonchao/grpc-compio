@@ -30,21 +30,34 @@ fn unavailable(message: String) -> Status {
     Status::unavailable(format!("connection error: desc = \"transport: {message}\""))
 }
 
-/// The TLS handshakes a dial made, each as its result and whether it was
-/// resumed: what the subchannel counts (gRFC A118). A dial makes several
-/// when its Happy Eyeballs attempts race.
+/// What a dial reports to its subchannel's metrics: the TLS handshakes it
+/// made, each as its result and whether it was resumed (gRFC A118; several
+/// when its Happy Eyeballs attempts race), and where its TCP connections
+/// record theirs (gRFC A80).
 #[derive(Debug, Default)]
-pub(crate) struct Handshakes(RefCell<Vec<(&'static str, &'static str)>>);
+pub(crate) struct Handshakes {
+    handshakes: RefCell<Vec<(&'static str, &'static str)>>,
+    /// A scope without `grpc.target`, for the TCP metrics.
+    tcp: crate::metrics::MetricsScope,
+}
 
 impl Handshakes {
+    /// A dial whose TCP connections record into `tcp`.
+    pub(crate) fn new(tcp: crate::metrics::MetricsScope) -> Self {
+        Handshakes {
+            tcp,
+            ..Self::default()
+        }
+    }
+
     #[cfg_attr(not(feature = "tls"), allow(dead_code))]
     fn push(&self, result: &'static str, resumed: &'static str) {
-        self.0.borrow_mut().push((result, resumed));
+        self.handshakes.borrow_mut().push((result, resumed));
     }
 
     /// The handshakes since the last call.
     pub(crate) fn take(&self) -> Vec<(&'static str, &'static str)> {
-        std::mem::take(&mut self.0.borrow_mut())
+        std::mem::take(&mut self.handshakes.borrow_mut())
     }
 }
 
@@ -253,6 +266,7 @@ async fn through_proxy(
         }
     }
     let (mut stream, remote) = stream.ok_or_else(|| unavailable(last))?;
+    crate::transport::tcp_metrics::observe(&mut stream, &log.tcp);
     let local = stream.local_addr();
     let (host, port) = match address {
         Some(address) => (address.ip().to_string(), address.port()),
@@ -412,6 +426,7 @@ async fn connect_tcp(
     let mut stream = rt::TcpStream::connect_with(address, endpoint.tcp_options())
         .await
         .map_err(|e| unavailable(format!("dial tcp {address}: {e}")))?;
+    crate::transport::tcp_metrics::observe(&mut stream, &log.tcp);
     tracing::debug!(%address, "connected");
     let local = stream.local_addr();
     let secured = match endpoint.steering() {
