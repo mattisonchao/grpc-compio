@@ -108,6 +108,8 @@ pub struct Endpoint {
     channelz: Option<crate::channelz::Channelz>,
     /// The observers every call on the endpoint's channels has.
     observers: super::observe::EndpointObservers,
+    /// Writes each attempt's trace context into its metadata.
+    trace_propagator: Option<crate::service::Propagator>,
     /// Where the channel's policies record their metrics (gRFC A78).
     metrics_recorder: Option<RecorderSetting>,
     /// The `grpc.target` they record, instead of the channel's URI.
@@ -183,6 +185,7 @@ impl Endpoint {
             channel_buffer: super::replay::DEFAULT_PER_CHANNEL_LIMIT,
             channelz: None,
             observers: Default::default(),
+            trace_propagator: None,
             metrics_recorder: None,
             metrics_target: None,
             #[cfg(feature = "tls")]
@@ -646,6 +649,22 @@ impl Endpoint {
 
     pub(crate) fn observers_value(&self) -> &super::observe::EndpointObservers {
         &self.observers
+    }
+
+    /// Has the channels made from this endpoint write each call attempt's
+    /// trace context into its request metadata with `propagator`, for
+    /// distributed tracing (gRFC A72): it runs once per attempt, retries
+    /// and hedges included, inside the attempt's `grpc.client.attempt`
+    /// span. `grpc-compio-otel`'s `OtelPropagator` sends OpenTelemetry's
+    /// context as W3C `traceparent` or `grpc-trace-bin`. A balanced channel
+    /// takes this setting from its first endpoint (or its template).
+    pub fn trace_propagator(mut self, propagator: impl crate::service::TracePropagator) -> Self {
+        self.trace_propagator = Some(crate::service::Propagator::new(propagator));
+        self
+    }
+
+    pub(crate) fn trace_propagator_value(&self) -> Option<&crate::service::Propagator> {
+        self.trace_propagator.as_ref()
     }
 
     /// This endpoint without its observers: for the channels a channel

@@ -1334,6 +1334,7 @@ pub fn grpc_compio::client::Endpoint::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::client::Endpoint::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::tls_config(self, grpc_compio::transport::ClientTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::client::Endpoint::trace_propagator(self, impl grpc_compio::service::TracePropagator) -> Self
 pub fn grpc_compio::client::Endpoint::transport_security(self, &grpc_compio::transport::TransportSecurity) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::uri(&self) -> &http::uri::Uri
 pub fn grpc_compio::client::Endpoint::user_agent(self, impl core::convert::AsRef<str>) -> core::result::Result<Self, grpc_compio::transport::Error>
@@ -2776,6 +2777,7 @@ pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::server::Server::trace_propagator(self, impl grpc_compio::service::TracePropagator) -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::core(self, &grpc_compio::routing::Core) -> Self
 pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
@@ -2963,6 +2965,9 @@ pub trait grpc_compio::service::Layer: 'static
 pub fn grpc_compio::service::Layer::call<'a>(&'a self, grpc_compio::server::Call, grpc_compio::service::Next<'a>) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 impl<I: grpc_compio::service::Interceptor> grpc_compio::service::Layer for grpc_compio::service::Intercept<I>
 pub async fn grpc_compio::service::Intercept<I>::call(&self, grpc_compio::server::Call, grpc_compio::service::Next<'_>) -> grpc_compio::Status
+pub trait grpc_compio::service::TracePropagator: core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::service::TracePropagator::extract(&self, &grpc_compio::metadata::MetadataMap, &tracing::span::Span)
+pub fn grpc_compio::service::TracePropagator::inject(&self, &tracing::span::Span, &mut grpc_compio::metadata::MetadataMap)
 pub mod grpc_compio::transport
 pub use grpc_compio::transport::AsyncRead
 pub use grpc_compio::transport::AsyncWrite
@@ -3273,6 +3278,7 @@ pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::server::Server::trace_propagator(self, impl grpc_compio::service::TracePropagator) -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::core(self, &grpc_compio::routing::Core) -> Self
 pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
@@ -3459,6 +3465,7 @@ pub fn grpc_compio::client::Endpoint::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::client::Endpoint::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::tls_config(self, grpc_compio::transport::ClientTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::client::Endpoint::trace_propagator(self, impl grpc_compio::service::TracePropagator) -> Self
 pub fn grpc_compio::client::Endpoint::transport_security(self, &grpc_compio::transport::TransportSecurity) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::uri(&self) -> &http::uri::Uri
 pub fn grpc_compio::client::Endpoint::user_agent(self, impl core::convert::AsRef<str>) -> core::result::Result<Self, grpc_compio::transport::Error>
@@ -3577,6 +3584,7 @@ pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::tcp_tx_zerocopy(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::server::Server::trace_propagator(self, impl grpc_compio::service::TracePropagator) -> Self
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::core(self, &grpc_compio::routing::Core) -> Self
 pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self

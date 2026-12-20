@@ -237,6 +237,8 @@ pub struct Server {
     layers: ServerLayers,
     authz: crate::authz::Policies,
     call_filter: Option<Filter>,
+    /// Reads each call's trace context from its metadata.
+    propagator: Option<crate::service::Propagator>,
     pub(super) core: CoreRouting,
     handler_panics: HandlerPanics,
 }
@@ -627,6 +629,16 @@ impl Server {
         self
     }
 
+    /// Makes each call's `grpc.server` span a child of the trace context
+    /// its request metadata carries, read with `propagator`, for
+    /// distributed tracing (gRFC A72). It runs once per call, before the
+    /// handler. `grpc-compio-otel`'s `OtelPropagator` reads OpenTelemetry's
+    /// W3C `traceparent` and `grpc-trace-bin`.
+    pub fn trace_propagator(mut self, propagator: impl crate::service::TracePropagator) -> Self {
+        self.propagator = Some(crate::service::Propagator::new(propagator));
+        self
+    }
+
     /// Reports this server to `channelz`: the server on each core it
     /// serves on, with its calls, its listening socket, and its connections
     /// with their streams and messages. Serve channelz itself with
@@ -854,6 +866,7 @@ impl Server {
                 layers: self.layers.clone(),
                 authz: self.authz.clone(),
                 call_filter: self.call_filter.clone(),
+                propagator: self.propagator.clone(),
                 core: self.core.clone(),
                 handler_panics: self.handler_panics,
                 ..CoreRoutes::default()
@@ -970,6 +983,8 @@ pub(super) struct CoreRoutes {
     pub(super) authz: crate::authz::Policies,
     /// The server-wide call filter, if any.
     pub(super) call_filter: Option<Filter>,
+    /// Parents each call's span on the trace context it carries.
+    pub(super) propagator: Option<crate::service::Propagator>,
     pub(super) core: CoreRouting,
     handler_panics: HandlerPanics,
     /// A handler's panic to resume on the serving core
@@ -1431,6 +1446,12 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         .get::<CallArrived>()
         .map(|arrived| arrived.0);
     let mut trace = CallTrace::server(path, peer, call_type, from.parent, arrived);
+    if let Some(propagator) = &routes.propagator {
+        let metadata =
+            crate::metadata::MetadataMap::from_headers(std::mem::take(&mut head.headers));
+        propagator.0.extract(&metadata, trace.span());
+        head.headers = metadata.into_headers();
+    }
     let observed = routes
         .observer
         .start(&mut head, call_type, deadline, from.socket);

@@ -9,7 +9,7 @@
 //! `grpc.server`); A72's names (`Sent.<method>`, `Attempt.<method>`,
 //! `Recv.<method>`) are in the `otel.name` field, which
 //! `tracing-opentelemetry` takes as the span's name, as it takes
-//! `otel.kind` and `otel.status_code`/`otel.status_message` as its kind and
+//! `otel.kind` and `otel.status_code`/`otel.status_description` as its kind and
 //! status.
 
 use std::fmt;
@@ -163,7 +163,7 @@ fn record_status(span: &Span, status: &Status) {
     span.record("grpc.code", tracing::field::debug(status.code()));
     if status.code() != Code::Ok {
         span.record("otel.status_code", "error");
-        span.record("otel.status_message", status.message());
+        span.record("otel.status_description", status.message());
     }
 }
 
@@ -215,7 +215,7 @@ impl CallTrace {
                     grpc.code = Empty,
                     duration_us = Empty,
                     otel.status_code = Empty,
-                    otel.status_message = Empty,
+                    otel.status_description = Empty,
                 )
             };
         }
@@ -245,7 +245,7 @@ impl CallTrace {
             duration_us = Empty,
             retry_delay_us = Empty,
             otel.status_code = Empty,
-            otel.status_message = Empty,
+            otel.status_description = Empty,
         );
         let mut trace = CallTrace::new(span, None);
         if trace.started.is_some() {
@@ -277,7 +277,7 @@ impl CallTrace {
             peer = Empty,
             grpc.code = Empty,
             otel.status_code = Empty,
-            otel.status_message = Empty,
+            otel.status_description = Empty,
         );
         self.attempts.push(Attempt {
             number,

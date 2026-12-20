@@ -50,6 +50,7 @@ use crate::channelz::{CallCounters, ChannelNode, Severity, SocketCounters};
 use crate::connectivity::ConnectivityState;
 use crate::metadata::MetadataMap;
 use crate::request::{CallAuthority, CancellationHandle};
+use crate::service::Propagator;
 use crate::transport::header_limits::HeaderLimits;
 use crate::{Code, Request as GrpcRequest, Status, rt};
 
@@ -163,6 +164,8 @@ pub(crate) struct ChannelShared {
     per_call_buffer: usize,
     /// How much response metadata its calls take.
     header_limits: HeaderLimits,
+    /// Writes each attempt's trace context into its headers.
+    propagator: Option<Propagator>,
     /// The channel in channelz, once started, when its endpoint reports to
     /// channelz.
     channelz: RefCell<Option<Rc<ChannelNode>>>,
@@ -195,6 +198,10 @@ impl ChannelShared {
             .defaults()
             .map(Endpoint::header_limits)
             .unwrap_or_default();
+        let propagator = source
+            .defaults()
+            .and_then(Endpoint::trace_propagator_value)
+            .cloned();
         let (per_call_buffer, channel_buffer) = source.defaults().map_or(
             (DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT),
             Endpoint::buffer_limits,
@@ -216,6 +223,7 @@ impl ChannelShared {
             buffers: BufferPool::new(channel_buffer),
             per_call_buffer,
             header_limits,
+            propagator,
             channelz: RefCell::new(None),
             closes: Cell::new(0),
             shut: Cell::new(false),
@@ -567,6 +575,7 @@ impl ChannelShared {
             let attempt = attempt_uri(&uri, authority, &chosen)?;
             let mut head = request_head(attempt, headers.clone());
             send_time_left(head.headers_mut(), deadline)?;
+            inject_trace(self.propagator.as_ref(), head.headers_mut());
             let opened = chosen.transport.clone().open(head);
             match bounded(deadline, cancel, opened).await {
                 Ok(stream) => {
@@ -860,6 +869,7 @@ impl Reopen for Retry {
             // one its pick gives.
             *head.uri_mut() = attempt_uri(head.uri(), authority, &chosen)?;
             send_time_left(head.headers_mut(), deadline)?;
+            inject_trace(channel.propagator.as_ref(), head.headers_mut());
             let labels = std::mem::take(&mut chosen.labels);
             let stream = chosen.transport.open(head).await?;
             Ok(Labeled::wrap(stream, labels))
@@ -1106,6 +1116,18 @@ pub(super) fn head_of(
     };
     headers.insert(header::USER_AGENT, agent);
     Ok((uri, headers))
+}
+
+/// Writes the current span's trace context (the attempt's, which the
+/// attempt's open runs in) into `headers`, with `propagator`.
+fn inject_trace(propagator: Option<&Propagator>, headers: &mut HeaderMap) {
+    if let Some(propagator) = propagator {
+        let mut metadata = MetadataMap::from_headers(std::mem::take(headers));
+        propagator
+            .0
+            .inject(&tracing::Span::current(), &mut metadata);
+        *headers = metadata.into_headers();
+    }
 }
 
 pub(super) fn request_head(uri: Uri, headers: HeaderMap) -> Request<()> {

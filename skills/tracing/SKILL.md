@@ -11,9 +11,9 @@ grpc-compio reports every call and connection as [`tracing`](https://docs.rs/tra
 
 | Span | Level | Fields |
 |---|---|---|
-| `grpc.server` | `INFO` | `otel.name` (`Recv.<pkg.Service>.<Method>`), `otel.kind="server"`, `rpc.system="grpc"`, `rpc.service`, `rpc.method`, `rpc.call_type`, `peer`, then `grpc.code`, `duration_us`, `otel.status_code`, `otel.status_message` |
-| `grpc.client` | `INFO` | `otel.name` (`Sent.<pkg.Service>.<Method>`), `otel.kind="client"`, `rpc.system="grpc"`, `rpc.service`, `rpc.method`, `rpc.call_type`, `target`, `peer`, then `grpc.code`, `duration_us`, `retry_delay_us`, `otel.status_code`, `otel.status_message` |
-| `grpc.client.attempt` | `INFO` | child of `grpc.client`, one per attempt: `otel.name` (`Attempt.<pkg.Service>.<Method>`), `previous-rpc-attempts`, `transparent-retry`, then `peer`, `grpc.code`, `otel.status_code`, `otel.status_message` |
+| `grpc.server` | `INFO` | `otel.name` (`Recv.<pkg.Service>.<Method>`), `otel.kind="server"`, `rpc.system="grpc"`, `rpc.service`, `rpc.method`, `rpc.call_type`, `peer`, then `grpc.code`, `duration_us`, `otel.status_code`, `otel.status_description` |
+| `grpc.client` | `INFO` | `otel.name` (`Sent.<pkg.Service>.<Method>`), `otel.kind="client"`, `rpc.system="grpc"`, `rpc.service`, `rpc.method`, `rpc.call_type`, `target`, `peer`, then `grpc.code`, `duration_us`, `retry_delay_us`, `otel.status_code`, `otel.status_description` |
+| `grpc.client.attempt` | `INFO` | child of `grpc.client`, one per attempt: `otel.name` (`Attempt.<pkg.Service>.<Method>`), `previous-rpc-attempts`, `transparent-retry`, then `peer`, `grpc.code`, `otel.status_code`, `otel.status_description` |
 | `grpc.server.connection` | `DEBUG` | `peer`, `local` |
 | `grpc.client.connection` | `DEBUG` | `target`, then `peer` |
 
@@ -23,7 +23,7 @@ grpc-compio reports every call and connection as [`tracing`](https://docs.rs/tra
 
 ### gRFC A72 (OpenTelemetry tracing)
 
-The call and attempt spans follow [gRFC A72](https://github.com/grpc/proposal/blob/master/A72-open-telemetry-tracing.md). The `tracing` names stay fixed so filters keep working; A72's names are in `otel.name`, which [`tracing-opentelemetry`](https://docs.rs/tracing-opentelemetry) uses as the span name, as it uses `otel.kind` and `otel.status_code`/`otel.status_message` for the kind and status. A call that ends OK leaves its status unset; any other code makes it `error` with the status message.
+The call and attempt spans follow [gRFC A72](https://github.com/grpc/proposal/blob/master/A72-open-telemetry-tracing.md). The `tracing` names stay fixed so filters keep working; A72's names are in `otel.name`, which [`tracing-opentelemetry`](https://docs.rs/tracing-opentelemetry) uses as the span name, as it uses `otel.kind` and `otel.status_code`/`otel.status_description` for the kind and status. A call that ends OK leaves its status unset; any other code makes it `error` with the status message.
 
 - Each attempt of a client call (the first, each retry, each hedge, each transparent retry) has a `grpc.client.attempt` span under the call's. Its pick and connection events are its children. `retry_delay_us` on the call is the time it spent with no attempt in flight (gRFC A45).
 - Messages are `DEBUG` events, `Outbound message` and `Inbound message`, with `sequence-id` (numbered from 0 each way, per span), `message-size` (before compression) and `message-size-compressed` (when compressed). They go to the attempt span on the client and the call span on the server.
@@ -88,3 +88,27 @@ let client = GreeterClient::new(channel);
 ```
 
 The instruments, their attributes and how sizes and attempts are counted are in [observability](../observability/SKILL.md), with channelz, call logs and ORCA.
+
+## OpenTelemetry tracing: grpc-compio-otel
+
+To export A72 traces, bridge the `tracing` spans to OpenTelemetry with [`tracing-opentelemetry`](https://docs.rs/tracing-opentelemetry) (0.34, for opentelemetry 0.33), and link the two sides of each call with `OtelPropagator`:
+
+```rust
+use grpc_compio_otel::OtelPropagator;
+use opentelemetry::trace::TracerProvider as _;
+use tracing_subscriber::layer::SubscriberExt;
+
+let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
+    .with_batch_exporter(exporter) // OTLP, Jaeger, ...
+    .build();
+let subscriber = tracing_subscriber::registry()
+    .with(tracing_subscriber::EnvFilter::new("info,grpc_compio=debug"))
+    .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("my-service")));
+tracing::subscriber::set_global_default(subscriber)?;
+
+// Clients send each attempt's context; servers parent their call spans on it.
+let endpoint = Endpoint::from_static("http://[::1]:50051").trace_propagator(OtelPropagator::new());
+let server = Server::builder().trace_propagator(OtelPropagator::new());
+```
+
+`OtelPropagator::new()` sends W3C `traceparent` (and `tracestate`); `.grpc_trace_bin(true)` adds gRPC's binary header for older gRPC Java, Go and C++ peers. A server reads `traceparent` first, then `grpc-trace-bin`. Without the OpenTelemetry layer the propagator sends nothing. Your own `TracePropagator` (`grpc_compio::service`) can carry any other format.

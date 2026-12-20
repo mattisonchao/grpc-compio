@@ -1,6 +1,6 @@
 [package]
 name = "grpc-compio-otel"
-description = "OpenTelemetry metrics for grpc-compio servers and clients, with the names of gRFC A66"
+description = "OpenTelemetry metrics and trace propagation for grpc-compio servers and clients (gRFC A66, A72)"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -16,7 +16,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 grpc-compio = { workspace = true, features = ["client", "server"] }
-opentelemetry = { workspace = true, features = ["metrics"] }
+opentelemetry = { workspace = true, features = ["metrics", "trace"] }
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
 
 [dev-dependencies]
 bytes.workspace = true
@@ -25,7 +27,8 @@ grpc-compio = { workspace = true, features = ["default", "gzip"] }
 h2.workspace = true
 http.workspace = true
 # A manual reader collects the metrics on demand, with no thread.
-opentelemetry_sdk = { workspace = true, features = ["metrics", "experimental_metrics_custom_reader"] }
+opentelemetry_sdk = { workspace = true, features = ["metrics", "experimental_metrics_custom_reader", "trace", "testing"] }
+tracing-subscriber = { workspace = true, features = ["registry", "std"] }
 prost.workspace = true
 serde_json.workspace = true
 

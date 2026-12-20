@@ -14,6 +14,7 @@ mod interceptor;
 #[cfg(feature = "server")]
 mod layer;
 mod observer;
+mod propagator;
 
 #[cfg(feature = "client")]
 pub(crate) use self::client_layer::{CallTarget, ClientLayers};
@@ -32,3 +33,5 @@ pub use self::observer::{CallInfo, CallObserver, CallSpan, CallType, OverloadEve
 pub(crate) use self::observer::{ClientSpan, DynObserver, DynSpan, Spans};
 #[cfg(feature = "server")]
 pub(crate) use self::observer::{ObservedCall, Observer};
+pub(crate) use self::propagator::Propagator;
+pub use self::propagator::TracePropagator;

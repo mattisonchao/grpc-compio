@@ -43,6 +43,20 @@ impl grpc_compio::service::observer::CallObserver for grpc_compio_otel::OtelObse
 pub type grpc_compio_otel::OtelObserver::Span = grpc_compio_otel::OtelSpan
 pub fn grpc_compio_otel::OtelObserver::on_overload(&self, grpc_compio::service::observer::OverloadEvent)
 pub fn grpc_compio_otel::OtelObserver::on_start(&self, &grpc_compio::service::observer::CallInfo<'_>) -> grpc_compio_otel::OtelSpan
+pub struct grpc_compio_otel::OtelPropagator
+impl grpc_compio_otel::OtelPropagator
+pub fn grpc_compio_otel::OtelPropagator::grpc_trace_bin(self, bool) -> Self
+pub fn grpc_compio_otel::OtelPropagator::new() -> Self
+pub fn grpc_compio_otel::OtelPropagator::w3c(self, bool) -> Self
+impl core::clone::Clone for grpc_compio_otel::OtelPropagator
+pub fn grpc_compio_otel::OtelPropagator::clone(&self) -> Self
+impl core::default::Default for grpc_compio_otel::OtelPropagator
+pub fn grpc_compio_otel::OtelPropagator::default() -> Self
+impl core::fmt::Debug for grpc_compio_otel::OtelPropagator
+pub fn grpc_compio_otel::OtelPropagator::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::service::propagator::TracePropagator for grpc_compio_otel::OtelPropagator
+pub fn grpc_compio_otel::OtelPropagator::extract(&self, &grpc_compio::metadata::map::MetadataMap, &tracing::span::Span)
+pub fn grpc_compio_otel::OtelPropagator::inject(&self, &tracing::span::Span, &mut grpc_compio::metadata::map::MetadataMap)
 pub struct grpc_compio_otel::OtelSpan(_)
 impl core::fmt::Debug for grpc_compio_otel::OtelSpan
 pub fn grpc_compio_otel::OtelSpan::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

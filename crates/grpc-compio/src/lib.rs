@@ -35,10 +35,34 @@
 //!
 //! | Span | Level | Fields |
 //! |---|---|---|
-//! | `grpc.server` | `INFO` | `rpc.service`, `rpc.method`, `rpc.call_type`, `peer`, then `grpc.code`, `duration_us` |
-//! | `grpc.client` | `INFO` | `rpc.service`, `rpc.method`, `rpc.call_type`, `target`, `peer`, then `grpc.code`, `duration_us` |
+//! | `grpc.server` | `INFO` | `otel.name`, `otel.kind`, `rpc.system`, `rpc.service`, `rpc.method`, `rpc.call_type`, `peer`, then `grpc.code`, `duration_us`, `otel.status_code`, `otel.status_description` |
+//! | `grpc.client` | `INFO` | `otel.name`, `otel.kind`, `rpc.system`, `rpc.service`, `rpc.method`, `rpc.call_type`, `target`, `peer`, then `grpc.code`, `duration_us`, `retry_delay_us`, `otel.status_code`, `otel.status_description` |
+//! | `grpc.client.attempt` | `INFO` | `otel.name`, `previous-rpc-attempts`, `transparent-retry`, then `peer`, `grpc.code`, `otel.status_code`, `otel.status_description` |
 //! | `grpc.server.connection` | `DEBUG` | `peer`, `local` |
 //! | `grpc.client.connection` | `DEBUG` | `target`, then `peer` |
+//!
+//! - **OpenTelemetry (gRFC A72).** Call and attempt spans carry A72's
+//!   names in `otel.name` (`Sent.`, `Attempt.` and `Recv.` followed by
+//!   `package.Service.Method`), `otel.kind` (`client`, `server`),
+//!   `rpc.system = "grpc"` and, when the call doesn't end OK,
+//!   `otel.status_code = "error"` with the status message in
+//!   `otel.status_description`: `tracing-opentelemetry` reads these as the
+//!   OpenTelemetry span's name, kind and status. Messages are `DEBUG`
+//!   events, `Outbound message` and `Inbound message`, with `sequence-id`
+//!   (from 0 each way), `message-size` and, for a compressed message,
+//!   `message-size-compressed`: on the attempt span on the client, on the
+//!   call span on the server. So a complete A72 trace needs `debug` for
+//!   the `grpc_compio` target. A [`TracePropagator`](service::TracePropagator)
+//!   (`grpc-compio-otel`'s `OtelPropagator`) carries the context across
+//!   the wire: set it with
+//!   [`Endpoint::trace_propagator`](client::Endpoint::trace_propagator) and
+//!   [`Server::trace_propagator`](server::Server::trace_propagator).
+//! - **Attempts.** Each attempt of a client call (the first, each retry,
+//!   each hedge, each transparent retry) has a `grpc.client.attempt` span
+//!   under the call's; its pick and connection events nest under it, with
+//!   `Delayed LB pick complete` and `Delayed name resolution complete`
+//!   (`DEBUG`) when it waited. (A72 puts the latter on the call span.)
+//!   `retry_delay_us` is the time the call spent with no attempt in flight.
 //!
 //! - **Call spans.** One per call, on each side. `rpc.service` and
 //!   `rpc.method` split the path `/package.Service/Method`;
