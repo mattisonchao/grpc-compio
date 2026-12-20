@@ -859,4 +859,58 @@ mod tests {
         let prefixed = Prefixed::new(Bytes::new(), Broken::Closes);
         assert!(!prefixed.is_write_vectored());
     }
+
+    /// Takes nothing on its first write (asking to be polled again), then
+    /// answers the CONNECT.
+    struct Slow {
+        waited: bool,
+        answer: &'static [u8],
+    }
+
+    impl AsyncWrite for Slow {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            if !std::mem::replace(&mut self.waited, true) {
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncRead for Slow {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            let answer = std::mem::take(&mut self.answer);
+            buf.put_slice(answer);
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[test]
+    fn a_connection_not_ready_to_write_is_waited_for() {
+        crate::rt::test(|| async {
+            let proxy = Proxy::new("proxy:1").unwrap();
+            let mut io = Slow {
+                waited: false,
+                answer: b"HTTP/1.1 200 OK\r\n\r\nrest",
+            };
+            let rest = tunnel(&mut io, &proxy, "server", 443).await.unwrap();
+            assert_eq!(rest, Bytes::from_static(b"rest"));
+        });
+    }
 }

@@ -316,3 +316,73 @@ async fn hint_call_on(channel: &Channel) {
     stream.close_send();
     while stream.message().await.unwrap().is_some() {}
 }
+
+/// A channel shows where it goes: its one endpoint, its endpoints, or its
+/// resolver's template; shutting it down twice is harmless.
+#[test]
+fn channels_show_where_they_go() {
+    let one = Channel::from_endpoint(Endpoint::from_static("http://10.0.0.1:1"));
+    assert_eq!(
+        format!("{one:?}"),
+        r#"Channel { uri: http://10.0.0.1:1/, policy: PickFirst, connected: false }"#
+    );
+    one.shutdown();
+    one.shutdown();
+    let list = Channel::balance_list([
+        Endpoint::from_static("http://10.0.0.1:1"),
+        Endpoint::from_static("http://10.0.0.2:2"),
+    ]);
+    assert!(
+        format!("{list:?}")
+            .starts_with("Channel { endpoints: [http://10.0.0.1:1/, http://10.0.0.2:2/]"),
+        "{list:?}"
+    );
+    let resolved = Channel::balance_with(
+        Endpoint::from_static("http://10.0.0.3:3"),
+        StaticResolver::new([]),
+        Policy::RoundRobin,
+    );
+    assert!(
+        format!("{resolved:?}").starts_with("Channel { template: http://10.0.0.3:3/"),
+        "{resolved:?}"
+    );
+}
+
+/// Window sizes of `None` keep the defaults.
+#[test]
+fn unset_window_sizes_keep_the_defaults() {
+    let default = format!("{:?}", Endpoint::from_static("http://10.0.0.1:1"));
+    let unset = Endpoint::from_static("http://10.0.0.1:1")
+        .initial_stream_window_size(None)
+        .initial_connection_window_size(None);
+    assert_eq!(format!("{unset:?}"), default);
+}
+
+/// An endpoint named by host name is looked up when dialed; one whose name
+/// doesn't resolve fails its calls UNAVAILABLE, saying so.
+#[test]
+fn endpoints_by_host_name() {
+    rt::test(|| async {
+        let server = hinting().await;
+        let by_name = Endpoint::from_shared(format!("http://localhost:{}", server.addr.port()))
+            .unwrap()
+            .connect_lazy();
+        hint_call_on(&by_name).await;
+        by_name.shutdown();
+        server.shutdown().await;
+
+        let nowhere = Endpoint::from_static("http://no-such-host.invalid:1").connect_lazy();
+        let status = match nowhere.call(&path("Hint"), Request::new(()), 1024).await {
+            Ok(_) => panic!("opened a call to nowhere"),
+            Err(status) => status,
+        };
+        assert_eq!(status.code(), Code::Unavailable, "{status:?}");
+        assert!(
+            status
+                .message()
+                .contains("resolve http://no-such-host.invalid:1/: "),
+            "{status:?}"
+        );
+        nowhere.shutdown();
+    });
+}

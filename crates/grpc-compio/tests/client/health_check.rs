@@ -115,6 +115,17 @@ fn a_serving_backend_takes_calls() {
         check(&channel).await.unwrap();
         // `HealthCheckRequest { service: "svc" }`.
         assert_eq!(seen.messages(), [Bytes::from_static(b"\x0a\x03svc")]);
+        // Closing the channel closes the connection, and stops the watch.
+        channel.close();
+        let mut idle = false;
+        for _ in 0..500 {
+            if channel.state(false) == ConnectivityState::Idle {
+                idle = true;
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(idle, "{:?}", channel.state(false));
         channel.shutdown();
         server.shutdown().await;
     });

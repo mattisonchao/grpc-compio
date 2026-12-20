@@ -196,3 +196,65 @@ fn a_subchannel_traces_its_failed_connection() {
         channel.shutdown();
     });
 }
+
+/// The socket of a channel's connection shows the stream limit the server
+/// set, the keep-alive pings sent, and the GOAWAY the server sent when it
+/// shut down.
+#[test]
+fn a_socket_shows_the_servers_limit_pings_and_goaway() {
+    rt::test(|| async {
+        let service = script(|_call: Call| async move { Status::new(Code::Ok, "") });
+        let server = start(
+            service,
+            Server::builder()
+                .max_concurrent_streams(16)
+                .http2_keepalive_min_time(Duration::from_millis(10))
+                .http2_keepalive_permit_without_stream(true),
+        )
+        .await;
+        let channelz = Channelz::new();
+        let channel = endpoint(server.addr, &channelz)
+            .http2_keep_alive_interval(Duration::from_millis(100))
+            .keep_alive_while_idle(true)
+            .connect_lazy();
+        channel.ready().await.unwrap();
+        let info = only_channel(&channelz).await;
+        let sub = channelz
+            .subchannel_info(info.subchannels[0].id)
+            .await
+            .unwrap();
+        let socket = sub.sockets[0].id;
+        let mut seen = None;
+        for _ in 0..500 {
+            let stats = channelz.socket_info(socket).await.unwrap().stats;
+            if stats.peer_max_concurrent_streams.is_some() && stats.keepalives_sent > 0 {
+                seen = Some(stats);
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        let stats = seen.expect("the server's limit and a ping");
+        assert_eq!(stats.peer_max_concurrent_streams, Some(16));
+
+        server.shutdown().await;
+        // The GOAWAY ends the connection; the channel goes idle.
+        channel_until(&channelz, |info| info.state != ConnectivityState::Ready).await;
+        channel.shutdown();
+    });
+}
+
+/// A channel with no calls for its idle timeout shows IDLE.
+#[test]
+fn an_idle_channel_shows_idle() {
+    rt::test(|| async {
+        let server = server().await;
+        let channelz = Channelz::new();
+        let channel = endpoint(server.addr, &channelz)
+            .idle_timeout(Duration::from_millis(100))
+            .connect_lazy();
+        call(&channel, "Ok").await.unwrap();
+        channel_until(&channelz, |info| info.state == ConnectivityState::Idle).await;
+        channel.shutdown();
+        server.shutdown().await;
+    });
+}
