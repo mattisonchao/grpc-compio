@@ -82,6 +82,28 @@ Client rules:
 - The TLS server name and `:authority` stay the server's real name, not `core-K`. Check your library; set an override if it would use the CONNECT target.
 - Steer only to a server that sent you a hint. A server without core routing doesn't understand `CONNECT`.
 
+## HTTP/3: connection IDs that name the core
+
+`CONNECT` can't come before QUIC, so on HTTP/3 the connection ID carries the core. A per-core HTTP/3 server runs one UDP socket per core on one port (`SO_REUSEPORT`). Every connection ID it issues has this fixed 8-byte layout, after the QUIC-LB draft's plaintext one:
+
+| Bytes | Value |
+|---|---|
+| 0 | `0x47`: config marker `0b010` in the top 3 bits, then the length of the rest (7) |
+| 1-2 | the core, u16, big endian |
+| 3-7 | random |
+
+On Linux, a classic BPF program on the sockets' reuseport group (`SO_ATTACH_REUSEPORT_CBPF`, no privileges needed) reads each datagram's destination connection ID and returns the core in it as the socket index. The sockets join the group in core order, so index K is core K.
+
+- **Short header** (first bit 0): the DCID starts at byte 1.
+- **Long header** (first bit 1): the DCID length is byte 5 and the DCID starts at byte 6. Only a length of 8 matches.
+- **Anything else:** a DCID without `0x47`, the wrong length, a core past the server's count, or a datagram too short for its header. The program returns an index past the group's end, so the kernel uses its usual 4-tuple hash. Such datagrams are never dropped.
+
+The core travels in the connection ID, not the client's address, so a connection stays on its core when the client's address changes (NAT rebinding, migration). Without the program (other systems, a failed attach), every datagram is hashed, and a client whose address changes can lose its connection.
+
+To steer a new connection to core K, a client picks its first Initial's destination connection ID in the same layout: `0x47`, K as two big-endian bytes, then 5 random bytes. The server's handshake then hands out IDs that name K. A client that doesn't steer works as on HTTP/2: its random Initial ID is hashed to some core, and its calls hop. A random ID that happens to match the layout is harmless: every packet of that handshake carries the same ID, so they all reach the same core.
+
+The hint is the same on HTTP/3: `compio-owner-core` in the response headers (or the Trailers-Only frame). A call on a connection steered to its owner core carries no hint.
+
 ## Client recipes
 
 The snippets show the moving parts. A real client keeps one connection (or a few) per core it has learned, opens them lazily, and sends a call on the ordinary connection while its core's connection is opening.
