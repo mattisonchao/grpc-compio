@@ -2688,6 +2688,7 @@ impl grpc_compio::server::Router
 pub fn grpc_compio::server::Router::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, core::option::Option<S>) -> Self
 pub fn grpc_compio::server::Router::add_routes(self, grpc_compio::server::Routes) -> Self
 pub fn grpc_compio::server::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
+pub fn grpc_compio::server::Router::add_service_for_host<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, impl core::convert::Into<alloc::string::String>, S) -> Self
 pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
@@ -2739,6 +2740,7 @@ pub fn grpc_compio::server::Server::accept_http1(self, bool) -> Self
 pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_routes(&mut self, grpc_compio::server::Routes) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::add_service_for_host<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, impl core::convert::Into<alloc::string::String>, S) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
 pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
@@ -3189,6 +3191,7 @@ impl grpc_compio::server::Router
 pub fn grpc_compio::server::Router::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, core::option::Option<S>) -> Self
 pub fn grpc_compio::server::Router::add_routes(self, grpc_compio::server::Routes) -> Self
 pub fn grpc_compio::server::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
+pub fn grpc_compio::server::Router::add_service_for_host<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, impl core::convert::Into<alloc::string::String>, S) -> Self
 pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
@@ -3240,6 +3243,7 @@ pub fn grpc_compio::server::Server::accept_http1(self, bool) -> Self
 pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_routes(&mut self, grpc_compio::server::Routes) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::add_service_for_host<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, impl core::convert::Into<alloc::string::String>, S) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
 pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
@@ -3550,6 +3554,7 @@ pub fn grpc_compio::server::Server::accept_http1(self, bool) -> Self
 pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_routes(&mut self, grpc_compio::server::Routes) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::add_service_for_host<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, impl core::convert::Into<alloc::string::String>, S) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
 pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self

@@ -17,6 +17,7 @@ mod connection_scaling;
 mod decode_errors;
 mod gate;
 mod handler_panic;
+mod host_services;
 mod interceptor;
 mod layers;
 mod observer;

@@ -59,14 +59,7 @@ impl Call {
     /// The authority the client named: HTTP/2's or HTTP/3's `:authority`, or
     /// the `host` header when the request has none, as grpc-go reads it.
     pub fn authority(&self) -> Option<&str> {
-        match self.head.uri.authority() {
-            Some(authority) => Some(authority.as_str()),
-            None => self
-                .head
-                .headers
-                .get(http::header::HOST)
-                .and_then(|host| host.to_str().ok()),
-        }
+        super::builder::authority_of(&self.head)
     }
 
     /// The request URI, as the server read it from the pseudo-headers.

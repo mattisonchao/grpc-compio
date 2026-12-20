@@ -830,6 +830,16 @@ impl Server {
         self.router().add_service(service)
     }
 
+    /// Adds a service for calls to `host` only and returns a router: see
+    /// [`Router::add_service_for_host`].
+    pub fn add_service_for_host<S: NamedService + Service>(
+        &mut self,
+        host: impl Into<String>,
+        service: S,
+    ) -> Router {
+        self.router().add_service_for_host(host, service)
+    }
+
     /// Adds `service` if it is `Some`, as tonic's, and returns a router
     /// either way.
     pub fn add_optional_service<S: NamedService + Service>(
@@ -975,6 +985,9 @@ impl Server {
 #[derive(Default, Clone)]
 pub(super) struct CoreRoutes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
+    /// Services for one `:authority` only, which take its calls before
+    /// `services` (gRPC C++'s `RegisterService(host, service)`).
+    hosts: HashMap<String, HashMap<&'static str, Rc<dyn DynService>>>,
     /// Takes the calls no service in `services` serves.
     fallback: Option<Rc<dyn DynService>>,
     pub(super) observer: Observer,
@@ -1044,10 +1057,17 @@ impl CoreRoutes {
         }
     }
 
-    /// The service of a `/package.Service/Method` path, else the fallback.
-    fn route(&self, path: &str) -> Option<&Rc<dyn DynService>> {
-        split_path(path)
-            .and_then(|(name, _)| self.services.get(name))
+    /// The service of a `/package.Service/Method` path: the one added for
+    /// the call's `authority` if any, else the one added for every host,
+    /// else the fallback.
+    fn route(&self, authority: Option<&str>, path: &str) -> Option<&Rc<dyn DynService>> {
+        let name = split_path(path).map(|(name, _)| name);
+        let for_host = || {
+            let services = self.hosts.get(authority?)?;
+            services.get(name?)
+        };
+        for_host()
+            .or_else(|| self.services.get(name?))
             .or(self.fallback.as_ref())
     }
 }
@@ -1063,9 +1083,21 @@ impl fmt::Debug for Router {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut names: Vec<_> = self.routes.services.keys().collect();
         names.sort();
+        let mut hosts: Vec<_> = self
+            .routes
+            .hosts
+            .iter()
+            .map(|(host, services)| {
+                let mut names: Vec<_> = services.keys().collect();
+                names.sort();
+                (host, names)
+            })
+            .collect();
+        hosts.sort();
         f.debug_struct("Router")
             .field("config", &self.config)
             .field("services", &names)
+            .field("hosts", &hosts)
             .field("fallback", &self.routes.fallback.is_some())
             .finish()
     }
@@ -1076,6 +1108,47 @@ impl Router {
     /// earlier one.
     pub fn add_service<S: NamedService + Service>(mut self, service: S) -> Self {
         self.routes.services.insert(S::NAME, Rc::new(service));
+        self
+    }
+
+    /// Adds a service for the calls whose `:authority` (`Host` over
+    /// HTTP/1.1) is `host`, exactly as the client sent it (with its port, if
+    /// it sent one), as gRPC C++'s `ServerBuilder::RegisterService(host,
+    /// service)`. A call goes to the service added for its host if there is
+    /// one, else to the one added with [`add_service`](Self::add_service),
+    /// else to the [`fallback`](Self::fallback), else it fails
+    /// `Unimplemented`. One name may be added for several hosts; a later
+    /// service with the same name and host replaces an earlier one.
+    ///
+    /// ```
+    /// use grpc_compio::Status;
+    /// use grpc_compio::server::{Call, NamedService, Server, Service};
+    ///
+    /// struct Greeter(&'static str);
+    ///
+    /// impl NamedService for Greeter {
+    ///     const NAME: &'static str = "helloworld.Greeter";
+    /// }
+    ///
+    /// impl Service for Greeter {
+    ///     async fn call(&self, _call: Call) -> Status {
+    ///         Status::unimplemented(self.0)
+    ///     }
+    /// }
+    ///
+    /// // Calls to `beta.example.com` reach the beta; every other host the
+    /// // stable one.
+    /// let router = Server::builder()
+    ///     .add_service(Greeter("stable"))
+    ///     .add_service_for_host("beta.example.com", Greeter("beta"));
+    /// ```
+    pub fn add_service_for_host<S: NamedService + Service>(
+        mut self,
+        host: impl Into<String>,
+        service: S,
+    ) -> Self {
+        let services = self.routes.hosts.entry(host.into()).or_default();
+        services.insert(S::NAME, Rc::new(service));
         self
     }
 
@@ -1363,7 +1436,7 @@ pub(super) fn refuse_call<S: ServerStream>(
 ) {
     let path = head.uri.path();
     let call_type = routes
-        .route(path)
+        .route(authority_of(&head), path)
         .and_then(|service| service.call_type(path));
     let observed = routes.observer.start(&mut head, call_type, None, None);
     let mut no_metadata = HeaderMap::new();
@@ -1435,7 +1508,7 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         }
     };
     let path = head.uri.path();
-    let service = routes.route(path).cloned();
+    let service = routes.route(authority_of(&head), path).cloned();
     let call_type = service.as_ref().and_then(|service| service.call_type(path));
     let peer = head
         .extensions
@@ -1515,6 +1588,18 @@ fn service_name(path: &str) -> &str {
 /// `/package.Service/Method` as (`package.Service`, `Method`).
 fn split_path(path: &str) -> Option<(&str, &str)> {
     path.strip_prefix('/')?.rsplit_once('/')
+}
+
+/// The call's `:authority`, or its `Host` header (HTTP/1.1), as
+/// [`Call::authority`] reads it.
+pub(super) fn authority_of(head: &http::request::Parts) -> Option<&str> {
+    match head.uri.authority() {
+        Some(authority) => Some(authority.as_str()),
+        None => head
+            .headers
+            .get(http::header::HOST)
+            .and_then(|host| host.to_str().ok()),
+    }
 }
 
 /// Where a call goes: its service, the layers before it, and its kind.
@@ -1617,20 +1702,66 @@ mod tests {
         }
         let mut routes = CoreRoutes::default();
         routes.services.insert("pkg.Echo", Rc::new(Echo));
-        assert!(routes.route("/pkg.Echo/Say").is_some());
-        assert!(routes.route("/pkg.Echo/").is_some());
-        assert!(routes.route("/pkg.Other/Say").is_none());
-        assert!(routes.route("pkg.Echo/Say").is_none());
-        assert!(routes.route("/x").is_none());
+        assert!(routes.route(None, "/pkg.Echo/Say").is_some());
+        assert!(routes.route(None, "/pkg.Echo/").is_some());
+        assert!(routes.route(None, "/pkg.Other/Say").is_none());
+        assert!(routes.route(None, "pkg.Echo/Say").is_none());
+        assert!(routes.route(None, "/x").is_none());
         assert_eq!(service_name("/pkg.Echo/Say"), "pkg.Echo");
         assert_eq!(service_name("/x"), "/x");
 
         // A fallback takes what no service does, malformed paths included.
         let echo: Rc<dyn DynService> = Rc::new(Echo);
         routes.fallback = Some(echo.clone());
-        assert!(!Rc::ptr_eq(routes.route("/pkg.Echo/Say").unwrap(), &echo));
-        assert!(Rc::ptr_eq(routes.route("/pkg.Other/Say").unwrap(), &echo));
-        assert!(Rc::ptr_eq(routes.route("/x").unwrap(), &echo));
+        assert!(!Rc::ptr_eq(
+            routes.route(None, "/pkg.Echo/Say").unwrap(),
+            &echo
+        ));
+        assert!(Rc::ptr_eq(
+            routes.route(None, "/pkg.Other/Say").unwrap(),
+            &echo
+        ));
+        assert!(Rc::ptr_eq(routes.route(None, "/x").unwrap(), &echo));
+    }
+
+    #[test]
+    fn routes_by_host_before_the_host_less_services() {
+        struct Echo;
+        impl Service for Echo {
+            async fn call(&self, _call: Call) -> Status {
+                Status::ok("")
+            }
+        }
+        let mut routes = CoreRoutes::default();
+        let any: Rc<dyn DynService> = Rc::new(Echo);
+        let beta: Rc<dyn DynService> = Rc::new(Echo);
+        routes.services.insert("pkg.Echo", any.clone());
+        routes
+            .hosts
+            .entry("beta.example:443".into())
+            .or_default()
+            .insert("pkg.Echo", beta.clone());
+        let at = |authority, path| routes.route(authority, path).cloned();
+        assert!(Rc::ptr_eq(
+            &at(Some("beta.example:443"), "/pkg.Echo/Say").unwrap(),
+            &beta
+        ));
+        // Exactly the authority: another port, or none, is another host.
+        assert!(Rc::ptr_eq(
+            &at(Some("beta.example"), "/pkg.Echo/Say").unwrap(),
+            &any
+        ));
+        assert!(Rc::ptr_eq(&at(None, "/pkg.Echo/Say").unwrap(), &any));
+        // The host has no such service: the host-less one, if any.
+        assert!(at(Some("beta.example:443"), "/pkg.Other/Say").is_none());
+        assert!(at(Some("beta.example:443"), "/x").is_none());
+        routes.services.clear();
+        let at = |authority, path| routes.route(authority, path).cloned();
+        assert!(at(Some("other.example"), "/pkg.Echo/Say").is_none());
+        assert!(Rc::ptr_eq(
+            &at(Some("beta.example:443"), "/pkg.Echo/Say").unwrap(),
+            &beta
+        ));
     }
 
     #[test]
@@ -1674,5 +1805,13 @@ mod tests {
         assert!(none.routes.services.is_empty());
         let some = none.add_optional_service(Some(Echo));
         assert!(some.routes.services.contains_key("pkg.Echo"));
+        let hosted = some
+            .add_service_for_host("b.example", Echo)
+            .add_service_for_host("a.example", Echo);
+        let debug = format!("{hosted:?}");
+        assert!(
+            debug.contains(r#"hosts: [("a.example", ["pkg.Echo"]), ("b.example", ["pkg.Echo"])]"#),
+            "{debug}"
+        );
     }
 }
