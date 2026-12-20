@@ -36,6 +36,19 @@ fn status(name: &str) -> (&'static str, &str) {
     ("grpc.status", name)
 }
 
+/// Waits until the counter `name` with `attributes` reaches `at_least`:
+/// a state the server reports, not a guess at how long it takes to get
+/// there on a loaded machine.
+async fn until(metrics: &Metrics, name: &str, attributes: &[(&str, &str)], at_least: u64) {
+    rt::timeout(Duration::from_secs(30), async {
+        while metrics.counter(name, attributes) < at_least {
+            rt::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{name} {attributes:?} never reached {at_least}"));
+}
+
 #[test]
 fn unary_ok_and_error() {
     rt::test(|| async {
@@ -270,24 +283,24 @@ fn overload_protection_is_counted() {
     rt::test(|| async {
         let metrics = Metrics::new();
         let server = Server::builder()
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(30))
             .max_connections(1)
             .concurrency_limit_per_connection(1)
             .queue_limit_per_connection(1);
         let server = serve(&metrics, server).await;
         let c = client(server.addr);
-        // Runs until its own 150 ms deadline ends it. The queued call waits
-        // behind it, well within the server's 2 s timeout, so a slow
-        // machine doesn't turn it into DEADLINE_EXCEEDED.
+        // Holds the connection's only slot until its own 2 s deadline ends
+        // it: room for the steps below on a loaded machine. The queued call
+        // waits behind it, well within the server's 30 s timeout.
         let sleeping = {
             let c = c.clone();
             rt::spawn(async move {
                 let mut req = Request::new(num(0));
-                req.set_timeout(Duration::from_millis(150));
+                req.set_timeout(Duration::from_secs(2));
                 c.unary(req, "/test.Svc/Sleep", Codec::default()).await
             })
         };
-        rt::sleep(Duration::from_millis(20)).await;
+        until(&metrics, STARTED, &[method("test.Svc/Sleep")], 1).await;
         // Waits behind it, then runs.
         let queued = {
             let c = c.clone();
@@ -296,7 +309,7 @@ fn overload_protection_is_counted() {
                     .await
             })
         };
-        rt::sleep(Duration::from_millis(20)).await;
+        until(&metrics, "grpc_compio.server.call.queued", &[], 1).await;
         // Finds the queue full.
         let shed = c
             .unary(Request::new(num(2)), "/test.Svc/Echo", Codec::default())
@@ -337,35 +350,37 @@ fn queued_calls_the_client_cancels_are_counted() {
     rt::test(|| async {
         let metrics = Metrics::new();
         let server = Server::builder()
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(30))
             .concurrency_limit_per_connection(1);
         let server = serve(&metrics, server).await;
         let c = client(server.addr);
-        // Holds the connection's only slot for 300 ms.
+        // Holds the connection's only slot until its own 2 s deadline.
         let sleeping = {
             let c = c.clone();
             rt::spawn(async move {
                 let mut req = Request::new(num(0));
-                req.set_timeout(Duration::from_millis(300));
+                req.set_timeout(Duration::from_secs(2));
                 c.unary(req, "/test.Svc/Sleep", Codec::default()).await
             })
         };
-        rt::sleep(Duration::from_millis(20)).await;
-        // Waits behind it; dropped after 50 ms, which resets it.
-        let dropped = rt::timeout(
-            Duration::from_millis(50),
-            c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default()),
-        )
-        .await;
-        assert!(dropped.is_err(), "the queued call was still waiting");
+        until(&metrics, STARTED, &[method("test.Svc/Sleep")], 1).await;
+        // Waits behind it; once the server has queued it, the client drops
+        // it, which resets it.
+        let mut waiting = {
+            let c = c.clone();
+            rt::spawn(async move {
+                c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+                    .await
+            })
+        };
+        until(&metrics, "grpc_compio.server.call.queued", &[], 1).await;
+        assert!(
+            futures_util::FutureExt::now_or_never(&mut waiting).is_none(),
+            "the queued call was still waiting"
+        );
+        drop(waiting);
         let cancelled = "grpc_compio.server.call.queued_cancelled";
-        rt::timeout(Duration::from_secs(5), async {
-            while metrics.counter(cancelled, &[]) == 0 {
-                rt::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("the cancel is counted");
+        until(&metrics, cancelled, &[], 1).await;
         assert_eq!(metrics.counter(cancelled, &[]), 1);
         assert_eq!(metrics.unit(cancelled), "{call}");
         assert_eq!(metrics.counter("grpc_compio.server.call.queued", &[]), 1);
