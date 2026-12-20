@@ -205,7 +205,7 @@ pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::with_interc
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
 pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: grpc_compio_channelz::pb::channelz_server::Channelz> grpc_compio::server::Service for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
-pub async fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub async fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
 impl<T> core::clone::Clone for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
 pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::clone(&self) -> Self
@@ -973,7 +973,7 @@ pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::with_interc
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
 pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: grpc_compio_channelz::pb::channelz_server::Channelz> grpc_compio::server::Service for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
-pub async fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub async fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
 impl<T> core::clone::Clone for grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>
 pub fn grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::clone(&self) -> Self

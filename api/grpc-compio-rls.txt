@@ -100,7 +100,7 @@ pub fn grpc_compio_rls::pb::route_lookup_service_server::RouteLookupServiceServe
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_rls::pb::route_lookup_service_server::RouteLookupServiceServer<T>
 pub fn grpc_compio_rls::pb::route_lookup_service_server::RouteLookupServiceServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: grpc_compio_rls::pb::route_lookup_service_server::RouteLookupService> grpc_compio::server::Service for grpc_compio_rls::pb::route_lookup_service_server::RouteLookupServiceServer<T>
-pub async fn grpc_compio_rls::pb::route_lookup_service_server::RouteLookupServiceServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub async fn grpc_compio_rls::pb::route_lookup_service_server::RouteLookupServiceServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_rls::pb::route_lookup_service_server::RouteLookupServiceServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
 impl<T> core::clone::Clone for grpc_compio_rls::pb::route_lookup_service_server::RouteLookupServiceServer<T>
 pub fn grpc_compio_rls::pb::route_lookup_service_server::RouteLookupServiceServer<T>::clone(&self) -> Self

@@ -97,7 +97,7 @@ pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::Op
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService> grpc_compio::server::Service for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
-pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
 impl<T> core::clone::Clone for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::clone(&self) -> Self
@@ -155,7 +155,7 @@ pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::Op
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaService> grpc_compio::server::Service for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
-pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
 impl<T> core::clone::Clone for grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_server::OpenRcaServiceServer<T>::clone(&self) -> Self
@@ -231,7 +231,7 @@ pub fn grpc_compio_orca::BackendMetrics<S>::fmt(&self, &mut core::fmt::Formatter
 impl<S: grpc_compio::server::NamedService> grpc_compio::server::NamedService for grpc_compio_orca::BackendMetrics<S>
 pub const grpc_compio_orca::BackendMetrics<S>::NAME: &'static str
 impl<S: grpc_compio::server::Service> grpc_compio::server::Service for grpc_compio_orca::BackendMetrics<S>
-pub async fn grpc_compio_orca::BackendMetrics<S>::call(&self, grpc_compio::server::Call) -> grpc_compio::status::Status
+pub async fn grpc_compio_orca::BackendMetrics<S>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
 pub fn grpc_compio_orca::BackendMetrics<S>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
 pub struct grpc_compio_orca::CallMetricRecorder
 impl grpc_compio_orca::CallMetricRecorder
