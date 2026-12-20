@@ -20,6 +20,8 @@ pub(crate) struct Activity {
     active: Cell<usize>,
     /// Calls ever started: if it moved, the channel wasn't idle.
     started: Cell<u64>,
+    /// When the last call in progress ended, leaving none.
+    quiet_since: Cell<Option<Instant>>,
 }
 
 impl Activity {
@@ -41,6 +43,15 @@ impl Activity {
     fn started(&self) -> u64 {
         self.started.get()
     }
+
+    /// The last call in progress ended at `now`.
+    pub(crate) fn quiet_at(&self, now: Instant) {
+        self.quiet_since.set(Some(now));
+    }
+
+    fn quiet_since(&self) -> Option<Instant> {
+        self.quiet_since.get()
+    }
 }
 
 /// One call in progress on a channel.
@@ -51,6 +62,9 @@ impl Drop for ActiveCall {
     fn drop(&mut self) {
         let active = &self.0.active;
         active.set(active.get().saturating_sub(1));
+        if active.get() == 0 {
+            self.0.quiet_at(crate::rt::now());
+        }
     }
 }
 
@@ -98,10 +112,10 @@ impl IdleTimer {
         if self.idle { None } else { self.deadline }
     }
 
-    /// The deadline came: idle if no call is in progress and none started
-    /// during the last timeout. Otherwise the timer looks again a timeout
-    /// after now (a call that is still running keeps it waiting, and its
-    /// end starts the countdown on the next look).
+    /// The deadline came: idle if no call is in progress, none started
+    /// since the last look, and the last one ended a whole timeout ago.
+    /// Otherwise the timer looks again a timeout after the last call ended,
+    /// or, while one runs or one started since, a timeout after now.
     pub(crate) fn on_timer(&mut self, now: Instant, activity: &Activity) -> IdleAction {
         let Some(timeout) = self.timeout else {
             return IdleAction::Wait;
@@ -110,9 +124,21 @@ impl IdleTimer {
             return IdleAction::Wait;
         }
         let started = activity.started();
-        let quiet = activity.active() == 0 && started == self.seen_started;
+        let moved = started != self.seen_started;
         self.seen_started = started;
-        if quiet {
+        if activity.active() > 0 {
+            self.deadline = Some(now + timeout);
+            return IdleAction::Wait;
+        }
+        // Counted from when the last call ended, not from the look that
+        // found it ended.
+        if let Some(at) = activity.quiet_since().map(|since| since + timeout)
+            && at > now
+        {
+            self.deadline = Some(at);
+            return IdleAction::Wait;
+        }
+        if !moved {
             self.idle = true;
             self.deadline = None;
             return IdleAction::EnterIdle;
@@ -187,6 +213,26 @@ mod tests {
         assert_eq!(timer.on_timer(t0 + MIN, &activity), IdleAction::Wait);
         assert_eq!(
             timer.on_timer(t0 + 2 * MIN, &activity),
+            IdleAction::EnterIdle
+        );
+    }
+
+    #[test]
+    fn the_countdown_runs_from_when_the_last_call_ended() {
+        let t0 = Instant::now();
+        let activity = Activity::new();
+        let mut timer = IdleTimer::new(Some(MIN), t0);
+        let call = activity.call_started();
+        assert_eq!(timer.on_timer(t0 + MIN, &activity), IdleAction::Wait);
+        drop(call);
+        // The call ended a quarter timeout after that look: the next look,
+        // a timeout after it, waits for the rest of the timeout.
+        let ended = t0 + MIN + MIN / 4;
+        activity.quiet_at(ended);
+        assert_eq!(timer.on_timer(t0 + 2 * MIN, &activity), IdleAction::Wait);
+        assert_eq!(timer.poll_timeout(), Some(ended + MIN));
+        assert_eq!(
+            timer.on_timer(ended + MIN, &activity),
             IdleAction::EnterIdle
         );
     }
