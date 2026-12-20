@@ -250,6 +250,23 @@ mod tests {
         );
     }
 
+    /// A call that started and ended a whole timeout ago, since the last
+    /// look, still counts as activity: the countdown starts again.
+    #[test]
+    fn a_call_since_the_last_look_restarts_the_countdown_even_long_done() {
+        let t0 = Instant::now();
+        let activity = Activity::new();
+        let mut timer = IdleTimer::new(Some(MIN), t0);
+        drop(activity.call_started());
+        activity.quiet_at(t0);
+        assert_eq!(timer.on_timer(t0 + MIN, &activity), IdleAction::Wait);
+        assert_eq!(timer.poll_timeout(), Some(t0 + 2 * MIN));
+        assert_eq!(
+            timer.on_timer(t0 + 2 * MIN, &activity),
+            IdleAction::EnterIdle
+        );
+    }
+
     #[test]
     fn no_timeout_never_idles() {
         let t0 = Instant::now();

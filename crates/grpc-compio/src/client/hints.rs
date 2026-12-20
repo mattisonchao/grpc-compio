@@ -194,6 +194,16 @@ mod tests {
         assert!(cache.peek(key(9_999 % 250)).is_some());
     }
 
+    /// The capacity is the bound it was made with, or last set to.
+    #[test]
+    fn capacity_is_the_bound_set() {
+        let mut cache = HintCache::new(4);
+        assert_eq!(cache.capacity(), 4);
+        cache.set_capacity(2);
+        assert_eq!(cache.capacity(), 2);
+        assert_eq!(HintCache::default().capacity(), DEFAULT_CAPACITY);
+    }
+
     #[test]
     fn zero_capacity_keeps_nothing() {
         let mut cache = HintCache::new(0);
@@ -216,6 +226,7 @@ mod tests {
             b"0x1",
             b"4294967296",
             b"a",
+            b"\xff",
         ] {
             assert_eq!(parse_owner_core(bad), None, "{bad:?}");
         }

@@ -557,3 +557,31 @@ fn a_call_failed_at_once_has_no_delay() {
     assert_eq!(fail_code(&out), Some(Code::Unavailable));
     assert_eq!(settled_stats(&a), stats(1, 0, 0, t1 - t0));
 }
+
+/// An overflow before the first attempt fails the call: it has no status
+/// of its own to fail with.
+#[test]
+fn a_buffer_overflow_before_any_attempt_fails_unavailable() {
+    let t0 = Instant::now();
+    let mut a = Attempts::new(retry(2));
+    let out = a.on_buffer_overflow(t0);
+    assert_eq!(
+        out,
+        [Action::Fail(Status::new(
+            Code::Unavailable,
+            "the call made no attempt"
+        ))]
+    );
+    assert!(a.is_settled());
+}
+
+/// `Action`s compare by kind and fields; failures by code and message.
+#[test]
+fn actions_compare_by_kind_and_failures_by_code_and_message() {
+    let fail = |code, message: &str| Action::Fail(Status::new(code, message.to_owned()));
+    assert_eq!(fail(Code::Internal, "x"), fail(Code::Internal, "x"));
+    assert_ne!(fail(Code::Internal, "x"), fail(Code::Internal, "y"));
+    assert_ne!(fail(Code::Internal, "x"), fail(Code::Unknown, "x"));
+    assert_ne!(fail(Code::Internal, "x"), Action::Commit { attempt: 0 });
+    assert_ne!(Action::Cancel { attempt: 0 }, Action::Commit { attempt: 0 });
+}
