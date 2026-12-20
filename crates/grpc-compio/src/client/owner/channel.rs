@@ -20,7 +20,7 @@ use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use http::uri::Authority;
 
@@ -41,6 +41,8 @@ use crate::client::resolver::{ResolvedEndpoint, ResolverUpdate};
 use crate::client::service_config::ServiceConfig;
 use crate::metadata::MetadataMap;
 use crate::metrics::{BACKEND_SERVICE, MetricsScope};
+
+use super::happy_eyeballs::CONNECTION_ATTEMPT_DELAY;
 
 /// What happened, as the channel's driver saw it.
 #[derive(Debug, Clone)]
@@ -243,6 +245,8 @@ pub(crate) struct ChannelOwner {
     out: Output,
     /// Where the policy records its metrics.
     metrics: MetricsScope,
+    /// pick_first's Happy Eyeballs connection attempt delay.
+    attempt_delay: Duration,
 }
 
 impl ChannelOwner {
@@ -278,6 +282,7 @@ impl ChannelOwner {
             rng,
             out: Output::default(),
             metrics: MetricsScope::disabled(),
+            attempt_delay: CONNECTION_ATTEMPT_DELAY,
         }
     }
 
@@ -299,10 +304,19 @@ impl ChannelOwner {
         self.lb = GracefulSwitch::new(self.context());
     }
 
+    /// Has pick_first wait `delay` before each next attempt of a Happy
+    /// Eyeballs pass. Called before the first event: the policy is built
+    /// anew.
+    pub(crate) fn set_attempt_delay(&mut self, delay: Duration) {
+        self.attempt_delay = delay;
+        self.lb = GracefulSwitch::new(self.context());
+    }
+
     /// What the policy is built with: a fresh seed, the waker, the metrics.
     fn context(&mut self) -> BuildContext {
         BuildContext::new(self.rng.next_u64(), self.waker.clone())
             .with_metrics(self.metrics.clone())
+            .with_attempt_delay(self.attempt_delay)
     }
 
     /// Whether its policy checks the health of its addresses.

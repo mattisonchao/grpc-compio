@@ -281,6 +281,10 @@ impl ChannelShared {
             if metrics.is_enabled() {
                 owner.set_metrics(metrics);
             }
+            let delay = defaults.happy_eyeballs_delay_value();
+            if delay != super::owner::happy_eyeballs::CONNECTION_ATTEMPT_DELAY {
+                owner.set_attempt_delay(delay);
+            }
         }
         *driver = Some(rt::spawn(run(
             owner,

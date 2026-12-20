@@ -1307,6 +1307,7 @@ pub fn grpc_compio::client::Endpoint::credentials(self, grpc_compio::credentials
 pub fn grpc_compio::client::Endpoint::dns_srv_queries(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::from_shared(impl core::convert::Into<bytes::bytes::Bytes>) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::from_static(&'static str) -> Self
+pub fn grpc_compio::client::Endpoint::happy_eyeballs_delay(self, core::time::Duration) -> Self
 pub fn grpc_compio::client::Endpoint::health_check_service<'a>(self, impl core::convert::Into<core::option::Option<&'a str>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -3448,6 +3449,7 @@ pub fn grpc_compio::client::Endpoint::credentials(self, grpc_compio::credentials
 pub fn grpc_compio::client::Endpoint::dns_srv_queries(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::from_shared(impl core::convert::Into<bytes::bytes::Bytes>) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::from_static(&'static str) -> Self
+pub fn grpc_compio::client::Endpoint::happy_eyeballs_delay(self, core::time::Duration) -> Self
 pub fn grpc_compio::client::Endpoint::health_check_service<'a>(self, impl core::convert::Into<core::option::Option<&'a str>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self

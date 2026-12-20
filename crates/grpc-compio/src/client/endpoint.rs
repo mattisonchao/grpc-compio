@@ -108,6 +108,8 @@ pub struct Endpoint {
     /// Run connections as a group (core-aware channels).
     connection_group: bool,
     tcp: TcpOptions,
+    /// Happy Eyeballs' connection attempt delay (gRFC A61).
+    happy_eyeballs_delay: Duration,
     /// The service whose health each connection checks (gRFC A17).
     health_check_service: Option<std::sync::Arc<str>>,
     proxy: super::proxy::ProxySetting,
@@ -200,6 +202,7 @@ impl Endpoint {
             max_connections: 1,
             connection_group: false,
             tcp: TcpOptions::default(),
+            happy_eyeballs_delay: super::owner::happy_eyeballs::CONNECTION_ATTEMPT_DELAY,
             health_check_service: None,
             proxy: super::proxy::ProxySetting::Env,
             backoff: BackoffConfig::default(),
@@ -686,6 +689,39 @@ impl Endpoint {
     pub fn local_address(mut self, address: impl Into<Option<IpAddr>>) -> Self {
         self.tcp.local_address = address.into();
         self
+    }
+
+    /// How long a connection attempt runs alone before the next address is
+    /// tried alongside it (Happy Eyeballs, RFC 8305 and gRFC A61): when the
+    /// endpoint's target resolves to several addresses, and between the
+    /// addresses of a balanced channel's `pick_first` policy. 250 ms by
+    /// default. As gRPC C++'s connection attempt delay
+    /// (`grpc.happy_eyeballs_connection_attempt_delay_ms`), it is clamped
+    /// to between 100 ms and 2 s.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use grpc_compio::client::Endpoint;
+    ///
+    /// let endpoint = Endpoint::from_static("http://backend.example:50051")
+    ///     .happy_eyeballs_delay(Duration::from_millis(100));
+    /// # drop(endpoint);
+    /// ```
+    pub fn happy_eyeballs_delay(mut self, delay: Duration) -> Self {
+        self.happy_eyeballs_delay = delay.clamp(
+            Self::MIN_HAPPY_EYEBALLS_DELAY,
+            Self::MAX_HAPPY_EYEBALLS_DELAY,
+        );
+        self
+    }
+
+    const MIN_HAPPY_EYEBALLS_DELAY: Duration = Duration::from_millis(100);
+    const MAX_HAPPY_EYEBALLS_DELAY: Duration = Duration::from_secs(2);
+
+    /// The Happy Eyeballs connection attempt delay.
+    pub(crate) fn happy_eyeballs_delay_value(&self) -> Duration {
+        self.happy_eyeballs_delay
     }
 
     /// The TCP options set on each connection.

@@ -5,8 +5,10 @@ use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 use std::task::{Context, Waker};
+use std::time::Duration;
 
 use super::OptionalLabels;
+use crate::client::owner::happy_eyeballs::CONNECTION_ATTEMPT_DELAY;
 use crate::metrics::MetricsScope;
 
 /// Asks the channel to run its policy again, from work the policy started
@@ -101,6 +103,9 @@ pub struct BuildContext {
     metrics: MetricsScope,
     locality: Option<Rc<str>>,
     labels: OptionalLabels,
+    /// pick_first's Happy Eyeballs connection attempt delay (the
+    /// endpoint's `happy_eyeballs_delay`).
+    attempt_delay: Duration,
 }
 
 impl BuildContext {
@@ -112,6 +117,7 @@ impl BuildContext {
             metrics: MetricsScope::disabled(),
             locality: None,
             labels: OptionalLabels::default(),
+            attempt_delay: CONNECTION_ATTEMPT_DELAY,
         }
     }
 
@@ -156,6 +162,18 @@ impl BuildContext {
     pub fn with_metrics(mut self, metrics: MetricsScope) -> Self {
         self.metrics = metrics;
         self
+    }
+
+    /// This context with pick_first waiting `delay` between the attempts
+    /// of a Happy Eyeballs pass.
+    pub(crate) fn with_attempt_delay(mut self, delay: Duration) -> Self {
+        self.attempt_delay = delay;
+        self
+    }
+
+    /// How long pick_first waits between the attempts of a pass.
+    pub(crate) fn attempt_delay(&self) -> Duration {
+        self.attempt_delay
     }
 
     /// This context for a policy balancing within `locality`.

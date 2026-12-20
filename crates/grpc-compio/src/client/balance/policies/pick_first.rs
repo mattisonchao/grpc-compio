@@ -16,7 +16,7 @@
 
 use std::any::Any;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
@@ -29,9 +29,7 @@ use super::{
     no_endpoints, publish_fixed,
 };
 use crate::Status;
-use crate::client::owner::happy_eyeballs::{
-    CONNECTION_ATTEMPT_DELAY, Family, Next, Race, interleave_by,
-};
+use crate::client::owner::happy_eyeballs::{Family, Next, Race, interleave_by};
 use crate::client::service_config::json::{self, Errors};
 use crate::metrics::{
     MetricsScope, PICK_FIRST_CONNECTION_ATTEMPTS_FAILED, PICK_FIRST_CONNECTION_ATTEMPTS_SUCCEEDED,
@@ -81,6 +79,7 @@ impl LbConfig for Config {
             failures: 0,
             rng: Rng::new(ctx.seed()),
             metrics: ctx.metrics().clone(),
+            attempt_delay: ctx.attempt_delay(),
         })
     }
 
@@ -105,6 +104,8 @@ struct PickFirst {
     rng: Rng,
     /// Where it records gRFC A78's pick_first metrics.
     metrics: MetricsScope,
+    /// How long an attempt of a pass runs alone before the next starts.
+    attempt_delay: Duration,
 }
 
 impl PickFirst {
@@ -120,7 +121,7 @@ impl PickFirst {
         if !self.failing {
             publish_fixed(SubchannelState::Connecting, out);
         }
-        let mut race = Race::new(self.endpoints.len(), CONNECTION_ATTEMPT_DELAY);
+        let mut race = Race::new(self.endpoints.len(), self.attempt_delay);
         let next = race.start(now);
         self.pass = Some(race);
         self.follow(next, now, out);
@@ -365,6 +366,19 @@ mod tests {
         assert_eq!(h.picked(), 2);
         h.set(1, SubchannelState::Ready);
         assert_eq!(h.picked(), 2);
+    }
+
+    #[test]
+    fn the_attempt_delay_comes_from_the_context() {
+        let ctx = BuildContext::detached(1).with_attempt_delay(ms(1000));
+        let mut h = Harness::with_context(PF, &ctx);
+        h.update(endpoints([1, 2])).unwrap();
+        assert_eq!(h.connects(), [1]);
+        h.set(1, SubchannelState::Connecting);
+        h.advance(ms(999));
+        assert!(h.connects().is_empty());
+        h.advance(ms(1));
+        assert_eq!(h.connects(), [2]);
     }
 
     #[test]

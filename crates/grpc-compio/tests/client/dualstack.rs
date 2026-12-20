@@ -321,6 +321,74 @@ fn pick_first_races_its_endpoints() {
     });
 }
 
+/// A channel whose endpoint sets `happy_eyeballs_delay`.
+fn channel_with_delay(endpoints: Vec<ResolvedEndpoint>, delay: Duration) -> Channel {
+    let feed = Feed::default();
+    feed.push(endpoints);
+    Channel::balanced(template().happy_eyeballs_delay(delay), feed).build()
+}
+
+#[test]
+fn the_attempt_delay_is_configurable() {
+    rt::test(|| async {
+        let quiet = silent(13, Family::V4).await.unwrap();
+        let server = backend(14, Family::V4).await.unwrap();
+        let quiet_addr = quiet.addr;
+        let delay = Duration::from_millis(900);
+        // Between the addresses of one endpoint...
+        let channel = channel_with_delay(
+            vec![ResolvedEndpoint::new([quiet_addr, server.addr])],
+            delay,
+        );
+        let (id, took) = timed_call(&channel).await;
+        assert_eq!(id, 14);
+        assert!(took >= delay && took < SOON, "{took:?}");
+        channel.close();
+        // ...and between pick_first's endpoints.
+        let channel = channel_with_delay(
+            vec![
+                ResolvedEndpoint::new([quiet_addr]),
+                ResolvedEndpoint::new([server.addr]),
+            ],
+            delay,
+        );
+        let (id, took) = timed_call(&channel).await;
+        assert_eq!(id, 14);
+        assert!(took >= delay && took < SOON, "{took:?}");
+        channel.close();
+        // A delay below 100 ms is taken as 100 ms, as in gRPC C++.
+        let channel = channel_with_delay(
+            vec![ResolvedEndpoint::new([quiet_addr, server.addr])],
+            Duration::ZERO,
+        );
+        let (_, took) = timed_call(&channel).await;
+        assert!(
+            took >= Duration::from_millis(100) && took < DELAY,
+            "{took:?}"
+        );
+        channel.close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_delay_over_two_seconds_is_taken_as_two() {
+    rt::test(|| async {
+        let quiet = silent(15, Family::V4).await.unwrap();
+        let server = backend(16, Family::V4).await.unwrap();
+        let channel = channel_with_delay(
+            vec![ResolvedEndpoint::new([quiet.addr, server.addr])],
+            Duration::from_secs(60),
+        );
+        let (id, took) = timed_call(&channel).await;
+        assert_eq!(id, 16);
+        let two = Duration::from_secs(2);
+        assert!(took >= two && took < two + SOON, "{took:?}");
+        channel.close();
+        server.shutdown().await;
+    });
+}
+
 #[test]
 fn address_families_take_turns() {
     rt::test(|| async {

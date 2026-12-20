@@ -18,7 +18,7 @@ use super::connector::{ConnectorSource, DialTarget};
 use super::endpoint::{Endpoint, Target};
 use super::hints::parse_owner_core;
 use super::http2::Http2;
-use super::owner::happy_eyeballs::{CONNECTION_ATTEMPT_DELAY, Family, Next, Race, interleave_by};
+use super::owner::happy_eyeballs::{Family, Next, Race, interleave_by};
 use super::proxy::{self, Proxy};
 use super::transport::{ClientTransport, Peer};
 use crate::channelz::Security;
@@ -172,9 +172,11 @@ async fn dial_in(
                 usable.push(address);
             }
             let addresses = interleave_by(usable, Family::of);
-            let dialed = race(&addresses, CONNECTION_ATTEMPT_DELAY, |address| {
-                connect_tcp(endpoint, address, log)
-            })
+            let dialed = race(
+                &addresses,
+                endpoint.happy_eyeballs_delay_value(),
+                |address| connect_tcp(endpoint, address, log),
+            )
             .await
             .map_err(|failed| failed.unwrap_or(last))?;
             span.record("peer", display(dialed.remote.expect("TCP has a peer")));
