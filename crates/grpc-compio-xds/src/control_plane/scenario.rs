@@ -1094,6 +1094,9 @@ mod rls_tests {
         for good in [
             listener(r#"{"abort": {"http_status": 503}}"#),
             route(r#"{"prefix": "/", "cluster": "a", "headers": [{"name": "x", "prefix": "p"}]}"#),
+            route(
+                r#"{"prefix": "/", "cluster": "a", "headers": [{"name": "x", "present": true}]}"#,
+            ),
             r#"{"clusters": [{"name": "c", "lb_policy": "least_request"}]}"#.to_owned(),
             r#"{"server_listeners": [{"address": "0.0.0.0:1", "rbac": {"action": "ALLOW"},
                 "routes": [{"prefix": "/", "cluster": "a"}]}]}"#

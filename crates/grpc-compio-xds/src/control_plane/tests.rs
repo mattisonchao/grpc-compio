@@ -148,7 +148,9 @@ fn ads_and_lrs_servers_serve_an_xds_channel() {
         store.replace(&scenario);
         assert_eq!(check().await, Wire::Serving);
 
+        // The client goes: its LRS stream ends on the server too.
         drop((health, _reporting, client));
+        rt::sleep(std::time::Duration::from_millis(100)).await;
         cp_stop.close();
         let _ = rt::timeout(WAIT, cp_serving).await;
         backend_stop.close();
@@ -217,6 +219,118 @@ fn ads_stream_edges() {
         let next = poll_fn(|cx| std::pin::Pin::new(&mut no_delta).poll_next(cx)).await;
         assert!(next.is_none());
 
+        cp_stop.close();
+        let _ = rt::timeout(WAIT, cp_serving).await;
+    });
+}
+
+/// Requests from a queue the test fills and closes.
+struct Requests(Rc<Queue<DiscoveryRequest>>);
+
+impl futures_core::Stream for Requests {
+    type Item = DiscoveryRequest;
+
+    fn poll_next(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<DiscoveryRequest>> {
+        self.0.poll_pop(cx)
+    }
+}
+
+/// A response stream waiting for the next change ends when the client
+/// ends its requests.
+#[test]
+fn a_waiting_ads_stream_ends_with_its_requests() {
+    rt::test(|| async {
+        let store = Store::from_scenario(&scenario("127.0.0.1:1".parse().unwrap()));
+        let (cp, cp_stop, cp_serving) =
+            serve(Server::builder().add_service(AdsServer::new(store))).await;
+        let channel = Endpoint::from_shared(format!("http://{cp}"))
+            .unwrap()
+            .connect_lazy();
+        let requests = Rc::new(Queue::<DiscoveryRequest>::default());
+        requests.push(DiscoveryRequest {
+            type_url: ResourceType::Listener.type_url().into(),
+            resource_names: vec!["svc".into()],
+            ..Default::default()
+        });
+        let mut responses = AggregatedDiscoveryServiceClient::new(channel)
+            .stream_aggregated_resources(Request::new(Requests(requests.clone())))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(responses.message().await.unwrap().is_some());
+        // The client waits for more; the requests end meanwhile.
+        let closer = {
+            let requests = requests.clone();
+            rt::spawn(async move {
+                rt::sleep(std::time::Duration::from_millis(50)).await;
+                requests.close();
+            })
+        };
+        let end = rt::timeout(WAIT, responses.message())
+            .await
+            .expect("in time")
+            .unwrap();
+        assert!(end.is_none());
+        closer.await.unwrap();
+        cp_stop.close();
+        let _ = rt::timeout(WAIT, cp_serving).await;
+    });
+}
+
+/// The LRS server reads reports until the client ends its requests, even
+/// while the client still reads responses.
+#[test]
+fn the_lrs_server_reads_until_the_requests_end() {
+    use crate::pb::envoy::config::endpoint::v3::ClusterStats;
+    use crate::pb::envoy::service::load_stats::v3::LoadStatsRequest;
+    use crate::pb::envoy::service::load_stats::v3::load_reporting_service_client::LoadReportingServiceClient;
+
+    rt::test(|| async {
+        let seen = Rc::new(RefCell::new(Vec::<ClusterLoad>::new()));
+        let lrs = {
+            let seen = seen.clone();
+            LrsServer::new(
+                ["c".to_owned()],
+                std::time::Duration::from_secs(1),
+                move |l| seen.borrow_mut().push(l.clone()),
+            )
+        };
+        let (cp, cp_stop, cp_serving) = serve(Server::builder().add_service(lrs)).await;
+        let client = LoadReportingServiceClient::new(
+            Endpoint::from_shared(format!("http://{cp}"))
+                .unwrap()
+                .connect_lazy(),
+        );
+        let reports = Iter(
+            vec![LoadStatsRequest {
+                cluster_stats: vec![ClusterStats {
+                    cluster_name: "c".into(),
+                    total_dropped_requests: 1,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }]
+            .into(),
+        );
+        let mut responses = client
+            .stream_load_stats(Request::new(reports))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(responses.message().await.unwrap().is_some());
+        for _ in 0..100 {
+            if !seen.borrow().is_empty() {
+                break;
+            }
+            rt::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(seen.borrow()[0].dropped, 1);
+        // The requests have ended; the reader sees it while the call lives.
+        rt::sleep(std::time::Duration::from_millis(50)).await;
+        drop((responses, client));
         cp_stop.close();
         let _ = rt::timeout(WAIT, cp_serving).await;
     });
