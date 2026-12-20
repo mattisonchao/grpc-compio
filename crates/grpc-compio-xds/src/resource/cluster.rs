@@ -8,6 +8,7 @@
 //! [gRFC A37]: https://github.com/grpc/proposal/blob/master/A37-xds-aggregate-and-logical-dns-clusters.md
 //! [gRFC A42]: https://github.com/grpc/proposal/blob/master/A42-xds-ring-hash-lb-policy.md
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use prost::Message;
@@ -62,9 +63,120 @@ pub struct Cluster {
     /// Whether load reports go to the management server this cluster came
     /// from (`lrs_server` set to `self`).
     pub lrs_to_self: bool,
+    /// The ORCA metrics its load reports carry (`lrs_report_endpoint_metrics`,
+    /// gRFC A85).
+    pub lrs_report_endpoint_metrics: MetricPropagation,
     /// The endpoint health statuses a stateful session may still send
     /// calls to (gRFC A55). Defaults to unknown and healthy.
     pub override_host_status: Vec<HealthStatus>,
+}
+
+/// The ORCA metrics a cluster's load reports carry: its
+/// `lrs_report_endpoint_metrics` (gRFC A85), as C++ reads it:
+/// `cpu_utilization`, `mem_utilization`, `application_utilization`,
+/// `named_metrics.*` and `named_metrics.<key>`; other names are ignored.
+/// Nothing is propagated when the field is empty.
+///
+/// With `GRPC_EXPERIMENTAL_XDS_ORCA_LRS_PROPAGATION=false` the field isn't
+/// read and every named metric is reported under its own name, as before
+/// A85 (gRFC A64).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MetricPropagation {
+    cpu: bool,
+    mem: bool,
+    application: bool,
+    named_all: bool,
+    named: BTreeSet<String>,
+    legacy: bool,
+}
+
+impl MetricPropagation {
+    /// Whether `cpu_utilization` is reported.
+    pub fn cpu_utilization(&self) -> bool {
+        self.cpu
+    }
+
+    /// Whether `mem_utilization` is reported.
+    pub fn mem_utilization(&self) -> bool {
+        self.mem
+    }
+
+    /// Whether `application_utilization` is reported.
+    pub fn application_utilization(&self) -> bool {
+        self.application
+    }
+
+    /// The name load reports give ORCA's named metric `key`
+    /// (`named_metrics.<key>`), or `None` when it isn't reported.
+    pub fn named_metric(&self, key: &str) -> Option<String> {
+        if self.legacy {
+            return Some(key.to_owned());
+        }
+        (self.named_all || self.named.contains(key)).then(|| format!("named_metrics.{key}"))
+    }
+
+    /// A64's propagation, for the revert switch.
+    pub(crate) fn legacy() -> Self {
+        MetricPropagation {
+            legacy: true,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn parse(names: &[String]) -> Self {
+        let mut p = MetricPropagation::default();
+        for name in names {
+            match name.as_str() {
+                "cpu_utilization" => p.cpu = true,
+                "mem_utilization" => p.mem = true,
+                "application_utilization" => p.application = true,
+                "named_metrics.*" => p.named_all = true,
+                other => {
+                    if let Some(key) = other.strip_prefix("named_metrics.") {
+                        p.named.insert(key.to_owned());
+                    }
+                }
+            }
+        }
+        p
+    }
+
+    /// The JSON form in `xds_cluster_impl_experimental`'s config.
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "cpuUtilization": self.cpu,
+            "memUtilization": self.mem,
+            "applicationUtilization": self.application,
+            "namedMetricsAll": self.named_all,
+            "namedMetrics": self.named,
+            "legacy": self.legacy,
+        })
+    }
+
+    /// Back from [`to_json`](Self::to_json); `None` when malformed.
+    pub(crate) fn from_json(v: &serde_json::Value) -> Option<Self> {
+        if !v.is_object() {
+            return None;
+        }
+        let flag = |k: &str| v.get(k).map_or(Some(false), serde_json::Value::as_bool);
+        let named = match v.get("namedMetrics") {
+            None => BTreeSet::new(),
+            Some(list) => list
+                .as_array()?
+                .iter()
+                .map(|s| s.as_str().map(str::to_owned))
+                .collect::<Option<_>>()?,
+        };
+        Some(MetricPropagation {
+            cpu: flag("cpuUtilization")?,
+            mem: flag("memUtilization")?,
+            application: flag("applicationUtilization")?,
+            named_all: flag("namedMetricsAll")?,
+            named,
+            legacy: flag("legacy")?,
+        })
+    }
 }
 
 /// How a cluster's endpoints are found.
@@ -269,6 +381,10 @@ fn validate(c: cluster_pb::Cluster, ctx: &DecodeContext) -> VResult<Cluster> {
         }
     };
 
+    let lrs_report_endpoint_metrics = match ctx.experiments.orca_lrs_propagation {
+        true => MetricPropagation::parse(&c.lrs_report_endpoint_metrics),
+        false => MetricPropagation::legacy(),
+    };
     let override_host_status = override_host_status(&c)?;
     Ok(Cluster {
         name: c.name,
@@ -280,6 +396,7 @@ fn validate(c: cluster_pb::Cluster, ctx: &DecodeContext) -> VResult<Cluster> {
         http_connect,
         metadata,
         lrs_to_self,
+        lrs_report_endpoint_metrics,
         override_host_status,
     })
 }
@@ -1279,6 +1396,71 @@ pub(crate) mod tests {
 
     /// gRFC A86: `Http11ProxyUpstreamTransport` turns on HTTP CONNECT, and
     /// its own transport socket is read as the cluster's would be.
+    #[test]
+    fn lrs_report_endpoint_metrics() {
+        let mut c = eds_cluster("c", "");
+        c.lrs_report_endpoint_metrics = [
+            "cpu_utilization",
+            "application_utilization",
+            "named_metrics.queue",
+            "rps_fractional",
+            "unknown",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let p = check(c.clone()).unwrap().lrs_report_endpoint_metrics;
+        assert!(p.cpu_utilization() && p.application_utilization() && !p.mem_utilization());
+        assert_eq!(
+            p.named_metric("queue").as_deref(),
+            Some("named_metrics.queue")
+        );
+        assert_eq!(p.named_metric("other"), None);
+        // Every named metric, and memory.
+        c.lrs_report_endpoint_metrics = ["named_metrics.*", "mem_utilization"]
+            .map(str::to_owned)
+            .to_vec();
+        let p = check(c.clone()).unwrap().lrs_report_endpoint_metrics;
+        assert!(p.mem_utilization() && !p.cpu_utilization());
+        assert_eq!(p.named_metric("any").as_deref(), Some("named_metrics.any"));
+        // Nothing by default.
+        let none = check(eds_cluster("c", ""))
+            .unwrap()
+            .lrs_report_endpoint_metrics;
+        assert_eq!(none, MetricPropagation::default());
+        assert_eq!(none.named_metric("queue"), None);
+        // GRPC_EXPERIMENTAL_XDS_ORCA_LRS_PROPAGATION=false: the field isn't
+        // read, and every named metric goes under its own name (A64).
+        let mut ctx = ctx();
+        ctx.experiments.orca_lrs_propagation = false;
+        let (_, r) = decode(&c.encode_to_vec(), &ctx).unwrap();
+        let legacy = r.unwrap().lrs_report_endpoint_metrics;
+        assert!(!legacy.mem_utilization());
+        assert_eq!(legacy.named_metric("queue").as_deref(), Some("queue"));
+    }
+
+    #[test]
+    fn metric_propagation_json_round_trips() {
+        for p in [
+            MetricPropagation::parse(&["cpu_utilization".into(), "named_metrics.q".into()]),
+            MetricPropagation::parse(&["named_metrics.*".into(), "mem_utilization".into()]),
+            MetricPropagation::legacy(),
+            MetricPropagation::default(),
+        ] {
+            assert_eq!(MetricPropagation::from_json(&p.to_json()), Some(p));
+        }
+        assert_eq!(
+            MetricPropagation::from_json(&serde_json::json!({})),
+            Some(MetricPropagation::default())
+        );
+        for bad in [
+            serde_json::json!({"cpuUtilization": 1}),
+            serde_json::json!({"namedMetrics": "q"}),
+            serde_json::json!({"namedMetrics": [1]}),
+        ] {
+            assert_eq!(MetricPropagation::from_json(&bad), None, "{bad}");
+        }
+    }
+
     #[test]
     fn http_connect_needs_its_guard() {
         // Without GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT the wrapper is an

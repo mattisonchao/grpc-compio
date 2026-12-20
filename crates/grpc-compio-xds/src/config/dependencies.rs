@@ -525,6 +525,7 @@ pub(crate) mod tests {
             http_connect: false,
             metadata: Default::default(),
             lrs_to_self: false,
+            lrs_report_endpoint_metrics: Default::default(),
             override_host_status: vec![
                 crate::resource::endpoint::HealthStatus::Unknown,
                 crate::resource::endpoint::HealthStatus::Healthy,

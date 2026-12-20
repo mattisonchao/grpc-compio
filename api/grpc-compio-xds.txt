@@ -246,6 +246,7 @@ pub grpc_compio_xds::cluster_tree::PriorityChild::eds_service_name: core::option
 pub grpc_compio_xds::cluster_tree::PriorityChild::ignore_reresolution_requests: bool
 pub grpc_compio_xds::cluster_tree::PriorityChild::lb_policy: grpc_compio_xds::resource::cluster::LbPolicy
 pub grpc_compio_xds::cluster_tree::PriorityChild::localities: alloc::vec::Vec<(grpc_compio_xds::resource::endpoint::LocalityId, u32)>
+pub grpc_compio_xds::cluster_tree::PriorityChild::lrs_report_endpoint_metrics: grpc_compio_xds::resource::cluster::MetricPropagation
 pub grpc_compio_xds::cluster_tree::PriorityChild::lrs_to_self: bool
 pub grpc_compio_xds::cluster_tree::PriorityChild::max_concurrent_requests: u32
 pub grpc_compio_xds::cluster_tree::PriorityChild::name: alloc::string::String
@@ -526,7 +527,6 @@ pub grpc_compio_xds::lb::ClusterStats::localities: alloc::collections::btree::ma
 pub grpc_compio_xds::lb::ClusterStats::uncategorized_drops: u64
 impl core::clone::Clone for grpc_compio_xds::lb::ClusterStats
 pub fn grpc_compio_xds::lb::ClusterStats::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio_xds::lb::ClusterStats
 impl core::cmp::PartialEq for grpc_compio_xds::lb::ClusterStats
 pub fn grpc_compio_xds::lb::ClusterStats::eq(&self, &Self) -> bool
 impl core::default::Default for grpc_compio_xds::lb::ClusterStats
@@ -555,13 +555,16 @@ pub fn grpc_compio_xds::lb::LoadStore::default() -> Self
 impl core::fmt::Debug for grpc_compio_xds::lb::LoadStore
 pub fn grpc_compio_xds::lb::LoadStore::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct grpc_compio_xds::lb::LocalityStats
+pub grpc_compio_xds::lb::LocalityStats::application_utilization: grpc_compio_xds::lb::MetricStats
+pub grpc_compio_xds::lb::LocalityStats::cpu_utilization: grpc_compio_xds::lb::MetricStats
 pub grpc_compio_xds::lb::LocalityStats::errored: u64
 pub grpc_compio_xds::lb::LocalityStats::in_progress: u64
 pub grpc_compio_xds::lb::LocalityStats::issued: u64
+pub grpc_compio_xds::lb::LocalityStats::mem_utilization: grpc_compio_xds::lb::MetricStats
+pub grpc_compio_xds::lb::LocalityStats::named_metrics: alloc::collections::btree::map::BTreeMap<alloc::string::String, grpc_compio_xds::lb::MetricStats>
 pub grpc_compio_xds::lb::LocalityStats::succeeded: u64
 impl core::clone::Clone for grpc_compio_xds::lb::LocalityStats
 pub fn grpc_compio_xds::lb::LocalityStats::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio_xds::lb::LocalityStats
 impl core::cmp::PartialEq for grpc_compio_xds::lb::LocalityStats
 pub fn grpc_compio_xds::lb::LocalityStats::eq(&self, &Self) -> bool
 impl core::default::Default for grpc_compio_xds::lb::LocalityStats
@@ -569,6 +572,18 @@ pub fn grpc_compio_xds::lb::LocalityStats::default() -> Self
 impl core::fmt::Debug for grpc_compio_xds::lb::LocalityStats
 pub fn grpc_compio_xds::lb::LocalityStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::lb::LocalityStats
+#[non_exhaustive] pub struct grpc_compio_xds::lb::MetricStats
+pub grpc_compio_xds::lb::MetricStats::requests: u64
+pub grpc_compio_xds::lb::MetricStats::total: f64
+impl core::clone::Clone for grpc_compio_xds::lb::MetricStats
+pub fn grpc_compio_xds::lb::MetricStats::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_xds::lb::MetricStats
+pub fn grpc_compio_xds::lb::MetricStats::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_xds::lb::MetricStats
+pub fn grpc_compio_xds::lb::MetricStats::default() -> Self
+impl core::fmt::Debug for grpc_compio_xds::lb::MetricStats
+pub fn grpc_compio_xds::lb::MetricStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_xds::lb::MetricStats
 pub fn grpc_compio_xds::lb::registry(alloc::rcs::rc::Rc<grpc_compio_xds::lb::LoadStore>) -> grpc_compio::client::balance::policies::registry::Registry
 pub fn grpc_compio_xds::lb::rls_policy(grpc_compio_xds::config::DynamicClusters, &str) -> grpc_compio_rls::policy::RlsPolicy
 pub fn grpc_compio_xds::lb::status_json(grpc_compio_xds::resource::endpoint::HealthStatus) -> &'static str
@@ -671,6 +686,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::cluster::C
 pub grpc_compio_xds::resource::cluster::Cluster::http_connect: bool
 pub grpc_compio_xds::resource::cluster::Cluster::kind: grpc_compio_xds::resource::cluster::ClusterKind
 pub grpc_compio_xds::resource::cluster::Cluster::lb_policy: grpc_compio_xds::resource::cluster::LbPolicy
+pub grpc_compio_xds::resource::cluster::Cluster::lrs_report_endpoint_metrics: grpc_compio_xds::resource::cluster::MetricPropagation
 pub grpc_compio_xds::resource::cluster::Cluster::lrs_to_self: bool
 pub grpc_compio_xds::resource::cluster::Cluster::max_concurrent_requests: u32
 pub grpc_compio_xds::resource::cluster::Cluster::metadata: grpc_compio_xds::resource::metadata::Metadata
@@ -700,6 +716,22 @@ pub fn grpc_compio_xds::resource::cluster::FailurePercentageEjection::eq(&self, 
 impl core::fmt::Debug for grpc_compio_xds::resource::cluster::FailurePercentageEjection
 pub fn grpc_compio_xds::resource::cluster::FailurePercentageEjection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::cluster::FailurePercentageEjection
+#[non_exhaustive] pub struct grpc_compio_xds::resource::cluster::MetricPropagation
+impl grpc_compio_xds::resource::cluster::MetricPropagation
+pub fn grpc_compio_xds::resource::cluster::MetricPropagation::application_utilization(&self) -> bool
+pub fn grpc_compio_xds::resource::cluster::MetricPropagation::cpu_utilization(&self) -> bool
+pub fn grpc_compio_xds::resource::cluster::MetricPropagation::mem_utilization(&self) -> bool
+pub fn grpc_compio_xds::resource::cluster::MetricPropagation::named_metric(&self, &str) -> core::option::Option<alloc::string::String>
+impl core::clone::Clone for grpc_compio_xds::resource::cluster::MetricPropagation
+pub fn grpc_compio_xds::resource::cluster::MetricPropagation::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_xds::resource::cluster::MetricPropagation
+impl core::cmp::PartialEq for grpc_compio_xds::resource::cluster::MetricPropagation
+pub fn grpc_compio_xds::resource::cluster::MetricPropagation::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_xds::resource::cluster::MetricPropagation
+pub fn grpc_compio_xds::resource::cluster::MetricPropagation::default() -> Self
+impl core::fmt::Debug for grpc_compio_xds::resource::cluster::MetricPropagation
+pub fn grpc_compio_xds::resource::cluster::MetricPropagation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::cluster::MetricPropagation
 #[non_exhaustive] pub struct grpc_compio_xds::resource::cluster::OutlierDetection
 pub grpc_compio_xds::resource::cluster::OutlierDetection::base_ejection_time: core::time::Duration
 pub grpc_compio_xds::resource::cluster::OutlierDetection::failure_percentage: core::option::Option<grpc_compio_xds::resource::cluster::FailurePercentageEjection>
@@ -1282,6 +1314,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::ResourceTy
 pub grpc_compio_xds::resource::Cluster::http_connect: bool
 pub grpc_compio_xds::resource::Cluster::kind: grpc_compio_xds::resource::cluster::ClusterKind
 pub grpc_compio_xds::resource::Cluster::lb_policy: grpc_compio_xds::resource::cluster::LbPolicy
+pub grpc_compio_xds::resource::Cluster::lrs_report_endpoint_metrics: grpc_compio_xds::resource::cluster::MetricPropagation
 pub grpc_compio_xds::resource::Cluster::lrs_to_self: bool
 pub grpc_compio_xds::resource::Cluster::max_concurrent_requests: u32
 pub grpc_compio_xds::resource::Cluster::metadata: grpc_compio_xds::resource::metadata::Metadata

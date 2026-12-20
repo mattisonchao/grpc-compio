@@ -210,6 +210,18 @@ fn cluster_stats(s: ClusterStats, elapsed: Duration) -> endpoint_pb::ClusterStat
                 total_requests_in_progress: l.in_progress,
                 total_error_requests: l.errored,
                 total_issued_requests: l.issued,
+                load_metric_stats: l
+                    .named_metrics
+                    .iter()
+                    .map(|(name, m)| endpoint_pb::EndpointLoadMetricStats {
+                        metric_name: name.clone(),
+                        num_requests_finished_with_metric: m.requests,
+                        total_metric_value: m.total,
+                    })
+                    .collect(),
+                cpu_utilization: unnamed(&l.cpu_utilization),
+                mem_utilization: unnamed(&l.mem_utilization),
+                application_utilization: unnamed(&l.application_utilization),
                 ..Default::default()
             })
             .collect(),
@@ -220,6 +232,15 @@ fn cluster_stats(s: ClusterStats, elapsed: Duration) -> endpoint_pb::ClusterStat
             nanos: elapsed.subsec_nanos() as i32,
         }),
     }
+}
+
+/// A top-level ORCA metric as LRS sends it (gRFC A85); none when no call
+/// reported it.
+fn unnamed(m: &crate::lb::MetricStats) -> Option<endpoint_pb::UnnamedEndpointLoadMetricStats> {
+    (m.requests > 0).then_some(endpoint_pb::UnnamedEndpointLoadMetricStats {
+        num_requests_finished_with_metric: m.requests,
+        total_metric_value: m.total,
+    })
 }
 
 /// A locality back from its JSON name.
@@ -263,6 +284,7 @@ mod tests {
             errored: 1,
             in_progress: 2,
             issued: 8,
+            ..Default::default()
         };
         let mut s = ClusterStats {
             cluster: cluster.into(),

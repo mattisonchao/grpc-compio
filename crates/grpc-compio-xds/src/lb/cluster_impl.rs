@@ -20,6 +20,7 @@ use http::uri::Authority;
 use serde_json::{Map, Value};
 
 use super::{AutoHostRewrite, child_policy, string_field};
+use crate::resource::cluster::MetricPropagation;
 
 pub(super) const NAME: &str = "xds_cluster_impl_experimental";
 
@@ -51,10 +52,59 @@ pub struct ClusterLoad {
 struct LocalityLoad {
     calls: Rc<CallCounter>,
     issued: Cell<u64>,
+    /// ORCA metrics from the calls' trailers, as the cluster propagates
+    /// them (gRFC A64, A85).
+    metrics: RefCell<LocalityMetrics>,
+}
+
+#[derive(Debug, Default)]
+struct LocalityMetrics {
+    cpu: MetricStats,
+    mem: MetricStats,
+    application: MetricStats,
+    named: BTreeMap<String, MetricStats>,
+}
+
+impl LocalityLoad {
+    /// Adds one call's ORCA `report` as `propagation` says.
+    fn record(&self, report: &LoadReport, propagation: &MetricPropagation) {
+        let mut m = self.metrics.borrow_mut();
+        if propagation.cpu_utilization() {
+            m.cpu.add(report.cpu_utilization);
+        }
+        if propagation.mem_utilization() {
+            m.mem.add(report.mem_utilization);
+        }
+        if propagation.application_utilization() {
+            m.application.add(report.application_utilization);
+        }
+        for (key, value) in report.named_metrics.iter() {
+            if let Some(name) = propagation.named_metric(key) {
+                m.named.entry(name).or_default().add(*value);
+            }
+        }
+    }
+}
+
+/// One metric over the calls that reported it since the last report.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct MetricStats {
+    /// Calls that reported the metric.
+    pub requests: u64,
+    /// The sum of their values.
+    pub total: f64,
+}
+
+impl MetricStats {
+    fn add(&mut self, value: f64) {
+        self.requests += 1;
+        self.total += value;
+    }
 }
 
 /// The load of one cluster since the last [`LoadStore::take`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct ClusterStats {
     /// The cluster.
@@ -70,7 +120,7 @@ pub struct ClusterStats {
 }
 
 /// The calls of one locality since the last report.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct LocalityStats {
     /// Calls that ended OK.
@@ -81,6 +131,15 @@ pub struct LocalityStats {
     pub in_progress: u64,
     /// Calls sent.
     pub issued: u64,
+    /// ORCA `cpu_utilization`, when the cluster propagates it (gRFC A85).
+    pub cpu_utilization: MetricStats,
+    /// ORCA `mem_utilization`, when propagated.
+    pub mem_utilization: MetricStats,
+    /// ORCA `application_utilization`, when propagated.
+    pub application_utilization: MetricStats,
+    /// ORCA named metrics, by the name load reports give them
+    /// (`named_metrics.<key>`; the key alone in A64's legacy mode).
+    pub named_metrics: BTreeMap<String, MetricStats>,
 }
 
 impl LoadStore {
@@ -106,11 +165,16 @@ impl LoadStore {
             };
             for (name, l) in load.localities.borrow().iter() {
                 let (succeeded, errored) = l.calls.take_results();
+                let m = std::mem::take(&mut *l.metrics.borrow_mut());
                 let s = LocalityStats {
                     succeeded,
                     errored,
                     in_progress: l.calls.outstanding(),
                     issued: l.issued.take(),
+                    cpu_utilization: m.cpu,
+                    mem_utilization: m.mem,
+                    application_utilization: m.application,
+                    named_metrics: m.named,
                 };
                 if s != LocalityStats::default() {
                     stats.localities.insert(name.to_string(), s);
@@ -201,6 +265,16 @@ impl PolicyBuilder for Builder {
                 false
             }
         };
+        let propagation = match config.get("lrsBackendMetricPropagation") {
+            None => MetricPropagation::default(),
+            Some(v) => MetricPropagation::from_json(v).unwrap_or_else(|| {
+                errors.add(
+                    &FieldErrors::field(path, "lrsBackendMetricPropagation"),
+                    "must be a metric propagation",
+                );
+                MetricPropagation::default()
+            }),
+        };
         let child = child_policy(config, "childPolicy", path, registry, errors)?;
         let cluster = cluster?;
         let load = self.loads.cluster(&cluster, &eds_service_name);
@@ -209,6 +283,7 @@ impl PolicyBuilder for Builder {
             max_requests,
             drops,
             report_load,
+            propagation,
             load,
             child,
         }))
@@ -221,6 +296,8 @@ pub(super) struct Config {
     max_requests: u64,
     drops: Vec<(String, u32)>,
     report_load: bool,
+    /// The ORCA metrics load reports carry (gRFC A85).
+    propagation: MetricPropagation,
     load: Rc<ClusterLoad>,
     child: Rc<dyn LbConfig>,
 }
@@ -340,6 +417,13 @@ impl LoadBalancer for ClusterImpl {
     }
 
     fn load_report(&mut self, id: EndpointId, report: &LoadReport, now: Instant, out: &mut Output) {
+        // A call's ORCA report counts toward its endpoint's locality
+        // (gRFC A64, A85); only calls' trailers bring reports here.
+        if let (Some(config), Some(locality)) = (&self.config, self.localities.get(&id))
+            && config.report_load
+        {
+            locality.record(report, &config.propagation);
+        }
         self.child.load_report(id, report, now, out);
         self.wrap(out);
     }
@@ -480,6 +564,44 @@ mod tests {
             PickResult::Fail(s) | PickResult::Drop(s) => Err(s.message().to_owned()),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// ORCA reports count per locality only when load is reported, as the
+    /// propagation says; the legacy mode keeps every named metric under its
+    /// own name, and a malformed propagation is a config error.
+    #[test]
+    fn orca_reports_count_per_locality() {
+        let mut report = LoadReport::default();
+        report.cpu_utilization = 0.25;
+        report.named_metrics = Rc::from(vec![(Box::from("q"), 1.5)]);
+        let legacy = MetricPropagation::legacy().to_json();
+        let mut h = Harness::new(&config(&format!(
+            r#""lrsLoadReportingServer": {{}}, "lrsBackendMetricPropagation": {legacy},"#
+        )));
+        h.update(vec![in_locality(1, "l")]).unwrap();
+        h.load_report(1, &report);
+        // An endpoint without a locality counts nowhere.
+        h.load_report(9, &report);
+        let s = h.loads.take();
+        let l = &s[0].localities["l"];
+        assert_eq!(l.named_metrics["q"].requests, 1);
+        assert_eq!(l.named_metrics["q"].total, 1.5);
+        assert_eq!(l.cpu_utilization, MetricStats::default());
+
+        // Without load reporting, nothing is counted.
+        let mut h = Harness::new(&config(&format!(
+            r#""lrsBackendMetricPropagation": {legacy},"#
+        )));
+        h.update(vec![in_locality(1, "l")]).unwrap();
+        h.load_report(1, &report);
+        assert!(h.loads.take().is_empty());
+
+        let e = Harness::config_errors(&config(r#""lrsBackendMetricPropagation": [],"#));
+        assert!(
+            e.iter()
+                .any(|(f, _)| f.ends_with("lrsBackendMetricPropagation")),
+            "{e:?}"
+        );
     }
 
     #[test]

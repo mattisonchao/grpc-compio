@@ -104,3 +104,69 @@ fn an_unreachable_server_is_retried() {
         fake.shutdown().await;
     });
 }
+
+/// The calls' ORCA metrics a cluster propagates go into its load reports
+/// (gRFC A64, A85): the top-level ones it names, and its named metrics as
+/// `named_metrics.<key>`; the rest stay out.
+#[test]
+fn reports_propagated_orca_metrics() {
+    use grpc_compio::client::lb::LoadReport;
+    rt::test(|| async {
+        let fake = Fake::start().await;
+        let client = fake.client();
+        let mut h = Harness::new(
+            r#"[{"xds_cluster_impl_experimental": {"cluster": "c", "lrsLoadReportingServer": {},
+                "lrsBackendMetricPropagation": {"cpuUtilization": true, "namedMetrics": ["queue"]},
+                "childPolicy": [{"round_robin": {}}]}}]"#,
+        );
+        let mut e = endpoint_under(1, &[]);
+        e.attributes = Attributes::new().with(Locality::new(
+            r#"{"region":"r","zone":"z","subZone":""}"#,
+            1,
+        ));
+        h.update(vec![e]).unwrap();
+        h.ready([1]);
+        let lrs = LrsClient::start_with_backoff(&client, h.loads.clone(), 50 * MS);
+        let mut s = fake.next_lrs_stream().await;
+        s.request().await;
+        s.respond(LoadStatsResponse {
+            clusters: vec!["c".into()],
+            load_reporting_interval: Some(prost_types::Duration {
+                seconds: 0,
+                nanos: 200_000_000,
+            }),
+            ..Default::default()
+        });
+        s.request().await;
+        let mut report = LoadReport::default();
+        report.cpu_utilization = 0.5;
+        report.mem_utilization = 0.7;
+        report.named_metrics = Rc::from(vec![(Box::from("queue"), 2.0), (Box::from("other"), 9.0)]);
+        h.load_report(1, &report);
+        h.load_report(1, &report);
+        let (mut cpu, mut named) = ((0, 0.0), Vec::new());
+        for _ in 0..50 {
+            if cpu.0 >= 2 {
+                break;
+            }
+            for c in s.request().await.cluster_stats {
+                for l in c.upstream_locality_stats {
+                    assert!(l.mem_utilization.is_none());
+                    assert!(l.application_utilization.is_none());
+                    if let Some(u) = l.cpu_utilization {
+                        cpu.0 += u.num_requests_finished_with_metric;
+                        cpu.1 += u.total_metric_value;
+                    }
+                    named.extend(l.load_metric_stats);
+                }
+            }
+        }
+        assert_eq!(cpu, (2, 1.0));
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].metric_name, "named_metrics.queue");
+        assert_eq!(named[0].num_requests_finished_with_metric, 2);
+        assert_eq!(named[0].total_metric_value, 4.0);
+        drop(lrs);
+        fake.shutdown().await;
+    });
+}

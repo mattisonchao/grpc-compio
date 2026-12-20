@@ -375,6 +375,11 @@ fn tree_json_carries_service_name_and_outlier_detection() {
     let imp = &od["childPolicy"][0]["xds_cluster_impl_experimental"];
     assert_eq!(imp["edsServiceName"], "svc");
     assert_eq!(imp["lrsLoadReportingServer"], json!({}));
+    // The ORCA metrics load reports carry go with it (gRFC A85): none here.
+    assert_eq!(
+        imp["lrsBackendMetricPropagation"]["cpuUtilization"],
+        json!(false)
+    );
     assert_eq!(
         imp["childPolicy"][0]["xds_override_host_experimental"]["childPolicy"],
         json!([{"pick_first": {"shuffleAddressList": true}}])

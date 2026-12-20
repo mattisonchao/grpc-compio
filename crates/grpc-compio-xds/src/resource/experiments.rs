@@ -5,7 +5,7 @@
 //! [`XdsClient`]: crate::client::XdsClient
 
 /// The guards xDS parsing honors.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Experiments {
     /// `GRPC_EXPERIMENTAL_XDS_RBAC_AUDIT_LOGGING`: the RBAC filter's
     /// `audit_logging_options` (gRFC A59). C++'s
@@ -21,6 +21,24 @@ pub(crate) struct Experiments {
     /// (gRFC A103) and its per-route override, which C++'s
     /// `xds_bootstrap_grpc_builder.cc` registers only then.
     pub(crate) composite_filter: bool,
+    /// `GRPC_EXPERIMENTAL_XDS_ORCA_LRS_PROPAGATION`, on unless set false: a
+    /// cluster's `lrs_report_endpoint_metrics` picks the ORCA metrics load
+    /// reports carry (gRFC A85). Off, the A64 behavior: every named metric,
+    /// under its own name, as C++'s `lrs_client.cc` keeps it as a revert
+    /// switch.
+    pub(crate) orca_lrs_propagation: bool,
+}
+
+/// C++'s defaults: every guard off but the ORCA propagation one.
+impl Default for Experiments {
+    fn default() -> Self {
+        Experiments {
+            rbac_audit_logging: false,
+            http_connect: false,
+            composite_filter: false,
+            orca_lrs_propagation: true,
+        }
+    }
 }
 
 impl Experiments {
@@ -31,6 +49,7 @@ impl Experiments {
             rbac_audit_logging: true,
             http_connect: true,
             composite_filter: true,
+            orca_lrs_propagation: true,
         }
     }
 
@@ -45,6 +64,10 @@ impl Experiments {
             rbac_audit_logging: on("GRPC_EXPERIMENTAL_XDS_RBAC_AUDIT_LOGGING"),
             http_connect: on("GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT"),
             composite_filter: on("GRPC_EXPERIMENTAL_XDS_COMPOSITE_FILTER"),
+            orca_lrs_propagation: enabled(
+                var("GRPC_EXPERIMENTAL_XDS_ORCA_LRS_PROPAGATION").as_deref(),
+                true,
+            ),
         }
     }
 }
@@ -91,6 +114,11 @@ mod tests {
             Experiments::from_vars(|_| Some("true".into())),
             Experiments::all()
         );
+        let legacy = Experiments::from_vars(|name| {
+            (name == "GRPC_EXPERIMENTAL_XDS_ORCA_LRS_PROPAGATION").then(|| "false".into())
+        });
+        assert!(!legacy.orca_lrs_propagation);
+        assert!(Experiments::default().orca_lrs_propagation);
         // Reading the real environment works (nothing here sets it).
         let _ = Experiments::from_env();
     }

@@ -93,7 +93,7 @@ Federation (gRFC A47) adds `authorities`: `xds://authority/service` targets and 
 | LB policy (`lb_policy` or `load_balancing_policy`) | round_robin, ring_hash, least_request, pick_first, weighted_round_robin, under wrr_locality |
 | Circuit breaking, drop overloads | Calls over `max_requests` or in a drop category fail with UNAVAILABLE |
 | Outlier detection | Failing endpoints are ejected for a while (gRFC A50) |
-| `lrs_server: self` | The cluster's load is reported to the management server |
+| `lrs_server: self` | The cluster's load is reported to the management server, with the ORCA metrics its `lrs_report_endpoint_metrics` names from the calls' trailers (gRFCs A64, A85; `GRPC_EXPERIMENTAL_XDS_ORCA_LRS_PROPAGATION=false` sends every named metric under its own name, as before A85) |
 | Fault injection (HTTPFault) | Delays and aborts per route (gRFC A33) |
 | Composite filter (`ExtensionWithMatcher` around `Composite`, with `GRPC_EXPERIMENTAL_XDS_COMPOSITE_FILTER=true` as in C++) | Per call, the filters a unified matcher picks by request headers run (or none, `SkipFilter`); nothing matching fails the call `UNAVAILABLE`; route overrides replace the matcher. CEL inputs are refused (gRFC A103; A106 in part). On servers too |
 | Stateful session (cookie) | Calls with the session cookie stay on their endpoint (gRFCs A55, A60) |

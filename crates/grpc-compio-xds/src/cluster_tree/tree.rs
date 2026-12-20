@@ -23,6 +23,8 @@ pub struct PriorityChild {
     pub max_concurrent_requests: u32,
     /// Whether load is reported to the management server.
     pub lrs_to_self: bool,
+    /// The ORCA metrics load reports carry (gRFC A85).
+    pub lrs_report_endpoint_metrics: crate::resource::cluster::MetricPropagation,
     /// TLS to the endpoints.
     pub upstream_tls: Option<UpstreamTls>,
     /// The endpoint-picking policy.
@@ -108,6 +110,7 @@ impl ClusterTree {
             }
             if p.lrs_to_self {
                 imp["lrsLoadReportingServer"] = json!({});
+                imp["lrsBackendMetricPropagation"] = p.lrs_report_endpoint_metrics.to_json();
             }
             let mut config = json!({"xds_cluster_impl_experimental": imp});
             if let Some(od) = &p.outlier_detection {

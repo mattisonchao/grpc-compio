@@ -185,6 +185,7 @@ impl PriorityNamer {
                     drop_overloads: drops.clone(),
                     max_concurrent_requests: c.max_concurrent_requests,
                     lrs_to_self: c.lrs_to_self,
+                    lrs_report_endpoint_metrics: c.lrs_report_endpoint_metrics.clone(),
                     upstream_tls: c.upstream_tls.clone(),
                     lb_policy: c.lb_policy.clone(),
                     outlier_detection: c.outlier_detection.clone(),

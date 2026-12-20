@@ -26,6 +26,6 @@ pub(crate) mod testing;
 pub use self::registry::registry;
 use self::registry::{child_policy, string_field};
 pub use self::selection::{AutoHostRewrite, ClusterSelection};
-pub use cluster_impl::{ClusterStats, LoadStore, LocalityStats};
+pub use cluster_impl::{ClusterStats, LoadStore, LocalityStats, MetricStats};
 pub use override_host::{EndpointHealth, status_json};
 pub use rls::rls_policy;
