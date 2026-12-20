@@ -250,31 +250,6 @@ impl TcpListener {
         socket.listen(128).await.map(TcpListener)
     }
 
-    /// Listens on `addr` through compio, with `SO_REUSEADDR`, and
-    /// `SO_REUSEPORT` if `reuse_port`, with a listen queue of `backlog`.
-    ///
-    /// Only under `--cfg compio_sim`. A real build binds such sockets
-    /// through socket2 and hands them over with [`from_std`](Self::from_std).
-    /// compio-sim simulates only sockets made through compio, so the
-    /// simulated build of `server::Listener::bind` binds here instead, and `ListenerOptions::configure` isn't called.
-    #[cfg(compio_sim)]
-    pub async fn bind_reusable(
-        addr: SocketAddr,
-        reuse_port: bool,
-        backlog: i32,
-    ) -> io::Result<Self> {
-        let socket = match addr {
-            SocketAddr::V4(_) => compio::net::TcpSocket::new_v4().await?,
-            SocketAddr::V6(_) => compio::net::TcpSocket::new_v6().await?,
-        };
-        socket.set_reuseaddr(true)?;
-        if reuse_port {
-            socket.set_reuseport(true)?;
-        }
-        socket.bind(addr).await?;
-        socket.listen(backlog).await.map(TcpListener)
-    }
-
     /// Takes over a listener bound by other means (socket2, with options
     /// such as `SO_REUSEPORT`).
     pub fn from_std(listener: std::net::TcpListener) -> io::Result<Self> {

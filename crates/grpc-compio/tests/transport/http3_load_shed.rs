@@ -139,23 +139,12 @@ async fn start(shed: LoadShed, serving: Serving) -> Running {
         .load_shed(shed)
         .add_service(service);
     let (addr, serving) = match serving {
-        // A std socket on compio; a compio socket on compio-sim, which
-        // simulates compio's sockets only.
         Serving::Http3Only => {
-            #[cfg(not(compio_sim))]
             let (addr, serving) = {
                 let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
                 let addr = socket.local_addr().unwrap();
                 let serving =
                     rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
-                (addr, serving)
-            };
-            #[cfg(compio_sim)]
-            let (addr, serving) = {
-                let socket = compio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-                let addr = socket.local_addr().unwrap();
-                let serving =
-                    rt::spawn(router.serve_http3_with_compio_socket(socket, stop.clone().wait()));
                 (addr, serving)
             };
             (addr, serving)
@@ -170,10 +159,7 @@ async fn start(shed: LoadShed, serving: Serving) -> Running {
                         .await
                         .unwrap();
                 let addr = listener.local_addr().unwrap();
-                #[cfg(not(compio_sim))]
                 let socket = std::net::UdpSocket::bind(addr);
-                #[cfg(compio_sim)]
-                let socket = compio::net::UdpSocket::bind(addr).await;
                 let socket = match socket {
                     Ok(socket) => socket,
                     Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && clashes < 100 => {
@@ -182,14 +168,7 @@ async fn start(shed: LoadShed, serving: Serving) -> Running {
                     }
                     Err(e) => panic!("binding UDP on the listener's port, {addr}: {e}"),
                 };
-                #[cfg(not(compio_sim))]
                 let serving = rt::spawn(router.serve_with_http3_listeners(
-                    listener,
-                    socket,
-                    stop.clone().wait(),
-                ));
-                #[cfg(compio_sim)]
-                let serving = rt::spawn(router.serve_with_http3_compio_listeners(
                     listener,
                     socket,
                     stop.clone().wait(),

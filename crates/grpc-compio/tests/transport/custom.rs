@@ -535,8 +535,9 @@ fn connectors_made_per_core_work_on_any_thread() {
 
 /// A socket accepted outside grpc-compio is handed over with
 /// `Accepted::from_std`; the client dials with compio's own TCP stream
-/// through `CompioIo`. compio-only: std's listener and blocking connect are
-/// the kernel's sockets, which compio-sim reports as escapes.
+/// through `CompioIo`. compio-only: the blocking connect and accept would
+/// wait for each other on compio-sim's one thread, which it refuses as an
+/// escape.
 #[cfg(not(compio_sim))]
 #[test]
 fn std_sockets_and_compio_streams_carry_calls() {

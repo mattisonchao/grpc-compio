@@ -37,16 +37,6 @@
 //!   [`TcpStream`], [`UdpSocket`], [`SocketOptions`], the Unix socket types (Unix only),
 //!   [`lookup_host`], [`random_u64`] and [`on_the_real_disk`]. Expect these
 //!   to change as compio-sim grows.
-//! - **compio-sim only:** `TcpListener::bind_reusable` exists only under
-//!   `--cfg compio_sim`.
-//!
-//! Two server methods outside this module are hidden for the same reason:
-//! `Router::serve_http3_with_compio_socket` and
-//! `Router::serve_with_http3_compio_listeners` serve HTTP/3 on a compio UDP
-//! socket. compio-sim simulates compio's sockets only, so a simulated test
-//! binds the socket through compio and hands it over, where a real
-//! application uses `serve_http3_with_socket` with a std socket. They may
-//! become public later; that would only add API.
 //!
 //! # The items
 //!
@@ -60,7 +50,6 @@
 //! | [`TcpListener`], [`TcpStream`] | TCP on compio, with tokio's I/O traits (which h2 takes); the simulated machine's sockets on compio-sim |
 //! | [`UdpSocket`] | UDP on compio (bind, `send_to`, `recv_from`); the simulated machine's sockets on compio-sim |
 //! | [`SocketOptions`] | `SO_SNDBUF`/`SO_RCVBUF` set before [`TcpStream::connect_with_socket_options`] connects or [`TcpListener::bind_with_socket_options`] binds, for tests of flow control and back-pressure with small kernel buffers |
-//! | `TcpListener::bind_reusable` | compio-sim only: a listener bound through compio with `SO_REUSEADDR` and, if asked, `SO_REUSEPORT`, where a real build would bind through socket2, which compio-sim can't see |
 //! | `UnixListener`, `UnixStream`, `remove_unix_socket*` | Unix domain sockets and their socket files, simulated on compio-sim |
 //! | [`lookup_host`] | DNS; compio-sim's DNS in a simulated run |
 //! | [`random_u64`] | Random numbers; the run's generator on compio-sim, so a seed replays them |

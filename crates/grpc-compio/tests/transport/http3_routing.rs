@@ -172,40 +172,29 @@ async fn serve_core(
         }
     };
     let server = server.add_service(Shard { core });
+    // On compio-sim, bound to every address of the process's machine: the
+    // test's client reaches it at the machine's address.
+    let any = if cfg!(compio_sim) {
+        "0.0.0.0:0"
+    } else {
+        "127.0.0.1:0"
+    };
+    let socket = std::net::UdpSocket::bind(any).unwrap();
+    let sender = std::net::UdpSocket::bind(any).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    for i in 0..early {
+        let to = SocketAddr::from(([127, 0, 0, 1], port));
+        sender.send_to(&[i as u8; 1200], to).unwrap();
+    }
     #[cfg(not(compio_sim))]
-    {
-        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let to = socket.local_addr().unwrap();
-        for i in 0..early {
-            sender.send_to(&[i as u8; 1200], to).unwrap();
-        }
-        bound.send((core, to)).unwrap();
-        server
-            .serve_http3_with_socket(socket, stopped)
-            .await
-            .unwrap();
-    }
-    // Bound to every address of the process's machine: the test's client
-    // reaches it at the machine's address.
+    let ip = std::net::IpAddr::from([127, 0, 0, 1]);
     #[cfg(compio_sim)]
-    {
-        let socket = compio::net::UdpSocket::bind("0.0.0.0:0").await.unwrap();
-        let sender = compio::net::UdpSocket::bind("0.0.0.0:0").await.unwrap();
-        let port = socket.local_addr().unwrap().port();
-        for i in 0..early {
-            let to = SocketAddr::from(([127, 0, 0, 1], port));
-            sender.send_to(vec![i as u8; 1200], to).await.0.unwrap();
-        }
-        let machine = compio_sim::process::current().unwrap().machine();
-        bound
-            .send((core, SocketAddr::new(machine.ip(), port)))
-            .unwrap();
-        server
-            .serve_http3_with_compio_socket(socket, stopped)
-            .await
-            .unwrap();
-    }
+    let ip = compio_sim::process::current().unwrap().machine().ip();
+    bound.send((core, SocketAddr::new(ip, port))).unwrap();
+    server
+        .serve_http3_with_socket(socket, stopped)
+        .await
+        .unwrap();
 }
 
 impl Cluster {

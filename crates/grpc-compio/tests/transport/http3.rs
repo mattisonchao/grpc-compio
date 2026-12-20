@@ -263,19 +263,10 @@ async fn start_tls(
     let stop = Trigger::default();
     let mut server = server.tls_config(server_tls).unwrap();
     let router = server.add_service(svc);
-    // A std socket on compio; a simulated compio socket on compio-sim.
-    #[cfg(not(compio_sim))]
     let (addr, serving) = {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let addr = socket.local_addr().unwrap();
         let serving = rt::spawn(router.serve_http3_with_socket(socket, stop.clone().wait()));
-        (addr, serving)
-    };
-    #[cfg(compio_sim)]
-    let (addr, serving) = {
-        let socket = compio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let addr = socket.local_addr().unwrap();
-        let serving = rt::spawn(router.serve_http3_with_compio_socket(socket, stop.clone().wait()));
         (addr, serving)
     };
     Running {
@@ -923,15 +914,7 @@ fn no_server_is_unavailable() {
     rt::test(|| async {
         let client_tls = certs::Pki::new().client();
         // A port nothing is bound to.
-        #[cfg(not(compio_sim))]
         let port = std::net::UdpSocket::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        #[cfg(compio_sim)]
-        let port = compio::net::UdpSocket::bind("127.0.0.1:0")
-            .await
             .unwrap()
             .local_addr()
             .unwrap()
@@ -977,18 +960,10 @@ fn a_server_without_tls_is_refused() {
     rt::test(|| async {
         let mut server = Server::builder();
         let router = server.add_service(Svc::default());
-        #[cfg(not(compio_sim))]
         let served = {
             let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
             router
                 .serve_http3_with_socket(socket, std::future::ready(()))
-                .await
-        };
-        #[cfg(compio_sim)]
-        let served = {
-            let socket = compio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-            router
-                .serve_http3_with_compio_socket(socket, std::future::ready(()))
                 .await
         };
         let err = served.unwrap_err();
@@ -1117,12 +1092,12 @@ fn shutdown_does_not_wait_for_a_vanished_client() {
             let (stop, listening) = (stop.clone(), listening.clone());
             let server_tls = pki.server();
             async move {
-                let socket = compio::net::UdpSocket::bind("0.0.0.0:443").await.unwrap();
+                let socket = std::net::UdpSocket::bind("0.0.0.0:443").unwrap();
                 listening.fire();
                 let mut server = Server::builder().tls_config(server_tls).unwrap();
                 server
                     .add_service(Svc::default())
-                    .serve_http3_with_compio_socket(socket, stop.wait())
+                    .serve_http3_with_socket(socket, stop.wait())
                     .await
             }
         });
@@ -1458,12 +1433,12 @@ fn draining_gives_a_silent_client_a_moment_then_closes() {
             let (stop, listening) = (stop.clone(), listening.clone());
             let server_tls = pki.server();
             async move {
-                let socket = compio::net::UdpSocket::bind("0.0.0.0:443").await.unwrap();
+                let socket = std::net::UdpSocket::bind("0.0.0.0:443").unwrap();
                 listening.fire();
                 let mut server = Server::builder().tls_config(server_tls).unwrap();
                 server
                     .add_service(Svc::default())
-                    .serve_http3_with_compio_socket(socket, stop.wait())
+                    .serve_http3_with_socket(socket, stop.wait())
                     .await
             }
         });

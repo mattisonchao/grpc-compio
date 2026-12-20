@@ -114,20 +114,20 @@ where
     }
 }
 
-/// A compio UDP socket on `addr`, which compio-sim can simulate.
-async fn compio_udp(addr: SocketAddr) -> std::io::Result<compio::net::UdpSocket> {
-    compio::net::UdpSocket::bind(addr).await
+/// A std UDP socket on `addr`.
+async fn std_udp(addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+    std::net::UdpSocket::bind(addr)
 }
 
 /// Serves `svc` over both transports on one free port.
 async fn start(svc: Svc) -> Running {
     let pki = certs::Pki::new();
-    let (listener, addr, socket) = one_port(compio_udp).await;
+    let (listener, addr, socket) = one_port(std_udp).await;
     let stop = Trigger::default();
     let mut server = Server::builder().tls_config(pki.server()).unwrap();
     let router = server.add_service(svc);
     let serving =
-        rt::spawn(router.serve_with_http3_compio_listeners(listener, socket, stop.clone().wait()));
+        rt::spawn(router.serve_with_http3_listeners(listener, socket, stop.clone().wait()));
     Running {
         addr,
         client_tls: pki.client(),
@@ -233,20 +233,11 @@ fn http3_needs_tls() {
     rt::test(|| async {
         let mut server = Server::builder();
         let router = server.add_service(Svc::default());
-        // The std form on compio; a simulated compio socket on compio-sim.
-        #[cfg(not(compio_sim))]
         let served = {
             let (listener, _, socket) =
                 one_port(|addr| std::future::ready(std::net::UdpSocket::bind(addr))).await;
             router
                 .serve_with_http3_listeners(listener, socket, std::future::ready(()))
-                .await
-        };
-        #[cfg(compio_sim)]
-        let served = {
-            let (listener, _, socket) = one_port(compio_udp).await;
-            router
-                .serve_with_http3_compio_listeners(listener, socket, std::future::ready(()))
                 .await
         };
         let err = served.unwrap_err();
@@ -323,7 +314,7 @@ impl grpc_compio::service::ClientLayer for ClientAdds {
 fn layers_and_hooks_work_over_http3() {
     rt::test(|| async {
         let pki = certs::Pki::new();
-        let (listener, addr, socket) = one_port(compio_udp).await;
+        let (listener, addr, socket) = one_port(std_udp).await;
         let stop = Trigger::default();
         let server_ends = Rc::default();
         let mut server = Server::builder()
@@ -331,11 +322,8 @@ fn layers_and_hooks_work_over_http3() {
             .unwrap()
             .layer(ServerAdds(Rc::clone(&server_ends)));
         let router = server.add_service(Svc::default());
-        let serving = rt::spawn(router.serve_with_http3_compio_listeners(
-            listener,
-            socket,
-            stop.clone().wait(),
-        ));
+        let serving =
+            rt::spawn(router.serve_with_http3_listeners(listener, socket, stop.clone().wait()));
         let running = Running {
             addr,
             client_tls: pki.client(),

@@ -66,7 +66,7 @@ impl Router {
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
         self.check_settings()?;
-        let socket = bind_udp(addr).await?;
+        let socket = bind_udp(addr)?;
         self.serve_http3_with_compio_socket(socket, signal).await
     }
 
@@ -87,13 +87,8 @@ impl Router {
     /// Serves over HTTP/3 on a compio UDP socket the application bound
     /// itself, until `signal` completes, as
     /// [`serve_http3_with_socket`](Self::serve_http3_with_socket) does. The
-    /// socket belongs to the current core's runtime; under compio-sim it is
-    /// a socket of the simulated machine.
-    ///
-    /// Not stable API yet: the tests' way onto compio-sim, which
-    /// simulates compio's sockets only.
-    #[doc(hidden)]
-    pub async fn serve_http3_with_compio_socket(
+    /// socket belongs to the current core's runtime.
+    async fn serve_http3_with_compio_socket(
         self,
         socket: compio::net::UdpSocket,
         signal: impl Future<Output = ()>,
@@ -145,7 +140,7 @@ impl Router {
             .await
             .map_err(|source| Error::Bind { addr, source })?;
         let udp = SocketAddr::new(addr.ip(), listener.local_addr()?.port());
-        let socket = bind_udp(udp).await?;
+        let socket = bind_udp(udp)?;
         self.serve_with_http3_compio_listeners(listener, socket, signal)
             .await
     }
@@ -168,13 +163,8 @@ impl Router {
 
     /// Serves h2 on `listener` and HTTP/3 on a compio UDP `socket`, as
     /// [`serve_with_http3_listeners`](Self::serve_with_http3_listeners) does.
-    /// The socket belongs to the current core's runtime; under compio-sim it
-    /// is a socket of the simulated machine.
-    ///
-    /// Not stable API yet: the tests' way onto compio-sim, which
-    /// simulates compio's sockets only.
-    #[doc(hidden)]
-    pub async fn serve_with_http3_compio_listeners(
+    /// The socket belongs to the current core's runtime.
+    async fn serve_with_http3_compio_listeners(
         mut self,
         listener: Listener,
         socket: compio::net::UdpSocket,
@@ -230,14 +220,11 @@ impl Router {
     }
 }
 
-/// A UDP socket bound to `addr` for HTTP/3. Under compio-sim, sockets are
-/// the simulated machine's and must be made through compio.
-async fn bind_udp(addr: SocketAddr) -> Result<compio::net::UdpSocket, Error> {
-    #[cfg(not(compio_sim))]
-    let socket = std::net::UdpSocket::bind(addr).and_then(from_std);
-    #[cfg(compio_sim)]
-    let socket = compio::net::UdpSocket::bind(addr).await;
-    socket.map_err(|source| Error::Bind { addr, source })
+/// A UDP socket bound to `addr` for HTTP/3.
+fn bind_udp(addr: SocketAddr) -> Result<compio::net::UdpSocket, Error> {
+    std::net::UdpSocket::bind(addr)
+        .and_then(from_std)
+        .map_err(|source| Error::Bind { addr, source })
 }
 
 /// Takes over a std UDP socket on the current core.

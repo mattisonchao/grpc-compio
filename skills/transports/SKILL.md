@@ -156,7 +156,7 @@ let channel = Endpoint::from_static("https://example.com:50051")
 - **Per core:** `serve_per_core_http3(cores, addr, factory)` serves h2 and HTTP/3 on every core, on one port. On Linux its connection IDs name their core, and a classic BPF program on the UDP sockets sends each datagram to that core (no privileges needed), so a connection survives its client's address changing (NAT rebinding). It's on by default; `Server::http3_steering(false)` turns it off. To run your own threads, `bind_http3_per_core(addr, cores)` gives the sockets in core order with the program attached; serve socket `i` with `.core(&core_i)`. Sockets you bind yourself get no steering. The wire format is in [core-routing/wire.md](../core-routing/wire.md).
 - The endpoint's window sizes apply to QUIC. QUIC pings keep the connection alive every keep-alive interval, or every 15 s without one, since QUIC closes a connection quiet for 30 s.
 - HTTP/3 runs over UDP only: `.http3(true)` on a `unix:` or in-process endpoint fails `UNAVAILABLE`.
-- On compio-sim, HTTP/3 runs over the simulated UDP network like the other transports. Its servers take a compio socket (`serve_http3_with_compio_socket`, `serve_with_http3_compio_listeners`), the form compio-sim can simulate.
+- On compio-sim, HTTP/3 runs over the simulated UDP network like the other transports, on the same std sockets as on compio.
 - With [core routing](../core-routing/SKILL.md), HTTP/3 calls hop to their owner core and carry the `compio-owner-core` hint, as on HTTP/2.
 - Most other gRPC implementations don't speak HTTP/3 yet; use HTTP/2 to reach them.
 

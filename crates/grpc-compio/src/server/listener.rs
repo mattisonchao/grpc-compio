@@ -118,8 +118,6 @@ impl ListenerOptions {
 
     /// Runs `f` on the socket before it is bound, to set any other option
     /// (for example `SO_INCOMING_CPU`, or a reuseport BPF program).
-    /// Under compio-sim, which simulates compio's sockets only, `f` is not
-    /// called.
     pub fn configure(
         mut self,
         f: impl FnOnce(&socket2::Socket) -> io::Result<()> + 'static,
@@ -168,36 +166,26 @@ impl Listener {
     }
 
     async fn bind_one(addr: SocketAddr, options: ListenerOptions) -> io::Result<rt::TcpListener> {
-        #[cfg(not(compio_sim))]
-        {
-            let socket = socket2::Socket::new(
-                socket2::Domain::for_address(addr),
-                socket2::Type::STREAM,
-                Some(socket2::Protocol::TCP),
-            )?;
-            // Bind a port that still has connections from an earlier listener
-            // (established or in TIME_WAIT), as Go and C++ servers do. Not on
-            // Windows, where SO_REUSEADDR lets another socket take a port in use.
-            #[cfg(not(windows))]
-            socket.set_reuse_address(true)?;
-            if options.reuse_port {
-                socket.set_reuse_port(true)?;
-            }
-            if let Some(configure) = options.configure {
-                configure(&socket)?;
-            }
-            socket.bind(&addr.into())?;
-            socket.listen(BACKLOG)?;
-            socket.set_nonblocking(true)?;
-            rt::TcpListener::from_std(socket.into())
+        let socket = socket2::Socket::new(
+            socket2::Domain::for_address(addr),
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        )?;
+        // Bind a port that still has connections from an earlier listener
+        // (established or in TIME_WAIT), as Go and C++ servers do. Not on
+        // Windows, where SO_REUSEADDR lets another socket take a port in use.
+        #[cfg(not(windows))]
+        socket.set_reuse_address(true)?;
+        if options.reuse_port {
+            socket.set_reuse_port(true)?;
         }
-        // compio-sim simulates compio's sockets only: the socket is made
-        // through compio, and `configure`, which needs a real socket, is not
-        // called.
-        #[cfg(compio_sim)]
-        {
-            rt::TcpListener::bind_reusable(addr, options.reuse_port, BACKLOG).await
+        if let Some(configure) = options.configure {
+            configure(&socket)?;
         }
+        socket.bind(&addr.into())?;
+        socket.listen(BACKLOG)?;
+        socket.set_nonblocking(true)?;
+        rt::TcpListener::from_std(socket.into())
     }
 
     /// Binds a Unix domain socket at `path`, for clients that dial

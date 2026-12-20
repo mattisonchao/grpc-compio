@@ -88,7 +88,7 @@ impl Servers {
 
 /// An h2 server advertising `h3_port`, and, given `h3` (bound to that
 /// port), an HTTP/3 server on it.
-async fn start(h3_port: u16, h3: Option<UdpSocket>) -> Servers {
+async fn start(h3_port: u16, h3: Option<std::net::UdpSocket>) -> Servers {
     let pki = certs::Pki::new();
     let stops = vec![Trigger::default(), Trigger::default()];
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
@@ -112,7 +112,7 @@ async fn start(h3_port: u16, h3: Option<UdpSocket>) -> Servers {
                     name: "h3",
                     h3_port: None,
                 })
-                .serve_http3_with_compio_socket(h3, stops[1].clone().wait()),
+                .serve_http3_with_socket(h3, stops[1].clone().wait()),
         ));
     }
     Servers {
@@ -138,7 +138,7 @@ async fn who(c: &Client<Channel>) -> String {
 #[test]
 fn new_calls_move_to_advertised_http3() {
     rt::test(|| async {
-        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let port = socket.local_addr().unwrap().port();
         let servers = start(port, Some(socket)).await;
         let c = servers.client();
@@ -156,7 +156,7 @@ fn new_calls_move_to_advertised_http3() {
 #[test]
 fn http3_false_stays_on_h2() {
     rt::test(|| async {
-        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let port = socket.local_addr().unwrap().port();
         let servers = start(port, Some(socket)).await;
         let endpoint = Endpoint::from_shared(format!("https://{}", servers.h2))
