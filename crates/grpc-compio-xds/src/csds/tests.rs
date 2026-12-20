@@ -234,3 +234,204 @@ fn csds_is_an_admin_service() {
         fake.shutdown().await;
     });
 }
+
+/// Serves `router` on a fresh port: its address, the stop signal and the
+/// serving task.
+async fn serve(
+    router: grpc_compio::server::Router,
+) -> (
+    std::net::SocketAddr,
+    std::rc::Rc<Queue<()>>,
+    rt::JoinHandle<Result<(), grpc_compio::transport::Error>>,
+) {
+    let listener_sock = TcpListener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+        .await
+        .unwrap();
+    let addr = listener_sock.local_addr().unwrap();
+    let stop = std::rc::Rc::new(Queue::<()>::default());
+    let signal = {
+        let stop = stop.clone();
+        async move {
+            std::future::poll_fn(|cx| stop.poll_pop(cx)).await;
+        }
+    };
+    (
+        addr,
+        stop,
+        rt::spawn(router.serve_with_listener(listener_sock, signal)),
+    )
+}
+
+/// A CSDS server that answers every fetch with the same response.
+struct Fixed(crate::pb::envoy::service::status::v3::ClientStatusResponse);
+
+/// A response stream with nothing in it.
+struct NoResponses;
+
+impl Stream for NoResponses {
+    type Item =
+        Result<crate::pb::envoy::service::status::v3::ClientStatusResponse, grpc_compio::Status>;
+    fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Ready(None)
+    }
+}
+
+impl ClientStatusDiscoveryService for Fixed {
+    type StreamClientStatusStream = NoResponses;
+
+    async fn stream_client_status(
+        &self,
+        _: grpc_compio::Request<grpc_compio::codec::Streaming<ClientStatusRequest>>,
+    ) -> Result<grpc_compio::Response<NoResponses>, grpc_compio::Status> {
+        Ok(grpc_compio::Response::new(NoResponses))
+    }
+
+    async fn fetch_client_status(
+        &self,
+        _: grpc_compio::Request<ClientStatusRequest>,
+    ) -> Result<
+        grpc_compio::Response<crate::pb::envoy::service::status::v3::ClientStatusResponse>,
+        grpc_compio::Status,
+    > {
+        Ok(grpc_compio::Response::new(self.0.clone()))
+    }
+}
+
+/// Every client status, including ones grpc-compio never reports, has its
+/// name in the fetched entries.
+#[test]
+fn fetch_names_every_status() {
+    use crate::pb::envoy::service::status::v3::client_config::GenericXdsConfig;
+    use crate::pb::envoy::service::status::v3::{ClientConfig, ClientStatusResponse};
+
+    rt::test(|| async {
+        let statuses = [
+            (ClientResourceStatus::Requested as i32, "REQUESTED"),
+            (ClientResourceStatus::DoesNotExist as i32, "DOES_NOT_EXIST"),
+            (ClientResourceStatus::Acked as i32, "ACKED"),
+            (ClientResourceStatus::Nacked as i32, "NACKED"),
+            (ClientResourceStatus::Timeout as i32, "UNKNOWN"),
+            (99, "UNKNOWN"),
+        ];
+        let response = ClientStatusResponse {
+            config: vec![ClientConfig {
+                client_scope: "scope".into(),
+                generic_xds_configs: statuses
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (status, _))| GenericXdsConfig {
+                        name: format!("r{i}"),
+                        client_status: *status,
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }],
+        };
+        let (addr, stop, serving) = serve(
+            Server::builder().add_service(ClientStatusDiscoveryServiceServer::new(Fixed(response))),
+        )
+        .await;
+        let channel = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connect_lazy();
+        let entries = super::fetch_client_status(channel).await.unwrap();
+        let got: Vec<&str> = entries.iter().map(|e| e.status).collect();
+        let want: Vec<&str> = statuses.iter().map(|(_, s)| *s).collect();
+        assert_eq!(got, want);
+        assert!(entries.iter().all(|e| e.client_scope == "scope"));
+
+        stop.close();
+        let _ = rt::timeout(Duration::from_secs(10), serving).await;
+    });
+}
+
+/// A resource still waiting for its first answer is REQUESTED, and the
+/// service prints without its clients.
+#[test]
+fn a_resource_without_an_answer_is_requested() {
+    rt::test(|| async {
+        let fake = Fake::start().await;
+        let client = fake.client();
+        let _w = client.watch::<Listener>("waiting");
+        let mut s = fake.next_stream().await;
+        s.request().await;
+        let service = CsdsService::new([client.clone()]);
+        assert_eq!(format!("{service:?}"), "CsdsService { .. }");
+        let (addr, stop, serving) =
+            serve(Server::builder().add_service(service.into_server())).await;
+        let channel = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connect_lazy();
+        let entries = super::fetch_client_status(channel).await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            (entries[0].name.as_str(), entries[0].status),
+            ("waiting", "REQUESTED")
+        );
+
+        stop.close();
+        let _ = rt::timeout(Duration::from_secs(10), serving).await;
+        drop((_w, client, s));
+        fake.shutdown().await;
+    });
+}
+
+/// A request on the stream that is no `ClientStatusRequest` ends the
+/// stream with the decode error.
+#[test]
+fn an_undecodable_stream_request_ends_the_stream() {
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct NotARequest {
+        /// Tag 1 is `node_matchers`, a message: a varint there is invalid.
+        #[prost(uint64, tag = "1")]
+        x: u64,
+    }
+    struct One(Option<NotARequest>);
+    impl Stream for One {
+        type Item = NotARequest;
+        fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<NotARequest>> {
+            match self.0.take() {
+                Some(r) => Poll::Ready(Some(r)),
+                // Keep the request side open.
+                None => Poll::Pending,
+            }
+        }
+    }
+
+    rt::test(|| async {
+        let fake = Fake::start().await;
+        let client = fake.client();
+        let (addr, stop, serving) =
+            serve(Server::builder().add_service(CsdsService::new([client.clone()]).into_server()))
+                .await;
+        let channel = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connect_lazy();
+        let grpc = grpc_compio::client::Grpc::new(channel);
+        let call = grpc.streaming(
+            grpc_compio::Request::new(One(Some(NotARequest { x: 7 }))),
+            "/envoy.service.status.v3.ClientStatusDiscoveryService/StreamClientStatus",
+            grpc_compio::codec::ProstCodec::<
+                NotARequest,
+                crate::pb::envoy::service::status::v3::ClientStatusResponse,
+            >::default(),
+        );
+        let err = match rt::timeout(WAIT, call).await.unwrap() {
+            Err(status) => status,
+            Ok(response) => {
+                let mut responses = response.into_inner();
+                rt::timeout(WAIT, responses.message())
+                    .await
+                    .unwrap()
+                    .unwrap_err()
+            }
+        };
+        assert_ne!(err.code(), grpc_compio::Code::Ok, "{err:?}");
+
+        stop.close();
+        let _ = rt::timeout(Duration::from_secs(10), serving).await;
+        drop(client);
+        fake.shutdown().await;
+    });
+}

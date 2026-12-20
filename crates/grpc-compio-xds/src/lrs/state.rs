@@ -389,4 +389,32 @@ mod tests {
         s.on_response(1, LoadStatsResponse::default(), t0);
         assert!(s.take_actions().is_empty());
     }
+
+    /// A node that already asks for every cluster's load keeps one copy of
+    /// the feature.
+    #[test]
+    fn the_send_all_clusters_feature_is_added_once() {
+        let mut n = node();
+        n.client_features.push(SEND_ALL_CLUSTERS.to_owned());
+        let mut s = LrsState::new(n, SEC, Instant::now());
+        let a = s.take_actions();
+        let Action::Send(first) = &a[1] else { panic!() };
+        let features = &first.node.as_ref().unwrap().client_features;
+        assert_eq!(
+            features.iter().filter(|f| *f == SEND_ALL_CLUSTERS).count(),
+            1
+        );
+    }
+
+    /// A timer before the backoff ends does nothing.
+    #[test]
+    fn nothing_happens_before_the_backoff_ends() {
+        let t0 = Instant::now();
+        let mut s = LrsState::new(node(), SEC, t0);
+        s.take_actions();
+        s.on_stream_closed(1, t0, 1 << 63);
+        s.on_timer(t0 + SEC / 2, &mut Vec::new);
+        assert!(s.take_actions().is_empty());
+        assert_eq!(s.poll_timeout(), Some(t0 + SEC));
+    }
 }

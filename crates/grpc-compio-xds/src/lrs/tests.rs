@@ -1,6 +1,7 @@
 //! Load reporting to a fake LRS server, with load counted by the
 //! cluster_impl policy. Runs on compio and on compio-sim.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use grpc_compio::client::lb::{Attributes, Locality, PickResult};
@@ -80,6 +81,26 @@ fn reports_cluster_load() {
         assert!(s.request().await.node.is_some());
 
         drop((lrs, client));
+        fake.shutdown().await;
+    });
+}
+
+/// A stream that cannot reach the server is retried after the default
+/// backoff, until it does.
+#[test]
+fn an_unreachable_server_is_retried() {
+    rt::test(|| async {
+        let fake = Fake::start().await;
+        let gate = Gate::start(fake.addr(), GateMode::Refuse).await;
+        let client = client_builder(gate.addr()).build();
+        let lrs = LrsClient::start(&client, Rc::new(crate::lb::LoadStore::default()));
+        assert_eq!(format!("{lrs:?}"), "LrsClient { .. }");
+        // The first stream fails while the gate refuses.
+        rt::sleep(200 * MS).await;
+        gate.set(GateMode::Pass);
+        let mut s = fake.next_lrs_stream().await;
+        assert_eq!(s.request().await.node.unwrap().id, "test-node");
+        drop((lrs, client, gate));
         fake.shutdown().await;
     });
 }
