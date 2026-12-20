@@ -30,7 +30,9 @@ use crate::client::replay::ReplayBuffer;
 use crate::client::service_config::RetryThrottler;
 use crate::client::transport::{CallStream, Head, OpenFuture, Reset};
 use crate::codec::Outbox;
+use crate::trace::MessageSize;
 use crate::{Code, Status, rt};
+use tracing::{Instrument, Span};
 
 /// The header that tells the server how many attempts came before.
 const PREVIOUS_ATTEMPTS: &str = "grpc-previous-rpc-attempts";
@@ -133,12 +135,17 @@ fn jitter() -> f64 {
 
 /// Sends the whole buffered request on `stream`, back to back: the transport
 /// holds what it can't send yet.
-fn send_buffered(stream: &mut dyn CallStream, buffer: &ReplayBuffer) {
+fn send_buffered(
+    stream: &mut dyn CallStream,
+    buffer: &ReplayBuffer,
+    sent: &mut impl FnMut(MessageSize),
+) {
     let mut outbox = Outbox::default();
     for (message, compressed) in buffer.messages() {
         if outbox.push(message.clone(), *compressed).is_err() {
             return;
         }
+        sent(MessageSize::new(None, message.len(), *compressed));
         while let Some(chunk) = outbox.pop() {
             if stream.send_data(chunk).is_err() {
                 return;
@@ -282,13 +289,25 @@ impl Call {
             match opened {
                 Ok(mut stream) => {
                     let labels = stream.labels().cloned();
+                    if let Some(trace) = &mut self.trace {
+                        trace.attempt_peer(attempt, stream.peer().addr);
+                    }
                     if retrying.primary.is_none() {
                         retrying.others.remove(i);
                         retrying.primary = Some(attempt);
+                        if let Some(trace) = &mut self.trace {
+                            trace.set_current(attempt);
+                        }
                         self.stream = stream;
                         self.replay_on_primary(cx);
                     } else {
-                        send_buffered(stream.as_mut(), &retrying.buffer);
+                        let trace = &mut self.trace;
+                        let mut sent = |size| {
+                            if let Some(trace) = trace.as_mut() {
+                                trace.message_sent_on(attempt, size);
+                            }
+                        };
+                        send_buffered(stream.as_mut(), &retrying.buffer, &mut sent);
                         retrying.others[i].1 = Other::Open(stream);
                     }
                     if let Some(labels) = labels {
@@ -309,7 +328,7 @@ impl Call {
                     timing_ended(&self.timing, attempt, &ended);
                     let actions =
                         retrying.decide(|a, ctx| a.on_failed(attempt, failure, rt::now(), ctx));
-                    self.attempt_ended(&ended, &actions);
+                    self.attempt_ended(attempt, &ended, &actions);
                     return Some(self.apply_polled(actions, None));
                 }
             }
@@ -387,7 +406,7 @@ impl Call {
         #[cfg(compio_sim)]
         timing_ended(&self.timing, attempt, &ended);
         let actions = retrying.decide(|a, ctx| a.on_failed(attempt, failure, rt::now(), ctx));
-        self.attempt_ended(&ended, &actions);
+        self.attempt_ended(attempt, &ended, &actions);
         if let (None, Some(head)) = (index, head)
             && actions.iter().any(|a| matches!(a, Action::Fail(_)))
         {
@@ -402,7 +421,10 @@ impl Call {
     /// Reports the end of an attempt the call goes on from, given what the
     /// owner decided after it. An attempt the call fails with ends with the
     /// call, which reports it.
-    fn attempt_ended(&self, status: &Status, actions: &[Action]) {
+    fn attempt_ended(&mut self, attempt: u32, status: &Status, actions: &[Action]) {
+        if let Some(trace) = &mut self.trace {
+            trace.end_attempt(attempt, status);
+        }
         if actions.iter().any(|a| matches!(a, Action::Fail(_))) {
             return;
         }
@@ -454,9 +476,12 @@ impl Call {
                         };
                         timing.attempt(attempt, previous, kind);
                     }
-                    #[cfg(not(compio_sim))]
-                    let _ = transparent;
-                    let opening = retrying.open(previous);
+                    let span = match &mut self.trace {
+                        Some(trace) => trace.start_attempt(attempt, previous, transparent),
+                        None => Span::none(),
+                    };
+                    // The attempt's pick and connection are its span's.
+                    let opening: OpenFuture = Box::pin(retrying.open(previous).instrument(span));
                     retrying.others.push((attempt, Other::Opening(opening)));
                 }
                 Action::Cancel { attempt } => {
@@ -472,6 +497,9 @@ impl Call {
                     let lost = Status::cancelled("another attempt won");
                     #[cfg(compio_sim)]
                     timing_ended(&self.timing, attempt, &lost);
+                    if let Some(trace) = &mut self.trace {
+                        trace.end_attempt(attempt, &lost);
+                    }
                     self.tap(|tap| tap.on_attempt_end(&lost, false));
                 }
                 Action::Commit { attempt } => self.commit(attempt),
@@ -493,6 +521,9 @@ impl Call {
             let position = retrying.others.iter().position(|(a, _)| *a == attempt);
             match position.map(|i| retrying.others.remove(i).1) {
                 Some(Other::Open(stream)) => {
+                    if let Some(trace) = &mut self.trace {
+                        trace.set_current(attempt);
+                    }
                     // Everything sent so far went to it directly.
                     self.stream.reset(Reset::Cancel);
                     self.stream = stream;
@@ -529,11 +560,14 @@ impl Call {
             if self.outbox.push(message.clone(), *compressed).is_err() {
                 break;
             }
-            sizes.push(message.len());
+            sizes.push((message.len(), *compressed));
         }
         // Sent anew on this attempt.
-        for size in sizes {
+        for (size, compressed) in sizes {
             self.tap(|tap| tap.on_message_sent(size));
+            if let Some(trace) = &mut self.trace {
+                trace.message_sent(MessageSize::new(None, size, compressed));
+            }
         }
         if closed {
             self.sending = Sending::Open;

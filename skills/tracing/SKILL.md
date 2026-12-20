@@ -11,14 +11,24 @@ grpc-compio reports every call and connection as [`tracing`](https://docs.rs/tra
 
 | Span | Level | Fields |
 |---|---|---|
-| `grpc.server` | `INFO` | `rpc.service`, `rpc.method`, `rpc.call_type`, `peer`, then `grpc.code`, `duration_us` |
-| `grpc.client` | `INFO` | `rpc.service`, `rpc.method`, `rpc.call_type`, `target`, `peer`, then `grpc.code`, `duration_us` |
+| `grpc.server` | `INFO` | `otel.name` (`Recv.<pkg.Service>.<Method>`), `otel.kind="server"`, `rpc.system="grpc"`, `rpc.service`, `rpc.method`, `rpc.call_type`, `peer`, then `grpc.code`, `duration_us`, `otel.status_code`, `otel.status_message` |
+| `grpc.client` | `INFO` | `otel.name` (`Sent.<pkg.Service>.<Method>`), `otel.kind="client"`, `rpc.system="grpc"`, `rpc.service`, `rpc.method`, `rpc.call_type`, `target`, `peer`, then `grpc.code`, `duration_us`, `retry_delay_us`, `otel.status_code`, `otel.status_message` |
+| `grpc.client.attempt` | `INFO` | child of `grpc.client`, one per attempt: `otel.name` (`Attempt.<pkg.Service>.<Method>`), `previous-rpc-attempts`, `transparent-retry`, then `peer`, `grpc.code`, `otel.status_code`, `otel.status_message` |
 | `grpc.server.connection` | `DEBUG` | `peer`, `local` |
 | `grpc.client.connection` | `DEBUG` | `target`, then `peer` |
 
 - `rpc.service` and `rpc.method` split the path `/package.Service/Method`; `rpc.call_type` is `unary`, `client_streaming`, `server_streaming`, `bidi_streaming` or `unknown`.
 - When a call ends, `grpc.code` gets the status code's name (such as `DeadlineExceeded`) and `duration_us` its duration; on the server it counts from when the request head arrived, as the deadline does. Deadlines, cancellations and client resets are recorded too. A failed call also logs a `DEBUG` event `call failed` with `grpc.code` and `grpc.message`.
 - Connection spans hold `DEBUG` events: on the server `connection accepted`, the TLS and HTTP/2 handshake results, `sending GOAWAY` and `connection closed` (with `reason`); on the client `connecting`, `connect attempt failed`, `connected`, the handshakes, `received GOAWAY`, `closing connection`, `connection closed` and `connect failed`.
+
+### gRFC A72 (OpenTelemetry tracing)
+
+The call and attempt spans follow [gRFC A72](https://github.com/grpc/proposal/blob/master/A72-open-telemetry-tracing.md). The `tracing` names stay fixed so filters keep working; A72's names are in `otel.name`, which [`tracing-opentelemetry`](https://docs.rs/tracing-opentelemetry) uses as the span name, as it uses `otel.kind` and `otel.status_code`/`otel.status_message` for the kind and status. A call that ends OK leaves its status unset; any other code makes it `error` with the status message.
+
+- Each attempt of a client call (the first, each retry, each hedge, each transparent retry) has a `grpc.client.attempt` span under the call's. Its pick and connection events are its children. `retry_delay_us` on the call is the time it spent with no attempt in flight (gRFC A45).
+- Messages are `DEBUG` events, `Outbound message` and `Inbound message`, with `sequence-id` (numbered from 0 each way, per span), `message-size` (before compression) and `message-size-compressed` (when compressed). They go to the attempt span on the client and the call span on the server.
+- `Delayed LB pick complete` (`DEBUG`) marks an attempt that waited for a pick, and `Delayed name resolution complete` one that waited for the resolver. A72 puts the name-resolution event on the call span; here it is on the attempt span, where the wait happens.
+- **A complete A72 trace needs `debug` for the `grpc_compio` target** (for example `grpc_compio=debug`); at `info` you get the spans without the message events.
 
 ```mermaid
 flowchart TB

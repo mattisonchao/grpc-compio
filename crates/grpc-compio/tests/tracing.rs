@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use common::*;
 use futures_util::StreamExt;
+use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataMap;
@@ -325,7 +326,28 @@ impl Service for Svc {
 
     async fn call(&self, call: Call) -> Status {
         let mut grpc = Grpc::new(Codec::default());
+        let retried = call.headers().contains_key("grpc-previous-rpc-attempts");
         match call.path() {
+            // Fails UNAVAILABLE on the first attempt.
+            "/test.Traced/Flaky" => {
+                grpc.unary(call, |req| async move {
+                    match retried {
+                        true => Ok(Response::new(req.into_inner())),
+                        false => Err(Status::unavailable("try again")),
+                    }
+                })
+                .await
+            }
+            // The first attempt hangs; a hedged one answers.
+            "/test.Traced/Hedged" => {
+                grpc.unary(call, |req| async move {
+                    if !retried {
+                        rt::sleep(Duration::from_secs(3600)).await;
+                    }
+                    Ok(Response::new(req.into_inner()))
+                })
+                .await
+            }
             "/test.Traced/Echo" => {
                 grpc.unary(call, |req| async move {
                     tracing::info!(value = req.get_ref().value, "echo handler");
@@ -420,7 +442,65 @@ async fn both_sides(
     assert!(field(&client, "duration_us").parse::<u64>().is_ok());
     assert_eq!(field(&client, "peer"), server_addr.to_string());
     assert_eq!(field(&client, "target"), format!("http://{server_addr}/"));
+
+    // A72's names, kinds and statuses.
+    let dotted = method.replace('/', ".");
+    assert_eq!(field(&server, "otel.name"), format!("Recv.{dotted}"));
+    assert_eq!(field(&client, "otel.name"), format!("Sent.{dotted}"));
+    assert_eq!(field(&server, "otel.kind"), "server");
+    assert_eq!(field(&client, "otel.kind"), "client");
+    for span in [&server, &client] {
+        assert_eq!(field(span, "rpc.system"), "grpc");
+        check_status(span, code);
+    }
+
+    // One attempt, under the call.
+    let attempts = cap.attempts(client_id);
+    assert_eq!(attempts.len(), 1, "{method}: {attempts:?}");
+    let attempt = &attempts[0].1;
+    assert_eq!(field(attempt, "otel.name"), format!("Attempt.{dotted}"));
+    assert_eq!(field(attempt, "previous-rpc-attempts"), "0");
+    assert_eq!(field(attempt, "transparent-retry"), "false");
+    assert_eq!(field(attempt, "peer"), server_addr.to_string());
+    assert_eq!(field(attempt, "grpc.code"), format!("{code:?}"));
+    check_status(attempt, code);
     (server_id, client_id)
+}
+
+/// A72's span status: an error with a message unless `code` is OK.
+fn check_status(span: &SpanRec, code: Code) {
+    if code == Code::Ok {
+        assert!(!span.fields.contains_key("otel.status_code"), "{span:?}");
+        assert!(!span.fields.contains_key("otel.status_message"), "{span:?}");
+    } else {
+        assert_eq!(field(span, "otel.status_code"), "error", "{span:?}");
+        assert!(span.fields.contains_key("otel.status_message"), "{span:?}");
+    }
+}
+
+impl Capture {
+    /// The attempt spans of the client call `call`, in order.
+    fn attempts(&self, call: u64) -> Vec<(u64, SpanRec)> {
+        self.spans("grpc.client.attempt")
+            .into_iter()
+            .filter(|(_, s)| s.parent == Some(call))
+            .collect()
+    }
+
+    /// The A72 message events `message` in span `span`, as (`sequence-id`,
+    /// `message-size`).
+    fn messages(&self, message: &str, span: u64) -> Vec<(String, String)> {
+        self.events(message)
+            .into_iter()
+            .filter(|e| e.span == Some(span))
+            .map(|e| {
+                (
+                    e.fields["sequence-id"].clone(),
+                    e.fields["message-size"].clone(),
+                )
+            })
+            .collect()
+    }
 }
 
 #[test]
@@ -931,6 +1011,150 @@ fn a_call_dropped_while_opening_ends_its_span() {
             let (_, span) = cap.call("grpc.client", "test.Traced/Echo").await;
             assert_eq!(field(&span, "grpc.code"), "Cancelled");
             c.inner().close();
+        }
+    });
+}
+
+/// A72's message events: on the client's attempt span and the server's
+/// call span, numbered each way from 0, with each message's size.
+#[test]
+fn message_events() {
+    let (cap, _turn) = capture();
+    rt::test(|| {
+        let cap = cap.clone();
+        async move {
+            cap.clear();
+            let server = start(Svc, Server::builder()).await;
+            let c = client(server.addr);
+            let input = futures_util::stream::iter((1..=10).map(num));
+            c.client_streaming(Request::new(input), "/test.Traced/Sum", Codec::default())
+                .await
+                .unwrap();
+            let (server_id, client_id) = both_sides(
+                &cap,
+                "test.Traced/Sum",
+                "client_streaming",
+                Code::Ok,
+                server.addr,
+            )
+            .await;
+            let attempt = cap.attempts(client_id)[0].0;
+            // Each request (1..=10) and the reply (55) is two bytes.
+            let ten: Vec<_> = (0..10).map(|i| (i.to_string(), "2".to_owned())).collect();
+            let one = vec![("0".to_owned(), "2".to_owned())];
+            assert_eq!(cap.messages("Outbound message", attempt), ten);
+            assert_eq!(cap.messages("Inbound message", attempt), one);
+            assert_eq!(cap.messages("Inbound message", server_id), ten);
+            assert_eq!(cap.messages("Outbound message", server_id), one);
+            // None go to the call's own span.
+            assert!(cap.messages("Outbound message", client_id).is_empty());
+            c.inner().close();
+            server.shutdown().await;
+        }
+    });
+}
+
+/// A channel to `addr` whose service config gives `test.Traced` `policy`.
+fn with_policy(addr: SocketAddr, policy: &str) -> Client<Channel> {
+    let config =
+        format!(r#"{{"methodConfig": [{{"name": [{{"service": "test.Traced"}}], {policy}}}]}}"#)
+            .parse::<ServiceConfig>()
+            .unwrap();
+    let endpoint = Endpoint::from_shared(format!("http://{addr}"))
+        .unwrap()
+        .service_config(config);
+    Client::new(Channel::from_endpoint(endpoint))
+}
+
+/// A retried call has a span for each attempt, and records the time it
+/// waited between them.
+#[test]
+fn retry_attempt_spans() {
+    let (cap, _turn) = capture();
+    rt::test(|| {
+        let cap = cap.clone();
+        async move {
+            cap.clear();
+            let server = start(Svc, Server::builder()).await;
+            let c = with_policy(
+                server.addr,
+                r#""retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.05s",
+                    "maxBackoff": "0.2s", "backoffMultiplier": 2,
+                    "retryableStatusCodes": ["UNAVAILABLE"]}"#,
+            );
+            c.unary(Request::new(num(3)), "/test.Traced/Flaky", Codec::default())
+                .await
+                .unwrap();
+            let (client_id, call) = cap.call("grpc.client", "test.Traced/Flaky").await;
+            assert_eq!(field(&call, "grpc.code"), "Ok");
+            check_status(&call, Code::Ok);
+            assert!(field(&call, "retry_delay_us").parse::<u64>().unwrap() > 0);
+            let attempts = cap.attempts(client_id);
+            assert_eq!(attempts.len(), 2, "{attempts:?}");
+            let (first, second) = (&attempts[0].1, &attempts[1].1);
+            assert_eq!(field(first, "previous-rpc-attempts"), "0");
+            assert_eq!(field(first, "grpc.code"), "Unavailable");
+            check_status(first, Code::Unavailable);
+            assert_eq!(field(first, "otel.status_message"), "try again");
+            assert_eq!(field(second, "previous-rpc-attempts"), "1");
+            assert_eq!(field(second, "transparent-retry"), "false");
+            assert_eq!(field(second, "grpc.code"), "Ok");
+            assert_eq!(field(second, "peer"), server.addr.to_string());
+            check_status(second, Code::Ok);
+            for (_, attempt) in &attempts {
+                assert!(attempt.closed, "{attempt:?}");
+            }
+            // The reply came on the second attempt.
+            assert_eq!(cap.messages("Inbound message", attempts[1].0).len(), 1);
+            assert!(cap.messages("Inbound message", attempts[0].0).is_empty());
+            // Both sent the request.
+            for (id, _) in &attempts {
+                assert_eq!(cap.messages("Outbound message", *id).len(), 1);
+            }
+            c.inner().close();
+            server.shutdown().await;
+        }
+    });
+}
+
+/// A hedged call has a span for each attempt; the one that lost ends
+/// CANCELLED.
+#[test]
+fn hedged_attempt_spans() {
+    let (cap, _turn) = capture();
+    rt::test(|| {
+        let cap = cap.clone();
+        async move {
+            cap.clear();
+            let server = start(Svc, Server::builder()).await;
+            let c = with_policy(
+                server.addr,
+                r#""hedgingPolicy": {"maxAttempts": 2, "hedgingDelay": "0.05s",
+                    "nonFatalStatusCodes": ["UNAVAILABLE"]}"#,
+            );
+            c.unary(
+                Request::new(num(3)),
+                "/test.Traced/Hedged",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+            let (client_id, call) = cap.call("grpc.client", "test.Traced/Hedged").await;
+            check_status(&call, Code::Ok);
+            let attempts = cap.attempts(client_id);
+            assert_eq!(attempts.len(), 2, "{attempts:?}");
+            let (first, second) = (&attempts[0].1, &attempts[1].1);
+            assert_eq!(field(first, "previous-rpc-attempts"), "0");
+            assert_eq!(field(first, "grpc.code"), "Cancelled");
+            assert_eq!(field(second, "previous-rpc-attempts"), "1");
+            assert_eq!(field(second, "grpc.code"), "Ok");
+            // Each attempt sent the request; the reply came on the second.
+            for (id, _) in &attempts {
+                assert_eq!(cap.messages("Outbound message", *id).len(), 1);
+            }
+            assert_eq!(cap.messages("Inbound message", attempts[1].0).len(), 1);
+            c.inner().close();
+            server.shutdown().await;
         }
     });
 }

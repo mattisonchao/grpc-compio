@@ -112,9 +112,16 @@ impl<T: GrpcService> Grpc<T> {
             headers.insert(ACCEPT_ENCODING_HEADER, accepted);
         }
         let head = Request::from_parts(MetadataMap::from_headers(headers), extensions, ());
+        // The first attempt opens in its own span, as gRFC A72 has it: its
+        // pick and connection are its children.
+        let attempt = match trace {
+            Some(trace) => trace.start_attempt(0, 0, false),
+            None => Span::none(),
+        };
         let stream = self
             .inner
             .call(path, head, self.max_decoding_message_size)
+            .instrument(attempt)
             .await?;
         if let Some(trace) = trace.take() {
             stream.trace(trace);

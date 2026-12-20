@@ -614,12 +614,22 @@ impl ChannelShared {
         };
         let custom = custom.as_ref().map(|f| f as &dyn Fn(&[Backend]) -> usize);
         let closes = self.closes.get();
+        // gRFC A72's events, on the attempt's span: the call waited for the
+        // resolver, or for a pick.
+        let traced = call.is_some();
+        let (mut unresolved, mut waited) = (false, false);
         loop {
             // `close` and `shutdown` end the calls waiting here.
             if let Some(ended) = self.ended_since(closes) {
                 return Err(ended);
             }
             let (snapshot, version) = self.board.current();
+            if !snapshot.is_resolved() {
+                unresolved = true;
+            } else if unresolved && traced {
+                unresolved = false;
+                tracing::debug!("Delayed name resolution complete");
+            }
             match snapshot.pick(&args, wait_for_ready, custom) {
                 Pick::Go {
                     id,
@@ -633,6 +643,9 @@ impl ChannelShared {
                     let conns = loop {
                         match subchannel.pick() {
                             PickConn::Go(transport, socket) => {
+                                if waited && traced {
+                                    tracing::debug!("Delayed LB pick complete");
+                                }
                                 return Ok(Chosen {
                                     subchannel,
                                     transport,
@@ -650,6 +663,7 @@ impl ChannelShared {
                             PickConn::Wait(conns) => {
                                 // The board changes too when the channel
                                 // closes.
+                                waited = true;
                                 poll_fn(|cx| {
                                     let board = self.board.poll_changed(cx, version);
                                     let mine = subchannel.conns.poll_changed(cx, conns);
@@ -672,6 +686,7 @@ impl ChannelShared {
                             }
                         }
                     };
+                    waited = true;
                     poll_fn(|cx| {
                         let board = self.board.poll_changed(cx, version);
                         let mine = subchannel.conns.poll_changed(cx, conns);
@@ -684,6 +699,7 @@ impl ChannelShared {
                     .await;
                 }
                 Pick::Queue { exit_idle, connect } => {
+                    waited = true;
                     if exit_idle {
                         self.commands.push(Command::ExitIdle);
                     }

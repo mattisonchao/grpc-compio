@@ -26,7 +26,7 @@ use crate::codec::{CompressionEncoding, MessageDeframer, MessageSource, Outbox, 
 use crate::metadata::MetadataMap;
 use crate::request::CancellationHandle;
 use crate::service::{CallHook, Hooks};
-use crate::trace::CallTrace;
+use crate::trace::{CallTrace, MessageSize};
 use crate::transport::header_limits::{self, HeaderLimits};
 use crate::{Code, Status, rt};
 
@@ -223,7 +223,10 @@ impl ClientStream {
         let mut call = self.call.borrow_mut();
         trace.connected(call.stream.target(), call.stream.peer().addr);
         match &call.status {
-            Some(status) => trace.end(status),
+            Some(status) => {
+                trace.retry_delay(call.retry_stats.retry_delay);
+                trace.end(status);
+            }
             None => call.trace = Some(trace),
         }
     }
@@ -310,6 +313,10 @@ impl ClientStream {
             }
             if to_primary {
                 let size = message.len();
+                if let Some(trace) = &mut call.trace {
+                    let plain = plain.as_ref().map(Bytes::len);
+                    trace.message_sent(MessageSize::new(plain, size, compressed));
+                }
                 call.outbox.push(message, compressed)?;
                 call.tap(|tap| tap.on_message_sent(size));
                 if let Some(socket) = &call.socket {
@@ -730,6 +737,7 @@ impl Call {
             throttle.set(throttler);
         }
         if let Some(trace) = &mut self.trace {
+            trace.retry_delay(retry_stats.retry_delay);
             trace.end(&status);
         }
         for hook in std::mem::take(&mut self.hooks) {
@@ -892,6 +900,11 @@ impl Call {
                     self.stream.release_capacity(used - early);
                     let size = self.deframer.last_wire_len();
                     self.tap(|tap| tap.on_message_received(&message, size));
+                    if let Some(trace) = &mut self.trace {
+                        let compressed = self.deframer.is_last_compressed();
+                        let size = MessageSize::new(Some(message.len()), size, compressed);
+                        trace.message_received(size);
+                    }
                     if let Some(socket) = &self.socket {
                         socket.message_received();
                     }

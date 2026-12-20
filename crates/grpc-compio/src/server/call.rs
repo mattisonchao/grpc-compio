@@ -39,7 +39,7 @@ use crate::metadata::MetadataMap;
 use crate::server::load::Buffered;
 use crate::server::stream::ServerStream;
 use crate::service::{HANDLER_PANICKED, Hooks, ObservedCall, Observer, OverloadEvent};
-use crate::trace::CallTrace;
+use crate::trace::{CallTrace, MessageSize};
 use crate::transport::header_limits;
 use crate::{Code, Status};
 
@@ -339,6 +339,12 @@ impl<S: ServerStream> CallState<S> {
             return Poll::Ready(Err(self.fail(status)));
         }
         self.give_back(false);
+        if let (Some(trace), Some(message)) = (&mut self.trace, &message) {
+            let deframer = &self.inbound.deframer;
+            let compressed = deframer.is_last_compressed();
+            let size = MessageSize::new(Some(message.len()), deframer.last_wire_len(), compressed);
+            trace.message_received(size);
+        }
         if let Some(observed) = &self.observed {
             match &message {
                 Some(message) => {
@@ -394,14 +400,18 @@ impl<S: ServerStream> CallState<S> {
             };
         }
         // `seen` is the plain message, kept for the observer only (a
-        // reference count, not a copy).
+        // reference count, not a copy); `plain_len` its size, for the span.
+        let mut plain_len = None;
         let (bytes, compressed, seen) = match message {
             ToSend::Plain(bytes) => {
                 let seen = self.observed.as_ref().map(|_| bytes.clone());
                 (bytes, false, seen)
             }
             ToSend::Compress(plain, encoding) => match compress(encoding, &plain) {
-                Ok(packed) => (packed, true, self.observed.as_ref().map(|_| plain)),
+                Ok(packed) => {
+                    plain_len = Some(plain.len());
+                    (packed, true, self.observed.as_ref().map(|_| plain))
+                }
                 Err(status) => return Poll::Ready(Err(self.fail(status))),
             },
             ToSend::Compressed(bytes) => (bytes, true, None),
@@ -409,6 +419,10 @@ impl<S: ServerStream> CallState<S> {
         let size = bytes.len();
         if let Err(status) = self.outbound.outbox.push(bytes, compressed) {
             return Poll::Ready(Err(self.fail(status)));
+        }
+        if let Some(trace) = &mut self.trace {
+            let plain = plain_len.or_else(|| seen.as_ref().map(Bytes::len));
+            trace.message_sent(MessageSize::new(plain, size, compressed));
         }
         if let Some(observed) = &self.observed {
             // The headers go out with the first message, before it.
