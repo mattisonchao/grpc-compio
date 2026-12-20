@@ -3,7 +3,7 @@ use std::future::Future;
 use std::rc::Rc;
 
 use super::call::ClientStream;
-use super::channel::ChannelShared;
+use super::channel::{ChannelShared, HandBack, Unsent};
 use super::config_selector::ConfigSelector;
 use super::endpoint::Endpoint;
 use super::lb::Policy;
@@ -465,6 +465,74 @@ impl Channel {
                 .await?;
         }
         self.shared.call(path, request, max_response_size).await
+    }
+
+    /// Opens a call as [`GrpcService::call`] does, past this channel's
+    /// observers and layers (`CoreAwareChannel`'s channels have none). A
+    /// call that fails before any of it was sent hands its request back,
+    /// for [`resend`](Self::resend) on another channel.
+    pub(crate) async fn call_or_hand_back(
+        &self,
+        path: &str,
+        mut request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Unsent> {
+        if let Err(status) = check_method_path(path) {
+            return Err(Unsent::new(status, Some(request)));
+        }
+        if let Some(credentials) = &self.credentials {
+            let authority = request.authority().map(|a| a.as_str().to_owned());
+            let metadata = request.metadata_mut();
+            // Credentials that fail add nothing: the request goes back as
+            // it came.
+            if let Err(status) = credentials
+                .apply(path, authority.as_deref(), metadata)
+                .await
+            {
+                return Err(Unsent::new(status, Some(request)));
+            }
+        }
+        let call = self
+            .shared
+            .call_or_hand_back(path, request, max_response_size, HandBack::Yes);
+        call.await.map_err(|mut unsent| {
+            unsent.credentialed = self.credentials.is_some();
+            unsent
+        })
+    }
+
+    /// Sends a request another channel of the same endpoint handed back
+    /// ([`call_or_hand_back`](Self::call_or_hand_back)), as this channel's
+    /// call; one handed back with its call credentials isn't given them
+    /// again. A request that was lost fails with the status it failed with.
+    pub(crate) async fn resend(
+        &self,
+        path: &str,
+        unsent: Unsent,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        let Some(request) = unsent.request else {
+            return Err(unsent.status);
+        };
+        // Invariant: `CoreAwareChannel` builds its base and steered
+        // channels with no observers (it holds them, so each call is
+        // observed once), no layers (its own run outside) and no call
+        // limits (it admits each call once, over all its connections). So
+        // the shortcut below, past `GrpcService::call`, skips only the
+        // credentials, which the request carries already, and the path
+        // check it passed. A change that gives these channels layers,
+        // observers or limits must run them here too.
+        debug_assert!(
+            self.observers.is_empty()
+                && self.layers.get().is_none()
+                && self.shared.limits().is_empty(),
+            "a channel that resends has no observers, layers or limits"
+        );
+        if unsent.credentialed {
+            self.shared.call(path, request, max_response_size).await
+        } else {
+            GrpcService::call(self, path, request, max_response_size).await
+        }
     }
 }
 

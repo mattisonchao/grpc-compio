@@ -118,6 +118,11 @@ impl ClientObservers {
         this
     }
 
+    /// Whether there are no observers.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
     /// These observers and `observer`, after them.
     pub(crate) fn push(&mut self, observer: Rc<dyn DynObserver>) {
         let mut list = self.0.as_ref().map_or_else(Vec::new, |o| o.list.clone());

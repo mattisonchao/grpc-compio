@@ -278,7 +278,8 @@ impl Binding {
     /// Adds the credentials' metadata for a call to `path`
     /// (`/package.Service/Method`) to `metadata`. A call with an authority
     /// of its own (`authority`) gets them for that authority, as gRPC
-    /// builds the service URL from the call's `:authority`.
+    /// builds the service URL from the call's `:authority`. A failure adds
+    /// nothing.
     pub(crate) async fn apply(
         &self,
         path: &str,
@@ -312,6 +313,8 @@ impl Binding {
             .into_iter()
             .flatten()
             .min();
+        // All or nothing: credentials that fail leave `metadata` as it was.
+        let mut added = MetadataMap::new();
         for credentials in &self.list {
             let fetch = credentials.metadata(&info);
             let fetched = match timeout {
@@ -322,8 +325,9 @@ impl Binding {
                     ))
                 }),
             };
-            metadata.merge(fetched.map_err(restrict)?);
+            added.merge(fetched.map_err(restrict)?);
         }
+        metadata.merge(added);
         Ok(())
     }
 }

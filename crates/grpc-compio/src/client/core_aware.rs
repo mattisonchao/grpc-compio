@@ -311,23 +311,27 @@ impl CoreAwareChannel {
         let mut steered = None;
         let stream = match shared.connection(core) {
             Some((core, channel)) => {
-                let (metadata, extensions, ()) = request.into_parts();
-                let again = Request::from_parts(metadata.clone(), extensions.clone(), ());
-                let first = Request::from_parts(metadata, extensions, ());
                 // A steered channel never waits for ready, whatever the call
                 // or the service config ask (`Channel::call`): one that
-                // broke fails the call at once. An error from `call` means
-                // the stream never opened, so the ordinary connection takes
-                // the call, waiting for ready there if the call asked to.
-                match channel.call(path, first, max_response_size).await {
-                    Err(status) if status.code() == Code::Unavailable => {
-                        tracing::debug!(%core, %status, "steered connection unavailable");
-                        shared.base.call(path, again, max_response_size).await?
-                    }
-                    result => {
+                // broke fails the call at once. Such an error means nothing
+                // of the call was sent, and the request comes back as it
+                // went, so the ordinary connection takes the call, waiting
+                // for ready there if the call asked to. No copy of the
+                // request is kept for that.
+                match channel
+                    .call_or_hand_back(path, request, max_response_size)
+                    .await
+                {
+                    Ok(stream) => {
                         steered = Some(core);
-                        result?
+                        stream
                     }
+                    Err(unsent) if unsent.status.code() == Code::Unavailable => {
+                        let status = &unsent.status;
+                        tracing::debug!(%core, %status, "steered connection unavailable");
+                        shared.base.resend(path, unsent, max_response_size).await?
+                    }
+                    Err(unsent) => return Err(unsent.status),
                 }
             }
             None => shared.base.call(path, request, max_response_size).await?,

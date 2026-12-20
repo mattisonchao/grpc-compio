@@ -313,38 +313,73 @@ impl ChannelShared {
     }
 
     /// Opens a call: its stream on a picked connection, or why it failed.
-    #[allow(
-        clippy::let_and_return,
-        reason = "compio-sim builds mark the failure in between"
-    )]
     pub(crate) async fn call(
         self: &Rc<Self>,
         path: &str,
         request: GrpcRequest<()>,
         max_response_size: usize,
     ) -> Result<ClientStream, Status> {
-        let opened = self.open_call(path, request, max_response_size).await;
+        self.call_or_hand_back(path, request, max_response_size, HandBack::No)
+            .await
+            .map_err(|unsent| unsent.status)
+    }
+
+    /// As [`call`](Self::call). With [`HandBack::Yes`], a call that fails
+    /// before its stream opened (nothing of it was sent) hands its request
+    /// back as it came, so that another channel can send it, with no copy
+    /// of the request kept on the way for that.
+    #[allow(
+        clippy::let_and_return,
+        reason = "compio-sim builds mark the failure in between"
+    )]
+    pub(crate) async fn call_or_hand_back(
+        self: &Rc<Self>,
+        path: &str,
+        request: GrpcRequest<()>,
+        max_response_size: usize,
+        hand_back: HandBack,
+    ) -> Result<ClientStream, Unsent> {
+        let opened = self
+            .open_call(path, request, max_response_size, hand_back)
+            .await;
         // Every failure here comes before any request went out: compio-sim's
         // histories (`rt::sim::history`) know the call never reached a server.
         #[cfg(compio_sim)]
-        let opened = opened.map_err(Status::unsent);
+        let opened = opened.map_err(|mut unsent| {
+            unsent.status = unsent.status.unsent();
+            unsent
+        });
         opened
     }
 
-    /// [`call`](Self::call)'s work: everything up to the call's open stream.
+    /// [`call_or_hand_back`](Self::call_or_hand_back)'s work: everything up
+    /// to the call's open stream.
     async fn open_call(
         self: &Rc<Self>,
         path: &str,
         mut request: GrpcRequest<()>,
         max_response_size: usize,
-    ) -> Result<ClientStream, Status> {
+        hand_back: HandBack,
+    ) -> Result<ClientStream, Unsent> {
+        let keep = hand_back == HandBack::Yes;
         if self.shut.get() {
-            return Err(shut_down());
+            return Err(Unsent::new(shut_down(), keep.then_some(request)));
         }
         let active = self.activity.call_started();
         let cancel = request.remove_cancellation_handle();
         let asked_to_wait = request.wait_for_ready();
         let (mut metadata, mut extensions, ()) = request.into_parts();
+        // The request as it came, to hand back: its parts, with its
+        // cancellation handle again.
+        let back = |status: Status, parts: Option<(MetadataMap, http::Extensions)>| {
+            let request = parts.filter(|_| keep).map(|(metadata, mut extensions)| {
+                if let Some(cancel) = &cancel {
+                    extensions.insert(cancel.clone());
+                }
+                GrpcRequest::from_parts(metadata, extensions, ())
+            });
+            Unsent::new(status, request)
+        };
         // A call made before the resolver's first result waits for it, so
         // that the resolver's config selector (xDS routes) configures it
         // (gRFC A31).
@@ -367,10 +402,15 @@ impl ChannelShared {
                     self.board.changed(version).await;
                 }
             };
-            bounded(deadline, cancel.as_ref(), resolved).await?;
+            if let Err(status) = bounded(deadline, cancel.as_ref(), resolved).await {
+                return Err(back(status, Some((metadata, extensions))));
+            }
         }
         let selector = self.config_selector();
-        let config = selector.select(path, &metadata)?;
+        let config = match selector.select(path, &metadata) {
+            Ok(config) => config,
+            Err(status) => return Err(back(status, Some((metadata, extensions)))),
+        };
         // Started first, so the channel is in channelz to count this call.
         self.start();
         let mut tally = CallTally::start(self.channelz.borrow().as_deref());
@@ -392,6 +432,14 @@ impl ChannelShared {
         let max_response = config
             .max_response_message_bytes
             .map_or(max_response_size, |max| max.min(max_response_size));
+        // What the config adds to the request (extensions for the picker,
+        // filters that change its metadata) can't be taken out again: a
+        // call that hands its request back keeps a copy first, but only
+        // then, which a plain endpoint's config never does.
+        let changes = !config.extensions.is_empty()
+            || config.request_hash.is_some()
+            || !config.filters.is_empty();
+        let mut original = (keep && changes).then(|| (metadata.clone(), extensions.clone()));
         // What the config gives the picker joins the request's own
         // extensions, where pickers read it.
         extensions.extend(config.extensions.clone());
@@ -427,7 +475,7 @@ impl ChannelShared {
                 .and_then(|()| filters.request_headers(&mut metadata));
             if let Err(status) = started {
                 filters.end(&status);
-                return Err(status);
+                return Err(back(status, original.take()));
             }
             Some(filters)
         };
@@ -456,7 +504,8 @@ impl ChannelShared {
                 if let Some(filters) = &filters {
                     filters.end(&status);
                 }
-                return Err(status);
+                let parts = original.take().unwrap_or((metadata, extensions));
+                return Err(back(status, Some(parts)));
             }
         }
         let target = PickTarget {
@@ -465,15 +514,26 @@ impl ChannelShared {
             wait_for_ready,
         };
         let opened = self
-            .open(&target, metadata, deadline, cancel.as_ref(), &mut tally)
+            .open(
+                &target,
+                metadata,
+                deadline,
+                cancel.as_ref(),
+                &mut tally,
+                keep,
+            )
             .await;
         let (stream, uri, headers, chosen) = match opened {
             Ok(opened) => opened,
-            Err(status) => {
+            Err((status, metadata)) => {
                 if let Some(filters) = &filters {
                     filters.end(&status);
                 }
-                return Err(status);
+                let parts = match original.take() {
+                    Some(original) => Some(original),
+                    None => metadata.map(|metadata| (metadata, extensions)),
+                };
+                return Err(back(status, parts));
             }
         };
         let socket = tally.socket.clone();
@@ -481,7 +541,7 @@ impl ChannelShared {
             channel: self.clone(),
             path: path.into(),
             wait_for_ready,
-            extensions: extensions.clone(),
+            extensions,
             filters: filters.clone(),
             deadline,
         });
@@ -539,6 +599,9 @@ impl ChannelShared {
 
     /// Picks a connection for `target` and opens the call's stream on it,
     /// trying once more on another if the first is going away.
+    ///
+    /// A failure gives back the call's `metadata` as it came when `keep`
+    /// asks for it (and it wasn't lost on the way): nothing was sent.
     async fn open(
         &self,
         target: &PickTarget<'_>,
@@ -546,17 +609,33 @@ impl ChannelShared {
         deadline: Option<Instant>,
         cancel: Option<&CancellationHandle>,
         tally: &mut CallTally,
-    ) -> Result<(Box<dyn CallStream>, Uri, HeaderMap, Chosen), Status> {
+        keep: bool,
+    ) -> Result<(Box<dyn CallStream>, Uri, HeaderMap, Chosen), (Status, Option<MetadataMap>)> {
         // A call that is already late wakes no idle channel.
         if deadline.is_some_and(|deadline| deadline <= rt::now()) {
-            return Err(deadline_exceeded());
+            return Err((deadline_exceeded(), Some(metadata)));
         }
         let work = async {
             let info = target.info(&metadata);
             self.pick(Some(&info), target.wait_for_ready).await
         };
-        let mut chosen = bounded(deadline, cancel, work).await?;
+        let mut chosen = match bounded(deadline, cancel, work).await {
+            Ok(chosen) => chosen,
+            Err(status) => return Err((status, Some(metadata))),
+        };
         tally.picked(&chosen.subchannel, chosen.socket.clone());
+        // From here the metadata goes into the request's head. What a call
+        // that may hand it back needs to take it out again: the metadata as
+        // it came, if the pick changes it (rare); else its own user agent,
+        // which the head's replaces.
+        let (mut unchanged, mut agent) = match (keep, &chosen.metadata) {
+            (false, _) => (None, Vec::new()),
+            (true, Some(_)) => (Some(metadata.clone()), Vec::new()),
+            (true, None) => {
+                let agent = metadata.as_ref().get_all(header::USER_AGENT);
+                (None, agent.iter().cloned().collect())
+            }
+        };
         let metadata = match chosen.metadata.take() {
             Some(added) => with_pick_metadata(metadata, added),
             None => metadata,
@@ -567,14 +646,27 @@ impl ChannelShared {
             target.path,
             authority,
             metadata,
-        )?;
+        )
+        .map_err(|status| (status, None))?;
+        let mut failed = |status: Status, headers: HeaderMap| {
+            let metadata = match unchanged.take() {
+                Some(metadata) => Some(metadata),
+                None => keep.then(|| metadata_of_head(headers, std::mem::take(&mut agent))),
+            };
+            (status, metadata)
+        };
         let mut tried = false;
         loop {
             // The URI kept for later attempts is the call's; each attempt
             // may name the authority its own pick gives.
-            let attempt = attempt_uri(&uri, authority, &chosen)?;
+            let attempt = match attempt_uri(&uri, authority, &chosen) {
+                Ok(attempt) => attempt,
+                Err(status) => return Err(failed(status, headers)),
+            };
             let mut head = request_head(attempt, headers.clone());
-            send_time_left(head.headers_mut(), deadline)?;
+            if let Err(status) = send_time_left(head.headers_mut(), deadline) {
+                return Err(failed(status, headers));
+            }
             inject_trace(self.propagator.as_ref(), head.headers_mut());
             let opened = chosen.transport.clone().open(head);
             match bounded(deadline, cancel, opened).await {
@@ -592,13 +684,16 @@ impl ChannelShared {
                     let repick = self.pick(Some(&info), target.wait_for_ready);
                     // The first pick's call never happened: its tracker
                     // drops without an outcome.
-                    chosen = bounded(deadline, cancel, repick).await?;
+                    chosen = match bounded(deadline, cancel, repick).await {
+                        Ok(chosen) => chosen,
+                        Err(status) => return Err(failed(status, headers)),
+                    };
                     tally.picked(&chosen.subchannel, chosen.socket.clone());
                 }
                 Err(status) => {
                     // Picked, but never sent.
                     std::mem::take(&mut chosen.tracker).finish_with(CallEnd::not_sent());
-                    return Err(status);
+                    return Err(failed(status, headers));
                 }
             }
         }
@@ -877,6 +972,34 @@ impl Reopen for Retry {
     }
 }
 
+/// Whether a call that fails before any of it was sent hands its request
+/// back ([`ChannelShared::call_or_hand_back`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HandBack {
+    No,
+    Yes,
+}
+
+/// A call that failed before any of it was sent.
+pub(crate) struct Unsent {
+    pub(crate) status: Status,
+    /// The call's request as it came, when it was asked back and not lost
+    /// on the way.
+    pub(crate) request: Option<GrpcRequest<()>>,
+    /// Whether `request` carries the channel's call credentials already.
+    pub(crate) credentialed: bool,
+}
+
+impl Unsent {
+    pub(crate) fn new(status: Status, request: Option<GrpcRequest<()>>) -> Self {
+        Unsent {
+            status,
+            request,
+            credentialed: false,
+        }
+    }
+}
+
 /// What a call's pick needs besides its metadata.
 struct PickTarget<'a> {
     path: &'a str,
@@ -1130,6 +1253,19 @@ fn inject_trace(propagator: Option<&Propagator>, headers: &mut HeaderMap) {
             .inject(&tracing::Span::current(), &mut metadata);
         *headers = metadata.into_headers();
     }
+}
+
+/// The call metadata [`head_of`] made `headers` from: without the headers
+/// it adds, and with the call's own user agent, `agent`, again. Reserved
+/// headers it dropped stay dropped, as every head drops them.
+fn metadata_of_head(mut headers: HeaderMap, agent: Vec<HeaderValue>) -> MetadataMap {
+    headers.remove(header::TE);
+    headers.remove(header::CONTENT_TYPE);
+    headers.remove(header::USER_AGENT);
+    for value in agent {
+        headers.append(header::USER_AGENT, value);
+    }
+    MetadataMap::from_headers(headers)
 }
 
 pub(super) fn request_head(uri: Uri, headers: HeaderMap) -> Request<()> {
@@ -1513,3 +1649,6 @@ fn with_security(
     let _ = security;
     endpoint
 }
+
+#[cfg(test)]
+mod tests;

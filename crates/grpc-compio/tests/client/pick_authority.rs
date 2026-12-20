@@ -114,8 +114,19 @@ struct InTurn {
     next: Cell<usize>,
 }
 
+/// A request extension of the tests' own, which pickers record.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Tag(u32);
+
+thread_local! {
+    /// The [`Tag`] each pick on this thread saw, in order.
+    static TAGS: RefCell<Vec<Option<Tag>>> = const { RefCell::new(Vec::new()) };
+}
+
 impl EndpointPicker for InTurn {
-    fn pick(&self, _call: &PickArgs<'_>) -> PickResult {
+    fn pick(&self, call: &PickArgs<'_>) -> PickResult {
+        let tag = call.extensions.get::<Tag>().copied();
+        TAGS.with(|tags| tags.borrow_mut().push(tag));
         let i = self.next.get();
         self.next.set(i + 1);
         let (id, hostname) = &self.endpoints[i % self.endpoints.len()];
@@ -253,6 +264,51 @@ fn each_attempt_names_the_authority_of_its_pick() {
         assert_eq!(call(&client, None).await.unwrap(), "b.example");
         assert_eq!(*failing.borrow(), ["a.example:443"]);
         assert_eq!(*answering.borrow(), ["b.example"]);
+        channel.close();
+        a.shutdown().await;
+        b.shutdown().await;
+    });
+}
+
+/// Every attempt of a retried call sees the extensions its caller set: the
+/// retry's pick sees the caller's [`Tag`], and the retry names the call's
+/// own authority (kept in the extensions too).
+#[test]
+fn a_retry_sees_the_extensions_the_caller_set() {
+    rt::test(|| async {
+        let (failing, answering) = (Seen::default(), Seen::default());
+        let a = start(
+            Who {
+                seen: failing.clone(),
+                fail: true,
+            },
+            Server::builder(),
+        )
+        .await;
+        let b = start(
+            Who {
+                seen: answering.clone(),
+                fail: false,
+            },
+            Server::builder(),
+        )
+        .await;
+        let channel = channel(vec![
+            named(a.addr, Some("a.example")),
+            named(b.addr, Some("b.example")),
+        ]);
+        let client = Client::new(channel.clone());
+        TAGS.with(|tags| tags.borrow_mut().clear());
+        let mut req = Request::new(Text::default());
+        req.set_wait_for_ready(true);
+        req.set_authority("mine.example".parse().unwrap());
+        req.extensions_mut().insert(Tag(7));
+        let resp = client.unary(req, "/test.Who/Am", Codec::default()).await;
+        assert_eq!(resp.unwrap().into_inner().text, "mine.example");
+        assert_eq!(*failing.borrow(), ["mine.example"], "the first attempt");
+        assert_eq!(*answering.borrow(), ["mine.example"], "the retry");
+        let tags = TAGS.with(|tags| tags.borrow().clone());
+        assert_eq!(tags, [Some(Tag(7)), Some(Tag(7))], "both picks");
         channel.close();
         a.shutdown().await;
         b.shutdown().await;

@@ -22,11 +22,14 @@ use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use grpc_compio::client::{CoreAwareChannel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
+use grpc_compio::credentials::{CallCredentials, RequestInfo};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::{CoreId, Route, RouteKey};
 use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
@@ -59,6 +62,18 @@ fn shard(metadata: &MetadataMap) -> Option<u64> {
     metadata.get("shard-id")?.to_str().ok()?.parse().ok()
 }
 
+/// The request metadata a reply echoes: the values of `x-many`, and
+/// `authorization`.
+fn echoed(metadata: &MetadataMap) -> MetadataMap {
+    let mut echoed = MetadataMap::new();
+    for key in ["x-many", "authorization"] {
+        for value in metadata.get_all(key) {
+            echoed.append(key, value.clone());
+        }
+    }
+    echoed
+}
+
 impl Service for Backend {
     async fn call(&self, call: Call) -> Status {
         let core = self.core;
@@ -66,6 +81,8 @@ impl Service for Backend {
             .unary(call, move |req: Request<Msg>| async move {
                 let owner = shard(req.metadata());
                 let port = req.remote_addr().map_or(0, |addr| addr.port());
+                // Echoed, for the tests of what a call carries.
+                let echoed = echoed(req.metadata());
                 let wait = req.into_inner().value;
                 if wait > 0 {
                     rt::sleep(Duration::from_millis(wait as u64)).await;
@@ -74,6 +91,7 @@ impl Service for Backend {
                     value: i64::from(port),
                     core,
                 });
+                *reply.metadata_mut() = echoed;
                 if let Some(owner) = owner.filter(|&owner| owner != u64::from(core)) {
                     reply
                         .metadata_mut()
@@ -678,5 +696,149 @@ fn http3_calls_are_steered_to_their_owner_core() {
             server.shutdown();
             server.wait().await.unwrap();
         })
+    });
+}
+
+/// A request extension that counts its copies.
+#[derive(Debug)]
+struct Copies(Arc<AtomicUsize>);
+
+impl Clone for Copies {
+    fn clone(&self) -> Self {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Copies(self.0.clone())
+    }
+}
+
+/// Calls for `key`, if any, with `metadata` and a [`Copies`] counting into
+/// `copies`; answers with the metadata the reply echoed.
+async fn call_with(
+    c: &Client<CoreAwareChannel>,
+    key: Option<u64>,
+    metadata: &[(&'static str, &'static str)],
+    copies: &Arc<AtomicUsize>,
+) -> Result<(Answered, MetadataMap), Status> {
+    let mut req = Request::new(Msg { value: 0, core: 0 });
+    if let Some(key) = key {
+        req.metadata_mut()
+            .insert("shard-id", key.to_string().parse().unwrap());
+    }
+    for &(name, value) in metadata {
+        req.metadata_mut().append(name, value.parse().unwrap());
+    }
+    req.extensions_mut().insert(Copies(copies.clone()));
+    let reply = c.unary(req, "/test.Steer/Call", Codec::default()).await?;
+    let echoed = reply.metadata().clone();
+    let hint = echoed
+        .get("compio-owner-core")
+        .map(|v| v.to_str().unwrap().parse().unwrap());
+    let reply = reply.into_inner();
+    let answered = Answered {
+        core: reply.core,
+        hint,
+        conn: reply.value,
+    };
+    Ok((answered, echoed))
+}
+
+/// The channel keeps no copy of a steered call's request for its fallback:
+/// neither a steered call nor an ordinary one copies its extensions.
+#[test]
+fn a_steered_call_never_copies_its_request() {
+    rt::test(|| async {
+        let front = Front::start(3, plain, &[]).await;
+        let channel = channel(&front, 1);
+        let c = Client::new(channel.clone());
+        call(&c, 2, 0).await.unwrap();
+        until_steered(&c, 2).await;
+        let steered = Arc::new(AtomicUsize::new(0));
+        for _ in 0..10 {
+            let (answered, _) = call_with(&c, Some(2), &[], &steered).await.unwrap();
+            assert_eq!((answered.core, answered.hint), (2, None), "steered");
+        }
+        let ordinary = Arc::new(AtomicUsize::new(0));
+        for _ in 0..10 {
+            let (answered, _) = call_with(&c, None, &[], &ordinary).await.unwrap();
+            assert_eq!(answered.core, 0, "the ordinary connection");
+        }
+        assert_eq!(
+            steered.load(Ordering::Relaxed),
+            0,
+            "no copy for the fallback"
+        );
+        assert_eq!(
+            ordinary.load(Ordering::Relaxed),
+            0,
+            "no copy on the ordinary path"
+        );
+        channel.shutdown();
+        front.stop().await;
+    });
+}
+
+/// Call credentials that fail with `Unavailable` the next `fail` times
+/// they are asked.
+#[derive(Clone)]
+struct Flaky {
+    fail: Arc<AtomicUsize>,
+}
+
+impl CallCredentials for Flaky {
+    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+        // One thread asks: a load then a decrement doesn't race.
+        if self.fail.load(Ordering::Relaxed) > 0 {
+            self.fail.fetch_sub(1, Ordering::Relaxed);
+            return Err(Status::unavailable("the token server is down"));
+        }
+        let mut metadata = MetadataMap::new();
+        metadata.insert("authorization", "Bearer t".parse().unwrap());
+        Ok(metadata)
+    }
+
+    fn requires_transport_security(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_steered_call_that_fails_before_it_is_sent_falls_back_with_its_own_metadata() {
+    rt::test(|| async {
+        let front = Front::start(3, plain, &[]).await;
+        let fail = Arc::new(AtomicUsize::new(0));
+        let endpoint = Endpoint::from_shared(format!("http://{}", front.addr))
+            .unwrap()
+            .call_credentials(Flaky { fail: fail.clone() });
+        let channel = CoreAwareChannel::new(endpoint).route_by(by_shard);
+        let c = Client::new(channel.clone());
+        call(&c, 2, 0).await.unwrap();
+        let steered = until_steered(&c, 2).await;
+        // The steered call's credentials fail, so nothing of it is sent:
+        // the ordinary connection takes it, with the call's metadata as it
+        // was and the credentials' once.
+        fail.store(1, Ordering::Relaxed);
+        let copies = Arc::new(AtomicUsize::new(0));
+        let many = [("x-many", "one"), ("x-many", "two")];
+        let (answered, echoed) = call_with(&c, Some(2), &many, &copies).await.unwrap();
+        assert_eq!(fail.load(Ordering::Relaxed), 0, "the steered call failed");
+        assert_eq!(
+            (answered.core, answered.hint),
+            (0, Some(2)),
+            "on the ordinary connection"
+        );
+        let echoed_many: Vec<&str> = echoed
+            .get_all("x-many")
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(echoed_many, ["one", "two"]);
+        assert_eq!(echoed.get_all("authorization").iter().count(), 1);
+        // The next call is steered again.
+        let (answered, _) = call_with(&c, Some(2), &[], &copies).await.unwrap();
+        assert_eq!(
+            (answered.core, answered.hint, answered.conn),
+            (2, None, steered.conn)
+        );
+        channel.shutdown();
+        front.stop().await;
     });
 }
