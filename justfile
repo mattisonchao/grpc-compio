@@ -186,6 +186,13 @@ coverage *args:
     cargo llvm-cov --workspace --all-features --no-report {{args}}
     just _coverage-report target/coverage
 
+# Summarize what a compio-sim run explored, from the lines its tests wrote
+# with GRPC_COMPIO_SIM_REPORT=<dir>: tests, seeds, simulations, virtual time
+# and each fault site's reaches and fires. `--require-fired all` (or a site's
+# name) fails if a site never fired. CI appends it to the job summary.
+sim-report dir *args:
+    cargo run -q -p xtask -- sim-report {{dir}} {{args}}
+
 # Write the last coverage run's lcov and JSON reports into `out` and check them.
 _coverage-report out *check:
     mkdir -p {{out}}

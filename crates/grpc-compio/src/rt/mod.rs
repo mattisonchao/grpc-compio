@@ -173,14 +173,27 @@ where
     }
     #[cfg(compio_sim)]
     {
-        compio_sim::runner::Config::from_env()
-            .run_test(test_name::<F>(), &SimTest(f, test_name::<F>()));
+        let test = SimTest(f, test_name::<F>(), sim::report::Tally::default());
+        // Written when the seeds end, passed or failed (on unwind).
+        let _report = Report(&test);
+        compio_sim::runner::Config::from_env().run_test(test.1, &test);
     }
 }
 
-/// A test body on compio-sim.
+/// A test body on compio-sim, its name and what its seeds explored.
 #[cfg(compio_sim)]
-struct SimTest<F>(F, &'static str);
+struct SimTest<F>(F, &'static str, sim::report::Tally);
+
+/// Writes a test's report line when it is dropped (see `rt::sim::report`).
+#[cfg(compio_sim)]
+struct Report<'a, F>(&'a SimTest<F>);
+
+#[cfg(compio_sim)]
+impl<F> Drop for Report<'_, F> {
+    fn drop(&mut self) {
+        self.0.2.write(self.0.1, std::thread::panicking());
+    }
+}
 
 /// A test still running after this much virtual time fails: something keeps
 /// a timer going (a keep-alive, a retry) and the test never ends.
@@ -198,7 +211,10 @@ where
     }
 
     fn run(&self, sim: &mut compio_sim::Sim) -> Result<(), compio_sim::Error> {
-        let result = self.body(sim);
+        // A seed that fails still counts in the report.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.body(sim)));
+        self.2.add(sim.seed(), sim.elapsed());
+        let result = result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         // `GRPC_COMPIO_SIM_DIGESTS=1` prints each seed's trace digest, to
         // check that a change leaves existing seeds' runs as they were.
         if std::env::var_os("GRPC_COMPIO_SIM_DIGESTS").is_some() {

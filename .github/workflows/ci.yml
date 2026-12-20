@@ -291,6 +291,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: just sim-lint
       - run: just sim-e2e 64
+        env:
+          GRPC_COMPIO_SIM_REPORT: ${{ github.workspace }}/target/sim-report
+      # What the run explored (#116). Every fault site has a forcing
+      # scenario, so a site that never fired means one stopped reaching it.
+      - run: just sim-report "${{ github.workspace }}/target/sim-report" --require-fired all >> "$GITHUB_STEP_SUMMARY"
+        if: always()
 
   # Line and region coverage of the library crates (issue #46), on real
   # compio only (#160), on pushes only. Report-only until every crate reaches

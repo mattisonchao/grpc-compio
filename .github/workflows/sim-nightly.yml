@@ -28,3 +28,7 @@ jobs:
         with:
           shared-key: sim-nightly
       - run: just sim-shard ${{ matrix.first }} 2500 --release
+        env:
+          GRPC_COMPIO_SIM_REPORT: ${{ github.workspace }}/target/sim-report
+      - run: just sim-report "${{ github.workspace }}/target/sim-report" >> "$GITHUB_STEP_SUMMARY"
+        if: always()
