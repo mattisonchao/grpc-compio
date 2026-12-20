@@ -303,17 +303,17 @@ check: fmt-check module-files no-downstream-names lint test features-check sim-l
 examples *args:
     scripts/examples.sh {{args}}
 
-# The toolchain the fuzz targets and Miri build with.
-fuzz_toolchain := "nightly-2026-12-01"
+# The nightly toolchain fuzzing, Miri and the sanitizers build with.
+nightly_toolchain := "nightly-2026-12-01"
 
 # Fuzz `target` for `seconds` (needs cargo-fuzz): `just fuzz framing 300`.
 # Crashes land in fuzz/artifacts/<target>/; `just fuzz-list` names the targets.
 fuzz target seconds="60":
-    cargo +{{fuzz_toolchain}} fuzz run {{target}} -- -max_total_time={{seconds}} -max_len=8192 -rss_limit_mb=2048
+    cargo +{{nightly_toolchain}} fuzz run {{target}} -- -max_total_time={{seconds}} -max_len=8192 -rss_limit_mb=2048
 
 # List the fuzz targets.
 fuzz-list:
-    @cargo +{{fuzz_toolchain}} fuzz list
+    @cargo +{{nightly_toolchain}} fuzz list
 
 # Add what the unit tests parse to the fuzz corpora, keeping only inputs that
 # reach new code (needs cargo-fuzz).
@@ -322,8 +322,28 @@ fuzz-seeds:
     GRPC_COMPIO_FUZZ_SEEDS="$PWD/target/fuzz-seeds" cargo test -p grpc-compio -p grpc-compio-xds --all-features --lib
     for dir in target/fuzz-seeds/*/; do \
         t=$(basename "$dir"); mkdir -p "fuzz/corpus/$t"; \
-        cargo +{{fuzz_toolchain}} fuzz run "$t" "fuzz/corpus/$t" "$dir" -- -merge=1; \
+        cargo +{{nightly_toolchain}} fuzz run "$t" "fuzz/corpus/$t" "$dir" -- -merge=1; \
     done
+
+# Miri over the tests of the code that uses `unsafe`: metadata (casts
+# between HeaderName/HeaderValue and our wrappers, unchecked values) and the
+# codec buffers (BufMut). Not run: transport/http3/reuseport.rs (a
+# setsockopt syscall), rt::tcp_info (a getsockopt(TCP_INFO) syscall; its
+# tests open real sockets) and anything on the compio runtime (io_uring and
+# polling syscalls, which Miri cannot run); compression stays off, since zstd
+# is C.
+miri:
+    cargo +{{nightly_toolchain}} miri test -p grpc-compio --lib -- metadata:: codec::
+
+# The test suite (library and integration tests, on compio) under a
+# sanitizer: `just sanitize address` or `just sanitize thread`. For
+# ThreadSanitizer the standard library is rebuilt with it (-Zbuild-std), as it
+# needs; it runs on x86_64 (and aarch64 kernels with 39, 42 or 48-bit
+# address spaces).
+sanitize sanitizer *args:
+    RUSTFLAGS="-Zsanitizer={{sanitizer}}" CARGO_TARGET_DIR=target/san-{{sanitizer}} \
+        cargo +{{nightly_toolchain}} test {{ if sanitizer == "thread" { "-Zbuild-std" } else { "" } }} --target "$(rustc -vV | sed -n "s/^host: //p")" \
+        --workspace --exclude benches --all-features --lib --tests {{args}}
 
 # Build grpc-compio's interop client and server.
 interop-build:
