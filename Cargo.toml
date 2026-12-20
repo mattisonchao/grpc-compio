@@ -40,7 +40,7 @@ compio-io = { version = "0.10.1", features = ["compat"] }
 # ships the hooks, only these manifests change.
 compio-dst = { version = "=0.19.2-dst.1", default-features = false, features = ["runtime", "net", "time"] }
 compio-dst-io = { version = "=0.10.1-dst.1", features = ["compat"] }
-compio-sim = { version = "=0.1.0", default-features = false }
+compio-sim = { version = "=0.2.1", default-features = false }
 fastrand = "2"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-channel = "0.3"
