@@ -1,0 +1,33 @@
+[package]
+name = "grpc-compio-alts"
+description = "ALTS (Application Layer Transport Security) channel and server credentials for grpc-compio"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "alts", "gcp", "compio", "thread-per-core"]
+categories.workspace = true
+include = ["src/**/*.rs", "proto/**/*", "build.rs", "README.md", "Cargo.toml"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+bytes.workspace = true
+grpc-compio = { workspace = true, features = ["client", "server", "prost", "io-uring", "polling"] }
+prost.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+grpc-compio-build.workspace = true
+
+# Under `--cfg compio_sim`, tests reach compio-sim: processes, and threads
+# outside the simulation.
+[target.'cfg(compio_sim)'.dev-dependencies]
+compio-sim.workspace = true
+
+[lints]
+workspace = true
