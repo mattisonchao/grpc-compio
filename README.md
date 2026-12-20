@@ -35,7 +35,22 @@ More in [the architecture overview](skills/architecture/SKILL.md).
 
 grpc-compio speaks the standard gRPC protocol over HTTP/2, and HTTP/3 (gRFC G2) where both sides support it. Every release runs gRPC's interop test cases in both directions against gRPC C++, grpc-go, tonic and grpc-rust. See [compatibility](skills/reference/compatibility.md) for the matrix.
 
-Platforms: Linux (x86_64 and arm64, io_uring with a polling fallback) and macOS (kqueue). Windows isn't supported yet: serving on every core relies on `SO_REUSEPORT`, and some transports are Unix-only.
+#### Platforms
+
+What CI runs on each push to main (pull requests run Linux x86_64 only). `just platforms` checks that this table and CI's runners agree.
+
+| Platform | CI runner | What CI runs |
+|---|---|---|
+| Linux x86_64 | `ubuntu-latest` | every feature; compio's polling driver alone; the MSRV; the simulator (64 and 1,024 seeds per test, 10,000 nightly) |
+| Linux arm64 | `ubuntu-24.04-arm` | every feature; the simulator (64 seeds per test) |
+| macOS arm64 | `macos-latest` | the default features (client, server, prost): lint, docs and tests. TLS, compression and HTTP/3 build there but CI doesn't test them |
+| Windows | — | not supported yet: serving on every core relies on `SO_REUSEPORT`, and `unix:` targets are Unix-only |
+
+Linux only:
+
+- compio's io_uring driver (the `io-uring` feature). macOS uses polling (kqueue).
+- Spreading connections across the per-core listeners of `serve_per_core`: Linux's `SO_REUSEPORT` balances them, macOS's doesn't.
+- HTTP/3 connection-ID steering (`bind_http3_per_core`, `serve_per_core_http3`): the classic BPF program that sends each datagram to the core its connection ID names. Elsewhere datagrams are hashed, so an HTTP/3 connection doesn't survive its client's address changing, and a steering client can't pick its core.
 
 ### Features
 

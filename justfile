@@ -248,3 +248,7 @@ canary-oxia dir *recipes:
 # Draft a milestone's CHANGELOG.md entry and release notes
 release-notes milestone *since:
     scripts/release/notes.sh {{milestone}} {{since}}
+
+# Check that README.md's platform table names the runners CI tests on.
+platforms:
+    scripts/dev/platforms.sh
