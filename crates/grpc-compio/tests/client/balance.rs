@@ -129,7 +129,11 @@ async fn serve(id: i64, addr: SocketAddr) -> TestServer {
             process: Some(process),
         };
     }
-    let listener = common::rebind(addr).await;
+    serve_on(id, common::rebind(addr).await)
+}
+
+/// Serves backend `id` on `listener`, with the test.
+fn serve_on(id: i64, listener: grpc_compio::server::Listener) -> TestServer {
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
     let mut server = Server::builder();
@@ -148,6 +152,44 @@ async fn serve(id: i64, addr: SocketAddr) -> TestServer {
 
 async fn backend(id: i64) -> TestServer {
     serve(id, listen_addr(id)).await
+}
+
+/// A loopback port the test keeps to itself on compio, so it can stop a
+/// backend and start it again there (#138). A socket bound with
+/// `SO_REUSEPORT` that never listens holds the port: backends that also set
+/// the option serve on it next to the holder, and while none does, dials are
+/// refused and no other test (none of them sets the option on that port)
+/// can bind it. Freeing the port instead let another test take it between
+/// the stop and the start.
+#[cfg(not(compio_sim))]
+struct HeldPort {
+    addr: SocketAddr,
+    _holder: socket2::Socket,
+}
+
+#[cfg(not(compio_sim))]
+impl HeldPort {
+    fn new() -> Self {
+        use socket2::{Domain, Socket, Type};
+        let holder = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        holder.set_reuse_port(true).unwrap();
+        holder
+            .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+            .unwrap();
+        let addr = holder.local_addr().unwrap().as_socket().unwrap();
+        HeldPort {
+            addr,
+            _holder: holder,
+        }
+    }
+
+    /// Starts backend `id` on the held port.
+    async fn serve(&self, id: i64) -> TestServer {
+        use grpc_compio::server::ListenerOptions;
+        let listener =
+            common::rebind_with(self.addr, || ListenerOptions::new().reuse_port(true)).await;
+        serve_on(id, listener)
+    }
 }
 
 /// An address that refuses connections while the value lives (see
@@ -749,6 +791,13 @@ async fn until_state(channel: &Channel, want: ConnectivityState) -> Vec<Connecti
 fn connectivity_of_a_channel_to_one_endpoint() {
     use ConnectivityState::*;
     rt::test(|| async {
+        // On compio the port stays the test's between the backend's two
+        // runs; on compio-sim the backend has a machine of its own.
+        #[cfg(not(compio_sim))]
+        let port = HeldPort::new();
+        #[cfg(not(compio_sim))]
+        let b1 = port.serve(1).await;
+        #[cfg(compio_sim)]
         let b1 = backend(1).await;
         let addr = b1.addr;
         let channel = Channel::from_endpoint(endpoint(addr));
@@ -777,6 +826,9 @@ fn connectivity_of_a_channel_to_one_endpoint() {
         assert!(!seen.contains(&Ready), "{seen:?}");
         // The server comes back: the channel retries on its own after its
         // backoff, and stays failing until then.
+        #[cfg(not(compio_sim))]
+        let b1 = port.serve(1).await;
+        #[cfg(compio_sim)]
         let b1 = serve(1, addr).await;
         let seen = until_state(&channel, Ready).await;
         assert!(!seen.contains(&Idle), "{seen:?}");
