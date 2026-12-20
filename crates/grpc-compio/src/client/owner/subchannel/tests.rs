@@ -17,7 +17,7 @@ struct H {
 fn config() -> SubchannelConfig {
     SubchannelConfig {
         target: "10.0.0.1:50051".into(),
-        connect_timeout: 20 * SEC,
+        connect_timeout: None,
         keep_alive: None,
         max_connections: 1,
         backoff: BackoffConfig {
@@ -859,4 +859,97 @@ fn connections_out_of_a_group_never_idle_out() {
     h.ev(Event::StreamWanted);
     h.done(2);
     assert_eq!(h.timeout(), None);
+}
+
+/// Fails dials in a row until the next one would back off for `failures`
+/// waits, and returns how long each dial was given (gRPC's connection
+/// backoff: `max(MIN_CONNECT_TIMEOUT, the wait after it fails)`).
+fn dial_timeouts(h: &mut H, failures: u64) -> Vec<Duration> {
+    let mut timeouts = Vec::new();
+    for conn in 1..=failures {
+        assert_eq!(
+            h.ev(Event::Connect),
+            [format!("dial {conn}"), "state connecting".into()]
+        );
+        timeouts.push(h.timeout().unwrap() - h.elapsed());
+        h.fail(conn, "refused");
+        h.now = h.start + h.timeout().unwrap();
+        assert_eq!(h.ev(Event::Tick), ["state idle"]);
+    }
+    timeouts
+}
+
+#[test]
+fn dials_get_longer_once_the_backoff_passes_the_min_connect_timeout() {
+    let mut h = H::new(config());
+    let timeouts = dial_timeouts(&mut h, 9);
+    // Backoff 1, 1.6, 2.56, ... s: the eighth wait, 1.6^7 s, is the first
+    // over 20 s.
+    let backoff = |n: i32| Duration::from_secs_f64(1.6f64.powi(n));
+    assert_eq!(timeouts[..7], [20 * SEC; 7]);
+    assert_eq!(timeouts[7], backoff(7));
+    assert_eq!(timeouts[8], backoff(8));
+    // A dial that takes all of it is given up, naming it.
+    h.ev(Event::Connect);
+    let timeout = backoff(9);
+    assert!(h.advance(timeout - MS).is_empty());
+    assert_eq!(
+        h.advance(MS),
+        [
+            "cancel 10".to_owned(),
+            format!(
+                "state failure: timed out connecting to 10.0.0.1:50051 after {} ms",
+                timeout.as_millis()
+            )
+        ]
+    );
+}
+
+#[test]
+fn a_dial_after_a_success_gets_the_min_connect_timeout_again() {
+    let mut h = H::new(config());
+    dial_timeouts(&mut h, 9);
+    h.ev(Event::Connect);
+    h.done(10);
+    h.ev(Event::Closed {
+        conn: 10,
+        status: Status::unavailable("reset"),
+    });
+    h.ev(Event::Connect);
+    assert_eq!(h.timeout().unwrap() - h.elapsed(), 20 * SEC);
+}
+
+#[test]
+fn a_set_connect_timeout_wins_over_the_backoff() {
+    let mut h = H::new(SubchannelConfig {
+        connect_timeout: Some(5 * SEC),
+        ..config()
+    });
+    assert_eq!(dial_timeouts(&mut h, 10), [5 * SEC; 10]);
+    let mut h = H::new(SubchannelConfig {
+        connect_timeout: Some(60 * SEC),
+        ..config()
+    });
+    assert_eq!(dial_timeouts(&mut h, 3), [60 * SEC; 3]);
+}
+
+/// With jitter, a dial is given exactly the wait its failure then backs
+/// off for.
+#[test]
+fn a_dial_gets_the_jittered_wait_of_its_own_failure() {
+    let mut h = H::new(SubchannelConfig {
+        backoff: BackoffConfig {
+            initial: 30 * SEC,
+            ..BackoffConfig::default()
+        },
+        ..config()
+    });
+    for conn in 1..=5 {
+        h.ev(Event::Connect);
+        let timeout = h.timeout().unwrap() - h.elapsed();
+        h.fail(conn, "refused");
+        assert_eq!(h.timeout().unwrap() - h.elapsed(), timeout, "dial {conn}");
+        h.now = h.start + h.timeout().unwrap();
+        h.ev(Event::Tick);
+    }
 }

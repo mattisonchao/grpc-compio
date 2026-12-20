@@ -19,7 +19,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::backoff::{Backoff, BackoffConfig};
+use super::backoff::{Backoff, BackoffConfig, MIN_CONNECT_TIMEOUT};
 use crate::Status;
 use crate::client::balance::SubchannelState;
 
@@ -42,8 +42,10 @@ pub(crate) struct KeepAliveConfig {
 pub(crate) struct SubchannelConfig {
     /// What the subchannel dials, for error messages.
     pub(crate) target: std::rc::Rc<str>,
-    /// How long one dial may take.
-    pub(crate) connect_timeout: Duration,
+    /// How long one dial may take; `None` for gRPC's connection backoff:
+    /// the longer of [`MIN_CONNECT_TIMEOUT`] and the wait the next failure
+    /// would back off for.
+    pub(crate) connect_timeout: Option<Duration>,
     pub(crate) keep_alive: Option<KeepAliveConfig>,
     /// The most connections open at once (at least 1).
     pub(crate) max_connections: usize,
@@ -220,9 +222,10 @@ struct Conn {
 
 #[derive(Debug)]
 enum Phase {
-    /// Being dialed; gives up at `deadline`.
+    /// Being dialed; gives up at `deadline`, `timeout` after it started.
     Dialing {
         deadline: Instant,
+        timeout: Duration,
     },
     Up(Up),
 }
@@ -346,7 +349,7 @@ impl Subchannel {
     /// When the driver must send [`Event::Tick`] next, if ever.
     pub(crate) fn poll_timeout(&self) -> Option<Instant> {
         let conns = self.conns.iter().filter_map(|c| match &c.phase {
-            Phase::Dialing { deadline } => Some(*deadline),
+            Phase::Dialing { deadline, .. } => Some(*deadline),
             Phase::Up(up) => match up.ping {
                 Ping::Due(at) | Ping::Awaiting(at) => Some(at),
                 Ping::Off => None,
@@ -511,13 +514,24 @@ impl Subchannel {
         }
         let conn = self.next_id;
         self.next_id += 1;
+        let timeout = self.dial_timeout();
         self.conns.push(Conn {
             id: conn,
             phase: Phase::Dialing {
-                deadline: now + self.config.connect_timeout,
+                deadline: now + timeout,
+                timeout,
             },
         });
         out.push(Action::Dial { conn });
+    }
+
+    /// How long the next dial may take: the connect timeout set, else as
+    /// gRPC's connection backoff, the longer of [`MIN_CONNECT_TIMEOUT`] and
+    /// the wait a failure of this dial would back off for.
+    fn dial_timeout(&self) -> Duration {
+        self.config
+            .connect_timeout
+            .unwrap_or_else(|| MIN_CONNECT_TIMEOUT.max(self.backoff.peek_delay()))
     }
 
     fn dial_succeeded(&mut self, conn: ConnId, now: Instant, out: &mut Vec<Action>) {
@@ -630,13 +644,13 @@ impl Subchannel {
     }
 
     fn tick(&mut self, now: Instant, out: &mut Vec<Action>) {
-        let timeout = self.config.connect_timeout;
         let mut i = 0;
         while i < self.conns.len() {
             let conn = &mut self.conns[i];
             let id = conn.id;
             match &mut conn.phase {
-                Phase::Dialing { deadline } if *deadline <= now => {
+                Phase::Dialing { deadline, timeout } if *deadline <= now => {
+                    let timeout = *timeout;
                     self.conns.remove(i);
                     out.push(Action::CancelDial { conn: id });
                     let status = Status::unavailable(format!(

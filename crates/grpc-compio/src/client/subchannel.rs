@@ -157,7 +157,7 @@ impl SubchannelHandle {
 fn config(endpoint: &Endpoint, floor: Option<Duration>) -> SubchannelConfig {
     SubchannelConfig {
         target: endpoint.uri().to_string().into(),
-        connect_timeout: endpoint.connect_timeout_value(),
+        connect_timeout: endpoint.connect_timeout_setting(),
         keep_alive: endpoint.keep_alive().map(|k| KeepAliveConfig {
             interval: floor.map_or(k.interval, |floor| floor.max(k.interval)),
             timeout: k.timeout,

@@ -18,9 +18,6 @@ use crate::transport::header_limits::HeaderLimits;
 use crate::transport::tcp::TcpOptions;
 use crate::transport::{Error, TcpKeepalive};
 
-/// How long a dial may take: gRPC's minimum connect timeout.
-const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-
 /// HTTP/2 keep-alive settings (gRFC A8).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct KeepAlive {
@@ -77,7 +74,7 @@ pub struct Endpoint {
     /// The `:authority` calls carry instead of the URI's.
     authority: Option<Authority>,
     target: Target,
-    connect_timeout: Duration,
+    connect_timeout: Option<Duration>,
     timeout: Option<Duration>,
     keep_alive_interval: Option<Duration>,
     keep_alive_timeout: Duration,
@@ -145,7 +142,7 @@ impl Endpoint {
             uri,
             authority: None,
             target,
-            connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+            connect_timeout: None,
             timeout: None,
             keep_alive_interval: None,
             keep_alive_timeout: Duration::from_secs(20),
@@ -415,9 +412,15 @@ impl Endpoint {
         self
     }
 
-    /// How long a dial may take. Default 20 s.
+    /// How long each dial may take, whatever the backoff.
+    ///
+    /// Unset (the default), as gRPC's connection backoff: each dial may
+    /// take the longer of 20 s and the wait the next failure would back off
+    /// for ([`connect_backoff`](Self::connect_backoff)), so dials get longer
+    /// as the backoff grows, up to its `max_delay` (120 s by default). Over
+    /// TCP, one dial covers the Happy Eyeballs race of all the addresses.
     pub fn connect_timeout(mut self, timeout: Duration) -> Self {
-        self.connect_timeout = timeout;
+        self.connect_timeout = Some(timeout);
         self
     }
 
@@ -991,8 +994,16 @@ impl Endpoint {
         &self.target
     }
 
+    /// The connect timeout set, if any.
+    pub(crate) fn connect_timeout_setting(&self) -> Option<Duration> {
+        self.connect_timeout
+    }
+
+    /// The connect timeout set, else the shortest one gRPC gives a dial.
+    #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
     pub(crate) fn connect_timeout_value(&self) -> Duration {
         self.connect_timeout
+            .unwrap_or(super::owner::backoff::MIN_CONNECT_TIMEOUT)
     }
 
     pub(crate) fn timeout_value(&self) -> Option<Duration> {

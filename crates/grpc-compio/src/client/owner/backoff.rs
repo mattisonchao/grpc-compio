@@ -4,6 +4,11 @@
 
 use std::time::Duration;
 
+/// The shortest a dial may take when no connect timeout is set: gRPC's
+/// `MIN_CONNECT_TIMEOUT`. A dial may take longer, as long as the wait the
+/// next failure would back off for.
+pub(crate) const MIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// The backoff settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct BackoffConfig {
@@ -53,6 +58,11 @@ impl Backoff {
         let unit = (self.next_random() >> 11) as f64 / (1u64 << 53) as f64;
         let factor = 1.0 + self.config.jitter * (2.0 * unit - 1.0);
         base.mul_f64(factor.max(0.0))
+    }
+
+    /// The wait the next failure will back off for, without counting it.
+    pub(crate) fn peek_delay(&self) -> Duration {
+        self.clone().next_delay()
     }
 
     /// A dial worked: the next failure waits the initial delay again.
