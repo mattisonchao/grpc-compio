@@ -10,6 +10,12 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 sim_flags := "--cfg compio_sim"
 # Simulated runs build every optional feature.
 sim_features := "grpc-compio/tls,grpc-compio/tls-webpki-roots,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3"
+
+# The cargo profile of the compio-sim test runs (Cargo.toml: opt-level 1, debug
+# assertions on). Left out when the arguments pick a profile themselves, as the
+# nightly workflow does with --release.
+sim_profile := "sim"
+
 # The crates published to crates.io, in dependency order.
 published := "grpc-compio-build grpc-compio grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-xds"
 
@@ -99,7 +105,7 @@ sim-lint:
 sim-test seeds="64" *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
-        cargo test --workspace --features {{sim_features}} {{args}}
+        cargo test --workspace --features {{sim_features}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
 
 # Run `seeds` compio-sim seeds per test starting at seed `first`, each twice
 # (COMPIO_SIM_CHECK_DETERMINISM=0 runs each once);
@@ -107,12 +113,12 @@ sim-test seeds="64" *args:
 sim-shard first seeds *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
         COMPIO_SIM_FIRST_SEED={{first}} COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
-        cargo test --workspace --features {{sim_features}} {{args}}
+        cargo test --workspace --features {{sim_features}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
 
 # Replay one compio-sim seed, e.g. `just sim-replay 10 keepalive`.
 sim-replay seed *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        COMPIO_SIM_SEED={{seed}} cargo test --workspace --features {{sim_features}} {{args}}
+        COMPIO_SIM_SEED={{seed}} cargo test --workspace --features {{sim_features}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
 
 # Build the API docs, warnings as errors.
 doc:

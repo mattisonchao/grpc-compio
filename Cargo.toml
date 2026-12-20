@@ -94,3 +94,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(compio_sim)"] }
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+
+# The compio-sim test runs (`just sim-test`, `sim-shard`, `sim-replay`): light
+# optimization makes the many-seed runs much faster, and debug assertions stay
+# on so the simulator still catches what a debug build would.
+[profile.sim]
+inherits = "dev"
+opt-level = 1
+debug-assertions = true
