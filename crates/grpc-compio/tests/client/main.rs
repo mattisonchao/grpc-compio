@@ -9,8 +9,11 @@ mod balance;
 #[cfg(feature = "tls")]
 #[path = "../certs/mod.rs"]
 mod certs;
+mod channel_config;
 mod client;
+mod client_builders;
 mod client_call_type;
+mod client_channelz;
 mod client_events;
 mod client_on_end;
 mod close;
@@ -33,6 +36,7 @@ mod decode_errors;
 mod dns_srv;
 mod drain_reconnect;
 mod dualstack;
+mod health_check;
 mod idle;
 mod keepalive;
 mod keepalive_pings;
