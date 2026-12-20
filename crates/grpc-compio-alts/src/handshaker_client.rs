@@ -123,9 +123,8 @@ where
                 // waits for the call's status before finishing. How it ends
                 // doesn't matter any more.
                 drop(requests);
-                if let Some(mut stream) = responses {
-                    while let Ok(Some(_)) = stream.message().await {}
-                }
+                let mut stream = responses.expect("a result arrives on the call");
+                while let Ok(Some(_)) = stream.message().await {}
                 drop(permit);
                 return Ok((*result, io));
             }

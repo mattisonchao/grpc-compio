@@ -451,3 +451,55 @@ fn slots_go_to_waiters_in_order_and_survive_cancellation() {
         SERVER_LIMITER.with(|limiter| assert_eq!(limiter.running.get(), 0));
     });
 }
+
+/// Both sides of a handshake against gRPC C++'s fake handshaker server
+/// (its test tree's `fake_handshaker_server`), at the address in
+/// `ALTS_INTEROP_HANDSHAKER` (`http://[::1]:55056` by default). Run by
+/// `scripts/interop/alts.sh check`, which starts that server.
+// Off compio-sim: it talks to a real server outside the simulation.
+#[cfg(not(compio_sim))]
+#[test]
+#[ignore = "needs gRPC C++'s fake handshaker server: scripts/interop/alts.sh check"]
+fn cpp_fake_handshaker_interop() {
+    rt::test(|| async {
+        let address = std::env::var("ALTS_INTEROP_HANDSHAKER")
+            .unwrap_or_else(|_| "http://[::1]:55056".to_owned());
+        let peer = std::env::var("ALTS_INTEROP_PEER_IDENTITY")
+            .unwrap_or_else(|_| "peer_identity".to_owned());
+        let endpoint = grpc_compio::client::Endpoint::from_shared(address).unwrap();
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let server_channel = endpoint.connect_lazy();
+        let server = rt::spawn(async move {
+            server_handshake(server_channel, server_io, &ServerOptions::default()).await
+        });
+        let (client, mut client_io) = client_handshake(
+            endpoint.connect_lazy(),
+            client_io,
+            &ClientOptions::default(),
+        )
+        .await
+        .expect("client handshake against the C++ fake handshaker");
+        let (server, mut server_io) = server
+            .await
+            .unwrap()
+            .expect("server handshake against the C++ fake handshaker");
+        for result in [&client, &server] {
+            assert_eq!(result.record_protocol, "ALTSRP_GCM_AES128_REKEY");
+            assert_eq!(result.application_protocol, "grpc");
+            assert_eq!(account(&result.peer_identity), Some(peer.as_str()));
+            assert_eq!(account(&result.local_identity), Some("local_identity"));
+            assert_eq!(result.key_data, vec![0; 1024]);
+            assert_eq!(result.max_frame_size, Some(16 * 1024));
+            assert_eq!(
+                result.peer_rpc_versions,
+                crate::handshake::local_rpc_versions()
+            );
+            assert!(result.leftover.is_empty());
+        }
+        client_io.write_all(b"after").await.unwrap();
+        let mut buf = [0; 5];
+        server_io.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"after");
+        println!("ALTS handshake against gRPC C++'s fake handshaker server: ok");
+    });
+}

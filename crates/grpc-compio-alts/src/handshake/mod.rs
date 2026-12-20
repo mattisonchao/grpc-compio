@@ -14,5 +14,8 @@ pub(crate) use machine::Handshake;
 pub(crate) use options::ClientOptions;
 pub(crate) use options::ServerOptions;
 pub(crate) use result::HandshakeResult;
+// Only the C++ interop test uses it, and that runs on compio only.
+#[cfg(all(test, not(compio_sim)))]
+pub(crate) use result::local_rpc_versions;
 #[cfg(test)]
 pub(crate) use result::service_account;
