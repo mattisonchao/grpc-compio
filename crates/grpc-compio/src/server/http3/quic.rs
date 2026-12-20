@@ -245,3 +245,6 @@ impl<B: Buf> quic::Connection<B> for H3Quic {
         self.clone()
     }
 }
+
+#[cfg(test)]
+mod quic_tests;

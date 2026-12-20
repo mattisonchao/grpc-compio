@@ -27,6 +27,8 @@ mod http3_both;
 #[cfg(feature = "http3")]
 mod http3_discovery;
 #[cfg(feature = "http3")]
+mod http3_edges;
+#[cfg(feature = "http3")]
 mod http3_hop;
 #[cfg(feature = "http3")]
 mod http3_hop_calls;

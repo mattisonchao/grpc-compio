@@ -97,6 +97,22 @@ mod tests {
         assert!(socket2::SockRef::from(&socket).recv_tos_v4().unwrap());
     }
 
+    /// A dual-stack IPv6 socket gets the IPv6 control message, and the
+    /// IPv4 one where the system allows it. Hosts without IPv6 skip it.
+    #[test]
+    fn prime_on_a_dual_stack_socket() {
+        let Ok(socket) = UdpSocket::bind("[::]:0") else {
+            return;
+        };
+        let options = socket2::SockRef::from(&socket);
+        if options.only_v6().unwrap() {
+            return;
+        }
+        socket.set_nonblocking(true).unwrap();
+        assert_eq!(prime(&socket).unwrap(), 0);
+        assert!(options.recv_tclass_v6().unwrap());
+    }
+
     #[test]
     fn prime_on_an_empty_socket() {
         let socket = UdpSocket::bind("[::1]:0").or_else(|_| UdpSocket::bind("127.0.0.1:0"));
