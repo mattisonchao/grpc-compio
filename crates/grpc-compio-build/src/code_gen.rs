@@ -25,6 +25,7 @@ pub struct CodeGenBuilder {
     compile_well_known_types: bool,
     build_transport: bool,
     generate_default_stubs: bool,
+    use_rc_self: bool,
     attributes: Attributes,
     disable_comments: HashSet<String>,
 }
@@ -36,6 +37,7 @@ impl Default for CodeGenBuilder {
             compile_well_known_types: false,
             build_transport: true,
             generate_default_stubs: false,
+            use_rc_self: false,
             attributes: Attributes::default(),
             disable_comments: HashSet::new(),
         }
@@ -86,6 +88,15 @@ impl CodeGenBuilder {
         self
     }
 
+    /// Whether the methods of the service trait take `self: Rc<Self>`
+    /// instead of `&self`. Off by default. See
+    /// [`Builder::use_rc_self`](crate::Builder::use_rc_self).
+    #[doc(alias = "use_arc_self")]
+    pub fn use_rc_self(&mut self, enable: bool) -> &mut Self {
+        self.use_rc_self = enable;
+        self
+    }
+
     /// Whether clients get a `connect` function that opens a
     /// `grpc_compio::client::Channel`. On by default.
     pub fn build_transport(&mut self, build_transport: bool) -> &mut Self {
@@ -112,6 +123,7 @@ impl CodeGenBuilder {
             compile_well_known_types: self.compile_well_known_types,
             build_transport: self.build_transport,
             default_stubs: self.generate_default_stubs,
+            rc_self: self.use_rc_self,
             attributes: &self.attributes,
             disable_comments: &self.disable_comments,
         }
@@ -295,6 +307,32 @@ mod tests {
             "grpc_compio::Response<grpc_compio::codegen::BoxStream<grpc_compio::codec::Outgoing<super::Pong>"
         ));
         assert_eq!(code.matches("Status::unimplemented(").count(), 4 + 1);
+    }
+
+    #[test]
+    fn rc_self_changes_the_receiver_and_the_call() {
+        let squash = |code: String| code.split_whitespace().collect::<String>();
+        let plain = squash(text(
+            CodeGenBuilder::new().generate_server(&sample(), "super"),
+        ));
+        assert_eq!(plain.matches("(&self,request:").count(), 4);
+        assert!(!plain.contains("Rc<Self>"));
+
+        let code = squash(text(
+            CodeGenBuilder::new()
+                .use_rc_self(true)
+                .generate_server(&sample(), "super"),
+        ));
+        assert_eq!(
+            code.matches("(self:grpc_compio::codegen::Rc<Self>,request:")
+                .count(),
+            4
+        );
+        assert_eq!(
+            code.matches("(grpc_compio::codegen::Rc::clone(&self.inner),request")
+                .count(),
+            4
+        );
     }
 
     #[test]

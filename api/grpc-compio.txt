@@ -2524,6 +2524,7 @@ pub fn grpc_compio::server::Responses::fmt(&self, &mut core::fmt::Formatter<'_>)
 pub struct grpc_compio::server::Router
 impl grpc_compio::server::Router
 pub fn grpc_compio::server::Router::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, core::option::Option<S>) -> Self
+pub fn grpc_compio::server::Router::add_routes(self, grpc_compio::server::Routes) -> Self
 pub fn grpc_compio::server::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
 pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
@@ -2542,9 +2543,37 @@ pub async fn grpc_compio::server::Router::serve_with_http3_and_shutdown(self, co
 pub async fn grpc_compio::server::Router::serve_with_http3_listeners(self, grpc_compio::server::Listener, std::net::udp::UdpSocket, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
 impl core::fmt::Debug for grpc_compio::server::Router
 pub fn grpc_compio::server::Router::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::Routes
+impl grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, core::option::Option<S>) -> grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::builder() -> grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::Routes::fallback(self, impl grpc_compio::server::Service) -> grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::is_empty(&self) -> bool
+pub fn grpc_compio::server::Routes::new<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(S) -> grpc_compio::server::Routes
+impl core::clone::Clone for grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::RoutesBuilder
+impl grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> &mut grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> &mut grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::fallback(&mut self, impl grpc_compio::server::Service) -> &mut grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::routes(self) -> grpc_compio::server::Routes
+impl core::clone::Clone for grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Server
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::add_routes(&mut self, grpc_compio::server::Routes) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
@@ -2971,6 +3000,7 @@ pub fn grpc_compio::server::Responses::fmt(&self, &mut core::fmt::Formatter<'_>)
 pub struct grpc_compio::transport::server::Router
 impl grpc_compio::server::Router
 pub fn grpc_compio::server::Router::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, core::option::Option<S>) -> Self
+pub fn grpc_compio::server::Router::add_routes(self, grpc_compio::server::Routes) -> Self
 pub fn grpc_compio::server::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
 pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
@@ -2989,9 +3019,37 @@ pub async fn grpc_compio::server::Router::serve_with_http3_and_shutdown(self, co
 pub async fn grpc_compio::server::Router::serve_with_http3_listeners(self, grpc_compio::server::Listener, std::net::udp::UdpSocket, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
 impl core::fmt::Debug for grpc_compio::server::Router
 pub fn grpc_compio::server::Router::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::Routes
+impl grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, core::option::Option<S>) -> grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::builder() -> grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::Routes::fallback(self, impl grpc_compio::server::Service) -> grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::is_empty(&self) -> bool
+pub fn grpc_compio::server::Routes::new<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(S) -> grpc_compio::server::Routes
+impl core::clone::Clone for grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Routes
+pub fn grpc_compio::server::Routes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::RoutesBuilder
+impl grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> &mut grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> &mut grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::fallback(&mut self, impl grpc_compio::server::Service) -> &mut grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::routes(self) -> grpc_compio::server::Routes
+impl core::clone::Clone for grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::RoutesBuilder
+pub fn grpc_compio::server::RoutesBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Server
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::add_routes(&mut self, grpc_compio::server::Routes) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
@@ -3281,6 +3339,7 @@ pub fn grpc_compio::transport::SanMatchers::check(&self, &grpc_compio::transport
 pub struct grpc_compio::transport::Server
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::add_routes(&mut self, grpc_compio::server::Routes) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self

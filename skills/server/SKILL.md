@@ -40,6 +40,27 @@ let router = Server::builder()
 - `fallback(service)` serves every call no added service takes, whatever its service name, so a proxy or a gateway can take whole services it doesn't know at build time. The handler reads what was called from `call.path()` (`/package.Service/Method`) and answers `Unimplemented` itself for what it can't serve. Without a fallback, unknown services end with `Unimplemented`, as before.
 - Authorization policies run first, for the fallback too: a denied call never reaches it.
 
+## Routes built apart
+
+`Routes` is a set of services (and an optional fallback) without server settings, as tonic's. Build it in one place and add it with `Server::add_routes` or `Router::add_routes`:
+
+```rust
+let mut builder = Routes::builder();
+builder.add_service(greeter);
+if with_admin {
+    builder.add_service(admin);
+}
+let router = Server::builder().add_routes(builder.routes());
+```
+
+- `Routes::new(svc)` / `Routes::default()`, then `add_service`, `add_optional_service`, `add_service_named` and `fallback`, all by value; `RoutesBuilder` (`Routes::builder()`) adds through `&mut self` and ends with `routes()`.
+- A later service with the same name replaces an earlier one, inside `Routes` and when routes join a router. The routes' fallback, if they have one, replaces the router's.
+- There is no axum or tower glue (tonic's `into_axum_router`): serve plain HTTP on another port, or take unknown paths with `fallback`.
+
+## Handlers that keep their service
+
+`grpc_compio_build::configure().use_rc_self(true)` (tonic's `use_arc_self`) generates service traits whose methods take `self: Rc<Self>`, so a handler can move its service into a task it spawns. Handlers run on one core and need no `Send`, so it's an `Rc`, not an `Arc`. Share an existing `Rc` with `FooServer::from_rc(rc)`.
+
 ## Builder options
 
 | Method | Default | What it does |

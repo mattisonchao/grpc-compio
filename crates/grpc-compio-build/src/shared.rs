@@ -16,6 +16,8 @@ pub(crate) struct Settings<'a> {
     pub(crate) compile_well_known_types: bool,
     pub(crate) build_transport: bool,
     pub(crate) default_stubs: bool,
+    /// Service trait methods take `self: Rc<Self>` instead of `&self`.
+    pub(crate) rc_self: bool,
     pub(crate) attributes: &'a Attributes,
     pub(crate) disable_comments: &'a HashSet<String>,
 }

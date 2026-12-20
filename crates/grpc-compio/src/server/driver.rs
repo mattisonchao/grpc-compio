@@ -16,7 +16,7 @@ use http::Request;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::Instrument;
 
-use super::builder::{CallSource, Config, PeerCerts, Routes, prepare, refuse_call, start_call};
+use super::builder::{CallSource, Config, CoreRoutes, PeerCerts, prepare, refuse_call, start_call};
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
 #[cfg(feature = "tls")]
@@ -65,7 +65,7 @@ enum CoreCommand {
 pub(super) async fn run_core(
     listener: Listener,
     signal: impl Future<Output = ()>,
-    routes: Rc<Routes>,
+    routes: Rc<CoreRoutes>,
     config: Rc<Config>,
 ) -> Result<(), Error> {
     let commands = Commands::new();
@@ -335,7 +335,7 @@ fn is_temporary(error: &io::Error) -> bool {
 }
 
 /// Starts a call another core handed over: here, or sends it on.
-pub(super) fn start_handed(parcel: Parcel, routes: &Rc<Routes>) {
+pub(super) fn start_handed(parcel: Parcel, routes: &Rc<CoreRoutes>) {
     match routes.core.receive(parcel) {
         Arrival::Run(call, hint) => run_handed(call, hint, routes),
         Arrival::Gone => {}
@@ -354,7 +354,7 @@ pub(super) fn start_handed(parcel: Parcel, routes: &Rc<Routes>) {
 }
 
 /// Runs a handed call on this core.
-fn run_handed(mut call: Moving, hint: Option<CoreId>, routes: &Rc<Routes>) {
+fn run_handed(mut call: Moving, hint: Option<CoreId>, routes: &Rc<CoreRoutes>) {
     let ended = call.ended;
     call.head.extensions.insert(HandedOff);
     start_call(
@@ -388,7 +388,7 @@ struct PerConnection {
 async fn connection_task(
     accepted: Accepted,
     steered: Option<CoreId>,
-    routes: Rc<Routes>,
+    routes: Rc<CoreRoutes>,
     config: Rc<Config>,
     goaway: Watch,
     ended: EndedGuard,
@@ -565,7 +565,7 @@ async fn run_connection<I>(
     peer_certs: Option<PeerCerts>,
     security: Option<Security>,
     conn: PerConnection,
-    routes: Rc<Routes>,
+    routes: Rc<CoreRoutes>,
     config: Rc<Config>,
     goaway: Watch,
 ) where
@@ -585,7 +585,7 @@ async fn run_h2<I>(
     peer_certs: Option<PeerCerts>,
     security: Option<Security>,
     conn: PerConnection,
-    routes: Rc<Routes>,
+    routes: Rc<CoreRoutes>,
     config: Rc<Config>,
     goaway: Watch,
 ) where
@@ -999,7 +999,7 @@ struct Checked {
 
 impl Checked {
     /// Answers the call with `status` without running it.
-    fn refuse(self, status: Status, routes: &Rc<Routes>) {
+    fn refuse(self, status: Status, routes: &Rc<CoreRoutes>) {
         refuse_call(self.head, self.stream, self.content_type, status, routes);
     }
 }
@@ -1010,7 +1010,7 @@ fn check_request(
     request: Request<RecvStream>,
     respond: SendResponse<Chunk>,
     peer: Peer<'_>,
-    routes: &Rc<Routes>,
+    routes: &Rc<CoreRoutes>,
     config: &Config,
 ) -> Option<Checked> {
     let (head, body) = request.into_parts();
@@ -1037,7 +1037,7 @@ fn check_request(
 fn serve_request<G: 'static>(
     checked: Checked,
     peer: Peer<'_>,
-    routes: &Rc<Routes>,
+    routes: &Rc<CoreRoutes>,
     open: impl FnOnce() -> G,
 ) {
     let Checked {
@@ -1098,7 +1098,7 @@ type CallParts = (
 fn place_call<G: 'static>(
     placed: Placed,
     (head, stream, content_type, deadline): CallParts,
-    routes: &Rc<Routes>,
+    routes: &Rc<CoreRoutes>,
     from: CallSource<'_>,
     open: impl FnOnce() -> G,
 ) {

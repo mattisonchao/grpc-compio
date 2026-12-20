@@ -199,6 +199,11 @@ fn handler_method<M: Method>(
     let name = format_ident!("{}", method.name());
     let docs = settings.docs_for(&names.dotted(method), method.comment());
     let (req, resp) = settings.messages(method);
+    let receiver = if settings.rc_self {
+        quote!(self: grpc_compio::codegen::Rc<Self>)
+    } else {
+        quote!(&self)
+    };
 
     let request = if shape.streams_requests() {
         quote!(grpc_compio::Request<grpc_compio::codec::Streaming<#req>>)
@@ -219,7 +224,7 @@ fn handler_method<M: Method>(
         };
         return quote! {
             #docs
-            async fn #name(&self, request: #request)
+            async fn #name(#receiver, request: #request)
                 -> std::result::Result<grpc_compio::Response<#resp>, grpc_compio::Status>
             #body
         };
@@ -228,7 +233,7 @@ fn handler_method<M: Method>(
     if settings.default_stubs {
         return quote! {
             #docs
-            async fn #name(&self, request: #request)
+            async fn #name(#receiver, request: #request)
                 -> std::result::Result<
                     grpc_compio::Response<
                         grpc_compio::codegen::BoxStream<grpc_compio::codec::Outgoing<#resp>>,
@@ -251,7 +256,7 @@ fn handler_method<M: Method>(
         > + 'static;
 
         #docs
-        async fn #name(&self, request: #request)
+        async fn #name(#receiver, request: #request)
             -> std::result::Result<grpc_compio::Response<Self::#stream>, grpc_compio::Status>;
     }
 }
@@ -268,6 +273,11 @@ fn dispatch_arm<M: Method>(
     let (req, resp) = settings.messages(method);
     let runner = Shape::of(method).runner();
     let name = format_ident!("{}", method.name());
+    let inner = if settings.rc_self {
+        quote!(grpc_compio::codegen::Rc::clone(&self.inner))
+    } else {
+        quote!(&self.inner)
+    };
     // The codec names its message types: a response stream of `Outgoing`
     // items alone would leave them open.
     quote! {
@@ -278,7 +288,7 @@ fn dispatch_arm<M: Method>(
                 .send_compressed_encodings(self.send_compression_encodings)
                 .max_decoding_message_size(self.max_decoding_message_size)
                 .max_encoding_message_size(self.max_encoding_message_size);
-            grpc.#runner(call, |request| <T as #handler>::#name(&self.inner, request))
+            grpc.#runner(call, |request| <T as #handler>::#name(#inner, request))
                 .await
         }
     }

@@ -26,8 +26,8 @@ use crate::routing::{Core, Placement, Router as RouteRouter};
 use crate::rt::sim::fault::Act;
 use crate::server::redirect::CoreRouting;
 use crate::server::{
-    Call, CallFilter, CallHandle, CallState, DynService, NamedService, Outcome, Service, drive,
-    head, trailers_only,
+    Call, CallFilter, CallHandle, CallState, DynService, NamedService, Outcome, Routes, Service,
+    drive, head, trailers_only,
 };
 use crate::service::{
     CallObserver, CallType, Layer, Next, Observer, OverloadEvent, ServerLayers, panic_message,
@@ -738,18 +738,24 @@ impl Server {
         self.router().fallback(service)
     }
 
+    /// Adds every service of `routes`, and its fallback if it has one, and
+    /// returns a router: see [`Router::add_routes`].
+    pub fn add_routes(&mut self, routes: Routes) -> Router {
+        self.router().add_routes(routes)
+    }
+
     /// A router with no services yet, and this server's settings.
     fn router(&self) -> Router {
         Router {
             config: self.config.clone(),
-            routes: Routes {
+            routes: CoreRoutes {
                 observer: self.observer.clone(),
                 layers: self.layers.clone(),
                 authz: self.authz.clone(),
                 call_filter: self.call_filter.clone(),
                 core: self.core.clone(),
                 handler_panics: self.handler_panics,
-                ..Routes::default()
+                ..CoreRoutes::default()
             },
         }
     }
@@ -842,7 +848,7 @@ impl Server {
 }
 
 #[derive(Default, Clone)]
-pub(super) struct Routes {
+pub(super) struct CoreRoutes {
     services: HashMap<&'static str, Rc<dyn DynService>>,
     /// Takes the calls no service in `services` serves.
     fallback: Option<Rc<dyn DynService>>,
@@ -889,7 +895,7 @@ impl PanicSlot {
     }
 }
 
-impl Routes {
+impl CoreRoutes {
     /// Runs the call filters on a new call: the connection's, if it has one,
     /// then the server's. On the core that accepted the call, before it is
     /// routed.
@@ -923,7 +929,7 @@ impl Routes {
 /// returns.
 pub struct Router {
     pub(super) config: Config,
-    pub(super) routes: Routes,
+    pub(super) routes: CoreRoutes,
 }
 
 impl fmt::Debug for Router {
@@ -1010,6 +1016,18 @@ impl Router {
     /// ```
     pub fn fallback(mut self, service: impl Service) -> Self {
         self.routes.fallback = Some(Rc::new(service));
+        self
+    }
+
+    /// Adds every service of `routes`, as tonic's: services built in one
+    /// place and served together. A service replaces one with the same name
+    /// added earlier, and the fallback of `routes`, if it has one, replaces
+    /// the router's.
+    pub fn add_routes(mut self, routes: Routes) -> Self {
+        self.routes.services.extend(routes.services);
+        if let Some(fallback) = routes.fallback {
+            self.routes.fallback = Some(fallback);
+        }
         self
     }
 
@@ -1107,7 +1125,7 @@ impl Router {
     }
 
     /// The routes and settings to serve with on `listener`'s core.
-    pub(super) fn ready(self, listener: &Listener) -> (Rc<Routes>, Rc<Config>) {
+    pub(super) fn ready(self, listener: &Listener) -> (Rc<CoreRoutes>, Rc<Config>) {
         let mut routes = self.routes;
         routes.core.check();
         routes.observer.serve(listener.local_addr().ok());
@@ -1198,7 +1216,7 @@ pub(super) fn refuse_call<S: ServerStream>(
     mut stream: S,
     content_type: HeaderValue,
     status: Status,
-    routes: &Rc<Routes>,
+    routes: &Rc<CoreRoutes>,
 ) {
     let path = head.uri.path();
     let call_type = routes
@@ -1223,7 +1241,7 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
     mut stream: S,
     content_type: HeaderValue,
     deadline: Option<Instant>,
-    routes: &Rc<Routes>,
+    routes: &Rc<CoreRoutes>,
     from: CallSource<'_>,
     open: impl FnOnce() -> G,
 ) {
@@ -1445,7 +1463,7 @@ mod tests {
                 Status::ok("")
             }
         }
-        let mut routes = Routes::default();
+        let mut routes = CoreRoutes::default();
         routes.services.insert("pkg.Echo", Rc::new(Echo));
         assert!(routes.route("/pkg.Echo/Say").is_some());
         assert!(routes.route("/pkg.Echo/").is_some());

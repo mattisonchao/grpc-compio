@@ -32,7 +32,7 @@ use crate::request::ConnectInfo;
 use crate::routing::CoreId;
 use crate::rt;
 use crate::server::builder::{
-    CallSource, Config, PeerCerts, Router, Routes, prepare, refuse_call, start_call,
+    CallSource, Config, CoreRoutes, PeerCerts, Router, prepare, refuse_call, start_call,
 };
 use crate::server::load::CoreLoad;
 use crate::server::redirect::{Hinted, Placed, Routed};
@@ -291,7 +291,7 @@ fn endpoint_config(core: Option<CoreId>) -> EndpointConfig {
 }
 
 /// The core this server's connection IDs name, if they name one.
-fn cid_core(config: &Config, routes: &Routes) -> Option<CoreId> {
+fn cid_core(config: &Config, routes: &CoreRoutes) -> Option<CoreId> {
     if !config.http3_steering {
         return None;
     }
@@ -310,7 +310,7 @@ async fn run(
     socket: compio::net::UdpSocket,
     quic: ServerConfig,
     signal: impl Future<Output = ()>,
-    routes: Rc<Routes>,
+    routes: Rc<CoreRoutes>,
     config: Rc<Config>,
 ) -> Result<(), Error> {
     let endpoint = Endpoint::new(
@@ -382,7 +382,7 @@ fn quic_config(config: &Config) -> Result<ServerConfig, Error> {
 async fn serve_connection(
     incoming: Incoming,
     local: SocketAddr,
-    routes: Rc<Routes>,
+    routes: Rc<CoreRoutes>,
     config: Rc<Config>,
     waiter: Watch,
 ) {
@@ -540,7 +540,7 @@ struct Shared {
     socket: Option<SocketNode>,
     /// Hands each call the watch on its response stream.
     quic: H3Quic,
-    routes: Rc<Routes>,
+    routes: Rc<CoreRoutes>,
     config: Rc<Config>,
 }
 

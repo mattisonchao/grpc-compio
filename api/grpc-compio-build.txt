@@ -49,6 +49,7 @@ pub fn grpc_compio_build::Builder::skip_debug<I, S>(self, I) -> Self where I: co
 pub fn grpc_compio_build::Builder::skip_protoc_run(self) -> Self
 pub fn grpc_compio_build::Builder::trait_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
 pub fn grpc_compio_build::Builder::type_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::use_rc_self(self, bool) -> Self
 impl core::clone::Clone for grpc_compio_build::Builder
 pub fn grpc_compio_build::Builder::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_build::Builder
@@ -64,6 +65,7 @@ pub fn grpc_compio_build::CodeGenBuilder::generate_client(&self, &impl grpc_comp
 pub fn grpc_compio_build::CodeGenBuilder::generate_default_stubs(&mut self, bool) -> &mut Self
 pub fn grpc_compio_build::CodeGenBuilder::generate_server(&self, &impl grpc_compio_build::Service, &str) -> proc_macro2::TokenStream
 pub fn grpc_compio_build::CodeGenBuilder::new() -> Self
+pub fn grpc_compio_build::CodeGenBuilder::use_rc_self(&mut self, bool) -> &mut Self
 impl core::default::Default for grpc_compio_build::CodeGenBuilder
 pub fn grpc_compio_build::CodeGenBuilder::default() -> Self
 impl core::fmt::Debug for grpc_compio_build::CodeGenBuilder

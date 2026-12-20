@@ -124,3 +124,53 @@ fn from_rc_shares_the_service() {
         server.shutdown().await;
     });
 }
+
+// --- use_rc_self -------------------------------------------------------------
+
+use std::cell::Cell;
+
+use codegen_tests::rcself;
+
+/// `Math` generated with `use_rc_self`: `double` keeps its service in a task
+/// that outlives the call.
+#[derive(Default)]
+struct Later {
+    /// Set by the task `double` spawns, after the call has answered.
+    done: Cell<i64>,
+}
+
+impl rcself::math_server::Math for Later {
+    async fn double(
+        self: Rc<Self>,
+        request: grpc_compio::Request<rcself::Num>,
+    ) -> Result<grpc_compio::Response<rcself::Num>, grpc_compio::Status> {
+        let value = request.into_inner().value * 2;
+        rt::spawn(async move { self.done.set(value) }).detach();
+        Ok(grpc_compio::Response::new(rcself::Num { value }))
+    }
+}
+
+#[test]
+fn rc_self_handlers_keep_their_service_past_the_call() {
+    rt::test(|| async {
+        let later = Rc::new(Later::default());
+        let service = rcself::math_server::MathServer::from_rc(later.clone());
+        let server = start(service, Server::builder()).await;
+        let mut h2 = connect(server.addr).await;
+        let a = call(&mut h2, request("/test.Math/Double", &[]), many([21])).await;
+        assert_eq!(a.code(), Code::Ok);
+        assert_eq!(values(&a), [42]);
+        rt::timeout(std::time::Duration::from_secs(5), async {
+            while later.done.get() != 42 {
+                rt::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the spawned task ran with the service");
+        // A method left to its default stub answers Unimplemented.
+        let a = call(&mut h2, request("/test.Math/Sum", &[]), many([1])).await;
+        assert_eq!(a.code(), Code::Unimplemented);
+        drop(h2);
+        server.shutdown().await;
+    });
+}

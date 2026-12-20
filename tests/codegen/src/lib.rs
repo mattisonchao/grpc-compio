@@ -17,6 +17,13 @@ pub mod stubs {
     include!(concat!(env!("OUT_DIR"), "/stubs/test.rs"));
 }
 
+/// The server generated with `use_rc_self`: methods take `self: Rc<Self>`.
+#[cfg(feature = "server")]
+#[allow(missing_docs)]
+pub mod rcself {
+    include!(concat!(env!("OUT_DIR"), "/rcself/test.rs"));
+}
+
 #[cfg(feature = "server")]
 mod calc;
 #[cfg(feature = "server")]

@@ -37,6 +37,7 @@ pub fn configure() -> Builder {
         build_transport: true,
         emit_package: true,
         generate_default_stubs: false,
+        use_rc_self: false,
         compile_well_known_types: false,
         with_extended_rust_types: false,
         proto_path: "super".to_owned(),
@@ -98,6 +99,7 @@ pub struct Builder {
     build_transport: bool,
     emit_package: bool,
     generate_default_stubs: bool,
+    use_rc_self: bool,
     compile_well_known_types: bool,
     with_extended_rust_types: bool,
     proto_path: String,
@@ -360,6 +362,17 @@ impl Builder {
         self
     }
 
+    /// Has the methods of the service traits take `self: Rc<Self>` instead
+    /// of `&self`, so a handler can keep its service past the call, as in a
+    /// task it spawns. tonic's `use_arc_self`: handlers here run on one core
+    /// and need no `Send`, so the server shares the implementation through
+    /// an `Rc`. Off by default.
+    #[doc(alias = "use_arc_self")]
+    pub fn use_rc_self(mut self, enable: bool) -> Self {
+        self.use_rc_self = enable;
+        self
+    }
+
     /// The codec type the generated code uses, by path. Defaults to
     /// `grpc_compio::codec::ProstCodec`.
     ///
@@ -537,6 +550,7 @@ impl From<&Builder> for Generator {
             .compile_well_known_types(b.compile_well_known_types)
             .build_transport(b.build_transport)
             .generate_default_stubs(b.generate_default_stubs)
+            .use_rc_self(b.use_rc_self)
             .disable_comments(b.disable_comments.clone());
         Generator {
             build_client: b.build_client,

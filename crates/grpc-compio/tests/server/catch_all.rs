@@ -1,6 +1,7 @@
-//! Services by a name given at runtime (`add_service_named`), and a
-//! catch-all for every call no service takes (`fallback`), as a proxy needs.
-//! Runs on compio and on compio-sim.
+//! Services by a name given at runtime (`add_service_named`), a catch-all
+//! for every call no service takes (`fallback`), as a proxy needs, and
+//! `Routes` built apart and added with `add_routes`. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 
@@ -11,8 +12,8 @@ use grpc_compio::authz::AuthorizationPolicy;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
-use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::server::{Routes, Server};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -178,6 +179,54 @@ fn authorization_applies_before_the_fallback() {
             say(addr, "/secret.Svc/M").await.unwrap_err(),
             Code::PermissionDenied
         );
+        stop.fire();
+    });
+}
+
+#[test]
+fn routes_built_apart_are_served_with_add_routes() {
+    rt::test(|| async {
+        // `Routes` with a service and a fallback, a builder-made set, and a
+        // router that already has a service the routes replace.
+        let routes = Routes::new(Known).add_service_named("pkg.Other", Says("other"));
+        let mut more = Routes::builder();
+        more.add_service_named("pkg.More", Says("more"))
+            .fallback(Says("fallback"));
+        let (addr, stop) = serve(
+            Server::builder()
+                .add_service_named("pkg.Other", Says("replaced"))
+                .add_routes(routes)
+                .add_routes(more.routes())
+                // Routes without a fallback keep the router's.
+                .add_routes(Routes::default()),
+        )
+        .await;
+        assert_eq!(
+            say(addr, "/pkg.Known/Get").await.unwrap(),
+            "known /pkg.Known/Get"
+        );
+        assert_eq!(
+            say(addr, "/pkg.Other/Get").await.unwrap(),
+            "other /pkg.Other/Get"
+        );
+        assert_eq!(
+            say(addr, "/pkg.More/Get").await.unwrap(),
+            "more /pkg.More/Get"
+        );
+        assert_eq!(say(addr, "/x.Y/Z").await.unwrap(), "fallback /x.Y/Z");
+        stop.fire();
+    });
+}
+
+#[test]
+fn a_server_takes_routes_directly() {
+    rt::test(|| async {
+        let (addr, stop) = serve(Server::builder().add_routes(Routes::new(Known))).await;
+        assert_eq!(
+            say(addr, "/pkg.Known/Get").await.unwrap(),
+            "known /pkg.Known/Get"
+        );
+        assert_eq!(say(addr, "/x.Y/Z").await, Err(Code::Unimplemented));
         stop.fire();
     });
 }
