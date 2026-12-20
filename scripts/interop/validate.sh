@@ -11,8 +11,9 @@
 #                          (default: every one whose binaries are built)
 #       --clients LIST     clients only (overrides --impls for clients)
 #       --servers LIST     servers only (overrides --impls for servers)
-#   -p, --phase LIST       passed to run.sh (default 0.1,0.2: every shipped
-#                          phase; 0.2 also runs introspect.sh and http3.sh)
+#   -p, --phase LIST       passed to run.sh (default 0.1,0.2,0.9: every
+#                          shipped phase; 0.2 also runs introspect.sh and
+#                          http3.sh, 0.9 runs richerror.sh alone)
 #   -t, --timeout SECONDS  per-case timeout, passed to run.sh (default 120)
 #       --base-port PORT   first server port (default 10100)
 #   -r, --report FILE      also write a Markdown summary table to FILE
@@ -100,7 +101,7 @@ built() {
   [[ -x "${client}" && -x "${server}" ]]
 }
 
-impls_csv="" clients_csv="" servers_csv="" phase=0.1,0.2 timeout_s=120 port=10100 report=""
+impls_csv="" clients_csv="" servers_csv="" phase=0.1,0.2,0.9 timeout_s=120 port=10100 report=""
 while (($#)); do
   case "$1" in
     -i|--impls) impls_csv="$2"; shift 2 ;;
@@ -115,6 +116,10 @@ while (($#)); do
   esac
 done
 
+# 0.9 (rich error details, richerror.sh) runs outside the case matrix:
+# run.sh gets the other phases, and with none left the matrix is skipped.
+matrix_phase="$(tr , '\n' <<<"${phase}" | grep -vx 0.9 | paste -sd, -)"
+
 if [[ -z "${impls_csv}" ]]; then
   avail=()
   for i in "${ALL_IMPLS[@]}"; do
@@ -124,8 +129,12 @@ if [[ -z "${impls_csv}" ]]; then
 fi
 IFS=, read -r -a clients <<<"${clients_csv:-${impls_csv}}"
 IFS=, read -r -a servers <<<"${servers_csv:-${impls_csv}}"
-((${#clients[@]} && ${#servers[@]})) || die "no implementations to run; build some first"
-for i in "${clients[@]}" "${servers[@]}"; do built "$i" || die "${i} is not built"; done
+if [[ -n "${matrix_phase}" ]]; then
+  ((${#clients[@]} && ${#servers[@]})) || die "no implementations to run; build some first"
+  for i in "${clients[@]}" "${servers[@]}"; do built "$i" || die "${i} is not built"; done
+else
+  servers=()
+fi
 
 server_pid=""
 scaling_pid=""
@@ -215,7 +224,7 @@ for s in "${servers[@]}"; do
       skip+=",${SCALING_CASE}"
     fi
     # shellcheck disable=SC2046
-    "$(dirname "$0")/run.sh" -s "localhost:${port}" -p "${phase}" -t "${timeout_s}" \
+    "$(dirname "$0")/run.sh" -s "localhost:${port}" -p "${matrix_phase}" -t "${timeout_s}" \
       -n "${c} client" -x "${skip}" -k "${KNOWN_FAIL[$pair]:-}" \
       -- $(client_cmd "$c") | tee "${logs}/${c}-to-${s}.txt"
     rc=${PIPESTATUS[0]}
@@ -251,6 +260,14 @@ if [[ ",${phase}," == *",0.2,"* ]]; then
   else
     log "skipping the HTTP/3 interop: run build-dotnet.sh"
   fi
+fi
+
+# Rich error details (0.9), with grpc-go, outside the case matrix too.
+if [[ ",${phase}," == *",0.9,"* || ",${phase}," == *",all,"* ]]; then
+  echo
+  "$(dirname "$0")/richerror.sh" --base-port $((port + 30)) | tee "${logs}/richerror.txt"
+  ((PIPESTATUS[0])) && failed_pairs+=("rich-error-details")
+  echo
 fi
 
 table="$(printf '| Client | Server | Result | Failed cases |\n| --- | --- | --- | --- |\n'; printf '%s\n' "${rows[@]}")"

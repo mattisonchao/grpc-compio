@@ -14,6 +14,13 @@ categories.workspace = true
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = ["client", "server"]
+# grpc-compio builds with its client, its server or both; the types work
+# with either.
+client = ["grpc-compio/client"]
+server = ["grpc-compio/server"]
+
 [dependencies]
 bytes.workspace = true
 grpc-compio = { workspace = true, features = ["io-uring", "polling"] }

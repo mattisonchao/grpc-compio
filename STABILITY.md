@@ -33,8 +33,8 @@ release, never in a patch, and the release notes say so under Upgrading.
 
 ## Companion crates
 
-grpc-compio-build, -health, -reflection, -channelz, -orca, -logging, -otel,
--rls, -xds and -fault are versioned in lockstep with grpc-compio: every
+grpc-compio-build, -types, -health, -reflection, -channelz, -orca, -logging,
+-otel, -rls, -xds and -fault are versioned in lockstep with grpc-compio: every
 release publishes all of them with the same version. Use the same version of
 each crate you depend on; mixing versions (say grpc-compio 0.7 with
 grpc-compio-health 0.6) isn't supported.

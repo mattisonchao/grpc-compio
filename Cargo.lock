@@ -1250,10 +1250,12 @@ dependencies = [
  "grpc-compio-orca",
  "grpc-compio-otel",
  "grpc-compio-reflection",
+ "grpc-compio-types",
  "http",
  "opentelemetry",
  "opentelemetry_sdk",
  "prost",
+ "prost-types",
 ]
 
 [[package]]

@@ -96,7 +96,7 @@ features-check:
         cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling,tls,tls-webpki-roots,gzip,deflate,zstd,http3" -- -D warnings; \
         cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling" -- -D warnings; \
         cargo test -p grpc-compio --lib --tests --no-default-features --features "$side,prost,io-uring,polling"; \
-        for crate in codegen-tests grpc-compio-health grpc-compio-reflection; do \
+        for crate in codegen-tests grpc-compio-health grpc-compio-reflection grpc-compio-types; do \
             cargo clippy -p "$crate" --all-targets --no-default-features --features "$side" -- -D warnings; \
         done; \
     done

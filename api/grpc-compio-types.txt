@@ -1,0 +1,564 @@
+pub mod grpc_compio_types
+pub mod grpc_compio_types::pb
+pub mod grpc_compio_types::pb::bad_request
+pub struct grpc_compio_types::pb::bad_request::FieldViolation
+pub grpc_compio_types::pb::bad_request::FieldViolation::description: alloc::string::String
+pub grpc_compio_types::pb::bad_request::FieldViolation::field: alloc::string::String
+pub grpc_compio_types::pb::bad_request::FieldViolation::localized_message: core::option::Option<grpc_compio_types::pb::LocalizedMessage>
+pub grpc_compio_types::pb::bad_request::FieldViolation::reason: alloc::string::String
+impl core::clone::Clone for grpc_compio_types::pb::bad_request::FieldViolation
+pub fn grpc_compio_types::pb::bad_request::FieldViolation::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_types::pb::bad_request::FieldViolation
+impl core::cmp::PartialEq for grpc_compio_types::pb::bad_request::FieldViolation
+pub fn grpc_compio_types::pb::bad_request::FieldViolation::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_types::pb::bad_request::FieldViolation
+pub fn grpc_compio_types::pb::bad_request::FieldViolation::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::bad_request::FieldViolation
+pub fn grpc_compio_types::pb::bad_request::FieldViolation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_types::pb::bad_request::FieldViolation
+pub fn grpc_compio_types::pb::bad_request::FieldViolation::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::bad_request::FieldViolation
+impl prost::message::Message for grpc_compio_types::pb::bad_request::FieldViolation
+pub fn grpc_compio_types::pb::bad_request::FieldViolation::clear(&mut self)
+pub fn grpc_compio_types::pb::bad_request::FieldViolation::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::bad_request::FieldViolation
+pub const grpc_compio_types::pb::bad_request::FieldViolation::NAME: &'static str
+pub const grpc_compio_types::pb::bad_request::FieldViolation::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::bad_request::FieldViolation::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::bad_request::FieldViolation::type_url() -> alloc::string::String
+pub mod grpc_compio_types::pb::help
+pub struct grpc_compio_types::pb::help::Link
+pub grpc_compio_types::pb::help::Link::description: alloc::string::String
+pub grpc_compio_types::pb::help::Link::url: alloc::string::String
+impl core::clone::Clone for grpc_compio_types::pb::help::Link
+pub fn grpc_compio_types::pb::help::Link::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_types::pb::help::Link
+impl core::cmp::PartialEq for grpc_compio_types::pb::help::Link
+pub fn grpc_compio_types::pb::help::Link::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_types::pb::help::Link
+pub fn grpc_compio_types::pb::help::Link::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::help::Link
+pub fn grpc_compio_types::pb::help::Link::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_types::pb::help::Link
+pub fn grpc_compio_types::pb::help::Link::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::help::Link
+impl prost::message::Message for grpc_compio_types::pb::help::Link
+pub fn grpc_compio_types::pb::help::Link::clear(&mut self)
+pub fn grpc_compio_types::pb::help::Link::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::help::Link
+pub const grpc_compio_types::pb::help::Link::NAME: &'static str
+pub const grpc_compio_types::pb::help::Link::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::help::Link::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::help::Link::type_url() -> alloc::string::String
+pub mod grpc_compio_types::pb::precondition_failure
+pub struct grpc_compio_types::pb::precondition_failure::Violation
+pub grpc_compio_types::pb::precondition_failure::Violation::description: alloc::string::String
+pub grpc_compio_types::pb::precondition_failure::Violation::subject: alloc::string::String
+pub grpc_compio_types::pb::precondition_failure::Violation::type: alloc::string::String
+impl core::clone::Clone for grpc_compio_types::pb::precondition_failure::Violation
+pub fn grpc_compio_types::pb::precondition_failure::Violation::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_types::pb::precondition_failure::Violation
+impl core::cmp::PartialEq for grpc_compio_types::pb::precondition_failure::Violation
+pub fn grpc_compio_types::pb::precondition_failure::Violation::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_types::pb::precondition_failure::Violation
+pub fn grpc_compio_types::pb::precondition_failure::Violation::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::precondition_failure::Violation
+pub fn grpc_compio_types::pb::precondition_failure::Violation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_types::pb::precondition_failure::Violation
+pub fn grpc_compio_types::pb::precondition_failure::Violation::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::precondition_failure::Violation
+impl prost::message::Message for grpc_compio_types::pb::precondition_failure::Violation
+pub fn grpc_compio_types::pb::precondition_failure::Violation::clear(&mut self)
+pub fn grpc_compio_types::pb::precondition_failure::Violation::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::precondition_failure::Violation
+pub const grpc_compio_types::pb::precondition_failure::Violation::NAME: &'static str
+pub const grpc_compio_types::pb::precondition_failure::Violation::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::precondition_failure::Violation::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::precondition_failure::Violation::type_url() -> alloc::string::String
+pub mod grpc_compio_types::pb::quota_failure
+pub struct grpc_compio_types::pb::quota_failure::Violation
+pub grpc_compio_types::pb::quota_failure::Violation::api_service: alloc::string::String
+pub grpc_compio_types::pb::quota_failure::Violation::description: alloc::string::String
+pub grpc_compio_types::pb::quota_failure::Violation::future_quota_value: core::option::Option<i64>
+pub grpc_compio_types::pb::quota_failure::Violation::quota_dimensions: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
+pub grpc_compio_types::pb::quota_failure::Violation::quota_id: alloc::string::String
+pub grpc_compio_types::pb::quota_failure::Violation::quota_metric: alloc::string::String
+pub grpc_compio_types::pb::quota_failure::Violation::quota_value: i64
+pub grpc_compio_types::pb::quota_failure::Violation::subject: alloc::string::String
+impl grpc_compio_types::pb::quota_failure::Violation
+pub fn grpc_compio_types::pb::quota_failure::Violation::future_quota_value(&self) -> i64
+impl core::clone::Clone for grpc_compio_types::pb::quota_failure::Violation
+pub fn grpc_compio_types::pb::quota_failure::Violation::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_types::pb::quota_failure::Violation
+pub fn grpc_compio_types::pb::quota_failure::Violation::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_types::pb::quota_failure::Violation
+pub fn grpc_compio_types::pb::quota_failure::Violation::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::quota_failure::Violation
+pub fn grpc_compio_types::pb::quota_failure::Violation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::quota_failure::Violation
+impl prost::message::Message for grpc_compio_types::pb::quota_failure::Violation
+pub fn grpc_compio_types::pb::quota_failure::Violation::clear(&mut self)
+pub fn grpc_compio_types::pb::quota_failure::Violation::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::quota_failure::Violation
+pub const grpc_compio_types::pb::quota_failure::Violation::NAME: &'static str
+pub const grpc_compio_types::pb::quota_failure::Violation::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::quota_failure::Violation::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::quota_failure::Violation::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::BadRequest
+pub grpc_compio_types::pb::BadRequest::field_violations: alloc::vec::Vec<grpc_compio_types::pb::bad_request::FieldViolation>
+impl core::clone::Clone for grpc_compio_types::pb::BadRequest
+pub fn grpc_compio_types::pb::BadRequest::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_types::pb::BadRequest
+pub fn grpc_compio_types::pb::BadRequest::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::BadRequest> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::BadRequest) -> grpc_compio_types::ErrorDetail
+impl core::default::Default for grpc_compio_types::pb::BadRequest
+pub fn grpc_compio_types::pb::BadRequest::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::BadRequest
+pub fn grpc_compio_types::pb::BadRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::BadRequest
+impl prost::message::Message for grpc_compio_types::pb::BadRequest
+pub fn grpc_compio_types::pb::BadRequest::clear(&mut self)
+pub fn grpc_compio_types::pb::BadRequest::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::BadRequest
+pub const grpc_compio_types::pb::BadRequest::NAME: &'static str
+pub const grpc_compio_types::pb::BadRequest::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::BadRequest::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::BadRequest::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::DebugInfo
+pub grpc_compio_types::pb::DebugInfo::detail: alloc::string::String
+pub grpc_compio_types::pb::DebugInfo::stack_entries: alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for grpc_compio_types::pb::DebugInfo
+pub fn grpc_compio_types::pb::DebugInfo::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_types::pb::DebugInfo
+impl core::cmp::PartialEq for grpc_compio_types::pb::DebugInfo
+pub fn grpc_compio_types::pb::DebugInfo::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::DebugInfo> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::DebugInfo) -> grpc_compio_types::ErrorDetail
+impl core::default::Default for grpc_compio_types::pb::DebugInfo
+pub fn grpc_compio_types::pb::DebugInfo::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::DebugInfo
+pub fn grpc_compio_types::pb::DebugInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_types::pb::DebugInfo
+pub fn grpc_compio_types::pb::DebugInfo::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::DebugInfo
+impl prost::message::Message for grpc_compio_types::pb::DebugInfo
+pub fn grpc_compio_types::pb::DebugInfo::clear(&mut self)
+pub fn grpc_compio_types::pb::DebugInfo::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::DebugInfo
+pub const grpc_compio_types::pb::DebugInfo::NAME: &'static str
+pub const grpc_compio_types::pb::DebugInfo::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::DebugInfo::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::DebugInfo::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::ErrorInfo
+pub grpc_compio_types::pb::ErrorInfo::domain: alloc::string::String
+pub grpc_compio_types::pb::ErrorInfo::metadata: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
+pub grpc_compio_types::pb::ErrorInfo::reason: alloc::string::String
+impl core::clone::Clone for grpc_compio_types::pb::ErrorInfo
+pub fn grpc_compio_types::pb::ErrorInfo::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_types::pb::ErrorInfo
+pub fn grpc_compio_types::pb::ErrorInfo::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::ErrorInfo> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::ErrorInfo) -> grpc_compio_types::ErrorDetail
+impl core::default::Default for grpc_compio_types::pb::ErrorInfo
+pub fn grpc_compio_types::pb::ErrorInfo::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::ErrorInfo
+pub fn grpc_compio_types::pb::ErrorInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::ErrorInfo
+impl prost::message::Message for grpc_compio_types::pb::ErrorInfo
+pub fn grpc_compio_types::pb::ErrorInfo::clear(&mut self)
+pub fn grpc_compio_types::pb::ErrorInfo::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::ErrorInfo
+pub const grpc_compio_types::pb::ErrorInfo::NAME: &'static str
+pub const grpc_compio_types::pb::ErrorInfo::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::ErrorInfo::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::ErrorInfo::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::Help
+pub grpc_compio_types::pb::Help::links: alloc::vec::Vec<grpc_compio_types::pb::help::Link>
+impl core::clone::Clone for grpc_compio_types::pb::Help
+pub fn grpc_compio_types::pb::Help::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_types::pb::Help
+pub fn grpc_compio_types::pb::Help::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::Help> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::Help) -> grpc_compio_types::ErrorDetail
+impl core::default::Default for grpc_compio_types::pb::Help
+pub fn grpc_compio_types::pb::Help::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::Help
+pub fn grpc_compio_types::pb::Help::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::Help
+impl prost::message::Message for grpc_compio_types::pb::Help
+pub fn grpc_compio_types::pb::Help::clear(&mut self)
+pub fn grpc_compio_types::pb::Help::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::Help
+pub const grpc_compio_types::pb::Help::NAME: &'static str
+pub const grpc_compio_types::pb::Help::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::Help::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::Help::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::LocalizedMessage
+pub grpc_compio_types::pb::LocalizedMessage::locale: alloc::string::String
+pub grpc_compio_types::pb::LocalizedMessage::message: alloc::string::String
+impl core::clone::Clone for grpc_compio_types::pb::LocalizedMessage
+pub fn grpc_compio_types::pb::LocalizedMessage::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_types::pb::LocalizedMessage
+impl core::cmp::PartialEq for grpc_compio_types::pb::LocalizedMessage
+pub fn grpc_compio_types::pb::LocalizedMessage::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::LocalizedMessage> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::LocalizedMessage) -> grpc_compio_types::ErrorDetail
+impl core::default::Default for grpc_compio_types::pb::LocalizedMessage
+pub fn grpc_compio_types::pb::LocalizedMessage::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::LocalizedMessage
+pub fn grpc_compio_types::pb::LocalizedMessage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_types::pb::LocalizedMessage
+pub fn grpc_compio_types::pb::LocalizedMessage::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::LocalizedMessage
+impl prost::message::Message for grpc_compio_types::pb::LocalizedMessage
+pub fn grpc_compio_types::pb::LocalizedMessage::clear(&mut self)
+pub fn grpc_compio_types::pb::LocalizedMessage::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::LocalizedMessage
+pub const grpc_compio_types::pb::LocalizedMessage::NAME: &'static str
+pub const grpc_compio_types::pb::LocalizedMessage::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::LocalizedMessage::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::LocalizedMessage::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::PreconditionFailure
+pub grpc_compio_types::pb::PreconditionFailure::violations: alloc::vec::Vec<grpc_compio_types::pb::precondition_failure::Violation>
+impl core::clone::Clone for grpc_compio_types::pb::PreconditionFailure
+pub fn grpc_compio_types::pb::PreconditionFailure::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_types::pb::PreconditionFailure
+pub fn grpc_compio_types::pb::PreconditionFailure::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::PreconditionFailure> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::PreconditionFailure) -> grpc_compio_types::ErrorDetail
+impl core::default::Default for grpc_compio_types::pb::PreconditionFailure
+pub fn grpc_compio_types::pb::PreconditionFailure::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::PreconditionFailure
+pub fn grpc_compio_types::pb::PreconditionFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::PreconditionFailure
+impl prost::message::Message for grpc_compio_types::pb::PreconditionFailure
+pub fn grpc_compio_types::pb::PreconditionFailure::clear(&mut self)
+pub fn grpc_compio_types::pb::PreconditionFailure::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::PreconditionFailure
+pub const grpc_compio_types::pb::PreconditionFailure::NAME: &'static str
+pub const grpc_compio_types::pb::PreconditionFailure::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::PreconditionFailure::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::PreconditionFailure::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::QuotaFailure
+pub grpc_compio_types::pb::QuotaFailure::violations: alloc::vec::Vec<grpc_compio_types::pb::quota_failure::Violation>
+impl core::clone::Clone for grpc_compio_types::pb::QuotaFailure
+pub fn grpc_compio_types::pb::QuotaFailure::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_types::pb::QuotaFailure
+pub fn grpc_compio_types::pb::QuotaFailure::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::QuotaFailure> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::QuotaFailure) -> grpc_compio_types::ErrorDetail
+impl core::default::Default for grpc_compio_types::pb::QuotaFailure
+pub fn grpc_compio_types::pb::QuotaFailure::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::QuotaFailure
+pub fn grpc_compio_types::pb::QuotaFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::QuotaFailure
+impl prost::message::Message for grpc_compio_types::pb::QuotaFailure
+pub fn grpc_compio_types::pb::QuotaFailure::clear(&mut self)
+pub fn grpc_compio_types::pb::QuotaFailure::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::QuotaFailure
+pub const grpc_compio_types::pb::QuotaFailure::NAME: &'static str
+pub const grpc_compio_types::pb::QuotaFailure::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::QuotaFailure::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::QuotaFailure::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::RequestInfo
+pub grpc_compio_types::pb::RequestInfo::request_id: alloc::string::String
+pub grpc_compio_types::pb::RequestInfo::serving_data: alloc::string::String
+impl core::clone::Clone for grpc_compio_types::pb::RequestInfo
+pub fn grpc_compio_types::pb::RequestInfo::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_types::pb::RequestInfo
+impl core::cmp::PartialEq for grpc_compio_types::pb::RequestInfo
+pub fn grpc_compio_types::pb::RequestInfo::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::RequestInfo> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::RequestInfo) -> grpc_compio_types::ErrorDetail
+impl core::default::Default for grpc_compio_types::pb::RequestInfo
+pub fn grpc_compio_types::pb::RequestInfo::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::RequestInfo
+pub fn grpc_compio_types::pb::RequestInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_types::pb::RequestInfo
+pub fn grpc_compio_types::pb::RequestInfo::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::RequestInfo
+impl prost::message::Message for grpc_compio_types::pb::RequestInfo
+pub fn grpc_compio_types::pb::RequestInfo::clear(&mut self)
+pub fn grpc_compio_types::pb::RequestInfo::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::RequestInfo
+pub const grpc_compio_types::pb::RequestInfo::NAME: &'static str
+pub const grpc_compio_types::pb::RequestInfo::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::RequestInfo::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::RequestInfo::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::ResourceInfo
+pub grpc_compio_types::pb::ResourceInfo::description: alloc::string::String
+pub grpc_compio_types::pb::ResourceInfo::owner: alloc::string::String
+pub grpc_compio_types::pb::ResourceInfo::resource_name: alloc::string::String
+pub grpc_compio_types::pb::ResourceInfo::resource_type: alloc::string::String
+impl core::clone::Clone for grpc_compio_types::pb::ResourceInfo
+pub fn grpc_compio_types::pb::ResourceInfo::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_types::pb::ResourceInfo
+impl core::cmp::PartialEq for grpc_compio_types::pb::ResourceInfo
+pub fn grpc_compio_types::pb::ResourceInfo::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::ResourceInfo> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::ResourceInfo) -> grpc_compio_types::ErrorDetail
+impl core::default::Default for grpc_compio_types::pb::ResourceInfo
+pub fn grpc_compio_types::pb::ResourceInfo::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::ResourceInfo
+pub fn grpc_compio_types::pb::ResourceInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_types::pb::ResourceInfo
+pub fn grpc_compio_types::pb::ResourceInfo::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::ResourceInfo
+impl prost::message::Message for grpc_compio_types::pb::ResourceInfo
+pub fn grpc_compio_types::pb::ResourceInfo::clear(&mut self)
+pub fn grpc_compio_types::pb::ResourceInfo::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::ResourceInfo
+pub const grpc_compio_types::pb::ResourceInfo::NAME: &'static str
+pub const grpc_compio_types::pb::ResourceInfo::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::ResourceInfo::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::ResourceInfo::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::RetryInfo
+pub grpc_compio_types::pb::RetryInfo::retry_delay: core::option::Option<prost_types::protobuf::Duration>
+impl core::clone::Clone for grpc_compio_types::pb::RetryInfo
+pub fn grpc_compio_types::pb::RetryInfo::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_types::pb::RetryInfo
+impl core::cmp::PartialEq for grpc_compio_types::pb::RetryInfo
+pub fn grpc_compio_types::pb::RetryInfo::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::RetryInfo> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::RetryInfo) -> grpc_compio_types::ErrorDetail
+impl core::default::Default for grpc_compio_types::pb::RetryInfo
+pub fn grpc_compio_types::pb::RetryInfo::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::RetryInfo
+pub fn grpc_compio_types::pb::RetryInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_types::pb::RetryInfo
+pub fn grpc_compio_types::pb::RetryInfo::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_types::pb::RetryInfo
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::RetryInfo
+impl prost::message::Message for grpc_compio_types::pb::RetryInfo
+pub fn grpc_compio_types::pb::RetryInfo::clear(&mut self)
+pub fn grpc_compio_types::pb::RetryInfo::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::RetryInfo
+pub const grpc_compio_types::pb::RetryInfo::NAME: &'static str
+pub const grpc_compio_types::pb::RetryInfo::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::RetryInfo::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::RetryInfo::type_url() -> alloc::string::String
+pub struct grpc_compio_types::pb::Status
+pub grpc_compio_types::pb::Status::code: i32
+pub grpc_compio_types::pb::Status::details: alloc::vec::Vec<prost_types::protobuf::Any>
+pub grpc_compio_types::pb::Status::message: alloc::string::String
+impl core::clone::Clone for grpc_compio_types::pb::Status
+pub fn grpc_compio_types::pb::Status::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_types::pb::Status
+pub fn grpc_compio_types::pb::Status::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_types::pb::Status
+pub fn grpc_compio_types::pb::Status::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::pb::Status
+pub fn grpc_compio_types::pb::Status::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_types::pb::Status
+impl grpc_compio_types::RpcStatusExt for grpc_compio_types::pb::Status
+pub fn grpc_compio_types::pb::Status::bad_request(&self) -> core::option::Option<grpc_compio_types::pb::BadRequest>
+pub fn grpc_compio_types::pb::Status::check_error_details(&self) -> core::result::Result<grpc_compio_types::ErrorDetails, grpc_compio_types::DetailsError>
+pub fn grpc_compio_types::pb::Status::check_error_details_vec(&self) -> core::result::Result<alloc::vec::Vec<grpc_compio_types::ErrorDetail>, grpc_compio_types::DetailsError>
+pub fn grpc_compio_types::pb::Status::debug_info(&self) -> core::option::Option<grpc_compio_types::pb::DebugInfo>
+pub fn grpc_compio_types::pb::Status::error_details(&self) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::pb::Status::error_details_vec(&self) -> alloc::vec::Vec<grpc_compio_types::ErrorDetail>
+pub fn grpc_compio_types::pb::Status::error_info(&self) -> core::option::Option<grpc_compio_types::pb::ErrorInfo>
+pub fn grpc_compio_types::pb::Status::help(&self) -> core::option::Option<grpc_compio_types::pb::Help>
+pub fn grpc_compio_types::pb::Status::localized_message(&self) -> core::option::Option<grpc_compio_types::pb::LocalizedMessage>
+pub fn grpc_compio_types::pb::Status::precondition_failure(&self) -> core::option::Option<grpc_compio_types::pb::PreconditionFailure>
+pub fn grpc_compio_types::pb::Status::quota_failure(&self) -> core::option::Option<grpc_compio_types::pb::QuotaFailure>
+pub fn grpc_compio_types::pb::Status::request_info(&self) -> core::option::Option<grpc_compio_types::pb::RequestInfo>
+pub fn grpc_compio_types::pb::Status::resource_info(&self) -> core::option::Option<grpc_compio_types::pb::ResourceInfo>
+pub fn grpc_compio_types::pb::Status::retry_info(&self) -> core::option::Option<grpc_compio_types::pb::RetryInfo>
+impl prost::message::Message for grpc_compio_types::pb::Status
+pub fn grpc_compio_types::pb::Status::clear(&mut self)
+pub fn grpc_compio_types::pb::Status::encoded_len(&self) -> usize
+impl prost::name::Name for grpc_compio_types::pb::Status
+pub const grpc_compio_types::pb::Status::NAME: &'static str
+pub const grpc_compio_types::pb::Status::PACKAGE: &'static str
+pub fn grpc_compio_types::pb::Status::full_name() -> alloc::string::String
+pub fn grpc_compio_types::pb::Status::type_url() -> alloc::string::String
+#[non_exhaustive] pub enum grpc_compio_types::DetailsError
+pub grpc_compio_types::DetailsError::Detail
+pub grpc_compio_types::DetailsError::Detail::source: prost::error::DecodeError
+pub grpc_compio_types::DetailsError::Detail::type_url: alloc::string::String
+pub grpc_compio_types::DetailsError::Status(prost::error::DecodeError)
+impl core::clone::Clone for grpc_compio_types::DetailsError
+pub fn grpc_compio_types::DetailsError::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_types::DetailsError
+impl core::cmp::PartialEq for grpc_compio_types::DetailsError
+pub fn grpc_compio_types::DetailsError::eq(&self, &Self) -> bool
+impl core::error::Error for grpc_compio_types::DetailsError
+pub fn grpc_compio_types::DetailsError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for grpc_compio_types::DetailsError
+pub fn grpc_compio_types::DetailsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio_types::DetailsError
+pub fn grpc_compio_types::DetailsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_types::DetailsError
+#[non_exhaustive] pub enum grpc_compio_types::ErrorDetail
+pub grpc_compio_types::ErrorDetail::BadRequest(grpc_compio_types::pb::BadRequest)
+pub grpc_compio_types::ErrorDetail::DebugInfo(grpc_compio_types::pb::DebugInfo)
+pub grpc_compio_types::ErrorDetail::ErrorInfo(grpc_compio_types::pb::ErrorInfo)
+pub grpc_compio_types::ErrorDetail::Help(grpc_compio_types::pb::Help)
+pub grpc_compio_types::ErrorDetail::LocalizedMessage(grpc_compio_types::pb::LocalizedMessage)
+pub grpc_compio_types::ErrorDetail::PreconditionFailure(grpc_compio_types::pb::PreconditionFailure)
+pub grpc_compio_types::ErrorDetail::QuotaFailure(grpc_compio_types::pb::QuotaFailure)
+pub grpc_compio_types::ErrorDetail::RequestInfo(grpc_compio_types::pb::RequestInfo)
+pub grpc_compio_types::ErrorDetail::ResourceInfo(grpc_compio_types::pb::ResourceInfo)
+pub grpc_compio_types::ErrorDetail::RetryInfo(grpc_compio_types::pb::RetryInfo)
+pub grpc_compio_types::ErrorDetail::Unknown(prost_types::protobuf::Any)
+impl grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from_any(prost_types::protobuf::Any) -> core::result::Result<grpc_compio_types::ErrorDetail, grpc_compio_types::DetailsError>
+pub fn grpc_compio_types::ErrorDetail::into_any(self) -> prost_types::protobuf::Any
+impl core::clone::Clone for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::pb::BadRequest> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::BadRequest) -> grpc_compio_types::ErrorDetail
+impl core::convert::From<grpc_compio_types::pb::DebugInfo> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::DebugInfo) -> grpc_compio_types::ErrorDetail
+impl core::convert::From<grpc_compio_types::pb::ErrorInfo> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::ErrorInfo) -> grpc_compio_types::ErrorDetail
+impl core::convert::From<grpc_compio_types::pb::Help> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::Help) -> grpc_compio_types::ErrorDetail
+impl core::convert::From<grpc_compio_types::pb::LocalizedMessage> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::LocalizedMessage) -> grpc_compio_types::ErrorDetail
+impl core::convert::From<grpc_compio_types::pb::PreconditionFailure> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::PreconditionFailure) -> grpc_compio_types::ErrorDetail
+impl core::convert::From<grpc_compio_types::pb::QuotaFailure> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::QuotaFailure) -> grpc_compio_types::ErrorDetail
+impl core::convert::From<grpc_compio_types::pb::RequestInfo> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::RequestInfo) -> grpc_compio_types::ErrorDetail
+impl core::convert::From<grpc_compio_types::pb::ResourceInfo> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::ResourceInfo) -> grpc_compio_types::ErrorDetail
+impl core::convert::From<grpc_compio_types::pb::RetryInfo> for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::from(grpc_compio_types::pb::RetryInfo) -> grpc_compio_types::ErrorDetail
+impl core::fmt::Debug for grpc_compio_types::ErrorDetail
+pub fn grpc_compio_types::ErrorDetail::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::iter::traits::collect::FromIterator<grpc_compio_types::ErrorDetail> for grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::from_iter<I: core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::ErrorDetail>>(I) -> grpc_compio_types::ErrorDetails
+impl core::marker::StructuralPartialEq for grpc_compio_types::ErrorDetail
+pub struct grpc_compio_types::ErrorDetails
+impl grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::add_bad_request_violation(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::add_help_link(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::add_precondition_failure_violation(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::add_quota_failure_violation(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::new() -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::set_bad_request(&mut self, impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::pb::bad_request::FieldViolation>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::set_debug_info(&mut self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>, impl core::convert::Into<alloc::string::String>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::set_error_info(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::iter::traits::collect::IntoIterator<Item = (impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>)>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::set_help(&mut self, impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::pb::help::Link>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::set_localized_message(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::set_precondition_failure(&mut self, impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::pb::precondition_failure::Violation>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::set_quota_failure(&mut self, impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::pb::quota_failure::Violation>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::set_request_info(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::set_resource_info(&mut self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::set_retry_info(&mut self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::unknown(&self) -> &[prost_types::protobuf::Any]
+pub fn grpc_compio_types::ErrorDetails::with_bad_request(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::pb::bad_request::FieldViolation>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_bad_request_violation(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_debug_info(impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>, impl core::convert::Into<alloc::string::String>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_error_info(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::iter::traits::collect::IntoIterator<Item = (impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>)>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_help(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::pb::help::Link>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_help_link(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_localized_message(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_precondition_failure(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::pb::precondition_failure::Violation>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_precondition_failure_violation(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_quota_failure(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::pb::quota_failure::Violation>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_quota_failure_violation(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_request_info(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_resource_info(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::with_retry_info(impl core::convert::Into<core::option::Option<core::time::Duration>>) -> grpc_compio_types::ErrorDetails
+impl grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::bad_request(&self) -> core::option::Option<&grpc_compio_types::pb::BadRequest>
+pub fn grpc_compio_types::ErrorDetails::debug_info(&self) -> core::option::Option<&grpc_compio_types::pb::DebugInfo>
+pub fn grpc_compio_types::ErrorDetails::error_info(&self) -> core::option::Option<&grpc_compio_types::pb::ErrorInfo>
+pub fn grpc_compio_types::ErrorDetails::help(&self) -> core::option::Option<&grpc_compio_types::pb::Help>
+pub fn grpc_compio_types::ErrorDetails::insert(&mut self, impl core::convert::Into<grpc_compio_types::ErrorDetail>) -> &mut grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::into_vec(self) -> alloc::vec::Vec<grpc_compio_types::ErrorDetail>
+pub fn grpc_compio_types::ErrorDetails::is_empty(&self) -> bool
+pub fn grpc_compio_types::ErrorDetails::localized_message(&self) -> core::option::Option<&grpc_compio_types::pb::LocalizedMessage>
+pub fn grpc_compio_types::ErrorDetails::precondition_failure(&self) -> core::option::Option<&grpc_compio_types::pb::PreconditionFailure>
+pub fn grpc_compio_types::ErrorDetails::quota_failure(&self) -> core::option::Option<&grpc_compio_types::pb::QuotaFailure>
+pub fn grpc_compio_types::ErrorDetails::request_info(&self) -> core::option::Option<&grpc_compio_types::pb::RequestInfo>
+pub fn grpc_compio_types::ErrorDetails::resource_info(&self) -> core::option::Option<&grpc_compio_types::pb::ResourceInfo>
+pub fn grpc_compio_types::ErrorDetails::retry_info(&self) -> core::option::Option<&grpc_compio_types::pb::RetryInfo>
+impl core::clone::Clone for grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::eq(&self, &Self) -> bool
+impl core::convert::From<grpc_compio_types::ErrorDetails> for alloc::vec::Vec<grpc_compio_types::ErrorDetail>
+pub fn alloc::vec::Vec<grpc_compio_types::ErrorDetail>::from(grpc_compio_types::ErrorDetails) -> alloc::vec::Vec<grpc_compio_types::ErrorDetail>
+impl core::default::Default for grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::default() -> Self
+impl core::fmt::Debug for grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::iter::traits::collect::FromIterator<grpc_compio_types::ErrorDetail> for grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::ErrorDetails::from_iter<I: core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::ErrorDetail>>(I) -> grpc_compio_types::ErrorDetails
+impl core::marker::StructuralPartialEq for grpc_compio_types::ErrorDetails
+pub trait grpc_compio_types::RpcStatusExt: grpc_compio_types::ext::sealed::Sealed
+pub fn grpc_compio_types::RpcStatusExt::bad_request(&self) -> core::option::Option<grpc_compio_types::pb::BadRequest>
+pub fn grpc_compio_types::RpcStatusExt::check_error_details(&self) -> core::result::Result<grpc_compio_types::ErrorDetails, grpc_compio_types::DetailsError>
+pub fn grpc_compio_types::RpcStatusExt::check_error_details_vec(&self) -> core::result::Result<alloc::vec::Vec<grpc_compio_types::ErrorDetail>, grpc_compio_types::DetailsError>
+pub fn grpc_compio_types::RpcStatusExt::debug_info(&self) -> core::option::Option<grpc_compio_types::pb::DebugInfo>
+pub fn grpc_compio_types::RpcStatusExt::error_details(&self) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::RpcStatusExt::error_details_vec(&self) -> alloc::vec::Vec<grpc_compio_types::ErrorDetail>
+pub fn grpc_compio_types::RpcStatusExt::error_info(&self) -> core::option::Option<grpc_compio_types::pb::ErrorInfo>
+pub fn grpc_compio_types::RpcStatusExt::help(&self) -> core::option::Option<grpc_compio_types::pb::Help>
+pub fn grpc_compio_types::RpcStatusExt::localized_message(&self) -> core::option::Option<grpc_compio_types::pb::LocalizedMessage>
+pub fn grpc_compio_types::RpcStatusExt::precondition_failure(&self) -> core::option::Option<grpc_compio_types::pb::PreconditionFailure>
+pub fn grpc_compio_types::RpcStatusExt::quota_failure(&self) -> core::option::Option<grpc_compio_types::pb::QuotaFailure>
+pub fn grpc_compio_types::RpcStatusExt::request_info(&self) -> core::option::Option<grpc_compio_types::pb::RequestInfo>
+pub fn grpc_compio_types::RpcStatusExt::resource_info(&self) -> core::option::Option<grpc_compio_types::pb::ResourceInfo>
+pub fn grpc_compio_types::RpcStatusExt::retry_info(&self) -> core::option::Option<grpc_compio_types::pb::RetryInfo>
+impl grpc_compio_types::RpcStatusExt for grpc_compio_types::pb::Status
+pub fn grpc_compio_types::pb::Status::bad_request(&self) -> core::option::Option<grpc_compio_types::pb::BadRequest>
+pub fn grpc_compio_types::pb::Status::check_error_details(&self) -> core::result::Result<grpc_compio_types::ErrorDetails, grpc_compio_types::DetailsError>
+pub fn grpc_compio_types::pb::Status::check_error_details_vec(&self) -> core::result::Result<alloc::vec::Vec<grpc_compio_types::ErrorDetail>, grpc_compio_types::DetailsError>
+pub fn grpc_compio_types::pb::Status::debug_info(&self) -> core::option::Option<grpc_compio_types::pb::DebugInfo>
+pub fn grpc_compio_types::pb::Status::error_details(&self) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::pb::Status::error_details_vec(&self) -> alloc::vec::Vec<grpc_compio_types::ErrorDetail>
+pub fn grpc_compio_types::pb::Status::error_info(&self) -> core::option::Option<grpc_compio_types::pb::ErrorInfo>
+pub fn grpc_compio_types::pb::Status::help(&self) -> core::option::Option<grpc_compio_types::pb::Help>
+pub fn grpc_compio_types::pb::Status::localized_message(&self) -> core::option::Option<grpc_compio_types::pb::LocalizedMessage>
+pub fn grpc_compio_types::pb::Status::precondition_failure(&self) -> core::option::Option<grpc_compio_types::pb::PreconditionFailure>
+pub fn grpc_compio_types::pb::Status::quota_failure(&self) -> core::option::Option<grpc_compio_types::pb::QuotaFailure>
+pub fn grpc_compio_types::pb::Status::request_info(&self) -> core::option::Option<grpc_compio_types::pb::RequestInfo>
+pub fn grpc_compio_types::pb::Status::resource_info(&self) -> core::option::Option<grpc_compio_types::pb::ResourceInfo>
+pub fn grpc_compio_types::pb::Status::retry_info(&self) -> core::option::Option<grpc_compio_types::pb::RetryInfo>
+pub trait grpc_compio_types::StatusExt: grpc_compio_types::ext::sealed::Sealed
+pub fn grpc_compio_types::StatusExt::bad_request(&self) -> core::option::Option<grpc_compio_types::pb::BadRequest>
+pub fn grpc_compio_types::StatusExt::check_error_details(&self) -> core::result::Result<grpc_compio_types::ErrorDetails, grpc_compio_types::DetailsError>
+pub fn grpc_compio_types::StatusExt::check_error_details_vec(&self) -> core::result::Result<alloc::vec::Vec<grpc_compio_types::ErrorDetail>, grpc_compio_types::DetailsError>
+pub fn grpc_compio_types::StatusExt::debug_info(&self) -> core::option::Option<grpc_compio_types::pb::DebugInfo>
+pub fn grpc_compio_types::StatusExt::error_details(&self) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio_types::StatusExt::error_details_vec(&self) -> alloc::vec::Vec<grpc_compio_types::ErrorDetail>
+pub fn grpc_compio_types::StatusExt::error_info(&self) -> core::option::Option<grpc_compio_types::pb::ErrorInfo>
+pub fn grpc_compio_types::StatusExt::help(&self) -> core::option::Option<grpc_compio_types::pb::Help>
+pub fn grpc_compio_types::StatusExt::localized_message(&self) -> core::option::Option<grpc_compio_types::pb::LocalizedMessage>
+pub fn grpc_compio_types::StatusExt::precondition_failure(&self) -> core::option::Option<grpc_compio_types::pb::PreconditionFailure>
+pub fn grpc_compio_types::StatusExt::quota_failure(&self) -> core::option::Option<grpc_compio_types::pb::QuotaFailure>
+pub fn grpc_compio_types::StatusExt::request_info(&self) -> core::option::Option<grpc_compio_types::pb::RequestInfo>
+pub fn grpc_compio_types::StatusExt::resource_info(&self) -> core::option::Option<grpc_compio_types::pb::ResourceInfo>
+pub fn grpc_compio_types::StatusExt::retry_info(&self) -> core::option::Option<grpc_compio_types::pb::RetryInfo>
+pub fn grpc_compio_types::StatusExt::with_error_details(grpc_compio::status::Code, impl core::convert::Into<alloc::string::String>, grpc_compio_types::ErrorDetails) -> grpc_compio::status::Status
+pub fn grpc_compio_types::StatusExt::with_error_details_and_metadata(grpc_compio::status::Code, impl core::convert::Into<alloc::string::String>, grpc_compio_types::ErrorDetails, grpc_compio::metadata::map::MetadataMap) -> grpc_compio::status::Status
+pub fn grpc_compio_types::StatusExt::with_error_details_vec(grpc_compio::status::Code, impl core::convert::Into<alloc::string::String>, impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::ErrorDetail>) -> grpc_compio::status::Status
+pub fn grpc_compio_types::StatusExt::with_error_details_vec_and_metadata(grpc_compio::status::Code, impl core::convert::Into<alloc::string::String>, impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::ErrorDetail>, grpc_compio::metadata::map::MetadataMap) -> grpc_compio::status::Status
+impl grpc_compio_types::StatusExt for grpc_compio::status::Status
+pub fn grpc_compio::status::Status::bad_request(&self) -> core::option::Option<grpc_compio_types::pb::BadRequest>
+pub fn grpc_compio::status::Status::check_error_details(&self) -> core::result::Result<grpc_compio_types::ErrorDetails, grpc_compio_types::DetailsError>
+pub fn grpc_compio::status::Status::check_error_details_vec(&self) -> core::result::Result<alloc::vec::Vec<grpc_compio_types::ErrorDetail>, grpc_compio_types::DetailsError>
+pub fn grpc_compio::status::Status::debug_info(&self) -> core::option::Option<grpc_compio_types::pb::DebugInfo>
+pub fn grpc_compio::status::Status::error_details(&self) -> grpc_compio_types::ErrorDetails
+pub fn grpc_compio::status::Status::error_details_vec(&self) -> alloc::vec::Vec<grpc_compio_types::ErrorDetail>
+pub fn grpc_compio::status::Status::error_info(&self) -> core::option::Option<grpc_compio_types::pb::ErrorInfo>
+pub fn grpc_compio::status::Status::help(&self) -> core::option::Option<grpc_compio_types::pb::Help>
+pub fn grpc_compio::status::Status::localized_message(&self) -> core::option::Option<grpc_compio_types::pb::LocalizedMessage>
+pub fn grpc_compio::status::Status::precondition_failure(&self) -> core::option::Option<grpc_compio_types::pb::PreconditionFailure>
+pub fn grpc_compio::status::Status::quota_failure(&self) -> core::option::Option<grpc_compio_types::pb::QuotaFailure>
+pub fn grpc_compio::status::Status::request_info(&self) -> core::option::Option<grpc_compio_types::pb::RequestInfo>
+pub fn grpc_compio::status::Status::resource_info(&self) -> core::option::Option<grpc_compio_types::pb::ResourceInfo>
+pub fn grpc_compio::status::Status::retry_info(&self) -> core::option::Option<grpc_compio_types::pb::RetryInfo>
+pub fn grpc_compio::status::Status::with_error_details(grpc_compio::status::Code, impl core::convert::Into<alloc::string::String>, grpc_compio_types::ErrorDetails) -> grpc_compio::status::Status
+pub fn grpc_compio::status::Status::with_error_details_and_metadata(grpc_compio::status::Code, impl core::convert::Into<alloc::string::String>, grpc_compio_types::ErrorDetails, grpc_compio::metadata::map::MetadataMap) -> grpc_compio::status::Status
+pub fn grpc_compio::status::Status::with_error_details_vec(grpc_compio::status::Code, impl core::convert::Into<alloc::string::String>, impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::ErrorDetail>) -> grpc_compio::status::Status
+pub fn grpc_compio::status::Status::with_error_details_vec_and_metadata(grpc_compio::status::Code, impl core::convert::Into<alloc::string::String>, impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_types::ErrorDetail>, grpc_compio::metadata::map::MetadataMap) -> grpc_compio::status::Status

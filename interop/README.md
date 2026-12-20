@@ -24,11 +24,13 @@ All versions are pinned in [versions.env](versions.env).
 | `interop/cpp/Dockerfile` | builds the gRPC C++ interop binaries and `grpc_cli` with Bazel |
 | `interop/dotnet/Dockerfile` | builds grpc-dotnet's interop client and server (Kestrel, MsQuic) for HTTP/3 |
 | `interop/go/introspect/` | our health and reflection peer, built against the pinned grpc-go |
+| `interop/go/richerror/` | our rich error details peer, built against the pinned grpc-go |
 | `interop/rust/Cargo.lock` | lock file for the grpc-rust interop build (upstream has none) |
 | `interop/compio/` | grpc-compio's own interop client and server |
 | `interop/.cache/` | sources, binaries, logs (not in git; `INTEROP_CACHE` moves it) |
 | `scripts/interop/build-{go,rust,cpp,dotnet}.sh` | build the official clients and servers |
 | `scripts/interop/introspect.sh` | health and reflection, both ways, with grpc-go and gRPC C++ |
+| `scripts/interop/richerror.sh` | rich error details (`google.rpc.Status`, grpc-compio-types), both ways, with grpc-go |
 | `scripts/interop/http3.sh` | gRPC over HTTP/3, both ways, with grpc-dotnet |
 | `scripts/interop/run.sh` | run interop cases, grouped by release phase, with one client against one server |
 | `scripts/interop/validate.sh` | run every client against every server and print a table |
@@ -161,6 +163,7 @@ with Go.
 | 0.3 | `per_call_creds` (grpc-compio's own case; the retry, hedging and retry throttling scenarios are in `retry.sh`, and the proxy cases in `proxy.sh`, below) |
 | 0.4 | `orca_per_rpc`, `orca_oob` |
 | 0.7 | `compute_engine_creds`, `jwt_token_creds`, `oauth2_auth_token`, `google_default_credentials`, `compute_engine_channel_credentials` (need Google Cloud credentials) |
+| 0.9 | none in the case matrix: `validate.sh` runs `richerror.sh` (every standard error detail and one of an unknown type, and an error without details, read by grpc-go from grpc-compio and the other way round) |
 
 `per_rpc_creds` and the 0.7 cases are not applicable here, as in other
 implementations' CI. They need a Google service-account key, from which the
