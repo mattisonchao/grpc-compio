@@ -38,6 +38,9 @@ mod retry;
 mod settings;
 #[cfg(not(compio_sim))]
 mod steering;
+// Sockets through a front, on the real clock: compio only.
+#[cfg(not(compio_sim))]
+mod steering_limit;
 mod targets;
 mod timeout;
 mod wire_errors;
