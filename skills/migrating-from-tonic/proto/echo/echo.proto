@@ -1,0 +1,25 @@
+// The echo service of the migrating-from-tonic skill: one method of each
+// kind, each answering with the message it got.
+
+syntax = "proto3";
+
+package echo;
+
+service Echo {
+  // Answers with the request's message.
+  rpc UnaryEcho(EchoRequest) returns (EchoResponse);
+  // Answers with the request's message, once per word.
+  rpc ServerStreamingEcho(EchoRequest) returns (stream EchoResponse);
+  // Answers with the requests' messages, joined by spaces.
+  rpc ClientStreamingEcho(stream EchoRequest) returns (EchoResponse);
+  // Answers each request with its message, as it arrives.
+  rpc BidirectionalStreamingEcho(stream EchoRequest) returns (stream EchoResponse);
+}
+
+message EchoRequest {
+  string message = 1;
+}
+
+message EchoResponse {
+  string message = 1;
+}

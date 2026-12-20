@@ -8,6 +8,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 |---|---|
 | [getting-started](getting-started/SKILL.md) | Install grpc-compio and run a first server and client (the helloworld example) |
 | [streaming](streaming/SKILL.md) | Write the four kinds of call and understand flow control (the routeguide example) |
+| [migrating-from-tonic](migrating-from-tonic/SKILL.md) | Port a tonic program: features, codegen, the per-core model, layers instead of tower, and complete examples (TLS, streaming, layers, health, reflection, every core) |
 
 ## Build services and clients
 

@@ -1,0 +1,35 @@
+[package]
+name = "skill-migrating-from-tonic"
+description = "The complete examples of the migrating-from-tonic skill: TLS, streaming, layers, health, reflection and the per-core server (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "migrating-from-tonic"
+path = "src/bin/examples.rs"
+
+[dependencies]
+futures-channel.workspace = true
+futures-util.workspace = true
+grpc-compio = { workspace = true, features = ["default", "tls"] }
+grpc-compio-health = { workspace = true, features = ["default"] }
+grpc-compio-reflection = { workspace = true, features = ["default"] }
+prost.workspace = true
+rcgen.workspace = true
+
+[build-dependencies]
+grpc-compio-build.workspace = true
+
+[lints]
+workspace = true
+
+# compio, or the same release with compio-sim's hooks under `--cfg compio_sim`.
+[target.'cfg(not(compio_sim))'.dependencies]
+compio = { workspace = true, features = ["macros"] }
+
+[target.'cfg(compio_sim)'.dependencies]
+compio-dst = { workspace = true, features = ["macros"] }

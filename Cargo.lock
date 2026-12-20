@@ -2478,6 +2478,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "skill-migrating-from-tonic"
+version = "0.8.0"
+dependencies = [
+ "compio",
+ "compio-dst",
+ "futures-channel",
+ "futures-util",
+ "grpc-compio",
+ "grpc-compio-build",
+ "grpc-compio-health",
+ "grpc-compio-reflection",
+ "prost",
+ "rcgen",
+]
+
+[[package]]
 name = "skill-streaming"
 version = "0.8.0"
 dependencies = [

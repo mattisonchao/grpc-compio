@@ -1,0 +1,178 @@
+---
+name: migrating-from-tonic
+description: Port a tonic program to grpc-compio. Covers Cargo features, codegen (tonic-build to grpc-compio-build), types and builders that keep their names, the per-core !Send model (Rc and Cell instead of Arc and Mutex, one Channel per core), serving on every core, layers instead of a tower stack, the runtime (tokio to compio), what has no equivalent, and complete examples for TLS, streaming, layers, health, reflection and the per-core server. Use when moving code from tonic, or when you know tonic and want the grpc-compio way.
+---
+
+# Migrating from tonic
+
+grpc-compio keeps tonic's names wherever tonic has the item: `Request`, `Response`, `Status`, `Code`, `MetadataMap`, `Streaming`, `Endpoint`, `Channel`, `Server::builder()`, the generated `FooClient` and `FooServer`, and most builder methods. Porting usually means changing the imports, the runtime and the code that relies on `Send`. The design is what differs: each core runs its own compio runtime, and a call stays on the core that accepted its connection. Nothing needs to be `Send`, and nothing is shared between cores unless you share it.
+
+The complete examples live next to this guide in `skills/migrating-from-tonic` (crate `skill-migrating-from-tonic`). Each one is a tonic program ported, with its server and client in one `run()` that checks what the client gets. Each module's docs open with a tonic → grpc-compio table.
+
+| Example | Shows |
+|---|---|
+| [`streaming`](src/streaming.rs) | the four kinds of call; `futures` channels in place of tokio's `mpsc` and `ReceiverStream` |
+| [`tls`](src/tls.rs) | mutual TLS: `ServerTlsConfig`, `ClientTlsConfig`, `Request::peer_certs` |
+| [`layers`](src/layers.rs) | a server `Layer` with a `CallHook`, a client interceptor, and an interceptor as a channel layer, in place of a tower stack |
+| [`health`](src/health.rs) | `HealthReporter` in place of `tonic_health::server::health_reporter()` |
+| [`reflection`](src/reflection.rs) | the reflection service, from the descriptor set `build.rs` writes |
+| [`per_core`](src/per_core.rs) | serving on every core: a factory instead of one `serve` on a multi-threaded runtime |
+
+The service they all serve is [`echo.rs`](src/echo.rs). To run them:
+
+```sh
+cargo run -p skill-migrating-from-tonic            # all of them
+cargo run -p skill-migrating-from-tonic -- tls     # one, by name
+cargo test -p skill-migrating-from-tonic           # the same, as tests (also on compio-sim)
+```
+
+## Cargo
+
+```toml
+[dependencies]
+grpc-compio = { version = "0.9", features = ["tls"] }   # was: tonic = { version = "0.14", features = ["tls-ring"] }
+prost = "0.14"                                          # was: prost, plus tonic-prost
+compio = { version = "0.19", features = ["macros"] } # was: tokio = { features = ["macros", "rt-multi-thread"] }
+
+[build-dependencies]
+grpc-compio-build = "0.9"                               # was: tonic-build / tonic-prost-build
+```
+
+| tonic feature | grpc-compio feature |
+|---|---|
+| `transport`, `channel`, `server`, `router` | `client`, `server` (both on by default) |
+| `codegen` | always on |
+| `prost` (the `tonic-prost` crate) | `prost` (on by default) |
+| `tls-ring` | `tls` (rustls on ring) |
+| `tls-native-roots` | part of `tls` (`ClientTlsConfig::with_native_roots`, and the default roots) |
+| `tls-webpki-roots` | `tls-webpki-roots` (`ClientTlsConfig::with_webpki_roots`) |
+| `tls-aws-lc` | none: build a rustls config on aws-lc and pass it to `ServerTlsConfig::from_rustls` / `ClientTlsConfig::from_rustls` |
+| `gzip`, `deflate`, `zstd` | the same names |
+| — | `http3`, and the compio drivers `io-uring` and `polling` |
+
+The companion crates follow the same pattern: tonic-health → grpc-compio-health, tonic-reflection → grpc-compio-reflection. [cargo features](../reference/cargo-features.md) lists them all.
+
+## Codegen
+
+`grpc_compio_build::configure()` takes tonic-build's settings with the same names: `build_client`, `build_server`, `build_transport`, `out_dir`, `extern_path`, `file_descriptor_set_path`, `type_attribute` and the other attributes, `codec_path`, `compile_well_known_types`, `generate_default_stubs`, `emit_package`, `compile_protos`, `compile_with_config`, `compile_fds`. `CodeGenBuilder` and the `Service`/`Method` traits keep tonic-build 0.14's shape for hand-made services. Two differences:
+
+- `protoc` is vendored, so there's nothing to install and no `PROTOC` to set (an outside `protoc` still works through `PROTOC`).
+- There's no `include_file_descriptor_set!`. Read the file `build.rs` wrote with `include_bytes!` (see [`build.rs`](build.rs) and [`pb.rs`](src/pb.rs)):
+
+```rust
+// build.rs
+grpc_compio_build::configure()
+    .file_descriptor_set_path(out_dir.join("echo_descriptor.bin"))
+    .compile_protos(&["proto/echo/echo.proto"], &["proto"])?;
+
+// src/pb.rs
+grpc_compio::include_proto!("echo");   // was: tonic::include_proto!("echo")
+pub const FILE_DESCRIPTOR_SET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/echo_descriptor.bin"));
+```
+
+The generated code differs from tonic's in three ways that matter when you port a service:
+
+- **The service trait uses `async fn`.** Remove `#[tonic::async_trait]`. The trait has no `Send + Sync + 'static` bound, and its futures don't need to be `Send`.
+- **Stream types need not be `Send`.** `type FooStream = Pin<Box<dyn Stream<..> + Send>>` becomes any `'static` stream: `LocalBoxStream<'static, Result<T, Status>>` and `.boxed_local()`, or a concrete type ([`echo.rs`](src/echo.rs) shows both).
+- **Generated client methods take `&self`,** not `&mut self`. You don't clone a client per call, and several calls can run at once from one client.
+
+## Types
+
+| tonic | grpc-compio |
+|---|---|
+| `tonic::{Request, Response, Status, Code, Streaming}` | `grpc_compio::{Request, Response, Status, Code}`, `grpc_compio::codec::Streaming` |
+| `tonic::metadata::{MetadataMap, MetadataValue, ..}` | `grpc_compio::metadata::{..}`, the same names |
+| `tonic::transport::{Channel, Endpoint}` | `grpc_compio::client::{Channel, Endpoint}` |
+| `tonic::transport::Server` | `grpc_compio::server::Server` |
+| `tonic::transport::{Certificate, Identity, ServerTlsConfig, ClientTlsConfig}` | `grpc_compio::transport::{..}`, the same names |
+| `tonic::service::Interceptor` | `grpc_compio::service::Interceptor` (a closure works for both) |
+| `Request::remote_addr`, `peer_certs`, `extensions` | the same |
+
+`Status` builders (`Status::new`, `invalid_argument`, `with_details`, `with_metadata`) and the `Code` variants match tonic. A unary handler can also set trailers with `Response::set_trailers`. [errors-and-metadata](../errors-and-metadata/SKILL.md) has the details.
+
+## Builders
+
+`Endpoint` and `Server` take tonic's methods with tonic's names: `timeout`, `connect_timeout`, `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries`, `tcp_nodelay`, the `http2_*` keep-alive and window settings, `tls_config`, `user_agent`, `concurrency_limit_per_connection`, `add_service`, `add_optional_service`, `serve`, `serve_with_shutdown`, `serve_with_incoming`, `layer`. Where they differ:
+
+- **`Server::timeout` caps each call's deadline.** A call past it ends `DEADLINE_EXCEEDED`, as a client deadline would. tonic ends the handler with `CANCELLED` ("Timeout expired"). Check clients that match on the code.
+- **`Endpoint::authority`** sets `:authority` (tonic's `origin`).
+- **`Channel::balance_list`** works as in tonic. For endpoints that change, push the full address list to a `client::resolver::ManualResolver` instead of sending `Change::Insert`/`Remove`; names (`dns:`, `unix:`, ...) resolve through `Channel::from_target`.
+- **Settings that belong to tower** (`buffer_size`, `executor`, a `ServiceBuilder` over a channel) have no equivalent: there's no worker task to buffer for. Use `channel.layer(..)` for the rest.
+
+Defaults follow gRPC C++ where tonic's differ (keep-alive, message limits, connect timeout). [client](../client/SKILL.md) and [server](../server/SKILL.md) list them.
+
+## The per-core, `!Send` model
+
+This changes the most code when you port.
+
+| tonic | grpc-compio |
+|---|---|
+| a service is `Send + Sync + 'static`; state in `Arc<Mutex<..>>`, atomics | a service lives on one core; per-core state in `Cell`/`RefCell` |
+| one `Channel` (`Send + Clone`), made in `main` and cloned into every task | a `Channel` is `!Send`: make one per core, or use a `CoreAwareChannel` |
+| `tokio::spawn` needs `Send` futures | `compio::runtime::spawn` (or `grpc_compio::rt::spawn`) runs `!Send` futures on the current core |
+| interceptors are `FnMut` | interceptors are `Fn`: keep counters in a `Cell` |
+| `Box<dyn Error + Send + Sync>` | `Box<dyn Error>` is enough when nothing leaves the core |
+
+State that every core shares still goes in an `Arc` (an atomic, a `Mutex`, a cache). Make it once, outside the per-core factory, and clone it in, as [`per_core.rs`](src/per_core.rs) does. Anything that is per connection or per call stays local to its core and needs no lock.
+
+## Serving on every core
+
+`Router::serve(addr)` serves on the current core. To use every core, give `serve_per_core` (from synchronous code) or `PerCoreServer::start` (from async code) a factory. Both return a `PerCoreServer` handle: `shutdown()` stops it gracefully, and `join()` or `wait().await` waits for every core. The factory runs on each core and builds that core's services. Every core listens on the same port with `SO_REUSEPORT`, and the kernel spreads connections across them.
+
+```rust
+// tonic
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    Server::builder().add_service(EchoServer::new(EchoService::default())).serve(addr).await?;
+    Ok(())
+}
+
+// grpc-compio
+fn main() -> Result<(), Box<dyn Error>> {
+    let server = serve_per_core(cores, addr, |_core| {
+        Server::builder().add_service(EchoServer::new(EchoService::default()))
+    })?;
+    server.join()?; // until `server.shutdown()`, from any thread
+    Ok(())
+}
+```
+
+To keep related calls on one core (a shard, a session), see [core-routing](../core-routing/SKILL.md). [server](../server/SKILL.md#serving-on-every-core) covers shutdown and the per-core handle.
+
+## Layers instead of a tower stack
+
+grpc-compio isn't built on tower or hyper. A tower `Layer` + `Service` pair, with its `poll_ready` and boxed `Send` future, becomes one `Layer` with `async fn call(&self, call, next) -> Status`. A layer can end a call before the handler runs, change headers, or hook the call's end with `call.hook(..)`, which runs once however the call ends. On the client, `channel.layer(..)` takes a `ClientLayer`, and `Intercept(f)` turns a tonic-style interceptor closure into a layer for every client of the channel. [`layers.rs`](src/layers.rs) ports a token check and an outcome recorder. [interceptors-and-observers](../interceptors-and-observers/SKILL.md) covers every hook.
+
+| tonic + tower | grpc-compio |
+|---|---|
+| `Server::builder().layer(ServiceBuilder::new().layer(a).layer(b))` | `Server::builder().layer(a).layer(b)` |
+| `tower::limit::ConcurrencyLimitLayer`, `LoadShedLayer` | `concurrency_limit_per_connection`, `load_shed` on the server builder |
+| `tower_http::trace::TraceLayer` | the [tracing](../tracing/SKILL.md) spans, built in |
+| `XServer::with_interceptor(svc, f)`, `XClient::with_interceptor(ch, f)` | the same |
+
+## Runtime
+
+| tokio | compio / grpc-compio |
+|---|---|
+| `#[tokio::main]` | `#[compio::main]` (one core), or `serve_per_core` |
+| `tokio::spawn` | `compio::runtime::spawn(..).detach()` |
+| `tokio::time::{sleep, timeout}` | `compio::time::{sleep, timeout}` |
+| `tokio::sync::mpsc` + `ReceiverStream` | `futures_channel::mpsc` (the receiver is a `Stream`) |
+| `tokio_stream::iter` | `futures_util::stream::iter` |
+| `#[tokio::test]` | `grpc_compio::rt::test(|| async { .. })`, which runs on compio and on compio-sim |
+
+In tests, use `grpc_compio::rt` (`spawn`, `sleep`, `timeout`) so the same test also runs on the simulator; [testing](../testing/SKILL.md) explains seeds and replay.
+
+## What has no equivalent
+
+- **grpc-web.** Planned as a companion crate ([#85](https://github.com/mattisonchao/grpc-compio/issues/85)).
+- **axum and tower glue:** `Routes::into_axum_router`, serving gRPC and plain HTTP routes from one axum app. Serve the HTTP endpoints (health pages, metrics, REST) on another port with any HTTP server, and keep gRPC on its own. If the axum app only caught extra gRPC paths (a proxy, a gateway), use `Router::fallback(service)`: it takes every call no service takes, and `call.path()` says which.
+- **`tls-aws-lc`**, the `Send` client (`Channel` across threads) and tower middleware: see above.
+
+What grpc-compio adds that tonic lacks (name resolution, load-balancing policies, service config with retries and hedging, wait-for-ready, call credentials, RBAC, channelz, ORCA, xDS, HTTP/3) is in the [skills index](../README.md).
+
+## See also
+
+- [getting-started](../getting-started/SKILL.md): a first server and client.
+- [architecture](../architecture/SKILL.md): cores, the life of a call, and why nothing is `Send`.
+- [compatibility](../reference/compatibility.md): the interop matrix, including tonic.

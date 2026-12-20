@@ -1,0 +1,138 @@
+//! A tower stack, ported: a server layer that checks a token and records
+//! every call's outcome, and a client interceptor that adds the token.
+//!
+//! | tonic + tower | grpc-compio |
+//! |---|---|
+//! | `Server::builder().layer(ServiceBuilder::new().layer(..))` | `Server::builder().layer(l)`, once per layer, in order |
+//! | a `tower::Layer` + `tower::Service` pair, `poll_ready`, boxed `Send` futures | one `Layer` trait: `async fn call(&self, call, next) -> Status` |
+//! | wrapping the response body to see the end of a stream | `call.hook(h)`: `CallHook::on_end` runs once, however the call ends |
+//! | `tonic::service::interceptor(f)` / `InterceptorLayer` | `Intercept(f)` as a layer, or `XServer::with_interceptor` |
+//! | `XClient::with_interceptor(channel, f)` | the same; or `channel.layer(Intercept(f))` for every client of the channel |
+//! | `ServiceBuilder` over a `Channel` | `channel.layer(l)` with a `ClientLayer` |
+//!
+//! See the [interceptors-and-observers skill] for every hook.
+//!
+//! [interceptors-and-observers skill]: https://github.com/mattisonchao/grpc-compio/blob/main/skills/interceptors-and-observers/SKILL.md
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use grpc_compio::client::Endpoint;
+use grpc_compio::metadata::MetadataValue;
+use grpc_compio::server::{Call, Server};
+use grpc_compio::service::{CallHook, Intercept, Layer, Next};
+use grpc_compio::{Code, Request, Status};
+
+use crate::echo::EchoService;
+use crate::pb::EchoRequest;
+use crate::pb::echo_client::EchoClient;
+use crate::pb::echo_server::EchoServer;
+use crate::serve::with_server;
+
+/// The calls a [`RequireToken`] saw end: method path and status code.
+pub type Outcomes = Rc<RefCell<Vec<(String, Code)>>>;
+
+/// Ends calls without the right `authorization` header `UNAUTHENTICATED`,
+/// and records how every call ended.
+///
+/// A tower version needs a `Layer`, a `Service` with `poll_ready`, a
+/// boxed `Send` future and an `Arc<Mutex<..>>` for the record. Here the
+/// layer lives on one core, so the record is an `Rc<RefCell<..>>`.
+#[derive(Debug, Clone)]
+pub struct RequireToken {
+    token: &'static str,
+    outcomes: Outcomes,
+}
+
+impl Layer for RequireToken {
+    async fn call(&self, mut call: Call, next: Next<'_>) -> Status {
+        call.hook(Record {
+            path: call.path().to_owned(),
+            outcomes: self.outcomes.clone(),
+        });
+        let authorized = call
+            .headers()
+            .get("authorization")
+            .is_some_and(|value| value == self.token);
+        if !authorized {
+            // Ends the call here; the handler never runs.
+            return Status::unauthenticated("missing or wrong token");
+        }
+        next.run(call).await
+    }
+}
+
+/// Records one call's end.
+struct Record {
+    path: String,
+    outcomes: Outcomes,
+}
+
+impl CallHook for Record {
+    fn on_end(&self, status: &mut Status) {
+        self.outcomes
+            .borrow_mut()
+            .push((self.path.clone(), status.code()));
+    }
+}
+
+/// Serves behind [`RequireToken`] and calls with and without the token.
+///
+/// # Errors
+///
+/// If a call answers something else.
+pub async fn run() -> crate::Result {
+    let outcomes = Outcomes::default();
+    let router = Server::builder()
+        .layer(RequireToken {
+            token: "Bearer secret",
+            outcomes: outcomes.clone(),
+        })
+        .add_service(EchoServer::new(EchoService::default()));
+
+    with_server(router, |addr| async move {
+        let channel = Endpoint::from_shared(format!("http://{addr}"))?.connect_lazy();
+
+        // A tonic-style closure interceptor, `Fn` rather than `FnMut`, on one
+        // client.
+        let token = MetadataValue::from_static("Bearer secret");
+        let client = EchoClient::with_interceptor(channel.clone(), move |mut req: Request<()>| {
+            req.metadata_mut().insert("authorization", token.clone());
+            Ok(req)
+        });
+        let request = EchoRequest {
+            message: "let me in".to_owned(),
+        };
+        let reply = client.unary_echo(request.clone()).await?;
+        assert_eq!(reply.into_inner().message, "let me in");
+
+        // The same channel without the interceptor: refused by the layer.
+        let refused = EchoClient::new(channel.clone())
+            .unary_echo(request.clone())
+            .await
+            .expect_err("no token");
+        assert_eq!(refused.code(), Code::Unauthenticated);
+
+        // The interceptor as a layer of the channel: every client made from
+        // it sends the token.
+        let channel = channel.layer(Intercept(|mut req: Request<()>| {
+            req.metadata_mut()
+                .insert("authorization", MetadataValue::from_static("Bearer secret"));
+            Ok(req)
+        }));
+        EchoClient::new(channel).unary_echo(request).await?;
+        crate::Result::Ok(())
+    })
+    .await??;
+
+    let path = "/echo.Echo/UnaryEcho".to_owned();
+    assert_eq!(
+        *outcomes.borrow(),
+        [
+            (path.clone(), Code::Ok),
+            (path.clone(), Code::Unauthenticated),
+            (path, Code::Ok),
+        ]
+    );
+    Ok(())
+}
