@@ -112,6 +112,7 @@ impl Running {
                     "shed"
                 }
                 OverloadEvent::CallQueued { .. } => "queued",
+                OverloadEvent::CallOverMemoryBudget { .. } => "memory",
                 OverloadEvent::ConnectionRefused { .. } => "refused",
                 _ => "other",
             })
@@ -347,4 +348,40 @@ fn http3_alone_sheds_with_the_retry_pushback() {
 #[test]
 fn http3_with_http2_sheds_with_the_retry_pushback() {
     rt::test(|| a_shed_call_carries_the_retry_pushback(Serving::WithHttp2));
+}
+
+/// A request message that doesn't fit in the core's memory budget fails
+/// its call before the rest of it arrives; the core serves on.
+async fn a_message_past_the_memory_budget_fails_its_call(serving: Serving) {
+    let server = start(LoadShed::new().max_buffered_bytes(1000), serving).await;
+    let (_endpoint, mut send) = connect(&server).await;
+    let mut big = send.send_request(echo_request(server.addr)).await.unwrap();
+    // Announces 2000 bytes; 100 of them arrive.
+    big.send_data(framed(&[1; 2000]).slice(..105))
+        .await
+        .unwrap();
+    let big = read_answer(&mut big).await;
+    assert_eq!(big.status().code(), Code::ResourceExhausted, "{serving:?}");
+    assert!(
+        big.status().message().contains("memory budget"),
+        "{}",
+        big.status().message()
+    );
+    assert_eq!(server.events(), ["memory"]);
+
+    let c = call(&mut send, server.addr, b"c").await;
+    assert_eq!(c.status().code(), Code::Ok);
+    assert_eq!(c.data, framed(b"c"));
+    drop(send);
+    server.shutdown().await;
+}
+
+#[test]
+fn http3_alone_fails_a_message_past_the_memory_budget() {
+    rt::test(|| a_message_past_the_memory_budget_fails_its_call(Serving::Http3Only));
+}
+
+#[test]
+fn http3_with_http2_fails_a_message_past_the_memory_budget() {
+    rt::test(|| a_message_past_the_memory_budget_fails_its_call(Serving::WithHttp2));
 }
