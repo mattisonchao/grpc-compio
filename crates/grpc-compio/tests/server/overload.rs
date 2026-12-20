@@ -361,17 +361,23 @@ fn waiting_calls_still_run_during_a_graceful_shutdown() {
 fn keepalive_keeps_a_connection_with_waiting_calls() {
     rt::test(|| async {
         let (service, started) = counted_echo();
+        // PINGs every 30 ms; a second for each answer, so a client slowed
+        // by a loaded machine still answers in time.
         let server = Server::builder()
             .concurrency_limit_per_connection(1)
             .http2_keepalive_interval(Duration::from_millis(30))
-            .http2_keepalive_timeout(Duration::from_millis(30));
+            .http2_keepalive_timeout(Duration::from_secs(1));
         let server = common::start(service, server).await;
-        let h2 = connect(server.addr).await;
+        // Through a relay that records the frames, to count the PINGs.
+        let (addr, frames) = crate::wire::relay(server.addr).await;
+        let h2 = connect(addr).await;
         let a = held(&h2).await;
         let b = held(&h2).await;
         // Several keep-alive rounds pass while B waits; the client answers.
         rt::sleep(300 * MS).await;
         assert_eq!(started.get(), 1);
+        let pings = crate::wire::pings(&frames.borrow().from_server, false);
+        assert!(pings >= 2, "{pings} keep-alive PINGs while B waited");
         assert_eq!(a.release(b"a").await.code(), Code::Ok);
         assert_eq!(b.release(b"b").await.code(), Code::Ok);
         server.shutdown().await;

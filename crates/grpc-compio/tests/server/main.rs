@@ -34,3 +34,5 @@ mod steering;
 mod steering_edge;
 mod stream_verbs;
 mod trailers;
+#[path = "../common/wire.rs"]
+mod wire;

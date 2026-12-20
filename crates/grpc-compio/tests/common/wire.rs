@@ -133,3 +133,27 @@ pub fn request_frames(wire: &RefCell<Wire>) -> Vec<Data> {
 pub fn response_frames(wire: &RefCell<Wire>) -> Vec<Data> {
     data_frames(&wire.borrow().from_server, false)
 }
+
+/// How many PINGs (not ACKs) are in `bytes`, after the client's preface
+/// if `from_client`.
+pub fn pings(bytes: &[u8], from_client: bool) -> usize {
+    const PREFACE: usize = 24;
+    let mut rest = if from_client {
+        &bytes[PREFACE.min(bytes.len())..]
+    } else {
+        bytes
+    };
+    let mut pings = 0;
+    while rest.len() >= 9 {
+        let len = usize::from(rest[0]) << 16 | usize::from(rest[1]) << 8 | usize::from(rest[2]);
+        let (kind, flags) = (rest[3], rest[4]);
+        if rest.len() < 9 + len {
+            break;
+        }
+        if kind == 0x6 && flags & 0x1 == 0 {
+            pings += 1;
+        }
+        rest = &rest[9 + len..];
+    }
+    pings
+}
