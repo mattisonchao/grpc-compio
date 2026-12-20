@@ -1105,3 +1105,73 @@ fn health_check_config() {
     assert!(name(r#"{"healthCheckConfig": "a"}"#).is_err());
     assert!(name(r#"{"healthCheckConfig": {"serviceName": 7}}"#).is_err());
 }
+
+/// A method config entry that is not an object is named.
+#[test]
+fn a_method_config_entry_must_be_an_object() {
+    let err = r#"{"methodConfig": [5]}"#.parse::<ServiceConfig>().unwrap_err();
+    assert_eq!(
+        err.field_errors().collect::<Vec<_>>(),
+        [("methodConfig[0]", "is not an object")]
+    );
+}
+
+/// Text that is not JSON has no field errors.
+#[test]
+fn a_json_error_has_no_field_errors() {
+    let err = "{".parse::<ServiceConfig>().unwrap_err();
+    assert!(matches!(err, ServiceConfigError::Json(_)));
+    assert_eq!(err.field_errors().count(), 0);
+}
+
+/// Field errors list every error of a field, and know when there are none.
+#[test]
+fn field_errors_list_several_errors_of_one_field() {
+    let mut errors = FieldErrors::default();
+    assert!(errors.is_empty());
+    errors.add("a", "is wrong");
+    errors.add("a", "is also wrong");
+    errors.add("b", "is wrong");
+    assert!(!errors.is_empty());
+    assert_eq!(
+        errors.to_string(),
+        "field:a errors:[is wrong; is also wrong]; field:b error:is wrong"
+    );
+    // A top-level field has no path before it.
+    assert_eq!(FieldErrors::field("", "methodConfig"), "methodConfig");
+}
+
+/// Numbers and integers come as numbers or strings; anything else, or a
+/// string that is no number, is an error.
+#[test]
+fn numbers_and_integers_from_json() {
+    use serde_json::json;
+
+    let mut errors = FieldErrors::default();
+    assert_eq!(json::number(&json!("1.5"), "n", &mut errors), Some(1.5));
+    assert_eq!(json::number(&json!("many"), "n", &mut errors), None);
+    assert_eq!(json::integer(&json!(3.0), "i", &mut errors), Some(3));
+    assert_eq!(json::integer(&json!(3.5), "i", &mut errors), None);
+    assert_eq!(json::integer(&json!(true), "j", &mut errors), None);
+    assert_eq!(
+        errors.iter().collect::<Vec<_>>(),
+        [
+            ("i", "failed to parse number"),
+            ("j", "is not a number"),
+            ("n", "failed to parse number")
+        ]
+    );
+}
+
+/// A set of status codes shows as the codes in it.
+#[test]
+fn code_sets_show_their_codes() {
+    let set: super::policy::CodeSet = [Code::Unavailable, Code::Aborted].into_iter().collect();
+    assert_eq!(format!("{set:?}"), "{Aborted, Unavailable}");
+}
+
+/// A fresh retry state counts the original attempt.
+#[test]
+fn a_new_retry_state_has_made_one_attempt() {
+    assert_eq!(RetryState::default().attempts(), 1);
+}
