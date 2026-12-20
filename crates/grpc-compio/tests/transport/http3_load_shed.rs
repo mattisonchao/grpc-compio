@@ -3,7 +3,7 @@
 //! With a raw h3 client, on compio only: the deterministic runtime has no
 //! UDP.
 //!
-//! `max_queued_calls` has nothing to count here: calls wait only behind
+//! `queue_limit` has nothing to count here: calls wait only behind
 //! `concurrency_limit_per_connection`, which is HTTP/2 only, so every HTTP/3
 //! call starts (or is shed) as soon as it arrives.
 
@@ -267,7 +267,7 @@ async fn call(send: &mut SendRequest, addr: SocketAddr, message: &'static [u8]) 
 /// With two calls running on a core limited to two, a third, on another
 /// connection, is shed; once one ends, the next call runs.
 async fn sheds_past_max_calls_then_recovers(serving: Serving) {
-    let server = start(LoadShed::new().max_calls(2), serving).await;
+    let server = start(LoadShed::new().concurrency_limit(2), serving).await;
     let (_one_endpoint, mut one) = connect(&server).await;
     let (_two_endpoint, mut two) = connect(&server).await;
     let a = Held::open(&mut one, server.addr).await;
@@ -308,7 +308,7 @@ async fn sheds_past_max_calls_then_recovers(serving: Serving) {
 /// that runs doesn't.
 async fn a_shed_call_carries_the_retry_pushback(serving: Serving) {
     let shed = LoadShed::new()
-        .max_calls(1)
+        .concurrency_limit(1)
         .retry_pushback(Duration::from_millis(100));
     let server = start(shed, serving).await;
     let (_endpoint, mut send) = connect(&server).await;

@@ -37,9 +37,9 @@ const OVER_BUDGET: &str = "request messages past this server core's memory budge
 /// Every limit is per core, like everything a core serves, and off unless
 /// set:
 ///
-/// - [`max_calls`](Self::max_calls): the most calls running at once on the
+/// - [`concurrency_limit`](Self::concurrency_limit): the most calls running at once on the
 ///   core, whichever connection or core they came from.
-/// - [`max_queued_calls`](Self::max_queued_calls): the most calls waiting,
+/// - [`queue_limit`](Self::queue_limit): the most calls waiting,
 ///   over all of the core's connections, behind
 ///   [`concurrency_limit_per_connection`](crate::server::Server::concurrency_limit_per_connection).
 /// - [`max_buffered_bytes`](Self::max_buffered_bytes): a memory budget, the
@@ -55,16 +55,16 @@ const OVER_BUDGET: &str = "request messages past this server core's memory budge
 ///     .concurrency_limit_per_connection(64)
 ///     .load_shed(
 ///         LoadShed::new()
-///             .max_calls(1000)
-///             .max_queued_calls(500)
+///             .concurrency_limit(1000)
+///             .queue_limit(500)
 ///             .max_buffered_bytes(64 << 20)
 ///             .retry_pushback(Duration::from_millis(100)),
 ///     );
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LoadShed {
-    max_calls: Option<usize>,
-    max_queued_calls: Option<usize>,
+    concurrency_limit: Option<usize>,
+    queue_limit: Option<usize>,
     max_buffered_bytes: Option<usize>,
     pushback: Option<Duration>,
 }
@@ -78,16 +78,16 @@ impl LoadShed {
     /// Sheds a new call while `max` calls run on the core. A call runs from
     /// when its handler starts until its status went out; a call the core
     /// answers at once (an unknown method, a refused one) doesn't count.
-    pub fn max_calls(mut self, max: impl Into<Option<usize>>) -> Self {
-        self.max_calls = max.into();
+    pub fn concurrency_limit(mut self, max: impl Into<Option<usize>>) -> Self {
+        self.concurrency_limit = max.into();
         self
     }
 
     /// Sheds a new call that would wait while `max` calls already wait on
     /// the core's connections. Calls wait only behind
     /// [`concurrency_limit_per_connection`](crate::server::Server::concurrency_limit_per_connection).
-    pub fn max_queued_calls(mut self, max: impl Into<Option<usize>>) -> Self {
-        self.max_queued_calls = max.into();
+    pub fn queue_limit(mut self, max: impl Into<Option<usize>>) -> Self {
+        self.queue_limit = max.into();
         self
     }
 
@@ -172,7 +172,7 @@ impl CoreLoad {
     /// Marks a new call running, or answers with the status to shed it
     /// with. `None` when nothing counts running calls.
     pub(crate) fn run(self: &Rc<Self>) -> Result<Option<Running>, Status> {
-        let Some(max) = self.limits.max_calls else {
+        let Some(max) = self.limits.concurrency_limit else {
             return Ok(None);
         };
         let running = self.running.get();
@@ -187,11 +187,7 @@ impl CoreLoad {
     /// more.
     pub(crate) fn wait(self: &Rc<Self>) -> Option<Waiting> {
         let waiting = self.waiting.get();
-        if self
-            .limits
-            .max_queued_calls
-            .is_some_and(|max| waiting >= max)
-        {
+        if self.limits.queue_limit.is_some_and(|max| waiting >= max) {
             return None;
         }
         self.waiting.set(waiting + 1);
@@ -285,7 +281,7 @@ mod tests {
 
     #[test]
     fn running_calls_past_the_limit_are_shed() {
-        let load = Rc::new(CoreLoad::new(LoadShed::new().max_calls(2)));
+        let load = Rc::new(CoreLoad::new(LoadShed::new().concurrency_limit(2)));
         let a = load.run().unwrap();
         let b = load.run().unwrap();
         let shed = load.run().unwrap_err();
@@ -314,7 +310,7 @@ mod tests {
 
     #[test]
     fn waiting_calls_past_the_limit_find_no_room() {
-        let load = Rc::new(CoreLoad::new(LoadShed::new().max_queued_calls(1)));
+        let load = Rc::new(CoreLoad::new(LoadShed::new().queue_limit(1)));
         let a = load.wait().unwrap();
         assert!(load.wait().is_none());
         drop(a);

@@ -435,7 +435,7 @@ impl Server {
     /// run on its connection waits, in the order calls came, until one
     /// ends; its deadline runs while it waits, and one that passes ends it
     /// `DeadlineExceeded` before its handler ever runs. At most
-    /// [`max_queued_calls_per_connection`](Self::max_queued_calls_per_connection)
+    /// [`queue_limit_per_connection`](Self::queue_limit_per_connection)
     /// calls wait; past that, a new call is shed with `RESOURCE_EXHAUSTED`
     /// (see [`load_shed`](Self::load_shed)). Default: no limit.
     ///
@@ -455,7 +455,7 @@ impl Server {
     /// Default: as many as the limit lets run. `0` sheds every call past the
     /// limit at once, as tonic's `load_shed` in front of its concurrency
     /// limit does. Without a limit, no call waits and this does nothing.
-    pub fn max_queued_calls_per_connection(mut self, max: impl Into<Option<usize>>) -> Self {
+    pub fn queue_limit_per_connection(mut self, max: impl Into<Option<usize>>) -> Self {
         self.config.max_queued_per_connection = max.into();
         self
     }

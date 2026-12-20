@@ -179,7 +179,7 @@ fn a_queued_call_is_not_open_for_pings() {
             Server::builder()
                 .http2_keepalive_min_time(Duration::from_millis(50))
                 .concurrency_limit_per_connection(0)
-                .max_queued_calls_per_connection(1)
+                .queue_limit_per_connection(1)
                 .observer(queued.clone()),
         )
         .await;

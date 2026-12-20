@@ -2430,10 +2430,10 @@ impl core::fmt::Debug for grpc_compio::server::ListenerOptions
 pub fn grpc_compio::server::ListenerOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::LoadShed
 impl grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::concurrency_limit(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::max_buffered_bytes(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
-pub fn grpc_compio::server::LoadShed::max_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
-pub fn grpc_compio::server::LoadShed::max_queued_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::new() -> Self
+pub fn grpc_compio::server::LoadShed::queue_limit(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::retry_pushback(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 impl core::clone::Clone for grpc_compio::server::LoadShed
 pub fn grpc_compio::server::LoadShed::clone(&self) -> Self
@@ -2528,8 +2528,8 @@ pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::co
 pub fn grpc_compio::server::Server::max_connection_idle(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::server::Server::max_queued_calls_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
+pub fn grpc_compio::server::Server::queue_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -2862,10 +2862,10 @@ impl core::fmt::Debug for grpc_compio::server::ListenerOptions
 pub fn grpc_compio::server::ListenerOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::LoadShed
 impl grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::concurrency_limit(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::max_buffered_bytes(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
-pub fn grpc_compio::server::LoadShed::max_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
-pub fn grpc_compio::server::LoadShed::max_queued_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::new() -> Self
+pub fn grpc_compio::server::LoadShed::queue_limit(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::retry_pushback(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 impl core::clone::Clone for grpc_compio::server::LoadShed
 pub fn grpc_compio::server::LoadShed::clone(&self) -> Self
@@ -2960,8 +2960,8 @@ pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::co
 pub fn grpc_compio::server::Server::max_connection_idle(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::server::Server::max_queued_calls_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
+pub fn grpc_compio::server::Server::queue_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -3240,8 +3240,8 @@ pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::co
 pub fn grpc_compio::server::Server::max_connection_idle(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::server::Server::max_queued_calls_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
+pub fn grpc_compio::server::Server::queue_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self

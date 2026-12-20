@@ -777,7 +777,7 @@ fn a_shed_call_never_reaches_the_layers() {
     rt::test(|| async {
         let log = Log::default();
         let router = Server::builder()
-            .load_shed(grpc_compio::server::LoadShed::new().max_calls(1))
+            .load_shed(grpc_compio::server::LoadShed::new().concurrency_limit(1))
             .layer(Mark("layer", log.clone()))
             .add_service(Svc(Log::default()));
         let server = serve(router).await;

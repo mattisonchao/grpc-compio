@@ -273,7 +273,7 @@ fn overload_protection_is_counted() {
             .timeout(Duration::from_secs(2))
             .max_connections(1)
             .concurrency_limit_per_connection(1)
-            .max_queued_calls_per_connection(1);
+            .queue_limit_per_connection(1);
         let server = serve(&metrics, server).await;
         let c = client(server.addr);
         // Runs until its own 150 ms deadline ends it. The queued call waits

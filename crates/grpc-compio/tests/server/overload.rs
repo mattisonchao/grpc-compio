@@ -231,7 +231,7 @@ fn a_full_queue_sheds_calls_with_resource_exhausted() {
         let (service, started) = counted_echo();
         let server = Server::builder()
             .concurrency_limit_per_connection(1)
-            .max_queued_calls_per_connection(1);
+            .queue_limit_per_connection(1);
         let server = common::start(service, server).await;
         let mut h2 = connect(server.addr).await;
         let a = held(&h2).await;
@@ -263,7 +263,7 @@ fn no_queue_sheds_every_call_past_the_limit() {
         let (service, started) = counted_echo();
         let server = Server::builder()
             .concurrency_limit_per_connection(1)
-            .max_queued_calls_per_connection(0);
+            .queue_limit_per_connection(0);
         let server = common::start(service, server).await;
         let h2 = connect(server.addr).await;
         let a = held(&h2).await;
@@ -280,7 +280,7 @@ fn a_core_past_its_running_calls_sheds_with_pushback_then_recovers() {
     rt::test(|| async {
         let (service, started) = counted_echo();
         let shed = LoadShed::new()
-            .max_calls(1)
+            .concurrency_limit(1)
             .retry_pushback(Duration::from_millis(100));
         let server = common::start(service, Server::builder().load_shed(shed)).await;
         let one = connect(server.addr).await;
@@ -307,7 +307,7 @@ fn a_core_past_its_waiting_calls_sheds() {
         let (service, started) = counted_echo();
         let server = Server::builder()
             .concurrency_limit_per_connection(1)
-            .load_shed(LoadShed::new().max_queued_calls(1));
+            .load_shed(LoadShed::new().queue_limit(1));
         let server = common::start(service, server).await;
         let one = connect(server.addr).await;
         let two = connect(server.addr).await;
@@ -442,7 +442,7 @@ async fn echo_call(channel: &Channel) -> Result<Vec<u8>, Status> {
 async fn busy_for_30ms() -> (common::Running, Rc<Cell<usize>>) {
     let (service, started) = counted_echo();
     let shed = LoadShed::new()
-        .max_calls(1)
+        .concurrency_limit(1)
         .retry_pushback(Duration::from_millis(100));
     let server = common::start(service, Server::builder().load_shed(shed)).await;
     let h2 = connect(server.addr).await;
@@ -544,7 +544,7 @@ fn observers_and_channelz_see_what_overload_protection_did() {
             .channelz(&channelz)
             .max_connections(1)
             .concurrency_limit_per_connection(1)
-            .max_queued_calls_per_connection(1);
+            .queue_limit_per_connection(1);
         let server = common::start(service, server).await;
         let h2 = connect(server.addr).await;
         let a = held(&h2).await;
@@ -725,7 +725,7 @@ fn a_call_cancelled_while_waiting_frees_its_connection_queue_slot() {
         let server = Server::builder()
             .observer(events.clone())
             .concurrency_limit_per_connection(1)
-            .max_queued_calls_per_connection(1);
+            .queue_limit_per_connection(1);
         let server = common::start(service, server).await;
         let h2 = connect(server.addr).await;
         let a = held(&h2).await;
@@ -767,7 +767,7 @@ fn a_call_cancelled_while_waiting_frees_its_core_queue_slot() {
         let (service, _started) = counted_echo();
         let server = Server::builder()
             .concurrency_limit_per_connection(1)
-            .load_shed(LoadShed::new().max_queued_calls(1));
+            .load_shed(LoadShed::new().queue_limit(1));
         let server = common::start(service, server).await;
         let one = connect(server.addr).await;
         let two = connect(server.addr).await;
