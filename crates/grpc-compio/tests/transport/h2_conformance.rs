@@ -30,7 +30,10 @@ impl NamedService for Svc {
 impl Service for Svc {
     async fn call(&self, call: Call) -> Status {
         Grpc::new(ProstCodec::<Num, Num>::default())
-            .unary(call, |req| async move { Ok(Response::new(req.into_inner())) })
+            .unary(
+                call,
+                |req| async move { Ok(Response::new(req.into_inner())) },
+            )
             .await
     }
 }
@@ -145,8 +148,16 @@ async fn reset_code(io: &mut (impl AsyncRead + Unpin), stream: u32) -> u32 {
 /// The stream error doesn't take the connection down: a call on another
 /// stream still gets its answer.
 async fn still_serves(io: &mut (impl AsyncRead + AsyncWrite + Unpin), stream: u32) {
-    send(io, &frame(HEADERS, END_HEADERS, stream, &request_block(None))).await;
-    send(io, &frame(DATA, END_STREAM, stream, &framed_msg(&Num { value: 7 }))).await;
+    send(
+        io,
+        &frame(HEADERS, END_HEADERS, stream, &request_block(None)),
+    )
+    .await;
+    send(
+        io,
+        &frame(DATA, END_STREAM, stream, &framed_msg(&Num { value: 7 })),
+    )
+    .await;
     loop {
         let (kind, _, on, payload) = read_frame(io).await.expect("an answer");
         match kind {
@@ -165,7 +176,11 @@ fn a_stream_window_over_the_maximum_resets_the_stream() {
         let server = start(Svc, Server::builder()).await;
         let mut io = raw_client(server.addr, &[(INITIAL_WINDOW_SIZE, 1)]).await;
         // The request stays open: the call waits for its message.
-        send(&mut io, &frame(HEADERS, END_HEADERS, 1, &request_block(None))).await;
+        send(
+            &mut io,
+            &frame(HEADERS, END_HEADERS, 1, &request_block(None)),
+        )
+        .await;
         let increment = 0x7fff_ffffu32.to_be_bytes();
         let mut updates = frame(WINDOW_UPDATE, 0, 1, &increment);
         updates.extend(frame(WINDOW_UPDATE, 0, 1, &increment));
