@@ -45,7 +45,8 @@ pub async fn run() -> crate::Result {
     })
     .await?;
     let addr = server.local_addr().ok_or("the cores share one port")?;
-    assert_eq!(cores_started.load(Ordering::Relaxed), 2);
+    // `start` returns once every core listens; a core may still be running
+    // its factory then, so don't count the cores here.
 
     // Each `Endpoint::connect` makes its own connection, which the kernel
     // gives to one of the cores.
@@ -65,5 +66,7 @@ pub async fn run() -> crate::Result {
     // Graceful: every core stops accepting, finishes its calls and ends.
     server.shutdown();
     server.wait().await?;
+    // Once every core has ended, each one ran the factory exactly once.
+    assert_eq!(cores_started.load(Ordering::Relaxed), 2);
     Ok(())
 }
