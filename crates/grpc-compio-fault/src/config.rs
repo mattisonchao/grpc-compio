@@ -45,6 +45,7 @@ impl Denominator {
 /// A share of calls: `numerator` out of the denominator's value (a
 /// numerator above it means every call).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct FractionalPercent {
     /// How many.
     pub numerator: u32,
@@ -53,8 +54,16 @@ pub struct FractionalPercent {
 }
 
 impl FractionalPercent {
+    /// `numerator` out of `denominator`.
+    pub fn new(numerator: u32, denominator: Denominator) -> Self {
+        FractionalPercent {
+            numerator,
+            denominator,
+        }
+    }
+
     /// `numerator` out of 100.
-    pub fn percent(numerator: u32) -> Self {
+    pub fn from_percent(numerator: u32) -> Self {
         FractionalPercent {
             numerator,
             denominator: Denominator::Hundred,
@@ -63,12 +72,13 @@ impl FractionalPercent {
 
     /// Every call.
     pub fn all() -> Self {
-        FractionalPercent::percent(100)
+        FractionalPercent::from_percent(100)
     }
 }
 
 /// Where a delay's length comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DelaySource {
     /// Always this long.
     Fixed(Duration),
@@ -79,6 +89,7 @@ pub enum DelaySource {
 
 /// Delays a share of calls before they start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FaultDelay {
     /// How long.
     pub source: DelaySource,
@@ -86,8 +97,16 @@ pub struct FaultDelay {
     pub percentage: FractionalPercent,
 }
 
+impl FaultDelay {
+    /// Delays `percentage` of calls by what `source` says.
+    pub fn new(source: DelaySource, percentage: FractionalPercent) -> Self {
+        FaultDelay { source, percentage }
+    }
+}
+
 /// What an aborted call fails with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AbortSource {
     /// This gRPC status code.
     Grpc(Code),
@@ -101,6 +120,7 @@ pub enum AbortSource {
 
 /// Fails a share of calls before they reach the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FaultAbort {
     /// With what.
     pub source: AbortSource,
@@ -108,9 +128,16 @@ pub struct FaultAbort {
     pub percentage: FractionalPercent,
 }
 
+impl FaultAbort {
+    /// Fails `percentage` of calls with what `source` says.
+    pub fn new(source: AbortSource, percentage: FractionalPercent) -> Self {
+        FaultAbort { source, percentage }
+    }
+}
+
 /// The fault injection of gRFC A33: a delay, an abort, or both, for a
 /// share of calls, as xDS's `HTTPFault` filter configures it. Build it in
-/// code; the fields are those of the filter's proto.
+/// code; its fields are those of the filter's proto.
 ///
 /// ```
 /// use std::time::Duration;
@@ -120,19 +147,13 @@ pub struct FaultAbort {
 ///     AbortSource, DelaySource, FaultAbort, FaultConfig, FaultDelay, FractionalPercent,
 /// };
 ///
-/// let config = FaultConfig {
-///     delay: Some(FaultDelay {
-///         source: DelaySource::Fixed(Duration::from_millis(200)),
-///         percentage: FractionalPercent::percent(10),
-///     }),
-///     abort: Some(FaultAbort {
-///         source: AbortSource::Grpc(Code::Unavailable),
-///         percentage: FractionalPercent::percent(1),
-///     }),
-///     max_active_faults: Some(100),
-/// };
+/// let config = FaultConfig::new()
+///     .delay(FaultDelay::new(DelaySource::Fixed(Duration::from_millis(200)), FractionalPercent::from_percent(10)))
+///     .abort(FaultAbort::new(AbortSource::Grpc(Code::Unavailable), FractionalPercent::from_percent(1)))
+///     .max_active_faults(100);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct FaultConfig {
     /// Delays calls first.
     pub delay: Option<FaultDelay>,
@@ -144,6 +165,7 @@ pub struct FaultConfig {
 
 /// The fault decided for one call.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct Fault {
     /// Wait this long before the call starts.
     pub delay: Option<Duration>,
@@ -159,6 +181,30 @@ impl Fault {
 }
 
 impl FaultConfig {
+    /// No faults; add them with [`delay`](Self::delay) and [`abort`](Self::abort).
+    pub fn new() -> Self {
+        FaultConfig::default()
+    }
+
+    /// Delays calls first; `None` delays none.
+    pub fn delay(mut self, delay: impl Into<Option<FaultDelay>>) -> Self {
+        self.delay = delay.into();
+        self
+    }
+
+    /// Then fails calls; `None` fails none.
+    pub fn abort(mut self, abort: impl Into<Option<FaultAbort>>) -> Self {
+        self.abort = abort.into();
+        self
+    }
+
+    /// No new fault starts while this many are active; `None` (the
+    /// default) sets no limit.
+    pub fn max_active_faults(mut self, max: impl Into<Option<u32>>) -> Self {
+        self.max_active_faults = max.into();
+        self
+    }
+
     /// The fault for a call with `metadata`. `random(n)` must return a
     /// number uniform in `0..n`; the delay and the abort draw one each.
     ///
@@ -278,7 +324,10 @@ mod tests {
 
     #[test]
     fn fixed_delay_by_percentage() {
-        let c = delay(DelaySource::Fixed(5 * MS), FractionalPercent::percent(30));
+        let c = delay(
+            DelaySource::Fixed(5 * MS),
+            FractionalPercent::from_percent(30),
+        );
         let none = MetadataMap::new();
         assert_eq!(decide(&c, &none, 29).delay, Some(5 * MS));
         assert_eq!(decide(&c, &none, 30).delay, None);
@@ -292,15 +341,21 @@ mod tests {
         assert_eq!(decide(&c, &none, 0).delay, Some(5 * MS));
         assert_eq!(decide(&c, &none, 1).delay, None);
         // Every call: no draw needed.
-        let c = delay(DelaySource::Fixed(5 * MS), FractionalPercent::percent(200));
+        let c = delay(
+            DelaySource::Fixed(5 * MS),
+            FractionalPercent::from_percent(200),
+        );
         assert!(c.decide(&none, &mut |_| unreachable!()).delay.is_some());
-        let c = delay(DelaySource::Fixed(5 * MS), FractionalPercent::percent(0));
+        let c = delay(
+            DelaySource::Fixed(5 * MS),
+            FractionalPercent::from_percent(0),
+        );
         assert!(c.decide(&none, &mut |_| unreachable!()).is_none());
     }
 
     #[test]
     fn header_delay() {
-        let c = delay(DelaySource::Header, FractionalPercent::percent(50));
+        let c = delay(DelaySource::Header, FractionalPercent::from_percent(50));
         assert_eq!(decide(&c, &MetadataMap::new(), 0).delay, None, "no header");
         let m = headers(&[(DELAY_HEADER, "250")]);
         assert_eq!(decide(&c, &m, 49).delay, Some(250 * MS));
@@ -352,7 +407,7 @@ mod tests {
         );
         let m = headers(&[(ABORT_GRPC_HEADER, "17")]);
         assert_eq!(status(&c, &m), None, "not a code");
-        let c = abort(AbortSource::Header, FractionalPercent::percent(100));
+        let c = abort(AbortSource::Header, FractionalPercent::from_percent(100));
         let m = headers(&[(ABORT_GRPC_HEADER, "14"), (ABORT_PERCENTAGE_HEADER, "0")]);
         assert_eq!(status(&c, &m), None, "capped to nothing");
     }
@@ -362,11 +417,11 @@ mod tests {
         let c = FaultConfig {
             delay: Some(FaultDelay {
                 source: DelaySource::Fixed(MS),
-                percentage: FractionalPercent::percent(50),
+                percentage: FractionalPercent::from_percent(50),
             }),
             abort: Some(FaultAbort {
                 source: AbortSource::Grpc(Code::Unavailable),
-                percentage: FractionalPercent::percent(50),
+                percentage: FractionalPercent::from_percent(50),
             }),
             max_active_faults: None,
         };

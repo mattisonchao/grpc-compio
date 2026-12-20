@@ -102,10 +102,7 @@ fn percentage(
     use grpc_compio_fault::{Denominator, FractionalPercent};
     let Some(p) = p else {
         // No percentage: no call.
-        return Ok(FractionalPercent {
-            numerator: 0,
-            denominator: Denominator::Hundred,
-        });
+        return Ok(FractionalPercent::new(0, Denominator::Hundred));
     };
     let denominator = match D::try_from(p.denominator) {
         Ok(D::Hundred) => Denominator::Hundred,
@@ -113,10 +110,7 @@ fn percentage(
         Ok(D::Million) => Denominator::Million,
         Err(_) => bail!("unknown denominator {}", p.denominator),
     };
-    Ok(FractionalPercent {
-        numerator: p.numerator,
-        denominator,
-    })
+    Ok(FractionalPercent::new(p.numerator, denominator))
 }
 
 fn fault(bytes: Option<&[u8]>) -> VResult<FaultConfig> {
@@ -136,10 +130,10 @@ fn fault(bytes: Option<&[u8]>) -> VResult<FaultConfig> {
                 Some(S::HeaderDelay(_)) => DelaySource::Header,
                 None => bail!("delay has no fixed_delay or header_delay"),
             };
-            Some(FaultDelay {
+            Some(FaultDelay::new(
                 source,
-                percentage: percentage(&d.percentage).map_err(|e| e.at("delay.percentage"))?,
-            })
+                percentage(&d.percentage).map_err(|e| e.at("delay.percentage"))?,
+            ))
         }
     };
     let abort = match &f.abort {
@@ -167,17 +161,16 @@ fn fault(bytes: Option<&[u8]>) -> VResult<FaultConfig> {
                 Some(E::HeaderAbort(_)) => AbortSource::Header,
                 None => bail!("abort has no error_type"),
             };
-            Some(FaultAbort {
+            Some(FaultAbort::new(
                 source,
-                percentage: percentage(&a.percentage).map_err(|e| e.at("abort.percentage"))?,
-            })
+                percentage(&a.percentage).map_err(|e| e.at("abort.percentage"))?,
+            ))
         }
     };
-    Ok(FaultConfig {
-        delay,
-        abort,
-        max_active_faults: f.max_active_faults,
-    })
+    Ok(FaultConfig::new()
+        .delay(delay)
+        .abort(abort)
+        .max_active_faults(f.max_active_faults))
 }
 
 /// The session cookie of a stateful session filter.
@@ -359,21 +352,18 @@ pub(crate) mod tests {
         };
         assert_eq!(
             c.delay,
-            Some(FaultDelay {
-                source: DelaySource::Fixed(Duration::from_secs(2)),
-                percentage: Share::percent(50),
-            })
+            Some(FaultDelay::new(
+                DelaySource::Fixed(Duration::from_secs(2)),
+                Share::from_percent(50),
+            ))
         );
         // An HTTP status is kept; the fault crate maps it when it aborts.
         assert_eq!(
             c.abort,
-            Some(FaultAbort {
-                source: AbortSource::Http(503),
-                percentage: Share {
-                    numerator: 0,
-                    denominator: Denominator::Hundred
-                },
-            })
+            Some(FaultAbort::new(
+                AbortSource::Http(503),
+                Share::new(0, Denominator::Hundred),
+            ))
         );
         assert_eq!(c.max_active_faults, Some(3));
 
@@ -414,10 +404,7 @@ pub(crate) mod tests {
         let c = fault(Some(&prost::Message::encode_to_vec(&fine))).unwrap();
         assert_eq!(
             c.abort.unwrap().percentage,
-            Share {
-                numerator: 7,
-                denominator: Denominator::Million
-            }
+            Share::new(7, Denominator::Million)
         );
 
         assert!(fault(Some(&prost::Message::encode_to_vec(&abort_all(17)))).is_err());

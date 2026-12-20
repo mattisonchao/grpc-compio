@@ -8,7 +8,7 @@ headers, and cap how many faults are active at once.
 ```rust,ignore
 use grpc_compio_fault::{FaultChannel, FaultConfig, FaultDelay, FaultInjector};
 
-let config = FaultConfig { delay: Some(delay), ..Default::default() };
+let config = FaultConfig::new().delay(delay);
 let channel = FaultChannel::new(channel, FaultInjector::new(config));
 ```
 

@@ -362,14 +362,10 @@ fn filter_overrides() {
     use grpc_compio_fault::{AbortSource, FaultAbort, FractionalPercent};
 
     let fault = |code| {
-        HttpFilterConfig::Fault(FaultConfig {
-            delay: None,
-            abort: Some(FaultAbort {
-                source: AbortSource::Grpc(code),
-                percentage: FractionalPercent::all(),
-            }),
-            max_active_faults: None,
-        })
+        HttpFilterConfig::Fault(FaultConfig::new().abort(FaultAbort::new(
+            AbortSource::Grpc(code),
+            FractionalPercent::all(),
+        )))
     };
     let split = action(|a| {
         a.clusters = ClusterTarget::Weighted(vec![

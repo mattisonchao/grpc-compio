@@ -1,5 +1,5 @@
 pub mod grpc_compio_fault
-pub enum grpc_compio_fault::AbortSource
+#[non_exhaustive] pub enum grpc_compio_fault::AbortSource
 pub grpc_compio_fault::AbortSource::Grpc(grpc_compio::status::Code)
 pub grpc_compio_fault::AbortSource::Header
 pub grpc_compio_fault::AbortSource::Http(u16)
@@ -12,7 +12,7 @@ impl core::fmt::Debug for grpc_compio_fault::AbortSource
 pub fn grpc_compio_fault::AbortSource::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio_fault::AbortSource
 impl core::marker::StructuralPartialEq for grpc_compio_fault::AbortSource
-pub enum grpc_compio_fault::DelaySource
+#[non_exhaustive] pub enum grpc_compio_fault::DelaySource
 pub grpc_compio_fault::DelaySource::Fixed(core::time::Duration)
 pub grpc_compio_fault::DelaySource::Header
 impl core::clone::Clone for grpc_compio_fault::DelaySource
@@ -47,7 +47,7 @@ impl core::fmt::Debug for grpc_compio_fault::ActiveFault
 pub fn grpc_compio_fault::ActiveFault::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for grpc_compio_fault::ActiveFault
 pub fn grpc_compio_fault::ActiveFault::drop(&mut self)
-pub struct grpc_compio_fault::Fault
+#[non_exhaustive] pub struct grpc_compio_fault::Fault
 pub grpc_compio_fault::Fault::abort: core::option::Option<grpc_compio::status::Status>
 pub grpc_compio_fault::Fault::delay: core::option::Option<core::time::Duration>
 impl grpc_compio_fault::Fault
@@ -58,9 +58,11 @@ impl core::default::Default for grpc_compio_fault::Fault
 pub fn grpc_compio_fault::Fault::default() -> Self
 impl core::fmt::Debug for grpc_compio_fault::Fault
 pub fn grpc_compio_fault::Fault::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio_fault::FaultAbort
+#[non_exhaustive] pub struct grpc_compio_fault::FaultAbort
 pub grpc_compio_fault::FaultAbort::percentage: grpc_compio_fault::FractionalPercent
 pub grpc_compio_fault::FaultAbort::source: grpc_compio_fault::AbortSource
+impl grpc_compio_fault::FaultAbort
+pub fn grpc_compio_fault::FaultAbort::new(grpc_compio_fault::AbortSource, grpc_compio_fault::FractionalPercent) -> Self
 impl core::clone::Clone for grpc_compio_fault::FaultAbort
 pub fn grpc_compio_fault::FaultAbort::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_fault::FaultAbort
@@ -81,12 +83,16 @@ impl<S: core::fmt::Debug> core::fmt::Debug for grpc_compio_fault::FaultChannel<S
 pub fn grpc_compio_fault::FaultChannel<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio_fault::FaultChannel<S>
 pub async fn grpc_compio_fault::FaultChannel<S>::call(&self, &str, grpc_compio::request::Request<()>, usize) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
-pub struct grpc_compio_fault::FaultConfig
+#[non_exhaustive] pub struct grpc_compio_fault::FaultConfig
 pub grpc_compio_fault::FaultConfig::abort: core::option::Option<grpc_compio_fault::FaultAbort>
 pub grpc_compio_fault::FaultConfig::delay: core::option::Option<grpc_compio_fault::FaultDelay>
 pub grpc_compio_fault::FaultConfig::max_active_faults: core::option::Option<u32>
 impl grpc_compio_fault::FaultConfig
+pub fn grpc_compio_fault::FaultConfig::abort(self, impl core::convert::Into<core::option::Option<grpc_compio_fault::FaultAbort>>) -> Self
 pub fn grpc_compio_fault::FaultConfig::decide(&self, &grpc_compio::metadata::map::MetadataMap, &mut dyn core::ops::function::FnMut(u32) -> u32) -> grpc_compio_fault::Fault
+pub fn grpc_compio_fault::FaultConfig::delay(self, impl core::convert::Into<core::option::Option<grpc_compio_fault::FaultDelay>>) -> Self
+pub fn grpc_compio_fault::FaultConfig::max_active_faults(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio_fault::FaultConfig::new() -> Self
 impl core::clone::Clone for grpc_compio_fault::FaultConfig
 pub fn grpc_compio_fault::FaultConfig::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_fault::FaultConfig
@@ -98,9 +104,11 @@ impl core::fmt::Debug for grpc_compio_fault::FaultConfig
 pub fn grpc_compio_fault::FaultConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio_fault::FaultConfig
 impl core::marker::StructuralPartialEq for grpc_compio_fault::FaultConfig
-pub struct grpc_compio_fault::FaultDelay
+#[non_exhaustive] pub struct grpc_compio_fault::FaultDelay
 pub grpc_compio_fault::FaultDelay::percentage: grpc_compio_fault::FractionalPercent
 pub grpc_compio_fault::FaultDelay::source: grpc_compio_fault::DelaySource
+impl grpc_compio_fault::FaultDelay
+pub fn grpc_compio_fault::FaultDelay::new(grpc_compio_fault::DelaySource, grpc_compio_fault::FractionalPercent) -> Self
 impl core::clone::Clone for grpc_compio_fault::FaultDelay
 pub fn grpc_compio_fault::FaultDelay::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_fault::FaultDelay
@@ -121,12 +129,13 @@ impl core::clone::Clone for grpc_compio_fault::FaultInjector
 pub fn grpc_compio_fault::FaultInjector::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_fault::FaultInjector
 pub fn grpc_compio_fault::FaultInjector::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio_fault::FractionalPercent
+#[non_exhaustive] pub struct grpc_compio_fault::FractionalPercent
 pub grpc_compio_fault::FractionalPercent::denominator: grpc_compio_fault::Denominator
 pub grpc_compio_fault::FractionalPercent::numerator: u32
 impl grpc_compio_fault::FractionalPercent
 pub fn grpc_compio_fault::FractionalPercent::all() -> Self
-pub fn grpc_compio_fault::FractionalPercent::percent(u32) -> Self
+pub fn grpc_compio_fault::FractionalPercent::from_percent(u32) -> Self
+pub fn grpc_compio_fault::FractionalPercent::new(u32, grpc_compio_fault::Denominator) -> Self
 impl core::clone::Clone for grpc_compio_fault::FractionalPercent
 pub fn grpc_compio_fault::FractionalPercent::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_fault::FractionalPercent

@@ -112,17 +112,17 @@ async fn echo(c: &Client<FaultChannel<Channel>>, request: Request<Num>) -> Resul
 }
 
 fn delay(source: DelaySource, percent: u32) -> Option<FaultDelay> {
-    Some(FaultDelay {
+    Some(FaultDelay::new(
         source,
-        percentage: FractionalPercent::percent(percent),
-    })
+        FractionalPercent::from_percent(percent),
+    ))
 }
 
 fn abort(source: AbortSource, percent: u32) -> Option<FaultAbort> {
-    Some(FaultAbort {
+    Some(FaultAbort::new(
         source,
-        percentage: FractionalPercent::percent(percent),
-    })
+        FractionalPercent::from_percent(percent),
+    ))
 }
 
 #[test]
@@ -131,10 +131,7 @@ fn fixed_delay() {
         let server = start().await;
         let c = client(
             &server,
-            FaultConfig {
-                delay: delay(DelaySource::Fixed(Duration::from_millis(300)), 100),
-                ..FaultConfig::default()
-            },
+            FaultConfig::new().delay(delay(DelaySource::Fixed(Duration::from_millis(300)), 100)),
         );
         let started = rt::now();
         assert_eq!(echo(&c, Request::new(Num { value: 4 })).await.unwrap(), 4);
@@ -151,10 +148,7 @@ fn abort_never_reaches_the_server() {
         let server = start().await;
         let c = client(
             &server,
-            FaultConfig {
-                abort: abort(AbortSource::Http(503), 100),
-                ..FaultConfig::default()
-            },
+            FaultConfig::new().abort(abort(AbortSource::Http(503), 100)),
         );
         let err = echo(&c, Request::new(Num { value: 1 })).await.unwrap_err();
         assert_eq!(err.code(), Code::Unavailable);
@@ -169,11 +163,9 @@ fn header_driven_faults() {
         let server = start().await;
         let c = client(
             &server,
-            FaultConfig {
-                delay: delay(DelaySource::Header, 100),
-                abort: abort(AbortSource::Header, 100),
-                max_active_faults: None,
-            },
+            FaultConfig::new()
+                .delay(delay(DelaySource::Header, 100))
+                .abort(abort(AbortSource::Header, 100)),
         );
         // No headers: no fault.
         assert_eq!(echo(&c, Request::new(Num { value: 1 })).await.unwrap(), 1);
@@ -202,10 +194,7 @@ fn delay_counts_toward_the_deadline() {
         let server = start().await;
         let c = client(
             &server,
-            FaultConfig {
-                delay: delay(DelaySource::Fixed(Duration::from_millis(400)), 100),
-                ..FaultConfig::default()
-            },
+            FaultConfig::new().delay(delay(DelaySource::Fixed(Duration::from_millis(400)), 100)),
         );
         // Shorter than the delay: fails at the deadline, never sent.
         let mut request = Request::new(Num { value: 1 });
@@ -239,10 +228,7 @@ fn percentage_picks_a_share_of_calls() {
         let server = start().await;
         let c = client(
             &server,
-            FaultConfig {
-                abort: abort(AbortSource::Grpc(Code::Aborted), 30),
-                ..FaultConfig::default()
-            },
+            FaultConfig::new().abort(abort(AbortSource::Grpc(Code::Aborted), 30)),
         );
         let mut aborted = 0;
         for i in 0..400 {
@@ -262,11 +248,9 @@ fn max_active_faults() {
         let server = start().await;
         let c = client(
             &server,
-            FaultConfig {
-                delay: delay(DelaySource::Fixed(Duration::from_millis(300)), 100),
-                abort: None,
-                max_active_faults: Some(2),
-            },
+            FaultConfig::new()
+                .delay(delay(DelaySource::Fixed(Duration::from_millis(300)), 100))
+                .max_active_faults(2),
         );
         let started = rt::now();
         let calls: Vec<_> = (0..5)
