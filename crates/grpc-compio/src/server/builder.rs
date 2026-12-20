@@ -86,6 +86,14 @@ pub(super) struct Config {
     pub(super) tls: Option<crate::transport::tls::ServerTls>,
     /// Local credentials: only peers on this machine.
     pub(super) local_only: bool,
+    /// Whether HTTP/3 connection IDs name this server's core, so a
+    /// reuseport program can steer datagrams to it.
+    #[cfg(feature = "http3")]
+    pub(super) http3_steering: bool,
+    /// The core HTTP/3 connection IDs name, when `serve_per_core_http3`
+    /// runs the server (else the core from `Server::core`).
+    #[cfg(feature = "http3")]
+    pub(super) http3_core: Option<crate::routing::CoreId>,
     /// Decides per connection how to serve it.
     pub(super) gate: Option<Gate>,
 }
@@ -145,6 +153,10 @@ impl Default for Config {
             tls: None,
             local_only: false,
             gate: None,
+            #[cfg(feature = "http3")]
+            http3_steering: true,
+            #[cfg(feature = "http3")]
+            http3_core: None,
         }
     }
 }
@@ -219,6 +231,23 @@ impl Server {
     /// configured, so a fast local link loses nothing. Off by default.
     pub fn http2_adaptive_window(mut self, enabled: impl Into<Option<bool>>) -> Self {
         self.config.adaptive_window = enabled.into().unwrap_or(false);
+        self
+    }
+
+    /// Whether the HTTP/3 connection IDs this server issues name its core
+    /// (from [`core`](Self::core), or the core
+    /// [`serve_per_core_http3`](crate::server::serve_per_core_http3)
+    /// runs it on). On Linux, the per-core UDP sockets of
+    /// `serve_per_core_http3` and
+    /// [`bind_http3_per_core`](crate::server::bind_http3_per_core) carry a
+    /// program that sends each datagram to the core its connection ID names,
+    /// so a connection stays on its core when the client's address changes
+    /// (NAT rebinding), and a steering client can pick its core. On by
+    /// default; `false` issues random IDs, and those datagrams are spread by
+    /// the kernel's hash.
+    #[cfg(feature = "http3")]
+    pub fn http3_steering(mut self, enabled: bool) -> Self {
+        self.config.http3_steering = enabled;
         self
     }
 

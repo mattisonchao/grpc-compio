@@ -27,6 +27,7 @@ use self::stream::H3ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::Chunk;
 use crate::request::ConnectInfo;
+use crate::routing::CoreId;
 use crate::rt;
 use crate::server::builder::{CallSource, Config, PeerCerts, Router, Routes, prepare, start_call};
 use crate::server::load::CoreLoad;
@@ -35,6 +36,7 @@ use crate::server::relay;
 use crate::server::shutdown::{Shutdown, Watch};
 use crate::server::{Listener, ListenerOptions};
 use crate::transport::Error;
+use crate::transport::http3::{cid, reuseport};
 
 /// HTTP/3's code for closing a connection without an error.
 const H3_NO_ERROR: u32 = 0x100;
@@ -238,6 +240,63 @@ fn from_std(socket: std::net::UdpSocket) -> std::io::Result<compio::net::UdpSock
     compio::net::UdpSocket::from_std(socket)
 }
 
+/// Binds `cores` UDP sockets on `addr`, one per core, sharing the port with
+/// `SO_REUSEPORT` (with port 0, the port the first one got), for
+/// [`Router::serve_http3_with_socket`] on each core: socket `i` for the
+/// server of core `i`, which names that core with
+/// [`Server::core`](crate::server::Server::core).
+///
+/// On Linux the sockets carry a classic BPF program (no privileges needed)
+/// that sends each datagram to the core its QUIC connection ID names, so a
+/// connection stays on its core when the client's address changes (NAT
+/// rebinding), and a steering client can pick its core. Datagrams that name
+/// no core are spread by the kernel's hash. Elsewhere, or if the program
+/// can't attach (logged once), every datagram is hashed, and a client
+/// whose address changes may lose its connection.
+///
+/// Each core's server must name its core (with `core`) and keep
+/// [`http3_steering`](crate::server::Server::http3_steering) on. Sockets
+/// bound any other way get no steering.
+/// [`serve_per_core_http3`](crate::server::serve_per_core_http3)
+/// does all of this.
+pub fn bind_http3_per_core(
+    addr: SocketAddr,
+    cores: usize,
+) -> Result<Vec<std::net::UdpSocket>, Error> {
+    let sockets = reuseport::bind(addr, cores).map_err(|source| Error::Bind { addr, source })?;
+    if let Some(first) = sockets.first() {
+        reuseport::steer(first);
+    }
+    Ok(sockets)
+}
+
+/// The QUIC endpoint of `core`: it issues connection IDs that name the core,
+/// so a reuseport program sends the connection's datagrams to this core's
+/// socket whatever address the client sends from (`transport::http3::cid`).
+/// Without a core (or past the layout's 65,536), quinn's random IDs.
+fn endpoint_config(core: Option<CoreId>) -> EndpointConfig {
+    let mut config = EndpointConfig::default();
+    if let Some(core) = core.and_then(|core| u16::try_from(core.get()).ok()) {
+        config.cid_generator(move || Box::new(cid::CoreCids::new(core)));
+    }
+    config
+}
+
+/// The core this server's connection IDs name, if they name one.
+fn cid_core(config: &Config, routes: &Routes) -> Option<CoreId> {
+    if !config.http3_steering {
+        return None;
+    }
+    config.http3_core.or_else(|| routes.core.core_id())
+}
+
+/// This core, when a connection's first Initial named it: the client
+/// steered the connection here.
+fn steered_to(core: Option<CoreId>, original: &[u8]) -> Option<CoreId> {
+    let core = core?;
+    (cid::decode(original).map(u32::from) == Some(core.get())).then_some(core)
+}
+
 /// Serves HTTP/3 on `socket` until `signal` completes, then drains.
 async fn run(
     socket: compio::net::UdpSocket,
@@ -246,7 +305,12 @@ async fn run(
     routes: Rc<Routes>,
     config: Rc<Config>,
 ) -> Result<(), Error> {
-    let endpoint = Endpoint::new(socket, EndpointConfig::default(), Some(quic), None)?;
+    let endpoint = Endpoint::new(
+        socket,
+        endpoint_config(cid_core(&config, &routes)),
+        Some(quic),
+        None,
+    )?;
     let local = endpoint.local_addr()?;
     let closing = Shutdown::default();
     {
@@ -314,6 +378,7 @@ async fn serve_connection(
     waiter: Watch,
 ) {
     let remote = incoming.remote_address();
+    let steered = steered_to(cid_core(&config, &routes), &incoming.orig_dst_cid());
     let handshake = async {
         let connection = incoming.await.map_err(|e| e.to_string())?;
         let h3 = compio::quic::h3::server::builder()
@@ -343,6 +408,7 @@ async fn serve_connection(
         .peer_identity()
         .map(|certs| std::sync::Arc::new(*certs));
     let shared = Rc::new(Shared {
+        steered,
         socket: routes.observer.open_socket(Some(local), Some(remote)),
         info: ConnectInfo {
             local: Some(local),
@@ -455,6 +521,9 @@ impl Drop for CallOpen {
 /// What the calls of one connection share.
 struct Shared {
     info: ConnectInfo,
+    /// This core, when the client steered the connection here: its
+    /// Initial named this core in our connection-ID layout.
+    steered: Option<CoreId>,
     peer_certs: Option<PeerCerts>,
     /// The connection in channelz, when the server reports to it.
     socket: Option<SocketNode>,
@@ -502,7 +571,7 @@ async fn start_request(
     // stream isn't `Send`, so this core keeps it and relays it to the
     // owner's stream.
     let routes = &shared.routes;
-    let placed = match routes.core.route(&mut head, None) {
+    let placed = match routes.core.route(&mut head, shared.steered) {
         Routed::Placed(placed) => placed,
         Routed::Reject(status) => {
             routes.core.reject(&mut stream, &content_type, &status);
@@ -534,3 +603,6 @@ async fn start_request(
         || (),
     );
 }
+
+#[cfg(test)]
+mod tests;

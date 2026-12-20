@@ -170,6 +170,12 @@ impl CoreRouting {
         self.core = Some(core.clone());
     }
 
+    /// The core this server serves as, if it was given one. Read by HTTP/3.
+    #[cfg_attr(not(all(feature = "server", feature = "http3")), allow(dead_code))]
+    pub(crate) fn core_id(&self) -> Option<CoreId> {
+        self.core.as_ref().map(Core::id)
+    }
+
     pub(crate) fn set_route(&mut self, placement: impl Placement, router: impl Router) {
         self.route = Some(Rc::new(RouteBy {
             router: Box::new(move |path: &str, metadata: &MetadataMap| {

@@ -1,0 +1,209 @@
+use super::*;
+
+/// Runs a classic BPF program over a UDP payload the way the kernel's
+/// reuseport hook does, for the instructions [`PROGRAM`] uses. A load past
+/// the end makes classic BPF return 0.
+fn run(program: &[Insn], payload: &[u8]) -> u32 {
+    let mut a: u32 = 0;
+    let mut pc = 0;
+    loop {
+        let insn = program.get(pc).expect("the program ends in a return");
+        pc += 1;
+        let k = insn.k as usize;
+        match insn.code {
+            c if c == BPF_LD | BPF_W | BPF_LEN => a = payload.len() as u32,
+            c if c == BPF_LD | BPF_B | BPF_ABS => match payload.get(k) {
+                Some(&byte) => a = u32::from(byte),
+                None => return 0,
+            },
+            c if c == BPF_LD | BPF_H | BPF_ABS => match payload.get(k..k + 2) {
+                Some(&[high, low]) => a = u32::from(u16::from_be_bytes([high, low])),
+                _ => return 0,
+            },
+            c if c & 0x07 == BPF_JMP => {
+                let taken = match c & 0xf0 {
+                    op if op == BPF_JEQ => a == insn.k,
+                    op if op == BPF_JGE => a >= insn.k,
+                    op if op == BPF_JSET => a & insn.k != 0,
+                    op => panic!("a jump the interpreter doesn't know: {op:#x}"),
+                };
+                pc += usize::from(if taken { insn.jt } else { insn.jf });
+            }
+            c if c == BPF_RET | BPF_A => return a,
+            c if c == BPF_RET | BPF_K => return insn.k,
+            c => panic!("an instruction the interpreter doesn't know: {c:#x}"),
+        }
+    }
+}
+
+/// A small deterministic generator, so the test needs no dependency.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn byte(&mut self) -> u8 {
+        self.next() as u8
+    }
+}
+
+fn short(dcid: &[u8], rest: usize) -> Vec<u8> {
+    let mut datagram = vec![0x41];
+    datagram.extend_from_slice(dcid);
+    datagram.resize(datagram.len() + rest, 0x5a);
+    datagram
+}
+
+fn long(dcid: &[u8], rest: usize) -> Vec<u8> {
+    let mut datagram = vec![0xc3, 0, 0, 0, 1, dcid.len() as u8];
+    datagram.extend_from_slice(dcid);
+    datagram.resize(datagram.len() + rest, 0x5a);
+    datagram
+}
+
+#[test]
+fn every_jump_lands_inside_the_program() {
+    for (at, insn) in PROGRAM.iter().enumerate() {
+        if insn.code & 0x07 == BPF_JMP {
+            for offset in [insn.jt, insn.jf] {
+                assert!(
+                    at + 1 + usize::from(offset) < PROGRAM.len(),
+                    "instruction {at} jumps past the end"
+                );
+            }
+        }
+    }
+    let last = PROGRAM.last().expect("a program");
+    assert_eq!(last.code & 0x07, BPF_RET, "the program ends in a return");
+}
+
+#[test]
+fn the_program_names_the_core_in_our_ids() {
+    for core in [0, 1, 3, 63, 64, 1000, u16::MAX] {
+        let id = cid::encode(core, [1, 2, 3, 4, 5]);
+        assert_eq!(run(&PROGRAM, &short(&id, 20)), u32::from(core));
+        assert_eq!(run(&PROGRAM, &long(&id, 1200)), u32::from(core));
+        // Nothing after the ID is needed.
+        assert_eq!(run(&PROGRAM, &short(&id, 0)), u32::from(core));
+        assert_eq!(run(&PROGRAM, &long(&id, 0)), u32::from(core));
+    }
+}
+
+#[test]
+fn the_program_hashes_everything_else() {
+    let ours = cid::encode(2, [0; 5]);
+    let cases: Vec<Vec<u8>> = vec![
+        vec![],
+        vec![0x40],
+        short(&ours, 0)[..8].to_vec(),
+        long(&ours, 0)[..13].to_vec(),
+        short(&[0x13; 8], 20),
+        long(&[0x13; 8], 1200),
+        long(&[0x47; 12], 1200),
+        long(&[0x47; 4], 1200),
+        long(&[], 1200),
+    ];
+    for payload in cases {
+        assert_eq!(run(&PROGRAM, &payload), cid::NO_CORE, "{payload:02x?}");
+    }
+}
+
+/// The program and the model agree on every datagram, ours or not.
+#[test]
+fn the_program_matches_the_model() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for round in 0..200_000 {
+        let len = (rng.next() % 64) as usize;
+        let mut payload: Vec<u8> = (0..len).map(|_| rng.byte()).collect();
+        // Bias towards our layout, so both branches see matches.
+        match round % 4 {
+            0 if len > 1 => payload[1] = cid::FIRST_BYTE,
+            1 if len > 6 => {
+                payload[0] |= 0x80;
+                payload[5] = cid::CID_LEN as u8;
+                payload[6] = cid::FIRST_BYTE;
+            }
+            2 if len > 0 => payload[0] &= 0x7f,
+            _ => {}
+        }
+        assert_eq!(
+            run(&PROGRAM, &payload),
+            cid::select(&payload),
+            "{payload:02x?}"
+        );
+    }
+}
+
+#[test]
+fn bind_gives_every_core_a_socket_on_one_port() {
+    let sockets = bind("127.0.0.1:0".parse().unwrap(), 4).unwrap();
+    assert_eq!(sockets.len(), 4);
+    let port = sockets[0].local_addr().unwrap().port();
+    assert_ne!(port, 0);
+    for socket in &sockets {
+        assert_eq!(socket.local_addr().unwrap().port(), port);
+    }
+}
+
+/// On Linux, the kernel runs the program: each datagram reaches the socket
+/// of the core its ID names, whatever port it comes from, and a datagram
+/// that names no core (or a core past the group) still arrives somewhere.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_kernel_steers_by_connection_id() {
+    use std::time::Duration;
+
+    const CORES: u16 = 4;
+    let sockets = bind("127.0.0.1:0".parse().unwrap(), usize::from(CORES)).unwrap();
+    assert!(
+        steer(&sockets[0]),
+        "classic BPF attaches without privileges"
+    );
+    let to = sockets[0].local_addr().unwrap();
+    for socket in &sockets {
+        socket
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+    }
+    // Which socket got one datagram; drains them all.
+    let arrived_at = |sockets: &[UdpSocket]| {
+        let mut buf = [0u8; 2048];
+        let mut at = Vec::new();
+        for _ in 0..50 {
+            for (i, socket) in sockets.iter().enumerate() {
+                if socket.recv_from(&mut buf).is_ok() {
+                    at.push(i);
+                }
+            }
+            if !at.is_empty() {
+                break;
+            }
+        }
+        at
+    };
+    for sender in 0..16 {
+        // A new source port each time, as after a NAT rebinding.
+        let from = UdpSocket::bind("127.0.0.1:0").unwrap();
+        for core in 0..CORES {
+            let id = cid::encode(core, [sender as u8; 5]);
+            from.send_to(&short(&id, 30), to).unwrap();
+            assert_eq!(arrived_at(&sockets), [usize::from(core)], "short header");
+            from.send_to(&long(&id, 1200), to).unwrap();
+            assert_eq!(arrived_at(&sockets), [usize::from(core)], "long header");
+        }
+        for payload in [
+            short(&cid::encode(CORES, [0; 5]), 30),
+            short(&[0x13; 8], 30),
+            long(&[0x13; 12], 1200),
+            vec![0x40],
+        ] {
+            from.send_to(&payload, to).unwrap();
+            assert_eq!(arrived_at(&sockets).len(), 1, "never dropped");
+        }
+    }
+}

@@ -1,0 +1,192 @@
+//! Per-core UDP sockets on one port, with a classic BPF program that sends
+//! each datagram to the core its connection ID names.
+//!
+//! The sockets join one `SO_REUSEPORT` group in core order, so a socket's
+//! index in the group is its core. The program
+//! (`SO_ATTACH_REUSEPORT_CBPF`, Linux only, no privileges needed) reads the
+//! destination connection ID and returns the core in it as the index, the
+//! choice [`cid::select`] models. For anything else it returns an index past
+//! the group's end, and the kernel falls back to its 4-tuple hash: such
+//! datagrams are never dropped, and a call that lands on the wrong core is
+//! handed to its owner.
+//!
+//! Elsewhere (other systems, or an attach error) the sockets still share the
+//! port and the kernel hashes every datagram, as before.
+
+use std::io;
+use std::net::{SocketAddr, UdpSocket};
+
+use super::cid;
+
+/// One classic BPF instruction, as `struct sock_filter`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Insn {
+    pub(crate) code: u16,
+    pub(crate) jt: u8,
+    pub(crate) jf: u8,
+    pub(crate) k: u32,
+}
+
+// Opcode parts, from linux/filter.h (and the BSD packet filter before it).
+pub(crate) const BPF_LD: u16 = 0x00;
+pub(crate) const BPF_JMP: u16 = 0x05;
+pub(crate) const BPF_RET: u16 = 0x06;
+pub(crate) const BPF_W: u16 = 0x00;
+pub(crate) const BPF_H: u16 = 0x08;
+pub(crate) const BPF_B: u16 = 0x10;
+pub(crate) const BPF_ABS: u16 = 0x20;
+pub(crate) const BPF_LEN: u16 = 0x80;
+pub(crate) const BPF_JEQ: u16 = 0x10;
+pub(crate) const BPF_JGE: u16 = 0x30;
+pub(crate) const BPF_JSET: u16 = 0x40;
+pub(crate) const BPF_K: u16 = 0x00;
+pub(crate) const BPF_A: u16 = 0x10;
+
+const fn stmt(code: u16, k: u32) -> Insn {
+    Insn {
+        code,
+        jt: 0,
+        jf: 0,
+        k,
+    }
+}
+
+const fn jump(code: u16, k: u32, jt: u8, jf: u8) -> Insn {
+    Insn { code, jt, jf, k }
+}
+
+/// Where the short-header DCID's core bytes start: after the first byte and
+/// the CID's own first byte.
+const SHORT_CORE_AT: u32 = 2;
+/// A short header needs its first byte and a whole CID.
+const SHORT_MIN_LEN: u32 = 1 + cid::CID_LEN as u32;
+/// Long header: first byte, version (4), DCID length (1), then the DCID.
+const LONG_DCID_LEN_AT: u32 = 5;
+const LONG_DCID_AT: u32 = LONG_DCID_LEN_AT + 1;
+const LONG_MIN_LEN: u32 = LONG_DCID_AT + cid::CID_LEN as u32;
+
+/// The program. The kernel runs it with the packet starting at the UDP
+/// payload; it returns the socket index. Each length is checked before the
+/// bytes are read, so a read never runs off the end (which would make
+/// classic BPF return 0, core 0).
+pub(crate) const PROGRAM: [Insn; 17] = [
+    // 0: A = payload length; too short for any header of ours → hash.
+    stmt(BPF_LD | BPF_W | BPF_LEN, 0),
+    jump(BPF_JMP | BPF_JGE | BPF_K, SHORT_MIN_LEN, 0, 14), // → 16
+    // 2: the header form bit.
+    stmt(BPF_LD | BPF_B | BPF_ABS, 0),
+    jump(BPF_JMP | BPF_JSET | BPF_K, 0x80, 4, 0), // long → 8
+    // 4: short header: the DCID starts at byte 1.
+    stmt(BPF_LD | BPF_B | BPF_ABS, 1),
+    jump(BPF_JMP | BPF_JEQ | BPF_K, cid::FIRST_BYTE as u32, 0, 10), // → 16
+    stmt(BPF_LD | BPF_H | BPF_ABS, SHORT_CORE_AT),
+    stmt(BPF_RET | BPF_A, 0),
+    // 8: long header: the DCID length byte, then the DCID.
+    stmt(BPF_LD | BPF_W | BPF_LEN, 0),
+    jump(BPF_JMP | BPF_JGE | BPF_K, LONG_MIN_LEN, 0, 6), // → 16
+    stmt(BPF_LD | BPF_B | BPF_ABS, LONG_DCID_LEN_AT),
+    jump(BPF_JMP | BPF_JEQ | BPF_K, cid::CID_LEN as u32, 0, 4), // → 16
+    stmt(BPF_LD | BPF_B | BPF_ABS, LONG_DCID_AT),
+    jump(BPF_JMP | BPF_JEQ | BPF_K, cid::FIRST_BYTE as u32, 0, 2), // → 16
+    stmt(BPF_LD | BPF_H | BPF_ABS, LONG_DCID_AT + 1),
+    stmt(BPF_RET | BPF_A, 0),
+    // 16: not ours: past any group's end, so the kernel hashes.
+    stmt(BPF_RET | BPF_K, cid::NO_CORE),
+];
+
+/// Binds `cores` UDP sockets on `addr` in one `SO_REUSEPORT` group, in core
+/// order (with port 0, all take the port the first one got): socket `i` is
+/// index `i` in the group, so it serves core `i`.
+pub(crate) fn bind(addr: SocketAddr, cores: usize) -> io::Result<Vec<UdpSocket>> {
+    let first = bind_one(addr)?;
+    let addr = first.local_addr()?;
+    let mut sockets = Vec::with_capacity(cores.max(1));
+    sockets.push(first);
+    for _ in 1..cores {
+        sockets.push(bind_one(addr)?);
+    }
+    Ok(sockets)
+}
+
+/// Attaches [`PROGRAM`] to the reuseport group of `socket` (any of them).
+/// Every core in the group must then issue connection IDs that name it.
+/// Returns whether it's attached: never on other systems, and a failure
+/// is logged once and leaves the sockets unsteered, not broken.
+pub(crate) fn steer(socket: &UdpSocket) -> bool {
+    match attach(socket) {
+        Ok(attached) => attached,
+        Err(error) => {
+            tracing::info!(
+                addr = ?socket.local_addr().ok(),
+                %error,
+                "HTTP/3 connection-ID steering is off: the reuseport program didn't attach; \
+                 calls that land on another core are handed to their owner"
+            );
+            false
+        }
+    }
+}
+
+fn bind_one(addr: SocketAddr) -> io::Result<UdpSocket> {
+    let socket = socket2::Socket::new(
+        socket2::Domain::for_address(addr),
+        socket2::Type::DGRAM,
+        Some(socket2::Protocol::UDP),
+    )?;
+    #[cfg(unix)]
+    socket.set_reuse_port(true)?;
+    if addr.is_ipv6() {
+        // As `UdpSocket::bind` leaves it, so a `[::]` address also takes
+        // IPv4 where the system allows it.
+        let _ = socket.set_only_v6(false);
+    }
+    socket.bind(&addr.into())?;
+    Ok(socket.into())
+}
+
+/// Attaches [`PROGRAM`] to `socket`'s reuseport group. `Ok(false)` where the
+/// system has no such option.
+#[cfg(target_os = "linux")]
+// setsockopt with a pointer: neither std nor socket2 has this option.
+#[allow(unsafe_code)]
+fn attach(socket: &UdpSocket) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+
+    let mut filters: Vec<libc::sock_filter> = PROGRAM
+        .iter()
+        .map(|insn| libc::sock_filter {
+            code: insn.code,
+            jt: insn.jt,
+            jf: insn.jf,
+            k: insn.k,
+        })
+        .collect();
+    let program = libc::sock_fprog {
+        len: u16::try_from(filters.len()).expect("the program is 17 instructions"),
+        filter: filters.as_mut_ptr(),
+    };
+    // SAFETY: `program` points at `filters`, which outlives the call; the
+    // kernel copies the program and keeps no pointer to it.
+    let result = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_ATTACH_REUSEPORT_CBPF,
+            std::ptr::from_ref(&program).cast(),
+            std::mem::size_of::<libc::sock_fprog>() as libc::socklen_t,
+        )
+    };
+    if result == 0 {
+        Ok(true)
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn attach(_socket: &UdpSocket) -> io::Result<bool> {
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests;

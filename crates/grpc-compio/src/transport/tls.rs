@@ -112,7 +112,7 @@ pub(crate) type PeerCerts = Arc<Vec<CertificateDer<'static>>>;
 /// post-quantum key exchange. grpc-compio keeps it: it builds without the
 /// CMake toolchain that aws-lc-rs needs.
 #[allow(deprecated)]
-fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 

@@ -30,6 +30,8 @@ use super::transport::{
     CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Peer, Reset, StreamClosed,
 };
 use crate::codec::Chunk;
+use crate::routing::CoreId;
+use crate::transport::http3::cid;
 use crate::{Code, Status, rt};
 
 type SendHalf = RequestStream<SendStream<Chunk>, Chunk>;
@@ -57,11 +59,15 @@ fn unavailable(message: String) -> Status {
 
 /// Dials the endpoint over QUIC and starts HTTP/3 on the connection: on
 /// `port` when given (the one the server advertised), else on the
-/// endpoint's.
+/// endpoint's. With `steer`, the connection is steered to that server core:
+/// its first Initial names the core in its destination connection ID
+/// (`transport::http3::cid`), which a per-core server's reuseport program
+/// routes to the core. Cores past the layout's 65,536 aren't steered.
 pub(crate) async fn connect(
     endpoint: &Endpoint,
     address: Option<SocketAddr>,
     port: Option<u16>,
+    steer: Option<CoreId>,
 ) -> Result<Rc<dyn ClientTransport>, Status> {
     let uri = endpoint.uri();
     if !matches!(endpoint.target(), Target::Tcp) {
@@ -90,6 +96,7 @@ pub(crate) async fn connect(
     transport.keep_alive_interval(Some(keep_alive));
     let mut config = ClientConfig::new(Arc::new(crypto));
     config.transport_config(Arc::new(transport));
+    steer_initial(&mut config, steer);
 
     let mut addrs = match address {
         Some(address) => vec![address],
@@ -800,3 +807,15 @@ fn too_big(error: &StreamError) -> Status {
         _ => Status::internal(error.to_string()),
     }
 }
+
+/// Makes `config`'s connections start towards server core `steer`: their
+/// first Initial's destination connection ID names it.
+fn steer_initial(config: &mut ClientConfig, steer: Option<CoreId>) {
+    if let Some(core) = steer.and_then(|core| u16::try_from(core.get()).ok()) {
+        config.initial_dst_cid_provider(Arc::new(move || cid::initial_dcid(core)));
+    }
+}
+
+// The tests read the first Initial on a real UDP socket: compio only.
+#[cfg(all(test, not(compio_sim)))]
+mod tests;

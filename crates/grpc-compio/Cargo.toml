@@ -46,7 +46,7 @@ deflate = ["dep:flate2"]
 zstd = ["dep:zstd"]
 # gRPC over HTTP/3 (QUIC on compio-quic and h3, gRFC G2), with the
 # TLS of the `tls` feature.
-http3 = ["tls", "compio/h3", "compio/ring", "compio-dst/h3", "compio-dst/ring"]
+http3 = ["tls", "compio/h3", "compio/ring", "compio-dst/h3", "compio-dst/ring", "dep:quinn-proto"]
 
 [dependencies]
 base64.workspace = true
@@ -73,6 +73,8 @@ xxhash-rust.workspace = true
 rustls-native-certs = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
 zstd = { workspace = true, optional = true }
+# Under `http3`: quinn's `InvalidCid`, which compio-quic doesn't re-export.
+quinn-proto = { workspace = true, optional = true }
 
 # compio, or under `--cfg compio_sim` the same release with compio-sim's
 # hooks (compio-dst, whose libraries are still `compio` and `compio_io`).

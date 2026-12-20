@@ -4,3 +4,10 @@
 
 /// The ALPN protocol of HTTP/3.
 pub(crate) const ALPN: &[u8] = b"h3";
+
+// The server issues the IDs and the client steers its Initial with them;
+// a build with one side leaves the other side's half unused.
+#[cfg_attr(not(all(feature = "client", feature = "server")), allow(dead_code))]
+pub(crate) mod cid;
+#[cfg(feature = "server")]
+pub(crate) mod reuseport;

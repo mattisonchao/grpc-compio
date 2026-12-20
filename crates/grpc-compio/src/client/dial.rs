@@ -80,7 +80,7 @@ async fn dial_in(
     if endpoint.is_http3() {
         {
             let address = addresses.first().copied();
-            let transport = super::http3::connect(endpoint, address, None).await?;
+            let transport = super::http3::connect(endpoint, address, None, None).await?;
             return Ok(Dialed::new((transport, None), None, address));
         }
         // The simulator has no QUIC.
@@ -288,7 +288,12 @@ async fn try_http3(
     let key = endpoint.discovery_key()?;
     let port = with_cache(|cache| cache.http3_port(&key, rt::now()))?;
     let limit = (endpoint.connect_timeout_value() / 2).min(HTTP3_ATTEMPT);
-    match rt::timeout(limit, super::http3::connect(endpoint, address, Some(port))).await {
+    match rt::timeout(
+        limit,
+        super::http3::connect(endpoint, address, Some(port), None),
+    )
+    .await
+    {
         Ok(Ok(transport)) => {
             tracing::debug!(port, "connected over HTTP/3, as the server advertised");
             with_cache(|cache| cache.succeeded(&key));

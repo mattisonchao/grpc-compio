@@ -42,6 +42,9 @@ compio-dst = { version = "=0.19.2-dst.1", default-features = false, features = [
 compio-dst-io = { version = "=0.10.1-dst.1", features = ["compat"] }
 compio-sim = { version = "=0.2.1", default-features = false }
 fastrand = "2"
+# compio-quic's QUIC state machine, named only for `InvalidCid`, which
+# compio-quic doesn't re-export. Same version as compio-quic's.
+quinn-proto = { version = "0.11.19", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-channel = "0.3"
 futures-core = "0.3"

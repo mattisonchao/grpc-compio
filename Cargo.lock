@@ -1130,6 +1130,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "prost",
+ "quinn-proto",
  "rcgen",
  "rustls",
  "rustls-native-certs",

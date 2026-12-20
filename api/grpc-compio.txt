@@ -2521,6 +2521,7 @@ pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, 
 pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
 pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Layer) -> Self
@@ -2573,7 +2574,9 @@ pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) ->
 impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::server::bind_http3_per_core(core::net::socket_addr::SocketAddr, usize) -> core::result::Result<alloc::vec::Vec<std::net::udp::UdpSocket>, grpc_compio::transport::Error>
 pub fn grpc_compio::server::serve_per_core<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::server::serve_per_core_http3<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::server::serve_per_core_with<F, Fut>(usize, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::server::Router, grpc_compio::server::Listener)>>
 pub mod grpc_compio::service
 #[non_exhaustive] pub enum grpc_compio::service::CallType
@@ -2958,6 +2961,7 @@ pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, 
 pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
 pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Layer) -> Self
@@ -3010,7 +3014,9 @@ pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) ->
 impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::transport::server::bind_http3_per_core(core::net::socket_addr::SocketAddr, usize) -> core::result::Result<alloc::vec::Vec<std::net::udp::UdpSocket>, grpc_compio::transport::Error>
 pub fn grpc_compio::transport::server::serve_per_core<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::transport::server::serve_per_core_http3<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::transport::server::serve_per_core_with<F, Fut>(usize, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::server::Router, grpc_compio::server::Listener)>>
 #[non_exhaustive] pub enum grpc_compio::transport::Error
 pub grpc_compio::transport::Error::Accept(core::io::error::Error)
@@ -3238,6 +3244,7 @@ pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, 
 pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
 pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Layer) -> Self

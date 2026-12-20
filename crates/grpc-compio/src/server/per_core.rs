@@ -226,6 +226,109 @@ where
     })
 }
 
+/// [`serve_per_core`] with HTTP/3 too: every core serves h2 on its TCP socket
+/// and HTTP/3 on its UDP socket, both on `addr`'s port, with the routers
+/// `factory` builds (they need a
+/// [`tls_config`](crate::server::Server::tls_config)). h2 responses
+/// advertise HTTP/3 with `alt-svc`.
+///
+/// On Linux, HTTP/3 connection IDs name the core that issued them and a
+/// classic BPF program on the UDP sockets sends each datagram to that core
+/// (see [`bind_http3_per_core`](crate::server::bind_http3_per_core)), so an
+/// HTTP/3 connection survives its client's address changing, and a steering
+/// client can pick its core. Turn it off with
+/// [`http3_steering(false)`](crate::server::Server::http3_steering) on the
+/// routers; the program is attached only when every core keeps it on.
+#[cfg(feature = "http3")]
+pub fn serve_per_core_http3<F>(
+    cores: usize,
+    addr: SocketAddr,
+    factory: F,
+) -> Result<PerCoreServer, Error>
+where
+    F: Fn(Core) -> Router + Send + Sync + 'static,
+{
+    assert!(cores > 0, "at least one core");
+    let mut group = core_group(cores);
+    let first = reuse_port_socket(addr).map_err(|source| Error::Bind { addr, source })?;
+    let local_addr = first.local_addr().map_err(Error::Io)?;
+    let mut listeners = vec![first];
+    for _ in 1..cores {
+        listeners.push(reuse_port_socket(local_addr).map_err(|source| Error::Bind {
+            addr: local_addr,
+            source,
+        })?);
+    }
+    let udp = crate::transport::http3::reuseport::bind(local_addr, cores).map_err(|source| {
+        Error::Bind {
+            addr: local_addr,
+            source,
+        }
+    })?;
+    let steering = Arc::new(SteeringVotes {
+        socket: udp[0].try_clone().map_err(Error::Io)?,
+        votes: std::sync::atomic::AtomicUsize::new(0),
+        cores,
+    });
+    let factory = Arc::new(factory);
+    let shutdown = Arc::new(Shutdown::default());
+    let finished = Arc::new(Finished::new(cores));
+    let mut threads = Vec::with_capacity(cores);
+    for (index, (listener, socket)) in listeners.into_iter().zip(udp).enumerate() {
+        let factory = factory.clone();
+        let shutdown = shutdown.clone();
+        let steering = steering.clone();
+        let core = group.next().expect("a core per socket");
+        let done = Done::new(&finished);
+        let thread = thread::Builder::new()
+            .name(core_name(index))
+            .spawn(move || {
+                done.record(crate::rt::block_on(async move {
+                    let id = core.id();
+                    let mut router = factory(core);
+                    router.config.http3_core = Some(id);
+                    if router.config.http3_steering {
+                        steering.vote();
+                    }
+                    let listener = Listener::from_std(listener)?.with_tcp(router.config.tcp);
+                    router
+                        .serve_with_http3_listeners(listener, socket, shutdown.wait())
+                        .await
+                }));
+            })
+            .map_err(Error::Io)?;
+        threads.push(thread);
+    }
+    Ok(PerCoreServer {
+        local_addr: Some(local_addr),
+        shutdown,
+        threads,
+        finished,
+    })
+}
+
+/// Attaches the steering program once every core's router has steering on:
+/// with a core issuing random connection IDs, the program could send that
+/// core's datagrams elsewhere.
+#[cfg(feature = "http3")]
+#[derive(Debug)]
+struct SteeringVotes {
+    /// One of the group's UDP sockets.
+    socket: std::net::UdpSocket,
+    // Counted across the core threads, once each at start.
+    votes: std::sync::atomic::AtomicUsize,
+    cores: usize,
+}
+
+#[cfg(feature = "http3")]
+impl SteeringVotes {
+    fn vote(&self) {
+        if self.votes.fetch_add(1, Ordering::AcqRel) + 1 == self.cores {
+            crate::transport::http3::reuseport::steer(&self.socket);
+        }
+    }
+}
+
 /// Starts `cores` server threads, each running its own compio runtime and
 /// serving the router and listener that `factory` makes for it, on its
 /// core: for listeners of your own on every core, such as
