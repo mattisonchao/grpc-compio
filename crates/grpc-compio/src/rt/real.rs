@@ -78,14 +78,49 @@ pub fn now() -> Instant {
     Instant::now()
 }
 
-/// Completes after `duration`.
-pub async fn sleep(duration: Duration) {
-    compio::time::sleep(duration).await;
+/// A deadline at least this far off means "never" (it is what
+/// `Duration::MAX` timeouts become): no timer is armed for it.
+const NEVER: Duration = Duration::from_secs(50 * 365 * 24 * 60 * 60);
+
+/// What to arm for `deadline`, seen at `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Arm {
+    /// Nothing: the deadline never comes.
+    Never,
+    /// A timer for this instant, at most [`LONGEST_TIMER`](crate::util::LONGEST_TIMER) after `now`; the
+    /// deadline itself when it is that close.
+    Until(Instant),
 }
 
-/// Completes at `deadline` (at once if it has passed).
+fn arm(now: Instant, deadline: Instant) -> Arm {
+    match deadline.checked_duration_since(now) {
+        Some(left) if left >= NEVER => Arm::Never,
+        Some(left) if left > crate::util::LONGEST_TIMER => {
+            Arm::Until(now + crate::util::LONGEST_TIMER)
+        }
+        _ => Arm::Until(deadline),
+    }
+}
+
+/// Completes after `duration`; never, for a duration of 50 years or more.
+pub async fn sleep(duration: Duration) {
+    sleep_until(crate::util::later(now(), duration)).await;
+}
+
+/// Completes at `deadline` (at once if it has passed); never, for a
+/// deadline 50 years or more off.
 pub async fn sleep_until(deadline: Instant) {
-    compio::time::sleep_until(deadline).await;
+    loop {
+        match arm(now(), deadline) {
+            Arm::Never => std::future::pending::<()>().await,
+            Arm::Until(step) => {
+                compio::time::sleep_until(step).await;
+                if step >= deadline {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// `future`'s output, or [`Elapsed`] if `duration` passes first.
@@ -93,11 +128,19 @@ pub async fn timeout<F: Future>(duration: Duration, future: F) -> Result<F::Outp
     timeout_at(crate::util::later(now(), duration), future).await
 }
 
-/// `future`'s output, or [`Elapsed`] if `deadline` comes first.
+/// `future`'s output, or [`Elapsed`] if `deadline` comes first. A deadline
+/// 50 years or more off never comes.
 pub async fn timeout_at<F: Future>(deadline: Instant, future: F) -> Result<F::Output, Elapsed> {
-    match compio::time::timeout_at(deadline, future).await {
-        Ok(output) => Ok(output),
-        Err(_) => Err(Elapsed),
+    let mut future = std::pin::pin!(future);
+    loop {
+        match arm(now(), deadline) {
+            Arm::Never => return Ok(future.await),
+            Arm::Until(step) => match compio::time::timeout_at(step, future.as_mut()).await {
+                Ok(output) => return Ok(output),
+                Err(_) if step >= deadline => return Err(Elapsed),
+                Err(_) => {}
+            },
+        }
     }
 }
 
@@ -477,6 +520,43 @@ mod tests {
         // Both halves of the range show up.
         assert!(draws.iter().any(|&x| x >> 63 == 1));
         assert!(draws.iter().any(|&x| x >> 63 == 0));
+    }
+
+    #[test]
+    fn far_deadlines_arm_a_year_at_most_and_never_none() {
+        let t0 = Instant::now();
+        let year = crate::util::LONGEST_TIMER;
+        let soon = t0 + Duration::from_secs(1);
+        assert_eq!(arm(t0, soon), Arm::Until(soon));
+        assert_eq!(arm(soon, t0), Arm::Until(t0), "a passed deadline");
+        assert_eq!(arm(t0, t0 + year), Arm::Until(t0 + year));
+        assert_eq!(arm(t0, t0 + 2 * year), Arm::Until(t0 + year));
+        assert_eq!(arm(t0, t0 + NEVER), Arm::Never);
+        assert_eq!(arm(t0, crate::util::later(t0, Duration::MAX)), Arm::Never);
+    }
+
+    // `Duration::MAX` once reached compio's timer, which macOS's kqueue
+    // rejects (EINVAL, a panic in compio): no timer is armed for "never",
+    // and none longer than a year.
+    #[test]
+    fn duration_max_sleeps_and_timeouts_never_come() {
+        super::super::test(|| async {
+            let short = Duration::from_millis(10);
+            assert_eq!(timeout(Duration::MAX, async { 7 }).await, Ok(7));
+            let never = crate::util::later(now(), Duration::MAX);
+            assert_eq!(timeout_at(never, async { 8 }).await, Ok(8));
+            assert_eq!(timeout(short, sleep(Duration::MAX)).await, Err(Elapsed));
+            assert_eq!(timeout(short, sleep_until(never)).await, Err(Elapsed));
+            // Far, but not never: armed a year at a time.
+            let two_years = 2 * crate::util::LONGEST_TIMER;
+            assert_eq!(timeout(two_years, async { 9 }).await, Ok(9));
+            assert_eq!(timeout(short, sleep(two_years)).await, Err(Elapsed));
+            assert_eq!(
+                timeout(two_years, sleep(short)).await,
+                Ok(()),
+                "a near sleep inside a far timeout"
+            );
+        });
     }
 
     #[test]

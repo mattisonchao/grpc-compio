@@ -42,6 +42,12 @@ pub(crate) mod base64 {
     }
 }
 
+/// The longest timer handed to compio (or quinn) at once. Kernel timers have
+/// limits of their own (macOS's kqueue rejects a century with `EINVAL`), so
+/// `rt` reaches a later deadline in steps of at most this.
+pub(crate) const LONGEST_TIMER: std::time::Duration =
+    std::time::Duration::from_secs(365 * 24 * 60 * 60);
+
 /// How far off [`later`] puts a time that overflows the clock: a century,
 /// which no timer reaches.
 const NEVER: std::time::Duration = std::time::Duration::from_secs(100 * 365 * 24 * 60 * 60);

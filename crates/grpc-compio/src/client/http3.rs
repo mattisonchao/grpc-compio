@@ -93,7 +93,8 @@ pub(crate) async fn connect(
     let keep_alive = endpoint
         .keep_alive()
         .map_or(DEFAULT_KEEP_ALIVE, |keep_alive| keep_alive.interval);
-    transport.keep_alive_interval(Some(keep_alive));
+    // quinn arms its own timer for it: keep it within what timers take.
+    transport.keep_alive_interval(Some(keep_alive.min(crate::util::LONGEST_TIMER)));
     let mut config = ClientConfig::new(Arc::new(crypto));
     config.transport_config(Arc::new(transport));
     steer_initial(&mut config, steer);

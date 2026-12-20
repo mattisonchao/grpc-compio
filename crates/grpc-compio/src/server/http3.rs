@@ -369,7 +369,8 @@ fn quic_config(config: &Config) -> Result<ServerConfig, Error> {
         transport.max_concurrent_bidi_streams(VarInt::from_u32(max));
     }
     if let Some(interval) = config.keepalive_interval {
-        transport.keep_alive_interval(Some(interval));
+        // quinn arms its own timer for it: keep it within what timers take.
+        transport.keep_alive_interval(Some(interval.min(crate::util::LONGEST_TIMER)));
     }
     let mut quic = ServerConfig::with_crypto(Arc::new(crypto));
     quic.transport_config(Arc::new(transport));
