@@ -693,6 +693,8 @@ async fn run_h2<I>(
     let mut ended = Vec::new();
     let mut goaway_seen = false;
     let mut drain_seen = false;
+    // The GOAWAY wasn't acknowledged in time: close once no streams are left.
+    let mut close_when_idle = false;
     let mut timer = pin!(timer_at(None));
     let mut armed = None;
 
@@ -892,11 +894,28 @@ async fn run_h2<I>(
                         connection.abrupt_shutdown(h2::Reason::ENHANCE_YOUR_CALM);
                         progressed = true;
                     }
+                    conn::Action::CloseWhenIdle => {
+                        close_when_idle = true;
+                        progressed = true;
+                    }
                     conn::Action::Close(reason) => {
                         tracing::debug!(%reason, "connection closed");
                         return Poll::Ready(());
                     }
                 }
+            }
+            // h2's graceful GOAWAY waits for the client's PING ACK before it
+            // sends the final GOAWAY; a client that never answers would keep
+            // the connection, and a graceful stop, waiting forever. Past
+            // that wait, the connection ends once its last stream has: h2
+            // wakes this task as streams end.
+            if close_when_idle && !connection.has_streams() {
+                close_when_idle = false;
+                tracing::debug!("GOAWAY not acknowledged: closing the idle connection");
+                // The final GOAWAY; h2 closes once it is out.
+                connection.abrupt_shutdown(h2::Reason::NO_ERROR);
+                state.handle(conn::Event::FinalGoAwaySent, now, &mut actions);
+                progressed = true;
             }
             let waiting = queue.as_ref().and_then(CallQueue::poll_timeout);
             let deadline = [state.poll_timeout(), waiting].into_iter().flatten().min();

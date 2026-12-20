@@ -251,6 +251,7 @@ fn keepalive_pings_go_on_while_draining() {
         h.event(Event::ShutdownRequested),
         [Action::GoAway(DrainReason::Shutdown)]
     );
+    assert_eq!(h.tick(secs(1)), [Action::CloseWhenIdle]);
     assert_eq!(h.tick(secs(10)), [Action::SendPing]);
     assert_eq!(
         h.tick(secs(13)),
@@ -290,6 +291,9 @@ fn idle_connection_drains() {
     assert_eq!(h.tick(secs(30)), [Action::GoAway(DrainReason::Idle)]);
     assert_eq!(h.state.phase(), Phase::Draining);
     assert_eq!(h.state.drain_reason(), Some(DrainReason::Idle));
+    // Unacknowledged, the GOAWAY stops waiting for the client.
+    assert_eq!(h.timeout(), Some(secs(31)));
+    assert_eq!(h.tick(secs(31)), [Action::CloseWhenIdle]);
     // Drains once.
     assert_eq!(h.timeout(), None);
     assert_eq!(h.tick(secs(1000)), []);
@@ -343,7 +347,10 @@ fn reads_do_not_keep_an_idle_connection_open() {
         h.advance(secs(t));
         seen.extend(h.event(Event::Read(h.at(secs(t)))));
     }
-    assert_eq!(seen, [Action::GoAway(DrainReason::Idle)]);
+    assert_eq!(
+        seen,
+        [Action::GoAway(DrainReason::Idle), Action::CloseWhenIdle]
+    );
 }
 
 // Age and grace.
@@ -362,6 +369,9 @@ fn old_connection_drains_and_waits_for_its_calls() {
     h.event(Event::CallOpened);
     assert_eq!(h.timeout(), Some(secs(60)));
     assert_eq!(h.tick(secs(60)), [Action::GoAway(DrainReason::Age)]);
+    // Unacknowledged, the GOAWAY stops waiting for the client.
+    assert_eq!(h.timeout(), Some(secs(61)));
+    assert_eq!(h.tick(secs(61)), [Action::CloseWhenIdle]);
     // Without a grace, the calls take as long as they need.
     assert_eq!(h.timeout(), None);
     assert_eq!(h.tick(secs(100_000)), []);
@@ -376,6 +386,7 @@ fn age_grace_closes_after_the_drain() {
         h.run_until(secs(100)),
         [
             (secs(60), Action::GoAway(DrainReason::Age)),
+            (secs(61), Action::CloseWhenIdle),
             (secs(65), Action::Close(CloseReason::AgeGraceExpired)),
         ]
     );
@@ -413,6 +424,7 @@ fn age_grace_applies_when_already_draining() {
     );
     // The age passes during the drain: no second GOAWAY, but the grace
     // still bounds the calls.
+    assert_eq!(h.tick(secs(11)), [Action::CloseWhenIdle]);
     assert_eq!(h.tick(secs(60)), []);
     assert_eq!(
         h.tick(secs(65)),
@@ -428,7 +440,7 @@ fn age_and_idle_due_together_drain_once() {
         ..age(60, None)
     });
     assert_eq!(h.tick(secs(60)), [Action::GoAway(DrainReason::Age)]);
-    assert_eq!(h.timeout(), None);
+    assert_eq!(h.timeout(), Some(secs(61)));
 }
 
 #[test]
@@ -441,6 +453,7 @@ fn idle_drain_is_still_bounded_by_the_age_grace() {
         h.run_until(secs(100)),
         [
             (secs(10), Action::GoAway(DrainReason::Idle)),
+            (secs(11), Action::CloseWhenIdle),
             // HTTP/2 has not finished the drain by the age: the grace
             // still closes it.
             (secs(65), Action::Close(CloseReason::AgeGraceExpired)),
@@ -552,6 +565,7 @@ fn every_limit_at_once() {
         rest,
         [
             (secs(75), Action::GoAway(DrainReason::Idle)),
+            (secs(76), Action::CloseWhenIdle),
             (secs(110), Action::Close(CloseReason::AgeGraceExpired)),
         ]
     );
@@ -580,8 +594,15 @@ fn a_requested_drain_goes_away_and_waits_for_the_calls() {
         [Action::GoAway(DrainReason::Requested)]
     );
     assert_eq!(h.state.drain_reason(), Some(DrainReason::Requested));
-    assert_eq!(h.state.poll_timeout(), None, "no grace: no deadline");
+    // No grace: only the wait for the GOAWAY's acknowledgement.
+    assert_eq!(h.timeout(), Some(GOAWAY_ACK_WAIT));
     assert_eq!(h.event(Event::DrainRequested(None)), []);
+    assert_eq!(h.state.phase(), Phase::Draining);
+    // The open call has no deadline: past the wait, the connection closes
+    // only once its streams are gone, which the driver checks.
+    assert_eq!(h.tick(GOAWAY_ACK_WAIT), [Action::CloseWhenIdle]);
+    assert_eq!(h.timeout(), None, "no grace: no deadline for the calls");
+    assert_eq!(h.tick(secs(100_000)), []);
     assert_eq!(h.state.phase(), Phase::Draining);
 }
 
@@ -593,6 +614,8 @@ fn a_requested_drain_closes_when_its_grace_ends() {
         h.event(Event::DrainRequested(Some(secs(10)))),
         [Action::GoAway(DrainReason::Requested)]
     );
+    assert_eq!(h.state.poll_timeout(), Some(h.at(GOAWAY_ACK_WAIT)));
+    assert_eq!(h.tick(GOAWAY_ACK_WAIT), [Action::CloseWhenIdle]);
     assert_eq!(h.state.poll_timeout(), Some(h.at(secs(10))));
     // A shorter grace later wins; a longer one doesn't.
     h.now = h.at(secs(1));
@@ -619,6 +642,82 @@ fn a_shutdown_drain_can_be_cut_short_by_a_requested_grace() {
     assert_eq!(
         h.tick(secs(2)),
         [Action::Close(CloseReason::DrainGraceExpired)]
+    );
+}
+
+// --- The GOAWAY's acknowledgement --------------------------------------------
+
+#[test]
+fn an_unacknowledged_goaway_closes_an_idle_connection() {
+    let mut h = Harness::serving(limits());
+    assert_eq!(
+        h.event(Event::ShutdownRequested),
+        [Action::GoAway(DrainReason::Shutdown)]
+    );
+    assert_eq!(h.timeout(), Some(GOAWAY_ACK_WAIT));
+    assert_eq!(h.tick(GOAWAY_ACK_WAIT - ms(1)), []);
+    assert_eq!(h.tick(GOAWAY_ACK_WAIT), [Action::CloseWhenIdle]);
+    assert_eq!(h.timeout(), None, "waits for the driver");
+    // The driver sent the final GOAWAY: closed when it's out, or soon.
+    assert_eq!(h.event(Event::FinalGoAwaySent), []);
+    assert_eq!(h.timeout(), Some(GOAWAY_ACK_WAIT * 2));
+    assert_eq!(h.event(Event::FinalGoAwaySent), [], "once");
+    assert_eq!(h.timeout(), Some(GOAWAY_ACK_WAIT * 2));
+    assert_eq!(
+        h.tick(GOAWAY_ACK_WAIT * 2),
+        [Action::Close(CloseReason::GoAwayNotSent)]
+    );
+    assert_eq!(h.state.phase(), Phase::Closed);
+}
+
+#[test]
+fn the_final_goaway_out_ends_the_connection() {
+    let mut h = Harness::serving(limits());
+    h.event(Event::DrainRequested(None));
+    assert_eq!(h.tick(GOAWAY_ACK_WAIT), [Action::CloseWhenIdle]);
+    h.event(Event::FinalGoAwaySent);
+    assert_eq!(h.event(Event::Ended), []);
+    assert_eq!(h.state.phase(), Phase::Closed);
+    assert_eq!(h.timeout(), None);
+}
+
+#[test]
+fn every_graceful_drain_waits_for_its_acknowledgement_once() {
+    for (event, reason) in [
+        (Event::ShutdownRequested, DrainReason::Shutdown),
+        (Event::DrainRequested(None), DrainReason::Requested),
+    ] {
+        let mut h = Harness::serving(limits());
+        h.event(Event::CallOpened);
+        assert_eq!(h.event(event), [Action::GoAway(reason)]);
+        // A second drain doesn't restart the wait.
+        h.advance(ms(500));
+        assert_eq!(h.event(Event::ShutdownRequested), []);
+        assert_eq!(h.timeout(), Some(GOAWAY_ACK_WAIT));
+        // The calls in flight keep running: closing waits for them, with
+        // no deadline of its own.
+        assert_eq!(h.tick(GOAWAY_ACK_WAIT), [Action::CloseWhenIdle]);
+        assert_eq!(h.timeout(), None);
+        assert_eq!(h.tick(secs(100_000)), []);
+        assert_eq!(h.state.phase(), Phase::Draining);
+    }
+}
+
+#[test]
+fn too_many_pings_closes_without_the_acknowledgement_wait() {
+    let mut h = Harness::serving(policy(300, false));
+    let mut seen = Vec::new();
+    for n in 0..4 {
+        h.advance(secs(n));
+        seen.extend(h.event(Event::PingReceived { calls_open: false }));
+    }
+    assert_eq!(seen, [Action::TooManyPings]);
+    assert_eq!(
+        h.run_until(secs(100)),
+        [(
+            secs(3) + CALM_GRACE,
+            Action::Close(CloseReason::TooManyPings)
+        )]
     );
 }
 
@@ -728,10 +827,11 @@ fn pings_count_while_draining_and_once_too_many() {
         h.event(Event::ShutdownRequested),
         [Action::GoAway(DrainReason::Shutdown)]
     );
+    // Within the wait for the GOAWAY's acknowledgement.
     for i in 0..3 {
-        assert_eq!(ping(&mut h, secs(i), true), []);
+        assert_eq!(ping(&mut h, ms(100 * i), true), []);
     }
-    assert_eq!(ping(&mut h, secs(3), true), [Action::TooManyPings]);
+    assert_eq!(ping(&mut h, ms(300), true), [Action::TooManyPings]);
     // Already going: more pings change nothing.
-    assert_eq!(ping(&mut h, secs(3), true), []);
+    assert_eq!(ping(&mut h, ms(300), true), []);
 }

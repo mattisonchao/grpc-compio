@@ -13,7 +13,10 @@
 //!    `max_connection_idle` and `max_connection_age` end this phase.
 //! 3. **Draining**: GOAWAY was sent (HTTP/2 stops taking new streams after
 //!    it); the calls in flight finish. When the connection was too old, the
-//!    age grace limits how long they get.
+//!    age grace limits how long they get. The client has
+//!    [`GOAWAY_ACK_WAIT`] to acknowledge the GOAWAY; past it, the
+//!    connection closes as soon as it has no streams, whether the client
+//!    answers or not.
 //! 4. **Closed**: nothing more happens; the driver drops the connection.
 
 use std::time::{Duration, Instant};
@@ -49,6 +52,13 @@ const MAX_PING_STRIKES: u32 = 2;
 
 /// How long a connection sent GOAWAY for too many pings has to close.
 const CALM_GRACE: Duration = Duration::from_secs(1);
+
+/// How long a graceful GOAWAY waits for the client to acknowledge it (the
+/// PING that follows it), after which no new stream can still be on its
+/// way. Past it the server stops waiting: once the connection has no
+/// streams, it sends the final GOAWAY and closes. It also bounds sending
+/// that final GOAWAY to a client that doesn't read.
+pub(crate) const GOAWAY_ACK_WAIT: Duration = Duration::from_secs(1);
 
 /// The limits one connection runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +102,9 @@ pub(crate) enum Event {
     /// The connection must drain (its configuration was replaced), its
     /// calls getting at most this long when limited.
     DrainRequested(Option<Duration>),
+    /// The driver sent the final GOAWAY, the connection having no streams
+    /// left: it closes once that is out.
+    FinalGoAwaySent,
     /// The deadline from [`ConnState::poll_timeout`] may have passed.
     Timer,
     /// The connection ended on its own (the client closed it, it failed, or
@@ -109,6 +122,9 @@ pub(crate) enum Action {
     /// The client pings too often: GOAWAY ENHANCE_YOUR_CALM
     /// ("too_many_pings"), and close.
     TooManyPings,
+    /// The client hasn't acknowledged the GOAWAY in time: once the
+    /// connection has no streams, send the final GOAWAY and close.
+    CloseWhenIdle,
     /// Close the connection now.
     Close(CloseReason),
 }
@@ -140,6 +156,8 @@ pub(crate) enum CloseReason {
     DrainedBeforeHandshake,
     #[error("the client pinged too often")]
     TooManyPings,
+    #[error("the final GOAWAY could not be sent in time")]
+    GoAwayNotSent,
 }
 
 /// Where the connection is in its life.
@@ -198,6 +216,11 @@ pub(crate) struct ConnState {
     ping_strikes: u32,
     /// After GOAWAY for too many pings, when to close regardless.
     calm_deadline: Option<Instant>,
+    /// After a graceful GOAWAY, when to stop waiting for the client's
+    /// acknowledgement.
+    goaway_ack_deadline: Option<Instant>,
+    /// After the final GOAWAY, when to close if it isn't out yet.
+    final_deadline: Option<Instant>,
 }
 
 impl ConnState {
@@ -218,6 +241,8 @@ impl ConnState {
             last_ping: None,
             ping_strikes: 0,
             calm_deadline: None,
+            goaway_ack_deadline: None,
+            final_deadline: None,
         }
     }
 
@@ -283,7 +308,7 @@ impl ConnState {
                 Phase::Handshaking => {
                     return self.close(CloseReason::ShutdownBeforeHandshake, out);
                 }
-                Phase::Serving => self.drain(DrainReason::Shutdown, out),
+                Phase::Serving => self.drain(DrainReason::Shutdown, now, out),
                 Phase::Draining | Phase::Closed => {}
             },
             Event::DrainRequested(grace) => match self.phase {
@@ -295,10 +320,15 @@ impl ConnState {
                         let end = now + grace;
                         self.drain_deadline = Some(self.drain_deadline.map_or(end, |d| d.min(end)));
                     }
-                    self.drain(DrainReason::Requested, out);
+                    self.drain(DrainReason::Requested, now, out);
                 }
                 Phase::Closed => {}
             },
+            Event::FinalGoAwaySent => {
+                if self.phase == Phase::Draining && self.final_deadline.is_none() {
+                    self.final_deadline = Some(now + GOAWAY_ACK_WAIT);
+                }
+            }
             Event::Timer => {}
             Event::Ended => {
                 self.phase = Phase::Closed;
@@ -320,6 +350,8 @@ impl ConnState {
                 self.grace_deadline,
                 self.drain_deadline,
                 self.calm_deadline,
+                self.goaway_ack_deadline,
+                self.final_deadline,
             ]
             .into_iter()
             .flatten()
@@ -369,6 +401,17 @@ impl ConnState {
         {
             return self.close(CloseReason::DrainGraceExpired, out);
         }
+        if let Some(end) = self.final_deadline
+            && now >= end
+        {
+            return self.close(CloseReason::GoAwayNotSent, out);
+        }
+        if let Some(ack) = self.goaway_ack_deadline
+            && now >= ack
+        {
+            self.goaway_ack_deadline = None;
+            out.push(Action::CloseWhenIdle);
+        }
         if let Some(calm) = self.calm_deadline
             && now >= calm
         {
@@ -385,12 +428,12 @@ impl ConnState {
             self.age_deadline = None;
             // The grace runs even when something else started the drain.
             self.grace_deadline = self.limits.age_grace.map(|grace| now + grace);
-            self.drain(DrainReason::Age, out);
+            self.drain(DrainReason::Age, now, out);
         }
         if let Some(idle) = self.idle_deadline()
             && now >= idle
         {
-            self.drain(DrainReason::Idle, out);
+            self.drain(DrainReason::Idle, now, out);
         }
     }
 
@@ -425,13 +468,14 @@ impl ConnState {
         out.push(Action::TooManyPings);
     }
 
-    fn drain(&mut self, reason: DrainReason, out: &mut Vec<Action>) {
+    fn drain(&mut self, reason: DrainReason, now: Instant, out: &mut Vec<Action>) {
         self.idle_armed = false;
         if self.phase != Phase::Serving {
             return;
         }
         self.phase = Phase::Draining;
         self.drain_reason = Some(reason);
+        self.goaway_ack_deadline = Some(now + GOAWAY_ACK_WAIT);
         out.push(Action::GoAway(reason));
     }
 

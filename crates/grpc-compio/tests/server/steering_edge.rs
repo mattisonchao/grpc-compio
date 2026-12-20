@@ -561,8 +561,8 @@ fn http2_without_connect_is_served_unchanged() {
             .expect("the server answers the preface")
             .unwrap();
         assert_eq!(frame[3], 0x04, "not a SETTINGS frame: {frame:?}");
-        // Held open, a silent HTTP/2 connection stalls the stop: see
-        // a_silent_http2_connection_does_not_stall_the_stop.
+        // Dropped first: held, it would keep the stop waiting a second for
+        // its GOAWAY to be acknowledged.
         drop(stream);
         cluster.stop().await;
     });
@@ -763,11 +763,6 @@ fn a_steered_connection_without_a_preface_does_not_stall_the_stop() {
     });
 }
 
-/// The cause of the stalls below, found in the server and in h2.
-const STALLS: &str = "server: a graceful stop sends h2's graceful GOAWAY, which waits for \
-                      the client's PING ACK before closing, and the stop sets no drain \
-                      deadline, so a client that never ACKs holds it forever";
-
 /// A live HTTP/2 connection with no streams lets a graceful stop finish
 /// when its client answers the GOAWAY's PING.
 #[test]
@@ -780,11 +775,10 @@ fn a_client_that_answers_pings_lets_the_stop_finish() {
 
 /// A live HTTP/2 connection with no streams whose client goes silent after
 /// the preface, without acknowledging the server's SETTINGS, doesn't hold
-/// up a graceful stop: it has no calls to finish.
+/// up a graceful stop for long: it has no calls to finish, and once the
+/// GOAWAY goes unacknowledged for a second, the server closes it.
 #[test]
-#[ignore = "server: a graceful stop waits forever for the PING ACK of a client that never reads (see STALLS)"]
 fn a_silent_http2_connection_does_not_stall_the_stop() {
-    let _ = STALLS;
     rt::test(|| async {
         let cluster = Cluster::hashed(2, plain).await;
         stop_with_raw_h2(cluster, Peer::Silent).await;
@@ -794,7 +788,6 @@ fn a_silent_http2_connection_does_not_stall_the_stop() {
 /// The same, with the server's SETTINGS acknowledged before the client
 /// goes silent.
 #[test]
-#[ignore = "server: a graceful stop waits forever for the PING ACK of a client that never reads (see STALLS)"]
 fn a_silent_http2_connection_that_acked_settings_does_not_stall_the_stop() {
     rt::test(|| async {
         let cluster = Cluster::hashed(2, plain).await;
@@ -805,7 +798,6 @@ fn a_silent_http2_connection_that_acked_settings_does_not_stall_the_stop() {
 /// The same with a client that reads everything the server sends, so no
 /// write of the server's can block, but answers no PING.
 #[test]
-#[ignore = "server: a graceful stop waits forever for a PING ACK that a reading client never sends (see STALLS)"]
 fn a_client_that_reads_but_ignores_pings_does_not_stall_the_stop() {
     rt::test(|| async {
         let cluster = Cluster::hashed(2, plain).await;
@@ -813,14 +805,156 @@ fn a_client_that_reads_but_ignores_pings_does_not_stall_the_stop() {
     });
 }
 
-/// Not steering's doing: a server without `route_by`, which never parses
-/// CONNECT, stalls the same way.
+/// Graceful stops in general, not steering: a plain server without
+/// `route_by`, which never parses CONNECT, isn't held up either.
 #[test]
-#[ignore = "server: the same stall without route_by or CONNECT: graceful shutdown in general (see STALLS)"]
 fn a_silent_http2_connection_does_not_stall_a_server_without_routing() {
     rt::test(|| async {
         let cluster = Cluster::start_unrouted(2).await;
         stop_with_raw_h2(cluster, Peer::Silent).await;
+    });
+}
+
+/// A connection that drops every PING the server sends before HTTP/2 sees
+/// it, so the client never acknowledges one, the GOAWAY's included.
+struct NoPings {
+    io: rt::TcpStream,
+    /// Read, not yet split into whole frames.
+    raw: Vec<u8>,
+    /// Whole frames to hand out, and how much of them was.
+    ready: Vec<u8>,
+    at: usize,
+}
+
+impl NoPings {
+    fn new(io: rt::TcpStream) -> Self {
+        NoPings {
+            io,
+            raw: Vec::new(),
+            ready: Vec::new(),
+            at: 0,
+        }
+    }
+}
+
+impl AsyncRead for NoPings {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        loop {
+            if this.at < this.ready.len() {
+                let n = (this.ready.len() - this.at).min(buf.remaining());
+                buf.put_slice(&this.ready[this.at..this.at + n]);
+                this.at += n;
+                return Poll::Ready(Ok(()));
+            }
+            this.ready.clear();
+            this.at = 0;
+            while this.raw.len() >= 9 {
+                let len = usize::from(this.raw[0]) << 16
+                    | usize::from(this.raw[1]) << 8
+                    | usize::from(this.raw[2]);
+                if this.raw.len() < 9 + len {
+                    break;
+                }
+                let frame: Vec<u8> = this.raw.drain(..9 + len).collect();
+                // A PING that isn't an ACK.
+                if !(frame[3] == 0x06 && frame[4] & 0x01 == 0) {
+                    this.ready.extend_from_slice(&frame);
+                }
+            }
+            if !this.ready.is_empty() {
+                continue;
+            }
+            let mut chunk = [0u8; 4096];
+            let mut read = ReadBuf::new(&mut chunk);
+            ready!(Pin::new(&mut this.io).poll_read(cx, &mut read))?;
+            if read.filled().is_empty() {
+                return Poll::Ready(Ok(()));
+            }
+            this.raw.extend_from_slice(read.filled());
+        }
+    }
+}
+
+impl AsyncWrite for NoPings {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+/// Sends `value` on an Echo call and waits for its echo.
+async fn echo(body: &mut h2::SendStream<Bytes>, answers: &mut h2::RecvStream, value: i64) {
+    body.send_data(framed_msg(&msg(value)), false).unwrap();
+    let answer = rt::timeout(Duration::from_secs(5), answers.data())
+        .await
+        .expect("an echo")
+        .unwrap()
+        .unwrap();
+    assert!(answer.len() > 5, "{answer:?}");
+}
+
+/// The bound is only on waiting for the GOAWAY's acknowledgement: a call
+/// still running when a client that never acknowledges it is told to go
+/// away runs on, for as long as it needs, and the stop ends once it has.
+#[test]
+fn a_call_in_flight_outlives_the_acknowledgement_wait() {
+    rt::test(|| async {
+        let cluster = Cluster::start_unrouted(2).await;
+        let io = rt::TcpStream::connect(cluster.addrs[0]).await.unwrap();
+        let send = h2_on(NoPings::new(io)).await;
+        let mut send = send.ready().await.unwrap();
+        let (response, mut body) = send
+            .send_request(request("/test.Shard/Echo", &[]), false)
+            .unwrap();
+        let response = rt::timeout(Duration::from_secs(5), response)
+            .await
+            .expect("response headers")
+            .unwrap();
+        let mut answers = response.into_body();
+        echo(&mut body, &mut answers, 1).await;
+
+        let stopped = std::rc::Rc::new(std::cell::Cell::new(false));
+        let stopping = {
+            let stopped = stopped.clone();
+            rt::spawn(async move {
+                cluster.stop().await;
+                stopped.set(true);
+            })
+        };
+        // Well past the wait for the acknowledgement: the call goes on.
+        rt::sleep(Duration::from_millis(2500)).await;
+        assert!(!stopped.get(), "the stop cut a call in flight short");
+        echo(&mut body, &mut answers, 2).await;
+        // The call ends, and with it the stop.
+        body.send_data(Bytes::new(), true).unwrap();
+        while let Some(chunk) = rt::timeout(Duration::from_secs(5), answers.data())
+            .await
+            .expect("the rest of the call")
+        {
+            chunk.unwrap();
+        }
+        let trailers = answers.trailers().await.unwrap().expect("trailers");
+        assert_eq!(trailers.get("grpc-status").unwrap(), "0", "{trailers:?}");
+        rt::timeout(Duration::from_secs(10), stopping)
+            .await
+            .expect("the stop ends once the call has")
+            .unwrap();
     });
 }
 
