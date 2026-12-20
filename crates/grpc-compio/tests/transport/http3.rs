@@ -19,7 +19,7 @@ use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::service::CallHook;
+use grpc_compio::service::{CallHook, CallInfo, CallObserver, CallSpan};
 use grpc_compio::transport::{Certificate, ClientTlsConfig, Error, Identity, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status};
 
@@ -165,8 +165,10 @@ impl Service for Svc {
             }
             "/test.Svc/Sleep" => {
                 let guard = Guard(self.dropped.clone());
+                let started = self.started.clone();
                 grpc.unary(call, |_req| async move {
                     let _guard = guard;
+                    started.set(true);
                     rt::sleep(Duration::from_secs(3600)).await;
                     Ok(Response::new(num(0)))
                 })
@@ -691,6 +693,69 @@ fn dropping_response_stream_cancels_the_call() {
             eventually(&dropped).await,
             "dropping the response resets the call"
         );
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// The codes the server's calls ended with.
+#[derive(Clone, Default)]
+struct Ends(std::sync::Arc<std::sync::Mutex<Vec<Code>>>);
+
+struct EndSpan(Ends);
+
+impl CallObserver for Ends {
+    type Span = EndSpan;
+
+    fn on_start(&self, _call: &CallInfo<'_>) -> EndSpan {
+        EndSpan(self.clone())
+    }
+}
+
+impl CallSpan for EndSpan {
+    fn on_end(self, status: &Status, _elapsed: Duration) {
+        self.0.0.lock().unwrap().push(status.code());
+    }
+}
+
+/// A unary call the client abandons once its whole request has gone out:
+/// the client stops the response stream, and the server cancels the idle
+/// handler at once, as over HTTP/2, rather than at the call's deadline.
+#[test]
+fn abandoning_a_unary_call_cancels_its_idle_handler() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let (dropped, started) = (svc.dropped.clone(), svc.started.clone());
+        let ends = Ends::default();
+        let server = start(svc, Server::builder().observer(ends.clone())).await;
+        let c = server.client();
+        c.inner().ready().await.unwrap();
+        {
+            let call =
+                std::pin::pin!(c.unary(Request::new(num(0)), "/test.Svc/Sleep", Codec::default()));
+            let running = std::pin::pin!(async {
+                while !started.get() {
+                    rt::sleep(Duration::from_millis(5)).await;
+                }
+                // Long enough for the end of the request to arrive too.
+                rt::sleep(Duration::from_millis(100)).await;
+            });
+            if let futures_util::future::Either::Left(_) =
+                futures_util::future::select(call, running).await
+            {
+                panic!("the call ended on its own");
+            }
+        }
+        // The call is dropped; its handler is asleep for an hour.
+        let abandoned = rt::now();
+        while !dropped.get() && rt::now() - abandoned < Duration::from_secs(1) {
+            rt::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(dropped.get(), "the handler is cancelled within 1 s");
+        while ends.0.lock().unwrap().is_empty() && rt::now() - abandoned < Duration::from_secs(1) {
+            rt::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(*ends.0.lock().unwrap(), [Code::Cancelled]);
         c.inner().close();
         server.shutdown().await;
     });
