@@ -226,6 +226,7 @@ pub struct grpc_compio::channelz::Channelz
 impl grpc_compio::channelz::Channelz
 pub fn grpc_compio::channelz::Channelz::channel(&self, impl core::convert::Into<alloc::string::String>) -> grpc_compio::channelz::ChannelNode
 pub async fn grpc_compio::channelz::Channelz::channel_info(&self, u64) -> core::option::Option<grpc_compio::channelz::ChannelInfo>
+pub fn grpc_compio::channelz::Channelz::max_trace_event_memory_per_node(self, usize) -> Self
 pub fn grpc_compio::channelz::Channelz::new() -> Self
 pub fn grpc_compio::channelz::Channelz::server(&self, impl core::convert::Into<alloc::string::String>) -> grpc_compio::channelz::ServerNode
 pub async fn grpc_compio::channelz::Channelz::server_info(&self, u64) -> core::option::Option<grpc_compio::channelz::ServerInfo>
@@ -372,6 +373,7 @@ impl<S: core::fmt::Debug> core::fmt::Debug for grpc_compio::channelz::TrackedCha
 pub fn grpc_compio::channelz::TrackedChannel<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio::channelz::TrackedChannel<S>
 pub async fn grpc_compio::channelz::TrackedChannel<S>::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
+pub const grpc_compio::channelz::DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE: usize
 pub const grpc_compio::channelz::DEFAULT_PAGE_SIZE: usize
 pub const grpc_compio::channelz::TRACE_EVENTS: usize
 pub mod grpc_compio::client

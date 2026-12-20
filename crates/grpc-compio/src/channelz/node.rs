@@ -309,7 +309,7 @@ impl ServerNode {
     pub(super) fn new(channelz: &Channelz, name: String) -> Self {
         let scope = Scope::start(channelz);
         let calls = Rc::new(CallCounters::default());
-        let trace = Rc::new(Trace::new());
+        let trace = Rc::new(Trace::new(channelz.trace_memory()));
         trace.add(Severity::Info, "Server created".into(), None);
         let entry = NewEntry::new(Kind::Server, None, name, String::new(), None, None);
         let probe = Probe::Calls(
@@ -393,7 +393,7 @@ impl ChannelNode {
     fn add(scope: &Rc<Scope>, kind: Kind, parent: Option<&ChannelNode>, target: String) -> Self {
         let calls = Rc::new(CallCounters::default());
         let state = StateSource::fixed(ConnectivityState::Idle);
-        let trace = Rc::new(Trace::new());
+        let trace = Rc::new(Trace::new(scope.channelz.trace_memory()));
         let what = if kind == Kind::Subchannel {
             "Subchannel"
         } else {

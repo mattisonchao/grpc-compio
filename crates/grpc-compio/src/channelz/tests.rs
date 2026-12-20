@@ -297,3 +297,32 @@ fn sockets_report_security_and_peer_limits() {
         assert_eq!(info.stats.received_goaway, Some(0));
     });
 }
+
+#[test]
+fn trace_memory_applies_to_nodes_registered_after_it() {
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let before = channelz.channel("dns:///before");
+        // Set through a clone: the registry is shared.
+        let _ = channelz.clone().max_trace_event_memory_per_node(0);
+        let channel = channelz.channel("dns:///t");
+        channel.trace(Severity::Error, "resolver failed");
+        let sub = channel.subchannel("10.0.0.1:1");
+        sub.trace(Severity::Info, "connecting");
+        let server = channelz.server("s");
+        server.trace(Severity::Info, "serving");
+        for info in [
+            channelz.channel_info(channel.id()).await.unwrap(),
+            channelz.subchannel_info(sub.id()).await.unwrap(),
+        ] {
+            assert_eq!(info.trace.events_logged, 0);
+            assert!(info.trace.events.is_empty());
+        }
+        let info = channelz.server_info(server.id()).await.unwrap();
+        assert!(info.trace.events.is_empty());
+        // The channel registered before keeps its trace.
+        before.trace(Severity::Info, "still here");
+        let info = channelz.channel_info(before.id()).await.unwrap();
+        assert_eq!(info.trace.events.len(), 2);
+    });
+}

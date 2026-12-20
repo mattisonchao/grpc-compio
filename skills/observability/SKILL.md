@@ -141,7 +141,7 @@ let channel = Endpoint::from_static("http://[::1]:50051").channelz(&channelz).co
 - **What is recorded.** Nothing is counted unless the server (`Server::channelz`) or endpoint (`Endpoint::channelz`) is registered. `AdminServices::add_to` registers the server for you.
 - **What it shows:**
   - servers per core, with call counts and listen sockets;
-  - channels with their state, call counts and a trace of the last 32 events;
+  - channels with their state, call counts and a trace of the latest events (4 KiB per node by default, `Channelz::max_trace_event_memory_per_node`);
   - one subchannel per address;
   - each socket's addresses, TLS session and certificates, streams, messages, keep-alives and GOAWAY.
 - **Paging.** Lists come in pages of `max_results`, 100 by default. An unknown id returns `NOT_FOUND`.

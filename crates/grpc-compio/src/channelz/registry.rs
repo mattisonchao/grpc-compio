@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::node::{ChannelNode, ServerNode};
 use super::node::{Mailbox, Stats};
+use super::trace::DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE;
 #[cfg(feature = "client")]
 use super::tracked::TrackedChannel;
 use super::{ChannelInfo, EntityRef, Page, Security, ServerInfo, SocketInfo};
@@ -39,6 +40,8 @@ impl fmt::Debug for Channelz {
 
 struct Shared {
     next_id: AtomicU64,
+    /// The memory each new node's trace may use.
+    trace_memory: AtomicUsize,
     table: Mutex<Table>,
 }
 
@@ -47,6 +50,7 @@ impl Default for Shared {
         Shared {
             // Id 0 means "from the start" in page requests.
             next_id: AtomicU64::new(1),
+            trace_memory: AtomicUsize::new(DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE),
             table: Mutex::default(),
         }
     }
@@ -216,6 +220,25 @@ impl Channelz {
     /// An empty registry.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// How much memory, in bytes, the trace of each channel, subchannel and
+    /// server may use, as gRPC C++'s
+    /// `GRPC_ARG_MAX_CHANNEL_TRACE_EVENT_MEMORY_PER_NODE`: an event counts its
+    /// own size and its text's, and the oldest events are dropped (still
+    /// counted in `events_logged`) to make room. 0 turns tracing off.
+    /// Default [`DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE`] (4096).
+    ///
+    /// Applies to the nodes registered after it, by this registry and its
+    /// clones.
+    pub fn max_trace_event_memory_per_node(self, bytes: usize) -> Self {
+        self.shared.trace_memory.store(bytes, Ordering::Relaxed);
+        self
+    }
+
+    /// The memory a new node's trace may use.
+    pub(super) fn trace_memory(&self) -> usize {
+        self.shared.trace_memory.load(Ordering::Relaxed)
     }
 
     /// Registers a server served on this core. Must be called on a

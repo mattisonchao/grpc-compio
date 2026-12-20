@@ -238,6 +238,7 @@ use grpc_compio::channelz::ChannelInfo as _;
 use grpc_compio::channelz::ChannelNode as _;
 use grpc_compio::channelz::ChannelTrace as _;
 use grpc_compio::channelz::Channelz as _;
+use grpc_compio::channelz::DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE as _;
 use grpc_compio::channelz::DEFAULT_PAGE_SIZE as _;
 use grpc_compio::channelz::EntityRef as _;
 use grpc_compio::channelz::Page as _;
@@ -249,6 +250,7 @@ use grpc_compio::channelz::SocketCounters as _;
 use grpc_compio::channelz::SocketInfo as _;
 use grpc_compio::channelz::SocketNode as _;
 use grpc_compio::channelz::SocketStats as _;
+#[allow(deprecated)]
 use grpc_compio::channelz::TRACE_EVENTS as _;
 use grpc_compio::channelz::TraceChild as _;
 use grpc_compio::channelz::TraceEvent as _;

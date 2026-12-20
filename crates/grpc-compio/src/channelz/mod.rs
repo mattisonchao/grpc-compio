@@ -50,7 +50,11 @@ pub use self::info::{ChannelInfo, EntityRef, Page, Security, ServerInfo, SocketI
 pub use self::node::{ChannelNode, ServerNode, SocketNode};
 pub use self::registry::{Channelz, DEFAULT_PAGE_SIZE};
 use self::registry::{Kind, NewEntry};
-pub use self::trace::{ChannelTrace, Severity, TRACE_EVENTS, TraceChild, TraceEvent};
+#[allow(deprecated)]
+pub use self::trace::TRACE_EVENTS;
+pub use self::trace::{
+    ChannelTrace, DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE, Severity, TraceChild, TraceEvent,
+};
 #[cfg(feature = "client")]
 pub use self::tracked::TrackedChannel;
 
