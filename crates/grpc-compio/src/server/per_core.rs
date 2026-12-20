@@ -39,11 +39,18 @@ impl PerCoreServer {
     /// With `--cfg compio_sim`, the cores are the cores of the simulated
     /// process that calls `start`, which must have at least `cores` of
     /// them (`compio_sim::process::Builder::cores`), instead of threads.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bind`] when a core can't bind its socket. With
+    /// `--cfg compio_sim`, [`Error::Config`] when the caller's simulated
+    /// process has fewer than `cores` cores, before anything binds.
     pub async fn start<F>(cores: usize, addr: SocketAddr, factory: F) -> Result<Self, Error>
     where
         F: Fn(Core) -> Router + Send + Sync + 'static,
     {
         assert!(cores > 0, "at least one core");
+        check_cores(cores)?;
         let mut group = core_group(cores);
         let factory = Arc::new(factory);
         let shutdown = Arc::new(Shutdown::default());
@@ -166,6 +173,19 @@ impl PerCoreServer {
 /// stays on the core that accepted it. Services are built on their core and
 /// never cross threads: only `factory` does.
 ///
+/// With `--cfg compio_sim`, the cores are the cores of the simulated process
+/// that calls it, as for [`PerCoreServer::start`], instead of threads. It
+/// still returns at once; wait for the cores with
+/// [`wait`](PerCoreServer::wait), since [`join`](PerCoreServer::join)
+/// would block the simulation.
+///
+/// # Errors
+///
+/// [`Error::Bind`] when the sockets can't bind `addr`, and [`Error::Io`]
+/// when a thread can't start. With `--cfg compio_sim`, [`Error::Config`]
+/// when the caller's simulated process has fewer than `cores` cores, before
+/// anything binds.
+///
 /// ```no_run
 /// # use grpc_compio::server::{serve_per_core, Server};
 /// # fn run<S>(make: impl Fn() -> S + Send + Sync + 'static) -> Result<(), grpc_compio::transport::Error>
@@ -183,6 +203,7 @@ where
     F: Fn(Core) -> Router + Send + Sync + 'static,
 {
     assert!(cores > 0, "at least one core");
+    check_cores(cores)?;
     let mut group = core_group(cores);
     // Bind the first socket here, so a port in use fails now and port 0
     // picks the port every core shares.
@@ -203,20 +224,17 @@ where
         let factory = factory.clone();
         let shutdown = shutdown.clone();
         let core = group.next().expect("a core per socket");
-        let done = Done::new(&finished);
-        let thread = thread::Builder::new()
-            .name(core_name(index))
-            .spawn(move || {
-                done.record(crate::rt::block_on(async move {
-                    let router = factory(core);
-                    // The sockets are bound before the routers exist; the
-                    // router's TCP options apply to what they accept.
-                    let listener = Listener::from_std(socket)?.with_tcp(router.config.tcp);
-                    router.serve_with_listener(listener, shutdown.wait()).await
-                }));
-            })
-            .map_err(Error::Io)?;
-        threads.push(thread);
+        threads.extend(spawn_core(
+            index,
+            Done::new(&finished),
+            move || async move {
+                let router = factory(core);
+                // The sockets are bound before the routers exist; the
+                // router's TCP options apply to what they accept.
+                let listener = Listener::from_std(socket)?.with_tcp(router.config.tcp);
+                router.serve_with_listener(listener, shutdown.wait()).await
+            },
+        )?);
     }
     Ok(PerCoreServer {
         local_addr: Some(local_addr),
@@ -239,6 +257,9 @@ where
 /// client can pick its core. Turn it off with
 /// [`http3_steering(false)`](crate::server::Server::http3_steering) on the
 /// routers; the program is attached only when every core keeps it on.
+///
+/// With `--cfg compio_sim`, the cores are the simulated process's, and its
+/// errors are [`serve_per_core`]'s.
 #[cfg(feature = "http3")]
 pub fn serve_per_core_http3<F>(
     cores: usize,
@@ -249,6 +270,7 @@ where
     F: Fn(Core) -> Router + Send + Sync + 'static,
 {
     assert!(cores > 0, "at least one core");
+    check_cores(cores)?;
     let mut group = core_group(cores);
     let first = per_core_http3_first_socket(addr).map_err(|source| Error::Bind { addr, source })?;
     let local_addr = first.local_addr().map_err(Error::Io)?;
@@ -266,7 +288,6 @@ where
         }
     })?;
     let steering = Arc::new(SteeringVotes {
-        socket: udp[0].try_clone().map_err(Error::Io)?,
         votes: std::sync::atomic::AtomicUsize::new(0),
         cores,
     });
@@ -279,25 +300,22 @@ where
         let shutdown = shutdown.clone();
         let steering = steering.clone();
         let core = group.next().expect("a core per socket");
-        let done = Done::new(&finished);
-        let thread = thread::Builder::new()
-            .name(core_name(index))
-            .spawn(move || {
-                done.record(crate::rt::block_on(async move {
-                    let id = core.id();
-                    let mut router = factory(core);
-                    router.config.http3_core = Some(id);
-                    if router.config.http3_steering {
-                        steering.vote();
-                    }
-                    let listener = Listener::from_std(listener)?.with_tcp(router.config.tcp);
-                    router
-                        .serve_with_http3_listeners(listener, socket, shutdown.wait())
-                        .await
-                }));
-            })
-            .map_err(Error::Io)?;
-        threads.push(thread);
+        threads.extend(spawn_core(
+            index,
+            Done::new(&finished),
+            move || async move {
+                let id = core.id();
+                let mut router = factory(core);
+                router.config.http3_core = Some(id);
+                if router.config.http3_steering {
+                    steering.vote(&socket);
+                }
+                let listener = Listener::from_std(listener)?.with_tcp(router.config.tcp);
+                router
+                    .serve_with_http3_listeners(listener, socket, shutdown.wait())
+                    .await
+            },
+        )?);
     }
     Ok(PerCoreServer {
         local_addr: Some(local_addr),
@@ -313,18 +331,20 @@ where
 #[cfg(feature = "http3")]
 #[derive(Debug)]
 struct SteeringVotes {
-    /// One of the group's UDP sockets.
-    socket: std::net::UdpSocket,
-    // Counted across the core threads, once each at start.
+    // Counted across the cores, once each at start.
     votes: std::sync::atomic::AtomicUsize,
     cores: usize,
 }
 
 #[cfg(feature = "http3")]
 impl SteeringVotes {
-    fn vote(&self) {
+    /// Counts the vote of the core that owns `socket`, one of the group's.
+    /// The last vote attaches the program through its own socket, since
+    /// any socket of a reuseport group attaches it for the whole group (a
+    /// duplicated fd would do too, but compio-sim doesn't simulate `dup`).
+    fn vote(&self, socket: &std::net::UdpSocket) {
         if self.votes.fetch_add(1, Ordering::AcqRel) + 1 == self.cores {
-            crate::transport::http3::reuseport::steer(&self.socket);
+            crate::transport::http3::reuseport::steer(socket);
         }
     }
 }
@@ -344,6 +364,15 @@ impl SteeringVotes {
 /// stops its core with [`Error::Io`]; the other cores serve on until
 /// [`shutdown`](PerCoreServer::shutdown). The server's
 /// [`local_addr`](PerCoreServer::local_addr) is `None`.
+///
+/// With `--cfg compio_sim`, the cores are the simulated process's, as for
+/// [`serve_per_core`].
+///
+/// # Errors
+///
+/// [`Error::Io`] when a thread can't start. With `--cfg compio_sim`,
+/// [`Error::Config`] when the caller's simulated process has fewer than
+/// `cores` cores.
 ///
 /// ```no_run
 /// # use grpc_compio::server::{serve_per_core_with, Listener, Server};
@@ -366,6 +395,7 @@ where
     Fut: Future<Output = io::Result<(Router, Listener)>>,
 {
     assert!(cores > 0, "at least one core");
+    check_cores(cores)?;
     let mut group = core_group(cores);
     let factory = Arc::new(factory);
     let shutdown = Arc::new(Shutdown::default());
@@ -375,17 +405,14 @@ where
         let factory = factory.clone();
         let shutdown = shutdown.clone();
         let core = group.next().expect("a core per thread");
-        let done = Done::new(&finished);
-        let thread = thread::Builder::new()
-            .name(core_name(index))
-            .spawn(move || {
-                done.record(crate::rt::block_on(async move {
-                    let (router, listener) = factory(core).await.map_err(Error::Io)?;
-                    router.serve_with_listener(listener, shutdown.wait()).await
-                }));
-            })
-            .map_err(Error::Io)?;
-        threads.push(thread);
+        threads.extend(spawn_core(
+            index,
+            Done::new(&finished),
+            move || async move {
+                let (router, listener) = factory(core).await.map_err(Error::Io)?;
+                router.serve_with_listener(listener, shutdown.wait()).await
+            },
+        )?);
     }
     Ok(PerCoreServer {
         local_addr: None,
@@ -396,8 +423,63 @@ where
 }
 
 /// The name of core `index`'s thread.
+#[cfg(not(compio_sim))]
 fn core_name(index: usize) -> String {
     format!("grpc-compio-core-{index}")
+}
+
+/// Fails unless `cores` cores can start. Under compio-sim the cores are the
+/// calling task's simulated process's, so it must have at least `cores` of
+/// them; real builds start threads, so any number can.
+fn check_cores(cores: usize) -> Result<(), Error> {
+    #[cfg(compio_sim)]
+    {
+        let have = compio_sim::process::current().map(|process| process.cores());
+        if have.is_none_or(|have| have < cores) {
+            let here = match have {
+                Some(have) => format!("its process has {have}"),
+                None => "the caller is in no simulated process".to_owned(),
+            };
+            return Err(Error::Config(format!(
+                "{cores} per-core servers under compio-sim run on the calling process's cores, \
+                 and {here}: give it {cores} with compio_sim::process::Builder::cores"
+            )));
+        }
+    }
+    #[cfg(not(compio_sim))]
+    let _ = cores;
+    Ok(())
+}
+
+/// Starts core `index`, which runs `serve` and records its result in
+/// `done`: on a new thread with its own runtime, or under compio-sim on
+/// core `index` of the calling task's simulated process (see
+/// [`check_cores`]). Returns the thread, or nothing for a simulated core.
+fn spawn_core<S, Fut>(
+    index: usize,
+    done: Done,
+    serve: S,
+) -> Result<Option<thread::JoinHandle<()>>, Error>
+where
+    S: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(), Error>> + 'static,
+{
+    #[cfg(compio_sim)]
+    {
+        // Dropped unstarted, `done` counts the core as stopped.
+        compio_sim::process::try_spawn_on_core(index, async move { done.record(serve().await) })
+            .map_err(|error| Error::Config(format!("core {index} can't start: {error}")))?
+            .detach();
+        Ok(None)
+    }
+    #[cfg(not(compio_sim))]
+    {
+        thread::Builder::new()
+            .name(core_name(index))
+            .spawn(move || done.record(crate::rt::block_on(serve())))
+            .map(Some)
+            .map_err(Error::Io)
+    }
 }
 
 /// Starts core `index`, `core`, for [`PerCoreServer::start`]: it binds `addr` with
@@ -416,8 +498,7 @@ where
     F: Fn(Core) -> Router + Send + Sync + 'static,
 {
     let (factory, shutdown) = (factory.clone(), shutdown.clone());
-    let done = Done::new(finished);
-    let serve = move || async move {
+    spawn_core(index, Done::new(finished), move || async move {
         let listener = match Listener::bind(addr, ListenerOptions::new().reuse_port(true)).await {
             Ok(listener) => listener,
             Err(error) => {
@@ -431,22 +512,7 @@ where
         // The router's TCP options apply to what the listener accepts.
         let listener = listener.with_tcp(router.config.tcp);
         router.serve_with_listener(listener, shutdown.wait()).await
-    };
-    // Under compio-sim the core is one of the calling process's cores.
-    #[cfg(compio_sim)]
-    {
-        compio_sim::process::spawn_on_core(index, async move { done.record(serve().await) })
-            .detach();
-        Ok(None)
-    }
-    #[cfg(not(compio_sim))]
-    {
-        thread::Builder::new()
-            .name(core_name(index))
-            .spawn(move || done.record(crate::rt::block_on(serve())))
-            .map(Some)
-            .map_err(Error::Io)
-    }
+    })
 }
 
 /// A core's bind result, handed to the task waiting in
@@ -608,7 +674,12 @@ fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
 /// the rare port the other protocol holds.
 #[cfg(feature = "http3")]
 fn per_core_http3_first_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
-    if addr.port() != 0 {
+    // Under compio-sim, no probe: compio-dst-driver 0.12.6-dst.2 panics when
+    // a std socket is made right after another was dropped (it closes the
+    // old placeholder while its fd table is borrowed; compio-sim#31). The
+    // simulator's pick stands; a taken UDP port still fails the group bind
+    // below. Drop the cfg once compio-sim#31 is fixed.
+    if addr.port() != 0 || cfg!(compio_sim) {
         return reuse_port_socket(addr);
     }
     let mut last = None;

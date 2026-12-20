@@ -333,15 +333,28 @@ pub fn on_cores<F: Future<Output = ()> + 'static>(name: &str, cores: Vec<F>) -> 
     })
 }
 
-/// Runs `body` where [`on_another_core`] has another core: as it is on
-/// compio, and on core 0 of a process with two cores under compio-sim.
-pub async fn with_another_core<T: 'static>(body: impl Future<Output = T> + 'static) -> T {
+/// Runs `body` where `cores` cores can start: as it is on compio, where
+/// each core is a thread, and on core 0 of a process with `cores` cores
+/// under compio-sim, which `serve_per_core` and friends start theirs on.
+pub async fn with_cores<T: 'static>(cores: usize, body: impl Future<Output = T> + 'static) -> T {
     #[cfg(not(compio_sim))]
-    return body.await;
+    {
+        let _ = cores;
+        body.await
+    }
     #[cfg(compio_sim)]
-    on_process(compio_sim::process::Builder::new("cores").cores(2), body)
-        .join()
-        .await
+    on_process(
+        compio_sim::process::Builder::new("cores").cores(cores),
+        body,
+    )
+    .join()
+    .await
+}
+
+/// Runs `body` where [`on_another_core`] has another core (see
+/// [`with_cores`]).
+pub async fn with_another_core<T: 'static>(body: impl Future<Output = T> + 'static) -> T {
+    with_cores(2, body).await
 }
 
 /// Runs the future `make` makes on another core and returns its output,

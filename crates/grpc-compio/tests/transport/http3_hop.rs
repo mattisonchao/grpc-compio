@@ -1,12 +1,11 @@
 //! Core routing over HTTP/3 on one port (`serve_per_core_http3`): calls hop
 //! to the core that owns their key wherever the kernel put the connection,
 //! and the owner core is named in the response, also when the response is
-//! Trailers-Only (an error before any message). On compio only: the
-//! deterministic runtime has no UDP.
-
-#![cfg(not(compio_sim))]
+//! Trailers-Only (an error before any message). Runs on compio-sim too, on
+//! the cores of a simulated process.
 
 use crate::certs;
+use crate::common;
 use crate::common::placements::{HashPlacement, shard_router};
 
 use grpc_compio::client::{Endpoint, Grpc as Client};
@@ -62,49 +61,53 @@ fn keyed(key: u64) -> Request<Msg> {
 #[test]
 fn http3_calls_hop_and_name_their_owner_even_when_trailers_only() {
     let n = 3;
-    let pki = certs::Pki::new();
-    let tls = pki.server();
-    let server = server::serve_per_core_http3(n, "127.0.0.1:0".parse().unwrap(), move |core| {
-        Server::builder()
-            .tls_config(tls.clone())
-            .unwrap()
-            .core(&core)
-            .route_by(HashPlacement::new(n as u32), shard_router)
-            .add_service(Shard {
-                core: core.id().get(),
-            })
-    })
-    .unwrap();
-    let addr = server.local_addr().unwrap();
-    let placement = HashPlacement::new(n as u32);
-    rt::block_on(async {
-        let endpoint = Endpoint::from_shared(format!("https://{addr}"))
-            .unwrap()
-            .http3(true)
-            .tls_config(pki.client())
-            .unwrap();
-        let client = Client::new(endpoint.connect_lazy());
-        for owner in 0..n as u32 {
-            let key = placement.key_on(owner);
-            let reply = client
-                .unary(keyed(key), "/test.Shard/Where", Codec::default())
-                .await
+    rt::test(|| {
+        common::with_cores(n, async move {
+            // Made in the run: every run of a seed draws the same entropy.
+            let pki = certs::Pki::new();
+            let tls = pki.server();
+            let server =
+                server::serve_per_core_http3(n, "127.0.0.1:0".parse().unwrap(), move |core| {
+                    Server::builder()
+                        .tls_config(tls.clone())
+                        .unwrap()
+                        .core(&core)
+                        .route_by(HashPlacement::new(n as u32), shard_router)
+                        .add_service(Shard {
+                            core: core.id().get(),
+                        })
+                })
                 .unwrap();
-            let hint = reply.metadata().get("compio-owner-core").unwrap();
-            assert_eq!(hint.to_str().unwrap(), owner.to_string());
-            assert_eq!(reply.into_inner().core, owner, "ran on its owner");
+            let addr = server.local_addr().unwrap();
+            let placement = HashPlacement::new(n as u32);
+            let endpoint = Endpoint::from_shared(format!("https://{addr}"))
+                .unwrap()
+                .http3(true)
+                .tls_config(pki.client())
+                .unwrap();
+            let client = Client::new(endpoint.connect_lazy());
+            for owner in 0..n as u32 {
+                let key = placement.key_on(owner);
+                let reply = client
+                    .unary(keyed(key), "/test.Shard/Where", Codec::default())
+                    .await
+                    .unwrap();
+                let hint = reply.metadata().get("compio-owner-core").unwrap();
+                assert_eq!(hint.to_str().unwrap(), owner.to_string());
+                assert_eq!(reply.into_inner().core, owner, "ran on its owner");
 
-            let status = client
-                .unary(keyed(key), "/test.Shard/Fail", Codec::default())
-                .await
-                .unwrap_err();
-            assert_eq!(status.code(), Code::FailedPrecondition);
-            assert_eq!(status.message(), format!("core {owner}"));
-            let hint = status.metadata().get("compio-owner-core").unwrap();
-            assert_eq!(hint.to_str().unwrap(), owner.to_string(), "Trailers-Only");
-        }
-        client.inner().close();
+                let status = client
+                    .unary(keyed(key), "/test.Shard/Fail", Codec::default())
+                    .await
+                    .unwrap_err();
+                assert_eq!(status.code(), Code::FailedPrecondition);
+                assert_eq!(status.message(), format!("core {owner}"));
+                let hint = status.metadata().get("compio-owner-core").unwrap();
+                assert_eq!(hint.to_str().unwrap(), owner.to_string(), "Trailers-Only");
+            }
+            client.inner().close();
+            server.shutdown();
+            server.wait().await.unwrap();
+        })
     });
-    server.shutdown();
-    server.join().unwrap();
 }

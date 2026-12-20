@@ -1,6 +1,6 @@
-//! Serving on several cores. `serve_per_core` starts real threads (compio
-//! only); `PerCoreServer::start` runs on compio, and on compio-sim on the
-//! cores of one simulated process.
+//! Serving on several cores: on compio each core is a thread, and on
+//! compio-sim a core of one simulated process. The tests of threads
+//! themselves run on compio only.
 
 #[cfg(compio_sim)]
 use crate::common;
@@ -193,4 +193,60 @@ fn wait_sees_threaded_cores_stop() {
     let a = serve_per_core(2, "127.0.0.1:0".parse().unwrap(), who_am_i).unwrap();
     a.shutdown();
     rt::block_on(a.wait()).unwrap();
+}
+
+/// Under compio-sim the cores are the calling process's: asking for more
+/// than it has, or calling from no process, is a configuration error, before
+/// anything binds.
+#[cfg(compio_sim)]
+#[test]
+fn more_cores_than_the_simulated_process_has_is_a_config_error() {
+    use grpc_compio::server::{serve_per_core, serve_per_core_with};
+
+    fn assert_config(result: Result<(), Error>, says: &str) {
+        match result {
+            Err(Error::Config(message)) => {
+                assert!(message.contains(says), "{message}");
+                assert!(message.contains("Builder::cores"), "{message}");
+            }
+            other => panic!("expected Error::Config, got {other:?}"),
+        }
+    }
+
+    rt::test(|| async {
+        let addr = "127.0.0.1:0".parse().unwrap();
+        assert_config(
+            serve_per_core(1, addr, who_am_i).map(drop),
+            "in no simulated process",
+        );
+        common::on_process(
+            compio_sim::process::Builder::new("server").cores(2),
+            async move {
+                assert_config(
+                    serve_per_core(3, addr, who_am_i).map(drop),
+                    "its process has 2",
+                );
+                assert_config(
+                    serve_per_core_with(3, |_core| async {
+                        Err::<(Router, grpc_compio::server::Listener), _>(std::io::Error::other(
+                            "no core starts",
+                        ))
+                    })
+                    .map(drop),
+                    "its process has 2",
+                );
+                assert_config(
+                    PerCoreServer::start(3, addr, who_am_i).await.map(drop),
+                    "its process has 2",
+                );
+                #[cfg(feature = "http3")]
+                assert_config(
+                    grpc_compio::server::serve_per_core_http3(3, addr, who_am_i).map(drop),
+                    "its process has 2",
+                );
+            },
+        )
+        .join()
+        .await;
+    });
 }

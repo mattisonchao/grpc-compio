@@ -11,7 +11,7 @@
 //! `compio-owner-core` when a call for another core's key reaches it, as a
 //! routing server does after a hand-off.
 //!
-//! Runs on compio only. The front, `channel`, `call` and `until_steered` are
+//! The front, `channel`, `call` and `until_steered` are
 //! shared with `steering_idle.rs` and `steering_limit.rs`.
 
 use crate::common;
@@ -525,38 +525,41 @@ fn a_routing_per_core_server_serves_steered_calls_on_their_owner() {
     use grpc_compio::server::serve_per_core;
 
     let n = 3u32;
-    let server = serve_per_core(n as usize, "127.0.0.1:0".parse().unwrap(), |core: Core| {
-        Server::builder()
-            .core(&core)
-            .route_by(HashPlacement::new(core.count()), shard_router)
-            .add_service(Owner {
-                core: core.id().get(),
-            })
-    })
-    .unwrap();
-    let addr = server.local_addr().unwrap();
-    let placement = HashPlacement::new(n);
-    rt::block_on(async move {
-        let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-        let channel = CoreAwareChannel::new(endpoint).route_by(shard_router);
-        let c = Client::new(channel.clone());
-        for owner in 0..n {
-            let key = placement.key_on(owner);
-            // The ordinary connection lands on whichever core the kernel
-            // picks: the call hops there unless that is its owner, and
-            // the answer names the owner either way.
-            let first = call(&c, key, 0).await.unwrap();
-            assert_eq!(first.core, owner);
-            assert_eq!(first.hint, Some(owner));
-            // Then its calls come on a connection steered to the owner.
-            let steered = until_steered(&c, key).await;
-            assert_eq!(steered.core, owner);
-            assert_ne!(steered.conn, first.conn, "a connection of its own");
-        }
-        channel.shutdown();
+    rt::test(|| {
+        common::with_cores(n as usize, async move {
+            let server =
+                serve_per_core(n as usize, "127.0.0.1:0".parse().unwrap(), |core: Core| {
+                    Server::builder()
+                        .core(&core)
+                        .route_by(HashPlacement::new(core.count()), shard_router)
+                        .add_service(Owner {
+                            core: core.id().get(),
+                        })
+                })
+                .unwrap();
+            let addr = server.local_addr().unwrap();
+            let placement = HashPlacement::new(n);
+            let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+            let channel = CoreAwareChannel::new(endpoint).route_by(shard_router);
+            let c = Client::new(channel.clone());
+            for owner in 0..n {
+                let key = placement.key_on(owner);
+                // The ordinary connection lands on whichever core the
+                // kernel picks: the call hops there unless that is its
+                // owner, and the answer names the owner either way.
+                let first = call(&c, key, 0).await.unwrap();
+                assert_eq!(first.core, owner);
+                assert_eq!(first.hint, Some(owner));
+                // Then its calls come on a connection steered to the owner.
+                let steered = until_steered(&c, key).await;
+                assert_eq!(steered.core, owner);
+                assert_ne!(steered.conn, first.conn, "a connection of its own");
+            }
+            channel.shutdown();
+            server.shutdown();
+            server.wait().await.unwrap();
+        })
     });
-    server.shutdown();
-    server.join().unwrap();
 }
 
 #[test]
@@ -634,42 +637,46 @@ fn http3_calls_are_steered_to_their_owner_core() {
     use grpc_compio::server::serve_per_core_http3;
 
     let n = 3u32;
-    let pki = crate::certs::Pki::new();
-    let tls = pki.server();
-    let server = serve_per_core_http3(n as usize, "127.0.0.1:0".parse().unwrap(), move |core| {
-        Server::builder()
-            .tls_config(tls.clone())
-            .unwrap()
-            .core(&core)
-            .route_by(HashPlacement::new(core.count()), shard_router)
-            .add_service(Owner {
-                core: core.id().get(),
-            })
-    })
-    .unwrap();
-    let addr = server.local_addr().unwrap();
-    let placement = HashPlacement::new(n);
-    rt::block_on(async move {
-        let endpoint = Endpoint::from_shared(format!("https://{addr}"))
-            .unwrap()
-            .http3(true)
-            .tls_config(pki.client())
-            .unwrap();
-        let channel = CoreAwareChannel::new(endpoint).route_by(shard_router);
-        let c = Client::new(channel.clone());
-        for owner in 0..n {
-            let key = placement.key_on(owner);
-            let first = call(&c, key, 0).await.unwrap();
-            assert_eq!((first.core, first.hint), (owner, Some(owner)));
-            let steered = until_steered(&c, key).await;
-            assert_eq!(steered.core, owner);
-            for _ in 0..5 {
-                let again = call(&c, key, 0).await.unwrap();
-                assert_eq!((again.core, again.hint), (owner, None), "stays steered");
+    rt::test(|| {
+        common::with_cores(n as usize, async move {
+            // Made in the run: every run of a seed draws the same entropy.
+            let pki = crate::certs::Pki::new();
+            let tls = pki.server();
+            let server =
+                serve_per_core_http3(n as usize, "127.0.0.1:0".parse().unwrap(), move |core| {
+                    Server::builder()
+                        .tls_config(tls.clone())
+                        .unwrap()
+                        .core(&core)
+                        .route_by(HashPlacement::new(core.count()), shard_router)
+                        .add_service(Owner {
+                            core: core.id().get(),
+                        })
+                })
+                .unwrap();
+            let addr = server.local_addr().unwrap();
+            let placement = HashPlacement::new(n);
+            let endpoint = Endpoint::from_shared(format!("https://{addr}"))
+                .unwrap()
+                .http3(true)
+                .tls_config(pki.client())
+                .unwrap();
+            let channel = CoreAwareChannel::new(endpoint).route_by(shard_router);
+            let c = Client::new(channel.clone());
+            for owner in 0..n {
+                let key = placement.key_on(owner);
+                let first = call(&c, key, 0).await.unwrap();
+                assert_eq!((first.core, first.hint), (owner, Some(owner)));
+                let steered = until_steered(&c, key).await;
+                assert_eq!(steered.core, owner);
+                for _ in 0..5 {
+                    let again = call(&c, key, 0).await.unwrap();
+                    assert_eq!((again.core, again.hint), (owner, None), "stays steered");
+                }
             }
-        }
-        channel.shutdown();
+            channel.shutdown();
+            server.shutdown();
+            server.wait().await.unwrap();
+        })
     });
-    server.shutdown();
-    server.join().unwrap();
 }

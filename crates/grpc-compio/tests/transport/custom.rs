@@ -573,41 +573,53 @@ fn std_sockets_and_compio_streams_carry_calls() {
 
 /// Per-core serving on listeners the application makes: a Unix socket per
 /// core, each serving its own connections.
-#[cfg(all(unix, not(compio_sim)))]
+#[cfg(unix)]
 #[test]
 fn serve_per_core_with_serves_each_cores_listener() {
     use grpc_compio::server::serve_per_core_with;
-    let dir = std::env::temp_dir().join(format!("grpc-compio-per-core-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let base = dir.clone();
-    let server = serve_per_core_with(2, move |core| {
-        let router = Server::builder().add_service(Svc::default());
-        let path = base.join(format!("core-{}.sock", core.id()));
-        async move { Ok((router, Listener::bind_unix(path).await?)) }
-    })
-    .unwrap();
-    rt::block_on(async {
-        for core in 0..2 {
-            let path = dir.join(format!("core-{core}.sock"));
-            let endpoint = Endpoint::from_shared(format!("unix:{}", path.display())).unwrap();
-            // The socket file appears at bind(), before the core listens, so
-            // the first dials may fail: retry on a fresh channel (no reconnect
-            // backoff) until the core serves, for up to about 10 s.
-            let mut tries = 0;
-            let value = loop {
-                match echo(&endpoint.connect_lazy(), core).await {
-                    Ok(value) => break value,
-                    Err(status) if status.code() == Code::Unavailable && tries < 1000 => {
-                        tries += 1;
-                        rt::sleep(std::time::Duration::from_millis(10)).await;
-                    }
-                    Err(status) => panic!("core {core} never served: {status:?}"),
-                }
+    rt::test(|| {
+        common::with_cores(2, async {
+            // compio-sim's sockets live on the simulated disk, fresh each run.
+            let dir = if cfg!(compio_sim) {
+                std::path::PathBuf::from("/tmp")
+            } else {
+                let dir = std::env::temp_dir()
+                    .join(format!("grpc-compio-per-core-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                dir
             };
-            assert_eq!(value, core);
-        }
+            let base = dir.clone();
+            let server = serve_per_core_with(2, move |core| {
+                let router = Server::builder().add_service(Svc::default());
+                let path = base.join(format!("core-{}.sock", core.id()));
+                async move { Ok((router, Listener::bind_unix(path).await?)) }
+            })
+            .unwrap();
+            for core in 0..2 {
+                let path = dir.join(format!("core-{core}.sock"));
+                let endpoint = Endpoint::from_shared(format!("unix:{}", path.display())).unwrap();
+                // The socket file appears at bind(), before the core listens,
+                // so the first dials may fail: retry on a fresh channel (no
+                // reconnect backoff) until the core serves, for up to about
+                // 10 s.
+                let mut tries = 0;
+                let value = loop {
+                    match echo(&endpoint.connect_lazy(), core).await {
+                        Ok(value) => break value,
+                        Err(status) if status.code() == Code::Unavailable && tries < 1000 => {
+                            tries += 1;
+                            rt::sleep(std::time::Duration::from_millis(10)).await;
+                        }
+                        Err(status) => panic!("core {core} never served: {status:?}"),
+                    }
+                };
+                assert_eq!(value, core);
+            }
+            server.shutdown();
+            server.wait().await.unwrap();
+            if !cfg!(compio_sim) {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        })
     });
-    server.shutdown();
-    server.join().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }

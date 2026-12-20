@@ -3,20 +3,28 @@
 //! new source port, the kernel would hash the new address to any core's
 //! socket; the steering program sends the datagrams to the core named in
 //! their connection ID instead, so the connection keeps working. Linux only
-//! (the program is Linux's), and compio only: the deterministic runtime has
-//! no UDP.
+//! (the program is Linux's). Under compio-sim, which runs the program too,
+//! `serve_per_core_http3` serves on the cores of a simulated process.
 
-#![cfg(all(target_os = "linux", not(compio_sim)))]
+#![cfg(target_os = "linux")]
 
 use crate::certs;
+use crate::common;
 
-use std::net::{SocketAddr, UdpSocket};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::cell::{Cell, RefCell};
+use std::net::SocketAddr;
+use std::rc::Rc;
+#[cfg(not(compio_sim))]
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
+use compio::net::UdpSocket;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
+#[cfg(not(compio_sim))]
 use grpc_compio::routing::Core;
 use grpc_compio::rt;
 use grpc_compio::server::{self, Server};
@@ -53,13 +61,16 @@ impl Service for Where {
     }
 }
 
-/// `n` cores serving HTTP/3 on one UDP port, one `SO_REUSEPORT` socket each.
+/// `n` cores serving HTTP/3 on one UDP port, one `SO_REUSEPORT` socket each,
+/// each on its own thread.
+#[cfg(not(compio_sim))]
 struct PerCore {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(not(compio_sim))]
 impl PerCore {
     fn start(n: u32, pki: &certs::Pki) -> PerCore {
         let sockets =
@@ -111,146 +122,199 @@ impl PerCore {
     }
 }
 
-/// A NAT in front of the client: it forwards the client's datagrams to the
-/// server from an outside socket, and the server's replies back. `rebind`
-/// moves it to a new outside socket (a new source port), dropping the old
-/// mapping, as a NAT whose mapping expired does.
+/// A NAT in front of the client, run by tasks on this core: it forwards the
+/// client's datagrams to the server from an outside socket, and the server's
+/// replies back. `rebind` moves it to a new outside socket (a new source
+/// port), dropping the old mapping, as a NAT whose mapping expired does.
+///
+/// Its tasks end on their own, each woken by a datagram once its socket is
+/// retired, rather than being cancelled mid-receive: a socket dropped with a
+/// receive in flight trips compio-sim#31.
 struct Nat {
     /// Where the client sends.
     inside: SocketAddr,
-    generation: Arc<AtomicUsize>,
-    stop: Arc<AtomicBool>,
-    thread: std::thread::JoinHandle<()>,
+    state: Rc<NatState>,
+    outbound: rt::JoinHandle<()>,
+}
+
+struct NatState {
+    inside: UdpSocket,
+    server: SocketAddr,
+    /// The client's address, once it has sent.
+    client: Cell<Option<SocketAddr>>,
+    /// The current outside socket, and its generation; a reply task whose
+    /// generation is past ends. `u64::MAX` once the NAT stops.
+    outside: RefCell<(Rc<UdpSocket>, u64)>,
 }
 
 impl Nat {
-    fn start(server: SocketAddr) -> Nat {
-        let inside = UdpSocket::bind("127.0.0.1:0").unwrap();
-        inside.set_nonblocking(true).unwrap();
+    async fn start(server: SocketAddr) -> Nat {
+        let inside = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let addr = inside.local_addr().unwrap();
-        let generation = Arc::new(AtomicUsize::new(0));
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread = {
-            let (generation, stop) = (generation.clone(), stop.clone());
-            std::thread::spawn(move || {
-                let outside_socket = || {
-                    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-                    socket.set_nonblocking(true).unwrap();
-                    socket
-                };
-                let mut outside = outside_socket();
-                let mut seen = 0;
-                let mut client = None;
-                let mut buf = [0; 65536];
-                while !stop.load(Ordering::Relaxed) {
-                    let now = generation.load(Ordering::Relaxed);
-                    if now != seen {
-                        seen = now;
-                        outside = outside_socket();
+        let outside = Rc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let state = Rc::new(NatState {
+            inside,
+            server,
+            client: Cell::new(None),
+            outside: RefCell::new((outside, 0)),
+        });
+        state.relay_replies();
+        let outbound = rt::spawn({
+            let state = state.clone();
+            async move {
+                let mut buf = vec![0u8; 65536];
+                loop {
+                    let compio::BufResult(result, back) = state.inside.recv_from(buf).await;
+                    buf = back;
+                    let (outside, generation) = state.outside.borrow().clone();
+                    if generation == u64::MAX {
+                        return;
                     }
-                    let mut idle = true;
-                    while let Ok((n, from)) = inside.recv_from(&mut buf) {
-                        client = Some(from);
-                        let _ = outside.send_to(&buf[..n], server);
-                        idle = false;
-                    }
-                    while let Ok((n, _)) = outside.recv_from(&mut buf) {
-                        if let Some(client) = client {
-                            let _ = inside.send_to(&buf[..n], client);
-                        }
-                        idle = false;
-                    }
-                    if idle {
-                        std::thread::sleep(Duration::from_micros(200));
-                    }
+                    let Ok((n, from)) = result else { return };
+                    state.client.set(Some(from));
+                    let _ = outside.send_to(buf[..n].to_vec(), state.server).await;
                 }
-            })
-        };
+            }
+        });
         Nat {
             inside: addr,
-            generation,
-            stop,
-            thread,
+            state,
+            outbound,
         }
     }
 
-    /// Moves to a new outside port; later datagrams come from it.
-    fn rebind(&self) {
-        self.generation.fetch_add(1, Ordering::Relaxed);
+    /// Moves to a new outside port; later datagrams come from it, and the
+    /// old port's replies are dropped.
+    async fn rebind(&self) {
+        let outside = Rc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let old = {
+            let mut current = self.state.outside.borrow_mut();
+            let old = current.0.clone();
+            *current = (outside.clone(), current.1 + 1);
+            old
+        };
+        self.state.relay_replies();
+        // Wakes the old reply task, which sees its generation is past.
+        poke(&outside, &old).await;
     }
 
-    fn stop(self) {
-        self.stop.store(true, Ordering::Relaxed);
-        self.thread.join().unwrap();
+    /// Ends both tasks and waits for them.
+    async fn stop(self) {
+        let outside = {
+            let mut current = self.state.outside.borrow_mut();
+            current.1 = u64::MAX;
+            current.0.clone()
+        };
+        poke(&outside, &self.state.inside).await;
+        poke(&self.state.inside, &outside).await;
+        self.outbound.await.unwrap();
+    }
+}
+
+/// Sends one byte from `from` to `to`.
+async fn poke(from: &UdpSocket, to: &UdpSocket) {
+    let to = to.local_addr().unwrap();
+    from.send_to(vec![0u8], to).await.0.unwrap();
+}
+
+impl NatState {
+    /// Relays the replies to the current outside socket back to the client,
+    /// until that socket is retired.
+    fn relay_replies(self: &Rc<Self>) {
+        let (outside, generation) = self.outside.borrow().clone();
+        let state = self.clone();
+        rt::spawn(async move {
+            let mut buf = vec![0u8; 65536];
+            loop {
+                let compio::BufResult(result, back) = outside.recv_from(buf).await;
+                buf = back;
+                if state.outside.borrow().1 != generation {
+                    return;
+                }
+                let Ok((n, _)) = result else { return };
+                if let Some(client) = state.client.get() {
+                    let _ = state.inside.send_to(buf[..n].to_vec(), client).await;
+                }
+            }
+        })
+        .detach();
     }
 }
 
 /// Calls `addr` through a NAT that moves to a new source port 16 times, and
 /// checks every call runs on the core the first one ran on.
-fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
-    let nat = Nat::start(addr);
-    rt::block_on(async {
-        let endpoint = Endpoint::from_shared(format!("https://{}", nat.inside))
-            .unwrap()
-            .http3(true)
-            .tls_config(pki.client())
-            .unwrap();
-        let client = Client::new(endpoint.connect_lazy());
-        let call = || async {
-            let mut req = Request::new(Msg::default());
-            req.set_timeout(Duration::from_secs(3));
-            client
-                .unary(req, "/test.Where/Where", Codec::default())
-                .await
-                .map(|reply| reply.into_inner().core)
-        };
-        let first = call().await.unwrap();
-        for rebinding in 1..=16 {
-            // Lets the server validate the path the last call moved it to
-            // before the next rebind. A validation that times out (3 PTOs,
-            // a few ms on loopback, easy to miss on a loaded machine) trips
-            // a debug assertion in quinn-proto 0.11.19: it restores the old
-            // path without re-arming its loss-detection timer
-            // (quinn-rs/quinn#2658, fixed on quinn's main by #2660).
-            // TODO: remove once a quinn-proto release has #2660.
-            rt::sleep(Duration::from_millis(100)).await;
-            nat.rebind();
-            let core = call()
-                .await
-                .unwrap_or_else(|e| panic!("call after rebinding {rebinding} failed: {e:?}"));
-            assert_eq!(core, first, "the connection moved cores");
-        }
-        client.inner().close();
-    });
-    nat.stop();
+async fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
+    let nat = Nat::start(addr).await;
+    let endpoint = Endpoint::from_shared(format!("https://{}", nat.inside))
+        .unwrap()
+        .http3(true)
+        .tls_config(pki.client())
+        .unwrap();
+    let client = Client::new(endpoint.connect_lazy());
+    let call = || async {
+        let mut req = Request::new(Msg::default());
+        req.set_timeout(Duration::from_secs(3));
+        client
+            .unary(req, "/test.Where/Where", Codec::default())
+            .await
+            .map(|reply| reply.into_inner().core)
+    };
+    let first = call().await.unwrap();
+    for rebinding in 1..=16 {
+        // Lets the server validate the path the last call moved it to
+        // before the next rebind. A validation that times out (3 PTOs,
+        // a few ms on loopback, easy to miss on a loaded machine) trips
+        // a debug assertion in quinn-proto 0.11.19: it restores the old
+        // path without re-arming its loss-detection timer
+        // (quinn-rs/quinn#2658, fixed on quinn's main by #2660).
+        // TODO: remove once a quinn-proto release has #2660.
+        rt::sleep(Duration::from_millis(100)).await;
+        nat.rebind().await;
+        let core = call()
+            .await
+            .unwrap_or_else(|e| panic!("call after rebinding {rebinding} failed: {e:?}"));
+        assert_eq!(core, first, "the connection moved cores");
+    }
+    client.inner().close();
+    nat.stop().await;
 }
 
 /// Sockets from `bind_http3_per_core`, each served by hand on its core: a
 /// client behind a NAT keeps its connection across 16 rebindings, and its
-/// calls keep running on the core that accepted the connection.
+/// calls keep running on the core that accepted the connection. compio
+/// only: `PerCore` starts threads.
+#[cfg(not(compio_sim))]
 #[test]
 fn http3_survives_nat_rebinding_on_a_per_core_server() {
-    let pki = certs::Pki::new();
-    let server = PerCore::start(4, &pki);
-    calls_survive_rebinding(server.addr, &pki);
-    server.stop();
+    rt::test(|| async {
+        let pki = certs::Pki::new();
+        let server = PerCore::start(4, &pki);
+        calls_survive_rebinding(server.addr, &pki).await;
+        server.stop();
+    });
 }
 
 /// The same through `serve_per_core_http3`, which steers by default.
 #[test]
 fn serve_per_core_http3_survives_nat_rebinding() {
-    let pki = certs::Pki::new();
-    let tls = pki.server();
-    let server = server::serve_per_core_http3(4, "127.0.0.1:0".parse().unwrap(), move |core| {
-        Server::builder()
-            .tls_config(tls.clone())
-            .unwrap()
-            .add_service(Where {
-                core: core.id().get(),
-            })
-    })
-    .unwrap();
-    calls_survive_rebinding(server.local_addr().unwrap(), &pki);
-    server.shutdown();
-    server.join().unwrap();
+    rt::test(|| {
+        common::with_cores(4, async {
+            // Made in the run: every run of a seed draws the same entropy.
+            let pki = certs::Pki::new();
+            let tls = pki.server();
+            let server =
+                server::serve_per_core_http3(4, "127.0.0.1:0".parse().unwrap(), move |core| {
+                    Server::builder()
+                        .tls_config(tls.clone())
+                        .unwrap()
+                        .add_service(Where {
+                            core: core.id().get(),
+                        })
+                })
+                .unwrap();
+            calls_survive_rebinding(server.local_addr().unwrap(), &pki).await;
+            server.shutdown();
+            server.wait().await.unwrap();
+        })
+    });
 }
