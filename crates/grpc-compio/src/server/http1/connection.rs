@@ -33,6 +33,8 @@ const READ_SIZE: usize = 16 * 1024;
 pub(crate) struct Peer<'a> {
     pub(crate) info: ConnectInfo,
     pub(crate) certs: Option<&'a PeerCerts>,
+    /// What a handshaker added for every request on the connection.
+    pub(crate) extensions: Option<&'a http::Extensions>,
     pub(crate) socket: Option<&'a SocketNode>,
     pub(crate) filter: Option<&'a dyn CallFilter>,
 }
@@ -194,6 +196,7 @@ fn start(
         Malformed::AtOnce,
         peer.info,
         peer.certs,
+        peer.extensions,
         config,
     ) else {
         return;

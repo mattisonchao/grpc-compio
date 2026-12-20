@@ -16,6 +16,7 @@ mod compression_server;
 mod custom;
 mod h2_conformance;
 mod h2_limits;
+mod handshaker;
 #[cfg(feature = "http3")]
 mod http3;
 #[cfg(feature = "http3")]

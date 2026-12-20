@@ -31,10 +31,11 @@ pub enum Error {
     #[cfg(feature = "tls")]
     #[error("invalid TLS configuration: {0}")]
     Tls(String),
-    /// Server settings that can't serve together, found before anything is
-    /// bound: for example `Server::route_by` without `Server::core`. The
-    /// message says which.
-    #[error("invalid server configuration: {0}")]
+    /// Settings that can't be used together, found before anything is
+    /// bound or dialed: for example `Server::route_by` without
+    /// `Server::core`, or TLS and a handshaker on one endpoint. The message
+    /// says which.
+    #[error("invalid configuration: {0}")]
     Config(String),
     /// Another I/O failure.
     #[error(transparent)]

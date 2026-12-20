@@ -42,6 +42,14 @@ use crate::{Status, rt};
 
 /// How long a client has to start HTTP/2 on a new connection: grpc-go's
 /// `connectionTimeout`.
+/// TLS and a handshaker on one server: a connection is secured once.
+#[cfg(feature = "tls")]
+fn both_secured() -> Error {
+    Error::Config(
+        "a server secures its connections with TLS or with a handshaker, not both".to_owned(),
+    )
+}
+
 const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -93,6 +101,8 @@ pub(super) struct Config {
     pub(super) alt_svc: Option<HeaderValue>,
     #[cfg(feature = "tls")]
     pub(super) tls: Option<crate::transport::tls::ServerTls>,
+    /// Secures each connection in place of TLS.
+    pub(super) handshaker: Option<crate::transport::handshake::ServerHandshakerSource>,
     /// Local credentials: only peers on this machine.
     pub(super) local_only: bool,
     /// Whether HTTP/3 connection IDs name this server's core, so a
@@ -209,6 +219,7 @@ impl Default for Config {
             #[cfg(feature = "tls")]
             tls: None,
             local_only: false,
+            handshaker: None,
             gate: None,
             #[cfg(feature = "http3")]
             http3_steering: true,
@@ -686,13 +697,51 @@ impl Server {
     ///
     /// # Errors
     ///
-    /// [`Error::Tls`] if the identity or the CA doesn't parse.
+    /// [`Error::Tls`] if the identity or the CA doesn't parse;
+    /// [`Error::Config`] if the server has a
+    /// [`handshaker`](Self::handshaker_with).
     #[cfg(feature = "tls")]
     pub fn tls_config(
         mut self,
         config: crate::transport::tls::ServerTlsConfig,
     ) -> Result<Self, Error> {
+        if self.config.handshaker.is_some() {
+            return Err(both_secured());
+        }
         self.config.tls = Some(config.build()?);
+        Ok(self)
+    }
+
+    /// Secures each accepted connection with a handshaker that `make` makes
+    /// on the core that accepted it, once for each connection: the way to
+    /// serve transport security other than TLS, such as ALTS. See
+    /// [`ServerHandshaker`](crate::transport::ServerHandshaker).
+    ///
+    /// The handshake runs where TLS would: after the
+    /// [`connection_gate`](Self::connection_gate), within the
+    /// [`handshake_timeout`](Self::handshake_timeout) (which then bounds the
+    /// HTTP/2 handshake after it again). Handlers see the handshaker's
+    /// [`AUTH_INFO`](crate::transport::ServerHandshaker::AUTH_INFO) through
+    /// [`Request::auth_info`](crate::Request::auth_info). A gate that picks
+    /// TLS or plaintext for a connection overrides the handshaker for it.
+    /// HTTP/3 needs TLS, so a server with a handshaker can't serve it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`] if the server has a
+    /// [`tls_config`](Self::tls_config): a connection is secured once.
+    pub fn handshaker_with<H, F>(mut self, make: F) -> Result<Self, Error>
+    where
+        H: crate::transport::ServerHandshaker,
+        F: Fn() -> H + Send + Sync + 'static,
+    {
+        #[cfg(feature = "tls")]
+        if self.config.tls.is_some() {
+            return Err(both_secured());
+        }
+        self.config.handshaker = Some(crate::transport::handshake::ServerHandshakerSource::server(
+            make,
+        ));
         Ok(self)
     }
 
@@ -1412,6 +1461,7 @@ pub(super) fn prepare<S: ServerStream>(
     malformed: Malformed,
     info: ConnectInfo,
     peer_certs: Option<&PeerCerts>,
+    extensions: Option<&http::Extensions>,
     config: &Config,
 ) -> Option<(http::request::Parts, S, HeaderValue, Option<Instant>)> {
     let start = match head::check(&head) {
@@ -1461,6 +1511,9 @@ pub(super) fn prepare<S: ServerStream>(
     if let Some(level) = config.default_compression_level {
         head.extensions
             .insert(crate::codec::compression::DefaultCompressionLevel(level));
+    }
+    if let Some(extensions) = extensions {
+        head.extensions.extend(extensions.clone());
     }
     #[cfg(feature = "tls")]
     if let Some(certs) = peer_certs {

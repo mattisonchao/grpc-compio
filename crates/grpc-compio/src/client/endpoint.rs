@@ -29,6 +29,13 @@ pub(crate) struct KeepAlive {
     pub(crate) max_pings_without_data: u32,
 }
 
+/// TLS and a handshaker on one endpoint: a connection is secured once.
+fn both_secured() -> Error {
+    Error::Config(
+        "an endpoint secures its connections with TLS or with a handshaker, not both".to_owned(),
+    )
+}
+
 /// How many keep-alive PINGs a client sends with no data in between, as
 /// gRPC C++'s `GRPC_ARG_HTTP2_MAX_PINGS_WITHOUT_DATA`.
 const DEFAULT_MAX_PINGS_WITHOUT_DATA: u32 = 2;
@@ -144,6 +151,8 @@ pub struct Endpoint {
     /// Whether the built-in `dns:` resolver also looks up grpclb SRV records.
     #[cfg(feature = "dns-records")]
     dns_srv_queries: bool,
+    /// Secures each connection in place of TLS.
+    handshaker: Option<crate::transport::handshake::ClientHandshakerSource>,
     /// Local credentials: dial only peers on this machine.
     local: bool,
     /// Metadata every call carries.
@@ -221,6 +230,7 @@ impl Endpoint {
             http3: None,
             #[cfg(feature = "dns-records")]
             dns_srv_queries: false,
+            handshaker: None,
             local: false,
             call_credentials: Default::default(),
             steer: None,
@@ -1022,8 +1032,13 @@ impl Endpoint {
     ///
     /// [`Error::Tls`] if there is no CA certificate, a certificate or key
     /// doesn't parse, or the server name is invalid.
+    /// [`Error::Config`] if the endpoint has a
+    /// [`handshaker`](Self::handshaker_with).
     #[cfg(feature = "tls")]
     pub fn tls_config(mut self, config: crate::transport::ClientTlsConfig) -> Result<Self, Error> {
+        if self.handshaker.is_some() {
+            return Err(both_secured());
+        }
         self.tls = Some(config.build(self.uri.host().unwrap_or_default())?);
         Ok(self)
     }
@@ -1038,11 +1053,16 @@ impl Endpoint {
     /// # Errors
     ///
     /// [`Error::Tls`] if the server name is invalid.
+    /// [`Error::Config`] if the endpoint has a
+    /// [`handshaker`](Self::handshaker_with).
     #[cfg(feature = "tls")]
     pub fn transport_security(
         mut self,
         security: &crate::transport::TransportSecurity,
     ) -> Result<Self, Error> {
+        if self.handshaker.is_some() {
+            return Err(both_secured());
+        }
         self.tls = Some(security.for_host(self.uri.host().unwrap_or_default())?);
         Ok(self)
     }
@@ -1061,6 +1081,42 @@ impl Endpoint {
             return true;
         }
         self.uri.scheme_str() == Some("https")
+    }
+
+    /// Secures each connection this endpoint dials with a handshaker that
+    /// `make` makes on the core that dials, once for each connection: the
+    /// way to use transport security other than TLS, such as ALTS. See
+    /// [`ClientHandshaker`](crate::transport::ClientHandshaker).
+    ///
+    /// The handshake runs where TLS would, after dialing (and any proxy
+    /// tunnel) and within the connect timeout. Call credentials go by the
+    /// handshaker's [`AUTH_INFO`](crate::transport::ClientHandshaker::AUTH_INFO).
+    /// HTTP/3 doesn't run over a handshaker: [`http3(true)`](Self::http3)
+    /// fails every dial, and the endpoint never moves to HTTP/3.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`] if the endpoint uses TLS: an `https` URI, or a
+    /// [`tls_config`](Self::tls_config). A connection is secured once.
+    pub fn handshaker_with<H, F>(mut self, make: F) -> Result<Self, Error>
+    where
+        H: crate::transport::ClientHandshaker,
+        F: Fn() -> H + Send + Sync + 'static,
+    {
+        if self.is_tls() {
+            return Err(both_secured());
+        }
+        self.handshaker = Some(crate::transport::handshake::ClientHandshakerSource::client(
+            make,
+        ));
+        Ok(self)
+    }
+
+    /// The handshaker that secures each connection, if any.
+    pub(crate) fn handshaker(
+        &self,
+    ) -> Option<&crate::transport::handshake::ClientHandshakerSource> {
+        self.handshaker.as_ref()
     }
 
     /// Makes calls over HTTP/3 (QUIC) instead of HTTP/2.
@@ -1162,8 +1218,9 @@ impl Endpoint {
     /// Secures connections as `credentials` say, and adds their call
     /// credentials, if any: see
     /// [`ChannelCredentials`](crate::credentials::ChannelCredentials).
-    /// Replaces an earlier [`tls_config`](Self::tls_config) or local
-    /// setting; call credentials add to those already set.
+    /// Replaces an earlier [`tls_config`](Self::tls_config),
+    /// [`handshaker`](Self::handshaker_with) or local setting; call
+    /// credentials add to those already set.
     ///
     /// # Errors
     ///
@@ -1178,6 +1235,7 @@ impl Endpoint {
             self.tls = None;
         }
         self.local = false;
+        self.handshaker = None;
         match credentials.kind {
             ChannelKind::Insecure => {}
             #[cfg(feature = "tls")]
@@ -1201,11 +1259,15 @@ impl Endpoint {
         self.local
     }
 
-    /// How well the endpoint's connections are protected: privacy and
-    /// integrity over TLS, or with local credentials over a Unix socket or
-    /// in-process; none otherwise.
+    /// How well the endpoint's connections are protected: as its
+    /// handshaker says when it has one; privacy and integrity over TLS, or
+    /// with local credentials over a Unix socket or in-process; none
+    /// otherwise.
     pub(crate) fn security_level(&self) -> crate::credentials::SecurityLevel {
         use crate::credentials::SecurityLevel;
+        if let Some(handshaker) = &self.handshaker {
+            return handshaker.auth_info().security_level();
+        }
         let on_machine = !matches!(self.target, Target::Tcp | Target::Custom(_));
         // A TLS config, not the `https` scheme: without a config the dial
         // fails, and nothing is private.

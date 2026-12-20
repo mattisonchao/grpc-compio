@@ -612,6 +612,7 @@ async fn start_request(
         Malformed::AtOnce,
         shared.info,
         shared.peer_certs.as_ref(),
+        None,
         &shared.config,
     ) else {
         return;

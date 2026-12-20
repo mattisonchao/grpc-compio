@@ -98,6 +98,7 @@ async fn run(mut script: Script, config: Config) -> Vec<u8> {
     let peer = Peer {
         info: ConnectInfo::default(),
         certs: None,
+        extensions: None,
         socket: None,
         filter: None,
     };
