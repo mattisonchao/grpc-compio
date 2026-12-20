@@ -16,7 +16,10 @@ use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::{Certificate, ClientTlsConfig, Error, Identity, ServerTlsConfig};
+use grpc_compio::transport::{
+    Certificate, ClientTlsConfig, Error, Identity, PrivateKeySigner, PrivateKeySignerError,
+    ServerTlsConfig, SignatureAlgorithm,
+};
 use grpc_compio::{Code, Request, Response, Status};
 use rcgen::{
     BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair, PKCS_ED25519,
@@ -1063,4 +1066,133 @@ fn empty_os_store_child() {
     let err = err.to_string();
     assert!(err.contains("no trust roots"), "{err}");
     assert!(err.contains("OS trust store"), "{err}");
+}
+
+// --- Private key offload (gRFC A107) ----------------------------------------
+
+/// A signer holding the key in memory, as an HSM would elsewhere: it counts
+/// its signatures, and fails them when told to.
+#[derive(Debug)]
+struct InProcessSigner {
+    key: Arc<dyn rustls::sign::SigningKey>,
+    algorithms: Vec<SignatureAlgorithm>,
+    signed: std::sync::atomic::AtomicUsize,
+    fail: bool,
+}
+
+impl InProcessSigner {
+    fn new(pem: &Pem) -> InProcessSigner {
+        let der = PrivateKeyDer::from_pem_slice(pem.key.as_bytes()).unwrap();
+        InProcessSigner {
+            key: rustls::crypto::ring::sign::any_supported_type(&der).unwrap(),
+            algorithms: vec![SignatureAlgorithm::Ed25519],
+            signed: std::sync::atomic::AtomicUsize::new(0),
+            fail: false,
+        }
+    }
+
+    fn signed(&self) -> usize {
+        self.signed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl PrivateKeySigner for InProcessSigner {
+    fn sign(
+        &self,
+        data: &[u8],
+        algorithm: SignatureAlgorithm,
+    ) -> Result<Vec<u8>, PrivateKeySignerError> {
+        assert_eq!(algorithm, SignatureAlgorithm::Ed25519);
+        if self.fail {
+            return Err(PrivateKeySignerError::Failed("the HSM is offline".into()));
+        }
+        self.signed
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let signer = self
+            .key
+            .choose_scheme(&[rustls::SignatureScheme::ED25519])
+            .unwrap();
+        signer
+            .sign(data)
+            .map_err(|e| PrivateKeySignerError::Failed(e.to_string()))
+    }
+
+    fn algorithms(&self) -> &[SignatureAlgorithm] {
+        &self.algorithms
+    }
+}
+
+#[test]
+fn a_server_signs_its_handshakes_with_a_private_key_signer() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let signer = Arc::new(InProcessSigner::new(&pki.server));
+            let identity = Identity::from_signer(&pki.server.cert, signer.clone());
+            assert!(format!("{identity:?}").contains("InProcessSigner"));
+            let server = start_tls(ServerTlsConfig::new().identity(identity)).await;
+            let c = client(server.addr, client_tls(&pki));
+            let resp = echo(&c).await.unwrap();
+            let chain = resp.peer_certs().expect("the server's certificates");
+            assert_eq!(chain[0].as_ref(), pki.server.der().as_ref());
+            assert_eq!(signer.signed(), 1);
+            server.shutdown().await;
+        }
+    });
+}
+
+#[test]
+fn a_client_signs_for_mutual_tls_with_a_private_key_signer() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = start_tls(mtls_server(&pki)).await;
+            let signer = Arc::new(InProcessSigner::new(&pki.client));
+            let identity = Identity::from_signer(&pki.client.cert, signer.clone());
+            let c = client(server.addr, client_tls(&pki).identity(identity));
+            let resp = echo(&c).await.unwrap();
+            let leaf = resp.metadata().get_bin("x-peer-cert-bin").unwrap();
+            assert_eq!(leaf.to_bytes().unwrap().as_ref(), pki.client.der().as_ref());
+            assert_eq!(signer.signed(), 1);
+            server.shutdown().await;
+        }
+    });
+}
+
+#[test]
+fn a_failing_private_key_signer_fails_the_handshake() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let mut signer = InProcessSigner::new(&pki.server);
+            signer.fail = true;
+            let identity = Identity::from_signer(&pki.server.cert, Arc::new(signer));
+            let server = start_tls(ServerTlsConfig::new().identity(identity)).await;
+            let c = client(server.addr, client_tls(&pki));
+            assert_eq!(echo(&c).await.unwrap_err().code(), Code::Unavailable);
+            server.shutdown().await;
+        }
+    });
+}
+
+#[test]
+fn a_private_key_signer_without_algorithms_is_refused_up_front() {
+    let pki = Pki::new();
+    let mut signer = InProcessSigner::new(&pki.server);
+    signer.algorithms.clear();
+    let signer = Arc::new(signer);
+    let server = Server::builder().tls_config(
+        ServerTlsConfig::new().identity(Identity::from_signer(&pki.server.cert, signer.clone())),
+    );
+    assert!(matches!(server, Err(Error::Tls(_))));
+    let client = Endpoint::from_static("https://localhost:1").tls_config(
+        client_tls(&pki).identity(Identity::from_signer(&pki.client.cert, signer.clone())),
+    );
+    assert!(matches!(client, Err(Error::Tls(_))));
+    let bad_cert = Server::builder()
+        .tls_config(ServerTlsConfig::new().identity(Identity::from_signer("junk", signer)));
+    assert!(matches!(bad_cert, Err(Error::Tls(_))));
 }

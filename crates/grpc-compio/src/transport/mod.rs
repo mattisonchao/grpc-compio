@@ -39,7 +39,7 @@ pub use rustls::pki_types::CertificateDer;
 #[cfg(feature = "tls")]
 pub use tls::{
     Certificate, CertificateProvider, CertificateStore, Identity, KeyMaterial, PemFileWatcher,
-    PemFileWatcherBuilder,
+    PemFileWatcherBuilder, PrivateKeySigner, PrivateKeySignerError, SignatureAlgorithm,
 };
 #[cfg(all(feature = "tls", feature = "client"))]
 pub use tls::{ClientTlsConfig, SanMatchers, ServerNameCheck, SubjectAltNames, TransportSecurity};

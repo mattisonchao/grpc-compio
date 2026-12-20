@@ -6,9 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use rustls::sign::CertifiedKey;
-
-use super::{Certificate, Error, Identity, provider, tls_error};
+use super::{Certificate, Error, Identity, tls_error};
 use crate::rt;
 
 /// A certificate chain with its key, and the CA certificates to trust:
@@ -55,9 +53,7 @@ impl KeyMaterial {
     /// certificate.
     pub fn check(&self) -> Result<(), Error> {
         if let Some(identity) = &self.identity {
-            let (certs, key) = identity.parse()?;
-            CertifiedKey::from_der(certs, key, &provider())
-                .map_err(|e| tls_error(format!("invalid identity: {e}")))?;
+            identity.certified_key()?;
         }
         if let Some(roots) = &self.roots {
             roots.roots()?;
