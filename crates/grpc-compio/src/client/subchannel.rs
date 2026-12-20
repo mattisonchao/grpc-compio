@@ -440,6 +440,19 @@ fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool
         });
         return false;
     }
+    // The load first: the state machine closes a connection that goes away
+    // with no stream open, so it must count the streams opened since this
+    // task last looked (it is not woken for each one). Reported after the
+    // GOAWAY, a stale 0 closed a draining connection under its calls
+    // (#146).
+    let load = u32::try_from(conn.transport.load()).unwrap_or(u32::MAX);
+    if load != conn.load {
+        conn.load = load;
+        events.push(Event::Load {
+            conn: id,
+            streams: load,
+        });
+    }
     if conn.transport.is_ended() && !conn.going_away {
         conn.going_away = true;
         let too_many_pings = conn.transport.too_many_pings();
@@ -460,14 +473,6 @@ fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool
             socket.counters().set_peer_max_concurrent_streams(limit);
         }
         events.push(Event::StreamLimit { conn: id, limit });
-    }
-    let load = u32::try_from(conn.transport.load()).unwrap_or(u32::MAX);
-    if load != conn.load {
-        conn.load = load;
-        events.push(Event::Load {
-            conn: id,
-            streams: load,
-        });
     }
     true
 }

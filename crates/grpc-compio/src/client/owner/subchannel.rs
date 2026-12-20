@@ -485,9 +485,18 @@ impl Subchannel {
     }
 
     fn connect(&mut self, now: Instant, out: &mut Vec<Action>) {
-        if self.conns.is_empty() && !self.in_backoff(now) {
+        if !self.live() && !self.in_backoff(now) {
             self.dial(now, out);
         }
+    }
+
+    /// A connection is up and takes calls, or one is being dialed. A
+    /// draining connection doesn't count: it only finishes its calls.
+    fn live(&self) -> bool {
+        self.conns.iter().any(|c| match &c.phase {
+            Phase::Dialing { .. } => true,
+            Phase::Up(up) => !up.draining,
+        })
     }
 
     fn stream_wanted(&mut self, now: Instant, out: &mut Vec<Action>) {
@@ -579,7 +588,9 @@ impl Subchannel {
             // An extra connection: keep using the ones that are up, and
             // wait before trying another.
             self.scale_after = Some(later(now, delay));
-        } else if self.conns.is_empty() {
+        } else if !self.live() {
+            // Nothing takes calls (draining connections only finish
+            // theirs): the subchannel is in transient failure.
             self.failure = Some((later(now, delay), status));
         }
     }

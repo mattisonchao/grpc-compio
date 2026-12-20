@@ -20,6 +20,7 @@ mod config_selector;
 mod core_aware;
 mod credentials;
 mod decode_errors;
+mod drain_reconnect;
 mod dualstack;
 mod idle;
 mod keepalive;
