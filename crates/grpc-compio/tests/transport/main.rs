@@ -21,6 +21,8 @@ mod http3_both;
 #[cfg(feature = "http3")]
 mod http3_discovery;
 #[cfg(feature = "http3")]
+mod http3_load_shed;
+#[cfg(feature = "http3")]
 mod http3_routing;
 #[cfg(feature = "http3")]
 mod http3_server;
