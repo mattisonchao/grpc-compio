@@ -82,12 +82,19 @@ async fn dial_in(
     if endpoint.is_http3() {
         {
             let address = addresses.first().copied();
-            let transport = super::http3::connect(endpoint, address, None, None).await?;
+            // Steered: the first Initial names the core. With no answer to
+            // read, each dial tries the core again.
+            let steer = endpoint.steering().map(|to| {
+                to.redialed();
+                to.core()
+            });
+            let transport = super::http3::connect(endpoint, address, None, steer).await?;
             return Ok(Dialed::new((transport, None), None, address));
         }
         // The simulator has no QUIC.
     }
-    // A steered connection is TCP: CONNECT can't steer QUIC.
+    // A steered connection over TCP stays on TCP: an advertised HTTP/3
+    // port isn't steered.
     #[cfg(feature = "http3")]
     if endpoint.steering().is_none()
         && let Some(transport) = try_http3(endpoint, addresses.first().copied()).await

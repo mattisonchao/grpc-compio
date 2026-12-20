@@ -106,6 +106,8 @@ To steer a new connection to core K, a client picks its first Initial's destinat
 
 The hint is the same on HTTP/3: `compio-owner-core` in the response headers (or the Trailers-Only frame). A call on a connection steered to its owner core carries no hint.
 
+Client rule: HTTP/3 has no `X-Core-Id`. If calls on a connection you steered to core K keep coming back with a hint naming K, steering didn't reach K (the server has fewer cores, or its program isn't attached). Stop steering to K, keep the connection, and send K's calls on the ordinary connection.
+
 ## Client recipes
 
 The snippets show the moving parts. A real client keeps one connection (or a few) per core it has learned, opens them lazily, and sends a call on the ordinary connection while its core's connection is opening.

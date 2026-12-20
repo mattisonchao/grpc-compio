@@ -64,9 +64,16 @@ const MAX_STEERED_CORES: usize = 1024;
 /// next opening only when those to the core are at the server's stream
 /// limit. Each closes after 30 s with no streams, and opens again when a
 /// call for its core comes. The ordinary connection keeps `endpoint`'s
-/// [`idle_timeout`](Endpoint::idle_timeout). Steering needs a TCP endpoint served over HTTP/2:
-/// with HTTP/3 only, a Unix socket, an in-process listener or a connector
-/// of your own, every call takes the ordinary connection.
+/// [`idle_timeout`](Endpoint::idle_timeout).
+///
+/// Over HTTP/3 ([`Endpoint::http3`]), a steered connection's first QUIC
+/// Initial names the core in place of `CONNECT core-K`, with the same idle
+/// close, backoff and limit. There is no `X-Core-Id`: when calls on a
+/// connection steered to a core keep naming that core as their owner,
+/// steering to it stops and the connection stays, until it idles out and a
+/// later hint dials the core again. Steering needs a network
+/// address: with a Unix socket, an in-process listener or a connector of
+/// your own, every call takes the ordinary connection.
 ///
 /// Like [`Channel`], it is cheap to clone and `!Send`: make one per client
 /// core. Each channel learns on its own; clones share what they learned.
@@ -102,7 +109,7 @@ struct Shared {
     /// channel's own methods touch it, briefly and never across an await.
     hints: RefCell<HintCache>,
     /// Hints calls heard, on their way into `hints`.
-    heard: Rc<Queue<(RouteKey, CoreId)>>,
+    heard: Rc<Queue<Heard>>,
     /// The channels steered to each core, made as calls for the core come.
     /// Touched only by the channel's own methods, never across an await.
     steered: RefCell<HashMap<CoreId, Steered>>,
@@ -121,6 +128,15 @@ struct Steered {
     to: SteerTo,
 }
 
+/// What one keyed call heard.
+struct Heard {
+    key: RouteKey,
+    /// The owner core its response named.
+    hint: Option<CoreId>,
+    /// The core whose steered connection it went on.
+    steered: Option<CoreId>,
+}
+
 impl fmt::Debug for CoreAwareChannel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let hints = self.shared.hints.borrow();
@@ -134,14 +150,11 @@ impl fmt::Debug for CoreAwareChannel {
     }
 }
 
-/// Whether connections to `endpoint` can be steered: TCP, over HTTP/2.
+/// Whether connections to `endpoint` can be steered: to a network address,
+/// over HTTP/2 or HTTP/3.
 fn steerable(endpoint: &Endpoint) -> bool {
-    // TODO(core-routing): steer `.http3(true)` endpoints once
-    // `client::http3::connect` takes the core to steer to.
-    #[cfg(feature = "http3")]
-    if endpoint.is_http3() {
-        return false;
-    }
+    // Over HTTP/3, the connection's first Initial names the core instead
+    // of `CONNECT core-K`.
     matches!(endpoint.target(), Target::Tcp)
 }
 
@@ -267,6 +280,7 @@ impl CoreAwareChannel {
             None => None,
         };
         let core = key.and_then(|key| shared.hinted(key));
+        let mut steered = None;
         let stream = match shared.connection(core) {
             Some((core, channel)) => {
                 let (metadata, extensions, ()) = request.into_parts();
@@ -282,7 +296,10 @@ impl CoreAwareChannel {
                         tracing::debug!(%core, %status, "steered connection unavailable");
                         shared.base.call(path, again, max_response_size).await?
                     }
-                    result => result?,
+                    result => {
+                        steered = Some(core);
+                        result?
+                    }
                 }
             }
             None => shared.base.call(path, request, max_response_size).await?,
@@ -290,6 +307,7 @@ impl CoreAwareChannel {
         if let Some(key) = key {
             stream.tap(HintTap {
                 key,
+                steered,
                 heard: shared.heard.clone(),
                 headers_seen: Cell::new(false),
             });
@@ -302,7 +320,15 @@ impl Shared {
     /// Moves the hints calls heard into the cache.
     fn learn(&self) {
         let mut hints = self.hints.borrow_mut();
-        self.heard.drain_with(|(key, core)| hints.insert(key, core));
+        let steered = self.steered.borrow();
+        self.heard.drain_with(|heard| {
+            if let Some(core) = heard.hint {
+                hints.insert(heard.key, core);
+            }
+            if let Some(entry) = heard.steered.and_then(|core| steered.get(&core)) {
+                entry.to.heard(heard.hint);
+            }
+        });
     }
 
     /// The core the cache says owns `key`, counting the read as a use.
@@ -355,17 +381,23 @@ impl Shared {
 /// its Trailers-Only response. Never in trailers that follow headers.
 struct HintTap {
     key: RouteKey,
-    heard: Rc<Queue<(RouteKey, CoreId)>>,
+    /// The core whose steered connection the call went on.
+    steered: Option<CoreId>,
+    heard: Rc<Queue<Heard>>,
     headers_seen: Cell<bool>,
 }
 
 impl HintTap {
     fn hear(&self, metadata: &MetadataMap) {
-        if let Some(core) = metadata
+        let hint = metadata
             .get(OWNER_CORE)
-            .and_then(|value| parse_owner_core(value.as_encoded_bytes()))
-        {
-            self.heard.push((self.key, core));
+            .and_then(|value| parse_owner_core(value.as_encoded_bytes()));
+        if hint.is_some() || self.steered.is_some() {
+            self.heard.push(Heard {
+                key: self.key,
+                hint,
+                steered: self.steered,
+            });
         }
     }
 }

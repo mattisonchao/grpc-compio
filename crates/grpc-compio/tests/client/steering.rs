@@ -618,3 +618,53 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_core_is_not_
         front.stop().await;
     });
 }
+
+/// Over HTTP/3, against `serve_per_core_http3` with `route_by`: the steered
+/// connection's first Initial names the owner core, which the server's
+/// reuseport program routes it to.
+#[cfg(all(feature = "tls", feature = "http3"))]
+#[test]
+fn http3_calls_are_steered_to_their_owner_core() {
+    use common::placements::{HashPlacement, shard_router};
+    use grpc_compio::server::serve_per_core_http3;
+
+    let n = 3u32;
+    let pki = crate::certs::Pki::new();
+    let tls = pki.server();
+    let server = serve_per_core_http3(n as usize, "127.0.0.1:0".parse().unwrap(), move |core| {
+        Server::builder()
+            .tls_config(tls.clone())
+            .unwrap()
+            .core(&core)
+            .route_by(HashPlacement::new(core.count()), shard_router)
+            .add_service(Owner {
+                core: core.id().get(),
+            })
+    })
+    .unwrap();
+    let addr = server.local_addr().unwrap();
+    let placement = HashPlacement::new(n);
+    rt::block_on(async move {
+        let endpoint = Endpoint::from_shared(format!("https://{addr}"))
+            .unwrap()
+            .http3(true)
+            .tls_config(pki.client())
+            .unwrap();
+        let channel = CoreAwareChannel::new(endpoint).route_by(shard_router);
+        let c = Client::new(channel.clone());
+        for owner in 0..n {
+            let key = placement.key_on(owner);
+            let first = call(&c, key, 0).await.unwrap();
+            assert_eq!((first.core, first.hint), (owner, Some(owner)));
+            let steered = until_steered(&c, key).await;
+            assert_eq!(steered.core, owner);
+            for _ in 0..5 {
+                let again = call(&c, key, 0).await.unwrap();
+                assert_eq!((again.core, again.hint), (owner, None), "stays steered");
+            }
+        }
+        channel.shutdown();
+    });
+    server.shutdown();
+    server.join().unwrap();
+}
