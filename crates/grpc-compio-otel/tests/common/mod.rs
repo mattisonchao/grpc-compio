@@ -316,6 +316,16 @@ fn points(metrics: &ResourceMetrics, name: &str) -> Vec<Point> {
                         });
                     }
                 }
+                AggregatedMetrics::I64(MetricData::Gauge(gauge)) => {
+                    for p in gauge.data_points() {
+                        out.push(Point {
+                            attributes: attrs(&mut p.attributes()),
+                            value: u64::try_from(p.value()).expect("a gauge of counts"),
+                            count: 0,
+                            sum: 0.0,
+                        });
+                    }
+                }
                 other => panic!("{name}: unexpected data {other:?}"),
             }
         }

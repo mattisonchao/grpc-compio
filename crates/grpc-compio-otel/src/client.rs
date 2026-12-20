@@ -1,7 +1,7 @@
 //! Client metrics: a channel wrapper recording A66's `grpc.client.*`
 //! instruments, and A96's retry instruments when asked.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 use std::time::Instant;
@@ -63,8 +63,11 @@ use crate::attributes::{self, Methods};
 /// the first, and the total time the call had no attempt in flight (see
 /// [`RetryStats`]). As A96 says, the three counts are not recorded when
 /// they are zero; the delay is recorded for every call, zero included.
-/// The optional `grpc.lb.locality` label of gRFC A78 is not recorded: it
-/// needs xDS.
+///
+/// The attempt metrics but `started` take gRFC A78's optional
+/// `grpc.lb.locality` label when asked for
+/// ([`optional_labels`](Self::optional_labels)): the locality the attempt's
+/// pick named ([`CallEvent::Locality`]), which xDS clusters do, or empty.
 ///
 /// Calls stopped by something outside this wrapper are counted here only
 /// if this wrapper sees them: wrap an
@@ -109,6 +112,8 @@ struct Enabled {
     transparent_retries: bool,
     hedges: bool,
     retry_delay: bool,
+    /// The optional `grpc.lb.locality` label (gRFC A78).
+    locality: bool,
 }
 
 impl Enabled {
@@ -254,6 +259,19 @@ impl<S> OtelChannel<S> {
         self
     }
 
+    /// Records the optional labels named where they apply: gRFC A78's
+    /// `grpc.lb.locality`, the locality each attempt went to (as xDS picks
+    /// name it; empty when none did), on `grpc.client.attempt.duration`
+    /// and the two attempt size histograms. Other names change nothing.
+    pub fn optional_labels<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
+        for name in names {
+            if name == attributes::LOCALITY {
+                self.enabled.locality = true;
+            }
+        }
+        self
+    }
+
     /// The wrapped channel.
     pub fn inner(&self) -> &S {
         &self.inner
@@ -302,6 +320,8 @@ struct CallRecorder {
     enabled: Enabled,
     /// What the call's attempts came to, once it ends.
     retry_stats: Cell<RetryStats>,
+    /// The locality of the attempt running now, if its pick named one.
+    locality: RefCell<Option<StringValue>>,
 }
 
 impl CallRecorder {
@@ -318,6 +338,7 @@ impl CallRecorder {
             }),
             enabled,
             retry_stats: Cell::default(),
+            locality: RefCell::new(None),
         });
         call.count_attempt();
         call
@@ -337,8 +358,12 @@ impl CallRecorder {
         match event {
             CallEvent::MessageSent { size } => attempt.sent += *size as u64,
             CallEvent::MessageReceived { size } => attempt.rcvd += *size as u64,
+            CallEvent::Locality { locality } if self.enabled.locality => {
+                *self.locality.borrow_mut() = Some(StringValue::from((*locality).to_owned()));
+            }
             CallEvent::AttemptEnded { status, .. } => {
                 let now = self.end_attempt(status);
+                self.locality.borrow_mut().take();
                 self.count_attempt();
                 attempt = Attempt {
                     start: now,
@@ -356,16 +381,27 @@ impl CallRecorder {
     fn end_attempt(&self, status: &Status) -> Instant {
         let now = rt::now();
         let attempt = self.attempt.get();
-        let attributes = [
+        let locality = self.locality.borrow().clone();
+        let all = [
             self.method.clone(),
             self.target(),
             attributes::status(status.code()),
+            KeyValue::new(
+                attributes::LOCALITY,
+                locality.unwrap_or_else(|| StringValue::from("")),
+            ),
         ];
+        // The locality only when asked for.
+        let attributes = if self.enabled.locality {
+            &all[..]
+        } else {
+            &all[..3]
+        };
         let instruments = &self.instruments;
         let elapsed = now.saturating_duration_since(attempt.start).as_secs_f64();
-        instruments.attempt_duration.record(elapsed, &attributes);
-        instruments.attempt_sent.record(attempt.sent, &attributes);
-        instruments.attempt_rcvd.record(attempt.rcvd, &attributes);
+        instruments.attempt_duration.record(elapsed, attributes);
+        instruments.attempt_sent.record(attempt.sent, attributes);
+        instruments.attempt_rcvd.record(attempt.rcvd, attributes);
         now
     }
 

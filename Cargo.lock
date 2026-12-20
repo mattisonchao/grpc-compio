@@ -1017,6 +1017,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry_sdk",
  "prost",
+ "serde_json",
 ]
 
 [[package]]

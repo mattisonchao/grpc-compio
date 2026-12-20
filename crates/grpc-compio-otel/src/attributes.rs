@@ -13,6 +13,8 @@ pub(crate) const METHOD: &str = "grpc.method";
 pub(crate) const STATUS: &str = "grpc.status";
 /// The channel's target.
 pub(crate) const TARGET: &str = "grpc.target";
+/// The locality an attempt went to (gRFC A78), optional.
+pub(crate) const LOCALITY: &str = "grpc.lb.locality";
 
 /// How many distinct method names one recorder keeps. Calls to other
 /// methods are recorded as `other`, so that clients sending arbitrary paths
