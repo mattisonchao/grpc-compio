@@ -354,6 +354,63 @@ mod tests {
         }
     }
 
+    /// As above, on the two cores of a simulated process, which share one
+    /// thread: the job reports the core it ran on.
+    #[cfg(compio_sim)]
+    #[test]
+    fn jobs_run_on_the_core_draining_the_inbox() {
+        use compio_sim::process;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use std::time::Duration;
+        crate::rt::test(|| async {
+            let done = Rc::new(Cell::new(false));
+            process::Builder::new("inboxes").cores(2).spawn({
+                let done = done.clone();
+                move || {
+                    let done = done.clone();
+                    async move {
+                        let group = CoreGroup::new(2);
+                        let cores: Vec<_> = (0..2)
+                            .map(|core| {
+                                let inbox = group.take_inbox(CoreId::new(core)).unwrap();
+                                process::spawn_on_core(core as usize, inbox.run())
+                            })
+                            .collect();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        for core in [1, 0, 1] {
+                            let tx = tx.clone();
+                            group
+                                .handle(CoreId::new(core))
+                                .send(move || {
+                                    tx.send((core, process::core_index())).unwrap();
+                                })
+                                .unwrap_or_else(|_| panic!("the inbox is open"));
+                        }
+                        let mut ran = 0;
+                        while ran < 3 {
+                            match rx.try_recv() {
+                                Ok((core, on)) => {
+                                    assert_eq!(on, Some(core as usize));
+                                    ran += 1;
+                                }
+                                Err(_) => crate::rt::sleep(Duration::from_millis(1)).await,
+                            }
+                        }
+                        group.close();
+                        for core in cores {
+                            core.await.unwrap();
+                        }
+                        done.set(true);
+                    }
+                }
+            });
+            while !done.get() {
+                crate::rt::sleep(Duration::from_millis(1)).await;
+            }
+        });
+    }
+
     #[test]
     #[should_panic]
     fn out_of_range_panics() {
