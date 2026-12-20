@@ -131,14 +131,23 @@ api_tool := "0.53.0"
 api_nightly := "nightly-2026-12-01"
 
 # Regenerate the public API snapshots in api/, one file per published crate
-# (CONTRIBUTING.md says how to install the pinned tool and nightly).
+# (CONTRIBUTING.md says how to install the pinned tool and nightly). The
+# nightly comes from rustup, or straight from $RUSTUP_HOME/toolchains when
+# there is no rustup proxy (scripts/dev/with-toolchain.sh).
+# The snapshots are written to a temporary directory and moved into api/ only
+# when every crate succeeded, so a failed run leaves api/ untouched.
 api-snapshot:
-    @cargo public-api --version | grep -qx "cargo-public-api {{api_tool}}" \
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo public-api --version | grep -qx "cargo-public-api {{api_tool}}" \
         || { echo "api-snapshot needs cargo-public-api {{api_tool}}: cargo install cargo-public-api --version {{api_tool}} --locked"; exit 1; }
-    mkdir -p api
-    for crate in {{published}}; do \
-        cargo +{{api_nightly}} public-api -p "$crate" --all-features -ss --color never > "api/$crate.txt"; \
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    for crate in {{published}}; do
+        scripts/dev/with-toolchain.sh "{{api_nightly}}" cargo public-api -p "$crate" --all-features -ss --color never > "$tmp/$crate.txt"
     done
+    mkdir -p api
+    for crate in {{published}}; do mv "$tmp/$crate.txt" "api/$crate.txt"; done
 
 # Fail when a published crate's public API differs from its snapshot in api/.
 api-check: api-snapshot

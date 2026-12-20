@@ -122,6 +122,10 @@ just api-snapshot   # rewrite api/*.txt
 just api-check      # what CI runs: fails if api/ differs from what is committed
 ```
 
+The recipes find the nightly through rustup, or straight from
+`$RUSTUP_HOME/toolchains` (default `~/.rustup`) when there is no rustup proxy.
+A failed run leaves `api/` as it was.
+
 Review the `api/` diff like code: a removed or changed line is a breaking
 change. The snapshots leave out blanket and auto-trait impls (`Send`, `Sync`,
 ...), which change with the nightly and would bury the real changes.
