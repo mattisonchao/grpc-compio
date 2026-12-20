@@ -242,3 +242,9 @@ doc-links:
 # The Oxia canary: Oxia's Rust workspace built and tested against this checkout
 canary-oxia dir *recipes:
     scripts/canary/oxia.sh {{dir}} {{recipes}}
+
+# `just release-notes 0.9.0`: the milestone's closed issues and the commits since
+# the last tag, grouped by label; the entry's Highlights and Upgrading are kept.
+# Draft a milestone's CHANGELOG.md entry and release notes
+release-notes milestone *since:
+    scripts/release/notes.sh {{milestone}} {{since}}

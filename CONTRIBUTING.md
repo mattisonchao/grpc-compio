@@ -96,11 +96,18 @@ pull requests are easier to review than one large one.
 
 ## Release notes
 
-There is no changelog file. Each release has its notes on
-[GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases),
-written from the release-note line in each pull request. A change that breaks
-anything also says what users should do, for the release's **Upgrading**
-section. [STABILITY.md](STABILITY.md) says what a release may break.
+[CHANGELOG.md](CHANGELOG.md) has an entry per release, and the release
+workflow uses it as the body of the release on
+[GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases).
+`just release-notes <milestone>` drafts the entry from the milestone's closed
+issues and the commits since the last tag, grouped by label (breaking, bug,
+enhancement, documentation, testing, dependencies), with one GitHub API call
+per 100 issues. Rerun it as issues close: it rewrites only the lines between
+the GENERATED markers and keeps the hand-written **Highlights** and
+**Upgrading** sections. To move an issue to another section or reword its
+line, add `<!-- override #N [Section]: text -->` to the entry. So label each issue, and end each commit message with
+`Fixes #N` or `Refs #N`. A change that breaks anything also says what
+users should do, for the release's **Upgrading** section. [STABILITY.md](STABILITY.md) says what a release may break.
 
 ## Public API snapshots
 

@@ -66,9 +66,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # A release written by hand before the workflow got here is kept as it is.
+        # Otherwise its body is the version's CHANGELOG.md entry (drafted by
+        # `just release-notes`), or GitHub's generated notes when there is none.
         run: |
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             echo "release ${GITHUB_REF_NAME} exists; keeping it"
+          elif scripts/release/notes.sh --extract "${GITHUB_REF_NAME#v}" > "${RUNNER_TEMP}/notes.md"; then
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file "${RUNNER_TEMP}/notes.md" --verify-tag
           else
             gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes --verify-tag
           fi
