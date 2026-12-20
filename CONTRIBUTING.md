@@ -26,6 +26,10 @@ them. The main ones:
 | `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
 | `just docs-rs` | Each published crate's docs as docs.rs builds them (the pinned nightly, every feature, `--cfg docsrs`) |
 | `just file-size` | The file-size budget, without a build (see [File size](#file-size)) |
+| `just coverage`, `just sim-coverage` | Line and region coverage on compio, then on compio-sim (see [Coverage](#coverage)) |
+| `just e2e [filter]`, `just soak` | The multi-process end-to-end scenarios and the soak run (Linux) |
+| `just examples` | Build every skill crate and run its examples |
+| `just fuzz <target> [seconds]`, `just miri`, `just sanitize <address\|thread>` | Fuzzing, Miri and sanitizers, on the pinned nightly |
 
 Use the recipes rather than raw cargo commands: the simulator needs both
 `RUSTFLAGS` and `RUSTDOCFLAGS` set, which they do.
@@ -85,6 +89,118 @@ just file-size        # check the tree; no build
 just file-size main   # also fail if the allowlist grew compared with main
 ```
 
+### Coverage
+
+The library crates target 100% line coverage and 97% region coverage,
+measured with [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) on
+stable. Tests, benches, examples, skills, interop, generated `pb.rs` files and
+build scripts don't count.
+
+```sh
+cargo install cargo-llvm-cov --locked
+rustup component add llvm-tools-preview
+
+just coverage       # the tests on compio, all features; fails below the target
+just sim-coverage   # the tests on compio-sim (4 seeds); fails where a crate covers less than on compio
+```
+
+`just coverage` writes a per-crate report to `target/coverage/report.txt` and
+the line-by-line `lcov.info` next to it, for any lcov viewer. `just
+sim-coverage` compares against that run, so run `just coverage` first. The
+checker is a Python script (`scripts/find-python.sh` finds `python3`).
+
+Code that no test can reach gets a marker with its reason:
+
+```rust
+// coverage: unreachable (the length was checked above)
+// coverage: platform (macOS only)
+```
+
+A marker at the end of a line of code excludes that line. A marker on a line
+of its own excludes the next line of code. Either way, when that line opens a
+block or a multi-line expression, the whole block is excluded. The kinds are
+`unreachable` and `platform`, and every marker needs its `(reason)`. A marker
+that no longer excludes an uncovered line is reported as stale; remove it.
+
+For whole files, or code you can't mark, add an entry to
+`coverage-allowlist.toml`:
+
+```toml
+[[exclude]]
+path = "crates/<crate>/src/<file>.rs"   # a glob, relative to the repo root
+reason = "why no test can reach it"
+lines = [10, 40]                        # optional, inclusive; the whole file without it
+```
+
+Every entry needs a reason, and an entry that matches no file is an error.
+Entries are reviewed like code: "no test yet" is not a reason.
+
+### Fuzzing
+
+`fuzz/` is a separate [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz)
+workspace on the pinned nightly (`nightly_toolchain` in the justfile, found
+with or without rustup). Its targets cover the parsers that read input from
+peers and from configuration: framing, metadata, service config,
+authorization policies, xDS resources, HTTP/3 connection IDs and connect
+steering. CI fuzzes every target nightly, with a cached corpus.
+
+```sh
+cargo install cargo-fuzz --locked
+just fuzz-list          # the targets
+just fuzz framing 300   # fuzz one target for 300 seconds (default 60)
+just fuzz-seeds         # add what the unit tests parse to the corpora
+just fuzz-cmin framing   # shrink a corpus to the inputs that each reach new code
+```
+
+A crash is saved in `fuzz/artifacts/<target>/`. When you fix it, add the
+input as a regular test.
+
+### Miri and sanitizers
+
+CI runs these nightly, on the pinned nightly:
+
+```sh
+just miri               # Miri over the tests of the code that uses unsafe (metadata, codec buffers)
+just sanitize address   # the test suite under AddressSanitizer
+just sanitize thread    # under ThreadSanitizer (rebuilds std; x86_64, or aarch64 with a 39-, 42- or 48-bit address space)
+```
+
+The `miri` recipe's comment in the justfile says what Miri can't run (code
+that makes syscalls, and anything on the compio runtime). New `unsafe` code
+needs tests that Miri can run.
+
+### End-to-end tests and soak
+
+`tests/e2e` (crate grpc-compio-e2e, not published) runs real server, client
+and control-plane processes over real sockets: every core, TLS, HTTP/3, core
+routing, steering, graceful shutdown and xDS. Linux only; `just test` runs
+them too.
+
+```sh
+just e2e              # every scenario
+just e2e <filter>     # the scenarios whose names match
+just soak             # mixed traffic, then fails on failed calls, leaks or p99 growth
+```
+
+The soak run writes its report to `soak-out/`. The nightly job runs it for 3
+hours (`just soak --duration-secs 10800 --interval-secs 30`); its thresholds
+and why they are set where they are are in `tests/e2e/src/soak.rs`.
+
+### Examples
+
+`just examples` (`scripts/examples.sh`) builds every skill crate
+(`skills/*/Cargo.toml`) and runs its examples the way their docs say,
+checking what they print. CI runs it on pull requests and on pushes to `main`. A new skill
+binary needs a row in the script's table, or the run fails.
+
+### Interop
+
+`just interop` runs the interop matrix (see [Build and test](#build-and-test)).
+CI runs it every night and on pushes to `main` that touch `interop/`,
+`scripts/interop/` or the workflow. A failed run comments on the open
+`interop-failing` issue, or opens one. Run it yourself when you change
+anything on the wire.
+
 ## Pull requests
 
 `main` is protected: nothing is pushed to it directly, every change lands
@@ -130,6 +246,10 @@ the GENERATED markers and keeps the hand-written **Highlights** and
 line, add `<!-- override #N [Section]: text -->` to the entry. So label each issue, and end each commit message with
 `Fixes #N` or `Refs #N`. A change that breaks anything also says what
 users should do, for the release's **Upgrading** section. [STABILITY.md](STABILITY.md) says what a release may break.
+
+A release that starts a new minor line also updates the supported-versions
+table in [SECURITY.md](SECURITY.md), in the same pull request as the version
+bump.
 
 ## Public API snapshots
 
