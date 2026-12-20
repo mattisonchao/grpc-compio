@@ -5,7 +5,8 @@ Reads the lcov file `just coverage` writes (lines) and, if given, the
 llvm-cov JSON summary (regions), and reports per crate under crates/:
 
 - line coverage of library code: every instrumented line, minus inline
-  `#[cfg(test)] mod ... { ... }` blocks, lines under a marker comment, and
+  `#[cfg(test)] mod ... { ... }` blocks and the files of `#[cfg(test)] mod
+  name;` modules, lines under a marker comment, and
   the entries of the allowlist;
 - region coverage, from llvm-cov's per-file summaries (whole files).
 
@@ -53,6 +54,7 @@ from pathlib import Path
 MARKER = re.compile(r"//\s*coverage:\s*([a-z-]+)\s*(?:\((.*)\))?\s*$")
 KINDS = {"unreachable", "platform"}
 CFG_TEST = re.compile(r"^\s*#\[cfg\(test\)\]\s*$")
+MOD_DECL = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;\s*$")
 MOD_OPEN = re.compile(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{\s*$")
 CLOSERS = ("}", ")", "]")
 
@@ -173,6 +175,35 @@ class SourceInfo:
             self.markers.append((i + 1, start + 1, end + 1, kind, reason))
 
 
+def test_module_files(root):
+    """Files of modules declared `#[cfg(test)] mod name;`, and every file
+    under them: test code kept in files of its own."""
+    files, dirs = set(), set()
+    for src in Path(root, "crates").glob("*/src/**/*.rs"):
+        try:
+            lines = src.read_text().split("\n")
+        except OSError:
+            continue
+        for i, line in enumerate(lines):
+            m = MOD_DECL.match(line)
+            if not m:
+                continue
+            j = i - 1
+            is_test = False
+            while j >= 0 and lines[j].strip().startswith(("#[", "//")):
+                if CFG_TEST.match(lines[j]):
+                    is_test = True
+                j -= 1
+            if not is_test:
+                continue
+            base = src.parent if src.name in ("lib.rs", "main.rs", "mod.rs") else src.with_suffix("")
+            name = m.group(1)
+            files.add(os.path.relpath(base / f"{name}.rs", root))
+            files.add(os.path.relpath(base / name / "mod.rs", root))
+            dirs.add(os.path.relpath(base / name, root) + "/")
+    return files, dirs
+
+
 def load_allowlist(path):
     if not path or not os.path.exists(path):
         return [], []
@@ -232,9 +263,12 @@ class Run:
     def __init__(self, lcov, root, allowlist, sources):
         self.files = {}  # rel path -> {line: count}, library lines only
         self.raw = {}  # rel path -> {line: count}, before exclusions
+        test_files, test_dirs = test_module_files(root)
         for abs_path, das in parse_lcov(lcov).items():
             rel = relative(abs_path, root)
             if crate_of(rel, root) is None:
+                continue
+            if rel in test_files or rel.startswith(tuple(test_dirs)):
                 continue
             self.raw[rel] = das
             info = sources.setdefault(rel, SourceInfo(os.path.join(root, rel)))
@@ -268,13 +302,14 @@ def allowed(entry, rel, line):
 
 def regions_per_crate(json_path, root):
     out = defaultdict(lambda: [0, 0])
+    test_files, test_dirs = test_module_files(root)
     with open(json_path) as f:
         data = json.load(f)
     for d in data["data"]:
         for fe in d["files"]:
             rel = relative(fe["filename"], root)
             c = crate_of(rel, root)
-            if c is None:
+            if c is None or rel in test_files or rel.startswith(tuple(test_dirs)):
                 continue
             r = fe["summary"]["regions"]
             out[c][0] += r["covered"]
