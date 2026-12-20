@@ -256,9 +256,9 @@ The same `CallObserver` works on a client: `channel.observer(o)` on one channel 
 let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy().observer(CountErrors::default());
 ```
 
-- `on_start` runs when the call is made on the channel, before its layers and call credentials: `CallInfo::metadata()` is what the caller set, `call_type()` is known for generated clients, `remote_addr()` is `None` (nothing is picked yet), and `is_client()` is true.
+- `on_start` runs when the call is made on the channel, before its layers and call credentials: `CallInfo::metadata()` is what the caller set, `call_type()` is known for generated clients, `remote_addr()` is `None` (nothing is picked yet; `on_remote_addr` tells each attempt's server), and `is_client()` is true.
 - "Sent" and "received" are the client's: `on_request_message` / `on_message_sent_bytes` for each request message, `on_response_message` / `on_message_received_bytes` for each response message, `on_request_end` when the caller half-closes, `on_response_headers`, then `on_response_trailers`.
-- Client-only hooks: `on_optional_label(key, value)` (each optional label the attempt's pick set with `Picked::with_label`, gRFC A66: A78's `grpc.lb.locality`, A89's `grpc.lb.backend_service`, ...; by default it passes the locality on to `on_locality`), `on_attempt_end(status)` and `on_transparent_retry()` between attempts, and `on_retry_stats(RetryStats)` right before the end (gRFC A45).
+- Client-only hooks: `on_remote_addr(SocketAddr)` (the server of each attempt, retries included, when its stream opens; not told on Unix sockets or in-process), `on_optional_label(key, value)` (each optional label the attempt's pick set with `Picked::with_label`, gRFC A66: A78's `grpc.lb.locality`, A89's `grpc.lb.backend_service`, ...; by default it passes the locality on to `on_locality`), `on_attempt_end(status)` and `on_transparent_retry()` between attempts, and `on_retry_stats(RetryStats)` right before the end (gRFC A45).
 - `on_end` runs once with the status the caller gets, also for a call that never reached a server (a layer refused it, no connection) and with `Cancelled` for a call the caller dropped (after `on_cancel`).
 - An observer can't change the call. To change it, use a `ClientLayer` and attach a `CallHook` with `stream.hook(h)`.
 

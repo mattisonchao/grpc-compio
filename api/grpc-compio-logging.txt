@@ -472,6 +472,7 @@ pub fn grpc_compio_logging::LogSpan::fmt(&self, &mut core::fmt::Formatter<'_>) -
 impl grpc_compio::service::observer::CallSpan for grpc_compio_logging::LogSpan
 pub fn grpc_compio_logging::LogSpan::on_cancel(&self)
 pub fn grpc_compio_logging::LogSpan::on_end(self, &grpc_compio::status::Status, core::time::Duration)
+pub fn grpc_compio_logging::LogSpan::on_remote_addr(&self, core::net::socket_addr::SocketAddr)
 pub fn grpc_compio_logging::LogSpan::on_request_end(&self)
 pub fn grpc_compio_logging::LogSpan::on_request_message(&self, &[u8])
 pub fn grpc_compio_logging::LogSpan::on_response_headers(&self, &grpc_compio::metadata::map::MetadataMap)

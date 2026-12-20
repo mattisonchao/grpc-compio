@@ -51,6 +51,11 @@ pub(crate) trait Tap: 'static {
         let _ = (key, value);
     }
 
+    /// The stream of the attempt in flight opened on a connection to `addr`.
+    fn on_remote_addr(&self, addr: std::net::SocketAddr) {
+        let _ = addr;
+    }
+
     /// An attempt ended with `status`, and the call goes on with another.
     fn on_attempt_end(&self, status: &Status, transparent_retry: bool) {
         let _ = (status, transparent_retry);

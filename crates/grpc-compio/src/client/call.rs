@@ -489,16 +489,20 @@ impl ClientStream {
         self.add_tap(Box::new(spans));
     }
 
-    /// Has `tap` see this call's events from now on. When the attempt in
-    /// flight has optional labels, `tap` hears them at once; on a call that has
-    /// ended already, `tap` sees only its end, at once.
+    /// Has `tap` see this call's events from now on. It hears the server
+    /// and the optional labels of the attempt in flight at once; on a call
+    /// that has ended already, `tap` sees only its end, at once.
     pub(crate) fn add_tap(&self, tap: Box<dyn Tap>) {
         let mut call = self.call.borrow_mut();
         if let Some(status) = &call.status {
             tap.on_end(status, call.retry_stats);
             return;
         }
-        // The attempt in flight was picked already: tell its labels now.
+        // The attempt in flight was picked already: tell its server and its
+        // labels now.
+        if let Some(addr) = call.stream.peer().addr {
+            tap.on_remote_addr(addr);
+        }
         if let Some(labels) = call.stream.labels() {
             for (key, value) in labels.iter() {
                 tap.on_optional_label(key, value);

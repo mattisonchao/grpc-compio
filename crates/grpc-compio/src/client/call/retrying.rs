@@ -292,6 +292,7 @@ impl Call {
                     if let Some(trace) = &mut self.trace {
                         trace.attempt_peer(attempt, stream.peer().addr);
                     }
+                    let addr = stream.peer().addr;
                     if retrying.primary.is_none() {
                         retrying.others.remove(i);
                         retrying.primary = Some(attempt);
@@ -309,6 +310,9 @@ impl Call {
                         };
                         send_buffered(stream.as_mut(), &retrying.buffer, &mut sent);
                         retrying.others[i].1 = Other::Open(stream);
+                    }
+                    if let Some(addr) = addr {
+                        self.tap(|tap| tap.on_remote_addr(addr));
                     }
                     if let Some(labels) = labels {
                         for (key, value) in labels.iter() {

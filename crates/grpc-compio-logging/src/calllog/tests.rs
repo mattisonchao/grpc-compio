@@ -34,6 +34,7 @@ fn events_and_limits_of_a_rule() {
         call.record(Event::ServerTrailer {
             metadata: status.metadata(),
             status: &status,
+            peer: None,
         });
         call.record(Event::Cancel);
     });
@@ -104,12 +105,14 @@ fn binary_metadata_is_base64() {
         metadata.insert_bin("x-c-bin", MetadataValue::from_bytes(b"\x00\x01"));
         call.record(Event::ServerHeader {
             metadata: &metadata,
+            peer: None,
         });
         // A status without details has none.
         let status = Status::ok("");
         call.record(Event::ServerTrailer {
             metadata: &MetadataMap::new(),
             status: &status,
+            peer: None,
         });
     });
     assert_eq!(logged[0].field("logger"), Some("SERVER"));

@@ -187,7 +187,16 @@ fn unary_on_both_sides() {
                         assert_ne!(peer.ip_port, 0);
                         assert_eq!(header.authority, server.addr.to_string());
                     }
-                    _ => assert!(entries.iter().all(|e| e.peer.is_none())),
+                    // The client logs the server's address in the server header
+                    // only, as gRPC C++.
+                    _ => {
+                        let peer = entries[3].peer.as_ref().unwrap();
+                        assert_eq!(peer.r#type, address::Type::Ipv4 as i32);
+                        assert_eq!(peer.address, "127.0.0.1");
+                        assert_eq!(peer.ip_port, u32::from(server.addr.port()));
+                        let others = entries.iter().enumerate().filter(|(i, _)| *i != 3);
+                        assert!(others.clone().all(|(_, e)| e.peer.is_none()));
+                    }
                 }
             }
             c.inner().close();
@@ -230,6 +239,15 @@ fn error_is_a_trailer_with_its_status() {
                 assert_eq!(trailer.status_code, Code::NotFound as u32);
                 assert_eq!(trailer.status_message, "nothing here");
                 assert_eq!(keys(&trailer.metadata), ["x-trail"], "{logger:?}");
+                // With no server header, a client logs the server's address in
+                // the trailer, as gRPC C++.
+                match logger {
+                    Logger::Client => {
+                        let peer = entries[3].peer.as_ref().unwrap();
+                        assert_eq!(peer.ip_port, u32::from(server.addr.port()));
+                    }
+                    _ => assert!(entries[3].peer.is_none()),
+                }
             }
             c.inner().close();
             server.shutdown().await;

@@ -34,8 +34,11 @@ pub(crate) enum Event<'a> {
         timeout: Option<Duration>,
         peer: Option<SocketAddr>,
     },
+    /// The response headers. `peer` is the server's address, on a client
+    /// (a server's entries have their peer in the `ClientHeader`).
     ServerHeader {
         metadata: &'a MetadataMap,
+        peer: Option<SocketAddr>,
     },
     ClientMessage(&'a [u8]),
     ServerMessage(&'a [u8]),
@@ -45,6 +48,9 @@ pub(crate) enum Event<'a> {
     ServerTrailer {
         metadata: &'a MetadataMap,
         status: &'a Status,
+        /// The server's address, on a client whose call ended
+        /// Trailers-Only: it had no `ServerHeader` to carry it.
+        peer: Option<SocketAddr>,
     },
     Cancel,
 }
@@ -80,6 +86,10 @@ pub struct LogSpan {
     cancelled: Cell<bool>,
     /// A client call's trailers, kept until the status comes with the end.
     trailers: RefCell<Option<MetadataMap>>,
+    /// The server of a client call's latest attempt.
+    peer: Cell<Option<SocketAddr>>,
+    /// A client call had response headers, which carried its peer.
+    headers_seen: Cell<bool>,
 }
 
 impl fmt::Debug for LogSpan {
@@ -92,8 +102,9 @@ impl fmt::Debug for LogSpan {
 
 impl LogSpan {
     /// Starts following `call`, on the side it is on, for `recorder`.
-    /// A client call has no peer yet: that field stays empty in its
-    /// entries.
+    /// A client call has no peer yet, so its `ClientHeader` has none; its
+    /// `ServerHeader` (or Trailers-Only trailer) has the server of the
+    /// attempt that answered, as gRPC C++ logs it.
     pub(crate) fn start(recorder: &dyn Recorder, call: &CallInfo<'_>) -> LogSpan {
         let side = if call.is_client() {
             Side::Client
@@ -121,6 +132,8 @@ impl LogSpan {
             side,
             cancelled: Cell::new(false),
             trailers: RefCell::new(None),
+            peer: Cell::new(None),
+            headers_seen: Cell::new(false),
         }
     }
 
@@ -140,8 +153,16 @@ impl CallSpan for LogSpan {
         self.record(Event::ClientHalfClose);
     }
 
+    fn on_remote_addr(&self, addr: SocketAddr) {
+        self.peer.set(Some(addr));
+    }
+
     fn on_response_headers(&self, metadata: &MetadataMap) {
-        self.record(Event::ServerHeader { metadata });
+        self.headers_seen.set(true);
+        self.record(Event::ServerHeader {
+            metadata,
+            peer: self.peer.get(),
+        });
     }
 
     fn on_response_message(&self, message: &[u8]) {
@@ -167,17 +188,20 @@ impl CallSpan for LogSpan {
             Side::Server => self.record(Event::ServerTrailer {
                 metadata: status.metadata(),
                 status,
+                peer: None,
             }),
             Side::Client => match self.trailers.borrow_mut().take() {
                 Some(metadata) => self.record(Event::ServerTrailer {
                     metadata: &metadata,
                     status,
+                    peer: self.peer.get().filter(|_| !self.headers_seen.get()),
                 }),
                 // Ended here, with no word from the server.
                 None if status.code() == Code::Cancelled => self.record(Event::Cancel),
                 None => self.record(Event::ServerTrailer {
                     metadata: &MetadataMap::new(),
                     status,
+                    peer: None,
                 }),
             },
         }

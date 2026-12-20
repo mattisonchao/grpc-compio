@@ -35,7 +35,9 @@ pub(crate) struct Entry<'a> {
 /// kind are set.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Payload<'a> {
-    /// The call's authority and the client's address (client header).
+    /// The call's authority (client header), and the peer's address: the
+    /// client's in a server's client header, the server's in a client's
+    /// server header (or Trailers-Only trailer).
     pub(crate) authority: Option<&'a str>,
     pub(crate) peer: Option<SocketAddr>,
     /// Metadata, name and value pairs in order; `-bin` values decoded.
@@ -72,7 +74,10 @@ impl<'a> Payload<'a> {
                 payload.authority = authority;
                 payload.peer = peer;
             }
-            Event::ServerHeader { metadata: m } => payload.metadata = metadata(m),
+            Event::ServerHeader { metadata: m, peer } => {
+                payload.metadata = metadata(m);
+                payload.peer = peer;
+            }
             Event::ClientMessage(message) | Event::ServerMessage(message) => {
                 let kept = message.len().min(message_limit);
                 payload.truncated = kept < message.len();
@@ -82,10 +87,12 @@ impl<'a> Payload<'a> {
             Event::ServerTrailer {
                 metadata: m,
                 status,
+                peer,
             } => {
                 let metadata = metadata(m);
                 payload.metadata = metadata;
                 payload.status = Some(status);
+                payload.peer = peer;
             }
             Event::ClientHalfClose | Event::Cancel => {}
         }

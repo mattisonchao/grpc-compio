@@ -160,7 +160,7 @@ fn entry_parts(
                 peer,
             )
         }
-        Event::ServerHeader { metadata } => {
+        Event::ServerHeader { metadata, peer } => {
             let (metadata, truncated) = log_metadata(metadata, limits.header_bytes);
             let header = ServerHeader {
                 metadata: Some(metadata),
@@ -169,7 +169,7 @@ fn entry_parts(
                 EventType::ServerHeader,
                 Some(Payload::ServerHeader(header)),
                 truncated,
-                None,
+                peer,
             )
         }
         Event::ClientMessage(message) => {
@@ -191,13 +191,17 @@ fn entry_parts(
             )
         }
         Event::ClientHalfClose => (EventType::ClientHalfClose, None, false, None),
-        Event::ServerTrailer { metadata, status } => {
+        Event::ServerTrailer {
+            metadata,
+            status,
+            peer,
+        } => {
             let (trailer, truncated) = log_trailer(metadata, status, limits.header_bytes);
             (
                 EventType::ServerTrailer,
                 Some(Payload::Trailer(trailer)),
                 truncated,
-                None,
+                peer,
             )
         }
         Event::Cancel => (EventType::Cancel, None, false, None),

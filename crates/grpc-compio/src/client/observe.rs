@@ -331,6 +331,10 @@ impl Tap for ObservedSpans {
         self.each(|s| s.optional_label(key, value));
     }
 
+    fn on_remote_addr(&self, addr: std::net::SocketAddr) {
+        self.each(|s| s.remote_addr(addr));
+    }
+
     fn on_attempt_end(&self, status: &Status, transparent_retry: bool) {
         self.each(|s| s.attempt_end(status, transparent_retry));
     }

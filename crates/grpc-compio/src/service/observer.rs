@@ -252,6 +252,19 @@ pub trait CallSpan: 'static {
         }
     }
 
+    /// Client only: the attempt's stream opened on a connection to `addr`,
+    /// the server its pick chose. Told once per attempt, when its stream
+    /// opens: again for each retry, hedged attempt and transparent retry,
+    /// so after the [`on_attempt_end`](Self::on_attempt_end) of the attempt
+    /// before, and before the attempt's
+    /// [`on_response_headers`](Self::on_response_headers). Not told for a
+    /// connection without an IP address (a Unix socket, or an in-process or
+    /// custom transport without one). [`CallInfo::remote_addr`] stays
+    /// `None` on a client: nothing is picked when the call starts.
+    fn on_remote_addr(&self, addr: SocketAddr) {
+        let _ = addr;
+    }
+
     /// Client only: an attempt ended with `status`, and the call goes on
     /// with another (gRFC A6): a retry, a hedged attempt, or a transparent
     /// retry of a stream the server refused unprocessed. A hedged attempt
@@ -303,7 +316,8 @@ pub trait CallSpan: 'static {
 /// layers and call credentials run), the [`deadline`](Self::deadline), the
 /// [`authority`](Self::authority) the request overrides, if any, and the
 /// [`call_type`](Self::call_type) for a generated client. No server has
-/// been picked yet, so [`remote_addr`](Self::remote_addr) is `None`.
+/// been picked yet, so [`remote_addr`](Self::remote_addr) is `None`: the
+/// span hears each attempt's server in [`CallSpan::on_remote_addr`].
 #[derive(Debug)]
 pub struct CallInfo<'a> {
     path: &'a str,
@@ -343,7 +357,7 @@ impl<'a> CallInfo<'a> {
     }
 
     /// The client's address, when the transport has one. Always `None` on
-    /// a client.
+    /// a client: see [`CallSpan::on_remote_addr`].
     pub fn remote_addr(&self) -> Option<SocketAddr> {
         self.remote_addr
     }
@@ -487,6 +501,7 @@ pub(crate) trait ClientSpan {
     fn response_message(&self, message: &[u8], size: usize);
     fn response_trailers(&self, trailers: &MetadataMap);
     fn optional_label(&self, key: &str, value: &str);
+    fn remote_addr(&self, addr: SocketAddr);
     fn attempt_end(&self, status: &Status, transparent_retry: bool);
     fn retry_stats(&self, stats: crate::client::RetryStats);
 }
@@ -512,6 +527,10 @@ impl<S: CallSpan> ClientSpan for S {
 
     fn optional_label(&self, key: &str, value: &str) {
         self.on_optional_label(key, value);
+    }
+
+    fn remote_addr(&self, addr: SocketAddr) {
+        self.on_remote_addr(addr);
     }
 
     fn attempt_end(&self, status: &Status, transparent_retry: bool) {

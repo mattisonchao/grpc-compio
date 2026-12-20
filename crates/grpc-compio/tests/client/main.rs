@@ -46,6 +46,7 @@ mod observer;
 mod pick_authority;
 mod propagation;
 mod proxy;
+mod remote_addr;
 mod resolver;
 mod retry;
 mod scheme;

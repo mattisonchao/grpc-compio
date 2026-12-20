@@ -189,7 +189,9 @@ fn every_event_with_payloads() {
                     assert_eq!(header.peer.unwrap().ip(), server.addr.ip());
                     assert_eq!(header.authority.as_deref(), Some(&*server.addr.to_string()));
                 } else {
+                    // A client has the server's address in the server header.
                     assert!(header.peer.is_none());
+                    assert_eq!(entries[3].peer, Some(server.addr));
                 }
             }
             c.inner().close();
