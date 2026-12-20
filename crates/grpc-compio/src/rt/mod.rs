@@ -88,6 +88,8 @@ pub(crate) use core_local::{TryWithLocal, core_local};
 pub(crate) use cores::{check_cores, spawn_core};
 mod real;
 pub use real::*;
+#[cfg(all(test, feature = "server"))]
+mod real_tests;
 #[cfg(unix)]
 mod real_unix;
 // The only `unsafe` in `rt`: reading `TCP_INFO` (see lib.rs).
