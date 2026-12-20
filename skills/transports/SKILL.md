@@ -121,7 +121,7 @@ acceptor.hand_over(Accepted::new(pipe).with_remote_addr(peer))?; // any stream
 - When the incoming stream ends (or every `ExternalAcceptor` is dropped), the server takes no more connections but serves those it has, and returns once they close.
 - Stream errors are accept errors: those that clear up (`ConnectionAborted`, `ConnectionReset`, `Interrupted`, `WouldBlock`, `TimedOut`) pause accepting briefly; any other ends serving with `Error::Accept`.
 - Custom streams have no addresses unless you give them (`with_remote_addr`, `with_local_addr`). Local credentials serve one only with a loopback remote address.
-- **Cores:** a connection is served on the core whose listener yielded it, for its whole life; grpc-compio never moves a connection. `serve_per_core_with(cores, |core| async { Ok((router, listener)) })` runs one listener of your own per core; spreading connections across cores is up to how you feed them (calls can still move by route key with `route_by`).
+- **Cores:** a connection is served on the core whose listener yielded it, for its whole life. The one exception is a server with `route_by`: a TCP connection that opens with `CONNECT core-K` is handed to core K before TLS and HTTP/2 start, and stays there ([core-routing](../core-routing/SKILL.md)). `serve_per_core_with(cores, |core| async { Ok((router, listener)) })` runs one listener of your own per core; spreading connections across cores is up to how you feed them (calls can still move by route key with `route_by`).
 - Custom streams carry HTTP/2 only. HTTP/3 runs on QUIC over UDP that grpc-compio opens itself: an endpoint with a connector and `.http3(true)` fails `UNAVAILABLE`, and never moves to HTTP/3 on an `alt-svc` advertisement.
 - The built-in TCP, Unix and in-process paths are unchanged and unboxed; only custom streams go through a box.
 
@@ -157,6 +157,7 @@ let channel = Endpoint::from_static("https://example.com:50051")
 - The endpoint's window sizes apply to QUIC. QUIC pings keep the connection alive every keep-alive interval, or every 15 s without one, since QUIC closes a connection quiet for 30 s.
 - HTTP/3 runs over UDP only: `.http3(true)` on a `unix:` or in-process endpoint fails `UNAVAILABLE`.
 - On compio-sim, HTTP/3 runs over the simulated UDP network like the other transports. Its servers take a compio socket (`serve_http3_with_compio_socket`, `serve_with_http3_compio_listeners`), the form compio-sim can simulate.
+- With [core routing](../core-routing/SKILL.md), HTTP/3 calls hop to their owner core and carry the `compio-owner-core` hint, as on HTTP/2.
 - Most other gRPC implementations don't speak HTTP/3 yet; use HTTP/2 to reach them.
 
 API: [`Connector`](https://docs.rs/grpc-compio/latest/grpc_compio/client/trait.Connector.html), [`Accepted`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.Accepted.html), [`Listener`](https://docs.rs/grpc-compio/latest/grpc_compio/transport/struct.Listener.html), [`Endpoint`](https://docs.rs/grpc-compio/latest/grpc_compio/client/struct.Endpoint.html).

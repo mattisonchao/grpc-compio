@@ -70,7 +70,7 @@ request.set_authority("tenant-a.example.com".parse()?); // this call only
 
 - Only the header changes: connections go to the URI's address, and over TLS the server name sent and checked stays `ClientTlsConfig::domain_name`, else the URI's host. Set `domain_name` too when the certificate names the authority.
 - Over TLS, a call's own authority must be that checked name or one the server's certificate is valid for; any other fails with `Unauthenticated` before it is sent, as in gRPC C++. The channel's default is not checked.
-- The default applies on HTTP/3 and to a resolver's template endpoint. A `CoreAwareChannel`'s calls to core ports keep the channel's authority, not the core port.
+- The default applies on HTTP/3 and to a resolver's template endpoint. A `CoreAwareChannel`'s steered connections keep the channel's authority and TLS server name, not the `core-K` CONNECT target.
 - Call credentials name the service by the channel's authority. With xDS, `XdsResolver::with_authority` matches virtual hosts by the same authority.
 - The server reads it with `Call::authority()`.
 

@@ -19,10 +19,10 @@ flowchart LR
   end
   kernel["kernel spreads connections"] --> l0
   kernel --> l1
-  core0 <-->|"inbox (core routing only)"| core1
+  core0 <-->|"hand-off (core routing only)"| core1
 ```
 
-compio runs one runtime per thread, and `server::serve_per_core` starts one thread per core, each binding its own socket on the same port with `SO_REUSEPORT` (Linux spreads connections across them; `ListenerOptions::reuse_port` does the same by hand). A connection stays on the core that accepted it for its whole life: its HTTP/2 state, its calls and their handlers all run there. Handlers are plain `async fn` with no `Send` bound, so they can keep per-core state in `Rc` and `RefCell` without locks. Nothing on the request path is shared between cores; they talk only through `routing::CoreGroup` inboxes. `Status` is still `Send + Sync`, so results can cross cores when your application wants. Details: [core routing](../core-routing/SKILL.md).
+compio runs one runtime per thread, and `server::serve_per_core` starts one thread per core, each binding its own socket on the same port with `SO_REUSEPORT` (Linux spreads connections across them; `ListenerOptions::reuse_port` does the same by hand). A connection stays on the core that serves it for its whole life (on a routed server, a connection that opens with `CONNECT core-K` is served on core K, chosen before TLS and HTTP/2 start): its HTTP/2 state, its calls and their handlers all run there. Handlers are plain `async fn` with no `Send` bound, so they can keep per-core state in `Rc` and `RefCell` without locks. Nothing on the request path is shared between cores; with `route_by` set, one core hands a call to another, and that is the only traffic between them. `Status` is still `Send + Sync`, so results can cross cores when your application wants. Details: [core routing](../core-routing/SKILL.md).
 
 ## Life of a call on the server
 
@@ -36,7 +36,7 @@ sequenceDiagram
   C->>A: HEADERS of a new stream
   A->>A: check head, else Trailers-Only refusal
   A->>A: deadline = min of grpc-timeout and Server timeout
-  A-->>O: hand-off via inbox when route_by names another core
+  A-->>O: hand-off when route_by names another core
   O->>O: find service by /package.Service/ path
   O->>H: spawn the call on this core
   H->>H: service checks grpc-encoding and method

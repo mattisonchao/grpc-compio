@@ -18,7 +18,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 | [health-and-reflection](health-and-reflection/SKILL.md) | Serve health checks and reflection, and have balanced clients skip unhealthy servers (gRFC A17) |
 | [retries-and-service-config](retries-and-service-config/SKILL.md) | Give a channel a service config, retry and hedge failed calls, throttle retries, and hook calls with call filters |
 | [load-balancing](load-balancing/SKILL.md) | Spread calls with a policy from service config (ring hash, weighted round robin, least request, priority, ...), or write and register your own |
-| [core-routing](core-routing/SKILL.md) | Run each call on the core that owns its key: placement, hand-off and bounce, and call the owner core directly with CoreAwareChannel |
+| [core-routing](core-routing/SKILL.md) | Run each call on the core that owns its key: `route_by` with your own Router and Placement, the hop and the `compio-owner-core` hint, and steering with CoreAwareChannel |
 | [errors-and-metadata](errors-and-metadata/SKILL.md) | Return statuses and rich error details, read and write metadata and trailers |
 | [interceptors-and-observers](interceptors-and-observers/SKILL.md) | Check or add metadata on every call, and observe calls for metrics |
 | [tls](tls/SKILL.md) | Serve and call over TLS and mutual TLS |

@@ -69,7 +69,7 @@ let router = Server::builder()
 | `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries` | off | TCP keep-alive (idle time, probe interval, probe count; tonic's setters) on each connection, likewise; `ListenerOptions` takes the same three setters |
 | `observer` | none | A `CallObserver` that sees every call start and end |
 | `tls_config` | plain h2c | Serve TLS (`tls` feature); clients must pick HTTP/2 with ALPN |
-| `core_group` / `route_by` | none | Run each call on the core that owns its key (see [docs.rs](https://docs.rs/grpc-compio)) |
+| `core` / `route_by` | calls stay where they arrive | Run each call on the core that owns its key, with your own `Router` and `Placement` ([core-routing](../core-routing/SKILL.md)) |
 
 Metadata limits follow gRPC C++: a call's metadata is measured as HTTP/2 measures a header list (each name and value plus 32 bytes). Over the hard limit a call always fails `RESOURCE_EXHAUSTED`, between the soft and the hard limit a random share does, so clients near the limit find out early. The server announces the hard limit, and response headers or trailers bigger than what a client announced fail the call `RESOURCE_EXHAUSTED` instead of going out. Over HTTP/3, h3 answers a request over the hard limit with HTTP 431 itself.
 
@@ -91,14 +91,15 @@ use grpc_compio::server::{serve_per_core, Server};
 let server = serve_per_core(4, "[::]:50051".parse()?, |_core| {
     Server::builder().add_service(GreeterServer::new(MyGreeter::default()))
 })?;
-println!("listening on {}", server.local_addr());
+println!("listening on {:?}", server.local_addr());
 // later, from any thread:
 server.shutdown(); // graceful, returns at once
 server.join()?;    // waits for every core; the first error wins
 ```
 
 - The first socket is bound before the threads start, so a port in use fails at once, and port 0 picks one port all cores share.
-- The kernel spreads connections across the sockets (Linux); a connection stays on the core that accepted it.
+- The kernel spreads connections across the sockets (Linux); a connection stays on the core that accepted it, and so do its calls.
+- To share state between cores, create it once outside the factory (`Arc<RwLock<..>>`, a `Mutex` or a concurrent map) and clone it into each core's service. To split state by a header key instead, give the factory's `Core` to `.core(&core).route_by(placement, router)`: see [core-routing](../core-routing/SKILL.md).
 - To run your own threads, bind on each with `Listener::bind(addr, ListenerOptions::new().reuse_port(true))` and call `serve_with_listener`. `ListenerOptions::configure` sets any other socket option before bind.
 - `serve_per_core_with(cores, |core| async move { Ok((router, listener)) })` serves a listener you make on each core (a Unix socket, an incoming stream, an external acceptor); it has no shared `local_addr`.
 - From async code, `PerCoreServer::start(cores, addr, factory).await` does what `serve_per_core` does but binds each core's socket on that core and returns once every core listens; `server.wait().await` waits for the cores without blocking the thread.
