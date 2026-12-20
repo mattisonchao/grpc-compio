@@ -73,8 +73,8 @@ impl core::marker::Copy for grpc_compio_rls::pb::route_lookup_request::Reason
 impl core::marker::StructuralPartialEq for grpc_compio_rls::pb::route_lookup_request::Reason
 pub mod grpc_compio_rls::pb::route_lookup_service_client
 pub struct grpc_compio_rls::pb::route_lookup_service_client::RouteLookupServiceClient<T>
-impl grpc_compio_rls::pb::route_lookup_service_client::RouteLookupServiceClient<grpc_compio::client::Channel>
-pub async fn grpc_compio_rls::pb::route_lookup_service_client::RouteLookupServiceClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl grpc_compio_rls::pb::route_lookup_service_client::RouteLookupServiceClient<grpc_compio::client::handle::Channel>
+pub async fn grpc_compio_rls::pb::route_lookup_service_client::RouteLookupServiceClient<grpc_compio::client::handle::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
 impl<T: grpc_compio::client::GrpcService> grpc_compio_rls::pb::route_lookup_service_client::RouteLookupServiceClient<T>
 pub fn grpc_compio_rls::pb::route_lookup_service_client::RouteLookupServiceClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
 pub fn grpc_compio_rls::pb::route_lookup_service_client::RouteLookupServiceClient<T>::max_decoding_message_size(self, usize) -> Self
@@ -266,8 +266,8 @@ impl core::fmt::Debug for grpc_compio_rls::KeyBuilders
 pub fn grpc_compio_rls::KeyBuilders::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_rls::KeyBuilders
 pub struct grpc_compio_rls::RlsChannel<C>
-impl grpc_compio_rls::RlsChannel<grpc_compio::client::Channel>
-pub fn grpc_compio_rls::RlsChannel<grpc_compio::client::Channel>::new(grpc_compio_rls::RouteLookup, impl core::convert::Into<alloc::string::String>) -> Self
+impl grpc_compio_rls::RlsChannel<grpc_compio::client::handle::Channel>
+pub fn grpc_compio_rls::RlsChannel<grpc_compio::client::handle::Channel>::new(grpc_compio_rls::RouteLookup, impl core::convert::Into<alloc::string::String>) -> Self
 impl<C: grpc_compio::client::GrpcService> grpc_compio_rls::RlsChannel<C>
 pub fn grpc_compio_rls::RlsChannel<C>::with_connect(grpc_compio_rls::RouteLookup, impl core::convert::Into<alloc::string::String>, impl core::ops::function::Fn(&str) -> core::result::Result<C, grpc_compio::status::Status> + 'static) -> Self
 impl<C: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio_rls::RlsChannel<C>

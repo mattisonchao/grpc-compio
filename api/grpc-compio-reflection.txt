@@ -3,8 +3,8 @@ pub mod grpc_compio_reflection::pb
 pub mod grpc_compio_reflection::pb::v1
 pub mod grpc_compio_reflection::pb::v1::server_reflection_client
 pub struct grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>
-impl grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<grpc_compio::client::Channel>
-pub async fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<grpc_compio::client::handle::Channel>
+pub async fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<grpc_compio::client::handle::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
 impl<T: grpc_compio::client::GrpcService> grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>
 pub fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
 pub fn grpc_compio_reflection::pb::v1::server_reflection_client::ServerReflectionClient<T>::max_decoding_message_size(self, usize) -> Self
@@ -221,8 +221,8 @@ pub const grpc_compio_reflection::pb::v1::FILE_DESCRIPTOR_SET: &[u8]
 pub mod grpc_compio_reflection::pb::v1alpha
 pub mod grpc_compio_reflection::pb::v1alpha::server_reflection_client
 pub struct grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>
-impl grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<grpc_compio::client::Channel>
-pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<grpc_compio::client::handle::Channel>
+pub async fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<grpc_compio::client::handle::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
 impl<T: grpc_compio::client::GrpcService> grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
 pub fn grpc_compio_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient<T>::max_decoding_message_size(self, usize) -> Self

@@ -42,8 +42,8 @@ impl core::marker::Copy for grpc_compio_health::pb::health_check_response::Servi
 impl core::marker::StructuralPartialEq for grpc_compio_health::pb::health_check_response::ServingStatus
 pub mod grpc_compio_health::pb::health_client
 pub struct grpc_compio_health::pb::health_client::HealthClient<T>
-impl grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::Channel>
-pub async fn grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::handle::Channel>
+pub async fn grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::handle::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
 impl<T: grpc_compio::client::GrpcService> grpc_compio_health::pb::health_client::HealthClient<T>
 pub fn grpc_compio_health::pb::health_client::HealthClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
 pub async fn grpc_compio_health::pb::health_client::HealthClient<T>::check(&self, impl grpc_compio::request::IntoRequest<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthCheckResponse>, grpc_compio::status::Status>
@@ -217,8 +217,8 @@ pub fn grpc_compio_health::ServingStatus::hash<__H: core::hash::Hasher>(&self, &
 impl core::marker::Copy for grpc_compio_health::ServingStatus
 impl core::marker::StructuralPartialEq for grpc_compio_health::ServingStatus
 pub struct grpc_compio_health::HealthClient<T>
-impl grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::Channel>
-pub async fn grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::handle::Channel>
+pub async fn grpc_compio_health::pb::health_client::HealthClient<grpc_compio::client::handle::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
 impl<T: grpc_compio::client::GrpcService> grpc_compio_health::pb::health_client::HealthClient<T>
 pub fn grpc_compio_health::pb::health_client::HealthClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
 pub async fn grpc_compio_health::pb::health_client::HealthClient<T>::check(&self, impl grpc_compio::request::IntoRequest<grpc_compio_health::pb::HealthCheckRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_health::pb::HealthCheckResponse>, grpc_compio::status::Status>

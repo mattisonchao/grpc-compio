@@ -458,7 +458,7 @@ pub const grpc_compio_xds::csds::CsdsServer::NAME: &'static str
 impl grpc_compio::server::Service for grpc_compio_xds::csds::CsdsServer
 pub fn grpc_compio_xds::csds::CsdsServer::call<'a>(&'a self, grpc_compio::server::service_call::Call) -> impl core::future::future::Future<Output = grpc_compio::status::Status> + 'a
 pub fn grpc_compio_xds::csds::CsdsServer::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
-pub async fn grpc_compio_xds::csds::fetch_client_status(grpc_compio::client::Channel) -> core::result::Result<alloc::vec::Vec<grpc_compio_xds::csds::CsdsEntry>, grpc_compio::status::Status>
+pub async fn grpc_compio_xds::csds::fetch_client_status(grpc_compio::client::handle::Channel) -> core::result::Result<alloc::vec::Vec<grpc_compio_xds::csds::CsdsEntry>, grpc_compio::status::Status>
 pub mod grpc_compio_xds::lb
 pub struct grpc_compio_xds::lb::AutoHostRewrite
 impl core::clone::Clone for grpc_compio_xds::lb::AutoHostRewrite

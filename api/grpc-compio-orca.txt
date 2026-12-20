@@ -70,8 +70,8 @@ pub mod grpc_compio_orca::pb::xds::service::orca
 pub mod grpc_compio_orca::pb::xds::service::orca::v3
 pub mod grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client
 pub struct grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>
-impl grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::Channel>
-pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::handle::Channel>
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::handle::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
 impl<T: grpc_compio::client::GrpcService> grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::max_decoding_message_size(self, usize) -> Self
@@ -129,8 +129,8 @@ impl prost::message::Message for grpc_compio_orca::pb::xds::service::orca::v3::O
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::clear(&mut self)
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::OrcaLoadReportRequest::encoded_len(&self) -> usize
 pub struct grpc_compio_orca::pb::OpenRcaServiceClient<T>
-impl grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::Channel>
-pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::handle::Channel>
+pub async fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<grpc_compio::client::handle::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
 impl<T: grpc_compio::client::GrpcService> grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
 pub fn grpc_compio_orca::pb::xds::service::orca::v3::open_rca_service_client::OpenRcaServiceClient<T>::max_decoding_message_size(self, usize) -> Self
