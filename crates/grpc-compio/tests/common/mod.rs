@@ -333,6 +333,39 @@ pub fn on_cores<F: Future<Output = ()> + 'static>(name: &str, cores: Vec<F>) -> 
     })
 }
 
+/// Runs `body` where [`on_another_core`] has another core: as it is on
+/// compio, and on core 0 of a process with two cores under compio-sim.
+pub async fn with_another_core<T: 'static>(body: impl Future<Output = T> + 'static) -> T {
+    #[cfg(not(compio_sim))]
+    return body.await;
+    #[cfg(compio_sim)]
+    on_process(compio_sim::process::Builder::new("cores").cores(2), body)
+        .join()
+        .await
+}
+
+/// Runs the future `make` makes on another core and returns its output,
+/// while this core keeps running: on a new thread with its own runtime, or
+/// under compio-sim on core 1 of this process (see [`with_another_core`]).
+pub async fn on_another_core<T, Fut>(make: impl FnOnce() -> Fut + Send + 'static) -> T
+where
+    T: Send + 'static,
+    Fut: Future<Output = T> + 'static,
+{
+    #[cfg(not(compio_sim))]
+    {
+        let thread = std::thread::spawn(move || rt::block_on(make()));
+        while !thread.is_finished() {
+            rt::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        thread.join().expect("the other core's thread panicked")
+    }
+    #[cfg(compio_sim)]
+    compio_sim::process::spawn_on_core(1, make())
+        .await
+        .expect("the other core's task ended")
+}
+
 #[cfg(compio_sim)]
 impl<T> Host<T> {
     /// The machine the future runs on.

@@ -2,7 +2,7 @@
 //! runs on, and the channel runs TLS (when the endpoint has it) and HTTP/2
 //! over it.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
@@ -229,7 +229,7 @@ type Maker = Arc<dyn Fn() -> Rc<dyn DynConnector> + Send + Sync>;
 
 /// An endpoint's connector, kept so that the endpoint stays `Send`: a
 /// maker that builds one on each core that dials, or a connector of one
-/// thread, held in that thread's registry.
+/// core (its thread, or its simulated core), held in that core's registry.
 #[derive(Clone)]
 pub(crate) enum ConnectorSource {
     Make(Maker),
@@ -245,25 +245,35 @@ impl fmt::Debug for ConnectorSource {
     }
 }
 
+/// The connectors of this core's endpoints, by id: one map per thread, or
+/// per simulated core under compio-sim, whose cores all run on one thread.
+/// Ids are random, so another core's id never names one of these.
+type Registry = RefCell<HashMap<u64, Rc<dyn DynConnector>>>;
+
+#[cfg(not(compio_sim))]
 thread_local! {
-    /// The connectors of this thread's endpoints, by id.
-    static LOCAL: RefCell<HashMap<u64, Rc<dyn DynConnector>>> = RefCell::new(HashMap::new());
-    static NEXT_ID: Cell<u64> = const { Cell::new(0) };
+    static LOCAL: Registry = RefCell::new(HashMap::new());
 }
 
-/// Names a connector in the registry of the thread that made it, and
+#[cfg(compio_sim)]
+compio_sim::core_local! {
+    static LOCAL: Registry = RefCell::new(HashMap::new());
+}
+
+/// Names a connector in the registry of the core that made it, and
 /// removes it once the last endpoint holding it is dropped there.
 pub(crate) struct LocalKey {
     id: u64,
-    thread: std::thread::ThreadId,
 }
 
 impl Drop for LocalKey {
     fn drop(&mut self) {
-        // Dropped on another thread, the entry stays until its thread ends.
-        if std::thread::current().id() == self.thread {
-            let _ = LOCAL.try_with(|local| local.borrow_mut().remove(&self.id));
-        }
+        // Dropped on another core, this removes nothing: the entry stays
+        // until its own core ends.
+        #[cfg(not(compio_sim))]
+        let _ = LOCAL.try_with(|local| local.borrow_mut().remove(&self.id));
+        #[cfg(compio_sim)]
+        LOCAL.with(|local| local.borrow_mut().remove(&self.id));
     }
 }
 
@@ -277,18 +287,15 @@ impl ConnectorSource {
         ConnectorSource::Make(Arc::new(move || Rc::new(make()) as Rc<dyn DynConnector>))
     }
 
-    /// `connector`, usable on this thread only.
+    /// `connector`, usable on this core only.
     pub(crate) fn local<C: Connector>(connector: C) -> Self {
-        let id = NEXT_ID.with(|next| next.replace(next.get() + 1));
+        let id = crate::rt::random_u64();
         LOCAL.with(|local| {
             local
                 .borrow_mut()
                 .insert(id, Rc::new(connector) as Rc<dyn DynConnector>)
         });
-        ConnectorSource::Local(Arc::new(LocalKey {
-            id,
-            thread: std::thread::current().id(),
-        }))
+        ConnectorSource::Local(Arc::new(LocalKey { id }))
     }
 
     /// The connector to dial with on this core.

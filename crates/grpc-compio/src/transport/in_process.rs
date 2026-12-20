@@ -2,7 +2,7 @@
 //! connected by in-memory byte pipes that h2 runs over, so every call keeps
 //! its HTTP/2 semantics (flow control, resets, GOAWAY) without a socket.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::pin::Pin;
@@ -16,10 +16,27 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 /// buffer.
 const PIPE_CAPACITY: usize = 256 * 1024;
 
+/// The in-process listeners of this core, by id: one map per thread, or per
+/// simulated core under compio-sim, whose cores all run on one thread.
+/// Ids are random, so another core's id never names one of these.
+type Listeners = RefCell<HashMap<u64, Weak<Backlog>>>;
+
+#[cfg(not(compio_sim))]
 thread_local! {
-    /// The in-process listeners of this thread, by id.
-    static LISTENERS: RefCell<HashMap<u64, Weak<Backlog>>> = RefCell::new(HashMap::new());
-    static NEXT_ID: Cell<u64> = const { Cell::new(0) };
+    static LISTENERS: Listeners = RefCell::new(HashMap::new());
+}
+
+#[cfg(compio_sim)]
+compio_sim::core_local! {
+    static LISTENERS: Listeners = RefCell::new(HashMap::new());
+}
+
+/// Forgets listener `id`, if this core still has its registry.
+fn forget(id: u64) {
+    #[cfg(not(compio_sim))]
+    let _ = LISTENERS.try_with(|l| l.borrow_mut().remove(&id));
+    #[cfg(compio_sim)]
+    LISTENERS.with(|l| l.borrow_mut().remove(&id));
 }
 
 #[derive(Default)]
@@ -46,7 +63,7 @@ impl std::fmt::Debug for Backlog {
 impl InProcessListener {
     /// A new listener, with the id clients dial it by.
     pub(crate) fn new() -> Self {
-        let id = NEXT_ID.with(|next| next.replace(next.get() + 1));
+        let id = crate::rt::random_u64();
         let backlog = Rc::new(Backlog::default());
         LISTENERS.with(|l| l.borrow_mut().insert(id, Rc::downgrade(&backlog)));
         InProcessListener { id, backlog }
@@ -70,14 +87,14 @@ impl InProcessListener {
 
 impl Drop for InProcessListener {
     fn drop(&mut self) {
-        let _ = LISTENERS.try_with(|l| l.borrow_mut().remove(&self.id));
+        forget(self.id);
         // Connections never accepted are refused.
         let queued = std::mem::take(&mut *self.backlog.queue.borrow_mut());
         drop(queued);
     }
 }
 
-/// Connects to the in-process listener `id`, which must be on this thread.
+/// Connects to the in-process listener `id`, which must be on this core.
 pub(crate) fn connect(id: u64) -> io::Result<DuplexStream> {
     let backlog = LISTENERS
         .with(|l| l.borrow().get(&id).and_then(Weak::upgrade))

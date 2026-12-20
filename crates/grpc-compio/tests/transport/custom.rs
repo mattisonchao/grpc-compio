@@ -495,41 +495,41 @@ fn http3_does_not_run_over_a_connector() {
 }
 
 /// A connector made per core by `connector_with` serves channels on any
-/// thread; one given to `connector` stays on its own.
-#[cfg(not(compio_sim))]
+/// thread; one given to `connector` stays on its own. Under compio-sim,
+/// whose cores share one thread, the other core is another simulated core.
 #[test]
 fn connectors_made_per_core_work_on_any_thread() {
-    rt::test(|| async {
-        let (listener, addr) = bind().await;
-        let server = serve(listener, Server::builder(), Svc::default());
-        let shared = Endpoint::from_shared(format!("http://{addr}"))
-            .unwrap()
-            .connector_with(TcpConnector::new);
-        let local = Endpoint::from_shared(format!("http://{addr}"))
-            .unwrap()
-            .connector(TcpConnector::new());
-        let other = std::thread::spawn(move || {
-            rt::block_on(async move {
+    rt::test(|| {
+        common::with_another_core(async {
+            let (listener, addr) = bind().await;
+            let server = serve(listener, Server::builder(), Svc::default());
+            let shared = Endpoint::from_shared(format!("http://{addr}"))
+                .unwrap()
+                .connector_with(TcpConnector::new);
+            let local = Endpoint::from_shared(format!("http://{addr}"))
+                .unwrap()
+                .connector(TcpConnector::new());
+            let elsewhere = local.clone();
+            // This core serves meanwhile.
+            let (on_thread, off_thread) = common::on_another_core(move || async move {
                 let ok = echo(&shared.connect_lazy(), 4).await;
-                let err = echo(&local.connect_lazy(), 4).await;
+                let err = echo(&elsewhere.connect_lazy(), 4).await;
                 (ok, err)
             })
-        });
-        // This core serves meanwhile.
-        while !other.is_finished() {
-            rt::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        let (on_thread, off_thread) = other.join().unwrap();
-        assert_eq!(on_thread.unwrap(), 4);
-        let err = off_thread.unwrap_err();
-        assert_eq!(err.code(), Code::Unavailable);
-        assert!(
-            err.message().contains("another thread"),
-            "{}",
-            err.message()
-        );
-        server.stop.fire();
-        server.serving.await.unwrap().unwrap();
+            .await;
+            assert_eq!(on_thread.unwrap(), 4);
+            let err = off_thread.unwrap_err();
+            assert_eq!(err.code(), Code::Unavailable);
+            assert!(
+                err.message().contains("another thread"),
+                "{}",
+                err.message()
+            );
+            // On its own core, the local connector dials.
+            assert_eq!(echo(&local.connect_lazy(), 4).await.unwrap(), 4);
+            server.stop.fire();
+            server.serving.await.unwrap().unwrap();
+        })
     });
 }
 

@@ -327,20 +327,24 @@ fn in_process_without_a_server_is_unavailable() {
     });
 }
 
-/// An in-process endpoint dials only on the thread of its listener.
-#[cfg(not(compio_sim))]
+/// An in-process endpoint dials only on the core of its listener: another
+/// thread, or another simulated core under compio-sim.
 #[test]
 fn in_process_on_another_thread_is_unavailable() {
-    rt::test(|| async {
-        let (listener, endpoint) = Listener::in_process();
-        let server = serve(listener);
-        let code = std::thread::spawn(move || {
-            rt::block_on(async move { echo(endpoint.connect_lazy()).await.unwrap_err().code() })
+    rt::test(|| {
+        common::with_another_core(async {
+            let (listener, endpoint) = Listener::in_process();
+            let server = serve(listener);
+            let elsewhere = endpoint.clone();
+            let code = common::on_another_core(move || async move {
+                echo(elsewhere.connect_lazy()).await.unwrap_err().code()
+            })
+            .await;
+            assert_eq!(code, Code::Unavailable);
+            // Its own core still dials it.
+            echo(endpoint.connect_lazy()).await.unwrap();
+            server.shutdown().await;
         })
-        .join()
-        .unwrap();
-        assert_eq!(code, Code::Unavailable);
-        server.shutdown().await;
     });
 }
 
