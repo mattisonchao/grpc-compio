@@ -89,7 +89,9 @@ impl Trigger {
 
 /// Calls `test.Echo/Get` once through a fresh in-process server, with
 /// `credentials`.
-async fn echo<C: CallCredentials + Clone + Send + Sync>(credentials: C) -> Result<Vec<String>, Status> {
+async fn echo<C: CallCredentials + Clone + Send + Sync>(
+    credentials: C,
+) -> Result<Vec<String>, Status> {
     let (listener, endpoint) = Listener::in_process();
     let stop = Trigger::default();
     let mut server = Server::builder().local_credentials(true);
@@ -121,7 +123,9 @@ async fn token_server(body: &'static str) -> (http::Uri, rt::JoinHandle<()>) {
     let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
-    let uri = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
+    let uri = format!("http://{}", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
     let serving = rt::spawn(async move {
         let mut tasks = Vec::new();
         while let Ok((mut stream, _)) = listener.accept().await {
@@ -143,7 +147,8 @@ async fn token_server(body: &'static str) -> (http::Uri, rt::JoinHandle<()>) {
 }
 
 const TOKEN: &str = r#"{"access_token":"at","expires_in":3600}"#;
-const AUTHORIZED_USER: &str = r#"{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r"}"#;
+const AUTHORIZED_USER: &str =
+    r#"{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r"}"#;
 
 #[test]
 fn compute_engine_identity_refresh_and_sts_tokens_reach_the_server() {
@@ -196,7 +201,10 @@ fn jwt_and_iam_credentials_reach_the_server() {
         let jwt = ServiceAccountJwtAccessCredentials::from_json(key.to_string()).unwrap();
         let headers = echo(jwt).await.unwrap();
         assert_eq!(headers.len(), 1);
-        assert!(headers[0].starts_with("authorization: Bearer ey"), "{headers:?}");
+        assert!(
+            headers[0].starts_with("authorization: Bearer ey"),
+            "{headers:?}"
+        );
         let iam = IamCredentials::new("tok", "sel").unwrap();
         assert_eq!(
             echo(iam).await.unwrap(),
@@ -216,6 +224,10 @@ fn a_failed_fetch_fails_the_call_unavailable() {
             .await
             .unwrap_err();
         assert_eq!(status.code(), Code::Unavailable);
-        assert!(status.message().contains("access_token"), "{}", status.message());
+        assert!(
+            status.message().contains("access_token"),
+            "{}",
+            status.message()
+        );
     });
 }
