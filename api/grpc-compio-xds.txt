@@ -470,7 +470,10 @@ impl core::fmt::Debug for grpc_compio_xds::lb::AutoHostRewrite
 pub fn grpc_compio_xds::lb::AutoHostRewrite::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio_xds::lb::AutoHostRewrite
 impl core::marker::StructuralPartialEq for grpc_compio_xds::lb::AutoHostRewrite
-pub struct grpc_compio_xds::lb::ClusterSelection(pub alloc::rcs::arc::Arc<str>)
+pub struct grpc_compio_xds::lb::ClusterSelection(_)
+impl grpc_compio_xds::lb::ClusterSelection
+pub fn grpc_compio_xds::lb::ClusterSelection::child(&self) -> &str
+pub fn grpc_compio_xds::lb::ClusterSelection::new(impl core::convert::Into<alloc::rcs::arc::Arc<str>>) -> Self
 impl core::clone::Clone for grpc_compio_xds::lb::ClusterSelection
 pub fn grpc_compio_xds::lb::ClusterSelection::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_xds::lb::ClusterSelection
@@ -495,7 +498,10 @@ pub fn grpc_compio_xds::lb::ClusterStats::default() -> Self
 impl core::fmt::Debug for grpc_compio_xds::lb::ClusterStats
 pub fn grpc_compio_xds::lb::ClusterStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::lb::ClusterStats
-pub struct grpc_compio_xds::lb::EndpointHealth(pub grpc_compio_xds::resource::endpoint::HealthStatus)
+pub struct grpc_compio_xds::lb::EndpointHealth(_)
+impl grpc_compio_xds::lb::EndpointHealth
+pub fn grpc_compio_xds::lb::EndpointHealth::new(grpc_compio_xds::resource::endpoint::HealthStatus) -> Self
+pub fn grpc_compio_xds::lb::EndpointHealth::status(&self) -> grpc_compio_xds::resource::endpoint::HealthStatus
 impl core::clone::Clone for grpc_compio_xds::lb::EndpointHealth
 pub fn grpc_compio_xds::lb::EndpointHealth::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_xds::lb::EndpointHealth
@@ -614,7 +620,7 @@ pub fn grpc_compio_xds::resource::cluster::RootCerts::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio_xds::resource::cluster::RootCerts
 pub fn grpc_compio_xds::resource::cluster::RootCerts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::cluster::RootCerts
-pub struct grpc_compio_xds::resource::cluster::CertificateProviderInstance
+#[non_exhaustive] pub struct grpc_compio_xds::resource::cluster::CertificateProviderInstance
 pub grpc_compio_xds::resource::cluster::CertificateProviderInstance::certificate_name: alloc::string::String
 pub grpc_compio_xds::resource::cluster::CertificateProviderInstance::instance_name: alloc::string::String
 impl core::clone::Clone for grpc_compio_xds::resource::cluster::CertificateProviderInstance
@@ -745,7 +751,7 @@ pub fn grpc_compio_xds::resource::endpoint::ClusterLoadAssignment::fmt(&self, &m
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::endpoint::ClusterLoadAssignment
 impl grpc_compio_xds::resource::XdsResource for grpc_compio_xds::resource::endpoint::ClusterLoadAssignment
 pub const grpc_compio_xds::resource::endpoint::ClusterLoadAssignment::TYPE: grpc_compio_xds::resource::ResourceType
-pub struct grpc_compio_xds::resource::endpoint::DropOverload
+#[non_exhaustive] pub struct grpc_compio_xds::resource::endpoint::DropOverload
 pub grpc_compio_xds::resource::endpoint::DropOverload::category: alloc::string::String
 pub grpc_compio_xds::resource::endpoint::DropOverload::per_million: u32
 impl core::clone::Clone for grpc_compio_xds::resource::endpoint::DropOverload
@@ -781,7 +787,7 @@ pub fn grpc_compio_xds::resource::endpoint::LocalityEndpoints::eq(&self, &Self) 
 impl core::fmt::Debug for grpc_compio_xds::resource::endpoint::LocalityEndpoints
 pub fn grpc_compio_xds::resource::endpoint::LocalityEndpoints::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::endpoint::LocalityEndpoints
-pub struct grpc_compio_xds::resource::endpoint::LocalityId
+#[non_exhaustive] pub struct grpc_compio_xds::resource::endpoint::LocalityId
 pub grpc_compio_xds::resource::endpoint::LocalityId::region: alloc::string::String
 pub grpc_compio_xds::resource::endpoint::LocalityId::sub_zone: alloc::string::String
 pub grpc_compio_xds::resource::endpoint::LocalityId::zone: alloc::string::String
@@ -937,7 +943,7 @@ pub fn grpc_compio_xds::resource::matcher::StringMatch::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio_xds::resource::matcher::StringMatch
 pub fn grpc_compio_xds::resource::matcher::StringMatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::matcher::StringMatch
-pub struct grpc_compio_xds::resource::matcher::HeaderMatcher
+#[non_exhaustive] pub struct grpc_compio_xds::resource::matcher::HeaderMatcher
 pub grpc_compio_xds::resource::matcher::HeaderMatcher::invert: bool
 pub grpc_compio_xds::resource::matcher::HeaderMatcher::matcher: grpc_compio_xds::resource::matcher::HeaderMatch
 pub grpc_compio_xds::resource::matcher::HeaderMatcher::name: alloc::string::String
@@ -963,7 +969,7 @@ impl core::cmp::PartialEq for grpc_compio_xds::resource::matcher::Regex
 pub fn grpc_compio_xds::resource::matcher::Regex::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio_xds::resource::matcher::Regex
 pub fn grpc_compio_xds::resource::matcher::Regex::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio_xds::resource::matcher::StringMatcher
+#[non_exhaustive] pub struct grpc_compio_xds::resource::matcher::StringMatcher
 pub grpc_compio_xds::resource::matcher::StringMatcher::ignore_case: bool
 pub grpc_compio_xds::resource::matcher::StringMatcher::pattern: grpc_compio_xds::resource::matcher::StringMatch
 impl grpc_compio_xds::resource::matcher::StringMatcher
@@ -1063,10 +1069,10 @@ impl core::fmt::Debug for grpc_compio_xds::resource::route::HashPolicy
 pub fn grpc_compio_xds::resource::route::HashPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::route::HashPolicy
 pub struct grpc_compio_xds::resource::route::RegexRewrite
-pub grpc_compio_xds::resource::route::RegexRewrite::substitution: alloc::string::String
 impl grpc_compio_xds::resource::route::RegexRewrite
 pub fn grpc_compio_xds::resource::route::RegexRewrite::apply(&self, &str) -> alloc::string::String
 pub fn grpc_compio_xds::resource::route::RegexRewrite::pattern(&self) -> &str
+pub fn grpc_compio_xds::resource::route::RegexRewrite::substitution(&self) -> &str
 impl core::clone::Clone for grpc_compio_xds::resource::route::RegexRewrite
 pub fn grpc_compio_xds::resource::route::RegexRewrite::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_xds::resource::route::RegexRewrite
@@ -1141,7 +1147,7 @@ pub fn grpc_compio_xds::resource::route::VirtualHost::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio_xds::resource::route::VirtualHost
 pub fn grpc_compio_xds::resource::route::VirtualHost::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::route::VirtualHost
-pub struct grpc_compio_xds::resource::route::WeightedCluster
+#[non_exhaustive] pub struct grpc_compio_xds::resource::route::WeightedCluster
 pub grpc_compio_xds::resource::route::WeightedCluster::name: alloc::string::String
 pub grpc_compio_xds::resource::route::WeightedCluster::weight: u32
 impl core::clone::Clone for grpc_compio_xds::resource::route::WeightedCluster
@@ -1439,7 +1445,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_xds::server::listener::Se
 impl grpc_compio_xds::resource::XdsResource for grpc_compio_xds::server::listener::ServerListener
 pub const grpc_compio_xds::server::listener::ServerListener::TYPE: grpc_compio_xds::resource::ResourceType
 pub mod grpc_compio_xds::server::rbac
-pub struct grpc_compio_xds::server::rbac::RbacConfig
+#[non_exhaustive] pub struct grpc_compio_xds::server::rbac::RbacConfig
 pub grpc_compio_xds::server::rbac::RbacConfig::policy: core::option::Option<alloc::rcs::arc::Arc<grpc_compio::authz::rbac::AuthorizationPolicy>>
 impl core::clone::Clone for grpc_compio_xds::server::rbac::RbacConfig
 pub fn grpc_compio_xds::server::rbac::RbacConfig::clone(&self) -> Self

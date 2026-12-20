@@ -71,6 +71,7 @@ pub enum StringMatch {
 
 /// An `envoy.type.matcher.v3.StringMatcher`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StringMatcher {
     /// The comparison.
     pub pattern: StringMatch,
@@ -151,6 +152,7 @@ pub enum HeaderMatch {
 
 /// A route's header matcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HeaderMatcher {
     /// The header name, lower case.
     pub name: String,

@@ -222,6 +222,7 @@ pub enum ClusterTarget {
 
 /// One cluster of a weighted split.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WeightedCluster {
     /// The cluster.
     pub name: String,
@@ -277,14 +278,18 @@ pub enum HashPolicyKind {
 pub struct RegexRewrite {
     pattern: String,
     re: regex::Regex,
-    /// The replacement; `\1` style groups as RE2 writes them.
-    pub substitution: String,
+    substitution: String,
 }
 
 impl RegexRewrite {
     /// The pattern.
     pub fn pattern(&self) -> &str {
         &self.pattern
+    }
+
+    /// The replacement; `\1` style groups as RE2 writes them.
+    pub fn substitution(&self) -> &str {
+        &self.substitution
     }
 
     /// `value` with every match replaced.

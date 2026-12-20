@@ -31,6 +31,7 @@ pub const DEFAULT_DRAIN_GRACE: Duration = Duration::from_secs(600);
 /// Why an xDS server could not serve.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
+#[must_use]
 pub enum XdsServerError {
     /// The bootstrap has no `server_listener_resource_name_template`.
     #[error("the bootstrap has no server_listener_resource_name_template")]

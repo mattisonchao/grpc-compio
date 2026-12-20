@@ -29,7 +29,19 @@ pub(super) const NAME: &str = "xds_override_host_experimental";
 
 /// The health of an endpoint, as the xDS resolver gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EndpointHealth(pub HealthStatus);
+pub struct EndpointHealth(pub(crate) HealthStatus);
+
+impl EndpointHealth {
+    /// An endpoint of health `status`.
+    pub fn new(status: HealthStatus) -> Self {
+        EndpointHealth(status)
+    }
+
+    /// The endpoint's health.
+    pub fn status(&self) -> HealthStatus {
+        self.0
+    }
+}
 
 pub(super) struct Builder;
 

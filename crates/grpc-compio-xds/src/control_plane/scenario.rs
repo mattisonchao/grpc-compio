@@ -69,6 +69,7 @@ use crate::resource::ResourceType;
 /// A scenario that could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid scenario: {0}")]
+#[must_use]
 pub struct ScenarioError(String);
 
 fn err(msg: impl Into<String>) -> ScenarioError {

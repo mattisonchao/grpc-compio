@@ -51,6 +51,7 @@ const XDSTP: &str = "xdstp:";
 /// A bootstrap configuration that could not be read or is invalid.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
+#[must_use]
 pub enum BootstrapError {
     /// Neither environment variable is set.
     #[error("no xDS bootstrap: set {BOOTSTRAP_FILE_ENV} or {BOOTSTRAP_CONFIG_ENV}")]
@@ -74,6 +75,7 @@ pub enum BootstrapError {
 /// A listener resource name that could not be built for a target.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
+#[must_use]
 pub enum ResourceNameError {
     /// The target names an authority the bootstrap does not list.
     #[error("xDS authority {0:?} is not in the bootstrap's authorities")]

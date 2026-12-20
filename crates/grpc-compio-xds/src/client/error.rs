@@ -4,6 +4,7 @@ use std::rc::Rc;
 /// valid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
+#[must_use]
 pub struct XdsError(pub(crate) Rc<str>);
 
 impl XdsError {

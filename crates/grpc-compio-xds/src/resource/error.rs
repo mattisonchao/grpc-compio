@@ -3,6 +3,7 @@ use std::fmt;
 /// Why a resource was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
+#[must_use]
 pub struct ValidationError(String);
 
 impl ValidationError {

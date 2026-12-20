@@ -16,6 +16,7 @@ use crate::resource::{Cluster, ClusterLoadAssignment, Listener, ResourceType, Ro
 /// configuration is missing or invalid, or no virtual host matches.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("xDS configuration: {0}")]
+#[must_use]
 pub struct ConfigError(pub(crate) String);
 
 /// Watches the xDS configuration of one channel.

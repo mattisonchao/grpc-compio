@@ -200,6 +200,7 @@ pub enum RootCerts {
 
 /// A certificate provider instance and certificate name.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CertificateProviderInstance {
     /// The instance, as named in the bootstrap's `certificate_providers`.
     pub instance_name: String,

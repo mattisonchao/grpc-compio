@@ -38,6 +38,7 @@ pub struct LocalityEndpoints {
 
 /// A locality.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub struct LocalityId {
     /// The region.
     pub region: String,
@@ -88,6 +89,7 @@ impl HealthStatus {
 
 /// A drop overload: a share of calls dropped under a category.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DropOverload {
     /// The category reported with dropped calls.
     pub category: String,

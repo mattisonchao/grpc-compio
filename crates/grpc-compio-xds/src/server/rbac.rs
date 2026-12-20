@@ -32,6 +32,7 @@ pub(crate) const RBAC_PER_ROUTE_TYPE: &str = "envoy.extensions.filters.http.rbac
 /// A validated RBAC filter config: the policy calls must pass, or none
 /// when everything is allowed.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct RbacConfig {
     /// The policy; `None` allows every call.
     pub policy: Option<Arc<AuthorizationPolicy>>,
