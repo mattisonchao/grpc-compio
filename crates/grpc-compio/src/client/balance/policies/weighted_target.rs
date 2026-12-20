@@ -165,6 +165,7 @@ impl LoadBalancer for WeightedTarget {
             publish_fixed(SubchannelState::TransientFailure(status.clone()), out);
             return Err(status);
         }
+        self.children.set_attributes(update.attributes);
         self.children.set_endpoints(update.endpoints);
         for (name, target) in &self.config.targets {
             self.children.reactivate(name);

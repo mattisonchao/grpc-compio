@@ -320,10 +320,7 @@ impl LoadBalancer for ClusterImpl {
         let child = config.child.clone();
         self.config = Some(config);
         let r = self.child.update(
-            Update {
-                endpoints: update.endpoints,
-                config: child,
-            },
+            Update::new(update.endpoints, child).with_attributes(update.attributes),
             now,
             out,
         );

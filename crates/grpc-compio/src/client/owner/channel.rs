@@ -28,9 +28,9 @@ use crate::ConnectivityState;
 use crate::Status;
 use crate::client::balance::policies::Registry;
 use crate::client::balance::policies::{
-    BuildContext, CallTracker, EndpointPicker, EndpointState, GracefulSwitch, LbConfig,
-    LoadBalancer, LoadReport, Output, PickArgs, PickResult, PolicyWaker, Rng, SubchannelState,
-    Update, fixed_picker,
+    Attributes, BuildContext, CallTracker, EndpointPicker, EndpointState, GracefulSwitch, LbConfig,
+    LoadBalancer, LoadReport, Output, OwnEndpoints, PickArgs, PickResult, PolicyWaker, Rng,
+    SubchannelState, Update, fixed_picker,
 };
 use crate::client::balance::{Policy, SubchannelId, Target};
 use crate::client::config_selector::ConfigSelector;
@@ -123,6 +123,10 @@ pub(crate) struct View<'a> {
     pub(crate) shut: bool,
 }
 
+/// How many times in a row the policy may ask for other own endpoints in
+/// answer to hearing its last ones, before the channel stops asking it.
+const MAX_OWN_ROUNDS: usize = 8;
+
 /// Marks the endpoints of `Channel::balance_list` by their index.
 struct ListIndex(usize);
 
@@ -178,6 +182,16 @@ pub(crate) struct ChannelOwner {
     /// any.
     resolver_config: Option<Option<Rc<dyn LbConfig>>>,
     /// The resolver's config selector, if it gave one.
+    /// The resolver's attributes from its last update.
+    attributes: Attributes,
+    /// The endpoints of the resolver's last good update.
+    resolved: Vec<ResolvedEndpoint>,
+    /// The resolver's error, if it failed since its last good update.
+    resolver_error: Option<Status>,
+    /// The endpoints the policy asked for itself ([`Output::own_endpoints`]).
+    own: Vec<ResolvedEndpoint>,
+    /// The policy asked for other own endpoints since it last heard them.
+    own_changed: bool,
     config_selector: Option<Rc<dyn ConfigSelector>>,
     lb: GracefulSwitch,
     /// What the policy wakes the driver with.
@@ -219,6 +233,11 @@ impl ChannelOwner {
             kind: policy,
             registry,
             resolver_config: None,
+            attributes: Attributes::new(),
+            resolved: Vec::new(),
+            resolver_error: None,
+            own: Vec::new(),
+            own_changed: false,
             config_selector: None,
             lb: GracefulSwitch::new(BuildContext::new(rng.next_u64(), waker.clone())),
             waker,
@@ -368,6 +387,8 @@ impl ChannelOwner {
                 self.by_target.clear();
                 self.lb = GracefulSwitch::new(self.context());
                 self.out = Output::default();
+                self.own.clear();
+                self.own_changed = false;
                 self.state = SubchannelState::Idle;
                 self.picker = fixed_picker(&SubchannelState::Idle);
                 out.push(Action::Publish);
@@ -398,6 +419,10 @@ impl ChannelOwner {
                 }
             }
         }
+        // The policy asked for other endpoints of its own: it hears them.
+        if self.active && std::mem::take(&mut self.own_changed) {
+            self.give(now, out);
+        }
     }
 
     /// Closes every subchannel, failing their calls, and starts over idle.
@@ -410,6 +435,8 @@ impl ChannelOwner {
         self.by_target.clear();
         self.lb = GracefulSwitch::new(self.context());
         self.out = Output::default();
+        self.own.clear();
+        self.own_changed = false;
         self.state = SubchannelState::Idle;
         self.picker = fixed_picker(&SubchannelState::Idle);
         out.push(Action::Publish);
@@ -456,100 +483,78 @@ impl ChannelOwner {
         now: Instant,
         out: &mut Vec<Action>,
     ) {
-        let mut removed = Vec::new();
         let update = update.and_then(|update| {
             self.take_service_config(update.service_config.as_deref())?;
             self.config_selector = update.config_selector;
+            self.attributes = update.attributes;
             Ok(update.endpoints)
         });
-        let endpoints = update.map(|resolved| {
-            let mut keep = HashSet::new();
-            let mut listed = HashSet::new();
-            let mut endpoints = Vec::with_capacity(resolved.len());
-            for e in resolved {
-                let target = match e.attributes.get::<ListIndex>() {
-                    Some(ListIndex(i)) => Target::Endpoint(*i),
-                    None => Target::Addresses(e.addresses.into()),
-                };
-                let security = dial_security(&e.attributes);
-                let security_key = security.as_ref().map(|s| s.key);
-                let identity = (target.identity(), security_key);
-                let id = match self.by_target.get(&identity) {
-                    Some(id) => {
-                        // The same endpoint, maybe with its addresses in a new
-                        // order: its connections stay, and later dials take
-                        // the new order (gRFC A61).
-                        if let Some(sub) = self.subchannels.get_mut(id)
-                            && sub.target != target
-                            && let Target::Addresses(addresses) = &target
-                        {
-                            sub.target = target.clone();
-                            out.push(Action::ReorderSubchannel {
-                                id: *id,
-                                addresses: addresses.clone(),
-                            });
-                        }
-                        *id
-                    }
-                    None => {
-                        self.last_id += 1;
-                        let id = self.last_id;
-                        self.by_target.insert(identity, id);
-                        self.subchannels.insert(
-                            id,
-                            Sub {
-                                target: target.clone(),
-                                security: security_key,
-                                state: SubchannelState::Idle,
-                            },
-                        );
-                        out.push(Action::CreateSubchannel {
-                            id,
-                            target: target.clone(),
-                            security,
-                        });
-                        id
-                    }
-                };
-                keep.insert(id);
-                // Every policy child gets its own endpoints: two endpoints
-                // that share a subchannel (one connection) but sit at
-                // different paths, as two xDS clusters with one backend
-                // address do, both go to the policy (#135). The same
-                // subchannel twice at one path is one endpoint.
-                if listed.insert((id, e.path.clone())) {
-                    let mut endpoint = EndpointState::new(
-                        id,
-                        e.hash_key.unwrap_or_else(|| target.hash_key().into()),
-                    );
-                    if let Target::Addresses(addresses) = &target {
-                        endpoint.addresses = addresses.clone();
-                    }
-                    endpoint.weight = e.weight;
-                    endpoint.path = e.path;
-                    endpoint.attributes = e.attributes;
-                    endpoints.push(endpoint);
-                }
+        match update {
+            Ok(endpoints) => {
+                self.resolved = endpoints;
+                self.resolver_error = None;
             }
-            removed = self
-                .subchannels
-                .keys()
-                .filter(|id| !keep.contains(id))
-                .copied()
-                .collect();
-            endpoints
-        });
-        // A list the policy can't use is published as a failure by the
-        // policy itself.
-        let _ = self.lb.update(
-            Update {
-                endpoints,
-                config: self.config(),
-            },
-            now,
-            &mut self.out,
-        );
-        self.drain(out);
+            Err(status) => self.resolver_error = Some(status),
+        }
+        self.give(now, out);
+    }
+
+    /// Gives the policy the resolver's endpoints (or its error) and the
+    /// policy's own ones, until the policy stops asking for other own
+    /// ones; then removes the subchannels of neither.
+    fn give(&mut self, now: Instant, out: &mut Vec<Action>) {
+        let mut keep = HashSet::new();
+        for _ in 0..MAX_OWN_ROUNDS {
+            keep.clear();
+            let endpoints = match &self.resolver_error {
+                Some(status) => Err(status.clone()),
+                None => {
+                    let resolved = self.resolved.clone();
+                    let mut listed = HashSet::new();
+                    let mut endpoints = Vec::with_capacity(resolved.len());
+                    for e in resolved {
+                        let endpoint = self.endpoint_for(e, out);
+                        keep.insert(endpoint.id);
+                        // Every policy child gets its own endpoints: two
+                        // endpoints that share a subchannel (one connection)
+                        // but sit at different paths, as two xDS clusters
+                        // with one backend address do, both go to the policy
+                        // (#135). The same subchannel twice at one path is
+                        // one endpoint.
+                        if listed.insert((endpoint.id, endpoint.path.clone())) {
+                            endpoints.push(endpoint);
+                        }
+                    }
+                    Ok(endpoints)
+                }
+            };
+            let mut attributes = self.attributes.clone();
+            if !self.own.is_empty() {
+                let own: Vec<EndpointState> = self
+                    .own
+                    .clone()
+                    .into_iter()
+                    .map(|e| self.endpoint_for(e, out))
+                    .collect();
+                keep.extend(own.iter().map(|e| e.id));
+                attributes = attributes.with(OwnEndpoints { endpoints: own });
+            }
+            // A list the policy can't use is published as a failure by the
+            // policy itself.
+            let _ = self.lb.update(
+                Update {
+                    endpoints,
+                    config: self.config(),
+                    attributes,
+                },
+                now,
+                &mut self.out,
+            );
+            self.drain(out);
+            if !std::mem::take(&mut self.own_changed) {
+                break;
+            }
+        }
         // A call waits on the idle picker it saw before this update. If the
         // policy kept that same picker (a lazy one), nothing wakes the call:
         // leave idle for it now.
@@ -558,6 +563,16 @@ impl ChannelOwner {
             self.lb.exit_idle(now, &mut self.out);
             self.drain(out);
         }
+        // After an error, the resolver's endpoints stay.
+        if self.resolver_error.is_some() {
+            keep.extend(self.subchannels.keys().copied());
+        }
+        let removed: Vec<SubchannelId> = self
+            .subchannels
+            .keys()
+            .filter(|id| !keep.contains(id))
+            .copied()
+            .collect();
         for id in removed {
             if let Some(sub) = self.subchannels.remove(&id) {
                 self.by_target
@@ -567,8 +582,75 @@ impl ChannelOwner {
         }
     }
 
+    /// The policy's view of endpoint `e`, with the subchannel it names,
+    /// made now if new.
+    fn endpoint_for(&mut self, e: ResolvedEndpoint, out: &mut Vec<Action>) -> EndpointState {
+        let target = match e.attributes.get::<ListIndex>() {
+            Some(ListIndex(i)) => Target::Endpoint(*i),
+            None => Target::Addresses(e.addresses.into()),
+        };
+        let security = dial_security(&e.attributes);
+        let security_key = security.as_ref().map(|s| s.key);
+        let identity = (target.identity(), security_key);
+        let id = match self.by_target.get(&identity) {
+            Some(id) => {
+                // The same endpoint, maybe with its addresses in a new
+                // order: its connections stay, and later dials take the new
+                // order (gRFC A61).
+                if let Some(sub) = self.subchannels.get_mut(id)
+                    && sub.target != target
+                    && let Target::Addresses(addresses) = &target
+                {
+                    sub.target = target.clone();
+                    out.push(Action::ReorderSubchannel {
+                        id: *id,
+                        addresses: addresses.clone(),
+                    });
+                }
+                *id
+            }
+            None => {
+                self.last_id += 1;
+                let id = self.last_id;
+                self.by_target.insert(identity, id);
+                self.subchannels.insert(
+                    id,
+                    Sub {
+                        target: target.clone(),
+                        security: security_key,
+                        state: SubchannelState::Idle,
+                    },
+                );
+                out.push(Action::CreateSubchannel {
+                    id,
+                    target: target.clone(),
+                    security,
+                });
+                id
+            }
+        };
+        let mut endpoint =
+            EndpointState::new(id, e.hash_key.unwrap_or_else(|| target.hash_key().into()));
+        if let Target::Addresses(addresses) = &target {
+            endpoint.addresses = addresses.clone();
+        }
+        endpoint.weight = e.weight;
+        endpoint.path = e.path;
+        endpoint.attributes = e.attributes;
+        endpoint
+    }
+
     /// Turns what the policy asked into actions.
     fn drain(&mut self, out: &mut Vec<Action>) {
+        if let Some(own) = self.out.own_endpoints.take() {
+            let addresses = |list: &[ResolvedEndpoint]| -> Vec<Vec<SocketAddr>> {
+                list.iter().map(|e| e.addresses.clone()).collect()
+            };
+            if addresses(&own) != addresses(&self.own) {
+                self.own = own;
+                self.own_changed = true;
+            }
+        }
         for id in self.out.connect.drain(..) {
             if self.subchannels.contains_key(&id) {
                 out.push(Action::ConnectSubchannel { id });
@@ -740,7 +822,7 @@ impl<H> Snapshot<H> {
             PickResult::Connect(id) => queue(false, Some(id)),
             PickResult::ExitIdle => queue(true, None),
             PickResult::Fail(_) if wait_for_ready => queue(false, None),
-            PickResult::Fail(status) => Pick::Fail(status),
+            PickResult::Fail(status) | PickResult::Drop(status) => Pick::Fail(status),
         }
     }
 

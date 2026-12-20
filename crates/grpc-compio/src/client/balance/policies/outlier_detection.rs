@@ -390,6 +390,7 @@ impl LoadBalancer for OutlierDetection {
             Update {
                 endpoints: update.endpoints,
                 config: self.config.child.clone(),
+                attributes: update.attributes,
             },
             now,
             &mut self.scratch,

@@ -789,10 +789,8 @@ fn the_policy_driven_directly() {
         let mut endpoint = EndpointState::new(7, "10.0.0.7:1");
         endpoint.path = vec![Rc::from("aa")];
         let mut out = Output::default();
-        let update = |config: &Rc<dyn LbConfig>| Update {
-            endpoints: Ok(vec![endpoint.clone()]),
-            config: config.clone(),
-        };
+        let update =
+            |config: &Rc<dyn LbConfig>| Update::new(Ok(vec![endpoint.clone()]), config.clone());
         lb.update(update(&config), rt::now(), &mut out).unwrap();
         let mut picker = out.state.take().unwrap().picker;
 
@@ -876,15 +874,8 @@ fn the_policy_fails_with_its_children_and_its_lookup_service() {
         );
         let mut lb = config.build(&BuildContext::detached(1));
         let mut out = Output::default();
-        lb.update(
-            Update {
-                endpoints: Ok(Vec::new()),
-                config,
-            },
-            rt::now(),
-            &mut out,
-        )
-        .unwrap();
+        lb.update(Update::new(Ok(Vec::new()), config), rt::now(), &mut out)
+            .unwrap();
         let update = out.state.take().unwrap();
         assert!(update.state.is_failure(), "{:?}", update.state);
         let mut picker = update.picker;
@@ -1033,15 +1024,8 @@ fn the_policy_stays_put_when_its_children_do() {
         );
         let mut lb = config.build(&BuildContext::detached(1));
         let mut out = Output::default();
-        lb.update(
-            Update {
-                endpoints: Ok(Vec::new()),
-                config,
-            },
-            rt::now(),
-            &mut out,
-        )
-        .unwrap();
+        lb.update(Update::new(Ok(Vec::new()), config), rt::now(), &mut out)
+            .unwrap();
         let mut out = Output::default();
         lb.exit_idle(rt::now(), &mut out);
         assert!(out.state.is_none());

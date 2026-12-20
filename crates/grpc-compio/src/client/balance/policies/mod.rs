@@ -29,7 +29,7 @@ mod fixed_picker;
 mod pick;
 mod rng;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -37,9 +37,10 @@ mod update;
 use std::time::Instant;
 
 pub use self::attributes::{
-    Attributes, Hostname, Locality, OverrideHost, RequestHash, locality_label,
+    Attributes, GrpclbBalancer, GrpclbBalancers, Hostname, Locality, OverrideHost, OwnEndpoints,
+    RequestHash, locality_label,
 };
-pub use self::call_tracker::{CallCounter, CallTracker};
+pub use self::call_tracker::{CallCounter, CallEnd, CallTracker};
 pub use self::children::{CHILD_RETENTION, ChildManager};
 pub use self::config::config_of;
 pub use self::context::{BuildContext, PolicyWaker};

@@ -24,7 +24,7 @@ use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 use super::attempts::Policy as AttemptPolicy;
 use super::balance::policies::Registry;
 use super::balance::policies::{
-    CallTracker, LoadReport, PickArgs, RequestHash, SubchannelState, orca,
+    CallEnd, CallTracker, LoadReport, PickArgs, RequestHash, SubchannelState, orca,
 };
 use super::balance::{Backend, PickInfo, Picker, Policy, SubchannelId, Target};
 use super::call::{
@@ -447,8 +447,8 @@ impl ChannelShared {
         // report in its trailers to the policy.
         let (id, tracker) = (chosen.id, chosen.tracker);
         let commands = self.commands.clone();
-        stream.on_end_with_trailers(move |status, trailers| {
-            tracker.finish(status.code() == Code::Ok);
+        stream.on_end_with_head(move |status, trailers, received| {
+            tracker.finish_with(CallEnd::sent(status.code() == Code::Ok, received));
             if let Some(report) = trailers.and_then(orca::from_trailers) {
                 commands.push(Command::LoadReport(id, report));
             }
@@ -515,7 +515,11 @@ impl ChannelShared {
                     chosen = bounded(deadline, cancel, repick).await?;
                     tally.picked(&chosen.subchannel, chosen.socket.clone());
                 }
-                Err(status) => return Err(status),
+                Err(status) => {
+                    // Picked, but never sent.
+                    std::mem::take(&mut chosen.tracker).finish_with(CallEnd::not_sent());
+                    return Err(status);
+                }
             }
         }
     }

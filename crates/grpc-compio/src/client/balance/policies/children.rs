@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::{
-    EndpointId, EndpointState, FixedPicker, LbConfig, LoadBalancer, LoadReport, Output,
+    Attributes, EndpointId, EndpointState, FixedPicker, LbConfig, LoadBalancer, LoadReport, Output,
     PickerUpdate, Rng, SubchannelState, Update, earliest, locality_label,
 };
 use crate::Status;
@@ -44,6 +44,8 @@ pub struct ChildManager {
     states: HashMap<EndpointId, SubchannelState>,
     /// The endpoints of the last update, by child.
     endpoints: Result<HashMap<Rc<str>, Vec<EndpointState>>, Status>,
+    /// The resolver attributes of the last update, for every child.
+    attributes: Attributes,
     scratch: Output,
     ctx: BuildContext,
     rng: Rng,
@@ -59,6 +61,7 @@ impl ChildManager {
             routes: HashMap::new(),
             states: HashMap::new(),
             endpoints: Ok(HashMap::new()),
+            attributes: Attributes::new(),
             scratch: Output::default(),
             rng: Rng::new(ctx.seed()),
             ctx,
@@ -71,6 +74,13 @@ impl ChildManager {
     pub(super) fn naming_localities(mut self) -> Self {
         self.localities = true;
         self
+    }
+
+    /// Takes the resolver attributes of an update, which every child gets
+    /// unchanged in its next update. Call it with each update, as
+    /// [`set_endpoints`](Self::set_endpoints).
+    pub fn set_attributes(&mut self, attributes: Attributes) {
+        self.attributes = attributes;
     }
 
     /// Takes the endpoints of an update: each child gets those whose path
@@ -157,9 +167,15 @@ impl ChildManager {
         child.ignore_reresolution = ignore_reresolution;
         // A child that can't use the update publishes why. A change of
         // policy is graceful: the old one serves until the new one is up.
-        let _ = child
-            .policy
-            .update(Update { endpoints, config }, now, &mut self.scratch);
+        let _ = child.policy.update(
+            Update {
+                endpoints,
+                config,
+                attributes: self.attributes.clone(),
+            },
+            now,
+            &mut self.scratch,
+        );
         self.absorb(name, out) || new
     }
 

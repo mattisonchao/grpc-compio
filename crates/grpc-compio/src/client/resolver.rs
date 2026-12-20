@@ -305,6 +305,11 @@ pub struct ResolverUpdate {
     pub service_config: Option<String>,
     /// What chooses each call's config, if the resolver has one (xDS does).
     pub config_selector: Option<Rc<dyn ConfigSelector>>,
+    /// What the resolver says for the channel's policy rather than for one
+    /// endpoint, such as the grpclb balancers
+    /// ([`GrpclbBalancers`](super::lb::GrpclbBalancers)) of gRFC A26. The
+    /// policy gets them in [`Update::attributes`](super::lb::Update::attributes).
+    pub attributes: Attributes,
 }
 
 impl ResolverUpdate {
@@ -327,6 +332,12 @@ impl ResolverUpdate {
         self.config_selector = Some(selector);
         self
     }
+
+    /// With `value` among its attributes, replacing one of the same type.
+    pub fn with_attribute<T: 'static>(mut self, value: T) -> Self {
+        self.attributes = self.attributes.with(value);
+        self
+    }
 }
 
 impl fmt::Debug for ResolverUpdate {
@@ -335,6 +346,7 @@ impl fmt::Debug for ResolverUpdate {
             .field("endpoints", &self.endpoints)
             .field("service_config", &self.service_config)
             .field("config_selector", &self.config_selector.is_some())
+            .field("attributes", &self.attributes)
             .finish()
     }
 }

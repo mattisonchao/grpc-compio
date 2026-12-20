@@ -25,6 +25,9 @@ struct Slot {
     state: Option<PickerUpdate>,
     /// Its outputs, before they are passed on.
     scratch: Output,
+    /// It asked the channel for endpoints of its own, and hasn't let them
+    /// go.
+    owns: bool,
 }
 
 impl Slot {
@@ -34,6 +37,7 @@ impl Slot {
             policy: config.build(ctx),
             state: None,
             scratch: Output::default(),
+            owns: false,
         }
     }
 
@@ -41,6 +45,19 @@ impl Slot {
     fn drain(&mut self, out: &mut Output) {
         if let Some(state) = out.absorb(&mut self.scratch, false) {
             self.state = Some(state);
+        }
+        // The channel hears its top policy's own endpoints (and only its).
+        if let Some(own) = self.scratch.own_endpoints.take() {
+            self.owns = !own.is_empty();
+            out.own_endpoints = Some(own);
+        }
+    }
+
+    /// It goes: the endpoints it asked for go too, unless the other policy
+    /// asked for some in `out` already.
+    fn release(self, out: &mut Output) {
+        if self.owns {
+            out.own_endpoints.get_or_insert_with(Vec::new);
         }
     }
 
@@ -119,8 +136,8 @@ impl GracefulSwitch {
             (Some(current), Some(pending)) => !pending.is_connecting() || !current.is_ready(),
             _ => false,
         };
-        if swap {
-            self.current = self.pending.take();
+        if swap && let Some(old) = std::mem::replace(&mut self.current, self.pending.take()) {
+            old.release(out);
         }
         if (swap || current_changed)
             && let Some(state) = self.current.as_ref().and_then(|c| c.state.clone())
@@ -178,7 +195,9 @@ impl LoadBalancer for GracefulSwitch {
                     false
                 } else if current.name == name {
                     // Back to the policy in use: the switch is off.
-                    self.pending = None;
+                    if let Some(pending) = self.pending.take() {
+                        pending.release(out);
+                    }
                     true
                 } else {
                     false
@@ -194,10 +213,10 @@ impl LoadBalancer for GracefulSwitch {
             result
         } else {
             if self.pending.as_ref().is_none_or(|p| p.name != name) {
-                self.pending = Some(Slot::new(
-                    &*update.config,
-                    &self.ctx.with_seed(self.rng.next_u64()),
-                ));
+                let new = Slot::new(&*update.config, &self.ctx.with_seed(self.rng.next_u64()));
+                if let Some(old) = self.pending.replace(new) {
+                    old.release(out);
+                }
             }
             let mut pending = self.pending.take().expect("just made");
             let fresh = pending.state.is_none();
@@ -293,10 +312,7 @@ mod tests {
 
         fn update(&mut self, json: &str, ids: impl IntoIterator<Item = EndpointId>) {
             let mut out = Output::default();
-            let update = Update {
-                endpoints: Ok(endpoints(ids)),
-                config: config(json),
-            };
+            let update = Update::new(Ok(endpoints(ids)), config(json));
             let _ = self.lb.update(update, self.now, &mut out);
             self.take(out);
         }

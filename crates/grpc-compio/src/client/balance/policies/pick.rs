@@ -52,6 +52,10 @@ pub enum PickResult {
     ExitIdle,
     /// Fail the call, unless it waits for ready.
     Fail(Status),
+    /// Fail the call even if it waits for ready: a drop the policy
+    /// decided on, such as grpclb's drop entries. gRPC C++ fails drops
+    /// the same way.
+    Drop(Status),
 }
 
 /// The endpoint a call goes to, and what to tell when it ends.

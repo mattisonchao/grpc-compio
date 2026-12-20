@@ -124,6 +124,7 @@ impl LoadBalancer for RandomSubsetting {
             Update {
                 endpoints,
                 config: config.child,
+                attributes: update.attributes,
             },
             now,
             out,

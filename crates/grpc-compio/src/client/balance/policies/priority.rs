@@ -251,6 +251,7 @@ impl LoadBalancer for Priority {
             publish_fixed(SubchannelState::TransientFailure(status.clone()), out);
             return Err(status);
         }
+        self.children.set_attributes(update.attributes);
         self.children.set_endpoints(update.endpoints);
         if self
             .current

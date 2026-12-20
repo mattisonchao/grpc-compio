@@ -104,8 +104,9 @@ enum Receiving {
     Done,
 }
 
-/// A hook run at the end of the call.
-type Hook = Box<dyn FnOnce(&Status, Option<&MetadataMap>)>;
+/// A hook run at the end of the call, with its trailers if the response had
+/// any and whether a response head arrived.
+type Hook = Box<dyn FnOnce(&Status, Option<&MetadataMap>, bool)>;
 
 /// What a call's attempts came to (gRFC A45): how many it made after the
 /// first, by kind, and how long it went without one in flight. A call
@@ -136,6 +137,9 @@ struct Call {
     headers: Option<MetadataMap>,
     deframer: MessageDeframer,
     trailers: Option<MetadataMap>,
+    /// Whether a response head (headers, or a Trailers-Only response)
+    /// arrived.
+    received_head: bool,
     /// The call's final status, once known.
     status: Option<Status>,
     hooks: Vec<Hook>,
@@ -182,6 +186,7 @@ impl ClientStream {
                 headers: None,
                 deframer: MessageDeframer::new(options.max_message_len),
                 trailers: None,
+                received_head: false,
                 status: None,
                 hooks: Vec::new(),
                 taps: Vec::new(),
@@ -410,9 +415,18 @@ impl ClientStream {
         &self,
         on_end: impl FnOnce(&Status, Option<&MetadataMap>) + 'static,
     ) {
+        self.on_end_with_head(move |status, trailers, _| on_end(status, trailers));
+    }
+
+    /// As [`on_end_with_trailers`](Self::on_end_with_trailers), and whether a
+    /// response head (headers, or a Trailers-Only response) arrived.
+    pub(crate) fn on_end_with_head(
+        &self,
+        on_end: impl FnOnce(&Status, Option<&MetadataMap>, bool) + 'static,
+    ) {
         let mut call = self.call.borrow_mut();
         match &call.status {
-            Some(status) => on_end(status, call.trailers.as_ref()),
+            Some(status) => on_end(status, call.trailers.as_ref(), call.received_head),
             None => call.hooks.push(Box::new(on_end)),
         }
     }
@@ -671,7 +685,7 @@ impl Call {
             trace.end(&status);
         }
         for hook in std::mem::take(&mut self.hooks) {
-            hook(&status, self.trailers.as_ref());
+            hook(&status, self.trailers.as_ref(), self.received_head);
         }
         status
     }
@@ -744,6 +758,7 @@ impl Call {
         headers: HeaderMap,
         end_stream: bool,
     ) -> Result<(), Status> {
+        self.received_head = true;
         let grpc_status = if end_stream {
             Status::from_header_map(&headers)
         } else {

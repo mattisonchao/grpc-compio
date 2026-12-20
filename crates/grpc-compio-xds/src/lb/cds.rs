@@ -109,10 +109,7 @@ impl LoadBalancer for Cds {
         let config: Config = config_of(&*update.config, NAME)?;
         match config.child {
             Child::Tree(child) => self.child.update(
-                Update {
-                    endpoints: update.endpoints,
-                    config: child,
-                },
+                Update::new(update.endpoints, child).with_attributes(update.attributes),
                 now,
                 out,
             ),

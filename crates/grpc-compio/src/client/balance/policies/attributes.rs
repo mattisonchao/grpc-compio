@@ -84,6 +84,59 @@ impl Locality {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hostname(pub Rc<str>);
 
+/// A resolver attribute, in [`Update::attributes`](super::Update::attributes):
+/// the grpclb balancers named by the target's `_grpclb._tcp.<host>` SRV
+/// records (gRFC A5), for the `grpclb` policy. They never appear in the
+/// endpoint list (gRFC A26).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GrpclbBalancers {
+    /// The balancers, in the order DNS gave them.
+    pub balancers: Vec<GrpclbBalancer>,
+}
+
+impl GrpclbBalancers {
+    /// These balancers, in this order.
+    pub fn new(balancers: impl IntoIterator<Item = GrpclbBalancer>) -> Self {
+        GrpclbBalancers {
+            balancers: balancers.into_iter().collect(),
+        }
+    }
+}
+
+/// One grpclb balancer: an address of an SRV record's target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GrpclbBalancer {
+    /// The address to connect to.
+    pub address: SocketAddr,
+    /// The SRV record's target host name, which the balancer channel uses as
+    /// its authority.
+    pub name: Rc<str>,
+}
+
+impl GrpclbBalancer {
+    /// The balancer at `address`, named `name`.
+    pub fn new(address: SocketAddr, name: impl Into<Rc<str>>) -> Self {
+        GrpclbBalancer {
+            address,
+            name: name.into(),
+        }
+    }
+}
+
+/// A resolver attribute the channel adds to [`Update::attributes`](super::Update::attributes):
+/// the endpoints the policy asked for with
+/// [`Output::own_endpoints`](super::Output::own_endpoints), in the order it
+/// asked, with the ids the channel gave them. An endpoint that is also the
+/// resolver's has the same id in both lists.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct OwnEndpoints {
+    /// The endpoints, in the order the policy asked for them.
+    pub endpoints: Vec<super::EndpointState>,
+}
+
 /// The `grpc.lb.locality` label of gRFC A78 for a locality named `name`:
 /// `{region=..., zone=..., sub_zone=...}` for the JSON names the xDS
 /// resolver gives localities (`{"region": .., "zone": .., "subZone": ..}`),
@@ -140,6 +193,15 @@ mod tests {
         assert_eq!(b.get::<&str>(), Some(&"x"));
         assert!(Attributes::new().is_empty());
         assert_eq!(format!("{b:?}"), "Attributes { len: 2 }");
+    }
+
+    #[test]
+    fn grpclb_balancers_keep_their_order() {
+        let a = GrpclbBalancer::new("10.0.0.1:1234".parse().unwrap(), "lb1.example");
+        let b = GrpclbBalancer::new("10.0.0.2:1234".parse().unwrap(), "lb2.example");
+        let balancers = GrpclbBalancers::new([a.clone(), b.clone()]);
+        assert_eq!(balancers.balancers, vec![a, b]);
+        assert_eq!(&*balancers.balancers[1].name, "lb2.example");
     }
 
     #[test]

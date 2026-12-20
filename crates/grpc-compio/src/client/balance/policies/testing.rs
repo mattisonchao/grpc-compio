@@ -124,10 +124,7 @@ impl Harness {
         endpoints: Result<Vec<EndpointState>, Status>,
     ) -> Result<(), Status> {
         let mut out = Output::default();
-        let update = Update {
-            endpoints,
-            config: self.config.clone(),
-        };
+        let update = Update::new(endpoints, self.config.clone());
         let result = self.lb.update(update, self.now, &mut out);
         self.drain(out);
         result
@@ -241,5 +238,77 @@ pub(super) fn kind(result: &PickResult) -> String {
         PickResult::Connect(id) => format!("connect {id}"),
         PickResult::ExitIdle => "exit idle".to_owned(),
         PickResult::Fail(s) => format!("fail {}", s.message()),
+        PickResult::Drop(s) => format!("drop {}", s.message()),
+    }
+}
+
+/// What [`Recorder`] policies saw: the `u32` attribute of each update.
+pub(crate) mod recorder {
+    use std::any::Any;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::Instant;
+
+    use serde_json::{Map, Value};
+
+    use super::super::{
+        BuildContext, FieldErrors, LbConfig, LoadBalancer, Output, PolicyBuilder, Registry,
+        SubchannelState, Update,
+    };
+    use crate::Status;
+
+    thread_local! {
+        pub(crate) static SEEN: RefCell<Vec<Option<u32>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) const NAME: &str = "test_recorder";
+
+    /// A policy that records each update's `u32` attribute.
+    #[derive(Debug)]
+    pub(crate) struct Recorder;
+
+    impl PolicyBuilder for Recorder {
+        fn name(&self) -> &'static str {
+            NAME
+        }
+
+        fn parse_config(
+            &self,
+            _: &Map<String, Value>,
+            _: &str,
+            _: &Registry,
+            _: &mut FieldErrors,
+        ) -> Option<Rc<dyn LbConfig>> {
+            Some(Rc::new(Recorder))
+        }
+    }
+
+    impl LbConfig for Recorder {
+        fn name(&self) -> &'static str {
+            NAME
+        }
+
+        fn build(&self, _: &BuildContext) -> Box<dyn LoadBalancer> {
+            Box::new(Recorder)
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    impl LoadBalancer for Recorder {
+        fn update(&mut self, update: Update, _: Instant, out: &mut Output) -> Result<(), Status> {
+            SEEN.with(|seen| {
+                seen.borrow_mut()
+                    .push(update.attributes.get::<u32>().copied())
+            });
+            out.publish_fixed(SubchannelState::Connecting);
+            Ok(())
+        }
+
+        fn endpoint_state(&mut self, _: u64, _: &SubchannelState, _: Instant, _: &mut Output) {}
+
+        fn exit_idle(&mut self, _: Instant, _: &mut Output) {}
     }
 }

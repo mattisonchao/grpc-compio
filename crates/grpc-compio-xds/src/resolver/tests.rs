@@ -73,10 +73,7 @@ impl Channelish {
         let mut lb = config.build(&grpc_compio::client::lb::BuildContext::detached(1));
         let mut out = Output::default();
         lb.update(
-            Update {
-                endpoints: Ok(endpoints.clone()),
-                config,
-            },
+            Update::new(Ok(endpoints.clone()), config),
             std::time::Instant::now(),
             &mut out,
         )

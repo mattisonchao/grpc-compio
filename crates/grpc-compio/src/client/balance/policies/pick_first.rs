@@ -556,10 +556,7 @@ mod tests {
             let mut lb = config.build(&BuildContext::detached(seed));
             let mut out = Output::default();
             lb.update(
-                Update {
-                    endpoints: Ok(endpoints(1..=5)),
-                    config,
-                },
+                Update::new(Ok(endpoints(1..=5)), config),
                 Instant::now(),
                 &mut out,
             )

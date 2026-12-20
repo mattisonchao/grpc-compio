@@ -194,10 +194,7 @@ impl LoadBalancer for OverrideHostLb {
             Err(s) => Err(s),
         };
         let r = self.child.update(
-            Update {
-                endpoints,
-                config: config.child,
-            },
+            Update::new(endpoints, config.child).with_attributes(update.attributes),
             now,
             out,
         );

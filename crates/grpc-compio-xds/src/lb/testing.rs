@@ -81,10 +81,7 @@ impl Harness {
     pub(crate) fn update(&mut self, endpoints: Vec<EndpointState>) -> Result<(), Status> {
         let mut out = Output::default();
         let r = self.lb.update(
-            Update {
-                endpoints: Ok(endpoints),
-                config: self.config.clone(),
-            },
+            Update::new(Ok(endpoints), self.config.clone()),
             self.now,
             &mut out,
         );
@@ -96,10 +93,7 @@ impl Harness {
     pub(crate) fn update_error(&mut self, status: Status) -> Result<(), Status> {
         let mut out = Output::default();
         let r = self.lb.update(
-            Update {
-                endpoints: Err(status),
-                config: self.config.clone(),
-            },
+            Update::new(Err(status), self.config.clone()),
             self.now,
             &mut out,
         );
@@ -251,15 +245,8 @@ impl ChannelSim {
         let mut lb = config.build(&BuildContext::detached(3));
         let mut out = Output::default();
         let now = grpc_compio::rt::now();
-        lb.update(
-            Update {
-                endpoints: Ok(endpoints.clone()),
-                config,
-            },
-            now,
-            &mut out,
-        )
-        .expect("the policy takes the update");
+        lb.update(Update::new(Ok(endpoints.clone()), config), now, &mut out)
+            .expect("the policy takes the update");
         let mut sim = ChannelSim {
             lb,
             state: out.state,
@@ -281,10 +268,7 @@ impl ChannelSim {
         let now = grpc_compio::rt::now();
         self.lb
             .update(
-                Update {
-                    endpoints: Ok(self.endpoints.clone()),
-                    config,
-                },
+                Update::new(Ok(self.endpoints.clone()), config),
                 now,
                 &mut out,
             )
@@ -373,15 +357,8 @@ impl ChannelSim {
         let mut lb = config.build(&BuildContext::detached(3));
         let mut out = Output::default();
         let now = Instant::now();
-        lb.update(
-            Update {
-                endpoints: Ok(endpoints.clone()),
-                config,
-            },
-            now,
-            &mut out,
-        )
-        .expect("the policy takes the update");
+        lb.update(Update::new(Ok(endpoints.clone()), config), now, &mut out)
+            .expect("the policy takes the update");
         let mut sim = ChannelSim {
             lb,
             state: out.state,

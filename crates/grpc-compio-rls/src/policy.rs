@@ -460,6 +460,7 @@ impl LoadBalancer for RlsLb {
             self.lookups = None;
         }
         self.config = config;
+        self.children.set_attributes(update.attributes);
         self.children.set_endpoints(update.endpoints);
         // Every child takes the new endpoints, and the new config if it
         // changed.

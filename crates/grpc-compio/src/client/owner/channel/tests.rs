@@ -693,3 +693,137 @@ fn an_endpoint_whose_addresses_are_reordered_keeps_its_subchannel() {
     assert!(grown.contains(&"create 2 10.0.0.2".to_owned()), "{grown:?}");
     assert!(grown.contains(&"remove 1".to_owned()), "{grown:?}");
 }
+
+#[test]
+fn the_resolver_attributes_reach_the_policy_and_outlive_an_error() {
+    use crate::client::balance::policies::testing::recorder::{Recorder, SEEN};
+
+    SEEN.with(|seen| seen.borrow_mut().clear());
+    let mut h = H::new(Policy::from_config(Rc::new(Recorder)));
+    h.ev(Event::ExitIdle);
+    h.ev(Event::Resolved(Ok(update(&[1]).with_attribute(7u32))));
+    h.ev(Event::Resolved(Err(Status::unavailable("dns down"))));
+    h.ev(Event::Resolved(Ok(update(&[1]))));
+    assert_eq!(
+        SEEN.with(|seen| seen.borrow().clone()),
+        [Some(7), Some(7), None]
+    );
+}
+
+/// A policy that asks for its own endpoints at the addresses in
+/// `ASK` (by last octet) on each update, and logs what it hears.
+mod own {
+    use std::any::Any;
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::client::balance::policies::LoadBalancer;
+
+    thread_local! {
+        pub(super) static ASK: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        pub(super) static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[derive(Debug)]
+    pub(super) struct Own;
+
+    impl LbConfig for Own {
+        fn name(&self) -> &'static str {
+            "own"
+        }
+
+        fn build(&self, _: &BuildContext) -> Box<dyn LoadBalancer> {
+            Box::new(Own)
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    fn log(line: String) {
+        LOG.with(|log| log.borrow_mut().push(line));
+    }
+
+    impl LoadBalancer for Own {
+        fn update(&mut self, update: Update, _: Instant, out: &mut Output) -> Result<(), Status> {
+            let ids = |list: &[EndpointState]| list.iter().map(|e| e.id).collect::<Vec<_>>();
+            let own = update
+                .attributes
+                .get::<OwnEndpoints>()
+                .map(|o| ids(&o.endpoints));
+            let endpoints = match &update.endpoints {
+                Ok(list) => format!("{:?}", ids(list)),
+                Err(status) => status.message().to_owned(),
+            };
+            log(format!("update {endpoints} own {own:?}"));
+            let ask: Vec<ResolvedEndpoint> = ASK.with(|a| {
+                a.borrow()
+                    .iter()
+                    .map(|n| ResolvedEndpoint::new([addr(*n)]))
+                    .collect()
+            });
+            out.own_endpoints(ask);
+            out.publish_fixed(SubchannelState::Connecting);
+            Ok(())
+        }
+
+        fn endpoint_state(&mut self, id: u64, state: &SubchannelState, _: Instant, _: &mut Output) {
+            log(format!(
+                "state {id} {}",
+                matches!(state, SubchannelState::Ready)
+            ));
+        }
+
+        fn exit_idle(&mut self, _: Instant, _: &mut Output) {}
+    }
+}
+
+#[test]
+fn a_policy_gets_subchannels_of_its_own() {
+    use self::own::{ASK, LOG, Own};
+
+    let take = || LOG.with(|log| std::mem::take(&mut *log.borrow_mut()));
+    ASK.with(|a| *a.borrow_mut() = vec![1, 9, 9]);
+    let mut h = H::new(Policy::from_config(Rc::new(Own)));
+    h.ev(Event::ExitIdle);
+    // The own endpoint at the resolver's address shares its subchannel; the
+    // same address twice is one subchannel.
+    let resolved = h.resolved(&[1, 2]);
+    assert_eq!(
+        resolved,
+        [
+            "create 1 10.0.0.1",
+            "create 2 10.0.0.2",
+            "publish",
+            "create 3 10.0.0.9"
+        ]
+    );
+    assert_eq!(
+        take(),
+        [
+            "update [1, 2] own None",
+            "update [1, 2] own Some([1, 3, 3])"
+        ]
+    );
+    // Its states reach the policy; the same list again changes nothing.
+    h.sub(3, SubchannelState::Ready);
+    assert_eq!(take(), ["state 3 true"]);
+    // After a resolver error, it keeps both.
+    assert!(
+        h.ev(Event::Resolved(Err(Status::unavailable("down"))))
+            .is_empty()
+    );
+    assert_eq!(take(), ["update down own Some([1, 3, 3])"]);
+    // Letting them go removes the subchannels only it used.
+    ASK.with(|a| a.borrow_mut().clear());
+    assert_eq!(h.resolved(&[2]), ["remove 1", "remove 3"]);
+    assert_eq!(
+        take(),
+        ["update [2] own Some([1, 3, 3])", "update [2] own None"]
+    );
+    // A closed channel forgets them.
+    ASK.with(|a| *a.borrow_mut() = vec![9]);
+    h.ev(Event::Close);
+    assert!(h.owner.own.is_empty());
+}

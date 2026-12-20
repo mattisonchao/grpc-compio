@@ -13,8 +13,8 @@ use std::time::Instant;
 use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::{
-    EndpointId, EndpointState, LbConfig, LoadBalancer, LoadReport, Output, SubchannelState, Update,
-    config_of, publish_fixed,
+    Attributes, EndpointId, EndpointState, LbConfig, LoadBalancer, LoadReport, Output,
+    SubchannelState, Update, config_of, publish_fixed,
 };
 use crate::Status;
 
@@ -44,6 +44,7 @@ impl LbConfig for LazyConfig {
         Box::new(Lazy {
             child: None,
             endpoints: Ok(Vec::new()),
+            attributes: Attributes::new(),
             config: self.child.clone(),
             states: HashMap::new(),
             ctx: ctx.clone(),
@@ -60,6 +61,7 @@ struct Lazy {
     child: Option<GracefulSwitch>,
     /// The latest update, for the child once built.
     endpoints: Result<Vec<EndpointState>, Status>,
+    attributes: Attributes,
     config: Rc<dyn LbConfig>,
     states: HashMap<EndpointId, SubchannelState>,
     ctx: BuildContext,
@@ -74,6 +76,7 @@ impl LoadBalancer for Lazy {
                 Update {
                     endpoints: update.endpoints,
                     config: config.child,
+                    attributes: update.attributes,
                 },
                 now,
                 out,
@@ -85,6 +88,7 @@ impl LoadBalancer for Lazy {
         if update.endpoints.is_ok() || self.endpoints.is_err() {
             self.endpoints = update.endpoints;
         }
+        self.attributes = update.attributes;
         publish_fixed(SubchannelState::Idle, out);
         Ok(())
     }
@@ -122,6 +126,7 @@ impl LoadBalancer for Lazy {
             Update {
                 endpoints,
                 config: self.config.clone(),
+                attributes: self.attributes.clone(),
             },
             now,
             out,

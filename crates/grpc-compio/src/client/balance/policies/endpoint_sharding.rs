@@ -162,6 +162,7 @@ impl LoadBalancer for EndpointSharding {
                 e
             })
             .collect();
+        self.children.set_attributes(update.attributes);
         self.children.set_endpoints(Ok(routed));
         for name in self.order.clone() {
             self.children

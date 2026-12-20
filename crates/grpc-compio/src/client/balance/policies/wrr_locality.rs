@@ -121,6 +121,7 @@ impl LoadBalancer for WrrLocality {
             Update {
                 endpoints,
                 config: Rc::new(weighted_target::Config { targets }),
+                attributes: update.attributes,
             },
             now,
             out,

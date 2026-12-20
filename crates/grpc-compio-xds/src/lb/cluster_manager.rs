@@ -122,6 +122,7 @@ impl ClusterManager {
 impl LoadBalancer for ClusterManager {
     fn update(&mut self, update: Update, now: Instant, out: &mut Output) -> Result<(), Status> {
         let config: Config = config_of(&*update.config, NAME)?;
+        self.children.set_attributes(update.attributes);
         self.children.set_endpoints(update.endpoints);
         let old: Vec<Rc<str>> = self.children.names().cloned().collect();
         for name in old {

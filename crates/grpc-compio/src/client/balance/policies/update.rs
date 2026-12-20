@@ -2,8 +2,9 @@ use std::fmt;
 use std::rc::Rc;
 
 use super::registry::LbConfig;
-use super::{EndpointId, EndpointPicker, EndpointState, SubchannelState, fixed_picker};
+use super::{Attributes, EndpointId, EndpointPicker, EndpointState, SubchannelState, fixed_picker};
 use crate::Status;
+use crate::client::resolver::ResolvedEndpoint;
 
 /// An ORCA load report for one endpoint, as plain numbers.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -19,8 +20,10 @@ pub struct LoadReport {
     pub eps: f64,
 }
 
-/// A new endpoint list, or a resolver error, with the policy's config.
+/// A new endpoint list, or a resolver error, with the policy's config and
+/// the resolver's attributes. Build one with [`Update::new`].
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Update {
     /// The endpoints, without repeated ids, or why resolution failed. On an
     /// error a policy keeps using the endpoints it has.
@@ -28,6 +31,28 @@ pub struct Update {
     /// The policy's config. Its [`LbConfig::name`] is the policy's own: a
     /// parent builds a new child when a child's policy changes.
     pub config: Rc<dyn LbConfig>,
+    /// What the resolver says for the policy rather than for one endpoint,
+    /// such as the [`GrpclbBalancers`](super::GrpclbBalancers) of gRFC A26.
+    /// A parent passes them to its children unchanged. After a resolver
+    /// error, the last ones the resolver gave.
+    pub attributes: Attributes,
+}
+
+impl Update {
+    /// An update with these endpoints and config, and no attributes.
+    pub fn new(endpoints: Result<Vec<EndpointState>, Status>, config: Rc<dyn LbConfig>) -> Self {
+        Update {
+            endpoints,
+            config,
+            attributes: Attributes::new(),
+        }
+    }
+
+    /// With these resolver attributes, which replace any it had.
+    pub fn with_attributes(mut self, attributes: Attributes) -> Self {
+        self.attributes = attributes;
+        self
+    }
 }
 
 /// What a policy asks of its driver.
@@ -39,6 +64,9 @@ pub struct Output {
     pub state: Option<PickerUpdate>,
     /// Ask the resolver to look again.
     pub request_resolution: bool,
+    /// Endpoints of the policy's own, beyond the resolver's: see
+    /// [`own_endpoints`](Self::own_endpoints).
+    pub own_endpoints: Option<Vec<ResolvedEndpoint>>,
 }
 
 impl Output {
@@ -61,6 +89,23 @@ impl Output {
     /// Asks the resolver to look again.
     pub fn request_resolution(&mut self) {
         self.request_resolution = true;
+    }
+
+    /// Asks the channel for subchannels to `endpoints`, which replace those
+    /// asked for before (an empty list lets them go), as gRPC C++'s
+    /// `CreateSubchannel` lets a policy connect to addresses it learns
+    /// itself (grpclb's backends). The channel makes a subchannel for each,
+    /// sharing one with a resolver endpoint of the same addresses, and
+    /// calls [`update`](super::LoadBalancer::update) again with the
+    /// resolver's last endpoints and an [`OwnEndpoints`](super::OwnEndpoints)
+    /// attribute that names them, in this order. Their state changes come
+    /// through [`endpoint_state`](super::LoadBalancer::endpoint_state).
+    ///
+    /// Only the channel's top policy is heard (through its graceful
+    /// switch): other parents don't pass the request on. Ask only when the
+    /// list changes; the same addresses again are ignored.
+    pub fn own_endpoints(&mut self, endpoints: Vec<ResolvedEndpoint>) {
+        self.own_endpoints = Some(endpoints);
     }
 
     /// Moves a child's connect requests into `self`, and its resolution
