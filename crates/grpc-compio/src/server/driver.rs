@@ -39,7 +39,7 @@ use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
 use crate::routing::{Core, CoreId};
-use crate::server::redirect::{Arrival, Hinted, Moving, Parcel, Placed, Routed};
+use crate::server::redirect::{Arrival, HandedOff, Hinted, Moving, Parcel, Placed, Routed};
 use crate::service::OverloadEvent;
 use crate::transport::Error;
 use crate::transport::bdp::Bdp;
@@ -324,8 +324,9 @@ pub(super) fn start_handed(parcel: Parcel, routes: &Rc<Routes>) {
 }
 
 /// Runs a handed call on this core.
-fn run_handed(call: Moving, hint: Option<CoreId>, routes: &Rc<Routes>) {
+fn run_handed(mut call: Moving, hint: Option<CoreId>, routes: &Rc<Routes>) {
     let ended = call.ended;
+    call.head.extensions.insert(HandedOff);
     start_call(
         call.head,
         Hinted::new(call.stream, hint),

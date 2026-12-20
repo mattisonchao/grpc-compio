@@ -15,6 +15,8 @@ use crate::metadata::MetadataMap;
 #[cfg(feature = "server")]
 use crate::request::{CallArrived, ConnectInfo};
 #[cfg(feature = "server")]
+use crate::server::redirect::HandedOff;
+#[cfg(feature = "server")]
 use crate::{Code, rt};
 
 /// Sees every call a server serves start, and makes a [`CallSpan`] that
@@ -201,6 +203,7 @@ pub struct CallInfo<'a> {
     remote_addr: Option<SocketAddr>,
     call_type: Option<CallType>,
     deadline: Option<Instant>,
+    handed_off: bool,
 }
 
 impl<'a> CallInfo<'a> {
@@ -237,6 +240,18 @@ impl<'a> CallInfo<'a> {
     /// [`Service::call_type`]: crate::server::Service::call_type
     pub fn call_type(&self) -> Option<CallType> {
         self.call_type
+    }
+
+    /// Whether the call hopped to its owner core: true for a call that core
+    /// routing ([`route_by`]) handed from the core that accepted it to
+    /// another core, false for a call served where it arrived.
+    ///
+    /// Counts calls that hop; a steady rate means stale hints or unsteered
+    /// clients.
+    ///
+    /// [`route_by`]: crate::server::Server::route_by
+    pub fn is_handed_off(&self) -> bool {
+        self.handed_off
     }
 }
 
@@ -450,6 +465,7 @@ impl Observer {
                     .and_then(|info| info.remote),
                 call_type,
                 deadline,
+                handed_off: head.extensions.get::<HandedOff>().is_some(),
             };
             let span = observer.start(&info);
             head.headers = metadata.into_headers();

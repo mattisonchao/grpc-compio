@@ -10,8 +10,8 @@ use crate::certs;
 use crate::common::placements::{HashPlacement, shard_router};
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -21,6 +21,7 @@ use grpc_compio::routing::Core;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::transport::ClientTlsConfig;
 use grpc_compio::{Request, Response, Status};
 
@@ -98,10 +99,41 @@ impl Service for Shard {
     }
 }
 
+/// The calls every core's observer saw start: the core, and whether the
+/// call was handed off to it.
+type Log = Arc<Mutex<Vec<(u32, bool)>>>;
+
+/// Logs each call it sees start.
+struct Starts {
+    core: u32,
+    log: Log,
+}
+
+struct NoSpan;
+
+impl CallSpan for NoSpan {
+    fn on_end(self, _status: &Status, _elapsed: Duration) {}
+}
+
+impl CallObserver for Starts {
+    type Span = NoSpan;
+
+    fn on_start(&self, call: &CallInfo<'_>) -> NoSpan {
+        self.log
+            .lock()
+            .unwrap()
+            .push((self.core, call.is_handed_off()));
+        NoSpan
+    }
+}
+
 /// `n` cores on threads, each serving HTTP/3 on its own UDP port.
 struct Cluster {
     addrs: Vec<SocketAddr>,
     client_tls: ClientTlsConfig,
+    /// Each call the observers saw start: its core, and whether it was
+    /// handed off.
+    started: Log,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
@@ -115,12 +147,13 @@ impl Cluster {
     /// socket when it starts serving.
     fn start_with(n: u32, early: usize) -> Cluster {
         let pki = certs::Pki::new();
+        let started = Log::default();
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
         let threads = Core::group(n)
             .map(|routed| {
                 let core = routed.id().get();
-                let (stop, tx) = (stop.clone(), tx.clone());
+                let (stop, tx, started) = (stop.clone(), tx.clone(), started.clone());
                 let server_tls = pki.server();
                 std::thread::Builder::new()
                     .name(format!("core-{core}"))
@@ -136,6 +169,7 @@ impl Cluster {
                             let mut server = Server::builder()
                                 .tls_config(server_tls)
                                 .unwrap()
+                                .observer(Starts { core, log: started })
                                 .core(&routed)
                                 .route_by(HashPlacement::new(n), shard_router);
                             let stopped = async {
@@ -161,6 +195,7 @@ impl Cluster {
         Cluster {
             addrs: addrs.into_iter().map(Option::unwrap).collect(),
             client_tls: pki.client(),
+            started,
             stop,
             threads,
         }
@@ -292,6 +327,33 @@ fn http3_serves_after_datagrams_queued_before_start() {
             assert_from(&reply.into_inner().text, accepting);
             c.inner().close();
         }
+    });
+    cluster.stop();
+}
+
+/// The owner core's observer reports a call another core accepted over
+/// HTTP/3 as handed off, and a call served where it arrived as not.
+#[test]
+fn http3_handed_off_calls_are_reported_on_their_owner_core() {
+    let n = 2;
+    let cluster = Cluster::start(n);
+    let placement = HashPlacement::new(n);
+    rt::block_on(async {
+        let c = cluster.client(0);
+        for (owner, handed_off) in [(0, false), (1, true)] {
+            cluster.started.lock().unwrap().clear();
+            let key = placement.key_on(owner);
+            c.unary(
+                keyed(Msg::default(), key),
+                "/test.Shard/Where",
+                Codec::default(),
+            )
+            .await
+            .unwrap();
+            let started = cluster.started.lock().unwrap().clone();
+            assert_eq!(started, [(owner, handed_off)], "owner {owner}");
+        }
+        c.inner().close();
     });
     cluster.stop();
 }

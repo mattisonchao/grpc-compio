@@ -605,3 +605,111 @@ fn message_sizes_are_compressed_sizes() {
         server.shutdown().await;
     });
 }
+
+/// Records, for each call it sees start, the core it runs on and whether it
+/// was handed off. Shared by every core of a routed server.
+#[derive(Clone)]
+struct HandOffs {
+    core: u32,
+    log: std::sync::Arc<std::sync::Mutex<Vec<(u32, bool)>>>,
+}
+
+struct NoSpan;
+
+impl CallSpan for NoSpan {
+    fn on_end(self, _status: &Status, _elapsed: Duration) {}
+}
+
+impl CallObserver for HandOffs {
+    type Span = NoSpan;
+
+    fn on_start(&self, call: &CallInfo<'_>) -> NoSpan {
+        self.log
+            .lock()
+            .unwrap()
+            .push((self.core, call.is_handed_off()));
+        NoSpan
+    }
+}
+
+/// `CallInfo::is_handed_off` is true on the owner core for a call another
+/// core accepted, and false for a call served on the core it arrived on.
+/// Each core serves on its own address (on compio, its own thread), so the
+/// test picks the accepting core by the address it connects to.
+#[test]
+fn handed_off_calls_are_reported_on_their_owner_core() {
+    use crate::common::placements::{HashPlacement, shard_router};
+    use grpc_compio::routing::Core;
+    use grpc_compio::server::{Listener, ListenerOptions};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    rt::test(|| async {
+        let n = 2;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut addrs = Vec::new();
+        let mut runners = Vec::new();
+        for core in Core::group(n) {
+            let slot = Arc::new(Mutex::new(None));
+            let (log, stop, slot2) = (log.clone(), stop.clone(), slot.clone());
+            let serve = move || async move {
+                let listener =
+                    Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+                        .await
+                        .unwrap();
+                *slot2.lock().unwrap() = Some(listener.local_addr().unwrap());
+                let me = core.id().get();
+                let stopped = async move {
+                    while !stop.load(Ordering::Acquire) {
+                        rt::sleep(Duration::from_millis(5)).await;
+                    }
+                };
+                Server::builder()
+                    .observer(HandOffs { core: me, log })
+                    .core(&core)
+                    .route_by(HashPlacement::new(core.count()), shard_router)
+                    .add_service(Svc)
+                    .serve_with_listener(listener, stopped)
+                    .await
+                    .unwrap();
+            };
+            #[cfg(not(compio_sim))]
+            runners.push(std::thread::spawn(move || rt::block_on(serve())));
+            #[cfg(compio_sim)]
+            runners.push(rt::spawn(serve()));
+            loop {
+                if let Some(addr) = *slot.lock().unwrap() {
+                    addrs.push(addr);
+                    break;
+                }
+                rt::sleep(Duration::from_millis(1)).await;
+            }
+        }
+        let placement = HashPlacement::new(n);
+        let c = client(addrs[0]);
+        for (owner, handed_off) in [(0, false), (1, true)] {
+            log.lock().unwrap().clear();
+            let mut req = Request::new(num(1));
+            let key = placement.key_on(owner);
+            req.metadata_mut()
+                .insert("shard-id", key.to_string().parse().unwrap());
+            c.unary(req, "/test.Svc/Echo", Codec::default())
+                .await
+                .unwrap();
+            assert_eq!(*log.lock().unwrap(), [(owner, handed_off)], "owner {owner}");
+        }
+        c.inner().close();
+        stop.store(true, Ordering::Release);
+        for runner in runners {
+            #[cfg(not(compio_sim))]
+            {
+                while !runner.is_finished() {
+                    rt::sleep(Duration::from_millis(1)).await;
+                }
+                runner.join().unwrap();
+            }
+            #[cfg(compio_sim)]
+            runner.await.unwrap();
+        }
+    });
+}

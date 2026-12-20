@@ -495,6 +495,11 @@ fn arrive(group: usize, core: CoreId, parcel: Parcel) {
     }
 }
 
+/// Marks, in its head's extensions, a call that was handed to another core,
+/// so the server's observer can tell (`CallInfo::is_handed_off`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HandedOff;
+
 /// A call on its way between cores. Dropped without being run, it answers
 /// the client with `Unavailable`.
 pub(crate) struct Parcel(Option<Moving>);
