@@ -98,8 +98,17 @@ wait_connect() {
 # fail the run. grpc-dotnet's client over HTTP/3 reports a call it cancels
 # before sending as INTERNAL ("Error starting gRPC call ...
 # TaskCanceledException"), not CANCELLED, against its own server as well.
+#
+# status_code_and_message with grpc-dotnet's client is a race against the
+# servers that aren't Kestrel (grpc-compio on quinn, connect-go on quic-go):
+# in the full-duplex half the server answers the first message with the
+# error status and stops reading, which HTTP/3 allows (RFC 9114 4.1.2), and
+# grpc-dotnet's client can report its own request write failing
+# (HttpContentClientStreamWriter.WriteAsync) instead of the status it got.
+# It failed against both on 2026-12-20 and passed against grpc-compio on
+# main the same day; it never failed against Kestrel.
 declare -A KNOWN_FAIL=(
-  [dotnet]="cancel_after_begin"
+  [dotnet]="cancel_after_begin,status_code_and_message"
   [compio]=""
   [connect]=""
 )
