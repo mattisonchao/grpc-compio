@@ -14,7 +14,7 @@ use grpc_compio::Status;
 use grpc_compio::client::lb::{
     BuildContext, CallCounter, ConfigErrors, EndpointId, EndpointPicker, EndpointState,
     GracefulSwitch, Hostname, LbConfig, LoadBalancer, LoadReport, Locality, Output, PickArgs,
-    PickResult, PolicyBuilder, Registry, SubchannelState, Update, config_of,
+    PickResult, PolicyBuilder, Registry, SubchannelState, Update, config_of, locality_label,
 };
 use http::uri::Authority;
 use serde_json::{Map, Value};
@@ -236,6 +236,7 @@ impl LbConfig for Config {
             config: None,
             localities: HashMap::new(),
             hostnames: Rc::default(),
+            labels: Rc::default(),
             rng: Rc::new(Cell::new(ctx.seed() | 1)),
         })
     }
@@ -253,6 +254,8 @@ struct ClusterImpl {
     /// Each endpoint's hostname as an authority, for routes that rewrite
     /// it (gRFC A81).
     hostnames: Rc<HashMap<EndpointId, Authority>>,
+    /// Each endpoint's `grpc.lb.locality` label (gRFC A78).
+    labels: Rc<HashMap<EndpointId, Rc<str>>>,
     rng: Rc<Cell<u64>>,
 }
 
@@ -271,6 +274,7 @@ impl ClusterImpl {
             report_load: config.report_load,
             localities: self.localities.clone(),
             hostnames: self.hostnames.clone(),
+            labels: self.labels.clone(),
             rng: self.rng.clone(),
         });
         out.publish(update.state, picker);
@@ -283,6 +287,18 @@ impl LoadBalancer for ClusterImpl {
         if let Ok(endpoints) = &update.endpoints {
             self.localities.clear();
             self.hostnames = Rc::new(endpoints.iter().filter_map(hostname_of).collect());
+            let mut labels: HashMap<EndpointId, Rc<str>> = HashMap::new();
+            // Endpoints of one locality share its label.
+            let mut by_name: HashMap<Rc<str>, Rc<str>> = HashMap::new();
+            for e in endpoints {
+                if let Some(l) = e.attributes.get::<Locality>() {
+                    let label = by_name
+                        .entry(l.name.clone())
+                        .or_insert_with(|| Rc::from(locality_label(&l.name)));
+                    labels.insert(e.id, label.clone());
+                }
+            }
+            self.labels = Rc::new(labels);
             if config.report_load {
                 for e in endpoints {
                     let name: Rc<str> = e
@@ -368,6 +384,7 @@ struct Picker {
     report_load: bool,
     localities: HashMap<EndpointId, Rc<LocalityLoad>>,
     hostnames: Rc<HashMap<EndpointId, Authority>>,
+    labels: Rc<HashMap<EndpointId, Rc<str>>>,
     rng: Rc<Cell<u64>>,
 }
 
@@ -426,6 +443,9 @@ impl EndpointPicker for Picker {
                     && let Some(authority) = self.hostnames.get(&endpoint)
                 {
                     picked = picked.with_authority(authority.clone());
+                }
+                if let Some(label) = self.labels.get(&endpoint) {
+                    picked = picked.with_locality(label.clone());
                 }
                 PickResult::Ready(picked)
             }
@@ -725,5 +745,24 @@ mod more_tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn picks_name_the_endpoints_locality() {
+        let mut h = Harness::new(&config(10));
+        let mut zoned = endpoint_under(2, &[]);
+        zoned.attributes = Attributes::new().with(Locality::new(
+            r#"{"region":"r","zone":"z","subZone":"s"}"#,
+            1,
+        ));
+        h.update(vec![zoned]).unwrap();
+        h.ready([2]);
+        let p = ready(&h);
+        assert_eq!(p.locality(), Some("{region=r, zone=z, sub_zone=s}"));
+        // An endpoint without a locality names none.
+        let mut h = Harness::new(&config(10));
+        h.update(vec![endpoint_under(3, &[])]).unwrap();
+        h.ready([3]);
+        assert_eq!(ready(&h).locality(), None);
     }
 }
