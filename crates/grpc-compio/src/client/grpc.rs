@@ -444,7 +444,7 @@ fn response_streaming<C: Codec>(
     Streaming::new(
         Box::new(ResponseSource {
             stream,
-            _sender: sender,
+            sender,
             deadline_timer,
         }),
         codec.decoder(),

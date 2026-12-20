@@ -123,6 +123,15 @@ impl Service for Svc {
                 })
                 .await
             }
+            // Answers with the first message, without reading the rest.
+            "/test.Svc/First" => {
+                grpc.streaming(call, |req| async move {
+                    let mut s: Streaming<Num> = req.into_inner();
+                    let first = s.message().await?.unwrap_or_default();
+                    Ok(Response::new(futures_util::stream::iter([Ok(first)])))
+                })
+                .await
+            }
             "/test.Svc/Sleep" => {
                 let guard = Guard(self.dropped.clone());
                 grpc.unary(call, |_req| async move {
@@ -821,6 +830,46 @@ fn bidi_call_returns_before_the_first_message() {
         }
         feed.close();
         assert!(s.message().await.unwrap().is_none());
+        server.shutdown().await;
+    });
+}
+
+/// A server that answers a bidi call before the request has ended ends the
+/// call. The task sending the request stops then, and drops the caller's
+/// request stream, even while the caller still holds the response stream
+/// and the request stream has nothing to send.
+#[test]
+fn an_answer_before_the_end_of_the_request_stops_an_idle_sender() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let dropped = Rc::new(Cell::new(false));
+        let guard = Guard(dropped.clone());
+        let rest = futures_util::stream::pending::<Num>().map(move |n| {
+            let _guard = &guard;
+            n
+        });
+        let input = futures_util::stream::once(async { num(7) }).chain(rest);
+        let resp = c
+            .streaming(Request::new(input), "/test.Svc/First", Codec::default())
+            .await
+            .unwrap();
+        let mut s = resp.into_inner();
+        assert_eq!(s.message().await.unwrap().map(|n| n.value), Some(7));
+        assert!(s.message().await.unwrap().is_none());
+        for _ in 0..100 {
+            if dropped.get() {
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(dropped.get(), "the request stream is dropped");
+        let resp = c
+            .unary(Request::new(num(3)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(resp.into_inner().value, 3);
+        drop(s);
         server.shutdown().await;
     });
 }

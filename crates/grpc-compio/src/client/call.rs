@@ -927,20 +927,27 @@ pub(crate) fn deadline_exceeded() -> Status {
 /// The response messages of a streaming call, for `Streaming`.
 pub(crate) struct ResponseSource {
     pub(crate) stream: Rc<ClientStream>,
-    /// The task sending the request messages; it stops with the response.
-    pub(crate) _sender: Option<rt::JoinHandle<()>>,
+    /// The task sending the request messages. It stops when the response
+    /// ends, as the request has no use then: the stream's send side is
+    /// already reset, but the task may be waiting on the caller's request
+    /// stream, which is dropped with it.
+    pub(crate) sender: Option<rt::JoinHandle<()>>,
     pub(crate) deadline_timer: Option<Pin<Box<dyn Future<Output = ()>>>>,
 }
 
 impl MessageSource for ResponseSource {
     fn poll_message(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<Bytes>, Status>> {
         if let Poll::Ready(result) = self.stream.poll_message(cx) {
+            if !matches!(result, Ok(Some(_))) {
+                self.sender = None;
+            }
             return Poll::Ready(result);
         }
         if let Some(timer) = &mut self.deadline_timer
             && timer.as_mut().poll(cx).is_ready()
         {
             self.deadline_timer = None;
+            self.sender = None;
             return Poll::Ready(Err(self.stream.expire()));
         }
         Poll::Pending

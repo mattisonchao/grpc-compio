@@ -132,6 +132,15 @@ impl Service for Svc {
                 })
                 .await
             }
+            // Answers with the first message, without reading the rest.
+            "/test.Svc/First" => {
+                grpc.streaming(call, |req| async move {
+                    let mut s: Streaming<Num> = req.into_inner();
+                    let first = s.message().await?.unwrap_or_default();
+                    Ok(Response::new(futures_util::stream::iter([Ok(first)])))
+                })
+                .await
+            }
             "/test.Svc/Count" => {
                 grpc.server_streaming(call, |req| async move {
                     let n = req.into_inner().value;
@@ -756,6 +765,54 @@ fn abandoning_a_unary_call_cancels_its_idle_handler() {
             rt::sleep(Duration::from_millis(5)).await;
         }
         assert_eq!(*ends.0.lock().unwrap(), [Code::Cancelled]);
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// A server that answers a bidi call before the request has ended stops
+/// the request (STOP_SENDING) while the client has nothing to send, and
+/// QUIC tells only a send in flight about it. The call ends with the
+/// response instead: the task sending the request stops and drops the
+/// request stream, and the connection takes the next call once the stop
+/// has arrived.
+#[test]
+fn an_answer_before_the_end_of_the_request_ends_an_idle_sender() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = server.client();
+        let dropped = Rc::new(Cell::new(false));
+        let guard = Guard(dropped.clone());
+        let rest = futures_util::stream::pending::<Num>().map(move |n| {
+            let _guard = &guard;
+            n
+        });
+        let input = futures_util::stream::once(async { num(7) }).chain(rest);
+        let resp = c
+            .streaming(Request::new(input), "/test.Svc/First", Codec::default())
+            .await
+            .unwrap();
+        let mut s = resp.into_inner();
+        let all = async {
+            let first = s.message().await.unwrap().map(|n| n.value);
+            (first, s.message().await.unwrap().is_none())
+        };
+        let answer = rt::timeout(Duration::from_secs(5), all)
+            .await
+            .expect("the call ends with the server's answer");
+        assert_eq!(answer, (Some(7), true));
+        assert!(
+            eventually(&dropped).await,
+            "the request's stream is dropped"
+        );
+        // Past the server's drain of the request, so its STOP_SENDING has
+        // arrived.
+        rt::sleep(Duration::from_millis(1500)).await;
+        let resp = c
+            .unary(Request::new(num(3)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(resp.into_inner().value, 3);
         c.inner().close();
         server.shutdown().await;
     });
