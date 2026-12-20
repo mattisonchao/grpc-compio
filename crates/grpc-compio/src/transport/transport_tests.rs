@@ -36,6 +36,12 @@ impl Visit for Line {
 }
 
 impl Subscriber for Events {
+    // Asked at each callsite every time: an "always" cached for the
+    // process would turn spans on in tests without a subscriber.
+    fn register_callsite(&self, _: &'static Metadata<'static>) -> tracing::subscriber::Interest {
+        tracing::subscriber::Interest::sometimes()
+    }
+
     fn enabled(&self, _: &Metadata<'_>) -> bool {
         true
     }

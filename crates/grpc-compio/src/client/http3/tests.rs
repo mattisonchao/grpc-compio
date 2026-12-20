@@ -339,13 +339,8 @@ fn reads_wait_for_releases_past_the_window() {
             }
         };
         assert!(waited >= 65_535, "{waited}");
-        let mut reading = std::pin::pin!(poll_fn(|cx| call.poll_data(cx, false)));
-        assert!(
-            poll_fn(|cx| Poll::Ready(reading.as_mut().poll(cx)))
-                .await
-                .is_pending()
-        );
-        drop(reading);
+        let mut cx = std::task::Context::from_waker(Waker::noop());
+        assert!(call.poll_data(&mut cx, false).is_pending());
         call.release_capacity(held);
         let mut total = held;
         while let Some(data) = poll_fn(|cx| call.poll_data(cx, false)).await {
@@ -406,13 +401,8 @@ fn a_reset_stops_the_send_in_flight() {
         // More than the server's window: the send waits in flight.
         call.send_data(Chunk::raw(Bytes::from(vec![1; 4 * 1024 * 1024])))
             .unwrap();
-        let mut sending = std::pin::pin!(poll_fn(|cx| call.poll_capacity(cx, 1)));
-        assert!(
-            poll_fn(|cx| Poll::Ready(sending.as_mut().poll(cx)))
-                .await
-                .is_pending()
-        );
-        drop(sending);
+        let mut cx = std::task::Context::from_waker(Waker::noop());
+        assert!(call.poll_capacity(&mut cx, 1).is_pending());
         assert!(call.closed().is_none());
         call.reset(Reset::ProtocolError);
         call.reset(Reset::Cancel);

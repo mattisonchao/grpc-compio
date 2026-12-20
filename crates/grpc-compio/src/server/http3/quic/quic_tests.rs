@@ -115,11 +115,8 @@ fn the_stop_watch_is_quiet_once_its_stream_is_gone_or_busy() {
         let stopped = quic.claim(bidi.send.id).unwrap();
         assert!(quic.claim(bidi.send.id).is_none(), "claimed once");
         let busy = bidi.send.stream.borrow_mut();
-        assert!(
-            poll_fn(|cx| Poll::Ready(stopped.poll(cx)))
-                .await
-                .is_pending()
-        );
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        assert!(stopped.poll(&mut cx).is_pending());
         drop(busy);
         drop(bidi);
         assert!(
