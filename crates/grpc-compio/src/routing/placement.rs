@@ -45,7 +45,7 @@ pub trait Placement: Clone + 'static {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Lookup {
-    /// This core owns the key.
+    /// The named core owns the key.
     Core(CoreId),
     /// No core owns the key: the call runs where it is.
     Here,
