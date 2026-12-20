@@ -1207,6 +1207,7 @@ struct HopLayer;
 impl grpc_compio::service::Layer for HopLayer {
     async fn call(&self, mut call: Call, next: grpc_compio::service::Next<'_>) -> Status {
         let method = call.path().to_owned();
+        HOPS.lock().unwrap().push(format!("{method} start"));
         call.hook(HopHook(method));
         next.run(call).await
     }
@@ -1235,30 +1236,42 @@ fn layered(server: Server) -> Server {
     server.layer(HopLayer)
 }
 
-/// Waits until a call to `method` has ended, then a little longer (so a
-/// second end would show), and gives what the hooks logged for it.
-async fn hops(method: &str) -> Vec<String> {
-    let logged = || -> Vec<String> {
-        HOPS.lock()
-            .unwrap()
-            .iter()
-            .filter(|e| e.starts_with(method))
-            .cloned()
-            .collect()
-    };
+/// What the hooks logged for calls to `method`.
+fn logged(method: &str) -> Vec<String> {
+    HOPS.lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e.starts_with(method))
+        .cloned()
+        .collect()
+}
+
+/// Waits until the log for `method` has an entry containing `what`, and
+/// gives the log for it. The 10 s bound only stops a hang; nothing depends
+/// on how long a step takes (#153).
+async fn hops_until(method: &str, what: &str) -> Vec<String> {
     rt::timeout(Duration::from_secs(10), async {
-        while !logged().iter().any(|e| e.contains(" end ")) {
+        loop {
+            let log = logged(method);
+            if log.iter().any(|e| e.contains(what)) {
+                return log;
+            }
             rt::sleep(Duration::from_millis(2)).await;
         }
     })
     .await
-    .expect("the call did not end");
-    rt::sleep(Duration::from_millis(50)).await;
-    logged()
+    .unwrap_or_else(|_| panic!("no {what:?} for {method}: {:?}", logged(method)))
 }
 
 /// A call handed to another core runs that core's layers, once, and its
 /// hooks end once, however the call ends.
+///
+/// It waits on what the hooks log, not on time: a call is ended only once
+/// core 1's layer has seen it. (A client deadline that could fire while the
+/// call was still being handed over failed it under a slow coverage build:
+/// the call then ended before core 1's layer ran, so no hook ever ended,
+/// #153.) Whether a hook ended twice is checked once the cluster has
+/// stopped and every call is over, rather than after a pause.
 #[test]
 fn layers_run_once_on_the_core_a_call_is_handed_to() {
     rt::test(|| async {
@@ -1270,22 +1283,29 @@ fn layers_run_once_on_the_core_a_call_is_handed_to() {
 
         assert_from(&where_is(&c, Some(key)).await.unwrap().0, 1);
         assert_eq!(
-            hops("/test.Shard/Where").await,
-            ["/test.Shard/Where from 1", "/test.Shard/Where end Ok"]
+            hops_until("/test.Shard/Where", " end ").await,
+            [
+                "/test.Shard/Where start",
+                "/test.Shard/Where from 1",
+                "/test.Shard/Where end Ok"
+            ]
         );
 
-        let mut req = keyed(msg(0), key);
-        req.set_timeout(Duration::from_millis(100));
-        let err = c
-            .unary(req, "/test.Shard/Sleep", Codec::default())
-            .await
-            .unwrap_err();
-        assert_eq!(err.code(), Code::DeadlineExceeded);
-        let ended = hops("/test.Shard/Sleep").await;
-        assert_eq!(ended.len(), 1, "{ended:?}");
-        assert!(
-            ended[0].ends_with("DeadlineExceeded") || ended[0].ends_with("Cancelled"),
-            "{ended:?}"
+        // A call that never answers, ended by the client once core 1's
+        // layer has it: its hook ends once.
+        let sleeping = rt::spawn({
+            let c = c.clone();
+            async move {
+                c.unary(keyed(msg(0), key), "/test.Shard/Sleep", Codec::default())
+                    .await
+            }
+        });
+        hops_until("/test.Shard/Sleep", " start").await;
+        drop(sleeping);
+        let ended = hops_until("/test.Shard/Sleep", " end ").await;
+        assert_eq!(
+            ended,
+            ["/test.Shard/Sleep start", "/test.Shard/Sleep end Cancelled"]
         );
 
         let resp = c
@@ -1295,16 +1315,26 @@ fn layers_run_once_on_the_core_a_call_is_handed_to() {
         let mut ticks = resp.into_inner();
         ticks.message().await.unwrap().unwrap();
         drop(ticks);
-        let ended = hops("/test.Shard/Ticks").await;
+        let ended = hops_until("/test.Shard/Ticks", " end ").await;
         assert_eq!(
             ended.last().unwrap(),
             "/test.Shard/Ticks end Cancelled",
             "{ended:?}"
         );
-        assert_eq!(ended.iter().filter(|e| e.contains(" end ")).count(), 1);
         assert!(ended.iter().all(|e| !e.contains(" from 0")), "{ended:?}");
 
         c.inner().close();
         cluster.stop().await;
+        // Every call is over: each ran core 1's layer once, and its hooks
+        // ended once.
+        for method in [
+            "/test.Shard/Where",
+            "/test.Shard/Sleep",
+            "/test.Shard/Ticks",
+        ] {
+            let log = logged(method);
+            let count = |what: &str| log.iter().filter(|e| e.contains(what)).count();
+            assert_eq!((count(" start"), count(" end ")), (1, 1), "{log:?}");
+        }
     });
 }
