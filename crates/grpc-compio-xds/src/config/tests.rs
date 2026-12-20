@@ -241,3 +241,49 @@ fn clusters_subscribed_at_call_time() {
         fake.shutdown().await;
     });
 }
+
+/// A configuration that arrives while nobody waits is kept for the next
+/// call.
+#[test]
+fn a_config_waits_for_the_next_call() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        store.set(L, "svc", listener("svc", "rc"));
+        store.set(R, "rc", route_config("rc", &[("/", "c1")]));
+        store.set(C, "c1", cluster("c1"));
+        store.set(E, "c1", endpoints("c1", &["10.0.0.1:80"]));
+        let fake = Fake::serving(store.clone()).await;
+        let client = fake.client();
+        let mut w = ConfigWatcher::new(&client, "svc", "svc");
+        // Nobody polls while the configuration comes in.
+        rt::sleep(std::time::Duration::from_secs(1)).await;
+        let config = next(&mut w).await.unwrap();
+        assert_eq!(addresses(&config, "c1"), ["10.0.0.1:80"]);
+
+        drop((w, client));
+        fake.shutdown().await;
+    });
+}
+
+/// The watcher and its subscription handles print what they hold.
+#[test]
+fn debug_output() {
+    rt::test(|| async {
+        let fake = Fake::serving(Rc::new(Store::default())).await;
+        let client = fake.client();
+        let w = ConfigWatcher::new(&client, "svc", "svc");
+        assert_eq!(format!("{w:?}"), "ConfigWatcher { .. }");
+        let dynamic = w.dynamic_clusters();
+        let sub = dynamic.subscribe("target");
+        assert_eq!(
+            format!("{sub:?}"),
+            "ClusterSubscription { cluster: \"target\" }"
+        );
+        assert_eq!(
+            format!("{dynamic:?}"),
+            "DynamicClusters { clusters: {\"target\": 1} }"
+        );
+        drop((sub, w, client));
+        fake.shutdown().await;
+    });
+}

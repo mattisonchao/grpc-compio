@@ -1042,4 +1042,87 @@ pub(crate) mod tests {
                 .contains("no usable leaf")
         );
     }
+
+    /// An answer for another listener changes nothing.
+    #[test]
+    fn ignores_another_listener() {
+        let mut d = Dependencies::new("lis", "a.com");
+        d.start();
+        let ch = d.on_listener(
+            "other",
+            Answer::Data(listener("other", RouteSource::Rds("rc".into()))),
+        );
+        assert!(ch.config.is_none() && ch.watch.is_empty() && ch.unwatch.is_empty());
+    }
+
+    /// A route to a cluster specifier plugin needs no cluster up front.
+    #[test]
+    fn plugin_routes_need_no_clusters() {
+        let mut d = Dependencies::new("lis", "a.com");
+        d.start();
+        let rc = route_config(
+            "inline",
+            vec![(
+                &["*"],
+                vec![prefix_route(
+                    "/",
+                    forward(ClusterTarget::Plugin("rls".into())),
+                )],
+            )],
+        );
+        let ch = d.on_listener(
+            "lis",
+            Answer::Data(listener("lis", RouteSource::Inline((*rc).clone()))),
+        );
+        assert!(ch.watch.is_empty());
+        assert!(ch.config.unwrap().unwrap().clusters.is_empty());
+    }
+
+    /// A leaf under two aggregate children is listed once.
+    #[test]
+    fn a_leaf_shared_by_aggregate_children_is_listed_once() {
+        let mut d = Dependencies::new("lis", "a.com");
+        d.start();
+        d.on_listener(
+            "lis",
+            Answer::Data(listener("lis", RouteSource::Rds("rc".into()))),
+        );
+        d.on_route(
+            "rc",
+            Answer::Data(route_config(
+                "rc",
+                vec![(
+                    &["*"],
+                    vec![prefix_route(
+                        "/",
+                        forward(ClusterTarget::Cluster("top".into())),
+                    )],
+                )],
+            )),
+        );
+        let agg = |name: &str, children: &[&str]| {
+            Answer::Data(cluster(
+                name,
+                ClusterKind::Aggregate {
+                    clusters: children.iter().map(|s| s.to_string()).collect(),
+                },
+            ))
+        };
+        d.on_cluster("top", agg("top", &["a", "b"]));
+        d.on_cluster("a", agg("a", &["e"]));
+        d.on_cluster("b", agg("b", &["e"]));
+        d.on_cluster("e", Answer::Data(eds("e")));
+        let config = d
+            .on_endpoints("e", Answer::Data(cla("e")))
+            .config
+            .unwrap()
+            .unwrap();
+        match &config.clusters["top"] {
+            Ok(ClusterConfig {
+                children: ClusterChildren::Aggregate(leaves),
+                ..
+            }) => assert_eq!(leaves, &["e"]),
+            other => panic!("{other:?}"),
+        }
+    }
 }
