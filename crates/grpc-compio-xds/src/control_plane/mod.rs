@@ -12,6 +12,8 @@ mod ads;
 mod lrs;
 mod scenario;
 mod store;
+#[cfg(test)]
+mod tests;
 
 pub use self::ads::{AdsResponses, AdsServer, NoDelta};
 use self::store::Outbox;
