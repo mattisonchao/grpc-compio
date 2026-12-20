@@ -28,7 +28,7 @@ const MAX_HEADERS: usize = 64;
 pub(crate) struct Request {
     pub(crate) method: &'static str,
     pub(crate) uri: Uri,
-    pub(crate) headers: Vec<(&'static str, String)>,
+    pub(crate) headers: Vec<(String, String)>,
     pub(crate) body: Vec<u8>,
 }
 
@@ -49,7 +49,7 @@ impl Request {
             method: "POST",
             uri,
             headers: vec![(
-                "Content-Type",
+                "Content-Type".to_owned(),
                 "application/x-www-form-urlencoded".to_owned(),
             )],
             body: form_encode(form).into_bytes(),
@@ -57,8 +57,8 @@ impl Request {
     }
 
     /// Adds a header.
-    pub(crate) fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        self.headers.push((name, value.into()));
+    pub(crate) fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers.push((name.into(), value.into()));
         self
     }
 }

@@ -390,6 +390,13 @@ fn errors_display() {
             "invalid metadata value for h",
         ),
         (
+            CredentialsError::InvalidValue {
+                field: "f",
+                reason: "r".into(),
+            },
+            "invalid f: r",
+        ),
+        (
             CredentialsError::InvalidJson { reason: "r".into() },
             "invalid credentials JSON: r",
         ),

@@ -8,6 +8,9 @@ pub grpc_compio_google::CredentialsError::InvalidJson::reason: alloc::string::St
 pub grpc_compio_google::CredentialsError::InvalidKey(alloc::string::String)
 pub grpc_compio_google::CredentialsError::InvalidMetadata(&'static str)
 pub grpc_compio_google::CredentialsError::InvalidUri(alloc::string::String)
+pub grpc_compio_google::CredentialsError::InvalidValue
+pub grpc_compio_google::CredentialsError::InvalidValue::field: &'static str
+pub grpc_compio_google::CredentialsError::InvalidValue::reason: alloc::string::String
 pub grpc_compio_google::CredentialsError::Io
 pub grpc_compio_google::CredentialsError::Io::path: std::path::PathBuf
 pub grpc_compio_google::CredentialsError::Io::source: core::io::error::Error
@@ -68,6 +71,16 @@ impl core::default::Default for grpc_compio_google::DefaultCredentialsBuilder
 pub fn grpc_compio_google::DefaultCredentialsBuilder::default() -> Self
 impl core::fmt::Debug for grpc_compio_google::DefaultCredentialsBuilder
 pub fn grpc_compio_google::DefaultCredentialsBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_google::ExternalAccountCredentials
+impl grpc_compio_google::ExternalAccountCredentials
+pub fn grpc_compio_google::ExternalAccountCredentials::from_json(impl core::convert::AsRef<[u8]>) -> core::result::Result<Self, grpc_compio_google::CredentialsError>
+pub fn grpc_compio_google::ExternalAccountCredentials::scopes<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
+impl core::clone::Clone for grpc_compio_google::ExternalAccountCredentials
+pub fn grpc_compio_google::ExternalAccountCredentials::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_google::ExternalAccountCredentials
+pub fn grpc_compio_google::ExternalAccountCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::credentials::call::CallCredentials for grpc_compio_google::ExternalAccountCredentials
+pub async fn grpc_compio_google::ExternalAccountCredentials::metadata(&self, &grpc_compio::credentials::call::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
 pub struct grpc_compio_google::IamCredentials
 impl grpc_compio_google::IamCredentials
 pub fn grpc_compio_google::IamCredentials::new(impl core::convert::AsRef<str>, impl core::convert::AsRef<str>) -> core::result::Result<Self, grpc_compio_google::CredentialsError>

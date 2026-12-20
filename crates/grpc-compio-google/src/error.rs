@@ -46,6 +46,14 @@ pub enum CredentialsError {
     /// A value isn't valid in a gRPC metadata header.
     #[error("invalid metadata value for {0}")]
     InvalidMetadata(&'static str),
+    /// A field has a value gRPC C++ refuses.
+    #[error("invalid {field}: {reason}")]
+    InvalidValue {
+        /// The field.
+        field: &'static str,
+        /// What is wrong with it.
+        reason: String,
+    },
     /// An environment variable is missing or invalid.
     #[error("environment variable {name}: {reason}")]
     EnvVar {

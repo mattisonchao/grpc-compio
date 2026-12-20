@@ -33,6 +33,18 @@ Over HTTP/2, a request the server refuses from its head alone (no gRPC content t
 
 One known gap, in the h2 crate (0.4.21): HEADERS on a stream the client has reset, while the server still holds that stream, closes the connection with GOAWAY `PROTOCOL_ERROR`. RFC 9113 §5.1 asks for the stream error `STREAM_CLOSED`. §5.4 allows treating a stream error as a connection error, and h2spec's `http2/5.1/9` passes, so only the error code is off ([#156](https://github.com/mattisonchao/grpc-compio/issues/156)).
 
+## Google credentials
+
+grpc-compio-google follows gRPC C++'s Google credentials (`src/core/credentials/call/{oauth2,jwt,external}`, `transport/google_default`), with these differences:
+
+| What | gRPC C++ | grpc-compio-google |
+|---|---|---|
+| AWS credential source of `external_account` | Builds its request signer once: the region and keys are fetched for the first exchange only, so the exchange fails once temporary role credentials expire | Fetches the region and keys again for every exchange, as Google's auth libraries do |
+| Metadata server address | Always `metadata.google.internal.` | `GCE_METADATA_HOST` overrides it, as Google's auth libraries do |
+| Token refresh | Refreshes a token with less than 60 s left, before the call | The same, and also refreshes in the background from 5 min before expiry while still serving the cached token |
+| Service account JWTs | Caches the token for the last service URL only | Caches tokens for up to 16 service URLs |
+| `x-goog-api-client` on external account token exchanges | `gl-cpp/unknown auth/<grpc version> ...` | `gl-rust/unknown auth/<crate version> ...`, with the same fields |
+
 ## gRFCs
 
 Every gRFC in [grpc/proposal](https://github.com/grpc/proposal) has a row below: whether gRPC C++, grpc-go, grpc-java and tonic implement it, and grpc-compio's status. The [README](../../README.md#features) groups what grpc-compio supports by feature.

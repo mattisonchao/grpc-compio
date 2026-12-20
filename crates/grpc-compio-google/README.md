@@ -7,6 +7,7 @@ Google credentials for [grpc-compio](https://github.com/mattisonchao/grpc-compio
 - `ServiceAccountJwtAccessCredentials`: a self-signed JWT per service, from a service account key.
 - `RefreshTokenCredentials`: an `authorized_user` refresh token.
 - `StsCredentials`: OAuth 2.0 token exchange (RFC 8693).
+- `ExternalAccountCredentials`: workload and workforce identity federation (`external_account`): a token file or URL, or AWS, exchanged for Google access tokens.
 - `IdentityTokenCredentials`: the VM's identity token for an audience (gRFC A83).
 - `IamCredentials`: IAM authorization token and authority selector headers.
 
@@ -22,6 +23,6 @@ let endpoint = Endpoint::from_static("https://pubsub.googleapis.com")
 # }
 ```
 
-Tokens are cached and shared across cores; a failed fetch fails the call with `Unavailable`. `external_account` (workload identity federation) isn't supported yet.
+Tokens are cached and shared across cores; a failed fetch fails the call with `Unavailable`.
 
 License: Apache-2.0.

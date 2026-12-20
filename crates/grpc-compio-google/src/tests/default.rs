@@ -147,7 +147,7 @@ fn nothing_found() {
 #[test]
 fn a_bad_file_falls_through_and_its_error_is_kept() {
     rt::test(|| async {
-        let external = temp_file("ext.json", r#"{"type":"external_account"}"#);
+        let external = temp_file("ext.json", r#"{"type":"impersonated_service_account"}"#);
         // Falls through to the metadata server, as in C++.
         let server = metadata_server().await;
         let creds = DefaultCredentials::builder()
@@ -166,7 +166,9 @@ fn a_bad_file_falls_through_and_its_error_is_kept() {
             .build_with(&env(&[]))
             .await
             .unwrap_err();
-        assert!(matches!(error, CredentialsError::UnsupportedType(t) if t == "external_account"));
+        assert!(
+            matches!(error, CredentialsError::UnsupportedType(t) if t == "impersonated_service_account")
+        );
         let error = DefaultCredentials::builder()
             .credentials_file(PathBuf::from("/no/such/file.json"))
             .well_known_file(temp_file("bad.json", r#"{"type":"service_account"}"#))

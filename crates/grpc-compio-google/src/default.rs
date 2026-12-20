@@ -11,6 +11,7 @@ use http::Uri;
 
 use crate::compute_engine::ComputeEngineCredentials;
 use crate::error::CredentialsError;
+use crate::external::ExternalAccountCredentials;
 use crate::http::{HttpClient, Request};
 use crate::jwt::ServiceAccountJwtAccessCredentials;
 use crate::refresh_token::RefreshTokenCredentials;
@@ -44,6 +45,7 @@ enum Kind {
     Jwt(ServiceAccountJwtAccessCredentials),
     RefreshToken(RefreshTokenCredentials),
     ComputeEngine(ComputeEngineCredentials),
+    External(ExternalAccountCredentials),
 }
 
 /// Google's application default credentials: gRPC C++'s
@@ -57,7 +59,8 @@ enum Kind {
 ///
 /// A file of type `service_account` gives
 /// [`ServiceAccountJwtAccessCredentials`], one of type `authorized_user`
-/// [`RefreshTokenCredentials`], and the metadata server
+/// [`RefreshTokenCredentials`], one of type `external_account`
+/// [`ExternalAccountCredentials`], and the metadata server
 /// [`ComputeEngineCredentials`]. As in C++, a file that can't be used is
 /// skipped for the next stage; when no stage works, the first such file's
 /// error is returned, else [`CredentialsError::NotFound`].
@@ -129,6 +132,7 @@ impl DefaultCredentials {
             Kind::Jwt(c) => c.header(service_url),
             Kind::RefreshToken(c) => c.header().await,
             Kind::ComputeEngine(c) => c.header().await,
+            Kind::External(c) => c.header().await,
         }
     }
 }
@@ -278,6 +282,7 @@ fn from_file(path: &Path, token_uri: Option<&Uri>) -> Result<Kind, CredentialsEr
                 None => credentials,
             }))
         }
+        "external_account" => Ok(Kind::External(ExternalAccountCredentials::from_json(json)?)),
         _ => Err(CredentialsError::UnsupportedType(ty)),
     }
 }
