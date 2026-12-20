@@ -48,6 +48,7 @@ use super::subchannel::{
 use super::transport::{CallStream, ClientTransport, Labeled, OpenFuture};
 use crate::channelz::{CallCounters, ChannelNode, Severity, SocketCounters};
 use crate::connectivity::ConnectivityState;
+use crate::credentials::{Binding, PerCallCredentials};
 use crate::metadata::MetadataMap;
 use crate::request::{CallAuthority, CancellationHandle};
 use crate::service::Propagator;
@@ -327,8 +328,9 @@ impl ChannelShared {
         path: &str,
         request: GrpcRequest<()>,
         max_response_size: usize,
+        credentials: Option<&Binding>,
     ) -> Result<ClientStream, Status> {
-        self.call_or_hand_back(path, request, max_response_size, HandBack::No)
+        self.call_or_hand_back(path, request, max_response_size, HandBack::No, credentials)
             .await
             .map_err(|unsent| unsent.status)
     }
@@ -347,9 +349,10 @@ impl ChannelShared {
         request: GrpcRequest<()>,
         max_response_size: usize,
         hand_back: HandBack,
+        credentials: Option<&Binding>,
     ) -> Result<ClientStream, Unsent> {
         let opened = self
-            .open_call(path, request, max_response_size, hand_back)
+            .open_call(path, request, max_response_size, hand_back, credentials)
             .await;
         // Every failure here comes before any request went out: compio-sim's
         // histories (`rt::sim::history`) know the call never reached a server.
@@ -369,12 +372,14 @@ impl ChannelShared {
         mut request: GrpcRequest<()>,
         max_response_size: usize,
         hand_back: HandBack,
+        credentials: Option<&Binding>,
     ) -> Result<ClientStream, Unsent> {
         let keep = hand_back == HandBack::Yes;
         if self.shut.get() {
             return Err(Unsent::new(shut_down(), keep.then_some(request)));
         }
         let active = self.activity.call_started();
+        let authority = request.authority().cloned();
         let propagated = request.propagated().cloned();
         // A child of a server call is cancelled with it; one whose parent
         // already was never starts (as gRPC C++).
@@ -527,6 +532,30 @@ impl ChannelShared {
                 return Err(back(status, Some(parts)));
             }
         }
+
+        // The call's own credentials, set by the caller or by a filter just
+        // now, are asked after the channel's (as gRPC C++). They add
+        // nothing if they fail, and stay with a request handed back, to be
+        // asked again where it is sent; once they applied, they are gone.
+        if let Some(per_call) = extensions.get::<PerCallCredentials>().cloned() {
+            let authority = authority.as_ref().map(http::uri::Authority::as_str);
+            let applied = match credentials {
+                Some(binding) => {
+                    let apply = binding.apply_per_call(&per_call, path, authority, &mut metadata);
+                    bounded(deadline, cancel.as_ref(), apply).await
+                }
+                None => Err(Status::unavailable("the channel has no endpoint")),
+            };
+            if let Err(status) = applied {
+                if let Some(filters) = &filters {
+                    filters.end(&status);
+                }
+                let parts = original.take().unwrap_or((metadata, extensions));
+                return Err(back(status, Some(parts)));
+            }
+            extensions.remove::<PerCallCredentials>();
+        }
+
         let target = PickTarget {
             path,
             extensions: &extensions,

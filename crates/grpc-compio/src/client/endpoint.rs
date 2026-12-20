@@ -1218,9 +1218,7 @@ impl Endpoint {
     }
 
     /// What a channel to this endpoint needs to apply its call credentials.
-    pub(crate) fn call_credentials_binding(
-        &self,
-    ) -> Option<std::rc::Rc<crate::credentials::Binding>> {
+    pub(crate) fn call_credentials_binding(&self) -> std::rc::Rc<crate::credentials::Binding> {
         let authority = self.authority_value().map_or("", Authority::as_str);
         crate::credentials::Binding::new(
             &self.call_credentials,

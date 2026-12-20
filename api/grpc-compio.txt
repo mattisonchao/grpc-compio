@@ -1825,6 +1825,14 @@ impl core::clone::Clone for grpc_compio::credentials::ChannelCredentials
 pub fn grpc_compio::credentials::ChannelCredentials::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::credentials::ChannelCredentials
 pub fn grpc_compio::credentials::ChannelCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::credentials::PerCallCredentials(_)
+impl grpc_compio::credentials::PerCallCredentials
+pub fn grpc_compio::credentials::PerCallCredentials::new<C: grpc_compio::credentials::CallCredentials + core::marker::Send + core::marker::Sync>(C) -> Self
+pub fn grpc_compio::credentials::PerCallCredentials::push<C: grpc_compio::credentials::CallCredentials + core::marker::Send + core::marker::Sync>(&mut self, C)
+impl core::clone::Clone for grpc_compio::credentials::PerCallCredentials
+pub fn grpc_compio::credentials::PerCallCredentials::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::credentials::PerCallCredentials
+pub fn grpc_compio::credentials::PerCallCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::credentials::RequestInfo<'a>
 impl<'a> grpc_compio::credentials::RequestInfo<'a>
 pub fn grpc_compio::credentials::RequestInfo<'a>::method_name(&self) -> &'a str
@@ -3798,6 +3806,7 @@ pub fn grpc_compio::Request<T>::propagate_from<U>(&mut self, &grpc_compio::Reque
 pub fn grpc_compio::Request<T>::propagate_from_with<U>(&mut self, &grpc_compio::Request<U>, grpc_compio::PropagationOptions)
 pub fn grpc_compio::Request<T>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::Request<T>::set_authority(&mut self, http::uri::authority::Authority)
+pub fn grpc_compio::Request<T>::set_call_credentials<C>(&mut self, C) where C: grpc_compio::credentials::CallCredentials + core::marker::Send + core::marker::Sync
 pub fn grpc_compio::Request<T>::set_compression_level(&mut self, grpc_compio::codec::CompressionLevel)
 pub fn grpc_compio::Request<T>::set_send_compressed(&mut self, impl core::convert::Into<core::option::Option<grpc_compio::codec::CompressionEncoding>>)
 pub fn grpc_compio::Request<T>::set_timeout(&mut self, core::time::Duration)

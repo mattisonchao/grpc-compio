@@ -189,6 +189,55 @@ impl<C: CallCredentials> DynCallCredentials for C {
     }
 }
 
+/// Call credentials for one call, on top of the channel's: what
+/// [`Request::set_call_credentials`](crate::Request::set_call_credentials)
+/// puts in the request's extensions, where the channel reads it after the
+/// config selector's filters have run. Credentials added with
+/// [`push`](Self::push) are asked in order and their metadata merged, as
+/// gRPC C++'s `CompositeCallCredentials`.
+///
+/// The same rules as the channel's credentials apply: credentials that
+/// require transport security fail the call `Unauthenticated` on an
+/// insecure channel without being asked; they are asked once per call,
+/// after the channel's, within the call's deadline, on the channel's core.
+///
+/// A filter (such as xDS's GCP authentication filter) puts its own in
+/// [`FilterRequest::extensions`](crate::client::FilterRequest), replacing
+/// the application's or pushing onto them:
+///
+/// ```
+/// use grpc_compio::credentials::{BearerToken, PerCallCredentials};
+///
+/// let mut extensions = http::Extensions::new();
+/// let token = BearerToken::new("from-the-filter").unwrap();
+/// match extensions.get_mut::<PerCallCredentials>() {
+///     Some(credentials) => credentials.push(token),
+///     None => {
+///         extensions.insert(PerCallCredentials::new(token));
+///     }
+/// }
+/// ```
+#[derive(Clone)]
+pub struct PerCallCredentials(Vec<Arc<dyn DynCallCredentials + Send + Sync>>);
+
+impl fmt::Debug for PerCallCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PerCallCredentials({})", self.0.len())
+    }
+}
+
+impl PerCallCredentials {
+    /// `credentials` alone.
+    pub fn new<C: CallCredentials + Send + Sync>(credentials: C) -> Self {
+        PerCallCredentials(vec![Arc::new(credentials)])
+    }
+
+    /// Adds `credentials`, asked after the ones already here.
+    pub fn push<C: CallCredentials + Send + Sync>(&mut self, credentials: C) {
+        self.0.push(Arc::new(credentials));
+    }
+}
+
 /// Makes the call credentials of one channel, on its core.
 type Maker = Arc<dyn Fn() -> Rc<dyn DynCallCredentials> + Send + Sync>;
 
@@ -223,10 +272,6 @@ impl CallCredentialsList {
     pub(crate) fn extend(&mut self, other: &CallCredentialsList) {
         self.0.extend(other.0.iter().cloned());
     }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
 }
 
 /// `https://<authority>`, without the port when it is 443: the start of a
@@ -257,25 +302,28 @@ impl fmt::Debug for Binding {
 
 impl Binding {
     /// The binding of `list` for a channel to `authority`, whose
-    /// connections have security `level`. `None` without credentials.
+    /// connections have security `level`. Made also without credentials,
+    /// for the calls that bring their own.
     pub(crate) fn new(
         list: &CallCredentialsList,
         authority: &str,
         level: SecurityLevel,
         default_timeout: Option<Duration>,
-    ) -> Option<Rc<Binding>> {
-        if list.is_empty() {
-            return None;
-        }
-        Some(Rc::new(Binding {
+    ) -> Rc<Binding> {
+        Rc::new(Binding {
             list: list.0.iter().map(|make| make()).collect(),
             origin: origin(authority),
             level,
             default_timeout,
-        }))
+        })
     }
 
-    /// Adds the credentials' metadata for a call to `path`
+    /// The channel has no call credentials of its own.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// Adds the channel's credentials' metadata for a call to `path`
     /// (`/package.Service/Method`) to `metadata`. A call with an authority
     /// of its own (`authority`) gets them for that authority, as gRPC
     /// builds the service URL from the call's `:authority`. A failure adds
@@ -286,8 +334,39 @@ impl Binding {
         authority: Option<&str>,
         metadata: &mut MetadataMap,
     ) -> Result<(), Status> {
+        if self.list.is_empty() {
+            return Ok(());
+        }
+        let list: Vec<&dyn DynCallCredentials> = self.list.iter().map(|c| &**c).collect();
+        self.apply_list(&list, path, authority, metadata).await
+    }
+
+    /// Adds the metadata of one call's own credentials, as
+    /// [`apply`](Self::apply) does the channel's.
+    pub(crate) async fn apply_per_call(
+        &self,
+        credentials: &PerCallCredentials,
+        path: &str,
+        authority: Option<&str>,
+        metadata: &mut MetadataMap,
+    ) -> Result<(), Status> {
+        let list: Vec<&dyn DynCallCredentials> = credentials
+            .0
+            .iter()
+            .map(|c| &**c as &dyn DynCallCredentials)
+            .collect();
+        self.apply_list(&list, path, authority, metadata).await
+    }
+
+    async fn apply_list(
+        &self,
+        list: &[&dyn DynCallCredentials],
+        path: &str,
+        authority: Option<&str>,
+        metadata: &mut MetadataMap,
+    ) -> Result<(), Status> {
         if self.level < SecurityLevel::PrivacyAndIntegrity
-            && self.list.iter().any(|c| c.requires_transport_security())
+            && list.iter().any(|c| c.requires_transport_security())
         {
             return Err(Status::unauthenticated(
                 "transport: cannot send secure credentials on an insecure connection",
@@ -315,7 +394,7 @@ impl Binding {
             .min();
         // All or nothing: credentials that fail leave `metadata` as it was.
         let mut added = MetadataMap::new();
-        for credentials in &self.list {
+        for credentials in list {
             let fetch = credentials.metadata(&info);
             let fetched = match timeout {
                 None => fetch.await,
@@ -447,8 +526,7 @@ mod tests {
             "example.com:443",
             SecurityLevel::PrivacyAndIntegrity,
             None,
-        )
-        .unwrap();
+        );
         let metadata = apply(&binding, "/pkg.Svc/Get").unwrap();
         let values: Vec<_> = metadata.get_all("x-a").iter().collect();
         assert_eq!(values, ["1", "2"]);
@@ -465,8 +543,7 @@ mod tests {
         let (a, seen) = probe(Ok(("x-a", "1")), true);
         let mut list = CallCredentialsList::default();
         list.push(a);
-        let binding =
-            Binding::new(&list, "host:8443", SecurityLevel::PrivacyAndIntegrity, None).unwrap();
+        let binding = Binding::new(&list, "host:8443", SecurityLevel::PrivacyAndIntegrity, None);
         apply(&binding, "/a.b.C/D").unwrap();
         assert_eq!(
             *seen.lock().unwrap(),
@@ -481,13 +558,13 @@ mod tests {
         let mut list = CallCredentialsList::default();
         list.push(open);
         list.push(secure);
-        let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None).unwrap();
+        let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None);
         let err = apply(&binding, "/p.S/M").unwrap_err();
         assert_eq!(err.code(), Code::Unauthenticated);
         assert!(seen_open.lock().unwrap().is_empty());
         assert!(seen_secure.lock().unwrap().is_empty());
         // Integrity alone isn't enough either.
-        let binding = Binding::new(&list, "h", SecurityLevel::IntegrityOnly, None).unwrap();
+        let binding = Binding::new(&list, "h", SecurityLevel::IntegrityOnly, None);
         assert_eq!(
             apply(&binding, "/p.S/M").unwrap_err().code(),
             Code::Unauthenticated
@@ -499,7 +576,7 @@ mod tests {
         let (open, seen) = probe(Ok(("x-a", "1")), false);
         let mut list = CallCredentialsList::default();
         list.push(open);
-        let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None).unwrap();
+        let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None);
         let metadata = apply(&binding, "/p.S/M").unwrap();
         assert_eq!(metadata.get("x-a").unwrap(), "1");
         assert_eq!(*seen.lock().unwrap(), ["https://h/p.S M NoSecurity"]);
@@ -524,16 +601,59 @@ mod tests {
             let (failing, _) = probe(Err(returned), true);
             let mut list = CallCredentialsList::default();
             list.push(failing);
-            let binding =
-                Binding::new(&list, "h", SecurityLevel::PrivacyAndIntegrity, None).unwrap();
+            let binding = Binding::new(&list, "h", SecurityLevel::PrivacyAndIntegrity, None);
             let err = apply(&binding, "/p.S/M").unwrap_err();
             assert_eq!(err.code(), expected, "{returned:?}");
         }
     }
 
     #[test]
-    fn no_credentials_no_binding() {
+    fn a_binding_without_credentials_adds_nothing() {
         let list = CallCredentialsList::default();
-        assert!(Binding::new(&list, "h", SecurityLevel::NoSecurity, None).is_none());
+        let binding = Binding::new(&list, "h", SecurityLevel::NoSecurity, None);
+        let metadata = apply(&binding, "/p.S/M").unwrap();
+        assert_eq!(metadata.len(), 1);
+    }
+
+    #[test]
+    fn per_call_credentials_are_asked_in_order_under_the_channels_rules() {
+        let (a, seen_a) = probe(Ok(("x-a", "1")), false);
+        let (b, seen_b) = probe(Ok(("x-a", "2")), false);
+        let mut per_call = PerCallCredentials::new(a);
+        per_call.push(b);
+        assert_eq!(format!("{per_call:?}"), "PerCallCredentials(2)");
+        let list = CallCredentialsList::default();
+        let binding = Binding::new(&list, "h:443", SecurityLevel::NoSecurity, None);
+        let mut metadata = MetadataMap::new();
+        ready(binding.apply_per_call(&per_call, "/p.S/M", Some("other"), &mut metadata)).unwrap();
+        let values: Vec<_> = metadata.get_all("x-a").iter().collect();
+        assert_eq!(values, ["1", "2"]);
+        assert_eq!(*seen_a.lock().unwrap(), ["https://other/p.S M NoSecurity"]);
+        assert_eq!(seen_b.lock().unwrap().len(), 1);
+
+        // Credentials that need a secure connection are never asked on an
+        // insecure one.
+        let (secure, seen_secure) = probe(Ok(("x-s", "1")), true);
+        let mut metadata = MetadataMap::new();
+        let refused = ready(binding.apply_per_call(
+            &PerCallCredentials::new(secure),
+            "/p.S/M",
+            None,
+            &mut metadata,
+        ))
+        .unwrap_err();
+        assert_eq!(refused.code(), Code::Unauthenticated);
+        assert!(seen_secure.lock().unwrap().is_empty());
+
+        // A reserved code becomes Internal.
+        let (failing, _) = probe(Err(Code::NotFound), false);
+        let failed = ready(binding.apply_per_call(
+            &PerCallCredentials::new(failing),
+            "/p.S/M",
+            None,
+            &mut metadata,
+        ))
+        .unwrap_err();
+        assert_eq!(failed.code(), Code::Internal);
     }
 }

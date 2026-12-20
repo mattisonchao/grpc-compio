@@ -24,7 +24,8 @@ use crate::{Request, Status};
 #[derive(Clone)]
 pub struct Channel {
     pub(super) shared: Rc<ChannelShared>,
-    /// The call credentials every call carries, if any.
+    /// The call credentials every call carries, and what calls with their
+    /// own need to apply them. `None` only for a channel with no endpoint.
     pub(super) credentials: Option<Rc<crate::credentials::Binding>>,
     /// The layers every call goes through, outermost first.
     pub(super) layers: ClientLayers,
@@ -66,7 +67,7 @@ impl Channel {
     /// A channel to one endpoint: pick-first over that one address.
     pub(crate) fn new(endpoint: Endpoint) -> Self {
         Channel {
-            credentials: endpoint.call_credentials_binding(),
+            credentials: Some(endpoint.call_credentials_binding()),
             observers: ClientObservers::from_endpoint(endpoint.observers_value()),
             shared: ChannelShared::from_list(vec![endpoint], Policy::PickFirst),
             layers: ClientLayers::default(),
@@ -88,9 +89,7 @@ impl Channel {
     pub fn balance_list(endpoints: impl IntoIterator<Item = Endpoint>) -> Self {
         let endpoints: Vec<Endpoint> = endpoints.into_iter().collect();
         Channel {
-            credentials: endpoints
-                .first()
-                .and_then(Endpoint::call_credentials_binding),
+            credentials: endpoints.first().map(Endpoint::call_credentials_binding),
             observers: endpoints
                 .first()
                 .map(|first| ClientObservers::from_endpoint(first.observers_value()))
@@ -143,7 +142,7 @@ impl Channel {
     /// .build();
     /// ```
     pub fn balanced(template: Endpoint, resolver: impl NameResolver) -> Balanced {
-        let credentials = template.call_credentials_binding();
+        let credentials = Some(template.call_credentials_binding());
         let observers = ClientObservers::from_endpoint(template.observers_value());
         Balanced {
             credentials,
@@ -447,8 +446,10 @@ impl Channel {
     /// When a call with `request` must end, by its own timeout and the
     /// endpoint's default.
     pub(crate) fn deadline_of(&self, request: &Request<()>) -> Option<std::time::Instant> {
-        self.shared
-            .deadline_of(request.metadata(), request.propagated().and_then(|p| p.deadline))
+        self.shared.deadline_of(
+            request.metadata(),
+            request.propagated().and_then(|p| p.deadline),
+        )
     }
 
     async fn open_unobserved(
@@ -465,7 +466,14 @@ impl Channel {
                 .apply(path, authority.as_deref(), metadata)
                 .await?;
         }
-        self.shared.call(path, request, max_response_size).await
+        self.shared
+            .call(
+                path,
+                request,
+                max_response_size,
+                self.credentials.as_deref(),
+            )
+            .await
     }
 
     /// Opens a call as [`GrpcService::call`] does, past this channel's
@@ -493,11 +501,15 @@ impl Channel {
                 return Err(Unsent::new(status, Some(request)));
             }
         }
-        let call = self
-            .shared
-            .call_or_hand_back(path, request, max_response_size, HandBack::Yes);
+        let call = self.shared.call_or_hand_back(
+            path,
+            request,
+            max_response_size,
+            HandBack::Yes,
+            self.credentials.as_deref(),
+        );
         call.await.map_err(|mut unsent| {
-            unsent.credentialed = self.credentials.is_some();
+            unsent.credentialed = self.credentials.as_ref().is_some_and(|b| !b.is_empty());
             unsent
         })
     }
@@ -530,7 +542,14 @@ impl Channel {
             "a channel that resends has no observers, layers or limits"
         );
         if unsent.credentialed {
-            self.shared.call(path, request, max_response_size).await
+            self.shared
+                .call(
+                    path,
+                    request,
+                    max_response_size,
+                    self.credentials.as_deref(),
+                )
+                .await
         } else {
             GrpcService::call(self, path, request, max_response_size).await
         }

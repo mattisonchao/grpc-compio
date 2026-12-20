@@ -355,6 +355,34 @@ impl<T> Request<T> {
         &mut self.extensions
     }
 
+    /// Call credentials for this call only, asked after the channel's
+    /// (gRPC C++ `ClientContext::set_credentials`). Replaces the ones set
+    /// before; to send several, compose them with
+    /// [`PerCallCredentials::push`](crate::credentials::PerCallCredentials::push)
+    /// and insert that in the [extensions](Self::extensions_mut).
+    ///
+    /// The channel's rules apply: credentials that require transport
+    /// security fail the call `Unauthenticated` on an insecure channel
+    /// without being asked; a failure keeps its code, except the ones gRFC
+    /// A54 reserves, which become `Internal`. They are asked once per call,
+    /// within its deadline.
+    ///
+    /// ```
+    /// use grpc_compio::Request;
+    /// use grpc_compio::credentials::BearerToken;
+    ///
+    /// let mut request = Request::new(());
+    /// request.set_call_credentials(BearerToken::new("for-this-call").unwrap());
+    /// ```
+    #[cfg(feature = "client")]
+    pub fn set_call_credentials<C>(&mut self, credentials: C)
+    where
+        C: crate::credentials::CallCredentials + Send + Sync,
+    {
+        self.extensions
+            .insert(crate::credentials::PerCallCredentials::new(credentials));
+    }
+
     /// A handle for aborting this call from elsewhere. Client side only.
     ///
     /// Every call on the same request returns a handle to the same call;

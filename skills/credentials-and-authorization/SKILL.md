@@ -43,6 +43,7 @@ let channel = Endpoint::from_static("https://api.example.com")
 - **Your own credentials.** Implement `CallCredentials`. Its `metadata(&RequestInfo)` is async and returns the metadata to add. `RequestInfo` gives `service_url()` (`https://host/pkg.Service`), `method_name()` (the bare `Method`) and `security_level()`.
 - **Local credentials** only dial Unix sockets, in-process transports or loopback addresses. Any other address fails with `Unavailable`.
 - **Balanced channels** use the first endpoint's call credentials for every call.
+- **Per-call credentials.** `request.set_call_credentials(c)` (`c: CallCredentials + Send + Sync`) adds credentials to one call, asked after the channel's (gRPC C++ `ClientContext::set_credentials`); setting them again replaces them. To send several, build a `credentials::PerCallCredentials` (`new`, then `push`) and insert it in `request.extensions_mut()`. A route filter can do the same through `FilterRequest::extensions`: the channel reads them after the filters run. The rules in the table below apply to them too.
 
 **When a call with credentials fails:**
 

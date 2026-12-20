@@ -502,3 +502,222 @@ fn endpoints_with_call_credentials_stay_send() {
             .call_credentials_with(|| Counter(Default::default())),
     );
 }
+
+// --- Per-call credentials -----------------------------------------------------
+
+use grpc_compio::client::{
+    CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
+};
+use grpc_compio::credentials::PerCallCredentials;
+
+/// A call to `channel` carrying `credentials` of its own.
+async fn whoami_with(
+    channel: Channel,
+    credentials: impl CallCredentials + Send + Sync,
+) -> Result<Reply, Status> {
+    let mut request = Request::new(Empty {});
+    request.set_call_credentials(credentials);
+    Client::new(channel)
+        .unary(request, "/test.Whoami/Get", Codec::default())
+        .await
+        .map(Response::into_inner)
+}
+
+/// A plaintext loopback server and an endpoint to it.
+async fn plaintext() -> (Running, Endpoint) {
+    let (listener, endpoint) = loopback().await;
+    (serve(listener, Server::builder()), endpoint)
+}
+
+#[test]
+fn per_call_credentials_come_after_the_channels() {
+    rt::test(|| async {
+        let (server, endpoint) = plaintext().await;
+        let token = BearerToken::new("channel").unwrap().allow_insecure(true);
+        let channel = endpoint.call_credentials(token).connect_lazy();
+        let reply = whoami_with(channel.clone(), Describe).await.unwrap();
+        assert_eq!(reply.authorization.len(), 2, "{reply:?}");
+        assert_eq!(reply.authorization[0], "Bearer channel");
+        assert!(
+            reply.authorization[1].starts_with("Describe https://")
+                && reply.authorization[1].ends_with("/test.Whoami Get"),
+            "{reply:?}"
+        );
+        // Only that call carried them.
+        let reply = whoami(channel).await.unwrap();
+        assert_eq!(reply.authorization, ["Bearer channel"]);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn setting_per_call_credentials_again_replaces_them() {
+    rt::test(|| async {
+        let (server, endpoint) = plaintext().await;
+        let mut request = Request::new(Empty {});
+        request.set_call_credentials(Failing(Code::Unavailable));
+        request.set_call_credentials(BearerToken::new("second").unwrap().allow_insecure(true));
+        let reply = Client::new(endpoint.connect_lazy())
+            .unary(request, "/test.Whoami/Get", Codec::default())
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(reply.authorization, ["Bearer second"]);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn composed_per_call_credentials_are_all_sent_in_order() {
+    rt::test(|| async {
+        let (server, endpoint) = plaintext().await;
+        let mut both = PerCallCredentials::new(BearerToken::new("a").unwrap().allow_insecure(true));
+        both.push(BearerToken::new("b").unwrap().allow_insecure(true));
+        let mut request = Request::new(Empty {});
+        request.extensions_mut().insert(both);
+        let reply = Client::new(endpoint.connect_lazy())
+            .unary(request, "/test.Whoami/Get", Codec::default())
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(reply.authorization, ["Bearer a", "Bearer b"]);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn secure_per_call_credentials_are_not_sent_over_plaintext() {
+    rt::test(|| async {
+        let (server, endpoint) = plaintext().await;
+        let err = whoami_with(endpoint.connect_lazy(), BearerToken::new("x").unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unauthenticated, "{err:?}");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn failing_per_call_credentials_fail_the_call() {
+    rt::test(|| async {
+        let (server, endpoint) = plaintext().await;
+        let channel = endpoint.connect_lazy();
+        for (returned, expected) in [
+            (Code::Unavailable, Code::Unavailable),
+            (Code::NotFound, Code::Internal),
+        ] {
+            #[derive(Clone)]
+            struct Plain(Code);
+            impl CallCredentials for Plain {
+                async fn metadata(&self, _: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+                    Err(Status::new(self.0, "no"))
+                }
+                fn requires_transport_security(&self) -> bool {
+                    false
+                }
+            }
+            let err = whoami_with(channel.clone(), Plain(returned))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), expected, "{returned:?}");
+        }
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn stuck_per_call_credentials_end_at_the_deadline() {
+    rt::test(|| async {
+        let (listener, endpoint) = Listener::in_process();
+        let server = serve(listener, Server::builder().local_credentials(true));
+        let endpoint = endpoint.credentials(ChannelCredentials::local()).unwrap();
+        let mut request = Request::new(Empty {});
+        request.set_call_credentials(Stuck);
+        request.set_timeout(std::time::Duration::from_millis(200));
+        let err = Client::new(endpoint.connect_lazy())
+            .unary(request, "/test.Whoami/Get", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::DeadlineExceeded, "{err:?}");
+        server.shutdown().await;
+    });
+}
+
+/// A route filter that gives each call `token` as its per-call
+/// credentials: replacing the application's, or pushed onto them.
+struct WithToken {
+    token: &'static str,
+    push: bool,
+}
+
+struct WithTokenCall(&'static str, bool);
+
+impl RouteFilter for WithToken {
+    fn new_call(&self, _path: &str) -> Box<dyn RouteFilterCall> {
+        Box::new(WithTokenCall(self.token, self.push))
+    }
+}
+
+impl RouteFilterCall for WithTokenCall {
+    fn start(&mut self, request: &mut FilterRequest<'_>) -> FilterStart {
+        let token = BearerToken::new(self.0).unwrap().allow_insecure(true);
+        match request.extensions.get_mut::<PerCallCredentials>() {
+            Some(credentials) if self.1 => credentials.push(token),
+            _ => {
+                request.extensions.insert(PerCallCredentials::new(token));
+            }
+        }
+        FilterStart::proceed()
+    }
+}
+
+struct Filtered(std::rc::Rc<dyn RouteFilter>);
+
+impl ConfigSelector for Filtered {
+    fn select(&self, _path: &str, _md: &MetadataMap) -> Result<CallConfig, Status> {
+        let mut config = CallConfig::default();
+        config.filters = vec![self.0.clone()];
+        Ok(config)
+    }
+}
+
+#[test]
+fn a_route_filters_per_call_credentials_are_sent() {
+    rt::test(|| async {
+        let (server, endpoint) = plaintext().await;
+        let app = || BearerToken::new("app").unwrap().allow_insecure(true);
+        for (push, expected) in [
+            (false, &["Bearer filter"][..]),
+            (true, &["Bearer app", "Bearer filter"][..]),
+        ] {
+            let channel = Channel::from_endpoint(endpoint.clone());
+            channel.set_config_selector(Filtered(std::rc::Rc::new(WithToken {
+                token: "filter",
+                push,
+            })));
+            // Without the application's own, the filter's alone.
+            let reply = whoami(channel.clone()).await.unwrap();
+            assert_eq!(reply.authorization, ["Bearer filter"]);
+            let reply = whoami_with(channel, app()).await.unwrap();
+            assert_eq!(reply.authorization, expected, "push: {push}");
+        }
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn requests_with_per_call_credentials_stay_send() {
+    fn send<T: Send>(_: T) {}
+    let mut request = Request::new(());
+    request.set_call_credentials(Describe);
+    send(request);
+}
+
+#[test]
+fn per_call_credentials_on_a_channel_without_endpoints_fail_the_call() {
+    rt::test(|| async {
+        let channel = Channel::balance_list(Vec::<Endpoint>::new());
+        let err = whoami_with(channel, Describe).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable, "{err:?}");
+    });
+}
