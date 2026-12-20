@@ -61,16 +61,29 @@ holds. The open ones are tracked on GitHub under the 1.0 milestone.
 - Nothing `#[doc(hidden)]` is needed to use a public feature. The `rt`
   module is either stabilized or stays hidden with tests as its only users.
 - Types from other crates in the public API come only from crates that are
-  1.0 or later (`bytes`, `http`, `serde_json`, `rustls-pki-types`), or
-  sit behind a feature named after that crate (as `prost` is), so that
-  their next major version can come as a new feature instead of a breaking
-  change. `futures-core` and the `tokio` I/O traits in `Connector` and
-  `Accepted` need the same decision. The OpenTelemetry types stay in
-  grpc-compio-otel, which isn't 1.0 (see below). compio's own types (`compio-io` in
-  `transport::CompioIo`) are the one exception still open: they stay in
-  the API only as long as compio itself is the runtime grpc-compio is
-  built on, and a new compio minor version is a grpc-compio minor version
-  until compio reaches 1.0.
+  1.0 or later, or sit behind a feature named after that crate and its
+  version, so that the crate's next breaking release can come as a new
+  feature instead of a breaking change. The list below says where each
+  dependency stands; the Public API workflow's snapshots (`api/*.txt`) are
+  how it is checked.
+
+#### Public dependencies
+
+Crates whose types appear in the public API of a crate that becomes 1.0
+(grpc-compio, grpc-compio-build, grpc-compio-health,
+grpc-compio-reflection), from the snapshots of 0.9.
+
+| Crate | Version | Where it appears | What 1.0 requires |
+|---|---|---|---|
+| `bytes`, `http`, `tokio`, `serde_json`, `rustls-pki-types`, `proc-macro2` | 1.x | messages and metadata, URIs and headers, the I/O traits of `Connector` and `Accepted`, service config, certificates, codegen | nothing: they are 1.0 |
+| `prost`, `prost-types` | 0.14 | `ProstCodec` (`prost` feature); the `pb` modules of health and reflection; `compile_fds` in grpc-compio-build | Either prost is 1.0, or the prost-facing items sit behind a feature named for prost's version (`prost-0_14`), with the next prost added as a new feature beside it. grpc-compio-health and -reflection, whose messages are prost types, follow the same feature. |
+| `prost-build` | 0.14 | `Builder::compile_with_config`, `service_generator` in grpc-compio-build | The same as `prost`. |
+| `rustls` | 0.23 | `ServerTlsConfig::from_rustls`, `ClientTlsConfig::from_rustls` (`tls` feature) | The two constructors move behind a feature named for rustls's version (`rustls-0_23`); everything else in `tls` uses grpc-compio's own types. |
+| `futures-core` | 0.3 | `Stream`: streaming requests and responses, `serve_with_incoming` | Accepted as it is: `Stream` is the trait every async Rust crate shares, and futures-core 0.3 has had no breaking release since 2019. If a 0.4 or a `Stream` in std comes, it is adopted in a major release. |
+| `h2` | 0.4 | `From<h2::Error> for Status` and the reverse | Removed before 1.0: h2 is how grpc-compio speaks HTTP/2, not part of its API, and HTTP/3 calls don't use it. |
+| `socket2` | 0.6 | `ListenerOptions::configure(&socket2::Socket)` | Replaced by a std type (a borrowed file descriptor or socket) before 1.0, or moved behind a `socket2-0_6` feature. |
+| `compio-io` (compio) | 0.10 (0.19) | `transport::CompioIo`, the runtime | The one exception: compio is the runtime grpc-compio is built on. Until compio reaches 1.0, a new compio minor version is a grpc-compio minor version, called out in the release notes. |
+| `opentelemetry` | 0.33 | grpc-compio-otel only | Nothing for 1.0: grpc-compio-otel stays 0.x (see below). |
 
 ### 2. The behaviour is checked against the other implementations
 
