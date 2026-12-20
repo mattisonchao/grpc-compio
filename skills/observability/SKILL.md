@@ -73,6 +73,40 @@ let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///greete
   Each is a histogram recorded once per call, as it ends, with `grpc.method` and `grpc.target`. Without the OTel crate, a `GrpcService` wrapper gets the same numbers from `ClientStream::on_event` as `CallEvent::CallEnded { retry_stats }`.
 - **Per core.** Both types are `!Send`: build one per core.
 
+### Load-balancing and xDS client metrics (gRFC A78)
+
+Policies and the xDS client record outside calls, through one `OtelMetrics` shared by every core. Each metric is experimental, so off until enabled by name:
+
+```rust
+use std::sync::Arc;
+
+use grpc_compio_otel::OtelMetrics;
+
+let metrics = Arc::new(
+    OtelMetrics::builder()
+        .enable_metrics(["grpc.lb.pick_first.disconnections", "grpc.lb.wrr.rr_fallback"])
+        .optional_labels(["grpc.lb.locality"])
+        .build(&meter),
+);
+let endpoint = Endpoint::from_static("http://greeter:50051").metrics_recorder(metrics.clone());
+let xds = XdsClient::builder(bootstrap).metrics_recorder(metrics, "xds:///greeter").build();
+let client = GreeterClient::new(
+    OtelChannel::new(channel, &meter, "xds:///greeter").optional_labels(["grpc.lb.locality"]),
+);
+```
+
+| Metrics | Recorded by | Labels |
+|---|---|---|
+| `grpc.lb.pick_first.{disconnections, connection_attempts_succeeded, connection_attempts_failed}` | pick_first | `grpc.target` |
+| `grpc.lb.wrr.{rr_fallback, endpoint_weight_not_yet_usable, endpoint_weight_stale}`, `grpc.lb.wrr.endpoint_weights` (histogram) | weighted_round_robin, at each scheduler update | `grpc.target`, optional `grpc.lb.locality` |
+| `grpc.xds_client.{connected (gauge), server_failure, resource_updates_valid, resource_updates_invalid}` | the xDS client | `grpc.target`, `grpc.xds.server`, and `grpc.xds.resource_type` for updates |
+| `grpc.xds_client.resources` (gauge) | the xDS client | `grpc.target`, `grpc.xds.authority`, `grpc.xds.cache_state`, `grpc.xds.resource_type` |
+
+- **`grpc.target`** is the endpoint's `metrics_target`: by default the target given to `Channel::from_target`, else the endpoint's URI. Set it to `xds:///service` for an xDS channel, and give a server's xDS client `#server`.
+- **`grpc.lb.locality`** is `{region=.., zone=.., sub_zone=..}` under xDS, or empty. With `OtelChannel::optional_labels`, the attempt duration and size histograms carry it too.
+- **Gauges per core.** Each core's xDS client reports its own view; the gauge shows the latest.
+- **Other plugins.** Any `grpc_compio::metrics::MetricsRecorder` works; `grpc_compio::metrics::registry()` lists every metric with its unit and labels.
+
 ## Channelz and the admin services
 
 Channelz keeps live counters for servers, channels, subchannels and sockets, and serves them as the `grpc.channelz.v1.Channelz` service.
