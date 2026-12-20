@@ -956,3 +956,30 @@ fn the_management_server_channel_takes_the_child_channel_config() {
         fake.shutdown().await;
     });
 }
+
+#[test]
+fn a_malformed_server_uri_fails_its_calls_instead() {
+    rt::test(|| async {
+        let server = crate::bootstrap::ServerConfig::insecure("not a uri");
+        let children = ChildChannelConfig::new();
+        for config in [None, Some(&children)] {
+            let channel = channel_for(&server, config).expect("an insecure server needs no setup");
+            let mut request = grpc_compio::Request::new(());
+            request.set_timeout(Duration::from_secs(5));
+            let err = grpc_compio::client::Grpc::new(channel.clone())
+                .unary(
+                    request,
+                    "/test.Svc/Echo",
+                    grpc_compio::codec::ProstCodec::<(), ()>::default(),
+                )
+                .await
+                .unwrap_err();
+            // Nothing answers at the placeholder address.
+            assert!(
+                matches!(err.code(), Code::Unavailable | Code::DeadlineExceeded),
+                "{err:?}"
+            );
+            channel.close();
+        }
+    });
+}

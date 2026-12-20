@@ -1105,6 +1105,10 @@ fn a_policy_opens_child_channels_with_the_channels_child_config() {
             })
             // Configurators run in order; the component's URI still wins.
             .configure(|e| e.timeout(std::time::Duration::from_secs(30)));
+        assert!(
+            format!("{children:?}").contains("configurators: 2"),
+            "{children:?}"
+        );
         let feed = Feed::default();
         let channel = Channel::balanced(
             template()
