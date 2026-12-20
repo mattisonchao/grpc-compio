@@ -196,6 +196,31 @@ jobs:
           tool: cargo-deny@${{ env.DENY_TOOL }}
       - run: just deny
 
+  # The file-size budget (style/api.md, "File size"). Report-only until the
+  # big files are split (#29): the step's failure shows in the job but
+  # doesn't fail it, and ci-result doesn't need this job. Pull requests
+  # compare the allowlist with their base, pushes with the previous head.
+  file-size:
+    name: file size
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - name: just file-size
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A new branch's push has no previous head (all zeros).
+          case "${BASE}" in *[!0]*) ;; *) BASE= ;; esac
+          just file-size "${BASE}"
+
   sim:
     name: compio-sim, 64 seeds (${{ matrix.os }})
     needs: changes

@@ -14,6 +14,12 @@ They contain no implementation: no `impl` blocks, no functions, no structs or en
 
 The point: anyone opening a module file sees its API surface at a glance, and implementation changes never touch the files that define the API.
 
+## File size
+
+A Rust file stays within 500 lines, or 800 for a test file (one under a `tests/` directory or named `tests.rs`). Unit tests live in their own file (`#[cfg(test)] mod tests;`), not in an inline `mod tests { .. }`. `just file-size` checks both, without a build.
+
+Files over the budget today are listed in `scripts/dev/file-size-allowlist.txt` with their size as a ceiling. The list only shrinks: a listed file may not grow past its ceiling, and an entry goes once its file is back within budget. Until the existing big files are split (0.9, #29), the CI job reports problems without failing; after that it is strict and joins `just check`.
+
 ## Getters
 
 | Kind | Shape | Example |

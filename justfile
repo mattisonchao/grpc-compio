@@ -63,6 +63,14 @@ style:
 module-files:
     scripts/dev/module-files.sh
 
+# Check the file-size budget (style/api.md, "File size"): 500 lines per Rust
+# file, 800 per test file, no inline test modules, with a shrink-only
+# allowlist. With `base` (a revision), the allowlist also may not grow
+# compared with the base. No build. Not in `check` yet: it joins once the big
+# files are split (#29); until then the CI job only reports.
+file-size base="":
+    scripts/dev/file-size.sh {{base}}
+
 # Lint with the default features only.
 lint-default:
     cargo clippy --workspace --all-targets -- -D warnings
