@@ -360,3 +360,74 @@ fn system_root_certificates_are_the_os_trust_store() {
     });
     let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&pki.ca_file));
 }
+
+/// With xDS credentials on, a cluster without TLS leaves its endpoints to
+/// the channel's credentials.
+#[test]
+fn xds_credentials_leave_a_cluster_without_tls_alone() {
+    let pki = pki("plain");
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
+            let fake = Fake::serving(store_for(addr, cluster("c1"))).await;
+            let update = resolve(&fake, &pki, true).await;
+            assert_eq!(update.endpoints.len(), 1);
+            assert!(
+                update.endpoints[0]
+                    .attributes
+                    .get::<TransportSecurity>()
+                    .is_none()
+            );
+            fake.shutdown().await;
+        }
+    });
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&pki.ca_file));
+}
+
+/// A cluster's TLS stays across updates that leave it unchanged.
+#[test]
+fn a_cluster_tls_is_kept_across_updates() {
+    let pki = pki("kept");
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let store = store_for(
+                "127.0.0.1:1".parse().unwrap(),
+                tls_cluster("c1", Some("roots"), "spiffe://td/backend"),
+            );
+            let fake = Fake::serving(store.clone()).await;
+            let client = client(&fake, &pki.ca_file);
+            let mut resolver = XdsResolver::new(&client, "xds:///svc")
+                .unwrap()
+                .xds_credentials(true);
+            let first = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+            assert!(
+                first.endpoints[0]
+                    .attributes
+                    .get::<TransportSecurity>()
+                    .is_some()
+            );
+            store.set(
+                ResourceType::ClusterLoadAssignment,
+                "c1",
+                endpoints("c1", &["127.0.0.1:2"]),
+            );
+            let second = loop {
+                let u = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+                if u.endpoints[0].addresses[0].to_string() == "127.0.0.1:2" {
+                    break u;
+                }
+            };
+            assert!(
+                second.endpoints[0]
+                    .attributes
+                    .get::<TransportSecurity>()
+                    .is_some()
+            );
+            drop((resolver, client));
+            fake.shutdown().await;
+        }
+    });
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&pki.ca_file));
+}

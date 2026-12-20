@@ -31,10 +31,14 @@ fn targets() {
         let client = fake.client();
         assert!(XdsResolver::new(&client, "dns:///x").is_err());
         assert!(XdsResolver::new(&client, "xds:///").is_err());
+        let e = XdsResolver::new(&client, "xds://known").unwrap_err();
+        assert!(e.to_string().contains("no path after the authority"), "{e}");
         let e = XdsResolver::new(&client, "xds://nope/svc").unwrap_err();
         assert!(e.to_string().contains("not in the bootstrap"), "{e}");
         XdsResolver::new(&client, "xds:///svc").unwrap();
-        XdsResolver::new(&client, "xds://known/svc").unwrap();
+        let r = XdsResolver::new(&client, "xds://known/svc").unwrap();
+        assert_eq!(format!("{r:?}"), "XdsResolver { .. }");
+        drop(r);
         drop(client);
         fake.shutdown().await;
     });
@@ -313,6 +317,11 @@ fn rls_route_config() -> prost_types::Any {
 
 /// The route config with an RLS plugin whose lookup service is `lookup`.
 pub(super) fn rls_route_config_for(lookup: &str) -> prost_types::Any {
+    rls_route_config_with(super::rls::tests::spec_bytes(lookup))
+}
+
+/// The route config with an RLS plugin whose config is `config`.
+fn rls_route_config_with(config: Vec<u8>) -> prost_types::Any {
     use crate::pb::envoy::config::core::v3 as core_pb;
     use crate::pb::envoy::config::route::v3 as r;
     let route = |prefix: &str, spec: r::route_action::ClusterSpecifier| r::Route {
@@ -346,7 +355,7 @@ pub(super) fn rls_route_config_for(lookup: &str) -> prost_types::Any {
                 typed_config: Some(prost_types::Any {
                     type_url: "type.googleapis.com/grpc.lookup.v1.RouteLookupClusterSpecifier"
                         .into(),
-                    value: super::rls::tests::spec_bytes(lookup),
+                    value: config,
                 }),
             }),
             is_optional: false,
@@ -460,4 +469,115 @@ fn rls_targets_subscribed_at_call_time() {
         drop((resolver, client));
         fake.shutdown().await;
     });
+}
+
+/// An RLS plugin whose config cannot be decoded gets no cluster manager
+/// child; the clusters still do.
+#[test]
+fn an_unusable_rls_plugin_gets_no_child() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        store.set(L, "svc", listener("svc", "rc"));
+        store.set(R, "rc", rls_route_config_with(vec![0xff]));
+        store.set(C, "c1", cluster("c1"));
+        store.set(E, "c1", endpoints("c1", &["10.0.0.1:80"]));
+        let fake = Fake::serving(store.clone()).await;
+        let client = fake.client();
+        let mut resolver = XdsResolver::new(&client, "xds:///svc").unwrap();
+        let update = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+        assert_eq!(children_of(&update), ["cluster:c1"]);
+        drop((resolver, client));
+        fake.shutdown().await;
+    });
+}
+
+/// An RLS target that does not exist gets its error in place of a tree.
+#[test]
+fn a_missing_rls_target_is_an_error_tree() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        store.set(L, "svc", listener("svc", "rc"));
+        store.set(R, "rc", rls_route_config());
+        store.set(C, "c1", cluster("c1"));
+        store.set(E, "c1", endpoints("c1", &["10.0.0.1:80"]));
+        let fake = Fake::serving(store.clone()).await;
+        let client = fake.client();
+        let mut resolver = XdsResolver::new(&client, "xds:///svc").unwrap();
+        rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+
+        let dynamic = resolver.dynamic_clusters();
+        let _sub = dynamic.subscribe("missing");
+        let tree = loop {
+            let u = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+            let t = rls_child(&u)["childPolicy"][0]["cds_experimental"]["trees"]["missing"].clone();
+            if !t.is_null() {
+                break t;
+            }
+        };
+        let error = tree["error"].as_str().unwrap_or_default();
+        assert!(error.contains("does not exist"), "{tree}");
+
+        drop((_sub, resolver, client));
+        fake.shutdown().await;
+    });
+}
+
+/// Stateful session filters need a cookie and a call routed to a cluster;
+/// other filters add nothing but the cluster hold.
+#[test]
+fn session_filters_need_a_cookie_and_a_cluster() {
+    use grpc_compio::client::ConfigSelector;
+
+    use crate::config::XdsConfig;
+    use crate::config::dependencies::tests as deps;
+    use crate::resource::filter::SessionCookie;
+    use crate::resource::listener::{HttpFilter, HttpFilterConfig, RouteSource};
+    use crate::resource::route::ClusterTarget;
+    use crate::routing::RouteTable;
+
+    let mut l = (*deps::listener("l", RouteSource::Rds("rc".into()))).clone();
+    l.http_connection_manager.http_filters.splice(
+        0..0,
+        [
+            HttpFilter {
+                name: "no-cookie".into(),
+                config: HttpFilterConfig::StatefulSession(None),
+            },
+            HttpFilter {
+                name: "cookie".into(),
+                config: HttpFilterConfig::StatefulSession(Some(SessionCookie {
+                    name: "s".into(),
+                    path: String::new(),
+                    ttl: None,
+                })),
+            },
+        ],
+    );
+    let rc = deps::route_config(
+        "rc",
+        vec![(
+            &["*"],
+            vec![
+                deps::prefix_route("/rls/", deps::forward(ClusterTarget::Plugin("rls".into()))),
+                deps::prefix_route("/", deps::forward(ClusterTarget::Cluster("c".into()))),
+            ],
+        )],
+    );
+    let sel = XdsConfigSelector::new(
+        RouteTable::new(Rc::new(XdsConfig {
+            listener: Rc::new(l),
+            route_config: rc,
+            virtual_host: 0,
+            clusters: Default::default(),
+            dynamic_clusters: Default::default(),
+        })),
+        0,
+    );
+    let md = MetadataMap::new();
+    // To a cluster: the hold and the cookie's session filter.
+    assert_eq!(sel.select("/x/M", &md).unwrap().filters.len(), 2);
+    // To a plugin: the hold only.
+    assert_eq!(sel.select("/rls/M", &md).unwrap().filters.len(), 1);
+    let shown = format!("{sel:?}");
+    assert!(shown.starts_with("XdsConfigSelector { routes: "), "{shown}");
 }

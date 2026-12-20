@@ -153,4 +153,33 @@ pub(crate) mod tests {
                 .contains("no route_lookup_config")
         );
     }
+
+    /// Optional parts left out stay out; sub-second durations keep their
+    /// nanos; valid targets are listed.
+    #[test]
+    fn config_json_without_optional_parts() {
+        let bytes = rls_pb::RouteLookupClusterSpecifier {
+            route_lookup_config: Some(rls_pb::RouteLookupConfig {
+                grpc_keybuilders: vec![rls_pb::GrpcKeyBuilder::default()],
+                lookup_service: "rls:1".into(),
+                stale_age: Some(prost_types::Duration {
+                    seconds: 1,
+                    nanos: 500_000_000,
+                }),
+                valid_targets: vec!["a".into(), "b".into()],
+                ..Default::default()
+            }),
+        }
+        .encode_to_vec();
+        assert_eq!(
+            route_lookup_config_json(&bytes).unwrap(),
+            json!({
+                "grpcKeybuilders": [{"names": [], "headers": []}],
+                "lookupService": "rls:1",
+                "staleAge": "1.500000000s",
+                "cacheSizeBytes": "0",
+                "validTargets": ["a", "b"],
+            })
+        );
+    }
 }
