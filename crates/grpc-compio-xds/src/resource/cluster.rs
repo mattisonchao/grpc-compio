@@ -705,6 +705,7 @@ pub(crate) mod tests {
     fn ctx() -> DecodeContext {
         DecodeContext {
             certificate_providers: ["roots".to_owned(), "id".to_owned()].into(),
+            trusted_xds_server: false,
         }
     }
 

@@ -206,6 +206,7 @@ pub(crate) fn server_listener_any(listener: &listener_pb::Listener) -> prost_typ
 fn ctx() -> DecodeContext {
     DecodeContext {
         certificate_providers: ["id".to_owned(), "roots".to_owned()].into(),
+        trusted_xds_server: false,
     }
 }
 

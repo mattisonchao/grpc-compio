@@ -72,6 +72,10 @@ pub(crate) struct Config {
     /// Per server, in priority order: keep resources it stops sending
     /// (gRFC A53). Its length is the number of servers.
     pub(crate) ignore_resource_deletion: Vec<bool>,
+    /// Per server, in the same order: whether it is trusted (the
+    /// `trusted_xds_server` feature, gRFC A81), which lets its routes rewrite
+    /// authorities.
+    pub(crate) trusted_xds_server: Vec<bool>,
     /// How long a subscribed resource may stay unanswered before it is
     /// reported as not existing.
     pub(crate) does_not_exist_timeout: Duration,
@@ -127,6 +131,9 @@ struct Server {
     /// Per type: the last version accepted from this server, and the last
     /// nonce on the current stream.
     versions: BTreeMap<ResourceType, (String, String)>,
+    /// What validating this server's resources needs: the shared context,
+    /// and whether the server is trusted.
+    decode: DecodeContext,
 }
 
 impl Server {
@@ -203,11 +210,15 @@ pub(crate) struct AdsState {
 impl AdsState {
     pub(crate) fn new(config: Config) -> Self {
         let servers = (0..config.ignore_resource_deletion.len().max(1))
-            .map(|_| Server {
+            .map(|i| Server {
                 stream: StreamState::Idle,
                 node_sent: false,
                 backoff_next: config.backoff.initial,
                 versions: BTreeMap::new(),
+                decode: DecodeContext {
+                    trusted_xds_server: config.trusted_xds_server.get(i).copied().unwrap_or(false),
+                    ..config.decode.clone()
+                },
             })
             .collect();
         AdsState {
@@ -369,7 +380,7 @@ impl AdsState {
         let mut errors = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (i, any) in resp.resources.iter().enumerate() {
-            let (name, result) = match ty.decode(any, &self.config.decode) {
+            let (name, result) = match ty.decode(any, &self.servers[server].decode) {
                 Ok(r) => r,
                 Err(e) => {
                     errors.push(format!("resource {i}: {e}"));
@@ -679,6 +690,7 @@ mod tests {
                 ..Default::default()
             },
             ignore_resource_deletion: vec![ignore_resource_deletion],
+            trusted_xds_server: vec![false],
             does_not_exist_timeout: DNE,
             decode: DecodeContext::default(),
             backoff: BackoffConfig::default(),
@@ -1320,6 +1332,90 @@ mod tests {
         s.on_stream_closed(2, "closed", t0, MID);
         let (starts, _, sends, events) = started(&mut s);
         assert!(starts.is_empty() && sends.is_empty() && events.is_empty());
+    }
+
+    /// A route configuration `name` whose one route asks for
+    /// `auto_host_rewrite`.
+    fn rewriting_routes(name: &str) -> prost_types::Any {
+        use crate::pb::envoy::config::route::v3 as route_pb;
+        use route_pb::route_action::{ClusterSpecifier, HostRewriteSpecifier};
+        let route = route_pb::Route {
+            r#match: Some(route_pb::RouteMatch {
+                path_specifier: Some(route_pb::route_match::PathSpecifier::Prefix("/".into())),
+                ..Default::default()
+            }),
+            action: Some(route_pb::route::Action::Route(route_pb::RouteAction {
+                cluster_specifier: Some(ClusterSpecifier::Cluster("c".into())),
+                host_rewrite_specifier: Some(HostRewriteSpecifier::AutoHostRewrite(true)),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        any(
+            "envoy.config.route.v3.RouteConfiguration",
+            &route_pb::RouteConfiguration {
+                name: name.into(),
+                virtual_hosts: vec![route_pb::VirtualHost {
+                    name: "vh".into(),
+                    domains: vec!["*".into()],
+                    routes: vec![route],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        )
+    }
+
+    fn rewrites(e: &Event) -> bool {
+        use crate::resource::route::RouteAction;
+        let Event::Resource(r) = e else {
+            panic!("{e:?}")
+        };
+        let rc = r.downcast_ref::<RouteConfiguration>().expect("routes");
+        match &rc.virtual_hosts[0].routes[0].action {
+            RouteAction::Forward(f) => f.auto_host_rewrite,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn auto_host_rewrite_follows_the_trust_of_the_server_that_sent_it() {
+        // gRFC A81: trust is per server. The primary is not trusted, the
+        // fallback is.
+        let t0 = Instant::now();
+        let rds = ResourceType::RouteConfiguration;
+        let two = || {
+            let mut c = config(false);
+            c.ignore_resource_deletion = vec![false; 2];
+            c.trusted_xds_server = vec![false, true];
+            AdsState::new(c)
+        };
+        // From the primary: dropped.
+        let mut s = two();
+        s.watch(rds, "r1", 1, t0);
+        started(&mut s);
+        s.on_response(
+            1,
+            response(rds, "p1", "n1", vec![rewriting_routes("r1")]),
+            t0,
+        );
+        let (_, _, _, events) = started(&mut s);
+        assert!(!rewrites(&events[0].1), "an untrusted server can't rewrite");
+
+        // From the fallback, once the primary fails without answering: kept.
+        let mut s = two();
+        s.watch(rds, "r1", 1, t0);
+        started(&mut s);
+        s.on_stream_closed(1, "refused", t0, MID);
+        started(&mut s);
+        assert_eq!(s.active_server(), 1);
+        s.on_response(
+            2,
+            response(rds, "f1", "m1", vec![rewriting_routes("r1")]),
+            t0,
+        );
+        let (_, _, _, events) = started(&mut s);
+        assert!(rewrites(&events[0].1), "the trusted server can");
     }
 
     #[test]

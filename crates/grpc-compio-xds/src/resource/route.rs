@@ -169,6 +169,10 @@ pub enum PathMatch {
 /// What a route does with a call.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
+// Almost every route forwards, and a route is built once per configuration
+// and read in place, so boxing the forwarding action would only add an
+// indirection.
+#[allow(clippy::large_enum_variant)]
 pub enum RouteAction {
     /// Send it to a cluster.
     Forward(ForwardAction),
@@ -197,6 +201,10 @@ pub struct ForwardAction {
     pub filter_overrides: FilterOverrides,
     /// The per-filter overrides of each weighted cluster, by cluster.
     pub cluster_filter_overrides: BTreeMap<String, FilterOverrides>,
+    /// Whether calls name the `:authority` of the endpoint they go to, its
+    /// hostname from EDS: `auto_host_rewrite`, kept only from a server the
+    /// bootstrap trusts (`trusted_xds_server`, gRFC A81).
+    pub auto_host_rewrite: bool,
 }
 
 /// A route's destination.
@@ -338,7 +346,7 @@ pub(crate) fn decode(
 
 pub(crate) fn validate(
     rc: route_pb::RouteConfiguration,
-    _ctx: &DecodeContext,
+    ctx: &DecodeContext,
 ) -> VResult<RouteConfiguration> {
     let mut plugins = BTreeMap::new();
     let mut ignored_plugins = BTreeSet::new();
@@ -383,7 +391,10 @@ pub(crate) fn validate(
     let mut virtual_hosts = Vec::with_capacity(rc.virtual_hosts.len());
     for (i, vh) in rc.virtual_hosts.into_iter().enumerate() {
         let at = format!("virtual_hosts[{i}] {:?}", vh.name);
-        virtual_hosts.push(validate_vhost(vh, &plugins, &ignored_plugins).map_err(|e| e.at(at))?);
+        virtual_hosts.push(
+            validate_vhost(vh, &plugins, &ignored_plugins, ctx.trusted_xds_server)
+                .map_err(|e| e.at(at))?,
+        );
     }
     Ok(RouteConfiguration {
         name: rc.name,
@@ -396,6 +407,7 @@ fn validate_vhost(
     vh: route_pb::VirtualHost,
     plugins: &BTreeMap<String, ClusterSpecifierPlugin>,
     ignored_plugins: &BTreeSet<String>,
+    trusted: bool,
 ) -> VResult<VirtualHost> {
     for d in &vh.domains {
         validate_domain(d)?;
@@ -409,7 +421,7 @@ fn validate_vhost(
         .map_err(|e| e.at("retry_policy"))?;
     let mut routes = Vec::with_capacity(vh.routes.len());
     for (i, r) in vh.routes.iter().enumerate() {
-        let route = validate_route(r, retry_policy.as_ref(), plugins, ignored_plugins)
+        let route = validate_route(r, retry_policy.as_ref(), plugins, ignored_plugins, trusted)
             .map_err(|e| e.at(format!("routes[{i}]")))?;
         routes.extend(route);
     }
@@ -429,6 +441,7 @@ fn validate_route(
     vhost_retry: Option<&RetryPolicy>,
     plugins: &BTreeMap<String, ClusterSpecifierPlugin>,
     ignored_plugins: &BTreeSet<String>,
+    trusted: bool,
 ) -> VResult<Option<Route>> {
     use route_pb::route::Action;
     use route_pb::route_match::PathSpecifier;
@@ -474,6 +487,7 @@ fn validate_route(
         {
             Some(mut a) => {
                 a.filter_overrides = filter_overrides.clone();
+                a.auto_host_rewrite = trusted && auto_host_rewrite(r);
                 RouteAction::Forward(a)
             }
             None => return Ok(None),
@@ -625,7 +639,21 @@ fn validate_action(
         hash_policies,
         filter_overrides: FilterOverrides::new(),
         cluster_filter_overrides: cluster_overrides,
+        auto_host_rewrite: false,
     }))
+}
+
+/// Whether a route's action asks for `auto_host_rewrite`.
+fn auto_host_rewrite(r: &route_pb::Route) -> bool {
+    use route_pb::route::Action;
+    use route_pb::route_action::HostRewriteSpecifier;
+    matches!(
+        &r.action,
+        Some(Action::Route(route_pb::RouteAction {
+            host_rewrite_specifier: Some(HostRewriteSpecifier::AutoHostRewrite(b)),
+            ..
+        })) if *b
+    )
 }
 
 fn validate_retry(p: &route_pb::RetryPolicy) -> VResult<RetryPolicy> {
@@ -737,6 +765,45 @@ mod tests {
             RouteAction::Forward(f) => f,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A route to `c` whose action sets `auto_host_rewrite` to `rewrite`, or
+    /// leaves it unset.
+    fn rewriting_route(rewrite: Option<bool>) -> route_pb::RouteConfiguration {
+        use route_pb::route_action::HostRewriteSpecifier;
+        let mut r = route_to("c");
+        if let (Some(Action::Route(a)), Some(rewrite)) = (&mut r.action, rewrite) {
+            a.host_rewrite_specifier = Some(HostRewriteSpecifier::AutoHostRewrite(rewrite));
+        }
+        rc_with(vec![r])
+    }
+
+    /// Whether the only route of `rc` rewrites authorities, decoded from a
+    /// server that is `trusted` or not.
+    fn rewrites(rc: route_pb::RouteConfiguration, trusted: bool) -> bool {
+        let ctx = DecodeContext {
+            trusted_xds_server: trusted,
+            ..DecodeContext::default()
+        };
+        let bytes = prost::Message::encode_to_vec(&rc);
+        let (_, r) = decode(&bytes, &ctx).unwrap();
+        forward(only_route(&r.unwrap())).auto_host_rewrite
+    }
+
+    #[test]
+    fn auto_host_rewrite_is_kept_only_from_a_trusted_server() {
+        // gRFC A81: the field is read only when the server is trusted.
+        assert!(rewrites(rewriting_route(Some(true)), true));
+        assert!(!rewrites(rewriting_route(Some(true)), false));
+        assert!(!rewrites(rewriting_route(Some(false)), true));
+        assert!(!rewrites(rewriting_route(None), true));
+        // Other host rewrites are ignored, as gRPC does.
+        let mut rc = rewriting_route(None);
+        if let Some(Action::Route(a)) = &mut rc.virtual_hosts[0].routes[0].action {
+            a.host_rewrite_specifier =
+                Some(route_pb::route_action::HostRewriteSpecifier::HostRewriteLiteral("x".into()));
+        }
+        assert!(!rewrites(rc, true));
     }
 
     #[test]

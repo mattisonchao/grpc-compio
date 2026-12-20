@@ -134,6 +134,14 @@ impl ServerConfig {
     pub fn ignore_resource_deletion(&self) -> bool {
         self.has_feature(FEATURE_IGNORE_RESOURCE_DELETION)
     }
+
+    /// Whether this server is trusted ([gRFC A81]): its routes may rewrite
+    /// calls' authority (`auto_host_rewrite`).
+    ///
+    /// [gRFC A81]: https://github.com/grpc/proposal/blob/master/A81-xds-authority-rewriting.md
+    pub fn trusted_xds_server(&self) -> bool {
+        self.has_feature(FEATURE_TRUSTED_XDS_SERVER)
+    }
 }
 
 /// Channel credentials for a management server.
@@ -591,7 +599,8 @@ mod tests {
                 {"server_uri": "a:1",
                  "channel_creds": [{"type": "google_default"}, {"type": "insecure", "config": {}}],
                  "server_features": ["xds_v3", "ignore_resource_deletion", 7]},
-                {"server_uri": "b:2", "channel_creds": [{"type": "insecure"}]}
+                {"server_uri": "b:2", "channel_creds": [{"type": "insecure"}],
+                 "server_features": ["trusted_xds_server"]}
             ],
             "node": {
                 "id": "n1", "cluster": "c1",
@@ -619,6 +628,8 @@ mod tests {
         assert!(b.servers[0].ignore_resource_deletion());
         assert!(b.servers[0].has_feature("xds_v3"));
         assert!(!b.servers[1].ignore_resource_deletion());
+        assert!(!b.servers[0].trusted_xds_server());
+        assert!(b.servers[1].trusted_xds_server());
         assert_eq!(b.node.id, "n1");
         assert_eq!(b.node.cluster, "c1");
         assert_eq!(

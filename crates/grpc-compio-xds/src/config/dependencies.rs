@@ -475,6 +475,7 @@ pub(crate) mod tests {
             hash_policies: vec![],
             filter_overrides: Default::default(),
             cluster_filter_overrides: Default::default(),
+            auto_host_rewrite: false,
         })
     }
 

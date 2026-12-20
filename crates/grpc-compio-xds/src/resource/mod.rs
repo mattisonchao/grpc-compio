@@ -66,6 +66,10 @@ pub(crate) use bail;
 pub(crate) struct DecodeContext {
     /// The certificate provider instances the bootstrap defines.
     pub(crate) certificate_providers: BTreeSet<String>,
+    /// Whether the server that sent the resource is trusted (the
+    /// `trusted_xds_server` feature): only then do routes keep
+    /// `auto_host_rewrite` (gRFC A81).
+    pub(crate) trusted_xds_server: bool,
 }
 
 /// The kinds of resource this client understands.
