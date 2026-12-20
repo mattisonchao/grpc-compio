@@ -5,7 +5,6 @@ use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, Error as TlsError, SignatureScheme};
@@ -150,7 +149,7 @@ impl ServerNameCheck for SanMatchers {
 
 /// rustls's web PKI verification, with the host name check replaced.
 pub(crate) struct NameCheckVerifier {
-    inner: Arc<WebPkiServerVerifier>,
+    inner: Arc<dyn ServerCertVerifier>,
     check: Arc<dyn ServerNameCheck>,
 }
 
@@ -161,7 +160,7 @@ impl fmt::Debug for NameCheckVerifier {
 }
 
 impl NameCheckVerifier {
-    pub(crate) fn new(inner: Arc<WebPkiServerVerifier>, check: Arc<dyn ServerNameCheck>) -> Self {
+    pub(crate) fn new(inner: Arc<dyn ServerCertVerifier>, check: Arc<dyn ServerNameCheck>) -> Self {
         NameCheckVerifier { inner, check }
     }
 }

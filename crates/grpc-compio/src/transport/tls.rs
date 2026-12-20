@@ -29,19 +29,25 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::Error;
 
+mod crl;
 mod key_log;
 mod reload;
 #[cfg(feature = "client")]
 mod roots;
+mod spiffe;
 pub(crate) mod telemetry;
 #[cfg(feature = "client")]
 mod verify;
 
+pub use crl::{
+    Crl, CrlProvider, DirectoryCrlProvider, DirectoryCrlProviderBuilder, StaticCrlProvider,
+};
 use key_log::KeyLogTo;
 use reload::Reloading;
 pub use reload::{
     CertificateProvider, CertificateStore, KeyMaterial, PemFileWatcher, PemFileWatcherBuilder,
 };
+pub use spiffe::SpiffeBundleMap;
 #[cfg(feature = "client")]
 pub use verify::{SanMatchers, ServerNameCheck, SubjectAltNames};
 
@@ -53,6 +59,32 @@ impl fmt::Debug for Provider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("CertificateProvider")
     }
+}
+
+/// A CRL provider, in a config that is `Debug` and `Clone`.
+#[derive(Clone)]
+struct Crls(Arc<dyn CrlProvider>);
+
+impl fmt::Debug for Crls {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CrlProvider")
+    }
+}
+
+/// The webpki verifier of a server's certificate against `roots`, checking
+/// `crls` as gRFC A69 does: the whole chain, and a certificate whose
+/// issuer has no CRL passes.
+#[cfg(feature = "client")]
+fn server_verifier(
+    roots: Arc<RootCertStore>,
+    crls: &[Crl],
+    provider: Arc<rustls::crypto::CryptoProvider>,
+) -> Result<Arc<rustls::client::WebPkiServerVerifier>, Error> {
+    rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider)
+        .with_crls(crls.iter().map(|crl| crl.der().clone()))
+        .allow_unknown_revocation_status()
+        .build()
+        .map_err(tls_error)
 }
 
 /// A rustls config: fixed, or rebuilt when a provider's material changes.
@@ -221,6 +253,8 @@ pub struct ServerTlsConfig {
     client_auth_optional: bool,
     timeout: Option<Duration>,
     provider: Option<Provider>,
+    crls: Option<Crls>,
+    spiffe: Option<SpiffeBundleMap>,
     key_log: Option<KeyLogTo>,
     rustls: Option<Arc<ServerConfig>>,
 }
@@ -320,6 +354,35 @@ impl ServerTlsConfig {
         self
     }
 
+    /// Checks client certificates against the CRLs of `provider` (gRFC
+    /// A69; gRPC C++'s `TlsCredentialsOptions::set_crl_provider`), which can
+    /// change at runtime as [`certificate_provider`](Self::certificate_provider)
+    /// material does.
+    ///
+    /// The whole chain is checked, not only the leaf. A revoked certificate
+    /// fails the handshake. A certificate whose issuer has no CRL passes:
+    /// gRFC A69 fails open on an unknown revocation status, as gRPC C++, and
+    /// there is no option to fail closed. A CRL past its next update is
+    /// still used. A CRL whose signature doesn't verify fails the handshakes
+    /// of the certificates its issuer signed. Only applies with client
+    /// certificates ([`client_ca_root`](Self::client_ca_root) or a
+    /// [`spiffe_bundle_map`](Self::spiffe_bundle_map)).
+    pub fn crl_provider(mut self, provider: Arc<dyn CrlProvider>) -> Self {
+        self.crls = Some(Crls(provider));
+        self
+    }
+
+    /// Verifies client certificates by their SPIFFE ID against `map`
+    /// (gRFC A87), in place of [`client_ca_root`](Self::client_ca_root): see
+    /// [`SpiffeBundleMap`]. Clients must send a certificate unless
+    /// [`client_auth_optional`](Self::client_auth_optional). A
+    /// [`certificate_provider`](Self::certificate_provider) whose material
+    /// has a bundle map replaces this one.
+    pub fn spiffe_bundle_map(mut self, map: SpiffeBundleMap) -> Self {
+        self.spiffe = Some(map);
+        self
+    }
+
     /// Logs each connection's TLS secrets to the file the `SSLKEYLOGFILE`
     /// environment variable names, if it is set when the config is built:
     /// for decrypting captured traffic with Wireshark while debugging. Off by
@@ -360,10 +423,13 @@ impl ServerTlsConfig {
                 || self.client_ca_root.is_some()
                 || self.client_auth_optional
                 || self.provider.is_some()
+                || self.crls.is_some()
+                || self.spiffe.is_some()
             {
                 return Err(tls_error(
                     "a rustls server config replaces identity, client_ca_root, \
-                     client_auth_optional and certificate_provider",
+                     client_auth_optional, certificate_provider, crl_provider \
+                     and spiffe_bundle_map",
                 ));
             }
             let mut config = ServerConfig::clone(config);
@@ -376,28 +442,23 @@ impl ServerTlsConfig {
                 timeout: self.timeout.unwrap_or(DEFAULT_HANDSHAKE_TIMEOUT),
             });
         }
-        let source = match &self.provider {
-            None => Source::Fixed(Arc::new(self.rustls(
-                self.identity.as_ref(),
-                self.client_ca_root.as_ref(),
+        let source = if self.provider.is_none() && self.crls.is_none() {
+            Source::Fixed(Arc::new(self.rustls(
+                &KeyMaterial::default(),
+                &[],
                 key_log.as_ref(),
-            )?)),
-            Some(Provider(provider)) => {
-                let settings = ServerTlsConfig {
-                    provider: None,
-                    ..self.clone()
-                };
-                Source::Reloading(Arc::new(Reloading::new(
-                    provider.clone(),
-                    move |material| {
-                        settings.rustls(
-                            material.identity().or(settings.identity.as_ref()),
-                            material.roots().or(settings.client_ca_root.as_ref()),
-                            key_log.as_ref(),
-                        )
-                    },
-                )?))
-            }
+            )?))
+        } else {
+            let settings = ServerTlsConfig {
+                provider: None,
+                crls: None,
+                ..self.clone()
+            };
+            Source::Reloading(Arc::new(Reloading::new(
+                self.provider.as_ref().map(|p| p.0.clone()),
+                self.crls.as_ref().map(|c| c.0.clone()),
+                move |material, crls| settings.rustls(material, crls, key_log.as_ref()),
+            )?))
         };
         Ok(ServerTls {
             source,
@@ -405,25 +466,36 @@ impl ServerTlsConfig {
         })
     }
 
-    /// The rustls config with `identity`, verifying clients against
-    /// `client_ca` when there is one.
+    /// The rustls config with the provider's `material` (what it leaves out
+    /// coming from these settings), checking client certificates against
+    /// `crls`.
     fn rustls(
         &self,
-        identity: Option<&Identity>,
-        client_ca: Option<&Certificate>,
+        material: &KeyMaterial,
+        crls: &[Crl],
         key_log: Option<&Arc<dyn KeyLog>>,
     ) -> Result<ServerConfig, Error> {
-        let identity = identity.ok_or_else(|| tls_error("a server needs an identity"))?;
+        let identity = material
+            .identity()
+            .or(self.identity.as_ref())
+            .ok_or_else(|| tls_error("a server needs an identity"))?;
         let (certs, key) = identity.parse()?;
         let provider = provider();
         let builder = ServerConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .map_err(tls_error)?;
-        let builder = match client_ca {
-            None => builder.with_no_client_auth(),
-            Some(ca) => {
+        let spiffe = material.spiffe_bundle_map().or(self.spiffe.as_ref());
+        let client_ca = material.roots().or(self.client_ca_root.as_ref());
+        let builder = match (spiffe, client_ca) {
+            (Some(map), _) => builder.with_client_cert_verifier(Arc::new(
+                spiffe::SpiffeClientVerifier::new(map, crls, self.client_auth_optional, provider)?,
+            )),
+            (None, None) => builder.with_no_client_auth(),
+            (None, Some(ca)) => {
                 let verifier =
-                    WebPkiClientVerifier::builder_with_provider(Arc::new(ca.roots()?), provider);
+                    WebPkiClientVerifier::builder_with_provider(Arc::new(ca.roots()?), provider)
+                        .with_crls(crls.iter().map(|crl| crl.der().clone()))
+                        .allow_unknown_revocation_status();
                 let verifier = if self.client_auth_optional {
                     verifier.allow_unauthenticated()
                 } else {
@@ -656,6 +728,8 @@ pub struct ClientTlsConfig {
     identity: Option<Identity>,
     provider: Option<Provider>,
     name_check: Option<NameCheck>,
+    crls: Option<Crls>,
+    spiffe: Option<SpiffeBundleMap>,
     assume_http2: bool,
     rustls: Option<Arc<ClientConfig>>,
     /// `send_sni(false)`.
@@ -940,6 +1014,29 @@ impl ClientTlsConfig {
         self
     }
 
+    /// Checks the server's certificate against the CRLs of `provider`
+    /// (gRFC A69), which can change at runtime. As
+    /// [`ServerTlsConfig::crl_provider`]: the whole chain is checked, a
+    /// revoked certificate fails the dial, and a certificate whose issuer
+    /// has no CRL passes (A69 fails open, as gRPC C++).
+    pub fn crl_provider(mut self, provider: Arc<dyn CrlProvider>) -> Self {
+        self.crls = Some(Crls(provider));
+        self
+    }
+
+    /// Verifies the server's certificate by its SPIFFE ID against `map`
+    /// (gRFC A87), in place of every other root: see [`SpiffeBundleMap`].
+    /// The host name (or [`domain_name`](Self::domain_name)) is still
+    /// checked against the certificate, as in gRPC C++; an SVID usually
+    /// carries only its SPIFFE ID, so pair this with a
+    /// [`server_name_check`](Self::server_name_check) that accepts it. A
+    /// [`certificate_provider`](Self::certificate_provider) whose material
+    /// has a bundle map replaces this one.
+    pub fn spiffe_bundle_map(mut self, map: SpiffeBundleMap) -> Self {
+        self.spiffe = Some(map);
+        self
+    }
+
     /// The settings for dialing `host`.
     pub(crate) fn build(&self, host: &str) -> Result<ClientTls, Error> {
         TransportSecurity::new(self.clone())?.for_host(host)
@@ -961,11 +1058,14 @@ impl ClientTlsConfig {
                 || self.identity.is_some()
                 || self.provider.is_some()
                 || self.name_check.is_some()
+                || self.crls.is_some()
+                || self.spiffe.is_some()
             {
                 return Err(tls_error(
                     "a rustls client config replaces ca_certificate, native_roots, \
                      with_webpki_roots, default_roots, identity, \
-                     certificate_provider and server_name_check",
+                     certificate_provider, server_name_check, crl_provider \
+                     and spiffe_bundle_map",
                 ));
             }
             let mut config = ClientConfig::clone(config);
@@ -978,39 +1078,28 @@ impl ClientTlsConfig {
             }
             return Ok(Source::Fixed(Arc::new(config)));
         }
-        Ok(match &self.provider {
-            None => Source::Fixed(Arc::new(self.rustls(
-                None,
-                self.identity.as_ref(),
+        if self.provider.is_none() && self.crls.is_none() {
+            return Ok(Source::Fixed(Arc::new(self.rustls(
+                &KeyMaterial::default(),
+                &[],
                 key_log.as_ref(),
-            )?)),
-            Some(Provider(provider)) => {
-                let settings = ClientTlsConfig {
-                    provider: None,
-                    ..self.clone()
-                };
-                Source::Reloading(Arc::new(Reloading::new(
-                    provider.clone(),
-                    move |material| {
-                        settings.rustls(
-                            material.roots(),
-                            material.identity().or(settings.identity.as_ref()),
-                            key_log.as_ref(),
-                        )
-                    },
-                )?))
-            }
-        })
+            )?)));
+        }
+        let settings = ClientTlsConfig {
+            provider: None,
+            crls: None,
+            ..self.clone()
+        };
+        Ok(Source::Reloading(Arc::new(Reloading::new(
+            self.provider.as_ref().map(|p| p.0.clone()),
+            self.crls.as_ref().map(|c| c.0.clone()),
+            move |material, crls| settings.rustls(material, crls, key_log.as_ref()),
+        )?)))
     }
 
-    /// The rustls config trusting the configured roots and `more_roots` (or
-    /// the default roots, given none), and presenting `identity`.
-    fn rustls(
-        &self,
-        more_roots: Option<&Certificate>,
-        identity: Option<&Identity>,
-        key_log: Option<&Arc<dyn KeyLog>>,
-    ) -> Result<ClientConfig, Error> {
+    /// The roots to trust: the configured roots and `more_roots` (or the
+    /// default roots, given none).
+    fn roots(&self, more_roots: Option<&Certificate>) -> Result<RootCertStore, Error> {
         let mut roots = RootCertStore::empty();
         for ca in self.cas.iter().chain(more_roots) {
             roots.roots.extend(ca.roots()?.roots);
@@ -1057,26 +1146,43 @@ impl ClientTlsConfig {
                 tried.join("; ")
             )));
         }
-        let builder = ClientConfig::builder_with_provider(provider())
-            .with_safe_default_protocol_versions()
-            .map_err(tls_error)?;
-        let builder = match &self.name_check {
-            None => builder.with_root_certificates(roots),
+        Ok(roots)
+    }
+
+    /// The rustls config with the provider's `material` (what it leaves out
+    /// coming from these settings), checking the server against `crls`.
+    fn rustls(
+        &self,
+        material: &KeyMaterial,
+        crls: &[Crl],
+        key_log: Option<&Arc<dyn KeyLog>>,
+    ) -> Result<ClientConfig, Error> {
+        let provider = provider();
+        let verifier: Arc<dyn rustls::client::danger::ServerCertVerifier> =
+            match material.spiffe_bundle_map().or(self.spiffe.as_ref()) {
+                Some(map) => Arc::new(spiffe::SpiffeServerVerifier::new(
+                    map,
+                    crls,
+                    provider.clone(),
+                )?),
+                None => server_verifier(
+                    Arc::new(self.roots(material.roots())?),
+                    crls,
+                    provider.clone(),
+                )?,
+            };
+        let verifier: Arc<dyn rustls::client::danger::ServerCertVerifier> = match &self.name_check {
+            None => verifier,
             Some(NameCheck(check)) => {
-                let webpki = rustls::client::WebPkiServerVerifier::builder_with_provider(
-                    Arc::new(roots),
-                    provider(),
-                )
-                .build()
-                .map_err(tls_error)?;
-                builder
-                    .dangerous()
-                    .with_custom_certificate_verifier(Arc::new(verify::NameCheckVerifier::new(
-                        webpki,
-                        check.clone(),
-                    )))
+                Arc::new(verify::NameCheckVerifier::new(verifier, check.clone()))
             }
         };
+        let builder = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(tls_error)?
+            .dangerous()
+            .with_custom_certificate_verifier(verifier);
+        let identity = material.identity().or(self.identity.as_ref());
         let mut config = match identity {
             None => builder.with_no_client_auth(),
             Some(identity) => {

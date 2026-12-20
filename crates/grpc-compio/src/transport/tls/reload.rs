@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use rustls::sign::CertifiedKey;
 
+use super::crl::{Crl, CrlProvider};
+use super::spiffe::SpiffeBundleMap;
 use super::{Certificate, Error, Identity, provider, tls_error};
 use crate::rt;
 
@@ -21,6 +23,7 @@ use crate::rt;
 pub struct KeyMaterial {
     identity: Option<Identity>,
     roots: Option<Certificate>,
+    spiffe: Option<SpiffeBundleMap>,
 }
 
 impl KeyMaterial {
@@ -49,6 +52,19 @@ impl KeyMaterial {
     /// The CA certificates, if any.
     pub fn roots(&self) -> Option<&Certificate> {
         self.roots.as_ref()
+    }
+
+    /// This material with a SPIFFE trust bundle map (gRFC A87), which
+    /// replaces the roots: the peer is verified against the bundle of its
+    /// SPIFFE ID's trust domain (see [`SpiffeBundleMap`]).
+    pub fn with_spiffe_bundle_map(mut self, map: SpiffeBundleMap) -> Self {
+        self.spiffe = Some(map);
+        self
+    }
+
+    /// The SPIFFE trust bundle map, if any.
+    pub fn spiffe_bundle_map(&self) -> Option<&SpiffeBundleMap> {
+        self.spiffe.as_ref()
     }
 
     /// Checks that everything parses and the key belongs to the
@@ -198,6 +214,7 @@ impl fmt::Debug for PemFileWatcher {
 struct Files {
     identity: Option<(PathBuf, PathBuf)>,
     roots: Option<PathBuf>,
+    spiffe: Option<PathBuf>,
 }
 
 /// The bytes of the files, as last read.
@@ -205,6 +222,7 @@ struct Files {
 struct Contents {
     identity: Option<(Vec<u8>, Vec<u8>)>,
     roots: Option<Vec<u8>>,
+    spiffe: Option<Vec<u8>>,
 }
 
 struct WatchState {
@@ -248,6 +266,13 @@ impl PemFileWatcherBuilder {
         self
     }
 
+    /// Watches a SPIFFE trust bundle map's JSON file (gRFC A87), which
+    /// replaces the roots: see [`SpiffeBundleMap`].
+    pub fn spiffe_bundle_map(mut self, path: impl AsRef<Path>) -> Self {
+        self.files.spiffe = Some(path.as_ref().to_owned());
+        self
+    }
+
     /// How often, at most, to look at the files again. Default one hour.
     pub fn refresh_interval(mut self, interval: Duration) -> Self {
         self.interval = interval;
@@ -261,11 +286,16 @@ impl PemFileWatcherBuilder {
     /// [`Error::Tls`] when a file can't be read, the material doesn't check
     /// out, or no file was named.
     pub fn build(self) -> Result<PemFileWatcher, Error> {
-        if self.files.identity.is_none() && self.files.roots.is_none() {
-            return Err(tls_error("a PEM file watcher needs an identity or roots"));
+        if self.files.identity.is_none()
+            && self.files.roots.is_none()
+            && self.files.spiffe.is_none()
+        {
+            return Err(tls_error(
+                "a PEM file watcher needs an identity, roots or a SPIFFE bundle map",
+            ));
         }
         let read = read(&self.files)?;
-        let material = material_of(&read);
+        let material = material_of(&read)?;
         material.check()?;
         Ok(PemFileWatcher {
             files: self.files,
@@ -290,21 +320,28 @@ fn read(files: &Files) -> Result<Contents, Error> {
         None => None,
         Some((cert, key)) => Some((read_file(cert)?, read_file(key)?)),
     };
-    let roots = match &files.roots {
-        None => None,
-        Some(roots) => Some(read_file(roots)?),
-    };
-    Ok(Contents { identity, roots })
+    let roots = files.roots.as_deref().map(read_file).transpose()?;
+    let spiffe = files.spiffe.as_deref().map(read_file).transpose()?;
+    Ok(Contents {
+        identity,
+        roots,
+        spiffe,
+    })
 }
 
-fn material_of(read: &Contents) -> KeyMaterial {
-    KeyMaterial {
+fn material_of(read: &Contents) -> Result<KeyMaterial, Error> {
+    Ok(KeyMaterial {
         identity: read
             .identity
             .as_ref()
             .map(|(cert, key)| Identity::from_pem(cert, key)),
         roots: read.roots.as_ref().map(Certificate::from_pem),
-    }
+        spiffe: read
+            .spiffe
+            .as_ref()
+            .map(SpiffeBundleMap::from_json)
+            .transpose()?,
+    })
 }
 
 impl PemFileWatcher {
@@ -325,7 +362,7 @@ impl PemFileWatcher {
         if read == state.read {
             return Ok(false);
         }
-        let material = material_of(&read);
+        let material = material_of(&read)?;
         material.check()?;
         state.read = read;
         state.current = Arc::new(material);
@@ -355,15 +392,26 @@ impl CertificateProvider for PemFileWatcher {
     }
 }
 
-/// Builds a TLS config from key material.
-type Build<C> = Box<dyn Fn(&KeyMaterial) -> Result<C, Error> + Send + Sync>;
+/// Builds a TLS config from key material and CRLs.
+type Build<C> = Box<dyn Fn(&KeyMaterial, &[Crl]) -> Result<C, Error> + Send + Sync>;
 
-/// A TLS config built from a provider's material, rebuilt when the
-/// material changes.
+/// What a config was last built from.
+struct Built<C> {
+    material: Arc<KeyMaterial>,
+    crls: Arc<[Crl]>,
+    config: Arc<C>,
+}
+
+/// A TLS config built from a certificate provider's material and a CRL
+/// provider's CRLs, rebuilt when either changes.
 pub(crate) struct Reloading<C> {
-    provider: Arc<dyn CertificateProvider>,
+    certs: Option<Arc<dyn CertificateProvider>>,
+    crls: Option<Arc<dyn CrlProvider>>,
+    /// What stands in for a provider that isn't there.
+    no_material: Arc<KeyMaterial>,
+    no_crls: Arc<[Crl]>,
     build: Build<C>,
-    current: Mutex<(Arc<KeyMaterial>, Arc<C>)>,
+    current: Mutex<Built<C>>,
 }
 
 impl<C> fmt::Debug for Reloading<C> {
@@ -373,37 +421,64 @@ impl<C> fmt::Debug for Reloading<C> {
 }
 
 impl<C> Reloading<C> {
-    /// Builds the first config from the provider's material.
+    /// Builds the first config from the providers' current material and
+    /// CRLs.
     ///
     /// # Errors
     ///
-    /// When `build` fails on it.
+    /// When `build` fails on them.
     pub(crate) fn new(
-        provider: Arc<dyn CertificateProvider>,
-        build: impl Fn(&KeyMaterial) -> Result<C, Error> + Send + Sync + 'static,
+        certs: Option<Arc<dyn CertificateProvider>>,
+        crls: Option<Arc<dyn CrlProvider>>,
+        build: impl Fn(&KeyMaterial, &[Crl]) -> Result<C, Error> + Send + Sync + 'static,
     ) -> Result<Self, Error> {
-        let material = provider.material();
-        let config = Arc::new(build(&material)?);
+        let no_material = Arc::new(KeyMaterial::default());
+        let no_crls: Arc<[Crl]> = Arc::from([]);
+        let material = certs
+            .as_ref()
+            .map_or_else(|| no_material.clone(), |c| c.material());
+        let current_crls = crls.as_ref().map_or_else(|| no_crls.clone(), |c| c.crls());
+        let config = Arc::new(build(&material, &current_crls)?);
         Ok(Reloading {
-            provider,
+            certs,
+            crls,
+            no_material,
+            no_crls,
             build: Box::new(build),
-            current: Mutex::new((material, config)),
+            current: Mutex::new(Built {
+                material,
+                crls: current_crls,
+                config,
+            }),
         })
+    }
+
+    fn inputs(&self) -> (Arc<KeyMaterial>, Arc<[Crl]>) {
+        let material = match &self.certs {
+            Some(certs) => certs.material(),
+            None => self.no_material.clone(),
+        };
+        let crls = match &self.crls {
+            Some(crls) => crls.crls(),
+            None => self.no_crls.clone(),
+        };
+        (material, crls)
     }
 
     /// The config for a new handshake.
     pub(crate) fn current(&self) -> Arc<C> {
-        let material = self.provider.material();
+        let (material, crls) = self.inputs();
         let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
-        if !Arc::ptr_eq(&material, &current.0) {
-            match (self.build)(&material) {
-                Ok(config) => current.1 = Arc::new(config),
+        if !Arc::ptr_eq(&material, &current.material) || !Arc::ptr_eq(&crls, &current.crls) {
+            match (self.build)(&material, &crls) {
+                Ok(config) => current.config = Arc::new(config),
                 Err(error) => tracing::warn!(%error, "kept the TLS config in use"),
             }
-            // Not again for the same material.
-            current.0 = material;
+            // Not again for the same inputs.
+            current.material = material;
+            current.crls = crls;
         }
-        current.1.clone()
+        current.config.clone()
     }
 }
 
