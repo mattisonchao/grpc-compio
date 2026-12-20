@@ -372,7 +372,7 @@ impl TcpStream {
     }
 
     /// The zero-copy threshold the connection was made with.
-    #[cfg(all(feature = "server", not(compio_sim)))]
+    #[cfg(feature = "server")]
     pub(crate) fn tx_zerocopy(&self) -> Option<usize> {
         self.tx_zerocopy
     }

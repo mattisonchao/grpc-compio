@@ -205,7 +205,7 @@ where
     }
 
     /// The socket underneath.
-    #[cfg(all(feature = "server", not(compio_sim)))]
+    #[cfg(feature = "server")]
     pub(crate) fn socket(&self) -> &S {
         match self {
             SocketIo::Pooled(io) => &io.socket,
