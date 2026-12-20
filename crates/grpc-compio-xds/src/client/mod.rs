@@ -45,5 +45,7 @@ mod driver;
 mod error;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tls_tests;
 mod watch;
 mod xds_client;

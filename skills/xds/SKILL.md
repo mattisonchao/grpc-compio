@@ -80,6 +80,17 @@ A minimal bootstrap:
 
 Federation (gRFC A47) adds `authorities`: `xds://authority/service` targets and `xdstp://` resource names go to that authority's servers.
 
+To reach the management server over TLS (gRFC A65), list `tls` channel credentials. With `certificate_file` and `private_key_file` the client uses mutual TLS; without `ca_certificate_file` it trusts the default roots. The files are reread every `refresh_interval` (default `600s`) for rotations. A file that can't be read fails each watch with the reason; a server certificate that doesn't verify fails the ADS stream (`authentication handshake failed`), which watchers see as an error. Entries are taken in order: the first supported type wins.
+
+```json
+"channel_creds": [{"type": "tls", "config": {
+  "ca_certificate_file": "/etc/xds/ca.pem",
+  "certificate_file": "/etc/xds/client.pem",
+  "private_key_file": "/etc/xds/client.key",
+  "refresh_interval": "600s"
+}}]
+```
+
 A `file_watcher` certificate provider can also name a SPIFFE trust bundle map (`spiffe_trust_bundle_map_file`, gRFC A87): it replaces `ca_certificate_file`, and peers are verified against the bundle of their SPIFFE ID's trust domain.
 
 ## What the control plane can configure

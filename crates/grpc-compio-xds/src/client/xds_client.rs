@@ -4,6 +4,7 @@ use std::fmt;
 use std::future::poll_fn;
 use std::marker::PhantomData;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use grpc_compio::Code;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::metrics::MetricsScope;
 use grpc_compio::rt;
+use grpc_compio::transport::{ClientTlsConfig, PemFileWatcher};
 
 use super::XdsError;
 use super::metrics::DriverMetrics;
@@ -196,7 +198,10 @@ impl XdsClient {
                 ..BackoffConfig::default()
             },
         };
-        let channels = servers.iter().map(channel_for).collect();
+        let channels = servers
+            .iter()
+            .map(channel_for)
+            .collect::<Result<Vec<_>, _>>()?;
         let metrics = DriverMetrics::new(
             self.inner.metrics.clone(),
             servers.iter().map(|s| s.server_uri.clone()).collect(),
@@ -218,19 +223,50 @@ impl XdsClient {
     }
 }
 
-pub(crate) fn channel_for(server: &ServerConfig) -> Channel {
-    match server.channel_creds {
-        ChannelCreds::Insecure => {
-            let uri = server
-                .server_uri
-                .strip_prefix("dns:///")
-                .unwrap_or(&server.server_uri);
-            Endpoint::from_shared(format!("http://{uri}"))
-                .map(|e| e.connect_lazy())
-                // A malformed URI fails every call on the channel instead.
-                .unwrap_or_else(|_| {
-                    Endpoint::from_static("http://invalid.invalid:1").connect_lazy()
-                })
+/// The channel to `server`, with its channel credentials.
+///
+/// # Errors
+///
+/// When its TLS credentials can't be set up: a file that can't be read,
+/// a key that isn't the certificate's.
+pub(crate) fn channel_for(server: &ServerConfig) -> Result<Channel, String> {
+    let uri = server
+        .server_uri
+        .strip_prefix("dns:///")
+        .unwrap_or(&server.server_uri);
+    match &server.channel_creds {
+        ChannelCreds::Insecure => Ok(Endpoint::from_shared(format!("http://{uri}"))
+            .map(|e| e.connect_lazy())
+            // A malformed URI fails every call on the channel instead.
+            .unwrap_or_else(|_| Endpoint::from_static("http://invalid.invalid:1").connect_lazy())),
+        ChannelCreds::Tls(creds) => {
+            let failed = |e: &dyn std::fmt::Display| {
+                format!(
+                    "xDS server {:?}: TLS channel credentials: {e}",
+                    server.server_uri
+                )
+            };
+            let mut tls = ClientTlsConfig::new();
+            if creds.ca_certificate_file.is_some() || creds.certificate_file.is_some() {
+                let mut watcher =
+                    PemFileWatcher::builder().refresh_interval(creds.refresh_interval);
+                if let Some(ca) = &creds.ca_certificate_file {
+                    watcher = watcher.roots(ca);
+                }
+                if let (Some(cert), Some(key)) = (&creds.certificate_file, &creds.private_key_file)
+                {
+                    watcher = watcher.identity(cert, key);
+                }
+                let watcher = watcher.build().map_err(|e| failed(&e))?;
+                tls = tls.certificate_provider(Arc::new(watcher));
+            }
+            let endpoint = Endpoint::from_shared(format!("https://{uri}"))
+                .or_else(|_| Endpoint::from_shared("https://invalid.invalid:1".to_owned()))
+                .map_err(|e| failed(&e))?;
+            Ok(endpoint
+                .tls_config(tls)
+                .map_err(|e| failed(&e))?
+                .connect_lazy())
         }
     }
 }
