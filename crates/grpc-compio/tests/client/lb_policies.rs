@@ -425,9 +425,14 @@ fn random_subsetting_uses_a_subset() {
                 "childPolicy": [{"round_robin": {}}]}}]"#,
         );
         let c = Client::new(channel.clone());
+        // Round robin sends calls only to the subset's ready backends: wait
+        // until both are up, or a slow second connection leaves every call
+        // to the first.
+        while spread(&c, 2).await.len() < 2 {}
         let counts = spread(&c, 40).await;
         assert_eq!(counts.len(), 2, "{counts:?}");
         assert!(!counts.contains_key(&0), "{counts:?}");
+        assert!(counts.values().all(|&n| n == 20), "{counts:?}");
         let untouched = servers.iter().filter(|s| s.calls.get() == 0).count();
         assert_eq!(untouched, 3);
         stop(channel, servers).await;
