@@ -113,16 +113,17 @@ fn h2_errors_without_reason_and_goaway_map_to_codes() {
             .unwrap();
         let addr = listener.local_addr().unwrap();
         // Takes one call, then ends the connection with GOAWAY
-        // (PROTOCOL_ERROR).
-        rt::spawn(async move {
+        // (PROTOCOL_ERROR). It hands its connection back rather than close
+        // it: closing with unread bytes would reset the client's socket
+        // before it reads the GOAWAY.
+        let server = rt::spawn(async move {
             let (io, _) = listener.accept().await.unwrap();
             let mut conn = h2::server::handshake(io).await.unwrap();
             let call = conn.accept().await;
             conn.abrupt_shutdown(h2::Reason::PROTOCOL_ERROR);
             while let Some(Ok(_)) = conn.accept().await {}
-            drop(call);
-        })
-        .detach();
+            (conn, call)
+        });
 
         let io = rt::TcpStream::connect(addr).await.unwrap();
         let (mut send, conn) = h2::client::handshake(io).await.unwrap();
@@ -140,6 +141,7 @@ fn h2_errors_without_reason_and_goaway_map_to_codes() {
         assert!(goaway.is_go_away(), "{goaway:?}");
         let status = Status::from(goaway);
         assert_eq!(status.code(), Code::Unavailable, "{status:?}");
+        drop(server.await.unwrap());
     });
 }
 
