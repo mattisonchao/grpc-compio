@@ -1224,6 +1224,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-google"
+version = "0.9.0"
+dependencies = [
+ "base64 0.23.1",
+ "futures-channel",
+ "grpc-compio",
+ "http",
+ "httparse",
+ "percent-encoding",
+ "prost",
+ "rcgen",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "webpki-roots",
+]
+
+[[package]]
 name = "grpc-compio-grpclb"
 version = "0.9.0"
 dependencies = [

@@ -1,0 +1,40 @@
+[package]
+name = "grpc-compio-google"
+description = "Google credentials for grpc-compio: application default, Compute Engine, service account JWT, refresh token, STS and identity tokens"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "google", "gcp", "credentials", "compio"]
+categories.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+base64.workspace = true
+futures-channel.workspace = true
+grpc-compio = { workspace = true, features = ["default", "tls"] }
+http.workspace = true
+httparse.workspace = true
+percent-encoding.workspace = true
+ring.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+rustls-pki-types.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tokio-rustls.workspace = true
+tracing.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+prost.workspace = true
+rcgen.workspace = true
+
+[lints]
+workspace = true
