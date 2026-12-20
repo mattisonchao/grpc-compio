@@ -123,6 +123,10 @@ pub struct WeightedRoundRobinConfig {
     pub weight_update_period: Duration,
     /// The penalty for errors per query.
     pub error_utilization_penalty: f32,
+    /// The load report metrics whose largest is an endpoint's utilization
+    /// (gRFC A114), as `mem_utilization` or `named_metrics.foo`; empty for
+    /// the default. Used only with `GRPC_EXPERIMENTAL_WRR_CUSTOM_METRICS`.
+    pub metric_names_for_computing_utilization: Vec<String>,
 }
 
 /// Outlier detection settings ([gRFC A50]). Percentages are 0–100.
@@ -498,6 +502,7 @@ fn weighted_round_robin(
     }
     Ok(LbPolicy::WeightedRoundRobin(WeightedRoundRobinConfig {
         enable_oob_load_report: w.enable_oob_load_report.unwrap_or(false),
+        metric_names_for_computing_utilization: w.metric_names_for_computing_utilization.clone(),
         oob_reporting_period: d(
             &w.oob_reporting_period,
             Duration::from_secs(10),

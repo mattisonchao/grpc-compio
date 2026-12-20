@@ -268,8 +268,13 @@ fn policy_json() {
         weight_expiration_period: std::time::Duration::from_secs(180),
         weight_update_period: std::time::Duration::from_secs(1),
         error_utilization_penalty: 1.0,
+        metric_names_for_computing_utilization: vec!["named_metrics.foo".into()],
     }));
     assert_eq!(w["weighted_round_robin"]["blackoutPeriod"], "1.500000000s");
+    assert_eq!(
+        w["weighted_round_robin"]["metricNamesForComputingUtilization"],
+        json!(["named_metrics.foo"])
+    );
 }
 
 #[test]

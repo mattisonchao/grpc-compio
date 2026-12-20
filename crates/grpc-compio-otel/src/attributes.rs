@@ -18,6 +18,10 @@ pub(crate) const TARGET: &str = "grpc.target";
 /// attempt went to (gRFC A78), and its xDS backend service (gRFC A89).
 pub(crate) const ATTEMPT_LABELS: [&str; 2] = ["grpc.lb.locality", "grpc.lb.backend_service"];
 
+/// The optional label of every client call, attempt and retry metric for
+/// the application's own label of the call (gRFC A108).
+pub(crate) const CUSTOM: &str = "grpc.client.call.custom";
+
 /// The place of `name` in [`ATTEMPT_LABELS`].
 pub(crate) fn attempt_label(name: &str) -> Option<usize> {
     ATTEMPT_LABELS.iter().position(|l| *l == name)

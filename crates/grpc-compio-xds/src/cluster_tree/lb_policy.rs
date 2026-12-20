@@ -24,6 +24,7 @@ pub fn lb_policy_json(p: &LbPolicy) -> Value {
             "weightExpirationPeriod": duration_json(w.weight_expiration_period),
             "weightUpdatePeriod": duration_json(w.weight_update_period),
             "errorUtilizationPenalty": w.error_utilization_penalty,
+            "metricNamesForComputingUtilization": w.metric_names_for_computing_utilization,
         }}),
         LbPolicy::WrrLocality(child) => {
             json!({"wrr_locality_experimental": {"childPolicy": [lb_policy_json(child)]}})

@@ -29,6 +29,7 @@ mod http3;
 mod idle;
 pub mod lb;
 mod observe;
+pub use self::observe::TelemetryLabel;
 mod owner;
 mod proxy;
 mod registry;

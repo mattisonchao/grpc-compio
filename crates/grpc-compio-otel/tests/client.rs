@@ -624,3 +624,78 @@ fn retries_without_the_delay_and_unknown_names() {
         server.shutdown().await;
     });
 }
+
+/// gRFC A108: the application's label of a call, on every client call,
+/// attempt and retry metric when asked for; empty for a call without one,
+/// and absent unless asked for.
+#[test]
+fn the_custom_label_of_a_call() {
+    use grpc_compio::client::TelemetryLabel;
+
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let server = start(Server::builder()).await;
+        let config = r#"{"methodConfig": [{"name": [{"service": "test.Svc", "method": "Fail"}],
+            "retryPolicy": {"maxAttempts": 2, "initialBackoff": "0.01s", "maxBackoff": "1s",
+                "backoffMultiplier": 2, "retryableStatusCodes": ["INVALID_ARGUMENT"]}}]}"#
+            .parse::<grpc_compio::client::service_config::ServiceConfig>()
+            .unwrap();
+        let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
+            .unwrap()
+            .service_config(config);
+        let observer = OtelObserver::client(&metrics.meter(), TARGET)
+            .enable_metrics(RETRY_METRICS)
+            .optional_labels(["grpc.client.call.custom"]);
+        let c = Client::new(endpoint.connect_lazy().observer(observer));
+        let mut request = named(num(1), "Fail");
+        request
+            .extensions_mut()
+            .insert(TelemetryLabel::new("checkout"));
+        c.unary(request, "/test.Svc/Fail", Codec::default())
+            .await
+            .unwrap_err();
+        let custom = [
+            ("grpc.method", "test.Svc/Fail"),
+            ("grpc.client.call.custom", "checkout"),
+        ];
+        metrics.settle(CALL, &custom, 1).await;
+        assert_eq!(metrics.counter(STARTED, &custom), 2);
+        assert_eq!(metrics.histogram(ATTEMPT, &custom).0, 2);
+        assert_eq!(metrics.histogram(SENT, &custom).0, 2);
+        assert_eq!(metrics.histogram(RCVD, &custom).0, 2);
+        assert_eq!(metrics.histogram(RETRIES, &custom), (1, 1.0));
+        assert_eq!(metrics.histogram(DELAY, &custom).0, 1);
+
+        // No label: empty.
+        c.unary(named(num(1), "Echo"), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        let empty = [
+            ("grpc.method", "test.Svc/Echo"),
+            ("grpc.client.call.custom", ""),
+        ];
+        metrics.settle(CALL, &empty, 1).await;
+        assert_eq!(metrics.counter(STARTED, &empty), 1);
+        c.inner().close();
+
+        // Not asked for: not recorded.
+        let plain = Metrics::new();
+        let c = client(&plain, server.addr);
+        let mut request = named(num(1), "Echo");
+        request.extensions_mut().insert(TelemetryLabel::new("x"));
+        c.unary(request, "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        plain
+            .settle(CALL, &[("grpc.method", "test.Svc/Echo")], 1)
+            .await;
+        assert!(
+            plain.points(CALL)[0]
+                .attributes
+                .iter()
+                .all(|(k, _)| k != "grpc.client.call.custom")
+        );
+        c.inner().close();
+        server.shutdown().await;
+    });
+}

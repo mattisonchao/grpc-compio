@@ -467,6 +467,7 @@ pub fn register_recorder(recorder: Arc<dyn MetricsRecorder>) {
 }
 
 /// The registered recorders that `accepts`.
+#[cfg(feature = "client")]
 fn global_recorders(
     accepts: impl Fn(&dyn MetricsRecorder) -> bool,
 ) -> Vec<Arc<dyn MetricsRecorder>> {
@@ -702,6 +703,7 @@ impl MetricsScope {
 
     /// A channel's scope: its endpoint's recorder, if any, and the global
     /// ones enabled for `target` and `authority`.
+    #[cfg(feature = "client")]
     pub(crate) fn for_channel(
         own: Option<Arc<dyn MetricsRecorder>>,
         target: &str,
@@ -1106,8 +1108,10 @@ mod tests {
         assert!(format!("{callback:?}").contains("test.gauge"));
     }
 
+    #[cfg(feature = "client")]
     struct Picky(TestRecorder);
 
+    #[cfg(feature = "client")]
     impl MetricsRecorder for Picky {
         fn add_counter(&self, m: &MetricDescriptor, v: u64, l: &[&str], o: &[&str]) {
             self.0.add_counter(m, v, l, o);
@@ -1123,6 +1127,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn global_recorders_join_the_channels_they_accept() {
         let picky = Arc::new(Picky(TestRecorder::default()));

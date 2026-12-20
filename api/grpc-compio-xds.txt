@@ -738,6 +738,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::cluster::U
 pub grpc_compio_xds::resource::cluster::WeightedRoundRobinConfig::blackout_period: core::time::Duration
 pub grpc_compio_xds::resource::cluster::WeightedRoundRobinConfig::enable_oob_load_report: bool
 pub grpc_compio_xds::resource::cluster::WeightedRoundRobinConfig::error_utilization_penalty: f32
+pub grpc_compio_xds::resource::cluster::WeightedRoundRobinConfig::metric_names_for_computing_utilization: alloc::vec::Vec<alloc::string::String>
 pub grpc_compio_xds::resource::cluster::WeightedRoundRobinConfig::oob_reporting_period: core::time::Duration
 pub grpc_compio_xds::resource::cluster::WeightedRoundRobinConfig::weight_expiration_period: core::time::Duration
 pub grpc_compio_xds::resource::cluster::WeightedRoundRobinConfig::weight_update_period: core::time::Duration

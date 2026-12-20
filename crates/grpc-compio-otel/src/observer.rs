@@ -214,7 +214,11 @@ impl OtelObserver {
     /// `grpc.client.attempt.duration` and the two attempt size histograms:
     /// gRFC A78's `grpc.lb.locality`, the locality each client attempt went
     /// to, and gRFC A89's `grpc.lb.backend_service`, as the attempt's pick
-    /// set them (empty when it didn't). Other names change nothing.
+    /// set them (empty when it didn't); and gRFC A108's
+    /// `grpc.client.call.custom`, the application's label of the call (a
+    /// [`TelemetryLabel`](grpc_compio::client::TelemetryLabel) in the
+    /// request's extensions, empty without one), on every client call,
+    /// attempt and retry metric. Other names change nothing.
     pub fn optional_labels<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
         self.enabled.labels(names);
         self

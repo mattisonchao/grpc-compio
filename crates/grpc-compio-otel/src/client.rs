@@ -33,6 +33,9 @@ pub(crate) struct Enabled {
     /// Per entry of [`attributes::ATTEMPT_LABELS`], whether the attempt
     /// metrics take that optional label.
     labels: [bool; attributes::ATTEMPT_LABELS.len()],
+    /// Whether every call, attempt and retry metric takes the optional
+    /// `grpc.client.call.custom` (gRFC A108).
+    custom: bool,
 }
 
 impl Enabled {
@@ -63,6 +66,8 @@ impl Enabled {
         for name in names {
             if let Some(i) = attributes::attempt_label(name) {
                 self.labels[i] = true;
+            } else if name == attributes::CUSTOM {
+                self.custom = true;
             }
         }
     }
@@ -190,6 +195,8 @@ pub(crate) struct ClientSpan {
     /// The enabled optional labels the pick of the attempt running now
     /// set, per entry of [`attributes::ATTEMPT_LABELS`].
     labels: RefCell<[Option<StringValue>; attributes::ATTEMPT_LABELS.len()]>,
+    /// `grpc.client.call.custom`, when enabled (gRFC A108).
+    custom: Option<KeyValue>,
 }
 
 impl ClientSpan {
@@ -219,6 +226,10 @@ impl ClientSpan {
             enabled,
             retry_stats: Cell::default(),
             labels: RefCell::default(),
+            custom: enabled.custom.then(|| {
+                let label = call.telemetry_label().unwrap_or_default();
+                KeyValue::new(attributes::CUSTOM, label.to_owned())
+            }),
         };
         span.count_attempt();
         span
@@ -228,9 +239,21 @@ impl ClientSpan {
         KeyValue::new(attributes::TARGET, self.instruments.target.clone())
     }
 
+    /// `grpc.client.call.custom` when enabled, and how many attributes it
+    /// adds: a filler and 0 otherwise.
+    fn custom(&self) -> (KeyValue, usize) {
+        match &self.custom {
+            Some(custom) => (custom.clone(), 1),
+            None => (KeyValue::new("", ""), 0),
+        }
+    }
+
     fn count_attempt(&self) {
-        let attributes = [self.method.clone(), self.target()];
-        self.instruments.attempt_started.add(1, &attributes);
+        let (custom, n) = self.custom();
+        let attributes = [self.method.clone(), self.target(), custom];
+        self.instruments
+            .attempt_started
+            .add(1, &attributes[..2 + n]);
     }
 
     pub(crate) fn sent(&self, size: usize) {
@@ -276,7 +299,7 @@ impl ClientSpan {
         let attempt = self.attempt.get();
         // The required attributes, then the optional labels asked for (empty
         // when the pick set none), packed at the front.
-        let mut all: [KeyValue; 3 + attributes::ATTEMPT_LABELS.len()] =
+        let mut all: [KeyValue; 4 + attributes::ATTEMPT_LABELS.len()] =
             std::array::from_fn(|_| KeyValue::new("", ""));
         all[0] = self.method.clone();
         all[1] = self.target();
@@ -291,6 +314,10 @@ impl ClientSpan {
                     len += 1;
                 }
             }
+        }
+        if let Some(custom) = &self.custom {
+            all[len] = custom.clone();
+            len += 1;
         }
         let attributes = &all[..len];
         let instruments = &self.instruments;
@@ -307,14 +334,16 @@ impl ClientSpan {
     pub(crate) fn end(self, status: &Status) {
         let now = self.end_attempt(status);
         let elapsed = now.saturating_duration_since(self.start);
+        let (custom, n) = self.custom();
         let attributes = [
             self.method.clone(),
             self.target(),
             attributes::status(status.code()),
+            custom,
         ];
         self.instruments
             .call_duration
-            .record(elapsed.as_secs_f64(), &attributes);
+            .record(elapsed.as_secs_f64(), &attributes[..3 + n]);
         if self.enabled.any_retry() {
             self.record_retries();
         }
@@ -324,7 +353,9 @@ impl ClientSpan {
     /// only when it isn't zero, the delay always.
     fn record_retries(&self) {
         let stats = self.retry_stats.get();
-        let attributes = [self.method.clone(), self.target()];
+        let (custom, n) = self.custom();
+        let attributes = [self.method.clone(), self.target(), custom];
+        let attributes = &attributes[..2 + n];
         let instruments = &self.instruments;
         let enabled = self.enabled;
         let counts = [
@@ -338,12 +369,12 @@ impl ClientSpan {
         ];
         for (on, count, histogram) in counts {
             if on && count > 0 {
-                histogram.record(u64::from(count), &attributes);
+                histogram.record(u64::from(count), attributes);
             }
         }
         if enabled.retry_delay {
             let delay = stats.retry_delay.as_secs_f64();
-            instruments.call_retry_delay.record(delay, &attributes);
+            instruments.call_retry_delay.record(delay, attributes);
         }
     }
 }

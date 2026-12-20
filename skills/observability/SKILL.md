@@ -110,6 +110,7 @@ let channel = channel.observer(
 - **`grpc.target`** is the endpoint's `metrics_target`: by default the target given to `Channel::from_target`, else the endpoint's URI. Set it to `xds:///service` for an xDS channel, and give a server's xDS client `#server`.
 - **`grpc.lb.locality`** is `{region=.., zone=.., sub_zone=..}` under xDS, or empty. With `OtelObserver::optional_labels`, the attempt duration and size histograms carry it too, and `grpc.lb.backend_service` (gRFC A89) the same way.
 - **`grpc.lb.backend_service`** is the xDS cluster calls go to, or empty (gRFC A89). With `OtelObserver::optional_labels`, the attempt metrics carry it too.
+- **`grpc.client.call.custom`** (gRFC A108) is a label of your own per call: put `grpc_compio::client::TelemetryLabel::new("checkout")` in the request's extensions, and `OtelObserver::optional_labels(["grpc.client.call.custom"])` puts it on every client call, attempt and retry metric (empty for a call without one).
 - **Gauges per core.** The xDS client's gauges are callback gauges (gRFC A79), read when the meter collects; each core's client reports its own view.
 - **Other plugins.** Any `grpc_compio::metrics::MetricsRecorder` works; `grpc_compio::metrics::registry()` lists every metric with its unit and labels. A component can add its own metric with `metrics::register_metric` before plugins are built, and `metrics::register_recorder` gives every channel a recorder (`is_enabled_for_channel` picks which).
 

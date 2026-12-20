@@ -309,6 +309,7 @@ pub struct CallInfo<'a> {
     deadline: Option<Instant>,
     handed_off: bool,
     client: bool,
+    telemetry_label: Option<&'a str>,
 }
 
 impl<'a> CallInfo<'a> {
@@ -373,6 +374,16 @@ impl<'a> CallInfo<'a> {
         self.client
     }
 
+    /// The label the application gave a client call for its metrics
+    /// ([gRFC A108]'s `grpc.client.call.custom`), with a
+    /// [`TelemetryLabel`](crate::client::TelemetryLabel) in the request's
+    /// extensions. `None` without one, and on a server.
+    ///
+    /// [gRFC A108]: https://github.com/grpc/proposal/blob/master/A108-otel-custom-per-call-label.md
+    pub fn telemetry_label(&self) -> Option<&'a str> {
+        self.telemetry_label
+    }
+
     /// The call a client makes.
     #[cfg(feature = "client")]
     pub(crate) fn client(
@@ -391,7 +402,15 @@ impl<'a> CallInfo<'a> {
             deadline,
             handed_off: false,
             client: true,
+            telemetry_label: None,
         }
+    }
+
+    /// This client call, with the application's telemetry label.
+    #[cfg(feature = "client")]
+    pub(crate) fn with_telemetry_label(mut self, label: Option<&'a str>) -> Self {
+        self.telemetry_label = label;
+        self
     }
 }
 
@@ -663,6 +682,7 @@ impl Observer {
                 deadline,
                 handed_off: head.extensions.get::<HandedOff>().is_some(),
                 client: false,
+                telemetry_label: None,
             };
             let spans = self.user.iter().map(|o| o.start(&info)).collect();
             head.headers = metadata.into_headers();
@@ -815,5 +835,20 @@ impl Spans {
         for span in &self.0 {
             event(span.client());
         }
+    }
+}
+
+#[cfg(all(test, feature = "client"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_call_carries_its_telemetry_label() {
+        let metadata = MetadataMap::new();
+        let call = CallInfo::client("/s/m", None, &metadata, None, None);
+        assert_eq!(call.telemetry_label(), None);
+        let call = call.with_telemetry_label(Some("checkout"));
+        assert_eq!(call.telemetry_label(), Some("checkout"));
+        assert!(call.is_client());
     }
 }

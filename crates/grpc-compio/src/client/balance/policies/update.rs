@@ -6,12 +6,18 @@ use super::{Attributes, EndpointId, EndpointPicker, EndpointState, SubchannelSta
 use crate::Status;
 use crate::client::resolver::ResolvedEndpoint;
 
-/// An ORCA load report for one endpoint, as plain numbers.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// An ORCA load report for one endpoint: the numbers policies use.
+#[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct LoadReport {
     /// `cpu_utilization`.
     pub cpu_utilization: f64,
+    /// `mem_utilization`.
+    pub mem_utilization: f64,
+    /// `utilization`: named utilizations, as `(name, value)`.
+    pub utilization: Rc<[(Box<str>, f64)]>,
+    /// `named_metrics`: other named metrics, as `(name, value)`.
+    pub named_metrics: Rc<[(Box<str>, f64)]>,
     /// `application_utilization`, used instead of the CPU's when above 0.
     pub application_utilization: f64,
     /// `rps_fractional`: queries per second.

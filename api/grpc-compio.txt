@@ -634,7 +634,10 @@ pub fn grpc_compio::client::lb::LazyConfig::name(&self) -> &'static str
 pub grpc_compio::client::lb::LoadReport::application_utilization: f64
 pub grpc_compio::client::lb::LoadReport::cpu_utilization: f64
 pub grpc_compio::client::lb::LoadReport::eps: f64
+pub grpc_compio::client::lb::LoadReport::mem_utilization: f64
+pub grpc_compio::client::lb::LoadReport::named_metrics: alloc::rcs::rc::Rc<[(alloc::boxed::Box<str>, f64)]>
 pub grpc_compio::client::lb::LoadReport::qps: f64
+pub grpc_compio::client::lb::LoadReport::utilization: alloc::rcs::rc::Rc<[(alloc::boxed::Box<str>, f64)]>
 impl core::clone::Clone for grpc_compio::client::lb::LoadReport
 pub fn grpc_compio::client::lb::LoadReport::clone(&self) -> Self
 impl core::cmp::PartialEq for grpc_compio::client::lb::LoadReport
@@ -643,7 +646,6 @@ impl core::default::Default for grpc_compio::client::lb::LoadReport
 pub fn grpc_compio::client::lb::LoadReport::default() -> Self
 impl core::fmt::Debug for grpc_compio::client::lb::LoadReport
 pub fn grpc_compio::client::lb::LoadReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::client::lb::LoadReport
 impl core::marker::StructuralPartialEq for grpc_compio::client::lb::LoadReport
 #[non_exhaustive] pub struct grpc_compio::client::lb::Locality
 pub grpc_compio::client::lb::Locality::name: alloc::rcs::rc::Rc<str>
@@ -1431,6 +1433,18 @@ impl core::marker::Copy for grpc_compio::client::TcpConnector
 impl grpc_compio::client::Connector for grpc_compio::client::TcpConnector
 pub type grpc_compio::client::TcpConnector::Io = TcpStream
 pub async fn grpc_compio::client::TcpConnector::connect(&self, grpc_compio::client::DialTarget) -> core::io::error::Result<rt::TcpStream>
+pub struct grpc_compio::client::TelemetryLabel(_)
+impl grpc_compio::client::TelemetryLabel
+pub fn grpc_compio::client::TelemetryLabel::as_str(&self) -> &str
+pub fn grpc_compio::client::TelemetryLabel::new(impl core::convert::Into<alloc::rcs::arc::Arc<str>>) -> Self
+impl core::clone::Clone for grpc_compio::client::TelemetryLabel
+pub fn grpc_compio::client::TelemetryLabel::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::client::TelemetryLabel
+impl core::cmp::PartialEq for grpc_compio::client::TelemetryLabel
+pub fn grpc_compio::client::TelemetryLabel::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::client::TelemetryLabel
+pub fn grpc_compio::client::TelemetryLabel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::client::TelemetryLabel
 pub trait grpc_compio::client::ConfigSelector: 'static
 pub fn grpc_compio::client::ConfigSelector::select(&self, &str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<grpc_compio::client::CallConfig, grpc_compio::Status>
 impl grpc_compio::client::ConfigSelector for grpc_compio::client::service_config::ServiceConfig
@@ -2807,6 +2821,7 @@ pub fn grpc_compio::service::CallInfo<'a>::is_handed_off(&self) -> bool
 pub fn grpc_compio::service::CallInfo<'a>::metadata(&self) -> &'a grpc_compio::metadata::MetadataMap
 pub fn grpc_compio::service::CallInfo<'a>::path(&self) -> &'a str
 pub fn grpc_compio::service::CallInfo<'a>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::service::CallInfo<'a>::telemetry_label(&self) -> core::option::Option<&'a str>
 impl<'a> core::fmt::Debug for grpc_compio::service::CallInfo<'a>
 pub fn grpc_compio::service::CallInfo<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::service::ClientNext<'a>

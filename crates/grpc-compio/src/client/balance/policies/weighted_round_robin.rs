@@ -83,8 +83,14 @@ impl PolicyBuilder for Builder {
             }
             penalty = p;
         }
+        let metric_names = if custom_metrics_enabled() {
+            metric_names(config, path, errors)?
+        } else {
+            Rc::new([])
+        };
         Some(Rc::new(Config {
             oob_reporting_period: enable_oob.unwrap_or(false).then_some(oob_period),
+            metric_names,
             blackout_period: blackout,
             weight_expiration_period: expiration,
             weight_update_period: update.max(MIN_WEIGHT_UPDATE_PERIOD),
@@ -104,6 +110,68 @@ pub(super) struct Config {
     /// At least 100ms.
     pub(super) weight_update_period: Duration,
     pub(super) error_utilization_penalty: f64,
+    /// The load report metrics whose largest is the utilization (gRFC
+    /// A114); empty for gRFC A58's choice.
+    pub(super) metric_names: Rc<[Box<str>]>,
+}
+
+/// The environment variable that turns gRFC A114's
+/// `metricNamesForComputingUtilization` on.
+const CUSTOM_METRICS_ENV: &str = "GRPC_EXPERIMENTAL_WRR_CUSTOM_METRICS";
+
+/// Whether `metricNamesForComputingUtilization` is read: when
+/// [`CUSTOM_METRICS_ENV`] is `true`.
+fn custom_metrics_enabled() -> bool {
+    std::env::var(CUSTOM_METRICS_ENV).is_ok_and(|v| v.eq_ignore_ascii_case("true"))
+}
+
+/// `metricNamesForComputingUtilization`: a list of strings.
+fn metric_names(
+    config: &Map<String, Value>,
+    path: &str,
+    errors: &mut Errors,
+) -> Option<Rc<[Box<str>]>> {
+    let key = "metricNamesForComputingUtilization";
+    let Some(value) = json::get(config, key) else {
+        return Some(Rc::new([]));
+    };
+    let path = json::field(path, key);
+    let mut names = Vec::new();
+    for (i, name) in json::array(value, &path, errors)?.iter().enumerate() {
+        names.push(json::string(name, &format!("{path}[{i}]"), errors)?.into());
+    }
+    Some(names.into())
+}
+
+/// The utilization of `report` (gRFC A114): the largest positive value of
+/// the metrics `names` that it has, or else gRFC A58's:
+/// `application_utilization` when above 0, else `cpu_utilization`.
+fn utilization(report: &LoadReport, names: &[Box<str>]) -> f64 {
+    let lookup =
+        |map: &[(Box<str>, f64)], key: &str| map.iter().find(|(k, _)| &**k == key).map(|(_, v)| *v);
+    let mut max: Option<f64> = None;
+    for name in names {
+        let value = match name.split_once('.') {
+            Some(("named_metrics", key)) => lookup(&report.named_metrics, key),
+            Some(("utilization", key)) => lookup(&report.utilization, key),
+            Some(_) => None,
+            None => match &**name {
+                "application_utilization" => Some(report.application_utilization),
+                "cpu_utilization" => Some(report.cpu_utilization),
+                "mem_utilization" => Some(report.mem_utilization),
+                _ => None,
+            },
+        };
+        // Not NaN, and above 0 (0 is unset).
+        if let Some(value) = value.filter(|v| *v > 0.0) {
+            max = Some(max.map_or(value, |m| m.max(value)));
+        }
+    }
+    max.unwrap_or(if report.application_utilization > 0.0 {
+        report.application_utilization
+    } else {
+        report.cpu_utilization
+    })
 }
 
 impl LbConfig for Config {
@@ -305,11 +373,7 @@ impl LoadBalancer for WeightedRoundRobin {
         if self.eager.endpoints.get(id).is_none() {
             return;
         }
-        let utilization = if report.application_utilization > 0.0 {
-            report.application_utilization
-        } else {
-            report.cpu_utilization
-        };
+        let utilization = utilization(report, &self.config.metric_names);
         if report.qps <= 0.0 || utilization <= 0.0 {
             return;
         }
@@ -528,6 +592,7 @@ mod tests {
                 eps: 50.0,
                 cpu_utilization: 0.9,
                 application_utilization: 0.5,
+                ..LoadReport::default()
             },
         );
         // 200 / 3 = 100 / 1.5: the same weight.
@@ -687,5 +752,79 @@ mod tests {
         localities.sort();
         localities.dedup();
         assert_eq!(localities, ["plain", "{region=r, zone=z, sub_zone=s}"]);
+    }
+
+    #[test]
+    fn utilization_from_the_metrics_named() {
+        let report = LoadReport {
+            cpu_utilization: 0.5,
+            mem_utilization: 0.8,
+            application_utilization: 0.0,
+            utilization: Rc::from([("gpu".into(), 0.9), ("nan".into(), f64::NAN)]),
+            named_metrics: Rc::from([("foo.bar".into(), 1.5), ("zero".into(), 0.0)]),
+            ..LoadReport::default()
+        };
+        let names = |list: &[&str]| -> Vec<Box<str>> { list.iter().map(|n| (*n).into()).collect() };
+        // The largest of those present, positive and not NaN.
+        assert_eq!(
+            utilization(&report, &names(&["mem_utilization", "utilization.gpu"])),
+            0.9
+        );
+        // The first dot splits: the key is `foo.bar`.
+        assert_eq!(
+            utilization(
+                &report,
+                &names(&["named_metrics.foo.bar", "cpu_utilization"])
+            ),
+            1.5
+        );
+        // Nothing usable: gRFC A58's choice (CPU, without an application
+        // utilization).
+        let none = names(&[
+            "utilization.nan",
+            "named_metrics.zero",
+            "named_metrics.missing",
+            "request_cost.x",
+            "rps_fractional",
+            "application_utilization",
+        ]);
+        assert_eq!(utilization(&report, &none), 0.5);
+        assert_eq!(utilization(&report, &[]), 0.5);
+        let app = LoadReport {
+            application_utilization: 0.3,
+            ..report.clone()
+        };
+        assert_eq!(utilization(&app, &[]), 0.3);
+        assert_eq!(utilization(&app, &names(&["application_utilization"])), 0.3);
+    }
+
+    #[test]
+    fn metric_names_for_computing_utilization() {
+        let parse = |json: &str| {
+            let config: Value = serde_json::from_str(json).unwrap();
+            let mut errors = Errors::default();
+            let names = metric_names(config.as_object().unwrap(), "c", &mut errors);
+            (
+                names,
+                errors
+                    .iter()
+                    .map(|(f, e)| format!("{f}: {e}"))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let (names, _) = parse(r#"{"metricNamesForComputingUtilization": ["a", "b.c"]}"#);
+        assert_eq!(&*names.unwrap(), [Box::from("a"), Box::from("b.c")]);
+        assert!(parse("{}").0.unwrap().is_empty());
+        let (names, errors) = parse(r#"{"metricNamesForComputingUtilization": [1]}"#);
+        assert!(names.is_none());
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        // Off without GRPC_EXPERIMENTAL_WRR_CUSTOM_METRICS (tests don't set
+        // it): the field is ignored.
+        assert!(!custom_metrics_enabled());
+        let parsed = config(
+            r#"[{"weighted_round_robin": {"metricNamesForComputingUtilization": ["mem_utilization"]}}]"#,
+        );
+        let c = parsed.as_any().downcast_ref::<Config>().unwrap();
+        assert!(c.metric_names.is_empty());
     }
 }

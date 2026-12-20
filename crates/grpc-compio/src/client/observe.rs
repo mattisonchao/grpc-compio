@@ -19,6 +19,40 @@ pub(crate) trait SendObserver: DynObserver + Send + Sync {}
 
 impl<O: CallObserver + Send + Sync> SendObserver for O {}
 
+/// A per-call attribute, in the request's extensions: a label of the
+/// application's own for the call's metrics ([gRFC A108]), as gRPC C++'s
+/// `TelemetryLabel`. Metrics observers record it as the optional label
+/// `grpc.client.call.custom` when asked to (`OtelObserver::optional_labels`),
+/// on every client call, attempt and retry metric; it is empty for a call
+/// without one. Observers read it from
+/// [`CallInfo::telemetry_label`](crate::service::CallInfo::telemetry_label),
+/// load-balancing policies from the pick's extensions.
+///
+/// ```
+/// use grpc_compio::Request;
+/// use grpc_compio::client::TelemetryLabel;
+///
+/// let mut request = Request::new(());
+/// request.extensions_mut().insert(TelemetryLabel::new("checkout"));
+/// assert_eq!(request.extensions().get::<TelemetryLabel>().unwrap().as_str(), "checkout");
+/// ```
+///
+/// [gRFC A108]: https://github.com/grpc/proposal/blob/master/A108-otel-custom-per-call-label.md
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TelemetryLabel(Arc<str>);
+
+impl TelemetryLabel {
+    /// The label `value`.
+    pub fn new(value: impl Into<Arc<str>>) -> Self {
+        TelemetryLabel(value.into())
+    }
+
+    /// Its value.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The observers an endpoint gives the channels made from it.
 #[derive(Clone, Default)]
 pub(crate) struct EndpointObservers(Vec<Arc<dyn SendObserver>>);
@@ -104,7 +138,9 @@ impl ClientObservers {
             None => None,
         };
         let authority = request.authority().map(|a| a.as_str());
-        let info = CallInfo::client(path, authority, request.metadata(), call_type, deadline);
+        let label = request.extensions().get::<TelemetryLabel>();
+        let info = CallInfo::client(path, authority, request.metadata(), call_type, deadline)
+            .with_telemetry_label(label.map(TelemetryLabel::as_str));
         let spans = Spans(observers.list.iter().map(|o| o.start(&info)).collect());
         let id = NEXT_ID.with(|next| next.replace(next.get() + 1));
         observers
