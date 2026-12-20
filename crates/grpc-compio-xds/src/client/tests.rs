@@ -509,8 +509,22 @@ fn a_new_stream_restarts_the_timer_only_for_resources_without_data() {
 
 // gRFC A57, ADS stream termination: attempts that get no response back off
 // exponentially; a response resets the backoff.
+//
+// The gaps are measured on the runtime's clock. Under compio-sim that is
+// virtual time, so a gap is the backoff the client chose, and the test
+// checks it from both sides. On compio it is the wall clock, where a gap
+// also holds scheduler delay (457 ms against a 410 ms bound on a loaded
+// machine, #137), so only the lower bounds hold there.
 #[test]
 fn reconnects_back_off_until_a_response() {
+    // An upper bound or an ordering of gaps: checked on virtual time only.
+    macro_rules! on_virtual_time {
+        ($assert:expr) => {
+            if cfg!(compio_sim) {
+                $assert;
+            }
+        };
+    }
     rt::test(|| async {
         const INITIAL: Duration = Duration::from_millis(200);
         // The base delays are 200, 320, 512 ms, each within 20%.
@@ -531,7 +545,7 @@ fn reconnects_back_off_until_a_response() {
         }
         assert!(gaps[0] >= low(INITIAL), "{gaps:?}");
         assert!(gaps[2] >= low(INITIAL.mul_f64(1.6 * 1.6)), "{gaps:?}");
-        assert!(gaps[2] > gaps[0], "{gaps:?}");
+        on_virtual_time!(assert!(gaps[2] > gaps[0], "{gaps:?}"));
 
         // A response resets it: a stream that then ends comes back at once
         // ...
@@ -550,7 +564,7 @@ fn reconnects_back_off_until_a_response() {
         let failed = rt::now();
         let mut s = fake.next_stream().await;
         let at_once = rt::now() - failed;
-        assert!(at_once < low(INITIAL), "{at_once:?}");
+        on_virtual_time!(assert!(at_once < low(INITIAL), "{at_once:?}"));
         // ... and the next one that gets no response waits the initial
         // delay again, not the grown one.
         s.request().await;
@@ -559,7 +573,10 @@ fn reconnects_back_off_until_a_response() {
         let _s = fake.next_stream().await;
         let again = rt::now() - failed;
         assert!(again >= low(INITIAL), "{again:?}");
-        assert!(again < low(INITIAL.mul_f64(1.6 * 1.6)), "{again:?}");
+        on_virtual_time!(assert!(
+            again < low(INITIAL.mul_f64(1.6 * 1.6)),
+            "{again:?}"
+        ));
 
         drop((w, client));
         fake.shutdown().await;
