@@ -205,13 +205,26 @@ impl<T: GrpcService> Grpc<T> {
                 .open(path, request, CallType::ClientStreaming, &mut trace)
                 .await?;
             stream.expect_one_message();
-            send_all(&stream, messages, &mut codec, self.sender()).await;
-            let headers = self.headers(&stream).await?;
-            let decoder = &mut codec.decoder();
-            let message = stream
-                .single_message_with(|bytes| decode_message(decoder, bytes))
-                .await?;
-            Ok(single_response(headers, message, &stream))
+            // The response is read while the request is sent: the server may
+            // answer, or fail the call, before the request ends. The response
+            // ends the call, and the rest of the request is not sent.
+            let mut decoder = codec.decoder();
+            let mut receiving = pin!(async {
+                let headers = self.headers(&stream).await?;
+                let message = stream
+                    .single_message_with(|bytes| decode_message(&mut decoder, bytes))
+                    .await?;
+                Ok(single_response(headers, message, &stream))
+            });
+            let mut sending = pin!(send_all(&stream, messages, &mut codec, self.sender()));
+            let mut sent = false;
+            poll_fn(|cx| {
+                if !sent {
+                    sent = sending.as_mut().poll(cx).is_ready();
+                }
+                receiving.as_mut().poll(cx)
+            })
+            .await
         }
         .instrument(span)
         .await;

@@ -104,6 +104,14 @@ impl Service for Svc {
                 })
                 .await
             }
+            // Answers with the first message, without reading the rest.
+            "/test.Svc/FirstOf" => {
+                grpc.client_streaming(call, |req| async move {
+                    let mut s: Streaming<Num> = req.into_inner();
+                    Ok(Response::new(s.message().await?.unwrap_or_default()))
+                })
+                .await
+            }
             "/test.Svc/Count" => {
                 grpc.server_streaming(call, |req| async move {
                     let n = req.into_inner().value;
@@ -212,6 +220,32 @@ fn client_streaming() {
             .await
             .unwrap();
         assert_eq!(resp.into_inner().value, 55);
+        server.shutdown().await;
+    });
+}
+
+/// A server may answer a client-streaming call before the request ends.
+/// The call returns that answer at once, and stops sending: the request
+/// stream, which would never end, is dropped.
+#[test]
+fn client_streaming_returns_an_answer_sent_before_the_request_ends() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = client(server.addr);
+        let dropped = Rc::new(Cell::new(false));
+        let guard = Guard(dropped.clone());
+        let rest = futures_util::stream::pending::<Num>().map(move |n| {
+            let _guard = &guard;
+            n
+        });
+        let input = futures_util::stream::once(async { num(7) }).chain(rest);
+        let call = c.client_streaming(Request::new(input), "/test.Svc/FirstOf", Codec::default());
+        let resp = rt::timeout(Duration::from_secs(5), call)
+            .await
+            .expect("the call returns the server's answer")
+            .unwrap();
+        assert_eq!(resp.into_inner().value, 7);
+        assert!(dropped.get(), "the request stream is dropped");
         server.shutdown().await;
     });
 }
