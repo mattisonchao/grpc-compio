@@ -4,8 +4,8 @@
 //! prints every process's output.
 //!
 //! Linux only: steering needs `SO_REUSEPORT` spreading and the HTTP/3
-//! steering program. Real processes and sockets can't run under compio-sim.
-#![cfg(all(target_os = "linux", not(compio_sim)))]
+//! steering program.
+#![cfg(target_os = "linux")]
 
 mod harness;
 

@@ -897,6 +897,5 @@ fn steer_initial(config: &mut ClientConfig, steer: Option<CoreId>) {
     }
 }
 
-// The tests read the first Initial on a real UDP socket: compio only.
-#[cfg(all(test, not(compio_sim)))]
+#[cfg(test)]
 mod tests;

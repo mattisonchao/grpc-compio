@@ -33,7 +33,3 @@ compio = { workspace = true, features = ["macros"] }
 
 [target.'cfg(compio_sim)'.dependencies]
 compio-dst = { workspace = true, features = ["macros"] }
-
-# `per_core` runs in a simulated process with two cores.
-[target.'cfg(compio_sim)'.dev-dependencies]
-compio-sim.workspace = true

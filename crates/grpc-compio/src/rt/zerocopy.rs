@@ -298,7 +298,6 @@ mod tests {
 
     /// Real sockets: the bytes arrive whole and in order, large and small
     /// writes mixed, and the kernel releases every buffer.
-    #[cfg(not(compio_sim))]
     #[test]
     fn tcp_sender_delivers_everything() {
         use compio::net::{TcpListener, TcpStream};

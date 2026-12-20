@@ -213,7 +213,7 @@ where
     }
 
     /// Whether reads take pool buffers.
-    #[cfg(all(test, not(compio_sim)))]
+    #[cfg(test)]
     pub(crate) fn is_pooled(&self) -> bool {
         matches!(self, SocketIo::Pooled(_))
     }
@@ -395,7 +395,7 @@ mod tests {
 
     /// On the polling driver, connections keep a read buffer of their own,
     /// and bytes go both ways through it.
-    #[cfg(all(not(compio_sim), target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_polling_driver_reads_into_a_buffer_of_its_own() {
         use compio::net::{TcpListener, TcpStream};
@@ -434,8 +434,7 @@ mod tests {
 
     /// On a runtime whose pool has one buffer: a read while another holds
     /// it gets a buffer of its own, and the next read after it's back
-    /// takes it again. Real sockets, so the real runtime only.
-    #[cfg(not(compio_sim))]
+    /// takes it again.
     #[test]
     fn falls_back_to_an_own_buffer_when_the_pool_is_empty() {
         use compio::net::{TcpListener, TcpStream};

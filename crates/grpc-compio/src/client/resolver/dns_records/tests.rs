@@ -548,26 +548,3 @@ fn join_waits_for_both() {
         assert!(rt::now() - start >= Duration::from_millis(20));
     });
 }
-
-/// Without a `dns://` authority, SRV lookups ask the servers in the host's
-/// /etc/resolv.conf. compio-sim only: on compio this would query the real
-/// network; in the simulation those servers don't exist, so the lookup
-/// finds nothing and the update has the addresses only.
-#[cfg(compio_sim)]
-#[test]
-fn srv_without_an_authority_asks_the_system_servers() {
-    use super::super::{DnsResolver, NameResolver};
-    rt::test(|| async {
-        compio_sim::net::remove_host("svc.sim");
-        compio_sim::net::add_host("svc.sim", Ipv4Addr::new(10, 0, 0, 1).into());
-        let mut resolver = DnsResolver::new("svc.sim", 7).srv_queries(true);
-        let update = resolver.next().await.unwrap();
-        let addresses: Vec<SocketAddr> = update
-            .endpoints
-            .iter()
-            .flat_map(|e| e.addresses.iter().copied())
-            .collect();
-        assert_eq!(addresses, ["10.0.0.1:7".parse().unwrap()]);
-        assert!(update.attributes.is_empty());
-    });
-}

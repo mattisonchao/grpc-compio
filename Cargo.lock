@@ -2884,7 +2884,6 @@ version = "0.9.0"
 dependencies = [
  "compio",
  "compio-dst",
- "compio-sim",
  "futures-channel",
  "futures-util",
  "grpc-compio",
