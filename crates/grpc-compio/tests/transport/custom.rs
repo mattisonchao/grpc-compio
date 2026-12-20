@@ -589,14 +589,22 @@ fn serve_per_core_with_serves_each_cores_listener() {
     rt::block_on(async {
         for core in 0..2 {
             let path = dir.join(format!("core-{core}.sock"));
-            // The core may not have bound its socket yet.
-            let mut tries = 0;
-            while !path.exists() && tries < 200 {
-                rt::sleep(std::time::Duration::from_millis(5)).await;
-                tries += 1;
-            }
             let endpoint = Endpoint::from_shared(format!("unix:{}", path.display())).unwrap();
-            assert_eq!(echo(&endpoint.connect_lazy(), core).await.unwrap(), core);
+            // The socket file appears at bind(), before the core listens, so
+            // the first dials may fail: retry on a fresh channel (no reconnect
+            // backoff) until the core serves, for up to about 10 s.
+            let mut tries = 0;
+            let value = loop {
+                match echo(&endpoint.connect_lazy(), core).await {
+                    Ok(value) => break value,
+                    Err(status) if status.code() == Code::Unavailable && tries < 1000 => {
+                        tries += 1;
+                        rt::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    Err(status) => panic!("core {core} never served: {status:?}"),
+                }
+            };
+            assert_eq!(value, core);
         }
     });
     server.shutdown();

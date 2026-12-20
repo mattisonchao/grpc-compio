@@ -13,6 +13,7 @@ mod common;
 mod compression_client;
 mod compression_server;
 mod custom;
+mod h2_conformance;
 mod h2_limits;
 #[cfg(feature = "http3")]
 mod http3;

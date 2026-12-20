@@ -119,8 +119,14 @@ jobs:
           name: interop-logs
           path: interop/.cache/logs
 
-      # HTTP/2 conformance of grpc-compio's server. Reported, not yet
-      # enforced: see interop/README.md for the open failures.
+      # HTTP/2 conformance of grpc-compio's server. Reported, not enforced:
+      # h2spec's requests aren't gRPC, so the server answers them
+      # trailers-only (415) at once, and these cases fail as expected
+      # (interop/README.md, "h2spec"):
+      #   every run:  generic/2/2, generic/2/3 (expect a DATA frame);
+      #   some runs:  http2/5.1/8, http2/5.1/9, http2/6.9.1/3, http2/8.1/1,
+      #               http2/8.1.2.6/2 (the 415 beats h2spec's next frame).
+      # Any other failure is a regression.
       - name: h2spec against grpc-compio's server
         continue-on-error: true
         run: |
