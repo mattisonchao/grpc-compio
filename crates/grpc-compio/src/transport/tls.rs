@@ -656,6 +656,7 @@ pub struct ClientTlsConfig {
     identity: Option<Identity>,
     provider: Option<Provider>,
     name_check: Option<NameCheck>,
+    assume_http2: bool,
     rustls: Option<Arc<ClientConfig>>,
     /// `send_sni(false)`.
     no_sni: bool,
@@ -689,6 +690,8 @@ pub struct TransportSecurity {
     domain_name: Option<String>,
     /// Whether the server is checked by host name (no `server_name_check`).
     checks_host_names: bool,
+    /// `assume_http2`: a handshake without ALPN is HTTP/2.
+    assume_http2: bool,
 }
 
 #[cfg(feature = "client")]
@@ -712,6 +715,7 @@ impl TransportSecurity {
         Ok(TransportSecurity {
             source: config.source()?,
             checks_host_names: config.name_check.is_none(),
+            assume_http2: config.assume_http2,
             domain_name: config.domain_name,
         })
     }
@@ -734,6 +738,7 @@ impl TransportSecurity {
             source: self.source.clone(),
             server_name,
             checks_host_names: self.checks_host_names,
+            assume_http2: self.assume_http2,
         })
     }
 }
@@ -754,7 +759,8 @@ impl ClientTlsConfig {
     ///
     /// grpc-compio uses a copy of `config` with only its ALPN list changed:
     /// `h2` (`h3` for HTTP/3) first, then the protocols `config` had. The
-    /// server must still select gRPC's protocol, or the dial fails. The
+    /// server must still select gRPC's protocol, or the dial fails. (Or
+    /// select none, with [`assume_http2`](Self::assume_http2).) The
     /// server name sent as SNI and checked by `config`'s verifier is
     /// [`domain_name`](Self::domain_name), else the endpoint's host. Peer
     /// certificates and the connection's security level are reported as with
@@ -920,6 +926,17 @@ impl ClientTlsConfig {
     /// SAN matchers, use [`SanMatchers`].
     pub fn server_name_check(mut self, check: impl ServerNameCheck) -> Self {
         self.name_check = Some(NameCheck(Arc::new(check)));
+        self
+    }
+
+    /// Treats a TLS connection whose server selected no protocol with ALPN
+    /// as HTTP/2, as tonic's option of the same name: for servers, or load
+    /// balancers that end TLS, that don't support ALPN. The client still
+    /// offers `h2`, and a server that selects another protocol still fails
+    /// the dial. Default off: the server must select `h2`, as in grpc-go and
+    /// gRPC C++. HTTP/3 always negotiates `h3`.
+    pub fn assume_http2(mut self, assume_http2: bool) -> Self {
+        self.assume_http2 = assume_http2;
         self
     }
 
@@ -1099,6 +1116,7 @@ pub(crate) struct ClientTls {
     source: Source<ClientConfig>,
     server_name: ServerName<'static>,
     checks_host_names: bool,
+    assume_http2: bool,
 }
 
 #[cfg(feature = "client")]
@@ -1156,7 +1174,8 @@ impl ClientTls {
     }
 
     /// The client's half of the handshake on `io`, then the ALPN check: a
-    /// server that did not pick HTTP/2 fails the dial, as in grpc-go. Also
+    /// server that did not pick HTTP/2 fails the dial, as in grpc-go. With
+    /// `assume_http2`, a server that picked nothing passes. Also
     /// returns the server's certificates.
     pub(crate) async fn connect<I>(
         &self,
@@ -1172,7 +1191,10 @@ impl ClientTls {
         let connector = tokio_rustls::TlsConnector::from(self.source.current());
         let stream = connector.connect(self.server_name.clone(), io).await?;
         let session = stream.get_ref().1;
-        require_h2(session.alpn_protocol())?;
+        match session.alpn_protocol() {
+            None if self.assume_http2 => {}
+            selected => require_h2(selected)?,
+        }
         let certs = session.peer_certificates().map(owned_chain);
         Ok((TlsIo { inner: stream }, certs))
     }

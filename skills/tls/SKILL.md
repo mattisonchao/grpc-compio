@@ -39,6 +39,8 @@ sequenceDiagram
 
 Both sides offer ALPN `h2` (only `h2`, unless a [rustls config of your own](#a-rustls-config-of-your-own) lists more) and refuse a peer that doesn't select it, as grpc-go does. HTTP/3 uses the same configs with ALPN `h3` instead (see [transports](../transports/SKILL.md)).
 
+Behind a load balancer that ends TLS without ALPN, `ClientTlsConfig::assume_http2(true)` (tonic's option) lets the client treat a handshake where the server selected no protocol as HTTP/2. It still offers `h2`, and a server that selects another protocol is still refused.
+
 ## Server
 
 ```rust

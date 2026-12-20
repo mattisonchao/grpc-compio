@@ -715,6 +715,86 @@ fn client_refuses_a_server_that_does_not_select_h2() {
 }
 
 #[test]
+fn assume_http2_calls_through_a_tls_proxy_without_alpn() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = start(Svc, Server::builder()).await;
+            let backend = server.addr;
+            // A load balancer that ends TLS without ALPN and forwards the
+            // bytes to a plaintext gRPC server.
+            let config = rustls::ServerConfig::builder_with_provider(provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![pki.server.der()],
+                    PrivateKeyDer::from_pem_slice(pki.server.key.as_bytes()).unwrap(),
+                )
+                .unwrap();
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+            let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap();
+            let addr = listener.local_addr().unwrap();
+            let proxying = rt::spawn(async move {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut tls = acceptor.accept(tcp).await.unwrap();
+                assert_eq!(tls.get_ref().1.alpn_protocol(), None);
+                let mut upstream = rt::TcpStream::connect(backend).await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut tls, &mut upstream).await;
+            });
+            let assumed = client(addr, client_tls(&pki).assume_http2(true));
+            assert_eq!(echo(&assumed).await.unwrap().into_inner().value, -1);
+            drop(assumed);
+            server.shutdown().await;
+            proxying.await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn tls_handshake_timeout_fails_a_stalled_handshake() {
+    let pki = Pki::new();
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            // A server that accepts TCP and never answers the ClientHello.
+            let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+                .await
+                .unwrap();
+            let addr = listener.local_addr().unwrap();
+            let stalling = rt::spawn(async move {
+                let (mut tcp, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                while matches!(tcp.read(&mut buf).await, Ok(n) if n > 0) {}
+            });
+            let limit = Duration::from_millis(300);
+            let endpoint = Endpoint::from_shared(format!("https://{addr}"))
+                .unwrap()
+                .connect_timeout(Duration::from_secs(20))
+                .tls_handshake_timeout(limit)
+                .tls_config(client_tls(&pki))
+                .unwrap();
+            assert_eq!(endpoint.get_tls_handshake_timeout(), Some(limit));
+            let stalled = Client::new(endpoint.connect_lazy());
+            let started = rt::now();
+            let err = echo(&stalled).await.unwrap_err();
+            let took = rt::now() - started;
+            assert_eq!(err.code(), Code::Unavailable);
+            assert!(
+                err.message()
+                    .contains("the TLS handshake took longer than 300ms"),
+                "{err:?}"
+            );
+            assert!(took >= limit && took < Duration::from_secs(5), "{took:?}");
+            drop(stalled);
+            stalling.await.unwrap();
+        }
+    });
+}
+#[test]
 fn client_tls_against_a_plain_server_fails() {
     let pki = Pki::new();
     rt::test(|| {

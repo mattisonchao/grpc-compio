@@ -375,7 +375,17 @@ where
     }
     #[cfg(feature = "tls")]
     if let Some(tls) = endpoint.tls() {
-        let (io, certs) = tls.connect(io).await.map_err(|e| {
+        let handshake = tls.connect(io);
+        let connected = match endpoint.get_tls_handshake_timeout() {
+            Some(limit) => rt::timeout(limit, handshake).await.unwrap_or_else(|_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("the TLS handshake took longer than {limit:?}"),
+                ))
+            }),
+            None => handshake.await,
+        };
+        let (io, certs) = connected.map_err(|e| {
             tracing::debug!(error = %e, "TLS handshake failed");
             log.push(telemetry::result_of(&e), telemetry::resumption(None));
             unavailable(format!("authentication handshake failed: {e}"))

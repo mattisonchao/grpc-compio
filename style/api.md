@@ -29,7 +29,7 @@ Files over the budget today are listed in `scripts/dev/file-size-allowlist.txt` 
 | Boolean | `is_foo()` / `has_foo()`, named for the positive case | `is_ready()`, never `is_no_compression()` |
 | Optional | `foo(&self) -> Option<&T>`; never panic for a missing value | `server.local_addr() -> Option<SocketAddr>` |
 
-- **No `get_` prefix.** The only exceptions are tonic's `get_ref`/`get_mut` on `Request`, `Response` and `Streaming`, kept so tonic code ports unchanged.
+- **No `get_` prefix.** The only exceptions are tonic's `get_ref`/`get_mut` on `Request`, `Response` and `Streaming`, and tonic's Endpoint `get_*` getters, which can't share a name with the builder setters; both kept so tonic code ports unchanged.
 - **A getter never panics.** If the value can be missing, return `Option`; if reading can fail, return `Result`.
 
 ## Setters
