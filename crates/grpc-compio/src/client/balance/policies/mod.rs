@@ -200,7 +200,7 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 use std::time::Instant;
 
-pub use self::attributes::{Attributes, Locality, OverrideHost, RequestHash};
+pub use self::attributes::{Attributes, Hostname, Locality, OverrideHost, RequestHash};
 pub use self::children::{CHILD_RETENTION, ChildManager};
 pub use self::context::{BuildContext, PolicyWaker};
 pub use self::endpoint_sharding::EndpointShardingConfig;
@@ -478,6 +478,8 @@ pub struct Picked {
     pub tracker: CallTracker,
     /// Metadata the picker adds to the call.
     metadata: Option<MetadataMap>,
+    /// The `:authority` the picker gives the call.
+    authority: Option<http::uri::Authority>,
 }
 
 impl Picked {
@@ -487,7 +489,32 @@ impl Picked {
             endpoint,
             tracker: CallTracker::default(),
             metadata: None,
+            authority: None,
         }
+    }
+
+    /// Sends this attempt of the call with `authority` as its `:authority`,
+    /// in place of the channel's, as xDS authority rewriting does (gRFC
+    /// A81). A call's own
+    /// [`Request::set_authority`](crate::Request::set_authority) still wins.
+    ///
+    /// Over TLS, the server's certificate must be valid for the authority's
+    /// host, or the attempt fails with UNAUTHENTICATED; TLS that checks the
+    /// server with a `server_name_check` (xDS's SAN matchers) checks no host
+    /// names, so it lets any authority through.
+    pub fn with_authority(mut self, authority: http::uri::Authority) -> Self {
+        self.authority = Some(authority);
+        self
+    }
+
+    /// The `:authority` the picker gives the call, if any.
+    pub fn authority(&self) -> Option<&http::uri::Authority> {
+        self.authority.as_ref()
+    }
+
+    /// Takes the `:authority` the picker gives the call.
+    pub(crate) fn take_authority(&mut self) -> Option<http::uri::Authority> {
+        self.authority.take()
     }
 
     /// Adds `metadata` to the call: its entries go into the request's

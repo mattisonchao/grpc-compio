@@ -6,6 +6,9 @@
 
 mod authority;
 mod balance;
+#[cfg(feature = "tls")]
+#[path = "../certs/mod.rs"]
+mod certs;
 mod client;
 mod client_call_type;
 mod client_events;
@@ -25,6 +28,7 @@ mod layers;
 mod lb_api;
 mod lb_policies;
 mod method_path;
+mod pick_authority;
 mod proxy;
 mod resolver;
 mod retry;

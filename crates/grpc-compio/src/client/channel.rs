@@ -117,6 +117,8 @@ struct Chosen {
     socket: Option<Rc<SocketCounters>>,
     /// Metadata the picker adds to the call.
     metadata: Option<MetadataMap>,
+    /// The `:authority` the picker gives the call.
+    authority: Option<Authority>,
 }
 
 type ResolverTask =
@@ -467,8 +469,10 @@ impl ChannelShared {
         )?;
         let mut tried = false;
         loop {
-            check_call_authority(&chosen.subchannel.endpoint, &*chosen.transport, authority)?;
-            let mut head = request_head(uri.clone(), headers.clone());
+            // The URI kept for later attempts is the call's; each attempt
+            // may name the authority its own pick gives.
+            let attempt = attempt_uri(&uri, authority, &chosen)?;
+            let mut head = request_head(attempt, headers.clone());
             send_time_left(head.headers_mut(), deadline)?;
             let opened = chosen.transport.clone().open(head);
             match bounded(deadline, cancel, opened).await {
@@ -522,6 +526,7 @@ impl ChannelShared {
                     handle,
                     tracker,
                     metadata,
+                    authority,
                 } => {
                     let subchannel = handle.subchannel.clone();
                     let conns = loop {
@@ -534,6 +539,7 @@ impl ChannelShared {
                                     id,
                                     tracker,
                                     metadata,
+                                    authority,
                                 });
                             }
                             // The call stays with the subchannel the picker
@@ -732,7 +738,9 @@ impl Reopen for Retry {
                 *head.headers_mut() = with_pick_metadata(metadata, added).into_headers();
             }
             let authority = extensions.get::<CallAuthority>().map(|a| &a.0);
-            check_call_authority(&chosen.subchannel.endpoint, &*chosen.transport, authority)?;
+            // `head` names the call's authority; this attempt may name the
+            // one its pick gives.
+            *head.uri_mut() = attempt_uri(head.uri(), authority, &chosen)?;
             send_time_left(head.headers_mut(), deadline)?;
             chosen.transport.open(head).await
         })
@@ -865,6 +873,46 @@ fn with_pick_metadata(metadata: MetadataMap, added: MetadataMap) -> MetadataMap 
         headers.append(key.clone(), value.clone());
     }
     MetadataMap::from_headers(headers)
+}
+
+/// The URI of one attempt of a call whose URI is `uri`, on the connection
+/// `chosen` picked, after checking the attempt's authority against it. The
+/// call's own `authority` wins; else the pick's, if it gave one (xDS
+/// authority rewriting, gRFC A81); else `uri`'s, the channel's.
+fn attempt_uri(uri: &Uri, authority: Option<&Authority>, chosen: &Chosen) -> Result<Uri, Status> {
+    let endpoint = &chosen.subchannel.endpoint;
+    check_call_authority(endpoint, &*chosen.transport, authority)?;
+    let (None, Some(picked)) = (authority, &chosen.authority) else {
+        return Ok(uri.clone());
+    };
+    check_picked_authority(endpoint, &*chosen.transport, picked)?;
+    let mut parts = uri.clone().into_parts();
+    parts.authority = Some(picked.clone());
+    Uri::from_parts(parts).map_err(|e| Status::internal(format!("invalid URI: {e}")))
+}
+
+/// Over TLS, an attempt may name the authority its pick gave only if the
+/// server's certificate is valid for its host too (gRFC A81's secure naming
+/// check). TLS that checks the server by its own `server_name_check` (xDS's
+/// SAN matchers) checks no host names, so it allows any.
+fn check_picked_authority(
+    endpoint: &Endpoint,
+    transport: &dyn ClientTransport,
+    authority: &Authority,
+) -> Result<(), Status> {
+    #[cfg(feature = "tls")]
+    if let Some(tls) = endpoint.tls()
+        && tls.checks_host_names()
+        && !tls.allows_host(authority.host(), transport.peer().certs.as_ref())
+    {
+        return Err(Status::unauthenticated(format!(
+            "the authority {authority} the load balancer chose is not one the server's \
+             certificate is valid for"
+        )));
+    }
+    #[cfg(not(feature = "tls"))]
+    let _ = (endpoint, transport, authority);
+    Ok(())
 }
 
 /// Over TLS, a call that names its own `authority` may go on `transport`

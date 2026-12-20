@@ -628,6 +628,8 @@ impl fmt::Debug for NameCheck {
 pub struct TransportSecurity {
     source: Source<ClientConfig>,
     domain_name: Option<String>,
+    /// Whether the server is checked by host name (no `server_name_check`).
+    checks_host_names: bool,
 }
 
 #[cfg(feature = "client")]
@@ -650,6 +652,7 @@ impl TransportSecurity {
     pub fn new(config: ClientTlsConfig) -> Result<Self, Error> {
         Ok(TransportSecurity {
             source: config.source()?,
+            checks_host_names: config.name_check.is_none(),
             domain_name: config.domain_name,
         })
     }
@@ -671,6 +674,7 @@ impl TransportSecurity {
         Ok(ClientTls {
             source: self.source.clone(),
             server_name,
+            checks_host_names: self.checks_host_names,
         })
     }
 }
@@ -986,6 +990,7 @@ impl ClientTlsConfig {
 pub(crate) struct ClientTls {
     source: Source<ClientConfig>,
     server_name: ServerName<'static>,
+    checks_host_names: bool,
 }
 
 #[cfg(feature = "client")]
@@ -1015,6 +1020,12 @@ impl ClientTls {
 
 #[cfg(feature = "client")]
 impl ClientTls {
+    /// Whether the handshake checks the server by host name, rather than by
+    /// a `server_name_check` of its own.
+    pub(crate) fn checks_host_names(&self) -> bool {
+        self.checks_host_names
+    }
+
     /// Whether a call may name `host` (its `:authority`'s host) on a
     /// connection this TLS secured, whose server sent `certs`: `host` is
     /// the name the handshake checked, or the server's certificate is valid

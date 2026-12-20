@@ -21,6 +21,8 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
+use http::uri::Authority;
+
 use crate::Status;
 use crate::client::ConnectivityState;
 use crate::client::balance::policies::Registry;
@@ -594,6 +596,8 @@ pub(crate) enum Pick<'a, H> {
         tracker: CallTracker,
         /// Metadata the picker adds to the call.
         metadata: Option<MetadataMap>,
+        /// The `:authority` the picker gives the call.
+        authority: Option<Authority>,
     },
     /// Wait for the next snapshot. With `exit_idle`, first tell the owner
     /// ([`Event::ExitIdle`]); with `connect`, ask it to connect that
@@ -669,6 +673,7 @@ impl<H> Snapshot<H> {
                 handle: &self.ready[i],
                 tracker: CallTracker::default(),
                 metadata: None,
+                authority: None,
             };
         }
         let queue = |exit_idle, connect| Pick::Queue { exit_idle, connect };
@@ -678,6 +683,7 @@ impl<H> Snapshot<H> {
                     id: picked.endpoint,
                     handle,
                     metadata: picked.take_metadata(),
+                    authority: picked.take_authority(),
                     tracker: picked.tracker,
                 },
                 // Gone since: the owner publishes again.
