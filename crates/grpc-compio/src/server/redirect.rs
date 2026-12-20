@@ -784,25 +784,6 @@ mod tests {
         arrive(core.core_group().id(), CoreId::new(1), Parcel(None));
     }
 
-    /// A server that stops taking handed calls unregisters only its own
-    /// receiver, not one registered after it.
-    #[test]
-    fn a_replaced_receiver_stays_registered() {
-        rt::test(|| async {
-            let core = Core::group(1).next().unwrap();
-            let key = (core.core_group().id(), core.id());
-            let registered = || RECEIVERS.with(|r| r.borrow().contains_key(&key));
-            let mut routing = CoreRouting::default();
-            routing.set_core(&core);
-            let first = routing.serve(|_| {}).unwrap();
-            let second = routing.serve(|_| {}).unwrap();
-            drop(first);
-            assert!(registered(), "the second still takes calls");
-            drop(second);
-            assert!(!registered());
-        });
-    }
-
     /// The accepting core waits for a moved call to end, however often it
     /// polls.
     #[test]

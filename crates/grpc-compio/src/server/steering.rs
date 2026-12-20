@@ -320,6 +320,7 @@ mod tests {
         let moving = Moving {
             socket,
             rest: Bytes::new(),
+            tx_zerocopy: None,
         };
         arrive(core.core_group().id(), core.id(), moving);
         let mut buf = [0; 1];
