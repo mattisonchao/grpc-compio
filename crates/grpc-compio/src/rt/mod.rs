@@ -173,13 +173,14 @@ where
     }
     #[cfg(compio_sim)]
     {
-        compio_sim::runner::Config::from_env().run_test(test_name::<F>(), &SimTest(f));
+        compio_sim::runner::Config::from_env()
+            .run_test(test_name::<F>(), &SimTest(f, test_name::<F>()));
     }
 }
 
 /// A test body on compio-sim.
 #[cfg(compio_sim)]
-struct SimTest<F>(F);
+struct SimTest<F>(F, &'static str);
 
 /// A test still running after this much virtual time fails: something keeps
 /// a timer going (a keep-alive, a retry) and the test never ends.
@@ -197,6 +198,28 @@ where
     }
 
     fn run(&self, sim: &mut compio_sim::Sim) -> Result<(), compio_sim::Error> {
+        let result = self.body(sim);
+        // `GRPC_COMPIO_SIM_DIGESTS=1` prints each seed's trace digest, to
+        // check that a change leaves existing seeds' runs as they were.
+        if std::env::var_os("GRPC_COMPIO_SIM_DIGESTS").is_some() {
+            eprintln!(
+                "grpc-compio-sim: digest {} seed {} {:016x}",
+                self.1,
+                sim.seed(),
+                sim.trace().digest()
+            );
+        }
+        result
+    }
+}
+
+#[cfg(compio_sim)]
+impl<F, Fut> SimTest<F>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = ()> + 'static,
+{
+    fn body(&self, sim: &mut compio_sim::Sim) -> Result<(), compio_sim::Error> {
         sim.block_on(async {
             use compio::runtime::ResumeUnwind;
             // fastrand seeds itself from the clock and the thread; h3 uses
