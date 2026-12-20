@@ -15,8 +15,8 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, ConfigErrors, Connectivity, EndpointId, EndpointPicker, GracefulSwitch, LbConfig,
-    LoadBalancer, LoadReport, Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry,
+    BuildContext, ConfigErrors, EndpointId, EndpointPicker, GracefulSwitch, LbConfig, LoadBalancer,
+    LoadReport, Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, SubchannelState,
     Update, config_of,
 };
 use serde_json::{Map, Value};
@@ -119,7 +119,7 @@ struct OverrideHostLb {
     /// Each endpoint's addresses, in order, for the session cookie.
     lists: HashMap<EndpointId, Rc<[SocketAddr]>>,
     ready: HashMap<EndpointId, bool>,
-    last_child: Option<(Connectivity, Rc<dyn EndpointPicker>)>,
+    last_child: Option<(SubchannelState, Rc<dyn EndpointPicker>)>,
 }
 
 impl OverrideHostLb {
@@ -196,7 +196,7 @@ impl LoadBalancer for OverrideHostLb {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -258,13 +258,13 @@ impl EndpointPicker for Picker {
 
 #[cfg(test)]
 mod tests {
-    use grpc_compio::client::lb::{Attributes, Endpoint, OverrideHost};
+    use grpc_compio::client::lb::{Attributes, EndpointState, OverrideHost};
 
     use super::super::testing::{Harness, S};
     use super::*;
 
-    fn ep(id: EndpointId, health: HealthStatus) -> Endpoint {
-        let mut e = Endpoint::new(id, format!("10.0.0.{id}:1"));
+    fn ep(id: EndpointId, health: HealthStatus) -> EndpointState {
+        let mut e = EndpointState::new(id, format!("10.0.0.{id}:1"));
         e.addresses = Rc::from([format!("10.0.0.{id}:1").parse::<SocketAddr>().unwrap()]);
         e.attributes = Attributes::new().with(EndpointHealth(health));
         e

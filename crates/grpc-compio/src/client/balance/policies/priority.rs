@@ -21,8 +21,8 @@ use super::BuildContext;
 use super::children::ChildManager;
 use super::registry::optional;
 use super::{
-    Connectivity, EndpointId, FixedPicker, LbConfig, LoadBalancer, LoadReport, Output,
-    PickerUpdate, PolicyBuilder, Registry, Update, config_of, earliest, publish_fixed,
+    EndpointId, FixedPicker, LbConfig, LoadBalancer, LoadReport, Output, PickerUpdate,
+    PolicyBuilder, Registry, SubchannelState, Update, config_of, earliest, publish_fixed,
 };
 use crate::Status;
 use crate::client::service_config::json::{self, Errors};
@@ -169,15 +169,15 @@ impl Priority {
             return;
         };
         match child.state.state {
-            Connectivity::Ready | Connectivity::Idle => {
+            SubchannelState::Ready | SubchannelState::Idle => {
                 self.failover_at.remove(name);
                 self.was_up.insert(name.clone());
             }
-            Connectivity::TransientFailure(_) => {
+            SubchannelState::TransientFailure(_) => {
                 self.failover_at.remove(name);
                 self.was_up.remove(name);
             }
-            Connectivity::Connecting => {
+            SubchannelState::Connecting => {
                 if self.was_up.remove(name) && child.remove_at.is_none() {
                     self.failover_at
                         .insert(name.clone(), now + FAILOVER_TIMEOUT);
@@ -216,9 +216,9 @@ impl Priority {
             self.children.reactivate(name);
             let state = &self.children.map[name].state.state;
             let usable = match state {
-                Connectivity::Ready | Connectivity::Idle => true,
-                Connectivity::Connecting => self.failover_at.contains_key(name),
-                Connectivity::TransientFailure(_) => false,
+                SubchannelState::Ready | SubchannelState::Idle => true,
+                SubchannelState::Connecting => self.failover_at.contains_key(name),
+                SubchannelState::TransientFailure(_) => false,
             };
             if usable {
                 return self.select(i, now, out);
@@ -248,7 +248,7 @@ impl LoadBalancer for Priority {
         self.config = config_of(&*update.config, NAME)?;
         if self.config.priorities.is_empty() {
             let status = Status::unavailable("priority policy has no priorities");
-            publish_fixed(Connectivity::TransientFailure(status.clone()), out);
+            publish_fixed(SubchannelState::TransientFailure(status.clone()), out);
             return Err(status);
         }
         self.children.set_endpoints(update.endpoints);
@@ -291,7 +291,7 @@ impl LoadBalancer for Priority {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -329,7 +329,7 @@ impl LoadBalancer for Priority {
             if let Some(child) = self.children.map.get_mut(name) {
                 let status = Status::unavailable("priority child did not connect in time");
                 child.state = PickerUpdate {
-                    state: Connectivity::TransientFailure(status.clone()),
+                    state: SubchannelState::TransientFailure(status.clone()),
                     picker: Rc::new(FixedPicker::Fail(status)),
                 };
             }
@@ -364,7 +364,7 @@ mod tests {
         "priorities": ["p0", "p1", "p2"]}}]"#;
 
     /// Endpoint 1 in p0, 2 in p1, 3 in p2.
-    fn three() -> Vec<super::super::Endpoint> {
+    fn three() -> Vec<super::super::EndpointState> {
         vec![
             endpoint_at(1, &["p0"]),
             endpoint_at(2, &["p1"]),
@@ -409,7 +409,7 @@ mod tests {
         // Only p0 is made, and connects endpoint 1.
         assert_eq!(h.connects(), [1]);
         assert_eq!(h.state(), S::Connecting);
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         assert_eq!(h.state(), S::Ready);
         assert_eq!(h.picked(), 1);
     }
@@ -419,15 +419,15 @@ mod tests {
         let mut h = Harness::new(THREE);
         h.update(three()).unwrap();
         h.connects();
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Connecting);
         h.set(1, failure("p0 down"));
         // p1 is made and tried.
         assert_eq!(h.connects(), [2]);
         assert_eq!(h.state(), S::Connecting);
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         assert_eq!(h.picked(), 2);
         // p0 comes back: it takes over again.
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         assert_eq!(h.picked(), 1);
     }
 
@@ -436,7 +436,7 @@ mod tests {
         let mut h = Harness::new(THREE);
         h.update(three()).unwrap();
         h.connects();
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Connecting);
         assert_eq!(h.state(), S::Connecting);
         assert_eq!(h.lb.poll_timeout(), Some(h.start + FAILOVER_TIMEOUT));
         h.advance(Duration::from_secs(9));
@@ -444,14 +444,14 @@ mod tests {
         h.advance(Duration::from_secs(1));
         // p0 timed out: p1 is tried.
         assert_eq!(h.connects(), [2]);
-        h.set(2, Connectivity::Connecting);
+        h.set(2, SubchannelState::Connecting);
         h.advance(FAILOVER_TIMEOUT);
         assert_eq!(h.connects(), [3]);
         h.set(3, failure("p2 down"));
         // Everything failing: the last priority's failure shows.
         assert_eq!(h.state(), S::Failure("p2 down".into()));
         // p1 connects: it is used.
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         assert_eq!(h.picked(), 2);
     }
 
@@ -459,13 +459,13 @@ mod tests {
     fn ready_child_that_reconnects_restarts_the_timer() {
         let mut h = Harness::new(THREE);
         h.update(three()).unwrap();
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         h.advance(Duration::from_secs(60));
         assert_eq!(h.lb.poll_timeout(), None);
         // Losing its only endpoint makes the round_robin child idle, then
         // connecting.
-        h.set(1, Connectivity::Idle);
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Idle);
+        h.set(1, SubchannelState::Connecting);
         assert_eq!(h.state(), S::Connecting);
         assert_eq!(h.lb.poll_timeout(), Some(h.now + FAILOVER_TIMEOUT));
         h.connects();
@@ -478,15 +478,15 @@ mod tests {
         let mut h = Harness::new(THREE);
         h.update(three()).unwrap();
         h.set(1, failure("p0 down"));
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         assert_eq!(h.picked(), 2);
         // p0 is back: p1 is deactivated, kept for the retention time.
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         h.advance(CHILD_RETENTION - Duration::from_secs(1));
         h.set(1, failure("p0 down again"));
         // p1 still exists, ready: used at once.
         assert_eq!(h.picked(), 2);
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         h.connects();
         h.advance(CHILD_RETENTION);
         // p1 was removed: when p0 fails, a new p1 starts from idle.
@@ -512,7 +512,7 @@ mod tests {
     fn removed_priority_is_deactivated_and_config_changes_reach_children() {
         let mut h = Harness::new(THREE);
         h.update(three()).unwrap();
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         let two = r#"[{"priority_experimental": {
             "children": {
                 "p0": {"config": [{"pick_first": {}}]},
@@ -524,7 +524,7 @@ mod tests {
         // p1 is now first: it is made and connects.
         assert!(h.connects().contains(&2));
         assert_eq!(h.state(), S::Connecting);
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         assert_eq!(h.picked(), 2);
         // p0 became a pick_first child that knows endpoint 1 is ready.
         h.set(2, failure("p1 down"));

@@ -14,8 +14,8 @@ use std::time::Instant;
 
 use common::*;
 use grpc_compio::client::lb::{
-    BuildContext, ConfigErrors, Connectivity, EndpointId, EndpointPicker, Hostname, LbConfig,
-    LoadBalancer, Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, Update,
+    BuildContext, ConfigErrors, EndpointId, EndpointPicker, Hostname, LbConfig, LoadBalancer,
+    Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, SubchannelState, Update,
 };
 use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{
@@ -144,14 +144,14 @@ impl LoadBalancer for RewritingPolicy {
         for (id, _) in &self.endpoints {
             out.connect(*id);
         }
-        out.publish_fixed(Connectivity::Connecting);
+        out.publish_fixed(SubchannelState::Connecting);
         Ok(())
     }
 
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         _now: Instant,
         out: &mut Output,
     ) {
@@ -165,7 +165,7 @@ impl LoadBalancer for RewritingPolicy {
                 endpoints: self.endpoints.clone(),
                 next: Cell::new(0),
             };
-            out.publish(Connectivity::Ready, Rc::new(picker));
+            out.publish(SubchannelState::Ready, Rc::new(picker));
         }
     }
 

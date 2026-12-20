@@ -111,7 +111,11 @@ fn one_then_wait(stop: Trigger) -> impl Stream<Item = Num> {
 fn the_third_call_opens_a_second_connection() {
     rt::test(|| async {
         let server = serve(1, 2).await;
-        let c = Client::new(endpoint(server.addr).max_connections(2).connect_lazy());
+        let c = Client::new(
+            endpoint(server.addr)
+                .max_connections_per_address(2)
+                .connect_lazy(),
+        );
         let first = open(&c).await;
         let second = open(&c).await;
         let third = open(&c).await;
@@ -157,7 +161,11 @@ fn by_default_the_third_call_waits_for_a_stream() {
 fn past_max_connections_calls_wait_for_a_stream() {
     rt::test(|| async {
         let server = serve(1, 2).await;
-        let c = Client::new(endpoint(server.addr).max_connections(2).connect_lazy());
+        let c = Client::new(
+            endpoint(server.addr)
+                .max_connections_per_address(2)
+                .connect_lazy(),
+        );
         let mut calls = Vec::new();
         for _ in 0..4 {
             calls.push(open(&c).await);
@@ -196,7 +204,9 @@ fn past_max_connections_calls_wait_for_a_stream() {
 fn extra_connections_close_with_the_channel() {
     rt::test(|| async {
         let server = serve(1, 1).await;
-        let channel = endpoint(server.addr).max_connections(3).connect_lazy();
+        let channel = endpoint(server.addr)
+            .max_connections_per_address(3)
+            .connect_lazy();
         let c = Client::new(channel.clone());
         let calls = [open(&c).await, open(&c).await, open(&c).await];
         let mut ons: Vec<i64> = calls.iter().map(|call| call.on).collect();
@@ -216,8 +226,11 @@ fn extra_connections_close_with_the_channel() {
 fn balanced_channels_scale_each_address() {
     rt::test(|| async {
         let servers = [serve(1, 2).await, serve(2, 2).await];
-        let channel =
-            Channel::balance_list(servers.iter().map(|s| endpoint(s.addr).max_connections(2)));
+        let channel = Channel::balance_list(
+            servers
+                .iter()
+                .map(|s| endpoint(s.addr).max_connections_per_address(2)),
+        );
         let c = Client::new(channel.clone());
         // Until both servers are in the rotation.
         let mut seen = [false, false];

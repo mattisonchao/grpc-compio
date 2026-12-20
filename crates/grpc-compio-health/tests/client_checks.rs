@@ -14,8 +14,9 @@ use std::rc::Rc;
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
+use grpc_compio::ConnectivityState;
 use grpc_compio::client::service_config::ServiceConfig;
-use grpc_compio::client::{Channel, ConnectivityState, Endpoint};
+use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};

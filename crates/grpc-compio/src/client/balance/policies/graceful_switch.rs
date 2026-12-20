@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use super::BuildContext;
 use super::{
-    Connectivity, EndpointId, LbConfig, LoadBalancer, LoadReport, Output, PickerUpdate, Rng,
+    EndpointId, LbConfig, LoadBalancer, LoadReport, Output, PickerUpdate, Rng, SubchannelState,
     Update, earliest,
 };
 use crate::Status;
@@ -47,7 +47,7 @@ impl Slot {
     fn is_connecting(&self) -> bool {
         self.state
             .as_ref()
-            .is_none_or(|s| matches!(s.state, Connectivity::Connecting))
+            .is_none_or(|s| matches!(s.state, SubchannelState::Connecting))
     }
 
     fn is_ready(&self) -> bool {
@@ -64,7 +64,7 @@ pub struct GracefulSwitch {
     current: Option<Slot>,
     pending: Option<Slot>,
     /// The last non-idle state of each endpoint of the last update.
-    states: HashMap<EndpointId, Connectivity>,
+    states: HashMap<EndpointId, SubchannelState>,
     ctx: BuildContext,
     rng: Rng,
 }
@@ -84,9 +84,9 @@ impl GracefulSwitch {
 
     /// Endpoint states a new policy should hear (from before this switch
     /// existed).
-    pub fn seed_states(&mut self, states: impl IntoIterator<Item = (EndpointId, Connectivity)>) {
+    pub fn seed_states(&mut self, states: impl IntoIterator<Item = (EndpointId, SubchannelState)>) {
         for (id, state) in states {
-            if !matches!(state, Connectivity::Idle) {
+            if !matches!(state, SubchannelState::Idle) {
                 self.states.insert(id, state);
             }
         }
@@ -217,11 +217,11 @@ impl LoadBalancer for GracefulSwitch {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
-        if matches!(state, Connectivity::Idle) {
+        if matches!(state, SubchannelState::Idle) {
             self.states.remove(&id);
         } else {
             self.states.insert(id, state.clone());
@@ -301,7 +301,7 @@ mod tests {
             self.take(out);
         }
 
-        fn set(&mut self, id: EndpointId, state: Connectivity) {
+        fn set(&mut self, id: EndpointId, state: SubchannelState) {
             let mut out = Output::default();
             self.lb.endpoint_state(id, &state, self.now, &mut out);
             self.take(out);
@@ -320,7 +320,7 @@ mod tests {
     fn keeps_the_old_policy_until_the_new_one_connects() {
         let mut r = Run::new();
         r.update(PF, [1, 2]);
-        r.set(1, Connectivity::Ready);
+        r.set(1, SubchannelState::Ready);
         assert_eq!(r.state(), S::Ready);
         r.connects.clear();
         r.update(RR, [1, 2]);
@@ -337,12 +337,12 @@ mod tests {
     fn a_connecting_new_policy_waits_while_the_old_one_is_ready() {
         let mut r = Run::new();
         r.update(RR, [1]);
-        r.set(1, Connectivity::Ready);
+        r.set(1, SubchannelState::Ready);
         // pick_first on a new endpoint: connecting.
         r.update(PF, [2]);
         assert_eq!(r.lb.current_name(), Some("round_robin"));
         assert_eq!(r.lb.pending_name(), Some("pick_first"));
-        r.set(2, Connectivity::Connecting);
+        r.set(2, SubchannelState::Connecting);
         assert_eq!(r.lb.pending_name(), Some("pick_first"));
         // The new one fails: it takes over (it is no longer connecting).
         r.set(2, failure("down"));
@@ -354,9 +354,9 @@ mod tests {
     fn switches_when_the_old_policy_stops_being_ready() {
         let mut r = Run::new();
         r.update(RR, [1]);
-        r.set(1, Connectivity::Ready);
+        r.set(1, SubchannelState::Ready);
         r.update(PF, [2]);
-        r.set(2, Connectivity::Connecting);
+        r.set(2, SubchannelState::Connecting);
         assert_eq!(r.lb.pending_name(), Some("pick_first"));
         r.set(1, failure("old down"));
         assert_eq!(r.lb.current_name(), Some("pick_first"));
@@ -367,7 +367,7 @@ mod tests {
     fn going_back_cancels_the_switch_and_idle_new_policy_takes_over() {
         let mut r = Run::new();
         r.update(RR, [1]);
-        r.set(1, Connectivity::Ready);
+        r.set(1, SubchannelState::Ready);
         r.update(PF, [2]);
         assert_eq!(r.lb.pending_name(), Some("pick_first"));
         r.update(RR, [1]);

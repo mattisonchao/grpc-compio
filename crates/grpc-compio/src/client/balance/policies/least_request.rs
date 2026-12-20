@@ -12,8 +12,8 @@ use super::BuildContext;
 use super::registry::optional;
 use super::round_robin::Eager;
 use super::{
-    CallCounter, Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output,
-    PickArgs, PickResult, PickRng, Picked, PolicyBuilder, Registry, Rng, Update, config_of,
+    CallCounter, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs, PickResult,
+    PickRng, Picked, PolicyBuilder, Registry, Rng, SubchannelState, Update, config_of,
     publish_fixed,
 };
 use crate::Status;
@@ -95,7 +95,7 @@ impl LeastRequest {
             .map(|t| (t.endpoint.id, t.counter.clone()))
             .collect();
         out.publish(
-            Connectivity::Ready,
+            SubchannelState::Ready,
             Rc::new(LeastPicker {
                 ready,
                 choice_count: self.choice_count,
@@ -117,7 +117,7 @@ impl LoadBalancer for LeastRequest {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         _now: Instant,
         out: &mut Output,
     ) {
@@ -240,7 +240,7 @@ mod tests {
         }
         first.tracker.finish(true);
         // Loads carry over to a new picker.
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         let PickResult::Ready(a) = h.pick() else {
             panic!()
         };
@@ -278,7 +278,7 @@ mod tests {
         h.set(1, failure("x"));
         h.set(2, failure("y"));
         assert_eq!(h.state(), S::Failure("y".into()));
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         assert_eq!(h.picked(), 2);
     }
 }

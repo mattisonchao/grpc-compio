@@ -113,6 +113,7 @@ mod timeout;
 mod trace;
 mod util;
 
+pub use connectivity::ConnectivityState;
 pub use extensions::GrpcMethod;
 pub use request::{CancellationHandle, IntoRequest, IntoStreamingRequest, Request};
 pub use response::Response;

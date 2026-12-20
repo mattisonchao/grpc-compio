@@ -961,7 +961,7 @@ async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
         endpoint = endpoint.http3(true);
     }
     let endpoint = match max_connections(flags.str("service_config_json", "")) {
-        Some(max) => endpoint.max_connections(max),
+        Some(max) => endpoint.max_connections_per_address(max),
         None => endpoint,
     };
     // Method configs (timeouts, retry and hedging policies) apply as the

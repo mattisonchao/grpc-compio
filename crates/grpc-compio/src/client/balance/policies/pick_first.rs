@@ -24,9 +24,9 @@ use super::BuildContext;
 use super::endpoints::Endpoints;
 use super::registry::optional;
 use super::{
-    Connectivity, Endpoint, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs,
-    PickResult, Picked, PolicyBuilder, Registry, Rng, Update, config_of, no_endpoints,
-    publish_fixed,
+    EndpointId, EndpointPicker, EndpointState, LbConfig, LoadBalancer, Output, PickArgs,
+    PickResult, Picked, PolicyBuilder, Registry, Rng, SubchannelState, Update, config_of,
+    no_endpoints, publish_fixed,
 };
 use crate::Status;
 use crate::client::owner::happy_eyeballs::{
@@ -106,12 +106,12 @@ impl PickFirst {
         self.pass = None;
         self.failing = false;
         self.failures = 0;
-        out.publish(Connectivity::Ready, Rc::new(Selected([id])));
+        out.publish(SubchannelState::Ready, Rc::new(Selected([id])));
     }
 
     fn start_pass(&mut self, now: Instant, out: &mut Output) {
         if !self.failing {
-            publish_fixed(Connectivity::Connecting, out);
+            publish_fixed(SubchannelState::Connecting, out);
         }
         let mut race = Race::new(self.endpoints.len(), CONNECTION_ATTEMPT_DELAY);
         let next = race.start(now);
@@ -132,10 +132,10 @@ impl PickFirst {
             let t = &self.endpoints.list[index];
             let id = t.endpoint.id;
             match t.raw {
-                Connectivity::Ready => return self.select(id, out),
-                Connectivity::Idle => out.connect(id),
-                Connectivity::Connecting => {}
-                Connectivity::TransientFailure(_) => {
+                SubchannelState::Ready => return self.select(id, out),
+                SubchannelState::Idle => out.connect(id),
+                SubchannelState::Connecting => {}
+                SubchannelState::TransientFailure(_) => {
                     let Some(pass) = &mut self.pass else { return };
                     next = pass.failed(index, now);
                     continue;
@@ -158,10 +158,10 @@ impl PickFirst {
             .rev()
             .find_map(|t| t.failure.clone())
             .unwrap_or_else(no_endpoints);
-        publish_fixed(Connectivity::TransientFailure(status), out);
+        publish_fixed(SubchannelState::TransientFailure(status), out);
         out.request_resolution();
         for t in &self.endpoints.list {
-            if matches!(t.raw, Connectivity::Idle) {
+            if matches!(t.raw, SubchannelState::Idle) {
                 out.connect(t.endpoint.id);
             }
         }
@@ -175,7 +175,7 @@ impl LoadBalancer for PickFirst {
             Ok(list) => list,
             Err(status) => {
                 if self.endpoints.is_empty() {
-                    publish_fixed(Connectivity::TransientFailure(status.clone()), out);
+                    publish_fixed(SubchannelState::TransientFailure(status.clone()), out);
                     return Err(status);
                 }
                 return Ok(());
@@ -188,12 +188,14 @@ impl LoadBalancer for PickFirst {
                 list.swap(i, self.rng.below(i as u64 + 1) as usize);
             }
         }
-        let list = interleave_by(list, |e: &Endpoint| e.addresses.first().map(Family::of));
+        let list = interleave_by(list, |e: &EndpointState| {
+            e.addresses.first().map(Family::of)
+        });
         self.endpoints.set(list);
         if self.endpoints.is_empty() {
             self.selected = None;
             self.pass = None;
-            publish_fixed(Connectivity::TransientFailure(no_endpoints()), out);
+            publish_fixed(SubchannelState::TransientFailure(no_endpoints()), out);
             out.request_resolution();
             return Err(no_endpoints());
         }
@@ -210,7 +212,7 @@ impl LoadBalancer for PickFirst {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -221,7 +223,7 @@ impl LoadBalancer for PickFirst {
             if !state.is_ready() {
                 // The connection was lost: idle until a call comes.
                 self.selected = None;
-                publish_fixed(Connectivity::Idle, out);
+                publish_fixed(SubchannelState::Idle, out);
                 out.request_resolution();
             }
             return;
@@ -300,8 +302,8 @@ mod tests {
     }
 
     /// Endpoint `n` at `address`.
-    fn at(n: EndpointId, address: &str) -> Endpoint {
-        Endpoint {
+    fn at(n: EndpointId, address: &str) -> EndpointState {
+        EndpointState {
             addresses: Rc::from(vec![address.parse().unwrap()]),
             ..endpoint(n)
         }
@@ -313,11 +315,11 @@ mod tests {
         h.update(endpoints([1, 2, 3])).unwrap();
         assert_eq!(h.connects(), [1]);
         assert_eq!(h.state(), S::Connecting);
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Connecting);
         h.set(1, failure("one down"));
         assert_eq!(h.connects(), [2]);
         assert_eq!(h.state(), S::Connecting);
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         assert_eq!(h.state(), S::Ready);
         assert_eq!(h.picked(), 2);
     }
@@ -327,21 +329,21 @@ mod tests {
         let mut h = Harness::new(PF);
         h.update(endpoints([1, 2, 3])).unwrap();
         assert_eq!(h.connects(), [1]);
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Connecting);
         h.advance(ms(249));
         assert!(h.connects().is_empty());
         h.advance(ms(1));
         assert_eq!(h.connects(), [2]);
-        h.set(2, Connectivity::Connecting);
+        h.set(2, SubchannelState::Connecting);
         h.advance(ms(250));
         assert_eq!(h.connects(), [3]);
         // The last endpoint waits for the attempts to end.
         assert_eq!(h.lb.poll_timeout(), None);
         assert_eq!(h.state(), S::Connecting);
         // The earlier attempts kept running: the first ready one wins.
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         assert_eq!(h.picked(), 2);
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         assert_eq!(h.picked(), 2);
     }
 
@@ -370,9 +372,9 @@ mod tests {
         h.set(3, failure("c"));
         assert_eq!(h.state(), S::Failure("c".into()));
         h.connects();
-        h.set(2, Connectivity::Idle);
-        h.set(2, Connectivity::Connecting);
-        h.set(3, Connectivity::Idle);
+        h.set(2, SubchannelState::Idle);
+        h.set(2, SubchannelState::Connecting);
+        h.set(3, SubchannelState::Idle);
         h.connects();
         // A new list: 1 is in backoff, so 2 (connecting) is the attempt.
         h.update(endpoints([1, 2, 3])).unwrap();
@@ -381,7 +383,7 @@ mod tests {
         assert_eq!(h.state(), S::Failure("c".into()));
         h.advance(ms(250));
         assert_eq!(h.connects(), [3]);
-        h.set(3, Connectivity::Ready);
+        h.set(3, SubchannelState::Ready);
         assert_eq!(h.picked(), 3);
     }
 
@@ -414,11 +416,11 @@ mod tests {
         assert_eq!(h.resolutions(), 1);
         assert_eq!(kind(&h.pick()), "fail b");
         h.connects();
-        h.set(1, Connectivity::Idle);
+        h.set(1, SubchannelState::Idle);
         assert_eq!(h.connects(), [1]);
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Connecting);
         assert_eq!(h.state(), S::Failure("b".into()));
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         assert_eq!(h.picked(), 1);
     }
 
@@ -429,11 +431,11 @@ mod tests {
         h.set(1, failure("a"));
         h.set(2, failure("b"));
         assert_eq!(h.resolutions(), 1);
-        h.set(1, Connectivity::Idle);
+        h.set(1, SubchannelState::Idle);
         h.set(1, failure("a2"));
         assert_eq!(h.state(), S::Failure("a2".into()));
         assert_eq!(h.resolutions(), 0);
-        h.set(1, Connectivity::Idle);
+        h.set(1, SubchannelState::Idle);
         h.set(1, failure("a3"));
         assert_eq!(h.resolutions(), 1);
     }
@@ -447,9 +449,9 @@ mod tests {
         h.update(endpoints([2])).unwrap();
         assert_eq!(h.connects(), [2]);
         assert_eq!(h.state(), S::Failure("a".into()));
-        h.set(2, Connectivity::Connecting);
+        h.set(2, SubchannelState::Connecting);
         assert_eq!(h.state(), S::Failure("a".into()));
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         assert_eq!(h.state(), S::Ready);
     }
 
@@ -458,8 +460,8 @@ mod tests {
         let mut h = Harness::new(PF);
         h.update(endpoints([1, 2])).unwrap();
         h.connects();
-        h.set(1, Connectivity::Ready);
-        h.set(1, Connectivity::Idle);
+        h.set(1, SubchannelState::Ready);
+        h.set(1, SubchannelState::Idle);
         assert_eq!(h.state(), S::Idle);
         assert_eq!(kind(&h.pick()), "exit idle");
         assert_eq!(h.resolutions(), 1);
@@ -473,7 +475,7 @@ mod tests {
         let mut h = Harness::new(PF);
         h.update(endpoints([1, 2])).unwrap();
         h.connects();
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         h.update(endpoints([3, 1])).unwrap();
         assert!(h.connects().is_empty());
         assert_eq!(h.picked(), 1);

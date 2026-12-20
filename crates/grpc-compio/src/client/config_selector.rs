@@ -95,7 +95,7 @@ pub struct CallConfig {
     pub max_response_message_bytes: Option<usize>,
     /// Filters that see the call, in order: each one's request hooks run
     /// in this order and its response hooks in reverse.
-    pub filters: Vec<Rc<dyn ClientCallFilter>>,
+    pub filters: Vec<Rc<dyn RouteFilter>>,
 }
 
 impl CallConfig {
@@ -148,16 +148,17 @@ impl ConfigSelector for ServiceConfig {
     }
 }
 
-/// A filter on a channel's calls, from a [`CallConfig`]: xDS uses them for
-/// fault injection and stateful session affinity.
+/// A filter on the calls of one route, which a [`ConfigSelector`] puts in a
+/// call's [`CallConfig`]: xDS uses them for fault injection and stateful
+/// session affinity (its HTTP filters).
 ///
 /// The filter itself is shared by every call it applies to; for each call
-/// it makes a [`CallFilter`] that holds that call's state and sees the
+/// it makes a [`RouteFilterCall`] that holds that call's state and sees the
 /// call's steps.
 ///
 /// ```
 /// use grpc_compio::Status;
-/// use grpc_compio::client::{CallFilter, ClientCallFilter, FilterRequest, FilterStart};
+/// use grpc_compio::client::{RouteFilterCall, RouteFilter, FilterRequest, FilterStart};
 /// use grpc_compio::metadata::MetadataMap;
 ///
 /// /// Remembers the `x-session` the server sets and sends it back.
@@ -166,13 +167,13 @@ impl ConfigSelector for ServiceConfig {
 ///
 /// struct SessionCall(std::rc::Rc<std::cell::RefCell<Option<String>>>);
 ///
-/// impl ClientCallFilter for Session {
-///     fn new_call(&self, _method_path: &str) -> Box<dyn CallFilter> {
+/// impl RouteFilter for Session {
+///     fn new_call(&self, _path: &str) -> Box<dyn RouteFilterCall> {
 ///         Box::new(SessionCall(self.0.clone()))
 ///     }
 /// }
 ///
-/// impl CallFilter for SessionCall {
+/// impl RouteFilterCall for SessionCall {
 ///     fn start(&mut self, request: &mut FilterRequest<'_>) -> FilterStart {
 ///         if let Some(id) = self.0.borrow().as_deref() {
 ///             request.metadata.insert("x-session", id.parse().unwrap());
@@ -189,12 +190,12 @@ impl ConfigSelector for ServiceConfig {
 /// }
 /// # let _ = Session::default().new_call("/a.B/C");
 /// ```
-pub trait ClientCallFilter: 'static {
+pub trait RouteFilter: 'static {
     /// The filter's part in one call to `path`.
-    fn new_call(&self, path: &str) -> Box<dyn CallFilter>;
+    fn new_call(&self, path: &str) -> Box<dyn RouteFilterCall>;
 }
 
-/// One call, as a [`ClientCallFilter`] follows it.
+/// One call, as a [`RouteFilter`] follows it.
 ///
 /// The hooks run in order: [`start`](Self::start) once, before the call
 /// picks a connection; [`on_request_headers`](Self::on_request_headers)
@@ -202,7 +203,7 @@ pub trait ClientCallFilter: 'static {
 /// when the committed attempt's headers arrive; [`on_end`](Self::on_end)
 /// once, with the call's final status. All but `start` have default
 /// implementations that do nothing.
-pub trait CallFilter {
+pub trait RouteFilterCall {
     /// The call is starting. The filter may change its metadata and pick
     /// attributes, delay it, or fail it.
     fn start(&mut self, request: &mut FilterRequest<'_>) -> FilterStart;
@@ -227,7 +228,7 @@ pub trait CallFilter {
     }
 }
 
-/// What [`CallFilter::start`] may look at and change.
+/// What [`RouteFilterCall::start`] may look at and change.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct FilterRequest<'a> {
@@ -254,7 +255,7 @@ impl<'a> FilterRequest<'a> {
     }
 }
 
-/// How [`CallFilter::start`] lets a call go on: after an optional delay,
+/// How [`RouteFilterCall::start`] lets a call go on: after an optional delay,
 /// either on to the next filter and the transport, or failed.
 #[derive(Debug, Clone)]
 pub struct FilterStart {
@@ -308,9 +309,9 @@ impl FilterStart {
 /// combined decision.
 #[allow(dead_code)] // Called by calls once the selector is wired into them.
 pub(crate) fn start_filters(
-    filters: &[Rc<dyn ClientCallFilter>],
+    filters: &[Rc<dyn RouteFilter>],
     request: &mut FilterRequest<'_>,
-) -> (Vec<Box<dyn CallFilter>>, FilterStart) {
+) -> (Vec<Box<dyn RouteFilterCall>>, FilterStart) {
     let mut calls = Vec::with_capacity(filters.len());
     let mut delay = Duration::ZERO;
     for filter in filters {

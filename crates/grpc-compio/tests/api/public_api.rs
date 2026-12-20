@@ -7,6 +7,7 @@ use grpc_compio::BoxError as _;
 use grpc_compio::CancellationHandle as _;
 use grpc_compio::Code as _;
 use grpc_compio::ConnectError as _;
+use grpc_compio::ConnectivityState as _;
 use grpc_compio::GrpcMethod as _;
 use grpc_compio::IntoRequest as _;
 use grpc_compio::IntoStreamingRequest as _;
@@ -20,8 +21,6 @@ use grpc_compio::client::Backend as _;
 use grpc_compio::client::Channel as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ClientStream as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::ConnectivityState as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::CoreAwareChannel as _;
 #[cfg(feature = "client")]
@@ -246,7 +245,6 @@ use grpc_compio::channelz::ChannelInfo as _;
 use grpc_compio::channelz::ChannelNode as _;
 use grpc_compio::channelz::ChannelTrace as _;
 use grpc_compio::channelz::Channelz as _;
-use grpc_compio::channelz::ConnectivityState as _;
 use grpc_compio::channelz::DEFAULT_PAGE_SIZE as _;
 use grpc_compio::channelz::EntityRef as _;
 use grpc_compio::channelz::Page as _;
@@ -292,15 +290,13 @@ use grpc_compio::client::lb::ChildManager as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::ConfigErrors as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::lb::Connectivity as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::lb::Endpoint as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::lb::EndpointId as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::EndpointPicker as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::EndpointShardingConfig as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::EndpointState as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::GracefulSwitch as _;
 #[cfg(feature = "client")]
@@ -334,6 +330,8 @@ use grpc_compio::client::lb::Registry as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::RequestHash as _;
 #[cfg(feature = "client")]
+use grpc_compio::client::lb::SubchannelState as _;
+#[cfg(feature = "client")]
 use grpc_compio::client::lb::Update as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::config_of as _;
@@ -360,10 +358,6 @@ use grpc_compio::client::BoxResolver as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::CallConfig as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::CallFilter as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::ClientCallFilter as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::ConfigSelector as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::DEFAULT_PORT as _;
@@ -381,6 +375,10 @@ use grpc_compio::client::Resolution as _;
 use grpc_compio::client::ResolverBuilder as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ResolverRegistry as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::RouteFilter as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::RouteFilterCall as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::TargetUri as _;
 #[cfg(feature = "client")]

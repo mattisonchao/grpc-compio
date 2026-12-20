@@ -111,7 +111,7 @@ impl ReplayBuffer {
         if self.overflowed {
             return Ok(());
         }
-        let size = crate::codec::HEADER_SIZE + message.len();
+        let size = crate::codec::PREFIX_LEN + message.len();
         let within_call = self
             .bytes
             .checked_add(size)
@@ -176,7 +176,7 @@ impl fmt::Debug for ReplayBuffer {
 mod tests {
     use super::*;
 
-    const PREFIX: usize = crate::codec::HEADER_SIZE;
+    const PREFIX: usize = crate::codec::PREFIX_LEN;
 
     fn msg(len: usize) -> Bytes {
         Bytes::from(vec![7; len])

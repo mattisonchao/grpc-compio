@@ -66,7 +66,7 @@ sequenceDiagram
   N->>G: trailers become the Status
 ```
 
-A `client::Channel` is an `Rc` that belongs to its core (`!Send`); make one per core. Calls never wait on the channel's owner: they read the latest picker snapshot and pick synchronously, and wait only when it says to queue. A subchannel keeps connections to one address and opens more when every one is at the server's `SETTINGS_MAX_CONCURRENT_STREAMS`, up to `Endpoint::max_connections`. A stream the server refuses is retried transparently while the call has sent at most 64 KiB. Dropping a call resets its stream with `CANCEL`. Details: [client](../client/SKILL.md).
+A `client::Channel` is an `Rc` that belongs to its core (`!Send`); make one per core. Calls never wait on the channel's owner: they read the latest picker snapshot and pick synchronously, and wait only when it says to queue. A subchannel keeps connections to one address and opens more when every one is at the server's `SETTINGS_MAX_CONCURRENT_STREAMS`, up to `Endpoint::max_connections_per_address`. A stream the server refuses is retried transparently while the call has sent at most 64 KiB. Dropping a call resets its stream with `CANCEL`. Details: [client](../client/SKILL.md).
 
 ## Flow control
 

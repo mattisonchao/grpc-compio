@@ -129,7 +129,7 @@ flowchart LR
     drv --> sc2["subchannel 10.0.0.2"]
     sc1 -->|state changes| drv
     sc1 --> c1["HTTP/2 connection"]
-    sc1 --> c2["extra connection (max_connections)"]
+    sc1 --> c2["extra connection (max_connections_per_address)"]
     sc2 --> c3["HTTP/2 connection"]
 ```
 
@@ -162,7 +162,7 @@ Each subchannel moves through these states; the backoff is `Endpoint::connect_ba
 The channel publishes its state as a `ConnectivityState`, as gRPC's connectivity semantics define it. `Channel::state(try_to_connect)` reads it without waiting (with `true`, an `Idle` channel starts connecting), and `wait_for_state_change(from)` returns once it differs from `from`:
 
 ```rust
-use grpc_compio::client::ConnectivityState;
+use grpc_compio::ConnectivityState;
 
 let mut state = channel.state(true);
 while state != ConnectivityState::Ready {

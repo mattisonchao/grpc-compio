@@ -45,7 +45,7 @@ pub(crate) use self::call::ResponseSource;
 pub use self::call::{CallEvent, ClientStream, RetryStats};
 use self::channel::ChannelShared;
 pub use self::config_selector::{
-    CallConfig, CallFilter, ClientCallFilter, ConfigSelector, FilterRequest, FilterStart,
+    CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
 pub use self::connector::{Connector, DialTarget, TcpConnector};
 pub use self::core_aware::CoreAwareChannel;
@@ -60,7 +60,7 @@ pub use self::resolver::{
     StaticResolver,
 };
 pub use self::tap::CallTap;
-pub use crate::connectivity::ConnectivityState;
+use crate::ConnectivityState;
 use crate::service::{CallTarget, ClientLayers, ClientNext};
 use crate::{Request, Status};
 
@@ -263,7 +263,8 @@ impl Channel {
     /// It reads the state the channel last published and never waits.
     ///
     /// ```
-    /// # use grpc_compio::client::{Channel, ConnectivityState, Endpoint};
+    /// # use grpc_compio::client::{Channel, Endpoint};
+    /// # use grpc_compio::ConnectivityState;
     /// let channel = Channel::from_endpoint(Endpoint::from_static("http://[::1]:50051"));
     /// assert_eq!(channel.state(false), ConnectivityState::Idle);
     /// ```
@@ -321,7 +322,8 @@ impl Channel {
     /// [`Shutdown`](ConnectivityState::Shutdown) from then on.
     ///
     /// ```
-    /// # use grpc_compio::client::{Channel, ConnectivityState, Endpoint};
+    /// # use grpc_compio::client::{Channel, Endpoint};
+    /// # use grpc_compio::ConnectivityState;
     /// let channel = Channel::from_endpoint(Endpoint::from_static("http://[::1]:50051"));
     /// channel.shutdown();
     /// assert_eq!(channel.state(true), ConnectivityState::Shutdown);

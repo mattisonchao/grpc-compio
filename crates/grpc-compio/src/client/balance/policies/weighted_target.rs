@@ -16,8 +16,8 @@ use serde_json::{Map, Value};
 use super::BuildContext;
 use super::children::ChildManager;
 use super::{
-    Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
-    PickResult, PickRng, PolicyBuilder, Registry, Rng, Update, config_of, no_endpoints,
+    EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output, PickArgs, PickResult,
+    PickRng, PolicyBuilder, Registry, Rng, SubchannelState, Update, config_of, no_endpoints,
     publish_fixed,
 };
 use crate::Status;
@@ -120,21 +120,21 @@ impl WeightedTarget {
                 continue;
             };
             match &child.state.state {
-                Connectivity::Ready => ready.push((target.weight, child.state.picker.clone())),
-                Connectivity::Connecting => connecting = true,
-                Connectivity::Idle => idle = true,
-                Connectivity::TransientFailure(status) => {
+                SubchannelState::Ready => ready.push((target.weight, child.state.picker.clone())),
+                SubchannelState::Connecting => connecting = true,
+                SubchannelState::Idle => idle = true,
+                SubchannelState::TransientFailure(status) => {
                     failure.get_or_insert_with(|| status.clone());
                 }
             }
         }
         if ready.is_empty() {
             let state = if connecting {
-                Connectivity::Connecting
+                SubchannelState::Connecting
             } else if idle {
-                Connectivity::Idle
+                SubchannelState::Idle
             } else {
-                Connectivity::TransientFailure(failure.unwrap_or_else(no_endpoints))
+                SubchannelState::TransientFailure(failure.unwrap_or_else(no_endpoints))
             };
             return publish_fixed(state, out);
         }
@@ -147,7 +147,7 @@ impl WeightedTarget {
             })
             .collect();
         out.publish(
-            Connectivity::Ready,
+            SubchannelState::Ready,
             Rc::new(WeightedPicker {
                 targets,
                 total,
@@ -162,7 +162,7 @@ impl LoadBalancer for WeightedTarget {
         self.config = config_of(&*update.config, NAME)?;
         if self.config.targets.is_empty() {
             let status = Status::unavailable("weighted_target has no targets");
-            publish_fixed(Connectivity::TransientFailure(status.clone()), out);
+            publish_fixed(SubchannelState::TransientFailure(status.clone()), out);
             return Err(status);
         }
         self.children.set_endpoints(update.endpoints);
@@ -188,7 +188,7 @@ impl LoadBalancer for WeightedTarget {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -210,7 +210,7 @@ impl LoadBalancer for WeightedTarget {
                 .children
                 .map
                 .get(name)
-                .is_some_and(|c| matches!(c.state.state, Connectivity::Idle));
+                .is_some_and(|c| matches!(c.state.state, SubchannelState::Idle));
             if idle {
                 changed |= self.children.exit_idle(name, now, out);
             }
@@ -261,7 +261,7 @@ mod tests {
         "a": {"weight": 1, "childPolicy": [{"round_robin": {}}]},
         "b": {"weight": 3, "childPolicy": [{"round_robin": {}}]}}}}]"#;
 
-    fn ab() -> Vec<super::super::Endpoint> {
+    fn ab() -> Vec<super::super::EndpointState> {
         vec![
             endpoint_at(1, &["a"]),
             endpoint_at(2, &["a"]),
@@ -298,7 +298,7 @@ mod tests {
         h.update(ab()).unwrap();
         assert_eq!(h.connects(), [1, 2, 3]);
         assert_eq!(h.state(), S::Connecting);
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Connecting);
         assert_eq!(h.state(), S::Connecting);
         h.ready([1, 2, 3]);
         let s = h.spread(4000);

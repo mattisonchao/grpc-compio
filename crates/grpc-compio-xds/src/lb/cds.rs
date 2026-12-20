@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, ConfigErrors, Connectivity, EndpointId, GracefulSwitch, LbConfig, LoadBalancer,
-    LoadReport, Output, PolicyBuilder, Registry, Update, config_of,
+    BuildContext, ConfigErrors, EndpointId, GracefulSwitch, LbConfig, LoadBalancer, LoadReport,
+    Output, PolicyBuilder, Registry, SubchannelState, Update, config_of,
 };
 use serde_json::{Map, Value};
 
@@ -118,14 +118,14 @@ impl LoadBalancer for Cds {
             ),
             Child::Error(e) => {
                 self.child = GracefulSwitch::new(self.ctx.clone());
-                out.publish_fixed(Connectivity::TransientFailure(Status::unavailable(
+                out.publish_fixed(SubchannelState::TransientFailure(Status::unavailable(
                     format!("cluster {}: {e}", config.cluster),
                 )));
                 Ok(())
             }
             Child::Pending => {
                 self.child = GracefulSwitch::new(self.ctx.clone());
-                out.publish_fixed(Connectivity::Connecting);
+                out.publish_fixed(SubchannelState::Connecting);
                 Ok(())
             }
         }
@@ -134,7 +134,7 @@ impl LoadBalancer for Cds {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {

@@ -6,32 +6,32 @@ use std::time::{Duration, Instant};
 
 use super::BuildContext;
 use super::{
-    Connectivity, Endpoint, EndpointId, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
-    PickResult, PickerUpdate, Registry, Update,
+    EndpointId, EndpointState, LbConfig, LoadBalancer, LoadReport, Output, PickArgs, PickResult,
+    PickerUpdate, Registry, SubchannelState, Update,
 };
 use crate::Status;
 use crate::metadata::MetadataMap;
 
 /// Endpoint `n`, at `10.0.0.n:443`.
-pub(super) fn endpoint(n: EndpointId) -> Endpoint {
-    Endpoint::new(n, format!("10.0.0.{n}:443"))
+pub(super) fn endpoint(n: EndpointId) -> EndpointState {
+    EndpointState::new(n, format!("10.0.0.{n}:443"))
 }
 
 /// Endpoints `ns`.
-pub(super) fn endpoints(ns: impl IntoIterator<Item = EndpointId>) -> Vec<Endpoint> {
+pub(super) fn endpoints(ns: impl IntoIterator<Item = EndpointId>) -> Vec<EndpointState> {
     ns.into_iter().map(endpoint).collect()
 }
 
 /// Endpoint `n` under the hierarchical path `path`.
-pub(super) fn endpoint_at(n: EndpointId, path: &[&str]) -> Endpoint {
-    Endpoint {
+pub(super) fn endpoint_at(n: EndpointId, path: &[&str]) -> EndpointState {
+    EndpointState {
         path: path.iter().map(|p| Rc::from(*p)).collect(),
         ..endpoint(n)
     }
 }
 
-pub(super) fn failure(message: &str) -> Connectivity {
-    Connectivity::TransientFailure(Status::unavailable(message))
+pub(super) fn failure(message: &str) -> SubchannelState {
+    SubchannelState::TransientFailure(Status::unavailable(message))
 }
 
 /// Parses a `loadBalancingConfig` list.
@@ -60,13 +60,13 @@ pub(super) enum S {
     Failure(String),
 }
 
-impl From<&Connectivity> for S {
-    fn from(state: &Connectivity) -> Self {
+impl From<&SubchannelState> for S {
+    fn from(state: &SubchannelState) -> Self {
         match state {
-            Connectivity::Idle => S::Idle,
-            Connectivity::Connecting => S::Connecting,
-            Connectivity::Ready => S::Ready,
-            Connectivity::TransientFailure(s) => S::Failure(s.message().to_owned()),
+            SubchannelState::Idle => S::Idle,
+            SubchannelState::Connecting => S::Connecting,
+            SubchannelState::Ready => S::Ready,
+            SubchannelState::TransientFailure(s) => S::Failure(s.message().to_owned()),
         }
     }
 }
@@ -110,13 +110,13 @@ impl Harness {
         }
     }
 
-    pub(super) fn update(&mut self, endpoints: Vec<Endpoint>) -> Result<(), Status> {
+    pub(super) fn update(&mut self, endpoints: Vec<EndpointState>) -> Result<(), Status> {
         self.update_with(Ok(endpoints))
     }
 
     pub(super) fn update_with(
         &mut self,
-        endpoints: Result<Vec<Endpoint>, Status>,
+        endpoints: Result<Vec<EndpointState>, Status>,
     ) -> Result<(), Status> {
         let mut out = Output::default();
         let update = Update {
@@ -132,13 +132,13 @@ impl Harness {
     pub(super) fn reconfigure(
         &mut self,
         json: &str,
-        endpoints: Vec<Endpoint>,
+        endpoints: Vec<EndpointState>,
     ) -> Result<(), Status> {
         self.config = config(json);
         self.update(endpoints)
     }
 
-    pub(super) fn set(&mut self, id: EndpointId, state: Connectivity) {
+    pub(super) fn set(&mut self, id: EndpointId, state: SubchannelState) {
         let mut out = Output::default();
         self.lb.endpoint_state(id, &state, self.now, &mut out);
         self.drain(out);
@@ -147,7 +147,7 @@ impl Harness {
     /// Reports `ids` ready.
     pub(super) fn ready(&mut self, ids: impl IntoIterator<Item = EndpointId>) {
         for id in ids {
-            self.set(id, Connectivity::Ready);
+            self.set(id, SubchannelState::Ready);
         }
     }
 

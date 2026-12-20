@@ -8,7 +8,8 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
 
-use grpc_compio::channelz::{Channelz, ConnectivityState, TrackedChannel};
+use grpc_compio::ConnectivityState;
+use grpc_compio::channelz::{Channelz, TrackedChannel};
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::rt;
 use grpc_compio::server::{Listener, ListenerOptions, Server};

@@ -18,9 +18,9 @@ use std::time::Instant;
 
 use common::Trigger;
 use grpc_compio::client::lb::{
-    BuildContext, ConfigErrors, Connectivity, EndpointId, EndpointPicker, EndpointShardingConfig,
-    LbConfig, LoadBalancer, Locality, Output, PickArgs, PickResult, Picked, PolicyBuilder,
-    PolicyWaker, Registry, RequestHash, Update,
+    BuildContext, ConfigErrors, EndpointId, EndpointPicker, EndpointShardingConfig, LbConfig,
+    LoadBalancer, Locality, Output, PickArgs, PickResult, Picked, PolicyBuilder, PolicyWaker,
+    Registry, RequestHash, SubchannelState, Update,
 };
 use grpc_compio::client::{
     Channel, Endpoint, Grpc as Client, NameResolver, Policy, ResolvedEndpoint, ResolverUpdate,
@@ -285,9 +285,9 @@ impl EndpointPicker for ByTagPicker {
 impl ByTagPolicy {
     fn publish(&self, out: &mut Output) {
         let state = if self.ready.is_empty() {
-            Connectivity::Connecting
+            SubchannelState::Connecting
         } else {
-            Connectivity::Ready
+            SubchannelState::Ready
         };
         out.publish(state, Rc::new(ByTagPicker(self.ready.clone())));
     }
@@ -308,7 +308,7 @@ impl LoadBalancer for ByTagPolicy {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         _now: Instant,
         out: &mut Output,
     ) {
@@ -319,7 +319,7 @@ impl LoadBalancer for ByTagPolicy {
             self.ready.insert(*tag, id);
         } else {
             self.ready.remove(tag);
-            if matches!(state, Connectivity::Idle) {
+            if matches!(state, SubchannelState::Idle) {
                 out.connect(id);
             }
         }
@@ -717,14 +717,14 @@ impl LoadBalancer for GatedPolicy {
             })
             .detach();
         }
-        out.publish_fixed(Connectivity::Connecting);
+        out.publish_fixed(SubchannelState::Connecting);
         Ok(())
     }
 
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -733,8 +733,8 @@ impl LoadBalancer for GatedPolicy {
             return;
         }
         match state {
-            Connectivity::Ready => out.publish(Connectivity::Ready, Rc::new(To(id))),
-            Connectivity::Idle => out.connect(id),
+            SubchannelState::Ready => out.publish(SubchannelState::Ready, Rc::new(To(id))),
+            SubchannelState::Idle => out.connect(id),
             _ => {}
         }
     }
@@ -841,19 +841,19 @@ impl LoadBalancer for TaggingPolicy {
         if let Some(id) = self.first {
             out.connect(id);
         }
-        out.publish_fixed(Connectivity::Connecting);
+        out.publish_fixed(SubchannelState::Connecting);
         Ok(())
     }
 
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         _now: Instant,
         out: &mut Output,
     ) {
         if Some(id) == self.first && state.is_ready() {
-            out.publish(Connectivity::Ready, Rc::new(TagPicker(id)));
+            out.publish(SubchannelState::Ready, Rc::new(TagPicker(id)));
         }
     }
 

@@ -78,8 +78,8 @@ struct RecordingCall {
     log: Log,
 }
 
-impl ClientCallFilter for Recording {
-    fn new_call(&self, path: &str) -> Box<dyn CallFilter> {
+impl RouteFilter for Recording {
+    fn new_call(&self, path: &str) -> Box<dyn RouteFilterCall> {
         self.log
             .borrow_mut()
             .push(format!("{} new {path}", self.name));
@@ -91,7 +91,7 @@ impl ClientCallFilter for Recording {
     }
 }
 
-impl CallFilter for RecordingCall {
+impl RouteFilterCall for RecordingCall {
     fn start(&mut self, request: &mut FilterRequest<'_>) -> FilterStart {
         self.log.borrow_mut().push(format!("{} start", self.name));
         request
@@ -102,7 +102,7 @@ impl CallFilter for RecordingCall {
     }
 }
 
-fn filter(name: &'static str, start: FilterStart, log: &Log) -> Rc<dyn ClientCallFilter> {
+fn filter(name: &'static str, start: FilterStart, log: &Log) -> Rc<dyn RouteFilter> {
     Rc::new(Recording {
         name,
         start,

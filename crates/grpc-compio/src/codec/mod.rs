@@ -47,11 +47,6 @@ pub(crate) enum ToSend {
     Compressed(bytes::Bytes),
 }
 
-/// Bytes in the prefix gRPC puts before every message: a one-byte
-/// compressed flag followed by a big-endian `u32` length.
-#[doc(hidden)]
-pub const HEADER_SIZE: usize = 1 + 4;
-
 /// Largest message, after decompression, accepted unless configured
 /// otherwise: 4 MiB, as in other gRPC implementations.
 pub(crate) const DEFAULT_MAX_RECV_MESSAGE_SIZE: usize = 4 << 20;

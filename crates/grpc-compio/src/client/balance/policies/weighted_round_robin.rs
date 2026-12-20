@@ -28,8 +28,8 @@ use super::BuildContext;
 use super::registry::optional;
 use super::round_robin::Eager;
 use super::{
-    Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
-    PickResult, Picked, PolicyBuilder, Registry, Rng, Update, config_of, publish_fixed,
+    EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output, PickArgs, PickResult,
+    Picked, PolicyBuilder, Registry, Rng, SubchannelState, Update, config_of, publish_fixed,
 };
 use crate::Status;
 use crate::client::service_config::json::{self, Errors};
@@ -194,7 +194,7 @@ impl WeightedRoundRobin {
             }
         }
         let picker = Edf::new(ready, &weights, &mut self.rng);
-        out.publish(Connectivity::Ready, Rc::new(picker));
+        out.publish(SubchannelState::Ready, Rc::new(picker));
         self.next_update = Some(now + self.config.weight_update_period);
     }
 }
@@ -212,7 +212,7 @@ impl LoadBalancer for WeightedRoundRobin {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -486,7 +486,7 @@ mod tests {
         }
         assert_eq!(h.spread(400)[&1], 100);
         h.set(2, failure("lost"));
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         h.report(1, report(100.0, 1.0));
         h.report(2, report(300.0, 1.0));
         h.advance(Duration::from_secs(1));

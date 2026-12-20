@@ -14,8 +14,8 @@ use common::*;
 use grpc_compio::client::lb::RequestHash;
 use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{
-    Backend, CallConfig, CallFilter, Channel, ClientCallFilter, ConfigSelector, Endpoint,
-    FilterRequest, FilterStart, Grpc as Client, PickInfo, Picker, Policy, StaticResolver,
+    Backend, CallConfig, Channel, ConfigSelector, Endpoint, FilterRequest, FilterStart,
+    Grpc as Client, PickInfo, Picker, Policy, RouteFilter, RouteFilterCall, StaticResolver,
 };
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataMap;
@@ -178,8 +178,8 @@ struct TaggingCall {
     method: String,
 }
 
-impl ClientCallFilter for Tagging {
-    fn new_call(&self, path: &str) -> Box<dyn CallFilter> {
+impl RouteFilter for Tagging {
+    fn new_call(&self, path: &str) -> Box<dyn RouteFilterCall> {
         Box::new(TaggingCall {
             log: self.log.clone(),
             delay: self.delay,
@@ -188,7 +188,7 @@ impl ClientCallFilter for Tagging {
     }
 }
 
-impl CallFilter for TaggingCall {
+impl RouteFilterCall for TaggingCall {
     fn start(&mut self, request: &mut FilterRequest<'_>) -> FilterStart {
         self.log.borrow_mut().push("start".into());
         if request.path.ends_with("/Abort") {
@@ -223,7 +223,7 @@ impl CallFilter for TaggingCall {
     }
 }
 
-struct WithFilter(Rc<dyn ClientCallFilter>);
+struct WithFilter(Rc<dyn RouteFilter>);
 
 impl ConfigSelector for WithFilter {
     fn select(&self, _path: &str, _md: &MetadataMap) -> Result<CallConfig, Status> {

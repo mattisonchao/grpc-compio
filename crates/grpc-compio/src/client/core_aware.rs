@@ -138,7 +138,7 @@ impl CoreAwareChannel {
     }
 
     /// Keeps up to `n` connections to each core port (default 1; at most
-    /// [`Endpoint::MAX_CONNECTIONS`], and 0 counts as 1), so one core's
+    /// [`Endpoint::MAX_CONNECTIONS_PER_ADDRESS`], and 0 counts as 1), so one core's
     /// calls aren't held to one HTTP/2 connection's stream limit, flow
     /// control and TCP stream.
     ///
@@ -152,7 +152,7 @@ impl CoreAwareChannel {
     pub fn connections_per_core(self, n: usize) -> Self {
         self.shared
             .per_core
-            .set(n.clamp(1, Endpoint::MAX_CONNECTIONS));
+            .set(n.clamp(1, Endpoint::MAX_CONNECTIONS_PER_ADDRESS));
         self
     }
 
@@ -225,7 +225,7 @@ impl Shared {
     fn core_endpoint(&self) -> Endpoint {
         self.endpoint
             .clone()
-            .max_connections(self.per_core.get())
+            .max_connections_per_address(self.per_core.get())
             .connection_group(true)
     }
 

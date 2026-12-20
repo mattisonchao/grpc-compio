@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::{
-    Connectivity, Endpoint, EndpointId, FixedPicker, LbConfig, LoadBalancer, LoadReport, Output,
-    PickerUpdate, Rng, Update, earliest,
+    EndpointId, EndpointState, FixedPicker, LbConfig, LoadBalancer, LoadReport, Output,
+    PickerUpdate, Rng, SubchannelState, Update, earliest,
 };
 use crate::Status;
 
@@ -41,9 +41,9 @@ pub struct ChildManager {
     /// The children each endpoint belongs to.
     routes: HashMap<EndpointId, Vec<Rc<str>>>,
     /// The last state of each endpoint, for children made later.
-    states: HashMap<EndpointId, Connectivity>,
+    states: HashMap<EndpointId, SubchannelState>,
     /// The endpoints of the last update, by child.
-    endpoints: Result<HashMap<Rc<str>, Vec<Endpoint>>, Status>,
+    endpoints: Result<HashMap<Rc<str>, Vec<EndpointState>>, Status>,
     scratch: Output,
     ctx: BuildContext,
     rng: Rng,
@@ -66,7 +66,7 @@ impl ChildManager {
     /// Takes the endpoints of an update: each child gets those whose path
     /// starts with its name, with the name removed. Endpoints without a
     /// path go to no child. A resolver error goes to every child.
-    pub fn set_endpoints(&mut self, endpoints: Result<Vec<Endpoint>, Status>) {
+    pub fn set_endpoints(&mut self, endpoints: Result<Vec<EndpointState>, Status>) {
         self.routes.clear();
         let list = match endpoints {
             Ok(list) => list,
@@ -76,7 +76,7 @@ impl ChildManager {
                 return;
             }
         };
-        let mut by_child: HashMap<Rc<str>, Vec<Endpoint>> = HashMap::new();
+        let mut by_child: HashMap<Rc<str>, Vec<EndpointState>> = HashMap::new();
         for mut endpoint in list {
             if endpoint.path.is_empty() {
                 continue;
@@ -94,7 +94,7 @@ impl ChildManager {
     }
 
     /// The endpoints of the last update for child `name`.
-    fn endpoints_of(&self, name: &str) -> Result<Vec<Endpoint>, Status> {
+    fn endpoints_of(&self, name: &str) -> Result<Vec<EndpointState>, Status> {
         match &self.endpoints {
             Ok(by_child) => Ok(by_child.get(name).cloned().unwrap_or_default()),
             Err(status) => Err(status.clone()),
@@ -128,7 +128,7 @@ impl ChildManager {
                     config: config.clone(),
                     policy,
                     state: PickerUpdate {
-                        state: Connectivity::Connecting,
+                        state: SubchannelState::Connecting,
                         picker: Rc::new(FixedPicker::Queue),
                     },
                     remove_at: None,
@@ -167,7 +167,7 @@ impl ChildManager {
     pub fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) -> Vec<Rc<str>> {
@@ -345,7 +345,7 @@ mod tests {
         );
         for id in [1, 2] {
             assert_eq!(
-                m.endpoint_state(id, &Connectivity::Ready, now, &mut out),
+                m.endpoint_state(id, &SubchannelState::Ready, now, &mut out),
                 [name("a")]
             );
         }
@@ -354,11 +354,11 @@ mod tests {
         assert_eq!(picked(&m, "a", 8), BTreeSet::from([1, 2]));
         // An endpoint no child has changes nothing.
         assert!(
-            m.endpoint_state(4, &Connectivity::Ready, now, &mut out)
+            m.endpoint_state(4, &SubchannelState::Ready, now, &mut out)
                 .is_empty()
         );
         assert_eq!(
-            m.endpoint_state(3, &Connectivity::Ready, now, &mut out),
+            m.endpoint_state(3, &SubchannelState::Ready, now, &mut out),
             [name("b")]
         );
         assert_eq!(picked(&m, "b", 4), BTreeSet::from([3]));
@@ -373,7 +373,7 @@ mod tests {
         m.update(&name("a"), rr(), false, now, &mut out);
         // Endpoint 2 is ready before child b exists.
         assert!(
-            m.endpoint_state(2, &Connectivity::Ready, now, &mut out)
+            m.endpoint_state(2, &SubchannelState::Ready, now, &mut out)
                 .is_empty()
         );
         m.update(&name("b"), rr(), false, now, &mut out);
@@ -389,7 +389,7 @@ mod tests {
         m.set_endpoints(Ok(vec![endpoint_at(1, &["a"]), endpoint_at(2, &["b"])]));
         m.update(&name("a"), rr(), false, now, &mut out);
         m.update(&name("b"), rr(), false, now, &mut out);
-        m.endpoint_state(2, &Connectivity::Ready, now, &mut out);
+        m.endpoint_state(2, &SubchannelState::Ready, now, &mut out);
 
         m.deactivate("b", now);
         assert!(!m.is_active("b") && m.is_active("a"));
@@ -426,7 +426,7 @@ mod tests {
         assert_eq!(m.names().map(|n| &**n).collect::<Vec<_>>(), ["a"]);
         // Its endpoint changes nothing now, and it comes back fresh.
         assert!(
-            m.endpoint_state(2, &Connectivity::Ready, now, &mut out)
+            m.endpoint_state(2, &SubchannelState::Ready, now, &mut out)
                 .is_empty()
         );
         assert!(m.update(&name("b"), rr(), false, now, &mut out));

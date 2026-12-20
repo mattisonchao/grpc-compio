@@ -18,7 +18,7 @@ use base64::engine::general_purpose::STANDARD;
 use crate::resource::filter::SessionCookie;
 use grpc_compio::Status;
 use grpc_compio::client::lb::OverrideHost;
-use grpc_compio::client::{CallFilter, ClientCallFilter, FilterRequest, FilterStart};
+use grpc_compio::client::{FilterRequest, FilterStart, RouteFilter, RouteFilterCall};
 use grpc_compio::metadata::MetadataMap;
 
 /// The endpoint and cluster a session cookie names.
@@ -181,8 +181,8 @@ impl SessionFilter {
     }
 }
 
-impl ClientCallFilter for SessionFilter {
-    fn new_call(&self, _method_path: &str) -> Box<dyn CallFilter> {
+impl RouteFilter for SessionFilter {
+    fn new_call(&self, _path: &str) -> Box<dyn RouteFilterCall> {
         Box::new(SessionFilterCall {
             filter: self.clone(),
             call: None,
@@ -197,7 +197,7 @@ struct SessionFilterCall {
     picked: PickedHost,
 }
 
-impl CallFilter for SessionFilterCall {
+impl RouteFilterCall for SessionFilterCall {
     fn start(&mut self, request: &mut FilterRequest<'_>) -> FilterStart {
         let cookies = request
             .metadata

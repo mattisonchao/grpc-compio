@@ -455,7 +455,7 @@ impl Endpoint {
     /// How many HTTP/2 connections a channel may open to one address when
     /// the server limits the streams of each, as `maxConnectionsPerSubchannel`
     /// does in gRPC's connection scaling (gRFC A105). Default 1; at most
-    /// [`MAX_CONNECTIONS`](Self::MAX_CONNECTIONS), and 0 counts as 1.
+    /// [`MAX_CONNECTIONS_PER_ADDRESS`](Self::MAX_CONNECTIONS_PER_ADDRESS), and 0 counts as 1.
     ///
     /// A call goes on the first connection with a stream to spare under the
     /// server's `SETTINGS_MAX_CONCURRENT_STREAMS`. When every one is at its
@@ -464,13 +464,13 @@ impl Endpoint {
     /// stream to end. Extra connections live on the channel's core, like the
     /// first one, and close when the channel does. In a balanced channel the
     /// limit applies to each address.
-    pub fn max_connections(mut self, max: usize) -> Self {
-        self.max_connections = max.clamp(1, Self::MAX_CONNECTIONS);
+    pub fn max_connections_per_address(mut self, max: usize) -> Self {
+        self.max_connections = max.clamp(1, Self::MAX_CONNECTIONS_PER_ADDRESS);
         self
     }
 
-    /// The most connections [`max_connections`](Self::max_connections) allows.
-    pub const MAX_CONNECTIONS: usize = 10;
+    /// The most connections [`max_connections_per_address`](Self::max_connections_per_address) allows.
+    pub const MAX_CONNECTIONS_PER_ADDRESS: usize = 10;
 
     /// Sets `TCP_NODELAY` on each connection (on by default): gRPC sends
     /// small frames it wants delivered now, and without it they wait on

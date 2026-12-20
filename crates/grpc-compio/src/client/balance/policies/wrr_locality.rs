@@ -17,8 +17,8 @@ use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::weighted_target::{self, Target};
 use super::{
-    ConfigErrors, Connectivity, EndpointId, LbConfig, LoadBalancer, LoadReport, Locality, Output,
-    PolicyBuilder, Registry, Update, config_of, publish_fixed,
+    ConfigErrors, EndpointId, LbConfig, LoadBalancer, LoadReport, Locality, Output, PolicyBuilder,
+    Registry, SubchannelState, Update, config_of, publish_fixed,
 };
 use crate::Status;
 use crate::client::service_config::json;
@@ -83,7 +83,7 @@ impl LoadBalancer for WrrLocality {
                     let Some(locality) = endpoint.attributes.get::<Locality>().cloned() else {
                         let status =
                             Status::unavailable("wrr_locality: an endpoint has no locality");
-                        publish_fixed(Connectivity::TransientFailure(status.clone()), out);
+                        publish_fixed(SubchannelState::TransientFailure(status.clone()), out);
                         return Err(status);
                     };
                     if locality.weight == 0 {
@@ -111,7 +111,7 @@ impl LoadBalancer for WrrLocality {
                     Some(_) => Ok(()),
                     None => {
                         let status = endpoints.expect_err("an error");
-                        publish_fixed(Connectivity::TransientFailure(status.clone()), out);
+                        publish_fixed(SubchannelState::TransientFailure(status.clone()), out);
                         Err(status)
                     }
                 };
@@ -130,7 +130,7 @@ impl LoadBalancer for WrrLocality {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -157,13 +157,13 @@ impl LoadBalancer for WrrLocality {
 #[cfg(test)]
 mod tests {
     use super::super::testing::{Harness, S, config_errors, endpoint};
-    use super::super::{Attributes, Endpoint};
+    use super::super::{Attributes, EndpointState};
     use super::*;
 
     const WL: &str = r#"[{"wrr_locality_experimental": {"childPolicy": [{"round_robin": {}}]}}]"#;
 
-    fn in_locality(n: EndpointId, name: &str, weight: u32) -> Endpoint {
-        Endpoint {
+    fn in_locality(n: EndpointId, name: &str, weight: u32) -> EndpointState {
+        EndpointState {
             attributes: Attributes::new().with(Locality::new(name, weight)),
             ..endpoint(n)
         }

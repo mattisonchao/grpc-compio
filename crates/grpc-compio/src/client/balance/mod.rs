@@ -18,7 +18,6 @@ use http::Uri;
 use self::policies::{LbConfig, Registry};
 use super::service_config::{ServiceConfig, ServiceConfigError};
 use super::subchannel::SubchannelHandle;
-use crate::Status;
 use crate::metadata::MetadataMap;
 
 /// What a subchannel connects to.
@@ -63,16 +62,7 @@ impl Target {
 /// its policy knows it by.
 pub(crate) type SubchannelId = u64;
 
-/// The connectivity state of a subchannel, as gRPC's.
-#[derive(Debug, Clone)]
-pub(crate) enum SubchannelState {
-    /// Not connected; connects when asked.
-    Idle,
-    Connecting,
-    Ready,
-    /// The last dial failed. It goes back to `Idle` once its backoff is over.
-    TransientFailure(Status),
-}
+pub(crate) use self::policies::SubchannelState;
 
 /// How a balanced channel spreads calls across the addresses it resolves.
 ///

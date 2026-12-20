@@ -14,9 +14,9 @@ use serde_json::{Map, Value};
 use super::BuildContext;
 use super::endpoints::{Change, Endpoints};
 use super::{
-    Connectivity, Endpoint, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs,
-    PickResult, Picked, PolicyBuilder, Registry, Rng, Update, config_of, no_endpoints,
-    publish_fixed,
+    EndpointId, EndpointPicker, EndpointState, LbConfig, LoadBalancer, Output, PickArgs,
+    PickResult, Picked, PolicyBuilder, Registry, Rng, SubchannelState, Update, config_of,
+    no_endpoints, publish_fixed,
 };
 use crate::Status;
 use crate::client::service_config::json::Errors;
@@ -75,13 +75,13 @@ impl Eager {
     /// endpoints there are.
     pub(super) fn update(
         &mut self,
-        endpoints: Result<Vec<Endpoint>, Status>,
+        endpoints: Result<Vec<EndpointState>, Status>,
         out: &mut Output,
     ) -> Result<(), Status> {
         match endpoints {
             Ok(list) if list.is_empty() => {
                 self.endpoints.set(list);
-                publish_fixed(Connectivity::TransientFailure(no_endpoints()), out);
+                publish_fixed(SubchannelState::TransientFailure(no_endpoints()), out);
                 out.request_resolution();
                 return Err(no_endpoints());
             }
@@ -90,7 +90,7 @@ impl Eager {
             }
             Err(status) => {
                 if self.endpoints.is_empty() {
-                    publish_fixed(Connectivity::TransientFailure(status.clone()), out);
+                    publish_fixed(SubchannelState::TransientFailure(status.clone()), out);
                     return Err(status);
                 }
             }
@@ -103,9 +103,9 @@ impl Eager {
     /// as the subchannel will report.
     fn connect_idle(&mut self, out: &mut Output) {
         for t in &mut self.endpoints.list {
-            if matches!(t.raw, Connectivity::Idle) {
+            if matches!(t.raw, SubchannelState::Idle) {
                 out.connect(t.endpoint.id);
-                t.raw = Connectivity::Connecting;
+                t.raw = SubchannelState::Connecting;
             }
         }
     }
@@ -115,13 +115,13 @@ impl Eager {
     pub(super) fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         out: &mut Output,
     ) -> Option<Change> {
         let change = self.endpoints.report(id, state)?;
-        if matches!(state, Connectivity::Idle) {
+        if matches!(state, SubchannelState::Idle) {
             out.connect(id);
-            self.endpoints.list[change.index].raw = Connectivity::Connecting;
+            self.endpoints.list[change.index].raw = SubchannelState::Connecting;
             if change.was_ready {
                 // The connection ended: the server may have gone away.
                 out.request_resolution();
@@ -157,7 +157,7 @@ impl RoundRobin {
             .collect();
         let start = self.rng.below(ready.len() as u64) as usize;
         out.publish(
-            Connectivity::Ready,
+            SubchannelState::Ready,
             Rc::new(InTurn {
                 ready,
                 next: Cell::new(start),
@@ -177,7 +177,7 @@ impl LoadBalancer for RoundRobin {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         _now: Instant,
         out: &mut Output,
     ) {
@@ -222,7 +222,7 @@ mod tests {
         h.update(endpoints([1, 2, 3])).unwrap();
         assert_eq!(h.connects(), [1, 2, 3]);
         assert_eq!(h.state(), S::Connecting);
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Connecting);
         assert_eq!(h.state(), S::Connecting);
         assert_eq!(kind(&h.pick()), "queue");
         h.ready([1, 3]);
@@ -240,7 +240,7 @@ mod tests {
         h.update(endpoints([1, 2])).unwrap();
         h.connects();
         h.ready([1, 2]);
-        h.set(1, Connectivity::Idle);
+        h.set(1, SubchannelState::Idle);
         assert_eq!(h.connects(), [1]);
         // A lost connection may mean the server went away.
         assert_eq!(h.resolutions(), 1);
@@ -250,9 +250,9 @@ mod tests {
         h.set(1, failure("refused"));
         assert_eq!(h.state(), S::Failure("refused".into()));
         // Sticky: reconnecting doesn't leave transient failure.
-        h.set(2, Connectivity::Idle);
+        h.set(2, SubchannelState::Idle);
         assert_eq!(h.connects(), [2]);
-        h.set(2, Connectivity::Connecting);
+        h.set(2, SubchannelState::Connecting);
         assert_eq!(h.state(), S::Failure("refused".into()));
         assert_eq!(kind(&h.pick()), "fail refused");
         h.ready([2]);

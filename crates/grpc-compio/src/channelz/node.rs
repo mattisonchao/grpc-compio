@@ -17,11 +17,10 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-use super::counters::{
-    CallCounters, CallStats, Clock, ConnectivityState, SocketCounters, SocketStats,
-};
+use super::counters::{CallCounters, CallStats, Clock, SocketCounters, SocketStats};
 use super::trace::{ChannelTrace, Severity, Trace, TraceChild};
 use super::{Channelz, EntityRef, Kind, NewEntry, Security};
+use crate::ConnectivityState;
 use crate::rt;
 
 /// What a pump reports for one entity.

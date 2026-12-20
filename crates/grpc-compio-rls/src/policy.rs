@@ -25,9 +25,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use grpc_compio::client::lb::{
-    BuildContext, ChildManager, ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig,
-    LoadBalancer, LoadReport, Output, PickArgs, PickResult, PickerUpdate, PolicyBuilder,
-    PolicyWaker, Registry, Update, config_of,
+    BuildContext, ChildManager, ConfigErrors, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
+    LoadReport, Output, PickArgs, PickResult, PickerUpdate, PolicyBuilder, PolicyWaker, Registry,
+    SubchannelState, Update, config_of,
 };
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::metadata::{Ascii, MetadataMap, MetadataValue};
@@ -422,11 +422,12 @@ impl RlsLb {
             }
             if let Some(update) = self.children.state(name) {
                 match &update.state {
-                    Connectivity::Ready => ready = true,
-                    Connectivity::Connecting | Connectivity::Idle => connecting = true,
-                    Connectivity::TransientFailure(status) => {
+                    SubchannelState::Ready => ready = true,
+                    SubchannelState::TransientFailure(status) => {
                         failure.get_or_insert_with(|| status.clone());
                     }
+                    // Idle, Connecting, and any state added later.
+                    _ => connecting = true,
                 }
                 children.insert(name.to_string(), update.clone());
             }
@@ -434,11 +435,11 @@ impl RlsLb {
         // Calls with keys not looked up yet still need the picker, so it
         // is published in every state.
         let state = if ready {
-            Connectivity::Ready
+            SubchannelState::Ready
         } else if connecting || failure.is_none() {
-            Connectivity::Connecting
+            SubchannelState::Connecting
         } else {
-            Connectivity::TransientFailure(failure.expect("checked"))
+            SubchannelState::TransientFailure(failure.expect("checked"))
         };
         let picker = RlsPicker {
             config: self.config.clone(),
@@ -476,7 +477,7 @@ impl LoadBalancer for RlsLb {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -541,7 +542,7 @@ impl RlsPicker {
         let usable = targets.iter().find(|t| {
             self.children
                 .get(*t)
-                .is_some_and(|c| !matches!(c.state, Connectivity::TransientFailure(_)))
+                .is_some_and(|c| !matches!(c.state, SubchannelState::TransientFailure(_)))
         });
         let target = usable.or_else(|| targets.first())?;
         if let Some(status) = self.child_errors.get(target) {

@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, Connectivity, Endpoint, EndpointId, LbConfig, LoadBalancer, Output, PickArgs,
-    PickResult, Picked, PickerUpdate, Registry, Update,
+    BuildContext, EndpointId, EndpointState, LbConfig, LoadBalancer, Output, PickArgs, PickResult,
+    Picked, PickerUpdate, Registry, SubchannelState, Update,
 };
 use grpc_compio::metadata::MetadataMap;
 
@@ -32,8 +32,8 @@ pub(crate) struct Harness {
 }
 
 /// An endpoint with a hierarchical path.
-pub(crate) fn endpoint_under(id: EndpointId, path: &[&str]) -> Endpoint {
-    let mut e = Endpoint::new(id, format!("10.0.0.{id}:1"));
+pub(crate) fn endpoint_under(id: EndpointId, path: &[&str]) -> EndpointState {
+    let mut e = EndpointState::new(id, format!("10.0.0.{id}:1"));
     e.path = path.iter().map(|p| Rc::from(*p)).collect();
     e
 }
@@ -74,7 +74,7 @@ impl Harness {
         }
     }
 
-    pub(crate) fn update(&mut self, endpoints: Vec<Endpoint>) -> Result<(), Status> {
+    pub(crate) fn update(&mut self, endpoints: Vec<EndpointState>) -> Result<(), Status> {
         let mut out = Output::default();
         let r = self.lb.update(
             Update {
@@ -91,13 +91,13 @@ impl Harness {
     pub(crate) fn reconfigure(
         &mut self,
         json: &str,
-        endpoints: Vec<Endpoint>,
+        endpoints: Vec<EndpointState>,
     ) -> Result<(), Status> {
         self.config = self.registry.parse_json(json).expect("a valid config");
         self.update(endpoints)
     }
 
-    fn set(&mut self, ids: impl IntoIterator<Item = EndpointId>, state: Connectivity) {
+    fn set(&mut self, ids: impl IntoIterator<Item = EndpointId>, state: SubchannelState) {
         for id in ids {
             let mut out = Output::default();
             self.lb.endpoint_state(id, &state, self.now, &mut out);
@@ -106,22 +106,23 @@ impl Harness {
     }
 
     pub(crate) fn ready(&mut self, ids: impl IntoIterator<Item = EndpointId>) {
-        self.set(ids, Connectivity::Ready);
+        self.set(ids, SubchannelState::Ready);
     }
 
     pub(crate) fn fail(&mut self, ids: impl IntoIterator<Item = EndpointId>) {
         self.set(
             ids,
-            Connectivity::TransientFailure(Status::unavailable("connect failed")),
+            SubchannelState::TransientFailure(Status::unavailable("connect failed")),
         );
     }
 
     pub(crate) fn state(&self) -> S {
         match &self.last.as_ref().expect("a published state").state {
-            Connectivity::Idle => S::Idle,
-            Connectivity::Connecting => S::Connecting,
-            Connectivity::Ready => S::Ready,
-            Connectivity::TransientFailure(s) => S::Failure(s.clone()),
+            SubchannelState::Idle => S::Idle,
+            SubchannelState::Connecting => S::Connecting,
+            SubchannelState::Ready => S::Ready,
+            SubchannelState::TransientFailure(s) => S::Failure(s.clone()),
+            other => panic!("a state the tests don't know: {other:?}"),
         }
     }
 
@@ -178,7 +179,7 @@ impl Harness {
 pub(crate) struct ChannelSim {
     lb: Box<dyn LoadBalancer>,
     state: Option<PickerUpdate>,
-    endpoints: Vec<Endpoint>,
+    endpoints: Vec<EndpointState>,
 }
 
 impl ChannelSim {
@@ -261,13 +262,13 @@ impl ChannelSim {
             .expect("a valid config")
     }
 
-    fn endpoints_of(update: &grpc_compio::client::ResolverUpdate) -> Vec<Endpoint> {
+    fn endpoints_of(update: &grpc_compio::client::ResolverUpdate) -> Vec<EndpointState> {
         update
             .endpoints
             .iter()
             .enumerate()
             .map(|(i, r)| {
-                let mut e = Endpoint::new(i as u64, r.addresses[0].to_string());
+                let mut e = EndpointState::new(i as u64, r.addresses[0].to_string());
                 e.addresses = r.addresses.clone().into();
                 e.weight = r.weight;
                 e.path = r.path.clone();
@@ -282,7 +283,7 @@ impl ChannelSim {
         for id in 0..self.endpoints.len() as u64 {
             let mut out = Output::default();
             self.lb
-                .endpoint_state(id, &Connectivity::Ready, now, &mut out);
+                .endpoint_state(id, &SubchannelState::Ready, now, &mut out);
             if out.state.is_some() {
                 self.state = out.state;
             }
@@ -296,12 +297,12 @@ impl ChannelSim {
         let config = registry(loads)
             .parse_json(&sc["loadBalancingConfig"].to_string())
             .expect("a valid config");
-        let endpoints: Vec<Endpoint> = update
+        let endpoints: Vec<EndpointState> = update
             .endpoints
             .iter()
             .enumerate()
             .map(|(i, r)| {
-                let mut e = Endpoint::new(i as u64, r.addresses[0].to_string());
+                let mut e = EndpointState::new(i as u64, r.addresses[0].to_string());
                 e.addresses = r.addresses.clone().into();
                 e.weight = r.weight;
                 e.path = r.path.clone();
@@ -329,7 +330,7 @@ impl ChannelSim {
         for id in 0..sim.endpoints.len() as u64 {
             let mut out = Output::default();
             sim.lb
-                .endpoint_state(id, &Connectivity::Ready, now, &mut out);
+                .endpoint_state(id, &SubchannelState::Ready, now, &mut out);
             if out.state.is_some() {
                 sim.state = out.state;
             }

@@ -659,7 +659,7 @@ fn group_reports_core_ports_while_serving() {
 
 #[test]
 fn state_follows_the_shared_port() {
-    use grpc_compio::client::ConnectivityState;
+    use grpc_compio::ConnectivityState;
     rt::test(|| async {
         let cluster = Cluster::hashed(2).await;
         let channel = cluster.channel();
@@ -925,7 +925,7 @@ fn a_core_takes_calls_over_a_group_of_connections() {
 /// with CANCELLED, as every later call, and lets the server stop.
 #[test]
 fn shutdown_cancels_calls_on_every_port_for_good() {
-    use grpc_compio::client::ConnectivityState;
+    use grpc_compio::ConnectivityState;
     rt::test(|| async {
         let cluster = Cluster::hashed(2).await;
         let channel = cluster.channel();

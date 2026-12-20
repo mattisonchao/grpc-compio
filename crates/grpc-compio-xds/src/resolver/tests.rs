@@ -6,7 +6,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use grpc_compio::client::lb::{
-    Connectivity, Endpoint, LoadBalancer, Output, PickArgs, PickResult, PickerUpdate, Update,
+    EndpointState, LoadBalancer, Output, PickArgs, PickResult, PickerUpdate, SubchannelState,
+    Update,
 };
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::rt;
@@ -41,7 +42,7 @@ fn targets() {
 struct Channelish {
     lb: Box<dyn LoadBalancer>,
     state: Option<PickerUpdate>,
-    endpoints: Vec<Endpoint>,
+    endpoints: Vec<EndpointState>,
 }
 
 impl Channelish {
@@ -54,12 +55,12 @@ impl Channelish {
                     .to_string(),
             )
             .unwrap();
-        let endpoints: Vec<Endpoint> = update
+        let endpoints: Vec<EndpointState> = update
             .endpoints
             .iter()
             .enumerate()
             .map(|(i, r)| {
-                let mut e = Endpoint::new(i as u64, r.addresses[0].to_string());
+                let mut e = EndpointState::new(i as u64, r.addresses[0].to_string());
                 e.addresses = r.addresses.clone().into();
                 e.weight = r.weight;
                 e.path = r.path.clone();
@@ -88,7 +89,7 @@ impl Channelish {
             let mut out = Output::default();
             c.lb.endpoint_state(
                 id,
-                &Connectivity::Ready,
+                &SubchannelState::Ready,
                 std::time::Instant::now(),
                 &mut out,
             );

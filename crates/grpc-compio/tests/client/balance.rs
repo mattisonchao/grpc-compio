@@ -13,9 +13,10 @@ use std::task::Poll;
 use std::time::Duration;
 
 use common::{Refusing, Trigger};
+use grpc_compio::ConnectivityState;
 use grpc_compio::client::{
-    Backend, Channel, ConnectivityState, Endpoint, Grpc as Client, ManualResolver, PickInfo,
-    Picker, Policy, StaticResolver,
+    Backend, Channel, Endpoint, Grpc as Client, ManualResolver, PickInfo, Picker, Policy,
+    StaticResolver,
 };
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataValue;

@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, ChildManager, ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig,
-    LoadBalancer, LoadReport, Output, PickArgs, PickResult, PolicyBuilder, Registry, Update,
+    BuildContext, ChildManager, ConfigErrors, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
+    LoadReport, Output, PickArgs, PickResult, PolicyBuilder, Registry, SubchannelState, Update,
     config_of,
 };
 use serde_json::{Map, Value};
@@ -96,21 +96,22 @@ impl ClusterManager {
                 continue;
             };
             match s.state {
-                Connectivity::Ready => ready = true,
-                Connectivity::Connecting => connecting = true,
-                Connectivity::Idle => idle = true,
-                Connectivity::TransientFailure(_) => {}
+                SubchannelState::Ready => ready = true,
+                SubchannelState::Connecting => connecting = true,
+                SubchannelState::Idle => idle = true,
+                // TransientFailure, and any state added later.
+                _ => {}
             }
             pickers.insert(name.clone(), s.picker.clone());
         }
         let state = if ready {
-            Connectivity::Ready
+            SubchannelState::Ready
         } else if connecting {
-            Connectivity::Connecting
+            SubchannelState::Connecting
         } else if idle {
-            Connectivity::Idle
+            SubchannelState::Idle
         } else {
-            Connectivity::TransientFailure(Status::unavailable(
+            SubchannelState::TransientFailure(Status::unavailable(
                 "xds_cluster_manager: no cluster is reachable",
             ))
         };
@@ -138,7 +139,7 @@ impl LoadBalancer for ClusterManager {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {

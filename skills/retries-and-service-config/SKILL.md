@@ -1,6 +1,6 @@
 ---
 name: retries-and-service-config
-description: Give a channel a gRPC service config (per-method timeouts, wait-for-ready, message limits), retry or hedge failed calls with backoff, pushback and throttling, keep idle channels cheap, resolve targets by scheme, and hook every call with a ConfigSelector and ClientCallFilter. Use when a client must survive transient failures or follow a service config.
+description: Give a channel a gRPC service config (per-method timeouts, wait-for-ready, message limits), retry or hedge failed calls with backoff, pushback and throttling, keep idle channels cheap, resolve targets by scheme, and hook every call with a ConfigSelector and RouteFilter. Use when a client must survive transient failures or follow a service config.
 ---
 
 # Retries, hedging and service config
@@ -99,11 +99,11 @@ A `ConfigSelector` decides each call's settings from its method and metadata. A 
 ```rust
 use std::rc::Rc;
 
-use grpc_compio::client::{CallConfig, ClientCallFilter, ConfigSelector};
+use grpc_compio::client::{CallConfig, RouteFilter, ConfigSelector};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::Status;
 
-struct WithFilter(Rc<dyn ClientCallFilter>);
+struct WithFilter(Rc<dyn RouteFilter>);
 
 impl ConfigSelector for WithFilter {
     fn select(&self, _path: &str, _metadata: &MetadataMap) -> Result<CallConfig, Status> {
@@ -115,7 +115,7 @@ impl ConfigSelector for WithFilter {
 }
 ```
 
-A `ClientCallFilter` makes a `CallFilter` per call, with these hooks:
+A `RouteFilter` makes a `RouteFilterCall` per call, with these hooks:
 
 ```mermaid
 flowchart LR

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use grpc_compio::client::service_config::RetryPolicy;
 use grpc_compio::client::{
-    CallConfig, CallFilter, ClientCallFilter, ConfigSelector, FilterRequest, FilterStart,
+    CallConfig, ConfigSelector, FilterRequest, FilterStart, RouteFilter, RouteFilterCall,
 };
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::{Status, rt};
@@ -116,15 +116,15 @@ impl ConfigSelector for XdsConfigSelector {
 /// Keeps the call's cluster in the cluster manager while the call runs.
 struct HoldCluster(ClusterRef);
 
-impl ClientCallFilter for HoldCluster {
-    fn new_call(&self, _method_path: &str) -> Box<dyn CallFilter> {
+impl RouteFilter for HoldCluster {
+    fn new_call(&self, _path: &str) -> Box<dyn RouteFilterCall> {
         Box::new(Held(self.0.clone()))
     }
 }
 
 struct Held(#[allow(dead_code)] ClusterRef);
 
-impl CallFilter for Held {
+impl RouteFilterCall for Held {
     fn start(&mut self, _request: &mut FilterRequest<'_>) -> FilterStart {
         FilterStart::proceed()
     }
@@ -133,8 +133,8 @@ impl CallFilter for Held {
 /// Fault injection (gRFC A33) from an HTTPFault filter.
 struct FaultFilter(FaultInjector);
 
-impl ClientCallFilter for FaultFilter {
-    fn new_call(&self, _method_path: &str) -> Box<dyn CallFilter> {
+impl RouteFilter for FaultFilter {
+    fn new_call(&self, _path: &str) -> Box<dyn RouteFilterCall> {
         Box::new(FaultCall {
             injector: self.0.clone(),
             active: None,
@@ -148,7 +148,7 @@ struct FaultCall {
     active: Option<ActiveFault>,
 }
 
-impl CallFilter for FaultCall {
+impl RouteFilterCall for FaultCall {
     fn start(&mut self, request: &mut FilterRequest<'_>) -> FilterStart {
         let Some(active) = self.injector.start(request.metadata) else {
             return FilterStart::proceed();

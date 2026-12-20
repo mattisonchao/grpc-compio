@@ -52,12 +52,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-pub use self::counters::{CallCounters, CallStats, ConnectivityState, SocketCounters, SocketStats};
+pub use self::counters::{CallCounters, CallStats, SocketCounters, SocketStats};
 pub use self::node::{ChannelNode, ServerNode, SocketNode};
 use self::node::{Mailbox, Stats};
 pub use self::trace::{ChannelTrace, Severity, TRACE_EVENTS, TraceChild, TraceEvent};
 #[cfg(feature = "client")]
 pub use self::tracked::TrackedChannel;
+use crate::ConnectivityState;
 #[cfg(feature = "client")]
 use crate::client::Channel;
 use crate::rt;

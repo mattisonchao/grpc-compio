@@ -75,10 +75,10 @@ impl H {
             return "shutdown".into();
         }
         match self.owner.view().state {
-            Connectivity::Idle => "idle".into(),
-            Connectivity::Connecting => "connecting".into(),
-            Connectivity::Ready => format!("ready {:?}", self.owner.ready_ids()),
-            Connectivity::TransientFailure(status) => format!("failed: {}", status.message()),
+            SubchannelState::Idle => "idle".into(),
+            SubchannelState::Connecting => "connecting".into(),
+            SubchannelState::Ready => format!("ready {:?}", self.owner.ready_ids()),
+            SubchannelState::TransientFailure(status) => format!("failed: {}", status.message()),
         }
     }
 }
@@ -562,10 +562,10 @@ impl H {
     /// The connectivity state a snapshot of the current view shows.
     fn state(&self) -> ConnectivityState {
         match self.owner.view().state {
-            Connectivity::Idle => ConnectivityState::Idle,
-            Connectivity::Connecting => ConnectivityState::Connecting,
-            Connectivity::Ready => ConnectivityState::Ready,
-            Connectivity::TransientFailure(_) => ConnectivityState::TransientFailure,
+            SubchannelState::Idle => ConnectivityState::Idle,
+            SubchannelState::Connecting => ConnectivityState::Connecting,
+            SubchannelState::Ready => ConnectivityState::Ready,
+            SubchannelState::TransientFailure(_) => ConnectivityState::TransientFailure,
         }
     }
 }

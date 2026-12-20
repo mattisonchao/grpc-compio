@@ -24,14 +24,15 @@ use std::time::Instant;
 
 use http::uri::Authority;
 
+use crate::ConnectivityState;
 use crate::Status;
-use crate::client::ConnectivityState;
 use crate::client::balance::policies::Registry;
 use crate::client::balance::policies::{
-    BuildContext, CallTracker, Connectivity, Endpoint, EndpointPicker, GracefulSwitch, LbConfig,
-    LoadBalancer, LoadReport, Output, PickArgs, PickResult, PolicyWaker, Rng, Update, fixed_picker,
+    BuildContext, CallTracker, EndpointPicker, EndpointState, GracefulSwitch, LbConfig,
+    LoadBalancer, LoadReport, Output, PickArgs, PickResult, PolicyWaker, Rng, SubchannelState,
+    Update, fixed_picker,
 };
-use crate::client::balance::{Policy, SubchannelId, SubchannelState, Target};
+use crate::client::balance::{Policy, SubchannelId, Target};
 use crate::client::config_selector::ConfigSelector;
 use crate::client::resolver::{ResolvedEndpoint, ResolverUpdate};
 use crate::client::service_config::ServiceConfig;
@@ -112,7 +113,7 @@ pub(crate) enum Action {
 /// What calls should see: the policy's state and picker.
 #[derive(Clone, Copy)]
 pub(crate) struct View<'a> {
-    pub(crate) state: &'a Connectivity,
+    pub(crate) state: &'a SubchannelState,
     pub(crate) picker: &'a Rc<dyn EndpointPicker>,
     pub(crate) config_selector: Option<&'a Rc<dyn ConfigSelector>>,
     /// Whether a resolver result has arrived (always, without a resolver).
@@ -185,7 +186,7 @@ pub(crate) struct ChannelOwner {
     by_target: HashMap<(Target, Option<usize>), SubchannelId>,
     last_id: SubchannelId,
     /// What the policy last published.
-    state: Connectivity,
+    state: SubchannelState,
     picker: Rc<dyn EndpointPicker>,
     /// The policy has the latest addresses: false until the first call, and
     /// again after `Close`.
@@ -201,15 +202,6 @@ pub(crate) struct ChannelOwner {
     shut: bool,
     rng: Rng,
     out: Output,
-}
-
-fn connectivity(state: &SubchannelState) -> Connectivity {
-    match state {
-        SubchannelState::Idle => Connectivity::Idle,
-        SubchannelState::Connecting => Connectivity::Connecting,
-        SubchannelState::Ready => Connectivity::Ready,
-        SubchannelState::TransientFailure(status) => Connectivity::TransientFailure(status.clone()),
-    }
 }
 
 impl ChannelOwner {
@@ -230,8 +222,8 @@ impl ChannelOwner {
             subchannels: BTreeMap::new(),
             by_target: HashMap::new(),
             last_id: 0,
-            state: Connectivity::Idle,
-            picker: fixed_picker(&Connectivity::Idle),
+            state: SubchannelState::Idle,
+            picker: fixed_picker(&SubchannelState::Idle),
             active: false,
             resolver_started: false,
             wants_connection: false,
@@ -324,7 +316,7 @@ impl ChannelOwner {
                     if let Some(update) = self.latest.clone() {
                         self.apply(update, now, out);
                     }
-                } else if matches!(self.state, Connectivity::Idle) {
+                } else if matches!(self.state, SubchannelState::Idle) {
                     self.wants_connection = false;
                     self.lb.exit_idle(now, &mut self.out);
                     self.drain(out);
@@ -341,8 +333,7 @@ impl ChannelOwner {
                     return;
                 };
                 known.state = state.clone();
-                self.lb
-                    .endpoint_state(id, &connectivity(&state), now, &mut self.out);
+                self.lb.endpoint_state(id, &state, now, &mut self.out);
                 self.drain(out);
             }
             Event::SubchannelConns { id } => {
@@ -361,8 +352,8 @@ impl ChannelOwner {
                 self.lb =
                     GracefulSwitch::new(BuildContext::new(self.rng.next_u64(), self.waker.clone()));
                 self.out = Output::default();
-                self.state = Connectivity::Idle;
-                self.picker = fixed_picker(&Connectivity::Idle);
+                self.state = SubchannelState::Idle;
+                self.picker = fixed_picker(&SubchannelState::Idle);
                 out.push(Action::Publish);
             }
             Event::Connect { id } => {
@@ -403,8 +394,8 @@ impl ChannelOwner {
         self.by_target.clear();
         self.lb = GracefulSwitch::new(BuildContext::new(self.rng.next_u64(), self.waker.clone()));
         self.out = Output::default();
-        self.state = Connectivity::Idle;
-        self.picker = fixed_picker(&Connectivity::Idle);
+        self.state = SubchannelState::Idle;
+        self.picker = fixed_picker(&SubchannelState::Idle);
         out.push(Action::Publish);
     }
 
@@ -502,8 +493,10 @@ impl ChannelOwner {
                     }
                 };
                 if keep.insert(id) {
-                    let mut endpoint =
-                        Endpoint::new(id, e.hash_key.unwrap_or_else(|| target.hash_key().into()));
+                    let mut endpoint = EndpointState::new(
+                        id,
+                        e.hash_key.unwrap_or_else(|| target.hash_key().into()),
+                    );
                     if let Target::Addresses(addresses) = &target {
                         endpoint.addresses = addresses.clone();
                     }
@@ -535,7 +528,7 @@ impl ChannelOwner {
         // A call waits on the idle picker it saw before this update. If the
         // policy kept that same picker (a lazy one), nothing wakes the call:
         // leave idle for it now.
-        let unchanged = Rc::ptr_eq(&self.picker, &fixed_picker(&Connectivity::Idle));
+        let unchanged = Rc::ptr_eq(&self.picker, &fixed_picker(&SubchannelState::Idle));
         if std::mem::take(&mut self.wants_connection) && unchanged {
             self.lb.exit_idle(now, &mut self.out);
             self.drain(out);
@@ -586,7 +579,7 @@ impl std::fmt::Debug for ChannelOwner {
 /// owner: the policy's state and picker, and a handle (`H`) to each
 /// subchannel's connections.
 pub(crate) struct Snapshot<H> {
-    state: Connectivity,
+    state: SubchannelState,
     picker: Rc<dyn EndpointPicker>,
     handles: BTreeMap<SubchannelId, H>,
     /// What a custom picker chooses among, and their ids.
@@ -639,8 +632,8 @@ impl<H> Snapshot<H> {
     /// Idle: the first call wakes the owner.
     pub(crate) fn idle() -> Self {
         Snapshot {
-            state: Connectivity::Idle,
-            picker: fixed_picker(&Connectivity::Idle),
+            state: SubchannelState::Idle,
+            picker: fixed_picker(&SubchannelState::Idle),
             handles: BTreeMap::new(),
             ready: Box::new([]),
             ready_ids: Box::new([]),
@@ -734,10 +727,10 @@ impl<H> Snapshot<H> {
             return ConnectivityState::Shutdown;
         }
         match &self.state {
-            Connectivity::Idle => ConnectivityState::Idle,
-            Connectivity::Connecting => ConnectivityState::Connecting,
-            Connectivity::Ready => ConnectivityState::Ready,
-            Connectivity::TransientFailure(_) => ConnectivityState::TransientFailure,
+            SubchannelState::Idle => ConnectivityState::Idle,
+            SubchannelState::Connecting => ConnectivityState::Connecting,
+            SubchannelState::Ready => ConnectivityState::Ready,
+            SubchannelState::TransientFailure(_) => ConnectivityState::TransientFailure,
         }
     }
 

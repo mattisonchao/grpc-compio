@@ -18,8 +18,9 @@ use super::endpoints::Endpoints;
 use super::registry::optional;
 use super::xxhash::xxh64;
 use super::{
-    Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs, PickResult,
-    PickRng, Picked, PolicyBuilder, Registry, Rng, Update, config_of, no_endpoints, publish_fixed,
+    EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs, PickResult, PickRng,
+    Picked, PolicyBuilder, Registry, Rng, SubchannelState, Update, config_of, no_endpoints,
+    publish_fixed,
 };
 use crate::Status;
 use crate::client::service_config::json::{self, Errors};
@@ -176,25 +177,25 @@ impl RingHash {
     /// The state of the endpoints together (A42): ready if one is, failing
     /// if two are, else connecting if one is or if one of several failed,
     /// else idle if one is, else failing.
-    fn aggregate(&self) -> Connectivity {
+    fn aggregate(&self) -> SubchannelState {
         let (mut connecting, mut idle) = (0, 0);
         let mut failures = Vec::new();
         for t in &self.endpoints.list {
             match t.state() {
-                Connectivity::Ready => return Connectivity::Ready,
-                Connectivity::Connecting => connecting += 1,
-                Connectivity::Idle => idle += 1,
-                Connectivity::TransientFailure(status) => failures.push(status),
+                SubchannelState::Ready => return SubchannelState::Ready,
+                SubchannelState::Connecting => connecting += 1,
+                SubchannelState::Idle => idle += 1,
+                SubchannelState::TransientFailure(status) => failures.push(status),
             }
         }
         if failures.len() >= 2 {
-            Connectivity::TransientFailure(failures.swap_remove(0))
+            SubchannelState::TransientFailure(failures.swap_remove(0))
         } else if connecting > 0 || (failures.len() == 1 && self.endpoints.len() > 1) {
-            Connectivity::Connecting
+            SubchannelState::Connecting
         } else if idle > 0 {
-            Connectivity::Idle
+            SubchannelState::Idle
         } else {
-            Connectivity::TransientFailure(failures.pop().unwrap_or_else(no_endpoints))
+            SubchannelState::TransientFailure(failures.pop().unwrap_or_else(no_endpoints))
         }
     }
 
@@ -208,17 +209,17 @@ impl RingHash {
         }
         if list
             .iter()
-            .any(|t| matches!(t.raw, Connectivity::Connecting))
+            .any(|t| matches!(t.raw, SubchannelState::Connecting))
         {
             return;
         }
         let n = list.len();
         if let Some(i) = (1..=n)
             .map(|k| (after + k) % n)
-            .find(|&i| matches!(list[i].raw, Connectivity::Idle) && list[i].failure.is_none())
+            .find(|&i| matches!(list[i].raw, SubchannelState::Idle) && list[i].failure.is_none())
         {
             out.connect(list[i].endpoint.id);
-            list[i].raw = Connectivity::Connecting;
+            list[i].raw = SubchannelState::Connecting;
         }
     }
 
@@ -251,14 +252,14 @@ impl LoadBalancer for RingHash {
             }
             Err(status) => {
                 if self.endpoints.is_empty() {
-                    publish_fixed(Connectivity::TransientFailure(status.clone()), out);
+                    publish_fixed(SubchannelState::TransientFailure(status.clone()), out);
                     return Err(status);
                 }
             }
         }
         if self.endpoints.is_empty() {
             self.ring = Rc::new(Vec::new());
-            publish_fixed(Connectivity::TransientFailure(no_endpoints()), out);
+            publish_fixed(SubchannelState::TransientFailure(no_endpoints()), out);
             out.request_resolution();
             return Err(no_endpoints());
         }
@@ -281,7 +282,7 @@ impl LoadBalancer for RingHash {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         _now: Instant,
         out: &mut Output,
     ) {
@@ -292,7 +293,7 @@ impl LoadBalancer for RingHash {
             // A failed endpoint tries again as soon as it may, as gRPC's
             // pick_first does.
             out.connect(id);
-            self.endpoints.list[change.index].raw = Connectivity::Connecting;
+            self.endpoints.list[change.index].raw = SubchannelState::Connecting;
         }
         if change.failed {
             out.request_resolution();
@@ -305,18 +306,18 @@ impl LoadBalancer for RingHash {
         let list = &mut self.endpoints.list;
         if list
             .iter()
-            .any(|t| matches!(t.raw, Connectivity::Connecting))
+            .any(|t| matches!(t.raw, SubchannelState::Connecting))
         {
             return;
         }
         let Some(t) = list
             .iter_mut()
-            .find(|t| matches!(t.raw, Connectivity::Idle))
+            .find(|t| matches!(t.raw, SubchannelState::Idle))
         else {
             return;
         };
         out.connect(t.endpoint.id);
-        t.raw = Connectivity::Connecting;
+        t.raw = SubchannelState::Connecting;
         self.publish(out);
     }
 }
@@ -324,7 +325,7 @@ impl LoadBalancer for RingHash {
 struct RingPicker {
     ring: Rc<Vec<Entry>>,
     /// Each endpoint's id and state, by the index ring entries use.
-    endpoints: Vec<(EndpointId, Connectivity)>,
+    endpoints: Vec<(EndpointId, SubchannelState)>,
     header: Option<Rc<str>>,
     rng: PickRng,
 }
@@ -369,12 +370,12 @@ impl EndpointPicker for RingPicker {
             let mut connecting = false;
             for i in walk {
                 match &self.endpoints[i].1 {
-                    Connectivity::Ready => return self.ready(i),
-                    Connectivity::Connecting => connecting = true,
-                    Connectivity::Idle => {
+                    SubchannelState::Ready => return self.ready(i),
+                    SubchannelState::Connecting => connecting = true,
+                    SubchannelState::Idle => {
                         first_idle.get_or_insert(i);
                     }
-                    Connectivity::TransientFailure(_) => {}
+                    SubchannelState::TransientFailure(_) => {}
                 }
             }
             return match first_idle {
@@ -396,10 +397,10 @@ impl EndpointPicker for RingPicker {
             if tried < 2 {
                 tried += 1;
                 match &self.endpoints[i].1 {
-                    Connectivity::Ready => return self.ready(i),
-                    Connectivity::Idle => return PickResult::Connect(self.endpoints[i].0),
-                    Connectivity::Connecting => return PickResult::Queue,
-                    Connectivity::TransientFailure(_) => {}
+                    SubchannelState::Ready => return self.ready(i),
+                    SubchannelState::Idle => return PickResult::Connect(self.endpoints[i].0),
+                    SubchannelState::Connecting => return PickResult::Queue,
+                    SubchannelState::TransientFailure(_) => {}
                 }
             } else if self.endpoints[i].1.is_ready() {
                 return self.ready(i);
@@ -412,7 +413,7 @@ impl EndpointPicker for RingPicker {
 impl RingPicker {
     fn fail(&self, index: usize) -> PickResult {
         match &self.endpoints[index].1 {
-            Connectivity::TransientFailure(status) => PickResult::Fail(status.clone()),
+            SubchannelState::TransientFailure(status) => PickResult::Fail(status.clone()),
             _ => PickResult::Fail(Status::unavailable("no ready endpoint on the ring")),
         }
     }
@@ -586,9 +587,9 @@ mod tests {
         let to_one = hash_landing_on(&other, 1);
         assert_eq!(pick_hash(&h, to_one), "connect 1");
         assert_eq!(pick_hash(&h, hash), "ready 2");
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Connecting);
         assert_eq!(pick_hash(&h, to_one), "queue");
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         assert_eq!(pick_hash(&h, to_one), "ready 1");
     }
 
@@ -627,12 +628,12 @@ mod tests {
         h.set(1, failure("x"));
         assert_eq!(h.state(), S::Connecting);
         assert_eq!(h.connects(), [2]);
-        h.set(2, Connectivity::Connecting);
+        h.set(2, SubchannelState::Connecting);
         assert_eq!(h.state(), S::Connecting);
         h.set(2, failure("y"));
         assert_eq!(h.state(), S::Failure("x".into()));
         assert_eq!(h.connects(), [3]);
-        h.set(3, Connectivity::Ready);
+        h.set(3, SubchannelState::Ready);
         assert_eq!(h.state(), S::Ready);
         // A single endpoint that fails is a failure.
         let mut one = Harness::new(RH);
@@ -647,13 +648,13 @@ mod tests {
         h.update(endpoints([1, 2])).unwrap();
         h.set(1, failure("x"));
         h.connects();
-        h.set(1, Connectivity::Idle);
+        h.set(1, SubchannelState::Idle);
         assert_eq!(h.connects(), [1]);
         // Still failing until ready.
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Connecting);
         h.set(2, failure("y"));
         assert!(matches!(h.state(), S::Failure(_)));
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         assert_eq!(h.state(), S::Ready);
     }
 
@@ -663,7 +664,7 @@ mod tests {
         h.update(endpoints([1, 2])).unwrap();
         h.exit_idle();
         assert_eq!(h.connects(), [1]);
-        h.set(1, Connectivity::Connecting);
+        h.set(1, SubchannelState::Connecting);
         h.exit_idle();
         assert!(h.connects().is_empty());
     }
@@ -694,9 +695,9 @@ mod tests {
         h.update(endpoints(1..=3)).unwrap();
         let empty = MetadataMap::new();
         assert!(kind(&h.pick_with(None, &empty)).starts_with("connect "));
-        h.set(2, Connectivity::Connecting);
+        h.set(2, SubchannelState::Connecting);
         assert_eq!(kind(&h.pick_with(None, &empty)), "queue");
-        h.set(3, Connectivity::Ready);
+        h.set(3, SubchannelState::Ready);
         for _ in 0..20 {
             assert_eq!(kind(&h.pick_with(None, &empty)), "ready 3");
         }

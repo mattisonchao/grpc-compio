@@ -6,9 +6,6 @@ use std::time::{Instant, SystemTime};
 
 use crate::rt;
 
-/// The connectivity state of a channel or subchannel: the client's own.
-pub use crate::connectivity::ConnectivityState;
-
 /// The calls of a server, channel or subchannel, as a snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]

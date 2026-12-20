@@ -18,8 +18,8 @@ use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::xxhash::xxh64;
 use super::{
-    Connectivity, Endpoint, EndpointId, LbConfig, LoadBalancer, LoadReport, Output, PolicyBuilder,
-    Registry, Rng, Update, config_of,
+    EndpointId, EndpointState, LbConfig, LoadBalancer, LoadReport, Output, PolicyBuilder, Registry,
+    Rng, SubchannelState, Update, config_of,
 };
 use crate::Status;
 use crate::client::service_config::json::{self, Errors};
@@ -93,7 +93,7 @@ struct RandomSubsetting {
 
 /// The first `size` endpoints by the hash of their key under `seed`, in
 /// their original order.
-pub(super) fn subset(endpoints: Vec<Endpoint>, size: usize, seed: u64) -> Vec<Endpoint> {
+pub(super) fn subset(endpoints: Vec<EndpointState>, size: usize, seed: u64) -> Vec<EndpointState> {
     if endpoints.len() <= size {
         return endpoints;
     }
@@ -133,7 +133,7 @@ impl LoadBalancer for RandomSubsetting {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(connected.len(), 3);
         // Others' states don't reach the child.
         let outside = (1..=10).find(|id| !connected.contains(id)).unwrap();
-        h.set(outside, Connectivity::Ready);
+        h.set(outside, SubchannelState::Ready);
         h.ready(connected.iter().copied());
         assert_eq!(h.spread(30).len(), 3);
         // Fewer endpoints than the size: all of them.
@@ -208,7 +208,7 @@ mod tests {
         let base: Vec<EndpointId> = subset(all.clone(), 5, 7).iter().map(|e| e.id).collect();
         // Removing an endpoint outside the subset changes nothing.
         let outside = (1..=20).find(|id| !base.contains(id)).unwrap();
-        let fewer: Vec<Endpoint> = all.iter().filter(|e| e.id != outside).cloned().collect();
+        let fewer: Vec<EndpointState> = all.iter().filter(|e| e.id != outside).cloned().collect();
         let again: Vec<EndpointId> = subset(fewer, 5, 7).iter().map(|e| e.id).collect();
         assert_eq!(base, again);
         // Over many clients every endpoint is used about as often.

@@ -12,9 +12,9 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, CallCounter, ConfigErrors, Connectivity, Endpoint, EndpointId, EndpointPicker,
+    BuildContext, CallCounter, ConfigErrors, EndpointId, EndpointPicker, EndpointState,
     GracefulSwitch, Hostname, LbConfig, LoadBalancer, LoadReport, Locality, Output, PickArgs,
-    PickResult, PolicyBuilder, Registry, Update, config_of,
+    PickResult, PolicyBuilder, Registry, SubchannelState, Update, config_of,
 };
 use http::uri::Authority;
 use serde_json::{Map, Value};
@@ -318,7 +318,7 @@ impl LoadBalancer for ClusterImpl {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -348,7 +348,7 @@ impl LoadBalancer for ClusterImpl {
 
 /// An endpoint's hostname as an authority, if it has one that is valid as
 /// one. An invalid one is left out: its calls keep the channel's authority.
-fn hostname_of(endpoint: &Endpoint) -> Option<(EndpointId, Authority)> {
+fn hostname_of(endpoint: &EndpointState) -> Option<(EndpointId, Authority)> {
     let Hostname(name) = endpoint.attributes.get::<Hostname>()?;
     match name.parse::<Authority>() {
         Ok(authority) => Some((endpoint.id, authority)),
@@ -436,12 +436,12 @@ impl EndpointPicker for Picker {
 
 #[cfg(test)]
 mod tests {
-    use grpc_compio::client::lb::{Attributes, Endpoint, Picked};
+    use grpc_compio::client::lb::{Attributes, EndpointState, Picked};
 
     use super::super::testing::{Harness, S, endpoint_under};
     use super::*;
 
-    fn in_locality(id: EndpointId, name: &str) -> Endpoint {
+    fn in_locality(id: EndpointId, name: &str) -> EndpointState {
         let mut e = endpoint_under(id, &[]);
         e.attributes = Attributes::new().with(Locality::new(name, 1));
         e
@@ -616,12 +616,12 @@ mod tests {
 
 #[cfg(test)]
 mod more_tests {
-    use grpc_compio::client::lb::{Attributes, Endpoint, Picked};
+    use grpc_compio::client::lb::{Attributes, EndpointState, Picked};
 
     use super::super::testing::{Harness, S, endpoint_under};
     use super::*;
 
-    fn in_locality(id: EndpointId) -> Endpoint {
+    fn in_locality(id: EndpointId) -> EndpointState {
         let mut e = endpoint_under(id, &[]);
         e.attributes = Attributes::new().with(Locality::new("l", 1));
         e

@@ -16,8 +16,8 @@ use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::registry::optional;
 use super::{
-    CallCounter, Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport,
-    Output, PickArgs, PickResult, PickerUpdate, PolicyBuilder, Registry, Rng, Update, config_of,
+    CallCounter, EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
+    PickResult, PickerUpdate, PolicyBuilder, Registry, Rng, SubchannelState, Update, config_of,
     earliest,
 };
 use crate::Status;
@@ -174,7 +174,7 @@ struct Tracked {
     /// ejected.
     multiplier: u32,
     /// What its subchannel last reported.
-    state: Connectivity,
+    state: SubchannelState,
 }
 
 impl Tracked {
@@ -223,7 +223,13 @@ impl OutlierDetection {
         out.publish(child.state.clone(), picker);
     }
 
-    fn tell_child(&mut self, id: EndpointId, state: &Connectivity, now: Instant, out: &mut Output) {
+    fn tell_child(
+        &mut self,
+        id: EndpointId,
+        state: &SubchannelState,
+        now: Instant,
+        out: &mut Output,
+    ) {
         self.child.endpoint_state(id, state, now, &mut self.scratch);
         self.absorb(out);
     }
@@ -234,7 +240,7 @@ impl OutlierDetection {
         t.multiplier += 1;
         self.tell_child(
             id,
-            &Connectivity::TransientFailure(ejected_status()),
+            &SubchannelState::TransientFailure(ejected_status()),
             now,
             out,
         );
@@ -359,7 +365,7 @@ impl LoadBalancer for OutlierDetection {
                     last: (0, 0),
                     ejected_at: None,
                     multiplier: 0,
-                    state: Connectivity::Idle,
+                    state: SubchannelState::Idle,
                 });
                 self.endpoints.insert(endpoint.id, t);
             }
@@ -407,7 +413,7 @@ impl LoadBalancer for OutlierDetection {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -652,9 +658,9 @@ mod tests {
         h.connects();
         h.advance(Duration::from_secs(10));
         // The endpoint reconnects while ejected: the child doesn't see it.
-        h.set(3, Connectivity::Idle);
+        h.set(3, SubchannelState::Idle);
         assert!(h.connects().is_empty());
-        h.set(3, Connectivity::Ready);
+        h.set(3, SubchannelState::Ready);
         assert!(!h.spread(30).contains_key(&3));
         h.advance(Duration::from_secs(30));
         assert!(h.spread(30).contains_key(&3));

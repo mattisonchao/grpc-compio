@@ -53,7 +53,7 @@
 //! per-call attributes there, such as a [`RequestHash`], an
 //! [`OverrideHost`] or a cluster name of its own type.
 //!
-//! # Endpoint states
+//! # EndpointState states
 //!
 //! Each subchannel reports `Idle`, `Connecting`, `Ready` and
 //! `TransientFailure`, and goes back to `Idle` once the backoff after a
@@ -79,7 +79,7 @@
 //!
 //! use grpc_compio::Status;
 //! use grpc_compio::client::lb::{
-//!     BuildContext, ConfigErrors, Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
+//!     BuildContext, ConfigErrors, SubchannelState, EndpointId, EndpointPicker, LbConfig, LoadBalancer,
 //!     Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, Update,
 //! };
 //! use serde_json::{Map, Value};
@@ -137,22 +137,22 @@
 //!         let first = update.endpoints?.first().map(|e| e.id);
 //!         let Some(id) = first else {
 //!             let status = Status::unavailable("no endpoints");
-//!             out.publish_fixed(Connectivity::TransientFailure(status.clone()));
+//!             out.publish_fixed(SubchannelState::TransientFailure(status.clone()));
 //!             return Err(status);
 //!         };
 //!         self.first = Some(id);
 //!         out.connect(id);
-//!         out.publish_fixed(Connectivity::Connecting);
+//!         out.publish_fixed(SubchannelState::Connecting);
 //!         Ok(())
 //!     }
 //!
-//!     fn endpoint_state(&mut self, id: EndpointId, state: &Connectivity, _now: Instant, out: &mut Output) {
+//!     fn endpoint_state(&mut self, id: EndpointId, state: &SubchannelState, _now: Instant, out: &mut Output) {
 //!         if Some(id) != self.first {
 //!             return;
 //!         }
 //!         match state {
-//!             Connectivity::Ready => out.publish(Connectivity::Ready, Rc::new(To(id))),
-//!             Connectivity::Idle => out.connect(id),
+//!             SubchannelState::Ready => out.publish(SubchannelState::Ready, Rc::new(To(id))),
+//!             SubchannelState::Idle => out.connect(id),
 //!             other => out.publish_fixed(other.clone()),
 //!         }
 //!     }
@@ -217,7 +217,7 @@ pub type EndpointId = u64;
 /// An endpoint from the resolver, as a policy sees it.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct Endpoint {
+pub struct EndpointState {
     /// The channel's name for it.
     pub id: EndpointId,
     /// Its addresses. Its subchannel tries them in this order, but with
@@ -240,10 +240,10 @@ pub struct Endpoint {
     pub attributes: Attributes,
 }
 
-impl Endpoint {
+impl EndpointState {
     /// An endpoint of weight 1 with no addresses, path or attributes.
     pub fn new(id: EndpointId, hash_key: impl Into<Rc<str>>) -> Self {
-        Endpoint {
+        EndpointState {
             id,
             addresses: Rc::new([]),
             hash_key: hash_key.into(),
@@ -254,9 +254,13 @@ impl Endpoint {
     }
 }
 
-/// The state of an endpoint's subchannel, or of a policy.
+/// The state of an endpoint's subchannel, or of a policy: gRPC's
+/// connectivity states as a load-balancing policy sees them. Unlike a
+/// channel's [`ConnectivityState`](crate::ConnectivityState), a failure
+/// carries the status failed picks get, and there is no `Shutdown`.
 #[derive(Debug, Clone)]
-pub enum Connectivity {
+#[non_exhaustive]
+pub enum SubchannelState {
     /// Not connected; connects when asked.
     Idle,
     /// Connecting.
@@ -267,15 +271,15 @@ pub enum Connectivity {
     TransientFailure(Status),
 }
 
-impl Connectivity {
-    /// Whether it is [`Connectivity::Ready`].
+impl SubchannelState {
+    /// Whether it is [`SubchannelState::Ready`].
     pub fn is_ready(&self) -> bool {
-        matches!(self, Connectivity::Ready)
+        matches!(self, SubchannelState::Ready)
     }
 
-    /// Whether it is [`Connectivity::TransientFailure`].
+    /// Whether it is [`SubchannelState::TransientFailure`].
     pub fn is_failure(&self) -> bool {
-        matches!(self, Connectivity::TransientFailure(_))
+        matches!(self, SubchannelState::TransientFailure(_))
     }
 }
 
@@ -298,7 +302,7 @@ pub struct LoadReport {
 pub struct Update {
     /// The endpoints, without repeated ids, or why resolution failed. On an
     /// error a policy keeps using the endpoints it has.
-    pub endpoints: Result<Vec<Endpoint>, Status>,
+    pub endpoints: Result<Vec<EndpointState>, Status>,
     /// The policy's config. Its [`LbConfig::name`] is the policy's own: a
     /// parent builds a new child when a child's policy changes.
     pub config: Rc<dyn LbConfig>,
@@ -320,7 +324,7 @@ pub trait LoadBalancer {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     );
@@ -362,12 +366,12 @@ impl Output {
     }
 
     /// Publishes `state`, with the picker calls use in it.
-    pub fn publish(&mut self, state: Connectivity, picker: Rc<dyn EndpointPicker>) {
+    pub fn publish(&mut self, state: SubchannelState, picker: Rc<dyn EndpointPicker>) {
         self.state = Some(PickerUpdate { state, picker });
     }
 
     /// Publishes a state with no ready endpoint, with its [`fixed_picker`].
-    pub fn publish_fixed(&mut self, state: Connectivity) {
+    pub fn publish_fixed(&mut self, state: SubchannelState) {
         let picker = fixed_picker(&state);
         self.publish(state, picker);
     }
@@ -393,7 +397,7 @@ impl Output {
 #[derive(Clone)]
 pub struct PickerUpdate {
     /// The policy's state.
-    pub state: Connectivity,
+    pub state: SubchannelState,
     /// What calls pick with.
     pub picker: Rc<dyn EndpointPicker>,
 }
@@ -631,16 +635,16 @@ thread_local! {
 /// The picker for a state with no ready endpoint: idle exits idle,
 /// connecting queues, failure fails. The idle and connecting ones are
 /// shared, so a driver can tell an unchanged state by the picker.
-pub fn fixed_picker(state: &Connectivity) -> Rc<dyn EndpointPicker> {
+pub fn fixed_picker(state: &SubchannelState) -> Rc<dyn EndpointPicker> {
     match state {
-        Connectivity::Idle => EXIT_IDLE.with(Rc::clone),
-        Connectivity::Connecting | Connectivity::Ready => QUEUE.with(Rc::clone),
-        Connectivity::TransientFailure(status) => Rc::new(FixedPicker::Fail(status.clone())),
+        SubchannelState::Idle => EXIT_IDLE.with(Rc::clone),
+        SubchannelState::Connecting | SubchannelState::Ready => QUEUE.with(Rc::clone),
+        SubchannelState::TransientFailure(status) => Rc::new(FixedPicker::Fail(status.clone())),
     }
 }
 
 /// Publishes `state` with a [`fixed_picker`].
-pub(crate) fn publish_fixed(state: Connectivity, out: &mut Output) {
+pub(crate) fn publish_fixed(state: SubchannelState, out: &mut Output) {
     let picker = fixed_picker(&state);
     out.publish(state, picker);
 }

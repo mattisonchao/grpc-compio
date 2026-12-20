@@ -13,7 +13,7 @@ use std::time::Instant;
 use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::{
-    Connectivity, Endpoint, EndpointId, LbConfig, LoadBalancer, LoadReport, Output, Update,
+    EndpointId, EndpointState, LbConfig, LoadBalancer, LoadReport, Output, SubchannelState, Update,
     config_of, publish_fixed,
 };
 use crate::Status;
@@ -59,9 +59,9 @@ struct Lazy {
     /// Built by the first call.
     child: Option<GracefulSwitch>,
     /// The latest update, for the child once built.
-    endpoints: Result<Vec<Endpoint>, Status>,
+    endpoints: Result<Vec<EndpointState>, Status>,
     config: Rc<dyn LbConfig>,
-    states: HashMap<EndpointId, Connectivity>,
+    states: HashMap<EndpointId, SubchannelState>,
     ctx: BuildContext,
 }
 
@@ -85,14 +85,14 @@ impl LoadBalancer for Lazy {
         if update.endpoints.is_ok() || self.endpoints.is_err() {
             self.endpoints = update.endpoints;
         }
-        publish_fixed(Connectivity::Idle, out);
+        publish_fixed(SubchannelState::Idle, out);
         Ok(())
     }
 
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -130,7 +130,7 @@ impl LoadBalancer for Lazy {
         if out
             .state
             .as_ref()
-            .is_some_and(|s| matches!(s.state, Connectivity::Idle))
+            .is_some_and(|s| matches!(s.state, SubchannelState::Idle))
         {
             child.exit_idle(now, out);
         }
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(h.state(), S::Idle);
         assert_eq!(kind(&h.pick()), "exit idle");
         // An endpoint some other policy connected is remembered.
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         h.update(endpoints([1, 2, 3])).unwrap();
         h.exit_idle();
         // Connecting a ready endpoint again does nothing.
@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(h.state(), S::Ready);
         assert_eq!(h.picked(), 2);
         // From now on it passes everything through.
-        h.set(1, Connectivity::Ready);
+        h.set(1, SubchannelState::Ready);
         assert_eq!(h.spread(10).len(), 2);
     }
 

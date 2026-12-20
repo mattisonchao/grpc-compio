@@ -16,8 +16,9 @@ use std::time::Instant;
 use super::BuildContext;
 use super::children::ChildManager;
 use super::{
-    Connectivity, Endpoint, EndpointId, EndpointPicker, LbConfig, LoadBalancer, LoadReport, Output,
-    PickArgs, PickResult, Rng, Update, config_of, lazy, no_endpoints, publish_fixed,
+    EndpointId, EndpointPicker, EndpointState, LbConfig, LoadBalancer, LoadReport, Output,
+    PickArgs, PickResult, Rng, SubchannelState, Update, config_of, lazy, no_endpoints,
+    publish_fixed,
 };
 use crate::Status;
 
@@ -97,25 +98,25 @@ impl EndpointSharding {
                 continue;
             };
             match &child.state.state {
-                Connectivity::Ready => ready.push(child.state.picker.clone()),
-                Connectivity::Connecting => connecting = true,
-                Connectivity::Idle => idle = true,
-                Connectivity::TransientFailure(status) => failure = Some(status.clone()),
+                SubchannelState::Ready => ready.push(child.state.picker.clone()),
+                SubchannelState::Connecting => connecting = true,
+                SubchannelState::Idle => idle = true,
+                SubchannelState::TransientFailure(status) => failure = Some(status.clone()),
             }
         }
         if ready.is_empty() {
             let state = if connecting {
-                Connectivity::Connecting
+                SubchannelState::Connecting
             } else if idle {
-                Connectivity::Idle
+                SubchannelState::Idle
             } else {
-                Connectivity::TransientFailure(failure.unwrap_or_else(no_endpoints))
+                SubchannelState::TransientFailure(failure.unwrap_or_else(no_endpoints))
             };
             return publish_fixed(state, out);
         }
         let start = self.rng.below(ready.len() as u64) as usize;
         out.publish(
-            Connectivity::Ready,
+            SubchannelState::Ready,
             Rc::new(InTurn {
                 children: ready,
                 next: Cell::new(start),
@@ -132,7 +133,7 @@ impl LoadBalancer for EndpointSharding {
             Ok(list) => list,
             Err(status) => {
                 if self.names.is_empty() {
-                    publish_fixed(Connectivity::TransientFailure(status.clone()), out);
+                    publish_fixed(SubchannelState::TransientFailure(status.clone()), out);
                     return Err(status);
                 }
                 // Children keep their endpoints.
@@ -144,7 +145,7 @@ impl LoadBalancer for EndpointSharding {
                 self.children.remove(&name);
             }
             self.order.clear();
-            publish_fixed(Connectivity::TransientFailure(no_endpoints()), out);
+            publish_fixed(SubchannelState::TransientFailure(no_endpoints()), out);
             out.request_resolution();
             return Err(no_endpoints());
         }
@@ -154,7 +155,7 @@ impl LoadBalancer for EndpointSharding {
             self.children.remove(gone);
         }
         self.names = names;
-        let routed: Vec<Endpoint> = list
+        let routed: Vec<EndpointState> = list
             .into_iter()
             .map(|mut e| {
                 e.path.insert(0, child_name(e.id));
@@ -173,7 +174,7 @@ impl LoadBalancer for EndpointSharding {
     fn endpoint_state(
         &mut self,
         id: EndpointId,
-        state: &Connectivity,
+        state: &SubchannelState,
         now: Instant,
         out: &mut Output,
     ) {
@@ -195,7 +196,7 @@ impl LoadBalancer for EndpointSharding {
                 .children
                 .map
                 .get(&name)
-                .is_some_and(|c| matches!(c.state.state, Connectivity::Idle));
+                .is_some_and(|c| matches!(c.state.state, SubchannelState::Idle));
             if idle {
                 changed |= self.children.exit_idle(&name, now, out);
             }
@@ -266,7 +267,7 @@ mod tests {
         assert_eq!(h.state(), S::Idle);
         // Removed endpoints lose their child at once.
         h.update(endpoints([2])).unwrap();
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         assert_eq!(h.spread(5).keys().copied().collect::<Vec<_>>(), [2]);
     }
 
@@ -279,7 +280,7 @@ mod tests {
         assert_eq!(kind(&h.pick()), "exit idle");
         h.exit_idle();
         assert_eq!(h.connects(), [1, 2]);
-        h.set(2, Connectivity::Ready);
+        h.set(2, SubchannelState::Ready);
         assert_eq!(h.picked(), 2);
     }
 }

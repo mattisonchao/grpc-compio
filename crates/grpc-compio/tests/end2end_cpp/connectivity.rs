@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use common::script::*;
 use common::*;
-use grpc_compio::client::{Channel, ConnectivityState, Endpoint, Grpc as Client};
+use grpc_compio::ConnectivityState;
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::{Listener, ListenerOptions, Server};

@@ -23,13 +23,13 @@ use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 use super::attempts::Policy as AttemptPolicy;
 use super::balance::policies::Registry;
 use super::balance::policies::{
-    CallTracker, Connectivity, LoadReport, PickArgs, RequestHash, orca,
+    CallTracker, LoadReport, PickArgs, RequestHash, SubchannelState, orca,
 };
 use super::balance::{Backend, PickInfo, Picker, Policy, SubchannelId, Target};
 use super::call::{
     CallOptions, ClientStream, HeadersHook, Reopen, RetryOptions, deadline_exceeded,
 };
-use super::config_selector::{CallFilter, ConfigSelector, FilterRequest, start_filters};
+use super::config_selector::{ConfigSelector, FilterRequest, RouteFilterCall, start_filters};
 use super::endpoint::Endpoint;
 use super::idle::{ActiveCall, Activity, IdleAction, IdleTimer};
 use super::owner::channel::{
@@ -769,7 +769,7 @@ impl PickTarget<'_> {
 /// runs to its end before the next can start, so the cell is never
 /// borrowed twice.
 #[derive(Clone)]
-struct Filters(Rc<RefCell<Vec<Box<dyn CallFilter>>>>);
+struct Filters(Rc<RefCell<Vec<Box<dyn RouteFilterCall>>>>);
 
 impl Filters {
     /// An attempt's request headers, through each filter in order.
@@ -1226,10 +1226,10 @@ fn connectivity(view: View<'_>) -> ConnectivityState {
         return ConnectivityState::Shutdown;
     }
     match view.state {
-        Connectivity::Idle => ConnectivityState::Idle,
-        Connectivity::Connecting => ConnectivityState::Connecting,
-        Connectivity::TransientFailure(_) => ConnectivityState::TransientFailure,
-        Connectivity::Ready => ConnectivityState::Ready,
+        SubchannelState::Idle => ConnectivityState::Idle,
+        SubchannelState::Connecting => ConnectivityState::Connecting,
+        SubchannelState::TransientFailure(_) => ConnectivityState::TransientFailure,
+        SubchannelState::Ready => ConnectivityState::Ready,
     }
 }
 

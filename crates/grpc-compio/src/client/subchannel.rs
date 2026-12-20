@@ -21,7 +21,8 @@ use super::owner::subchannel::{
     choose_least,
 };
 use super::transport::ClientTransport;
-use crate::channelz::{ChannelNode, ConnectivityState, Severity, SocketCounters, SocketNode};
+use crate::ConnectivityState;
+use crate::channelz::{ChannelNode, Severity, SocketCounters, SocketNode};
 use crate::{Status, rt};
 
 /// What others ask a subchannel to do.

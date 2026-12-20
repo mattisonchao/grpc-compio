@@ -3,9 +3,10 @@
 use std::net::SocketAddr;
 use std::time::SystemTime;
 
+use grpc_compio::ConnectivityState;
 use grpc_compio::channelz::{
-    CallStats, ChannelInfo, ChannelTrace, Channelz, ConnectivityState, EntityRef, Security,
-    ServerInfo, Severity, SocketInfo, TraceChild,
+    CallStats, ChannelInfo, ChannelTrace, Channelz, EntityRef, Security, ServerInfo, Severity,
+    SocketInfo, TraceChild,
 };
 use grpc_compio::{Request, Response, Status};
 
