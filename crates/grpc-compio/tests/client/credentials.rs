@@ -369,6 +369,43 @@ fn plugin_credentials_see_the_service_url() {
     });
 }
 
+/// A call with an authority of its own (`Request::set_authority`) gets
+/// call credentials for that authority: its service URL, the token
+/// audience, names the host the call goes to, as gRPC builds it from the
+/// call's `:authority`. Port 443 is left out, as for the channel's.
+#[test]
+fn a_per_call_authority_is_in_the_service_url() {
+    rt::test(|| async {
+        let (listener, endpoint) = loopback().await;
+        let server = serve(listener, Server::builder());
+        let client = Client::new(endpoint.call_credentials(Describe).connect_lazy());
+        for (authority, url) in [
+            (
+                "tenant-a.example.com",
+                "https://tenant-a.example.com/test.Whoami",
+            ),
+            (
+                "tenant-b.example.com:443",
+                "https://tenant-b.example.com/test.Whoami",
+            ),
+            (
+                "tenant-c.example.com:8443",
+                "https://tenant-c.example.com:8443/test.Whoami",
+            ),
+        ] {
+            let mut request = Request::new(Empty {});
+            request.set_authority(authority.parse().unwrap());
+            let reply = client
+                .unary(request, "/test.Whoami/Get", Codec::default())
+                .await
+                .unwrap()
+                .into_inner();
+            assert_eq!(reply.authorization, [format!("Describe {url} Get")]);
+        }
+        server.shutdown().await;
+    });
+}
+
 #[test]
 fn failing_credentials_fail_the_call() {
     rt::test(|| async {

@@ -23,7 +23,9 @@ pub struct RequestInfo<'a> {
 impl<'a> RequestInfo<'a> {
     /// The URL of the service the call goes to, as gRPC builds it for token
     /// audiences: `https://<authority>/<package.Service>`, without the port
-    /// when it is 443.
+    /// when it is 443. The authority is the call's own when it sets one
+    /// ([`Request::set_authority`](crate::Request::set_authority)), else
+    /// the channel's.
     pub fn service_url(&self) -> &'a str {
         self.service_url
     }
@@ -222,6 +224,13 @@ impl CallCredentialsList {
     }
 }
 
+/// `https://<authority>`, without the port when it is 443: the start of a
+/// service URL.
+fn origin(authority: &str) -> String {
+    let host = authority.strip_suffix(":443").unwrap_or(authority);
+    format!("https://{host}")
+}
+
 /// What a channel needs to apply its call credentials.
 pub(crate) struct Binding {
     list: Vec<Rc<dyn DynCallCredentials>>,
@@ -253,18 +262,24 @@ impl Binding {
         if list.is_empty() {
             return None;
         }
-        let host = authority.strip_suffix(":443").unwrap_or(authority);
         Some(Rc::new(Binding {
             list: list.0.iter().map(|make| make()).collect(),
-            origin: format!("https://{host}"),
+            origin: origin(authority),
             level,
             default_timeout,
         }))
     }
 
     /// Adds the credentials' metadata for a call to `path`
-    /// (`/package.Service/Method`) to `metadata`.
-    pub(crate) async fn apply(&self, path: &str, metadata: &mut MetadataMap) -> Result<(), Status> {
+    /// (`/package.Service/Method`) to `metadata`. A call with an authority
+    /// of its own (`authority`) gets them for that authority, as gRPC
+    /// builds the service URL from the call's `:authority`.
+    pub(crate) async fn apply(
+        &self,
+        path: &str,
+        authority: Option<&str>,
+        metadata: &mut MetadataMap,
+    ) -> Result<(), Status> {
         if self.level < SecurityLevel::PrivacyAndIntegrity
             && self.list.iter().any(|c| c.requires_transport_security())
         {
@@ -276,7 +291,10 @@ impl Binding {
             .strip_prefix('/')
             .and_then(|p| p.rsplit_once('/'))
             .unwrap_or(("", path));
-        let service_url = format!("{}/{service}", self.origin);
+        let service_url = match authority {
+            Some(authority) => format!("{}/{service}", origin(authority)),
+            None => format!("{}/{service}", self.origin),
+        };
         let info = RequestInfo {
             service_url: &service_url,
             method_name: method,
@@ -392,7 +410,7 @@ mod tests {
     fn apply(binding: &Binding, path: &str) -> Result<MetadataMap, Status> {
         let mut metadata = MetadataMap::new();
         metadata.insert("x-app", "1".parse().unwrap());
-        ready(binding.apply(path, &mut metadata))?;
+        ready(binding.apply(path, None, &mut metadata))?;
         Ok(metadata)
     }
 

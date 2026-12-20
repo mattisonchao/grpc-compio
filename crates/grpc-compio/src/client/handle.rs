@@ -346,7 +346,11 @@ impl Channel {
     ) -> Result<ClientStream, Status> {
         check_method_path(path)?;
         if let Some(credentials) = &self.credentials {
-            credentials.apply(path, request.metadata_mut()).await?;
+            let authority = request.authority().map(|a| a.as_str().to_owned());
+            let metadata = request.metadata_mut();
+            credentials
+                .apply(path, authority.as_deref(), metadata)
+                .await?;
         }
         self.shared.call(path, request, max_response_size).await
     }
