@@ -21,9 +21,11 @@
 mod bucket;
 mod group;
 mod placement;
+mod route;
 pub(crate) mod service;
 mod steer;
 
 pub use bucket::{BucketPlacement, BucketTable};
 pub use group::{CoreGroup, CoreHandle, Inbox, Job, SendError};
 pub use placement::{CoreId, HashPlacement, Placement, PlacementSpec, jump_hash, mix64};
+pub use route::{Route, RouteKey, Router};

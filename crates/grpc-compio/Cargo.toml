@@ -66,6 +66,8 @@ tokio.workspace = true
 tokio-rustls = { workspace = true, optional = true }
 tracing.workspace = true
 x509-parser = { workspace = true, optional = true }
+# RouteKey::from_bytes (XXH3-64).
+xxhash-rust.workspace = true
 rustls-native-certs = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
 zstd = { workspace = true, optional = true }
