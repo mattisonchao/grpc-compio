@@ -12,11 +12,13 @@ on:
   push:
     branches: [main, "release/**"]
 
-# A newer push to a pull request replaces its run in progress. Runs on main and
-# release branches are never cancelled: each commit there needs its own result.
+# A newer push to the same branch or pull request cancels the run in progress,
+# so only the newest commit on main runs the full matrix. A release still
+# finds a passing push run on its tagged commit: the release commit is the
+# last one pushed before the tag, so nothing newer cancels its run.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
