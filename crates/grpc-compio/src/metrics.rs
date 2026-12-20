@@ -1410,7 +1410,7 @@ mod tests {
         assert_eq!(off.target(), "");
         assert_eq!(
             format!("{off:?}"),
-            "MetricsScope { enabled: false, target: \"\" }"
+            "MetricsScope { recorders: 0, target: \"\" }"
         );
     }
 
@@ -1419,7 +1419,7 @@ mod tests {
     fn a_scope_names_its_target() {
         let scope = MetricsScope::new(Arc::new(TestRecorder::default()), "dns:///a:1");
         assert_eq!(scope.target(), "dns:///a:1");
-        assert!(format!("{scope:?}").contains("enabled: true"));
+        assert!(format!("{scope:?}").contains("recorders: 1"));
     }
 
     /// An experimental descriptor is off by default and keeps what it was given.

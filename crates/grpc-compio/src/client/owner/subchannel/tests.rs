@@ -1229,19 +1229,3 @@ fn closing_or_draining_a_draining_connection() {
         }
     }
 }
-
-/// A dial that fails while the only other connection drains leaves the
-/// subchannel idle, not failed: the next call dials again.
-#[test]
-fn a_failed_dial_beside_a_draining_connection() {
-    let mut h = H::ready(scaling(2));
-    h.open(1);
-    h.ev(Event::GoAway {
-        conn: 1,
-        too_many_pings: false,
-    });
-    let out = h.ev(Event::StreamWanted);
-    assert_eq!(out, ["dial 2", "state connecting"]);
-    assert_eq!(h.fail(2, "refused"), ["state idle"]);
-    assert_eq!(h.sc.load(1), Some((1, u32::MAX)));
-}

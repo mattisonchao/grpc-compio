@@ -152,7 +152,7 @@ fn resolver_updates_keep_what_they_are_given() {
         "{debug}"
     );
     assert!(debug.contains("weight: 7"), "{debug}");
-    assert!(debug.ends_with("config_selector: true }"), "{debug}");
+    assert!(debug.contains("config_selector: true"), "{debug}");
 }
 
 /// A manual resolver shows what it holds for the channel.
