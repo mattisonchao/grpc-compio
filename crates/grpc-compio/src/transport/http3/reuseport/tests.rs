@@ -226,3 +226,71 @@ fn port_zero_groups_never_share_a_port() {
         groups.push(group);
     }
 }
+
+/// A port a plain socket (no `SO_REUSEPORT`) holds, as another bind that
+/// took a probed port would: a group can't bind it.
+#[cfg(unix)]
+fn held_port() -> (UdpSocket, u16) {
+    let holder = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = holder.local_addr().unwrap().port();
+    (holder, port)
+}
+
+/// A port-0 group whose probed port another bind took probes again, and
+/// binds on the next port.
+#[cfg(unix)]
+#[test]
+fn a_port_zero_group_probes_again_when_its_port_is_taken() {
+    let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let (_holder, taken) = held_port();
+    let mut probes = 0;
+    let group = bind_unshared(any, 2, || {
+        probes += 1;
+        if probes == 1 {
+            Ok(taken)
+        } else {
+            unshared_port(any)
+        }
+    })
+    .unwrap();
+    assert_eq!(probes, 2);
+    let port = group[0].local_addr().unwrap().port();
+    assert_ne!(port, taken);
+    assert_eq!(group[1].local_addr().unwrap().port(), port);
+}
+
+/// It gives up after `PORT_ZERO_ATTEMPTS` taken ports, with `AddrInUse`.
+#[cfg(unix)]
+#[test]
+fn a_port_zero_group_gives_up_after_its_attempts() {
+    let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let (_holder, taken) = held_port();
+    let mut probes = 0;
+    let error = bind_unshared(any, 2, || {
+        probes += 1;
+        Ok(taken)
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+    assert_eq!(probes, PORT_ZERO_ATTEMPTS);
+}
+
+/// A probe that fails fails the bind at once; a port that was asked for
+/// is never swapped for another.
+#[cfg(unix)]
+#[test]
+fn only_a_taken_probed_port_is_tried_again() {
+    let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let mut probes = 0;
+    let error = bind_unshared(any, 2, || {
+        probes += 1;
+        Err(io::Error::from(io::ErrorKind::PermissionDenied))
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(probes, 1);
+
+    let (_holder, taken) = held_port();
+    let asked = SocketAddr::new(any.ip(), taken);
+    assert_eq!(bind(asked, 2).unwrap_err().kind(), io::ErrorKind::AddrInUse);
+}

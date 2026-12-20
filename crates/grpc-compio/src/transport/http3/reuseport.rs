@@ -96,12 +96,49 @@ pub(crate) const PROGRAM: [Insn; 17] = [
 
 /// Binds `cores` UDP sockets on `addr` in one `SO_REUSEPORT` group, in core
 /// order: socket `i` is index `i` in the group, so it serves core `i`. With
-/// port 0, all take a port no UDP socket holds ([`unshared_port`]).
+/// port 0, all take a port no UDP socket holds ([`unshared_port`]), probing
+/// again if another bind takes it first.
 pub(crate) fn bind(addr: SocketAddr, cores: usize) -> io::Result<Vec<UdpSocket>> {
-    let addr = match addr.port() {
-        0 => SocketAddr::new(addr.ip(), unshared_port(addr)?),
-        _ => addr,
-    };
+    match addr.port() {
+        0 => bind_unshared(addr, cores, || unshared_port(addr)),
+        _ => bind_group(addr, cores),
+    }
+}
+
+/// How many ports a port-0 group tries before it gives up.
+const PORT_ZERO_ATTEMPTS: u32 = 8;
+
+/// Binds a group of `cores` on the port `probe` finds. A port another bind
+/// took after the probe fails the group with `AddrInUse`: then the group
+/// closes and binds again on a new probe, up to [`PORT_ZERO_ATTEMPTS`]
+/// times. Any other error, and the last `AddrInUse`, is returned.
+fn bind_unshared(
+    addr: SocketAddr,
+    cores: usize,
+    mut probe: impl FnMut() -> io::Result<u16>,
+) -> io::Result<Vec<UdpSocket>> {
+    let mut attempt = 1;
+    loop {
+        let port = probe()?;
+        match bind_group(SocketAddr::new(addr.ip(), port), cores) {
+            Err(error)
+                if error.kind() == io::ErrorKind::AddrInUse && attempt < PORT_ZERO_ATTEMPTS =>
+            {
+                tracing::debug!(
+                    port,
+                    attempt,
+                    "another bind took the probed port; probing again"
+                );
+                attempt += 1;
+            }
+            bound => return bound,
+        }
+    }
+}
+
+/// Binds `cores` sockets on `addr` in one group. On an error the sockets
+/// bound so far close.
+fn bind_group(addr: SocketAddr, cores: usize) -> io::Result<Vec<UdpSocket>> {
     let first = bind_one(addr, true)?;
     let addr = first.local_addr()?;
     let mut sockets = Vec::with_capacity(cores.max(1));
@@ -116,9 +153,14 @@ pub(crate) fn bind(addr: SocketAddr, cores: usize) -> io::Result<Vec<UdpSocket>>
 /// group. For UDP, Linux gives a port-0 bind with `SO_REUSEPORT` a port
 /// that another such socket of the same user may hold, and the new socket
 /// then joins that socket's group, splitting the datagrams between two
-/// servers. A bind without the option can't get a held port. Another bind
-/// can take the port in the moment between this probe and the group's
-/// bind; nothing closes that window short of the kernel.
+/// servers. A bind without the option can't get a held port.
+///
+/// The probe is closed before the group binds the port, and another bind
+/// can take the port in between; nothing closes that window short of the
+/// kernel. A plain bind that takes it makes the group's bind fail with
+/// `AddrInUse`, and [`bind`] then probes again (at most
+/// [`PORT_ZERO_ATTEMPTS`] times). A reuseport bind that takes it would
+/// share it, but needs the kernel to pick this port for it in that moment.
 pub(crate) fn unshared_port(addr: SocketAddr) -> io::Result<u16> {
     let probe = bind_one(SocketAddr::new(addr.ip(), 0), false)?;
     Ok(probe.local_addr()?.port())
