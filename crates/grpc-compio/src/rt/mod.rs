@@ -1,12 +1,88 @@
-//! The runtime seam.
+//! The runtime seam, and the entry point for tests that run on both
+//! runtimes.
 //!
 //! Library code reaches the runtime only through this module: spawning,
-//! timers, the clock, TCP and Unix sockets. Normal builds use compio. Builds
-//! with `RUSTFLAGS="--cfg compio_sim"` use compio too, but compio-sim
-//! simulates it: a seeded scheduler, virtual time and a simulated network.
+//! timers, the clock, TCP and Unix sockets, randomness and host files.
+//! Normal builds use compio. Builds with `RUSTFLAGS="--cfg compio_sim"` use
+//! compio too, but [compio-sim](https://github.com/mattisonchao/compio-sim)
+//! simulates it: a seeded scheduler, virtual time, simulated machines and a
+//! simulated network. grpc-compio's code is the same in both builds.
 //!
-//! This module is public only so that tests and the test harness can use it.
-//! It is not part of the stable API.
+//! # Who it is for
+//!
+//! - **Tests of grpc-compio and its companion crates.** Every test body runs
+//!   through [`test`], so it runs on compio and, under the cfg, once per
+//!   compio-sim seed.
+//! - **Tests of your own services**, written the same way: [`test`] for the
+//!   body, and [`spawn`], [`sleep`], [`timeout`] and [`now`] instead of
+//!   compio's or std's, so the simulator controls them. The
+//!   [testing skill](https://github.com/mattisonchao/grpc-compio/blob/main/skills/testing/SKILL.md)
+//!   shows a whole test and how to run, replay and shard it.
+//!
+//! The module is `#[doc(hidden)]`: it is public for those tests, not for
+//! application code, which should use compio directly.
+//!
+//! # What is stable
+//!
+//! Nothing here is covered by the semver promise in `STABILITY.md` yet: an
+//! item may change or go in a minor release, and is listed under Upgrading
+//! in the release notes when it does. In practice:
+//!
+//! - **Settled:** [`test`], [`spawn`] with [`JoinHandle`] and
+//!   [`JoinError`], [`sleep`], [`sleep_until`], [`timeout`],
+//!   [`timeout_at`] with [`Elapsed`], [`now`], [`yield_now`] and
+//!   [`block_on`]. They have the shapes of compio's and tokio's, and tests
+//!   across the workspace depend on them.
+//! - **For tests that need sockets or files:** [`TcpListener`],
+//!   [`TcpStream`], [`SocketOptions`], the Unix socket types (Unix only),
+//!   [`lookup_host`], [`random_u64`] and [`on_the_real_disk`]. Expect these
+//!   to change as compio-sim grows.
+//! - **compio-sim only:** `TcpListener::bind_reusable` exists only under
+//!   `--cfg compio_sim`.
+//!
+//! Two server methods outside this module are hidden for the same reason:
+//! `Router::serve_http3_with_compio_socket` and
+//! `Router::serve_with_http3_compio_listeners` serve HTTP/3 on a compio UDP
+//! socket. compio-sim simulates compio's sockets only, so a simulated test
+//! binds the socket through compio and hands it over, where a real
+//! application uses `serve_http3_with_socket` with a std socket. They may
+//! become public later; that would only add API.
+//!
+//! # The items
+//!
+//! | Item | What it does |
+//! |---|---|
+//! | [`test`] | Runs an async test body: once on compio; once per seed on compio-sim, naming the seed of a failure for replay |
+//! | [`block_on`] | Runs a future on a fresh compio runtime on this thread. Not simulated: inside a test, use [`test`] |
+//! | [`spawn`], [`JoinHandle`] | A task on this core; dropping the handle cancels it, [`JoinHandle::detach`] lets it run on |
+//! | [`sleep`], [`sleep_until`], [`timeout`], [`timeout_at`], [`now`] | Timers and the monotonic clock; virtual time on compio-sim, where a long sleep costs no wall time |
+//! | [`yield_now`] | Lets the other ready tasks run |
+//! | [`TcpListener`], [`TcpStream`] | TCP on compio, with tokio's I/O traits (which h2 takes); the simulated machine's sockets on compio-sim |
+//! | [`SocketOptions`] | `SO_SNDBUF`/`SO_RCVBUF` set before [`TcpStream::connect_with_socket_options`] connects or [`TcpListener::bind_with_socket_options`] binds, for tests of flow control and back-pressure with small kernel buffers |
+//! | `TcpListener::bind_reusable` | compio-sim only: a listener bound through compio with `SO_REUSEADDR` and, if asked, `SO_REUSEPORT`, where a real build would bind through socket2, which compio-sim can't see |
+//! | `UnixListener`, `UnixStream`, `remove_unix_socket*` | Unix domain sockets and their socket files, simulated on compio-sim |
+//! | [`lookup_host`] | DNS; compio-sim's DNS in a simulated run |
+//! | [`random_u64`] | Random numbers; the run's generator on compio-sim, so a seed replays them |
+//! | [`on_the_real_disk`] | Runs host file I/O (root certificates, bootstrap files, key and binary logs) outside the simulation |
+//!
+//! # Example
+//!
+//! ```
+//! use std::time::Duration;
+//!
+//! use grpc_compio::rt;
+//!
+//! # fn main() {
+//! // On compio: runs once. With --cfg compio_sim: once per seed, in
+//! // virtual time.
+//! rt::test(|| async {
+//!     let start = rt::now();
+//!     let ticker = rt::spawn(async { rt::sleep(Duration::from_millis(10)).await });
+//!     ticker.await.expect("the task ends");
+//!     assert!(rt::now() - start >= Duration::from_millis(10));
+//! });
+//! # }
+//! ```
 
 use std::fmt;
 

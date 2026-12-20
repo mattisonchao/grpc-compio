@@ -122,7 +122,12 @@ impl Future for YieldOnce {
     }
 }
 
-/// Options set on a TCP socket before it connects or binds.
+/// Options set on a TCP socket before it connects or binds, through
+/// [`TcpStream::connect_with_socket_options`] and
+/// [`TcpListener::bind_with_socket_options`]. Tests use them to shrink the
+/// socket buffers, so flow control and back-pressure show after a few
+/// kilobytes; compio-sim keeps the sizes on simulated sockets, with the
+/// kernel's minimums.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SocketOptions {
     /// `SO_SNDBUF`, in bytes. The kernel doubles it and keeps a minimum.
@@ -172,8 +177,12 @@ impl TcpListener {
     }
 
     /// Listens on `addr` through compio, with `SO_REUSEADDR`, and
-    /// `SO_REUSEPORT` if `reuse_port`. Under compio-sim, sockets are the
-    /// simulated machine's and must be made through compio.
+    /// `SO_REUSEPORT` if `reuse_port`, with a listen queue of `backlog`.
+    ///
+    /// Only under `--cfg compio_sim`. A real build binds such sockets
+    /// through socket2 and hands them over with [`from_std`](Self::from_std).
+    /// compio-sim simulates only sockets made through compio, so the
+    /// simulated build of `server::Listener::bind` binds here instead, and `ListenerOptions::configure` isn't called.
     #[cfg(compio_sim)]
     pub async fn bind_reusable(
         addr: SocketAddr,
