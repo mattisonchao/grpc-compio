@@ -274,4 +274,55 @@ mod tests {
             }
         });
     }
+
+    /// A client that closes before sending anything is not served.
+    #[test]
+    fn a_connection_closed_before_its_first_byte_is_gone() {
+        rt::test(|| async {
+            let any = "127.0.0.1:0".parse().expect("an address");
+            let listener = rt::TcpListener::bind(any).await.expect("bound");
+            let addr = listener.local_addr().expect("an address");
+            let client = rt::TcpStream::connect(addr).await.expect("connected");
+            let (server, _) = listener.accept().await.expect("accepted");
+            drop(client);
+            let core = Core::group(2).next().expect("a core");
+            let shutdown = super::super::shutdown::Shutdown::default();
+            let steered = steer(server, &core, &shutdown.watch()).await;
+            assert!(matches!(steered, Steered::Gone));
+        });
+    }
+
+    /// A server that stops taking steered connections unregisters only its
+    /// own receiver, not one registered after it.
+    #[test]
+    fn a_replaced_receiver_stays_registered() {
+        let core = Core::group(1).next().expect("a core");
+        let key = (core.core_group().id(), core.id());
+        let registered = || RECEIVERS.with(|r| r.borrow().contains_key(&key));
+        let first = serve(&core, |_| {});
+        let second = serve(&core, |_| {});
+        drop(first);
+        assert!(registered(), "the second still takes connections");
+        drop(second);
+        assert!(!registered());
+    }
+
+    /// A connection steered to a core no server serves is closed.
+    #[cfg(not(compio_sim))]
+    #[test]
+    fn a_connection_steered_to_an_unserved_core_is_closed() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bound");
+        let mut client = std::net::TcpStream::connect(listener.local_addr().expect("an address"))
+            .expect("connected");
+        let (socket, _) = listener.accept().expect("accepted");
+        let core = Core::group(2).nth(1).expect("a core");
+        let moving = Moving {
+            socket,
+            rest: Bytes::new(),
+        };
+        arrive(core.core_group().id(), core.id(), moving);
+        let mut buf = [0; 1];
+        assert_eq!(client.read(&mut buf).expect("closed"), 0);
+    }
 }

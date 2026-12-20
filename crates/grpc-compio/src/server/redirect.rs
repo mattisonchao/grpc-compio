@@ -766,4 +766,62 @@ mod tests {
             (key, other, Some(me))
         );
     }
+
+    /// A call already answered (an empty parcel) is gone wherever it lands.
+    #[test]
+    fn an_answered_call_is_gone_wherever_it_lands() {
+        let core = Core::group(2).next().unwrap();
+        let mut routing = CoreRouting::default();
+        assert!(matches!(routing.receive(Parcel(None)), Arrival::Gone));
+        assert!(matches!(routing.settle(Parcel(None), None), Arrival::Gone));
+        routing.set_core(&core);
+        assert!(matches!(
+            routing.settle(Parcel(None), Some(core.id())),
+            Arrival::Gone
+        ));
+        // Handing it on, or to a core no server serves, drops it.
+        forward(core.core_group(), CoreId::new(1), Parcel(None));
+        arrive(core.core_group().id(), CoreId::new(1), Parcel(None));
+    }
+
+    /// A server that stops taking handed calls unregisters only its own
+    /// receiver, not one registered after it.
+    #[test]
+    fn a_replaced_receiver_stays_registered() {
+        rt::test(|| async {
+            let core = Core::group(1).next().unwrap();
+            let key = (core.core_group().id(), core.id());
+            let registered = || RECEIVERS.with(|r| r.borrow().contains_key(&key));
+            let mut routing = CoreRouting::default();
+            routing.set_core(&core);
+            let first = routing.serve(|_| {}).unwrap();
+            let second = routing.serve(|_| {}).unwrap();
+            drop(first);
+            assert!(registered(), "the second still takes calls");
+            drop(second);
+            assert!(!registered());
+        });
+    }
+
+    /// The accepting core waits for a moved call to end, however often it
+    /// polls.
+    #[test]
+    fn a_moved_call_is_waited_for_until_it_ends() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Count(AtomicUsize);
+        impl std::task::Wake for Count {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let count = Arc::new(Count(AtomicUsize::new(0)));
+        let waker = Waker::from(count.clone());
+        let mut cx = Context::from_waker(&waker);
+        let (mut waiting, call_ended) = ended();
+        assert!(Pin::new(&mut waiting).poll(&mut cx).is_pending());
+        assert!(Pin::new(&mut waiting).poll(&mut cx).is_pending());
+        drop(call_ended);
+        assert_eq!(count.0.load(Ordering::SeqCst), 1);
+        assert!(Pin::new(&mut waiting).poll(&mut cx).is_ready());
+    }
 }

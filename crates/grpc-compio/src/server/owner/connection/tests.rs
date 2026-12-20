@@ -878,3 +878,15 @@ fn a_shutdown_with_a_limit_on_a_draining_connection_sets_it() {
         [Action::Close(CloseReason::ShutdownBeforeHandshake)]
     );
 }
+
+/// Without keep-alive, reads and pongs change nothing.
+#[test]
+fn reads_and_pongs_without_keepalive_change_nothing() {
+    let mut h = Harness::serving(limits());
+    h.advance(secs(5));
+    let at = h.now;
+    assert_eq!(h.event(Event::Read(at)), []);
+    assert_eq!(h.event(Event::PongReceived), []);
+    assert_eq!(h.state.phase(), Phase::Serving);
+    assert_eq!(h.timeout(), None);
+}

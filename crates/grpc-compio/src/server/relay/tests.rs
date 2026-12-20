@@ -98,6 +98,10 @@ struct FakeState {
     /// The send window, when limited: a send waits until it fits.
     window: Option<usize>,
     seen: Vec<Seen>,
+    /// The request read fails, as a reset mid-request does.
+    request_fails: bool,
+    /// Sends fail: the client is gone.
+    sends_fail: bool,
     waker: Option<Waker>,
 }
 
@@ -153,6 +157,9 @@ impl Fake {
 impl ServerStream for Fake {
     fn poll_data(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
         let mut s = self.0.borrow_mut();
+        if s.request_fails {
+            return Poll::Ready(Some(Err(StreamGone)));
+        }
         if let Some(data) = s.request.pop_front() {
             return Poll::Ready(Some(Ok(data)));
         }
@@ -177,6 +184,9 @@ impl ServerStream for Fake {
     }
 
     fn send_headers(&mut self, _head: Response<()>, end: bool) -> Result<(), StreamGone> {
+        if self.0.borrow().sends_fail {
+            return Err(StreamGone);
+        }
         self.0.borrow_mut().seen.push(Seen::Headers(end));
         Ok(())
     }
@@ -465,5 +475,58 @@ fn the_relay_stops_reading_once_the_owner_answered_early() {
         fake.push(b"late");
         assert_eq!(fake.unread(), 1, "nothing reads for an owner that is done");
         assert_eq!(fake.seen(), [Seen::Headers(false), Seen::Trailers]);
+    });
+}
+
+/// Request data that arrives once the owner is done is dropped.
+#[test]
+fn request_data_after_the_owner_is_done_is_dropped() {
+    let mut relay = Relay::default();
+    relay.owner_dropped();
+    relay.push_data(Bytes::from_static(b"late"));
+    relay.push_end(End::Done);
+    assert!(relay.take_data().unwrap().is_none(), "only the end is left");
+}
+
+/// A request the real stream fails to read fails for the owner too.
+#[test]
+fn a_failed_request_read_reaches_the_owner() {
+    rt::test(|| async {
+        let fake = Fake::default();
+        fake.0.borrow_mut().request_fails = true;
+        let (mut owner, end) = pair();
+        let relaying = rt::spawn(run(end, fake.clone()));
+        let read = rt::timeout(Duration::from_secs(5), data(&mut owner))
+            .await
+            .expect("the failure reaches the owner");
+        assert!(read.unwrap().is_err(), "the request failed");
+        drop(owner);
+        rt::timeout(Duration::from_secs(5), relaying)
+            .await
+            .expect("the relay ends")
+            .unwrap();
+    });
+}
+
+/// A response the real stream refuses ends the relay: the stream is gone,
+/// and the owner's next send fails.
+#[test]
+fn a_refused_send_makes_the_stream_gone() {
+    rt::test(|| async {
+        let fake = Fake::default();
+        fake.0.borrow_mut().sends_fail = true;
+        let (mut owner, end) = pair();
+        let relaying = rt::spawn(run(end, fake.clone()));
+        owner.send_headers(Response::new(()), false).unwrap();
+        rt::timeout(Duration::from_secs(5), poll_fn(|cx| owner.poll_reset(cx)))
+            .await
+            .expect("the owner hears the stream is gone");
+        assert!(owner.send_trailers(HeaderMap::new()).is_err());
+        drop(owner);
+        rt::timeout(Duration::from_secs(5), relaying)
+            .await
+            .expect("the relay ends")
+            .unwrap();
+        assert_eq!(fake.seen(), []);
     });
 }

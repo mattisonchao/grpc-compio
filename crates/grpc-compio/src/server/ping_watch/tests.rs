@@ -165,3 +165,70 @@ fn other_goaways_go_as_they_are() {
     write_all(&mut watch, &goaway(ENHANCE_YOUR_CALM));
     assert_eq!(watch.io.written, goaway(ENHANCE_YOUR_CALM));
 }
+
+/// Once a calm GOAWAY is asked for, another frame starting at a boundary is
+/// held for its header, then goes as it is.
+#[test]
+fn other_frames_go_as_they_are_while_a_calm_goaway_waits() {
+    let data = frame(DATA, 0, 1, &[7; 12]);
+    for max_write in [1, 4, 9, usize::MAX] {
+        let (mut watch, seen) = PingWatch::new(mem(Vec::new(), max_write));
+        seen.calm();
+        write_all(&mut watch, &data);
+        assert_eq!(watch.io.written, data, "writes of {max_write}");
+        assert_eq!(seen.sent(), 1, "counted once");
+        assert!(seen.calm.get(), "still waiting for the calm one");
+    }
+}
+
+/// A calm GOAWAY asked for in the middle of a frame header: the frame goes
+/// through to its end, its header completed from what comes next, however
+/// it is split.
+#[test]
+fn calm_asked_for_in_a_frame_header() {
+    let data = frame(DATA, 0, 1, &[7; 12]);
+    let mut expected = data.clone();
+    let len = 8 + TOO_MANY_PINGS.len();
+    expected.extend([(len >> 16) as u8, (len >> 8) as u8, len as u8, GOAWAY, 0]);
+    expected.extend(0u32.to_be_bytes());
+    expected.extend(5u32.to_be_bytes());
+    expected.extend(ENHANCE_YOUR_CALM.to_be_bytes());
+    expected.extend(TOO_MANY_PINGS);
+    let (mut watch, seen) = PingWatch::new(mem(Vec::new(), usize::MAX));
+    write_all(&mut watch, &data[..2]);
+    seen.calm();
+    // Two more header bytes: still no whole header to find the end by.
+    write_all(&mut watch, &data[2..4]);
+    write_all(&mut watch, &data[4..]);
+    write_all(&mut watch, &goaway(ENHANCE_YOUR_CALM));
+    assert_eq!(watch.io.written, expected);
+}
+
+/// A socket that takes no bytes of a rewritten GOAWAY fails the write.
+#[test]
+fn a_rewritten_goaway_the_socket_takes_none_of_fails() {
+    let (mut watch, seen) = PingWatch::new(mem(Vec::new(), 0));
+    seen.calm();
+    let calm = goaway(ENHANCE_YOUR_CALM);
+    let mut cx = cx();
+    let mut bytes = &calm[..];
+    while !bytes.is_empty() {
+        match Pin::new(&mut watch).poll_write(&mut cx, bytes) {
+            Poll::Ready(Ok(n)) => bytes = &bytes[n..],
+            other => panic!("the GOAWAY is held: {other:?}"),
+        }
+    }
+    let Poll::Ready(Err(error)) = Pin::new(&mut watch).poll_flush(&mut cx) else {
+        panic!("the flush fails");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+}
+
+/// Writing nothing takes nothing.
+#[test]
+fn an_empty_write_takes_nothing() {
+    let (mut watch, _) = PingWatch::new(mem(Vec::new(), usize::MAX));
+    let written = Pin::new(&mut watch).poll_write(&mut cx(), &[]);
+    assert!(matches!(written, Poll::Ready(Ok(0))));
+    assert!(watch.io.written.is_empty());
+}

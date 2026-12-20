@@ -32,3 +32,45 @@ fn an_explicit_per_core_http3_port_is_kept() {
     let listener = per_core_http3_first_socket(addr).unwrap();
     assert_eq!(listener.local_addr().unwrap(), addr);
 }
+
+/// Counts the wakes of a waker.
+struct Wakes(std::sync::atomic::AtomicUsize);
+
+impl std::task::Wake for Wakes {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Cores that never start count as stopped: the last of them wakes whoever
+/// waits for the server.
+#[test]
+fn abandoned_cores_count_as_stopped() {
+    let finished = Finished::new(3);
+    let wakes = Arc::new(Wakes(std::sync::atomic::AtomicUsize::new(0)));
+    let waker = Waker::from(wakes.clone());
+    let mut cx = std::task::Context::from_waker(&waker);
+    assert!(finished.poll_done(&mut cx).is_pending());
+    finished.abandon(1);
+    assert_eq!(wakes.0.load(Ordering::SeqCst), 0, "two still run");
+    finished.abandon(2);
+    assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
+    assert!(finished.poll_done(&mut cx).is_ready());
+    assert!(finished.take_result().is_ok());
+}
+
+/// The first error a core ends with is the server's; a core dropped without
+/// a result counts as one that panicked.
+#[test]
+fn the_first_core_error_is_kept() {
+    let finished = Arc::new(Finished::new(3));
+    drop(Done::new(&finished));
+    Done::new(&finished).record(Err(Error::Io(io::Error::other("second"))));
+    Done::new(&finished).record(Ok(()));
+    let error = finished.take_result().expect_err("a core failed");
+    assert!(
+        error.to_string().contains("a server core panicked"),
+        "{error}"
+    );
+    assert!(finished.take_result().is_ok(), "taken once");
+}

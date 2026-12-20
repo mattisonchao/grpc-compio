@@ -300,3 +300,11 @@ fn a_shutdown_grace_needs_a_draining_core() {
     assert_eq!(h.tick(ms(200)), []);
     assert_eq!(h.event(Event::ShutdownGrace(ms(10))), []);
 }
+/// A default core state accepts, with no connection limit.
+#[test]
+fn the_default_state_accepts() {
+    let state = CoreState::default();
+    assert_eq!(state.phase(), Phase::Accepting);
+    assert!(state.wants_accept());
+    assert_eq!(state.max_connections, None);
+}
