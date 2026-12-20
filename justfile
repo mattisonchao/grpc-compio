@@ -254,6 +254,10 @@ advisories:
 # Everything a change must pass before it lands.
 check: fmt-check module-files no-downstream-names lint test features-check sim-lint sim-test doc
 
+# Build every skill crate and run its examples (scripts/examples.sh).
+examples *args:
+    scripts/examples.sh {{args}}
+
 # Build grpc-compio's interop client and server.
 interop-build:
     cargo build --release -p grpc-compio-interop

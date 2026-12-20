@@ -115,6 +115,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: just features-check
 
+  # Every skill crate builds, and each runnable example runs as its docs say
+  # (scripts/examples.sh): the servers and clients of getting-started,
+  # streaming and load-balancing, and the custom transport.
+  examples:
+    name: examples
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+      - run: just examples
+
   # The MSRV, as Cargo.toml's rust-version. RUSTUP_TOOLCHAIN overrides
   # rust-toolchain.toml (channel = stable), which would otherwise build this
   # job with the newest stable and hide an MSRV break.
@@ -303,7 +321,7 @@ jobs:
   ci-result:
     name: ci-result
     if: always()
-    needs: [changes, docs, docs-rs, check, deny, features, msrv, polling, semver, sim, sim-deep]
+    needs: [changes, docs, docs-rs, check, deny, features, examples, msrv, polling, semver, sim, sim-deep]
     runs-on: ubuntu-latest
     steps:
       - env:
