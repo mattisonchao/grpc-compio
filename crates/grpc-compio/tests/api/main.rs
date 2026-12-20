@@ -6,8 +6,8 @@
 
 mod accessors;
 mod codec;
-mod codegen;
 mod codec_api;
+mod codegen;
 #[cfg(all(feature = "client", feature = "server"))]
 #[path = "../common/mod.rs"]
 mod common;

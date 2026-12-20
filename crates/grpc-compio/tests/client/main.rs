@@ -9,8 +9,8 @@ mod balance;
 #[cfg(feature = "tls")]
 #[path = "../certs/mod.rs"]
 mod certs;
-mod channel_config;
 mod channel_api;
+mod channel_config;
 mod client;
 mod client_builders;
 mod client_call_type;
