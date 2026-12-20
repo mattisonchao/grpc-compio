@@ -19,7 +19,7 @@
 //! (bidirectional streams answering their first message at once), so the
 //! tests know exactly how many streams each connection carries.
 //!
-//! Runs on compio only: sockets through a front, on the real clock.
+//! Runs on compio and on compio-sim.
 
 use crate::common;
 
@@ -404,21 +404,30 @@ fn by_default_one_steered_connection_per_core_however_many_calls() {
         );
         assert_eq!(front.connects(), [1], "one CONNECT, to core 1");
         assert_eq!(front.peak(Some(1)), 1);
-        // As streams end, the waiting calls go on the same connection.
+        // As streams end, the waiting calls go on the same connection, in
+        // no set order: finish whichever got a stream.
         finish_all(calls).await;
-        let mut calls = Vec::new();
-        for (task, _) in waiting {
-            let held = rt::timeout(Duration::from_secs(5), task)
-                .await
-                .expect("a waiting call gets a stream")
-                .unwrap();
-            assert_eq!(held.on, steered);
-            calls.push(held);
-            if calls.len() == STREAMS as usize {
-                finish_all(std::mem::take(&mut calls)).await;
+        let mut waiting = waiting;
+        while !waiting.is_empty() {
+            let want = waiting.len().min(STREAMS as usize);
+            rt::timeout(Duration::from_secs(5), async {
+                while waiting.iter().filter(|(_, started)| started.get()).count() < want {
+                    rt::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("waiting calls get a stream");
+            let (ready, rest): (Vec<_>, Vec<_>) =
+                waiting.into_iter().partition(|(_, started)| started.get());
+            waiting = rest;
+            let mut calls = Vec::new();
+            for (task, _) in ready {
+                let held = task.await.unwrap();
+                assert_eq!(held.on, steered);
+                calls.push(held);
             }
+            finish_all(calls).await;
         }
-        finish_all(calls).await;
         assert_eq!(front.connects(), [1]);
         assert_eq!(front.peak(Some(1)), 1);
         channel.shutdown();

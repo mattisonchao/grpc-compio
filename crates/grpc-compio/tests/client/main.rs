@@ -49,10 +49,7 @@ mod retry;
 mod scheme;
 mod settings;
 mod steering;
-#[cfg(not(compio_sim))]
 mod steering_idle;
-// Sockets through a front, on the real clock: compio only.
-#[cfg(not(compio_sim))]
 mod steering_limit;
 mod targets;
 mod timeout;
