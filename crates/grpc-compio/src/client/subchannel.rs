@@ -17,12 +17,16 @@ use super::health_check::{self, HealthCheck};
 use super::owner::channel::Watch;
 use super::owner::queue::Queue;
 use super::owner::subchannel::{
-    Action, ConnId, Event, GroupConfig, KeepAliveConfig, Subchannel, SubchannelConfig, choose,
-    choose_least,
+    Action, ConnId, ConnMetric, Disconnect, Event, GroupConfig, KeepAliveConfig, Subchannel,
+    SubchannelConfig, SubchannelLabels, choose, choose_least,
 };
 use super::transport::ClientTransport;
 use crate::ConnectivityState;
 use crate::channelz::{ChannelNode, Severity, SocketCounters, SocketNode};
+use crate::metrics::{
+    MetricsScope, SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED, SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED,
+    SUBCHANNEL_DISCONNECTIONS,
+};
 use crate::{Status, rt};
 
 /// What others ask a subchannel to do.
@@ -66,6 +70,43 @@ pub(crate) enum PickConn {
     None(u64),
 }
 
+/// Where a subchannel records its metrics (gRFC A94): the channel's scope,
+/// and the optional labels its endpoint brings.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SubchannelMetrics {
+    pub(crate) scope: MetricsScope,
+    pub(crate) labels: SubchannelLabels,
+}
+
+impl SubchannelMetrics {
+    fn record(&self, metric: ConnMetric) {
+        if !self.scope.is_enabled() {
+            return;
+        }
+        let labels = &self.labels;
+        let optional = [&*labels.backend_service, &*labels.locality];
+        match metric {
+            ConnMetric::Connected => {
+                self.scope
+                    .add_counter(&SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED, 1, &[], &optional)
+            }
+            ConnMetric::ConnectFailed => {
+                self.scope
+                    .add_counter(&SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED, 1, &[], &optional);
+            }
+            ConnMetric::Disconnected(reason) => {
+                let reason = reason.label();
+                self.scope.add_counter(
+                    &SUBCHANNEL_DISCONNECTIONS,
+                    1,
+                    &[],
+                    &[optional[0], optional[1], &reason],
+                );
+            }
+        }
+    }
+}
+
 /// A subchannel as the channel and calls see it: where it connects, its
 /// published connections, and its command queue.
 pub(crate) struct SubchannelHandle {
@@ -83,6 +124,8 @@ pub(crate) struct SubchannelHandle {
     /// The channel's keep-alive interval after a server's "too many
     /// pings": at least what new connections use.
     pub(crate) keep_alive: Rc<Cell<Option<Duration>>>,
+    /// Where it records its metrics.
+    pub(crate) metrics: SubchannelMetrics,
 }
 
 impl SubchannelHandle {
@@ -91,12 +134,14 @@ impl SubchannelHandle {
         addresses: Rc<[SocketAddr]>,
         channelz: Option<ChannelNode>,
         keep_alive: Rc<Cell<Option<Duration>>>,
+        metrics: SubchannelMetrics,
     ) -> Rc<Self> {
         Rc::new(SubchannelHandle {
             endpoint,
             addresses,
             channelz,
             keep_alive,
+            metrics,
             conns: Watch::new(Conns {
                 open: Box::new([]),
                 sockets: Box::new([]),
@@ -206,6 +251,7 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
     let mut commands = Vec::new();
     let mut events = Vec::new();
     let mut actions = Vec::new();
+    let mut metrics = Vec::new();
     let mut timer: Option<(Instant, Timer)> = None;
     let mut drained = false;
     let mut growing = false;
@@ -303,6 +349,10 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
             }
             for event in events.drain(..) {
                 sm.handle(event, now, &mut actions);
+            }
+            sm.take_metrics(&mut metrics);
+            for metric in metrics.drain(..) {
+                handle.metrics.record(metric);
             }
             // A doubled interval holds for the channel's later connections.
             if let Some(interval) = sm.keep_alive_interval()
@@ -416,6 +466,15 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
     .await
 }
 
+/// Why `transport` is ending, as far as it knows: the server's GOAWAY
+/// first, then a socket error.
+fn disconnect_reason(transport: &dyn ClientTransport) -> Option<Disconnect> {
+    transport
+        .goaway_code()
+        .map(Disconnect::GoAway)
+        .or_else(|| transport.disconnect_error())
+}
+
 /// Turns what changed on `conn` into events. `false` once it has ended.
 fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool {
     let id = conn.id;
@@ -426,6 +485,9 @@ fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool
         socket.counters().goaway_received(code);
     }
     if conn.transport.poll_ended(cx).is_ready() {
+        if let Some(reason) = disconnect_reason(&*conn.transport) {
+            events.push(Event::Reason { conn: id, reason });
+        }
         if conn.transport.too_many_pings() && !conn.calmed {
             conn.calmed = true;
             conn.going_away = true;
@@ -455,6 +517,9 @@ fn watch(conn: &mut Open, cx: &mut Context<'_>, events: &mut Vec<Event>) -> bool
     }
     if conn.transport.is_ended() && !conn.going_away {
         conn.going_away = true;
+        if let Some(reason) = disconnect_reason(&*conn.transport) {
+            events.push(Event::Reason { conn: id, reason });
+        }
         let too_many_pings = conn.transport.too_many_pings();
         conn.calmed |= too_many_pings;
         events.push(Event::GoAway {

@@ -481,7 +481,7 @@ async fn recorded(recorder: &TestRecorder, name: &str, at_least: f64) {
 }
 
 #[test]
-fn pick_first_records_its_connection_attempts() {
+fn pick_first_and_subchannels_record_connection_attempts() {
     rt::test(|| async {
         // A backend that has gone away, then one that answers.
         let gone = backend_with(1, Behaviour::default()).await;
@@ -505,12 +505,32 @@ fn pick_first_records_its_connection_attempts() {
             1.0
         );
         assert_eq!(recorder.sum("grpc.lb.pick_first.disconnections"), 0.0);
+        // The subchannels count the same (gRFC A94), with their optional
+        // labels: no backend service or locality outside xDS.
+        assert_eq!(
+            recorder.sum("grpc.subchannel.connection_attempts_failed"),
+            1.0
+        );
+        assert_eq!(
+            recorder.sum("grpc.subchannel.connection_attempts_succeeded"),
+            1.0
+        );
         // The selected backend goes away.
         live.shutdown().await;
         recorded(&recorder, "grpc.lb.pick_first.disconnections", 1.0).await;
+        recorded(&recorder, "grpc.subchannel.disconnections", 1.0).await;
         for r in recorder.take() {
             assert_eq!(r.labels, ["static:///backends"], "{r:?}");
-            assert!(r.optional_labels.is_empty(), "{r:?}");
+            match r.name {
+                "grpc.subchannel.disconnections" => {
+                    // The server said GOAWAY as it shut down.
+                    assert_eq!(r.optional_labels, ["", "", "GOAWAY NO_ERROR"], "{r:?}");
+                }
+                name if name.starts_with("grpc.subchannel.") => {
+                    assert_eq!(r.optional_labels, ["", ""], "{r:?}");
+                }
+                _ => assert!(r.optional_labels.is_empty(), "{r:?}"),
+            }
         }
         channel.close();
     });
@@ -552,7 +572,12 @@ fn weighted_round_robin_records_its_scheduler_updates() {
             "{weights:?}"
         );
         assert_eq!(recorder.sum("grpc.lb.wrr.endpoint_weight_stale"), 0.0);
-        for r in recorder.take() {
+        // The subchannels record too (gRFC A94): only WRR's here.
+        let wrr = recorder
+            .take()
+            .into_iter()
+            .filter(|r| r.name.starts_with("grpc.lb.wrr."));
+        for r in wrr {
             assert_eq!(r.labels, ["static:///backends"], "{r:?}");
             // Not under weighted_target: no locality.
             assert_eq!(r.optional_labels, [""], "{r:?}");

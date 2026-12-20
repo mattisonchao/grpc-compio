@@ -22,6 +22,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::{Instrument, Span};
 
 use super::endpoint::Endpoint;
+use super::owner::subchannel::Disconnect;
 use super::transport::{
     CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Peer, Reset, StreamClosed,
 };
@@ -41,6 +42,8 @@ struct Noted {
     too_many_pings: Cell<bool>,
     /// The error code of the GOAWAY the server sent, if it sent one.
     goaway: Cell<Option<u32>>,
+    /// The kind of socket error the connection ended on, if it did.
+    io_error: Cell<Option<std::io::ErrorKind>>,
 }
 
 /// The connection's one PING at a time, shared by keep-alive (asked from
@@ -256,6 +259,9 @@ impl Http2 {
                         // While the client holds the connection, h2 ends it
                         // cleanly only after the server's GOAWAY (NO_ERROR).
                         Ok(()) => {
+                            if !let_go.is_set() && noted.goaway.get().is_none() {
+                                noted.goaway.set(Some(u32::from(Reason::NO_ERROR)));
+                            }
                             tracing::debug!(reason = ?Reason::NO_ERROR, "received GOAWAY");
                             tracing::debug!(
                                 reason = "the server closed it after GOAWAY",
@@ -263,6 +269,9 @@ impl Http2 {
                             );
                         }
                         Err(error) => {
+                            if let Some(io) = error.get_io() {
+                                noted.io_error.set(Some(io.kind()));
+                            }
                             if error.is_go_away() && error.is_remote() {
                                 noted.goaway.set(error.reason().map(u32::from));
                             }
@@ -484,6 +493,10 @@ impl ClientTransport for Http2 {
 
     fn goaway_code(&self) -> Option<u32> {
         self.noted.goaway.get()
+    }
+
+    fn disconnect_error(&self) -> Option<Disconnect> {
+        self.noted.io_error.get().map(Disconnect::of_io)
     }
 
     fn close(&self) {

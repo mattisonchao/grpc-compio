@@ -41,7 +41,9 @@ use super::owner::queue::Queue;
 use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMIT, ReplayBuffer};
 use super::resolver::{NameResolver, ResolverUpdate};
 use super::service_config::RetryThrottler;
-use super::subchannel::{self, Command as SubCommand, PickConn, Report, SubchannelHandle};
+use super::subchannel::{
+    self, Command as SubCommand, PickConn, Report, SubchannelHandle, SubchannelMetrics,
+};
 use super::transport::{CallStream, ClientTransport, Labeled, OpenFuture};
 use crate::channelz::{CallCounters, ChannelNode, Severity, SocketCounters};
 use crate::connectivity::ConnectivityState;
@@ -1112,6 +1114,11 @@ async fn run(
     // server has said its pings came too often (gRFC A8: doubled for the
     // channel, so it outlives the subchannel that heard it).
     let keep_alive: Rc<Cell<Option<Duration>>> = Rc::default();
+    // Where subchannels record their metrics (gRFC A94).
+    let metrics = source
+        .defaults()
+        .map(|defaults| defaults.metrics_scope(&source.target()))
+        .unwrap_or_default();
     let mut resolving: Option<rt::JoinHandle<()>> = None;
     let mut subchannels: BTreeMap<SubchannelId, (Rc<SubchannelHandle>, rt::JoinHandle<()>)> =
         BTreeMap::new();
@@ -1202,6 +1209,7 @@ async fn run(
                         id,
                         target,
                         security,
+                        labels,
                     } => {
                         let (mut endpoint, addresses) = source.endpoint_of(&target);
                         if !owner.checks_health() {
@@ -1214,8 +1222,17 @@ async fn run(
                             node.subchannel(name)
                         });
                         let endpoint = with_security(endpoint, security);
-                        let handle =
-                            SubchannelHandle::new(endpoint, addresses, sub, keep_alive.clone());
+                        let metrics = SubchannelMetrics {
+                            scope: metrics.clone(),
+                            labels,
+                        };
+                        let handle = SubchannelHandle::new(
+                            endpoint,
+                            addresses,
+                            sub,
+                            keep_alive.clone(),
+                            metrics,
+                        );
                         let task = rt::spawn(subchannel::run(id, handle.clone(), reports.clone()));
                         subchannels.insert(id, (handle, task));
                     }

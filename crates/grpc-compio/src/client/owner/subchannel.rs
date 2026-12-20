@@ -17,12 +17,15 @@
 //! [`Subchannel::poll_timeout`]. It never reads the clock or does I/O, so
 //! the tests below drive every case with fake time.
 
-use crate::util::later;
+use std::borrow::Cow;
+use std::io;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use super::backoff::{Backoff, BackoffConfig, MIN_CONNECT_TIMEOUT};
 use crate::Status;
 use crate::client::balance::SubchannelState;
+use crate::util::later;
 
 /// Names a connection of one subchannel. Never reused.
 pub(crate) type ConnId = u64;
@@ -124,6 +127,10 @@ pub(crate) enum Event {
     /// `too_many_pings` (ENHANCE_YOUR_CALM, "too_many_pings"), the
     /// keep-alive interval doubles, as gRFC A8 asks.
     GoAway { conn: ConnId, too_many_pings: bool },
+    /// Why `conn` is ending, as the driver saw it (a GOAWAY, a socket
+    /// error), before its `GoAway` or `Closed`: the first reason a
+    /// connection gets is the one its disconnection is counted with.
+    Reason { conn: ConnId, reason: Disconnect },
     /// `conn` ended on its own (the peer closed it, or it failed).
     Closed { conn: ConnId, status: Status },
     /// Close every connection now: the channel was closed. Calls on them
@@ -135,6 +142,101 @@ pub(crate) enum Event {
     Drain,
     /// Time passed: deadlines up to `now` fire.
     Tick,
+}
+
+/// Why an open connection ended: gRFC A94's `grpc.disconnect_error`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Disconnect {
+    /// The server sent GOAWAY with this error code.
+    GoAway(u32),
+    /// The subchannel closed it: the channel closed, or dropped the
+    /// subchannel.
+    Shutdown,
+    /// The connection was reset (`ECONNRESET`).
+    Reset,
+    /// The connection timed out (`ETIMEDOUT`), or keep-alive gave up on it.
+    TimedOut,
+    /// The connection was aborted (`ECONNABORTED`).
+    Aborted,
+    /// Another socket error.
+    Socket,
+    /// Anything else.
+    Unknown,
+}
+
+impl Disconnect {
+    /// The reason for a socket error of `kind`.
+    pub(crate) fn of_io(kind: io::ErrorKind) -> Self {
+        match kind {
+            io::ErrorKind::ConnectionReset => Disconnect::Reset,
+            io::ErrorKind::TimedOut => Disconnect::TimedOut,
+            io::ErrorKind::ConnectionAborted => Disconnect::Aborted,
+            _ => Disconnect::Socket,
+        }
+    }
+
+    /// Its `grpc.disconnect_error` value, as `GOAWAY NO_ERROR` or
+    /// `connection reset`.
+    pub(crate) fn label(self) -> Cow<'static, str> {
+        match self {
+            Disconnect::GoAway(code) => Cow::Owned(format!("GOAWAY {}", goaway_name(code))),
+            Disconnect::Shutdown => "subchannel shutdown".into(),
+            Disconnect::Reset => "connection reset".into(),
+            Disconnect::TimedOut => "connection timed out".into(),
+            Disconnect::Aborted => "connection aborted".into(),
+            Disconnect::Socket => "socket error".into(),
+            Disconnect::Unknown => "unknown".into(),
+        }
+    }
+}
+
+/// The name of HTTP/2 error code `code` (RFC 9113, section 7), or the code
+/// in hex for one it doesn't define.
+fn goaway_name(code: u32) -> Cow<'static, str> {
+    const NAMES: [&str; 14] = [
+        "NO_ERROR",
+        "PROTOCOL_ERROR",
+        "INTERNAL_ERROR",
+        "FLOW_CONTROL_ERROR",
+        "SETTINGS_TIMEOUT",
+        "STREAM_CLOSED",
+        "FRAME_SIZE_ERROR",
+        "REFUSED_STREAM",
+        "CANCEL",
+        "COMPRESSION_ERROR",
+        "CONNECT_ERROR",
+        "ENHANCE_YOUR_CALM",
+        "INADEQUATE_SECURITY",
+        "HTTP_1_1_REQUIRED",
+    ];
+    match NAMES.get(code as usize) {
+        Some(name) => Cow::Borrowed(name),
+        None => Cow::Owned(format!("0x{code:x}")),
+    }
+}
+
+/// The optional labels of a subchannel's metrics (gRFC A94), from its
+/// endpoint's attributes; empty when unknown. Endpoints with different
+/// labels get different subchannels, as the gRFC asks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct SubchannelLabels {
+    /// `grpc.lb.backend_service`.
+    pub(crate) backend_service: Rc<str>,
+    /// `grpc.lb.locality`.
+    pub(crate) locality: Rc<str>,
+}
+
+/// What happened to the subchannel's connections, for its metrics (gRFC
+/// A94); the driver takes them with [`Subchannel::take_metrics`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConnMetric {
+    /// A dial succeeded: one connection more is open.
+    Connected,
+    /// A dial failed. A dial given up because the subchannel closed isn't
+    /// counted.
+    ConnectFailed,
+    /// An open connection ended.
+    Disconnected(Disconnect),
 }
 
 /// What the driver must do.
@@ -246,6 +348,8 @@ struct Up {
     ping: Ping,
     /// Since when no stream has been open (when `streams` is 0).
     idle_since: Instant,
+    /// The first reason it got for ending.
+    disconnect: Option<Disconnect>,
 }
 
 impl Up {
@@ -287,6 +391,8 @@ pub(crate) struct Subchannel {
     changed: bool,
     /// Drained: never dials again.
     drained: bool,
+    /// Not yet taken by the driver.
+    metrics: Vec<ConnMetric>,
 }
 
 impl Subchannel {
@@ -304,6 +410,7 @@ impl Subchannel {
             state: SubchannelState::Idle,
             changed: false,
             drained: false,
+            metrics: Vec::new(),
         }
     }
 
@@ -349,6 +456,12 @@ impl Subchannel {
     /// The keep-alive interval now: doubled for each "too many pings".
     pub(crate) fn keep_alive_interval(&self) -> Option<Duration> {
         self.keep_alive_interval
+    }
+
+    /// Moves what happened to its connections since the last call into
+    /// `into`, for the subchannel metrics (gRFC A94).
+    pub(crate) fn take_metrics(&mut self, into: &mut Vec<ConnMetric>) {
+        into.append(&mut self.metrics);
     }
 
     /// When the driver must send [`Event::Tick`] next, if ever.
@@ -463,6 +576,11 @@ impl Subchannel {
                     self.remove(conn);
                 }
             }
+            Event::Reason { conn, reason } => {
+                if let Some(up) = self.up_mut(conn) {
+                    up.disconnect.get_or_insert(reason);
+                }
+            }
             Event::CloseAll { status } => self.close_all(status, out),
             Event::Drain => self.drain(out),
             Event::Tick => self.tick(now, out),
@@ -575,14 +693,17 @@ impl Subchannel {
             draining: false,
             ping,
             idle_since: now,
+            disconnect: None,
         });
         self.backoff.reset();
         self.failure = None;
         self.scale_after = None;
         self.changed = true;
+        self.metrics.push(ConnMetric::Connected);
     }
 
     fn dial_failed(&mut self, status: Status, now: Instant) {
+        self.metrics.push(ConnMetric::ConnectFailed);
         let delay = self.backoff.next_delay();
         if self.usable().next().is_some() {
             // An extra connection: keep using the ones that are up, and
@@ -624,6 +745,8 @@ impl Subchannel {
                     if !up.draining {
                         self.changed = true;
                     }
+                    let reason = up.disconnect.unwrap_or(Disconnect::Shutdown);
+                    self.metrics.push(ConnMetric::Disconnected(reason));
                     out.push(Action::Close {
                         conn: conn.id,
                         status: status.clone(),
@@ -651,9 +774,11 @@ impl Subchannel {
                     up.ping = Ping::Off;
                     changed = true;
                 }
+                let reason = *up.disconnect.get_or_insert(Disconnect::Shutdown);
                 if up.streams > 0 {
                     return true;
                 }
+                self.metrics.push(ConnMetric::Disconnected(reason));
                 out.push(Action::Close {
                     conn: conn.id,
                     status: drained_status(),
@@ -700,6 +825,8 @@ impl Subchannel {
                         if !up.draining {
                             self.changed = true;
                         }
+                        let reason = up.disconnect.unwrap_or(Disconnect::TimedOut);
+                        self.metrics.push(ConnMetric::Disconnected(reason));
                         self.conns.remove(i);
                         let wait = self.config.keep_alive.map_or(Duration::ZERO, |k| k.timeout);
                         out.push(Action::Close {
@@ -786,15 +913,18 @@ impl Subchannel {
         }
     }
 
-    /// Removes an open `conn`.
+    /// Removes an open `conn`, counting its disconnection with the first
+    /// reason it got (`unknown` without one).
     fn remove(&mut self, conn: ConnId) -> bool {
         let Some(i) = self.conns.iter().position(|c| c.id == conn) else {
             return false;
         };
-        if let Phase::Up(up) = &self.conns[i].phase
-            && !up.draining
-        {
-            self.changed = true;
+        if let Phase::Up(up) = &self.conns[i].phase {
+            if !up.draining {
+                self.changed = true;
+            }
+            let reason = up.disconnect.unwrap_or(Disconnect::Unknown);
+            self.metrics.push(ConnMetric::Disconnected(reason));
         }
         self.conns.remove(i);
         true

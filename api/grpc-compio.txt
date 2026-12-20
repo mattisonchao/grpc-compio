@@ -2215,15 +2215,24 @@ impl core::default::Default for grpc_compio::metrics::MetricsScope
 pub fn grpc_compio::metrics::MetricsScope::default() -> Self
 impl core::fmt::Debug for grpc_compio::metrics::MetricsScope
 pub fn grpc_compio::metrics::MetricsScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub const grpc_compio::metrics::BACKEND_SERVICE: &str
+pub const grpc_compio::metrics::DISCONNECT_ERROR: &str
 pub const grpc_compio::metrics::LOCALITY: &str
+pub const grpc_compio::metrics::OUTLIER_DETECTION_METHOD: &str
+pub const grpc_compio::metrics::OUTLIER_UNENFORCED_REASON: &str
 pub const grpc_compio::metrics::TARGET: &str
 pub const grpc_compio::metrics::XDS_AUTHORITY: &str
 pub const grpc_compio::metrics::XDS_CACHE_STATE: &str
 pub const grpc_compio::metrics::XDS_RESOURCE_TYPE: &str
 pub const grpc_compio::metrics::XDS_SERVER: &str
+pub static grpc_compio::metrics::OUTLIER_DETECTION_EJECTIONS_ENFORCED: grpc_compio::metrics::MetricDescriptor
+pub static grpc_compio::metrics::OUTLIER_DETECTION_EJECTIONS_UNENFORCED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::PICK_FIRST_CONNECTION_ATTEMPTS_FAILED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::PICK_FIRST_CONNECTION_ATTEMPTS_SUCCEEDED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::PICK_FIRST_DISCONNECTIONS: grpc_compio::metrics::MetricDescriptor
+pub static grpc_compio::metrics::SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED: grpc_compio::metrics::MetricDescriptor
+pub static grpc_compio::metrics::SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED: grpc_compio::metrics::MetricDescriptor
+pub static grpc_compio::metrics::SUBCHANNEL_DISCONNECTIONS: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::WRR_ENDPOINT_WEIGHTS: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::WRR_ENDPOINT_WEIGHT_STALE: grpc_compio::metrics::MetricDescriptor

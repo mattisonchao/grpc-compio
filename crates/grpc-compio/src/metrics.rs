@@ -48,6 +48,26 @@ pub const XDS_RESOURCE_TYPE: &str = "grpc.xds.resource_type";
 /// (`grpc.xds.cache_state`): `requested`, `does_not_exist`, `acked`,
 /// `nacked` or `nacked_but_cached`.
 pub const XDS_CACHE_STATE: &str = "grpc.xds.cache_state";
+/// The optional label naming the backend service calls go to
+/// (`grpc.lb.backend_service`, [gRFC A89]): the xDS cluster's name, or
+/// empty when unknown.
+///
+/// [gRFC A89]: https://github.com/grpc/proposal/blob/master/A89-backend-service-metric-label.md
+pub const BACKEND_SERVICE: &str = "grpc.lb.backend_service";
+/// The label naming how outlier detection found an outlier
+/// (`grpc.lb.outlier_detection.detection_method`): `success_rate` or
+/// `failure_percentage`.
+pub const OUTLIER_DETECTION_METHOD: &str = "grpc.lb.outlier_detection.detection_method";
+/// The label naming why outlier detection didn't eject an outlier
+/// (`grpc.lb.outlier_detection.unenforced_reason`): `enforcement_percentage`
+/// or `max_ejection_overflow`.
+pub const OUTLIER_UNENFORCED_REASON: &str = "grpc.lb.outlier_detection.unenforced_reason";
+/// The optional label telling why a connection ended
+/// (`grpc.disconnect_error`, gRFC A94): `GOAWAY <ERROR_CODE>` (as
+/// `GOAWAY NO_ERROR`), `subchannel shutdown`, `connection reset`,
+/// `connection timed out` (keep-alive too), `connection aborted`,
+/// `socket error` or `unknown`.
+pub const DISCONNECT_ERROR: &str = "grpc.disconnect_error";
 
 /// What kind of instrument a metric is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +202,47 @@ pub static PICK_FIRST_CONNECTION_ATTEMPTS_FAILED: MetricDescriptor = experimenta
     &[],
 );
 
+/// `grpc.subchannel.disconnections`: times an open connection of a
+/// subchannel ended, with why ([gRFC A94]). It replaces
+/// [`PICK_FIRST_DISCONNECTIONS`], which is still recorded for now.
+///
+/// [gRFC A94]: https://github.com/grpc/proposal/blob/master/A94-subchannel-otel-metrics.md
+pub static SUBCHANNEL_DISCONNECTIONS: MetricDescriptor = experimental(
+    "grpc.subchannel.disconnections",
+    "EXPERIMENTAL. Number of times the selected subchannel becomes disconnected.",
+    "{disconnection}",
+    InstrumentKind::Counter,
+    &[TARGET],
+    &[BACKEND_SERVICE, LOCALITY, DISCONNECT_ERROR],
+);
+
+/// `grpc.subchannel.connection_attempts_succeeded`: a subchannel's dials
+/// that succeeded ([gRFC A94]).
+///
+/// [gRFC A94]: https://github.com/grpc/proposal/blob/master/A94-subchannel-otel-metrics.md
+pub static SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED: MetricDescriptor = experimental(
+    "grpc.subchannel.connection_attempts_succeeded",
+    "EXPERIMENTAL. Number of successful connection attempts.",
+    "{attempt}",
+    InstrumentKind::Counter,
+    &[TARGET],
+    &[BACKEND_SERVICE, LOCALITY],
+);
+
+/// `grpc.subchannel.connection_attempts_failed`: a subchannel's dials that
+/// failed; a dial given up because the subchannel closed isn't counted
+/// ([gRFC A94]).
+///
+/// [gRFC A94]: https://github.com/grpc/proposal/blob/master/A94-subchannel-otel-metrics.md
+pub static SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED: MetricDescriptor = experimental(
+    "grpc.subchannel.connection_attempts_failed",
+    "EXPERIMENTAL. Number of failed connection attempts.",
+    "{attempt}",
+    InstrumentKind::Counter,
+    &[TARGET],
+    &[BACKEND_SERVICE, LOCALITY],
+);
+
 /// `grpc.xds_client.connected`: 1 while the xDS client has a working ADS
 /// stream to the server, 0 after the stream failed without a response.
 pub static XDS_CLIENT_CONNECTED: MetricDescriptor = experimental(
@@ -237,7 +298,34 @@ pub static XDS_CLIENT_RESOURCES: MetricDescriptor = experimental(
     &[],
 );
 
-static REGISTRY: [&MetricDescriptor; 12] = [
+/// `grpc.lb.outlier_detection.ejections_enforced`: endpoints outlier
+/// detection ejected, by detection method ([gRFC A91]).
+///
+/// [gRFC A91]: https://github.com/grpc/proposal/blob/master/A91-outlier-detection-metrics.md
+pub static OUTLIER_DETECTION_EJECTIONS_ENFORCED: MetricDescriptor = experimental(
+    "grpc.lb.outlier_detection.ejections_enforced",
+    "EXPERIMENTAL. Enforced outlier ejections by ejection reason.",
+    "{ejection}",
+    InstrumentKind::Counter,
+    &[TARGET, OUTLIER_DETECTION_METHOD],
+    &[BACKEND_SERVICE],
+);
+
+/// `grpc.lb.outlier_detection.ejections_unenforced`: outliers outlier
+/// detection found but didn't eject, by detection method and reason
+/// ([gRFC A91]).
+///
+/// [gRFC A91]: https://github.com/grpc/proposal/blob/master/A91-outlier-detection-metrics.md
+pub static OUTLIER_DETECTION_EJECTIONS_UNENFORCED: MetricDescriptor = experimental(
+    "grpc.lb.outlier_detection.ejections_unenforced",
+    "EXPERIMENTAL. Unenforced outlier ejections due to either max ejection percentage or enforcement_percentage.",
+    "{ejection}",
+    InstrumentKind::Counter,
+    &[TARGET, OUTLIER_DETECTION_METHOD, OUTLIER_UNENFORCED_REASON],
+    &[BACKEND_SERVICE],
+);
+
+static REGISTRY: [&MetricDescriptor; 17] = [
     &WRR_RR_FALLBACK,
     &WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE,
     &WRR_ENDPOINT_WEIGHT_STALE,
@@ -245,11 +333,16 @@ static REGISTRY: [&MetricDescriptor; 12] = [
     &PICK_FIRST_DISCONNECTIONS,
     &PICK_FIRST_CONNECTION_ATTEMPTS_SUCCEEDED,
     &PICK_FIRST_CONNECTION_ATTEMPTS_FAILED,
+    &SUBCHANNEL_DISCONNECTIONS,
+    &SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED,
+    &SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED,
     &XDS_CLIENT_CONNECTED,
     &XDS_CLIENT_SERVER_FAILURE,
     &XDS_CLIENT_RESOURCE_UPDATES_VALID,
     &XDS_CLIENT_RESOURCE_UPDATES_INVALID,
     &XDS_CLIENT_RESOURCES,
+    &OUTLIER_DETECTION_EJECTIONS_ENFORCED,
+    &OUTLIER_DETECTION_EJECTIONS_UNENFORCED,
 ];
 
 /// Every metric grpc-compio and its crates record outside calls: what a

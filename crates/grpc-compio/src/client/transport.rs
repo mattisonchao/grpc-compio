@@ -268,6 +268,12 @@ pub(crate) trait ClientTransport {
         None
     }
 
+    /// The socket error the connection ended on, if it did (gRFC A94's
+    /// `grpc.disconnect_error`).
+    fn disconnect_error(&self) -> Option<super::owner::subchannel::Disconnect> {
+        None
+    }
+
     /// Closes the connection: calls on it fail with `Cancelled`.
     fn close(&self);
 

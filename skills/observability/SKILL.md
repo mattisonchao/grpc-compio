@@ -74,7 +74,7 @@ let client = GreeterClient::new(channel);
 - **Overload protection.** `OtelObserver` also counts what [overload protection](../server/SKILL.md#overload-protection) did, outside A66 and without attributes: `grpc_compio.server.connection.refused` (`{connection}`), `grpc_compio.server.call.queued`, `grpc_compio.server.call.shed`, `grpc_compio.server.call.over_memory_budget` and `grpc_compio.server.call.queued_cancelled` (a queued call the client cancelled before it started) (`{call}`). A shed call (or one failed past the memory budget) is also an ordinary A66 call with `grpc.status` `RESOURCE_EXHAUSTED`.
 - **Per core.** `OtelObserver` is `!Send`: build one per core, for the server and for each channel.
 
-### Load-balancing and xDS client metrics (gRFC A78)
+### Load-balancing, subchannel and xDS client metrics (gRFC A78, A91, A94)
 
 Policies and the xDS client record outside calls, through one `OtelMetrics` shared by every core. Each metric is experimental, so off until enabled by name:
 
@@ -98,7 +98,10 @@ let channel = channel.observer(
 
 | Metrics | Recorded by | Labels |
 |---|---|---|
-| `grpc.lb.pick_first.{disconnections, connection_attempts_succeeded, connection_attempts_failed}` | pick_first | `grpc.target` |
+| `grpc.subchannel.{connection_attempts_succeeded, connection_attempts_failed}` | every subchannel, whatever the policy | `grpc.target`, optional `grpc.lb.backend_service`, `grpc.lb.locality` |
+| `grpc.subchannel.disconnections` | every subchannel, as an open connection ends | the same, and optional `grpc.disconnect_error` (`GOAWAY NO_ERROR`, `subchannel shutdown`, `connection reset`, `connection timed out`, `connection aborted`, `socket error`, `unknown`) |
+| `grpc.lb.pick_first.{disconnections, connection_attempts_succeeded, connection_attempts_failed}` | pick_first (deprecated by A94's `grpc.subchannel.*`; still recorded) | `grpc.target` |
+| `grpc.lb.outlier_detection.ejections_enforced`, `ejections_unenforced` | outlier_detection, at each ejection sweep | `grpc.target`, `grpc.lb.outlier_detection.detection_method`, `grpc.lb.outlier_detection.unenforced_reason` (unenforced only), optional `grpc.lb.backend_service` |
 | `grpc.lb.wrr.{rr_fallback, endpoint_weight_not_yet_usable, endpoint_weight_stale}`, `grpc.lb.wrr.endpoint_weights` (histogram) | weighted_round_robin, at each scheduler update | `grpc.target`, optional `grpc.lb.locality` |
 | `grpc.xds_client.{connected (gauge), server_failure, resource_updates_valid, resource_updates_invalid}` | the xDS client | `grpc.target`, `grpc.xds.server`, and `grpc.xds.resource_type` for updates |
 | `grpc.xds_client.resources` (gauge) | the xDS client | `grpc.target`, `grpc.xds.authority`, `grpc.xds.cache_state`, `grpc.xds.resource_type` |

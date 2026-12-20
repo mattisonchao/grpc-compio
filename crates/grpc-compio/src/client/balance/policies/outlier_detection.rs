@@ -23,8 +23,15 @@ use super::{
 };
 use crate::Status;
 use crate::client::service_config::json::{self, Errors};
+use crate::metrics::{
+    MetricsScope, OUTLIER_DETECTION_EJECTIONS_ENFORCED, OUTLIER_DETECTION_EJECTIONS_UNENFORCED,
+};
 
 pub(super) const NAME: &str = "outlier_detection_experimental";
+
+/// The `grpc.lb.outlier_detection.detection_method` label values.
+const METHOD_SUCCESS_RATE: &str = "success_rate";
+const METHOD_FAILURE_PERCENTAGE: &str = "failure_percentage";
 
 pub(super) struct Builder;
 
@@ -156,6 +163,8 @@ impl LbConfig for Config {
             next_sweep: None,
             rng: Rng::new(ctx.seed()),
             scratch: Output::default(),
+            metrics: ctx.metrics().clone(),
+            backend_service: Rc::from(""),
         })
     }
 
@@ -197,6 +206,10 @@ struct OutlierDetection {
     next_sweep: Option<Instant>,
     rng: Rng,
     scratch: Output,
+    /// Where ejections are counted (gRFC A91).
+    metrics: MetricsScope,
+    /// The `grpc.lb.backend_service` optional label of those counts.
+    backend_service: Rc<str>,
 }
 
 fn ejected_status() -> Status {
@@ -291,15 +304,53 @@ impl OutlierDetection {
         let variance = rates.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / rates.len() as f64;
         let threshold = mean - variance.sqrt() * (rule.stdev_factor as f64 / 1000.0);
         for (id, rate) in ids.into_iter().zip(rates) {
-            if self.ejection_full() {
-                return;
+            if rate < threshold && self.endpoints[&id].ejected_at.is_none() {
+                self.outlier(
+                    id,
+                    METHOD_SUCCESS_RATE,
+                    rule.enforcement_percentage,
+                    now,
+                    out,
+                );
             }
-            if rate < threshold
-                && self.endpoints[&id].ejected_at.is_none()
-                && self.rng.below(100) < u64::from(rule.enforcement_percentage)
-            {
+        }
+    }
+
+    /// Ejects outlier `id`, found by `method`, unless too many endpoints
+    /// are ejected already or the `enforcement_percentage` roll says no;
+    /// counts either way (gRFC A91).
+    fn outlier(
+        &mut self,
+        id: EndpointId,
+        method: &str,
+        enforcement_percentage: u32,
+        now: Instant,
+        out: &mut Output,
+    ) {
+        let unenforced = if self.ejection_full() {
+            Some("max_ejection_overflow")
+        } else if self.rng.below(100) < u64::from(enforcement_percentage) {
+            None
+        } else {
+            Some("enforcement_percentage")
+        };
+        let backend_service = [&*self.backend_service];
+        match unenforced {
+            None => {
+                self.metrics.add_counter(
+                    &OUTLIER_DETECTION_EJECTIONS_ENFORCED,
+                    1,
+                    &[method],
+                    &backend_service,
+                );
                 self.eject(id, now, out);
             }
+            Some(reason) => self.metrics.add_counter(
+                &OUTLIER_DETECTION_EJECTIONS_UNENFORCED,
+                1,
+                &[method, reason],
+                &backend_service,
+            ),
         }
     }
 
@@ -310,16 +361,16 @@ impl OutlierDetection {
         out: &mut Output,
     ) {
         for id in self.candidates(rule.request_volume, rule.minimum_hosts) {
-            if self.ejection_full() {
-                return;
-            }
             let t = &self.endpoints[&id];
             let failed = 100.0 * t.last.1 as f64 / t.volume() as f64;
-            if failed > f64::from(rule.threshold)
-                && t.ejected_at.is_none()
-                && self.rng.below(100) < u64::from(rule.enforcement_percentage)
-            {
-                self.eject(id, now, out);
+            if failed > f64::from(rule.threshold) && t.ejected_at.is_none() {
+                self.outlier(
+                    id,
+                    METHOD_FAILURE_PERCENTAGE,
+                    rule.enforcement_percentage,
+                    now,
+                    out,
+                );
             }
         }
     }
@@ -695,5 +746,82 @@ mod tests {
         h.advance(Duration::from_secs(4));
         h.update(endpoints(1..=4)).unwrap();
         assert_eq!(h.lb.poll_timeout(), Some(h.start + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn counts_enforced_and_unenforced_ejections() {
+        use std::sync::Arc;
+
+        use crate::metrics::{MetricsScope, TestRecorder};
+
+        let [enforced, unenforced] = [
+            "grpc.lb.outlier_detection.ejections_enforced",
+            "grpc.lb.outlier_detection.ejections_unenforced",
+        ];
+        let recorder = Arc::new(TestRecorder::default());
+        let ctx = BuildContext::detached(42)
+            .with_metrics(MetricsScope::new(recorder.clone(), "dns:///svc:443"));
+        let start = |json: &str, n: u64| {
+            let mut h = Harness::with_context(json, &ctx);
+            h.update(endpoints(1..=n)).unwrap();
+            h.ready(1..=n);
+            h
+        };
+        // Three outliers, room for two: the third overflows.
+        let mut h = start(FAILURE_PERCENTAGE, 4);
+        calls(&h, 400, &[1, 2, 3]);
+        h.advance(Duration::from_secs(10));
+        let records = recorder.take();
+        let of = |name: &str| {
+            records
+                .iter()
+                .filter(|r| r.name == name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of(enforced).len(), 2);
+        for r in of(enforced) {
+            assert_eq!(r.labels, ["dns:///svc:443", "failure_percentage"]);
+            assert_eq!(r.optional_labels, [""]);
+            assert_eq!(r.value, 1.0);
+        }
+        let [overflow] = of(unenforced)[..] else {
+            panic!("{records:?}")
+        };
+        assert_eq!(
+            overflow.labels,
+            [
+                "dns:///svc:443",
+                "failure_percentage",
+                "max_ejection_overflow"
+            ]
+        );
+        // Ejected endpoints get no calls: with two hosts left, under
+        // minimumHosts, the next sweep finds no outlier and counts nothing.
+        calls(&h, 400, &[1, 2, 3]);
+        h.advance(Duration::from_secs(10));
+        assert!(recorder.take().is_empty());
+
+        // enforcementPercentage 0: found, never ejected.
+        let json = r#"[{"outlier_detection_experimental": {
+            "successRateEjection": {"stdevFactor": 1000, "enforcementPercentage": 0,
+                "minimumHosts": 5, "requestVolume": 10},
+            "childPolicy": [{"round_robin": {}}]}}]"#;
+        let mut h = start(json, 5);
+        for i in 0..500 {
+            let PickResult::Ready(p) = h.pick() else {
+                panic!()
+            };
+            p.tracker.finish(p.endpoint != 5 || i % 2 == 0);
+        }
+        h.advance(Duration::from_secs(10));
+        let records = recorder.take();
+        let [r] = &records[..] else {
+            panic!("{records:?}")
+        };
+        assert_eq!(r.name, unenforced);
+        assert_eq!(
+            r.labels,
+            ["dns:///svc:443", "success_rate", "enforcement_percentage"]
+        );
     }
 }
