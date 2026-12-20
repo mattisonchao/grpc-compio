@@ -917,13 +917,13 @@ dependencies = [
 name = "grpc-compio-build"
 version = "0.7.0"
 dependencies = [
- "prettyplease 0.2.37",
+ "prettyplease 0.3.0",
  "proc-macro2",
  "prost-build",
  "prost-types",
  "protoc-bin-vendored",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
