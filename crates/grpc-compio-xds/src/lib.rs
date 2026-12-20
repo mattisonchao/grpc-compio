@@ -36,6 +36,8 @@ pub mod server;
 pub mod session;
 
 #[cfg(test)]
+mod authority_tests;
+#[cfg(test)]
 mod channel_tests;
 #[cfg(test)]
 mod full_path_tests;

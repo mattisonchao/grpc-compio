@@ -25,14 +25,16 @@
 //! - A route matches `prefix` (default `/`) or `path`, and `headers`
 //!   (`exact`, `prefix` or `present`), and goes to a `cluster` or
 //!   `weighted_clusters`. It may carry its own `fault`, overriding the
-//!   listener's.
+//!   listener's, a `retry` (`{"on": "unavailable", "num_retries": 2}`), and
+//!   `"auto_host_rewrite": true` (gRFC A81).
 //! - A cluster is EDS (`eds_service_name` optional), `dns` (LOGICAL_DNS
 //!   `host:port`) or `aggregate`. `lb_policy` is `round_robin` (default),
 //!   `ring_hash` or `least_request`; `max_requests` sets circuit breaking,
 //!   `lrs: true` reports load to this server.
 //! - Endpoints are named by cluster (or EDS service name): `addresses` in
-//!   one locality, or `localities` with weights and priorities; `drops`
-//!   lists `{"category", "per_million"}`.
+//!   one locality (each `"ip:port"`, or `{"address", "hostname"}` to give
+//!   the endpoint a hostname), or `localities` with weights and
+//!   priorities; `drops` lists `{"category", "per_million"}`.
 //! - A server listener (gRFC A36) is for `address` (named by the listener
 //!   template `grpc/server?xds.resource.listening_address=<address>`
 //!   unless it has a `name`), with one default filter chain: routes in RDS
@@ -329,9 +331,34 @@ fn route(v: &Value) -> Result<route_pb::Route, ScenarioError> {
         }),
         action: Some(route_pb::route::Action::Route(route_pb::RouteAction {
             cluster_specifier: Some(clusters),
+            host_rewrite_specifier: v
+                .get("auto_host_rewrite")
+                .and_then(Value::as_bool)
+                .map(route_pb::route_action::HostRewriteSpecifier::AutoHostRewrite),
+            retry_policy: v.get("retry").map(retry_policy).transpose()?,
             ..Default::default()
         })),
         typed_per_filter_config,
+        ..Default::default()
+    })
+}
+
+/// A route's `retry`: `{"on": "unavailable,...", "num_retries": n}`, with a
+/// short fixed backoff.
+fn retry_policy(v: &Value) -> Result<route_pb::RetryPolicy, ScenarioError> {
+    let on = str_of(v, "on", "a retry policy")?;
+    let num_retries = v.get("num_retries").and_then(Value::as_u64).unwrap_or(1) as u32;
+    let ms = |n: i32| prost_types::Duration {
+        seconds: 0,
+        nanos: n * 1_000_000,
+    };
+    Ok(route_pb::RetryPolicy {
+        retry_on: on.into(),
+        num_retries: Some(num_retries),
+        retry_back_off: Some(route_pb::retry_policy::RetryBackOff {
+            base_interval: Some(ms(10)),
+            max_interval: Some(ms(10)),
+        }),
         ..Default::default()
     })
 }
@@ -433,11 +460,12 @@ fn socket(addr: &str) -> Result<core_pb::Address, ScenarioError> {
     })
 }
 
-fn lb_endpoint(addr: &str) -> Result<endpoint_pb::LbEndpoint, ScenarioError> {
+fn lb_endpoint(addr: &str, hostname: &str) -> Result<endpoint_pb::LbEndpoint, ScenarioError> {
     Ok(endpoint_pb::LbEndpoint {
         host_identifier: Some(endpoint_pb::lb_endpoint::HostIdentifier::Endpoint(
             endpoint_pb::Endpoint {
                 address: Some(socket(addr)?),
+                hostname: hostname.into(),
                 ..Default::default()
             },
         )),
@@ -448,9 +476,15 @@ fn lb_endpoint(addr: &str) -> Result<endpoint_pb::LbEndpoint, ScenarioError> {
 fn addresses(v: &Value) -> Result<Vec<endpoint_pb::LbEndpoint>, ScenarioError> {
     list(v, "addresses")?
         .iter()
-        .map(|a| {
-            let a = a.as_str().ok_or_else(|| err("addresses must be strings"))?;
-            lb_endpoint(a)
+        .map(|a| match a {
+            Value::String(a) => lb_endpoint(a, ""),
+            Value::Object(_) => lb_endpoint(
+                str_of(a, "address", "an endpoint")?,
+                a.get("hostname").and_then(Value::as_str).unwrap_or(""),
+            ),
+            _ => Err(err(
+                "addresses must be strings or {\"address\", \"hostname\"}",
+            )),
         })
         .collect()
 }
@@ -486,7 +520,7 @@ fn cluster(v: &Value) -> Result<(String, prost_types::Any), ScenarioError> {
         c.load_assignment = Some(endpoint_pb::ClusterLoadAssignment {
             cluster_name: name.into(),
             endpoints: vec![endpoint_pb::LocalityLbEndpoints {
-                lb_endpoints: vec![lb_endpoint(hp)?],
+                lb_endpoints: vec![lb_endpoint(hp, "")?],
                 load_balancing_weight: Some(1),
                 ..Default::default()
             }],

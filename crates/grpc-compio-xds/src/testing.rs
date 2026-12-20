@@ -248,9 +248,16 @@ impl Fake {
     }
 
     pub(crate) fn client(&self) -> XdsClient {
+        self.client_with_features(&[])
+    }
+
+    /// A client whose bootstrap lists `features` for this server.
+    pub(crate) fn client_with_features(&self, features: &[&str]) -> XdsClient {
+        let features = serde_json::to_string(features).expect("strings");
         let bootstrap = Bootstrap::from_json(&format!(
             r#"{{
-                "xds_servers": [{{"server_uri": "{}", "channel_creds": [{{"type": "insecure"}}]}}],
+                "xds_servers": [{{"server_uri": "{}", "channel_creds": [{{"type": "insecure"}}],
+                                  "server_features": {features}}}],
                 "node": {{"id": "test-node", "metadata": {{"k": "v"}}}},
                 "authorities": {{"known": {{}}}}
             }}"#,
