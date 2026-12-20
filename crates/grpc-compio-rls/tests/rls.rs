@@ -960,23 +960,20 @@ fn rls_channel_targets_and_failures() {
     });
 }
 
-/// A cache too small for any entry keeps only the newest answer: the
-/// other lookup in flight is evicted before its answer comes back.
+/// A cache too small for any entry still answers each call, keeping only
+/// the newest answer: a call for an evicted key looks it up again.
 #[test]
-fn a_tiny_cache_evicts_lookups_in_flight() {
+fn a_tiny_cache_keeps_only_the_newest_answer() {
     rt::test(|| async {
         let world = World::start().await;
         world.rls.answer("one", Ok(vec![world.target("a")]));
         world.rls.answer("two", Ok(vec![world.target("b")]));
-        let c = Rc::new(world.client(world.config(json!({"cacheSizeBytes": "1"}))));
-        let other = {
-            let c = c.clone();
-            rt::spawn(async move { who(&c, "two").await.map(|r| r.name) })
-        };
-        let one = who(&c, "one").await.map(|r| r.name);
-        let two = other.await.unwrap();
-        // Each call is answered, even when its entry was evicted.
-        assert!(one.is_ok() || two.is_ok(), "{one:?} {two:?}");
+        let c = world.client(world.config(json!({"cacheSizeBytes": "1"})));
+        assert_eq!(who(&c, "one").await.unwrap().name, "a");
+        assert_eq!(who(&c, "two").await.unwrap().name, "b");
+        assert_eq!(who(&c, "one").await.unwrap().name, "a");
+        assert_eq!(world.rls.requests_for("one").len(), 2);
+        assert_eq!(world.rls.requests_for("two").len(), 1);
         world.stop.fire();
     });
 }

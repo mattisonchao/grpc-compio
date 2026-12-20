@@ -601,4 +601,26 @@ mod tests {
         assert!(c.size() <= 3 * (ENTRY_OVERHEAD + 11));
         assert_eq!(c.targets(), ["t"].into_iter().collect());
     }
+
+    #[test]
+    fn an_answer_for_an_evicted_lookup_is_dropped() {
+        let mut c = Cache::new(Settings {
+            max_age: 60 * SEC,
+            stale_age: 30 * SEC,
+            size_limit: 1,
+        });
+        let t0 = Instant::now();
+        let (a, b) = (keys("a"), keys("b"));
+        c.request(&a, t0, 0.9).unwrap();
+        // Too small for two entries: b's lookup evicts a's, in flight.
+        c.request(&b, t0, 0.9).unwrap();
+        assert!(view(&c, &a).is_none());
+        let generation = c.generation();
+        c.response(&a, Ok(answer("x")), t0, 0.9);
+        assert_eq!(c.generation(), generation);
+        assert!(view(&c, &a).is_none());
+        // b's answer is kept.
+        c.response(&b, Ok(answer("y")), t0, 0.9);
+        assert_eq!(route(&c, &b, t0).as_deref(), Some("y"));
+    }
 }
