@@ -32,6 +32,9 @@ use crate::{Code, Status, rt};
 
 mod retrying;
 
+#[cfg(test)]
+mod call_tests;
+
 use self::retrying::Retrying;
 pub(crate) use self::retrying::{RetryOptions, Throttle};
 
