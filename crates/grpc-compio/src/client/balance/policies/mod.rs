@@ -318,6 +318,8 @@ pub struct Picked {
     metadata: Option<MetadataMap>,
     /// The `:authority` the picker gives the call.
     authority: Option<http::uri::Authority>,
+    /// The locality of the endpoint, for the call's metrics.
+    locality: Option<Rc<str>>,
 }
 
 impl Picked {
@@ -328,6 +330,7 @@ impl Picked {
             tracker: CallTracker::default(),
             metadata: None,
             authority: None,
+            locality: None,
         }
     }
 
@@ -353,6 +356,25 @@ impl Picked {
     /// Takes the `:authority` the picker gives the call.
     pub(crate) fn take_authority(&mut self) -> Option<http::uri::Authority> {
         self.authority.take()
+    }
+
+    /// Names the locality of the endpoint, as gRFC A78's `grpc.lb.locality`
+    /// label (see [`locality_label`]): the call attempt reports it to
+    /// metrics ([`CallEvent::Locality`](crate::client::CallEvent::Locality)).
+    /// xDS's cluster policy names it.
+    pub fn with_locality(mut self, locality: Rc<str>) -> Self {
+        self.locality = Some(locality);
+        self
+    }
+
+    /// The locality named with [`with_locality`](Self::with_locality).
+    pub fn locality(&self) -> Option<&str> {
+        self.locality.as_deref()
+    }
+
+    /// Takes the locality of the pick.
+    pub(crate) fn take_locality(&mut self) -> Option<Rc<str>> {
+        self.locality.take()
     }
 
     /// Adds `metadata` to the call: its entries go into the request's

@@ -281,6 +281,7 @@ impl Call {
             };
             match opened {
                 Ok(mut stream) => {
+                    let locality = stream.locality().cloned();
                     if retrying.primary.is_none() {
                         retrying.others.remove(i);
                         retrying.primary = Some(attempt);
@@ -289,6 +290,11 @@ impl Call {
                     } else {
                         send_buffered(stream.as_mut(), &retrying.buffer);
                         retrying.others[i].1 = Other::Open(stream);
+                    }
+                    if let Some(locality) = locality {
+                        self.emit(&CallEvent::Locality {
+                            locality: &locality,
+                        });
                     }
                     return Some(Poll::Pending);
                 }

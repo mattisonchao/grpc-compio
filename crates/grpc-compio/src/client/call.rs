@@ -142,6 +142,15 @@ pub enum CallEvent<'a> {
         /// it spent waiting between attempts.
         retry_stats: RetryStats,
     },
+    /// The pick of an attempt named the locality of its endpoint, as gRFC
+    /// A78's `grpc.lb.locality` label (xDS clusters do): told when the
+    /// attempt's stream opens. The attempts that follow an
+    /// [`AttemptEnded`](Self::AttemptEnded) are in this locality until told
+    /// otherwise; an attempt with no locality tells nothing.
+    Locality {
+        /// The locality, as `{region=..., zone=..., sub_zone=...}`.
+        locality: &'a str,
+    },
 }
 
 /// What a call's attempts came to (gRFC A45): how many it made after the
@@ -461,12 +470,20 @@ impl ClientStream {
     /// each attempt but the last (whose end is the call's: see
     /// [`on_end`](Self::on_end)), then, as the call ends, what its attempts
     /// came to ([`CallEvent::CallEnded`]). For metrics, such as gRFC A66's
-    /// and A45's.
+    /// and A45's. When the attempt in flight has a
+    /// [locality](CallEvent::Locality), `on_event` hears it at once.
     ///
     /// It runs inline, while the call is busy: it should only record, and
     /// must not use this stream.
     pub fn on_event(&self, on_event: impl Fn(&CallEvent<'_>) + 'static) {
-        self.call.borrow_mut().events.push(Box::new(on_event));
+        let mut call = self.call.borrow_mut();
+        // The attempt in flight was picked already: tell its locality now.
+        if call.status.is_none()
+            && let Some(locality) = call.stream.locality()
+        {
+            on_event(&CallEvent::Locality { locality });
+        }
+        call.events.push(Box::new(on_event));
     }
 
     /// The address of the server the call went to, when its connection has

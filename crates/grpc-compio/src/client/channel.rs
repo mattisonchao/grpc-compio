@@ -40,7 +40,7 @@ use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMI
 use super::resolver::{NameResolver, ResolverUpdate};
 use super::service_config::RetryThrottler;
 use super::subchannel::{self, Command as SubCommand, PickConn, Report, SubchannelHandle};
-use super::transport::{CallStream, ClientTransport, OpenFuture};
+use super::transport::{CallStream, ClientTransport, Located, OpenFuture};
 use crate::channelz::{CallCounters, ChannelNode, Severity, SocketCounters};
 use crate::connectivity::ConnectivityState;
 use crate::metadata::MetadataMap;
@@ -119,6 +119,8 @@ struct Chosen {
     metadata: Option<MetadataMap>,
     /// The `:authority` the picker gives the call.
     authority: Option<Authority>,
+    /// The locality the picker named for the call (gRFC A78).
+    locality: Option<Rc<str>>,
 }
 
 type ResolverTask =
@@ -482,7 +484,10 @@ impl ChannelShared {
             send_time_left(head.headers_mut(), deadline)?;
             let opened = chosen.transport.clone().open(head);
             match bounded(deadline, cancel, opened).await {
-                Ok(stream) => return Ok((stream, uri, headers, chosen)),
+                Ok(stream) => {
+                    let stream = Located::wrap(stream, chosen.locality.take());
+                    return Ok((stream, uri, headers, chosen));
+                }
                 // The server is closing the connection (GOAWAY): the stream
                 // never went out, so try once more on another.
                 Err(status) if !tried && chosen.transport.is_ended() => {
@@ -533,6 +538,7 @@ impl ChannelShared {
                     tracker,
                     metadata,
                     authority,
+                    locality,
                 } => {
                     let subchannel = handle.subchannel.clone();
                     let conns = loop {
@@ -546,6 +552,7 @@ impl ChannelShared {
                                     tracker,
                                     metadata,
                                     authority,
+                                    locality,
                                 });
                             }
                             // The call stays with the subchannel the picker
@@ -748,7 +755,9 @@ impl Reopen for Retry {
             // one its pick gives.
             *head.uri_mut() = attempt_uri(head.uri(), authority, &chosen)?;
             send_time_left(head.headers_mut(), deadline)?;
-            chosen.transport.open(head).await
+            let locality = chosen.locality.take();
+            let stream = chosen.transport.open(head).await?;
+            Ok(Located::wrap(stream, locality))
         })
     }
 }

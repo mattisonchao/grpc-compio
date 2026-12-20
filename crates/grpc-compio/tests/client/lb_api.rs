@@ -24,6 +24,7 @@ use grpc_compio::client::lb::{
     Registry, RequestHash, SubchannelState, Update,
 };
 use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::{CallEvent, ClientStream, GrpcService};
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
@@ -276,7 +277,9 @@ impl EndpointPicker for ByTagPicker {
             return PickResult::Fail(Status::invalid_argument("no tag wanted"));
         };
         match self.0.get(tag) {
-            Some(id) => PickResult::Ready(Picked::new(*id)),
+            Some(id) => PickResult::Ready(
+                Picked::new(*id).with_locality(Rc::from(format!("{{zone=tag-{tag}}}"))),
+            ),
             None => PickResult::Queue,
         }
     }
@@ -888,6 +891,67 @@ fn a_picker_adds_metadata_to_the_call() {
         let mut req = Request::new(Num { value: 0 });
         req.set_wait_for_ready(true);
         assert_eq!(who_with(&c, req).await.unwrap(), 1006);
+        stop(channel, servers).await;
+    });
+}
+
+/// Records the locality each call's attempts report.
+#[derive(Clone)]
+struct Localities {
+    inner: Channel,
+    seen: Rc<RefCell<Vec<String>>>,
+}
+
+impl GrpcService for Localities {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        max_response_size: usize,
+    ) -> Result<ClientStream, Status> {
+        let stream = self.inner.call(path, request, max_response_size).await?;
+        let seen = self.seen.clone();
+        stream.on_event(move |event| {
+            if let CallEvent::Locality { locality } = event {
+                seen.borrow_mut().push((*locality).to_owned());
+            }
+        });
+        Ok(stream)
+    }
+}
+
+#[test]
+fn a_picks_locality_reaches_the_calls_events() {
+    rt::test(|| async {
+        let servers = backends(2).await;
+        let mut registry = Registry::default();
+        registry.register(ByTag);
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone())
+            .registry(registry)
+            .build();
+        feed.push(Ok(ResolverUpdate::new(tagged(&servers))
+            .with_service_config(
+                r#"{"loadBalancingConfig": [{"by_tag": {}}]}"#,
+            )));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let c = Client::new(Localities {
+            inner: channel.clone(),
+            seen: seen.clone(),
+        });
+        for want in [20, 10, 20] {
+            let mut req = Request::new(Num { value: 0 });
+            req.extensions_mut().insert(Want(want));
+            let resp = c
+                .unary(req, "/test.Who/Who", Codec::default())
+                .await
+                .unwrap();
+            assert_eq!(resp.into_inner().value, want / 10);
+        }
+        assert_eq!(
+            *seen.borrow(),
+            ["{zone=tag-20}", "{zone=tag-10}", "{zone=tag-20}"]
+        );
         stop(channel, servers).await;
     });
 }

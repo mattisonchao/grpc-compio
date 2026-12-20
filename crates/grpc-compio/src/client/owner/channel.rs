@@ -632,6 +632,8 @@ pub(crate) enum Pick<'a, H> {
         metadata: Option<MetadataMap>,
         /// The `:authority` the picker gives the call.
         authority: Option<Authority>,
+        /// The locality the picker named for the call.
+        locality: Option<Rc<str>>,
     },
     /// Wait for the next snapshot. With `exit_idle`, first tell the owner
     /// ([`Event::ExitIdle`]); with `connect`, ask it to connect that
@@ -708,6 +710,7 @@ impl<H> Snapshot<H> {
                 tracker: CallTracker::default(),
                 metadata: None,
                 authority: None,
+                locality: None,
             };
         }
         let queue = |exit_idle, connect| Pick::Queue { exit_idle, connect };
@@ -718,6 +721,7 @@ impl<H> Snapshot<H> {
                     handle,
                     metadata: picked.take_metadata(),
                     authority: picked.take_authority(),
+                    locality: picked.take_locality(),
                     tracker: picked.tracker,
                 },
                 // Gone since: the owner publishes again.

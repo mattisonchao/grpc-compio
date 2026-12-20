@@ -104,6 +104,97 @@ pub(crate) trait CallStream {
     fn target(&self) -> Option<&Uri> {
         None
     }
+
+    /// The locality the pick named for this attempt (gRFC A78).
+    fn locality(&self) -> Option<&Rc<str>> {
+        None
+    }
+}
+
+/// A stream whose pick named a locality: the stream, as is, and the
+/// locality.
+pub(crate) struct Located {
+    pub(crate) stream: Box<dyn CallStream>,
+    pub(crate) locality: Rc<str>,
+}
+
+impl Located {
+    /// `stream`, with `locality` if the pick named one.
+    pub(crate) fn wrap(
+        stream: Box<dyn CallStream>,
+        locality: Option<Rc<str>>,
+    ) -> Box<dyn CallStream> {
+        match locality {
+            Some(locality) => Box::new(Located { stream, locality }),
+            None => stream,
+        }
+    }
+}
+
+impl CallStream for Located {
+    fn poll_capacity(
+        &mut self,
+        cx: &mut Context<'_>,
+        len: usize,
+    ) -> Poll<Result<(), StreamClosed>> {
+        self.stream.poll_capacity(cx, len)
+    }
+
+    fn send_data(&mut self, chunk: Chunk) -> Result<(), StreamClosed> {
+        self.stream.send_data(chunk)
+    }
+
+    fn send_last_data(&mut self, chunk: Chunk) -> Result<(), StreamClosed> {
+        self.stream.send_last_data(chunk)
+    }
+
+    fn close_send(&mut self) {
+        self.stream.close_send();
+    }
+
+    fn reset(&mut self, reset: Reset) {
+        self.stream.reset(reset);
+    }
+
+    fn poll_head(&mut self, cx: &mut Context<'_>, expired: bool) -> Poll<Result<Head, Status>> {
+        self.stream.poll_head(cx, expired)
+    }
+
+    fn poll_data(
+        &mut self,
+        cx: &mut Context<'_>,
+        expired: bool,
+    ) -> Poll<Option<Result<Bytes, Status>>> {
+        self.stream.poll_data(cx, expired)
+    }
+
+    fn poll_trailers(&mut self, cx: &mut Context<'_>) -> Poll<Option<HeaderMap>> {
+        self.stream.poll_trailers(cx)
+    }
+
+    fn release_capacity(&mut self, n: usize) {
+        self.stream.release_capacity(n);
+    }
+
+    fn refused(&self) -> bool {
+        self.stream.refused()
+    }
+
+    fn closed(&self) -> Option<Status> {
+        self.stream.closed()
+    }
+
+    fn peer(&self) -> Peer {
+        self.stream.peer()
+    }
+
+    fn target(&self) -> Option<&Uri> {
+        self.stream.target()
+    }
+
+    fn locality(&self) -> Option<&Rc<str>> {
+        Some(&self.locality)
+    }
 }
 
 /// Who is at the other end of a client connection.
