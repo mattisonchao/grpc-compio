@@ -1,0 +1,1 @@
+{"methodConfig":[{"name":[{"method":"TestMethod","service":"TestServ"}],"retryPolicy":{"backoffMultiplier":1.6,"initialBackoff":"1s","maxAttempts":2,"maxBackoff":"120sec","retryableStatusCodes":["ABORTED"]}}]}

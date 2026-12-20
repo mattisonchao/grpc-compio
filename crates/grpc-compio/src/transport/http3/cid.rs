@@ -37,16 +37,16 @@ pub(crate) const FIRST_BYTE: u8 = (0b010 << 5) | (CID_LEN as u8 - 1);
 pub(crate) const NO_CORE: u32 = u32::MAX;
 
 /// The QUIC header form bit: set on long headers.
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 const LONG_HEADER: u8 = 0x80;
 
 /// Where a long header's destination connection ID length byte is: after the
 /// first byte and the 4-byte version.
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 const LONG_DCID_LEN_AT: usize = 5;
 
 /// Where the destination connection ID starts in a short header.
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 const SHORT_DCID_AT: usize = 1;
 
 /// A steering connection ID for `core`, with `random` in the rest.
@@ -75,7 +75,7 @@ pub(crate) fn decode(cid: &[u8]) -> Option<u16> {
 ///
 /// This is the model the kernel program is tested against (the simulator
 /// has no UDP, so nothing else needs it).
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(crate) fn select(payload: &[u8]) -> u32 {
     let Some(&first) = payload.first() else {
         return NO_CORE;
@@ -96,7 +96,7 @@ pub(crate) fn select(payload: &[u8]) -> u32 {
 /// The socket a reuseport group of `sockets` gives this datagram: `Some`
 /// index when the program names one in range, `None` when the kernel falls
 /// back to its hash.
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(crate) fn socket_for(payload: &[u8], sockets: u32) -> Option<u32> {
     let index = select(payload);
     (index < sockets).then_some(index)

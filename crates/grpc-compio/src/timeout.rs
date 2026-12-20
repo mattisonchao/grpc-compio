@@ -12,7 +12,7 @@ const MAX_COUNT: u64 = 99_999_999;
 
 /// The longest timeout read: what 63 bits of nanoseconds hold, the range a
 /// Go `time.Duration` has, so both sides agree on huge values.
-const LONGEST: Duration = Duration::from_nanos(i64::MAX as u64);
+pub(crate) const LONGEST: Duration = Duration::from_nanos(i64::MAX as u64);
 
 /// The header's units, finest first.
 const UNITS: [(u8, u64); 6] = [
@@ -48,6 +48,8 @@ pub(crate) fn encode_timeout(timeout: Duration) -> String {
 /// wild accept zero as "already expired"), and a timeout longer than
 /// [`LONGEST`] is cut down to it.
 pub(crate) fn decode_timeout(value: &[u8]) -> Option<Duration> {
+    #[cfg(test)]
+    crate::util::record_fuzz_seed("metadata", &[&[0u8][..], value].concat());
     let (&letter, digits) = value.split_last()?;
     let &(_, size) = UNITS.iter().find(|&&(l, _)| l == letter)?;
     if !(1..=8).contains(&digits.len()) {

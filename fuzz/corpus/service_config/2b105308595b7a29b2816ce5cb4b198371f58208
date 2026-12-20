@@ -1,0 +1,1 @@
+{"methodConfig":[{"name":[{}],"timeout":"1s"},{"name":[{"service":"s"}],"timeout":"2s"},{"name":[{"method":"M","service":"s"},{"method":"M","service":"t"}],"timeout":"3s"}]}

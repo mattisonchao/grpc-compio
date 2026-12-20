@@ -48,6 +48,22 @@ pub(crate) mod base64 {
 pub(crate) const LONGEST_TIMER: std::time::Duration =
     std::time::Duration::from_secs(365 * 24 * 60 * 60);
 
+/// With `GRPC_COMPIO_FUZZ_SEEDS=<dir>` set, writes `input` to
+/// `<dir>/<target>/`, to seed that fuzz target's corpus from what the tests
+/// parse: `just fuzz-seeds`.
+#[cfg(test)]
+pub(crate) fn record_fuzz_seed(target: &str, input: &[u8]) {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let Some(dir) = std::env::var_os("GRPC_COMPIO_FUZZ_SEEDS") else {
+        return;
+    };
+    let mut hasher = DefaultHasher::new();
+    input.hash(&mut hasher);
+    let dir = std::path::Path::new(&dir).join(target);
+    std::fs::create_dir_all(&dir).expect("create the seed directory");
+    std::fs::write(dir.join(format!("{:016x}", hasher.finish())), input).expect("write a seed");
+}
+
 /// How far off [`later`] puts a time that overflows the clock: a century,
 /// which no timer reaches.
 const NEVER: std::time::Duration = std::time::Duration::from_secs(100 * 365 * 24 * 60 * 60);

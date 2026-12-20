@@ -303,6 +303,28 @@ check: fmt-check module-files no-downstream-names lint test features-check sim-l
 examples *args:
     scripts/examples.sh {{args}}
 
+# The toolchain the fuzz targets and Miri build with.
+fuzz_toolchain := "nightly-2026-12-01"
+
+# Fuzz `target` for `seconds` (needs cargo-fuzz): `just fuzz framing 300`.
+# Crashes land in fuzz/artifacts/<target>/; `just fuzz-list` names the targets.
+fuzz target seconds="60":
+    cargo +{{fuzz_toolchain}} fuzz run {{target}} -- -max_total_time={{seconds}} -max_len=8192 -rss_limit_mb=2048
+
+# List the fuzz targets.
+fuzz-list:
+    @cargo +{{fuzz_toolchain}} fuzz list
+
+# Add what the unit tests parse to the fuzz corpora, keeping only inputs that
+# reach new code (needs cargo-fuzz).
+fuzz-seeds:
+    rm -rf target/fuzz-seeds
+    GRPC_COMPIO_FUZZ_SEEDS="$PWD/target/fuzz-seeds" cargo test -p grpc-compio -p grpc-compio-xds --all-features --lib
+    for dir in target/fuzz-seeds/*/; do \
+        t=$(basename "$dir"); mkdir -p "fuzz/corpus/$t"; \
+        cargo +{{fuzz_toolchain}} fuzz run "$t" "fuzz/corpus/$t" "$dir" -- -merge=1; \
+    done
+
 # Build grpc-compio's interop client and server.
 interop-build:
     cargo build --release -p grpc-compio-interop

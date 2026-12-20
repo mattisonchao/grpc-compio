@@ -1,0 +1,1 @@
+{"methodConfig":[{"hedgingPolicy":{"maxAttempts":2},"name":[{}],"retryPolicy":{"backoffMultiplier":1,"initialBackoff":"1s","maxAttempts":2,"maxBackoff":"1s","retryableStatusCodes":[14]}}]}

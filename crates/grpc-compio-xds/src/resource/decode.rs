@@ -28,6 +28,8 @@ pub(crate) fn extension_type(any: &prost_types::Any) -> VResult<(String, Option<
 }
 
 pub(crate) fn decode_msg<M: Message + Default>(bytes: &[u8], what: &str) -> VResult<M> {
+    #[cfg(test)]
+    record_fuzz_seed(bytes, what);
     M::decode(bytes).map_err(|e| ValidationError::new(format!("cannot decode {what}: {e}")))
 }
 
@@ -66,4 +68,32 @@ pub(crate) fn check_config_source(
         Some(_) => bail!("ConfigSource is neither ads nor self"),
         None => bail!("ConfigSource is missing"),
     }
+}
+
+/// With `GRPC_COMPIO_FUZZ_SEEDS=<dir>` set, writes each top-level resource a
+/// test decodes to `<dir>/xds_resource/`, in the `xds_resource` fuzz
+/// target's input format (a byte naming the type, then the message), to seed
+/// its corpus: `just fuzz-seeds`.
+#[cfg(test)]
+fn record_fuzz_seed(bytes: &[u8], what: &str) {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let Some(dir) = std::env::var_os("GRPC_COMPIO_FUZZ_SEEDS") else {
+        return;
+    };
+    let types = [
+        "Listener",
+        "RouteConfiguration",
+        "Cluster",
+        "ClusterLoadAssignment",
+    ];
+    let Some(kind) = types.iter().position(|name| *name == what) else {
+        return;
+    };
+    let mut input = vec![kind as u8];
+    input.extend_from_slice(bytes);
+    let mut hasher = DefaultHasher::new();
+    input.hash(&mut hasher);
+    let dir = std::path::Path::new(&dir).join("xds_resource");
+    std::fs::create_dir_all(&dir).expect("create the seed directory");
+    std::fs::write(dir.join(format!("{:016x}", hasher.finish())), input).expect("write a seed");
 }

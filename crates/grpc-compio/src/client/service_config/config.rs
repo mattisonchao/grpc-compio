@@ -25,6 +25,8 @@ pub struct ServiceConfig {
 impl ServiceConfig {
     /// Validates a service config already parsed as JSON.
     pub fn from_json(value: &Value) -> Result<Self, ServiceConfigError> {
+        #[cfg(test)]
+        crate::util::record_fuzz_seed("service_config", value.to_string().as_bytes());
         let mut errors = Errors::default();
         let mut config = ServiceConfig::default();
         if let Some(top) = json::object(value, "", &mut errors) {

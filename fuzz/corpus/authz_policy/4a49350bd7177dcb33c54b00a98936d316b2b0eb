@@ -1,0 +1,5 @@
+{"name": "n",
+            "deny_rules": [{"name": "no-guests", "source": {"principals": ["spiffe://guest/*"]}},
+                           {"name": "no-debug", "request": {"headers": [
+                               {"key": "x-debug", "values": ["*"]}]}}],
+            "allow_rules": [{"name": "all"}]}

@@ -78,6 +78,8 @@ impl AuthorizationPolicy {
     /// and `"is_optional": true`: a logger that isn't optional is one the
     /// server can't run, which makes the policy invalid.
     pub fn from_json(json: &str) -> Result<Self, PolicyError> {
+        #[cfg(test)]
+        crate::util::record_fuzz_seed("authz_policy", json.as_bytes());
         let value: Value = match serde_json::from_str(json) {
             Ok(value) => value,
             Err(error) => return invalid(format!("not JSON: {error}")),

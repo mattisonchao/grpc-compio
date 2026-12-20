@@ -1,0 +1,1 @@
+{"loadBalancingConfig":[{"ring_hash_experimental":{"minRingSize":64}},{"weighted_round_robin":{}},{"outlier_detection_experimental":{"childPolicy":[{"pick_first":{}}]}}]}

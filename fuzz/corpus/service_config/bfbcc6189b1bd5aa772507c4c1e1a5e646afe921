@@ -1,0 +1,1 @@
+{"methodConfig":[{"name":[{}],"retryPolicy":{"backoffMultiplier":2,"initialBackoff":"0.1s","maxAttempts":9,"maxBackoff":"1s","retryableStatusCodes":["UNAVAILABLE","ABORTED"]}}]}

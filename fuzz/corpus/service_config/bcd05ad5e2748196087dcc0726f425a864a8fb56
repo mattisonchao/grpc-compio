@@ -1,0 +1,1 @@
+{"methodConfig":[{"method_param":1,"timeout":"1s"},{"method_param":1,"name":[],"timeout":"1s"},{"method_param":2,"name":[{"service":"TestServ"}],"timeout":"2s"}]}

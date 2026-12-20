@@ -1,0 +1,1 @@
+{"methodConfig":[{"name":[{"service":"test.Svc"}],"retryPolicy":{"backoffMultiplier":1,"initialBackoff":"1s","maxAttempts":2,"maxBackoff":"1s","retryableStatusCodes":["UNAVAILABLE"]}}],"retryThrottling":{"maxTokens":4,"tokenRatio":0.5}}

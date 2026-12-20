@@ -1,0 +1,1 @@
+{"loadBalancingConfig":[{"round_robin":{}}],"methodConfig":[{"name":[{"service":"a.B"}],"timeout":"1.5s","retryPolicy":{"maxAttempts":3,"initialBackoff":"0.1s","maxBackoff":"1s","backoffMultiplier":2,"retryableStatusCodes":["UNAVAILABLE"]}}],"retryThrottling":{"maxTokens":10,"tokenRatio":0.1}}

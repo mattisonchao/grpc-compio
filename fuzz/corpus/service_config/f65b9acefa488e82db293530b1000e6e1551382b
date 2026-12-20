@@ -1,0 +1,1 @@
+{"loadBalancingConfig":{},"methodConfig":[{"maxRequestMessageBytes":-1,"maxResponseMessageBytes":[],"name":[{"service":"s"},7],"timeout":"1","waitForReady":1}]}

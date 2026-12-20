@@ -1,0 +1,3 @@
+{"name": "n", "allow_rules": [{"name": "r", "request": {"headers": [
+            {"key": "x-team", "values": ["red", "blue"]},
+            {"key": "X-Env", "values": ["prod*"]}]}}]}

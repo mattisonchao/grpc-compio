@@ -1,0 +1,1 @@
+{"methodConfig":[{"name":[{"service":"foo"}],"retryPolicy":{"backoffMultiplier":2,"initialBackoff":"2s","maxAttempts":2,"maxBackoff":"10s","retryableStatusCodes":[]}}]}

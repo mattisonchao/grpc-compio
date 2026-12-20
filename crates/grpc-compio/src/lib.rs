@@ -105,6 +105,10 @@ pub mod codec;
 #[doc(hidden)]
 pub mod codegen;
 pub mod credentials;
+// Entry points for the fuzz targets in `fuzz/`; never built otherwise.
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing;
 pub mod metrics;
 pub mod routing;
 #[doc(hidden)]

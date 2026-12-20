@@ -1,0 +1,1 @@
+{"methodConfig":[{"name":[{"service":"r"}],"retryPolicy":{"backoffMultiplier":1,"initialBackoff":"1s","maxAttempts":2,"maxBackoff":"1s","retryableStatusCodes":["UNAVAILABLE"]}},{"hedgingPolicy":{"maxAttempts":2,"nonFatalStatusCodes":["ABORTED"]},"name":[{"service":"h"}]}]}

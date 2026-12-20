@@ -1,0 +1,4 @@
+{"name": "n", "allow_rules": [{"name": "r", "source": {"principals": [
+            "spiffe://example.org/ns/default/*",
+            "*.internal.example.com",
+            "CN=admin,O=Example"]}}]}

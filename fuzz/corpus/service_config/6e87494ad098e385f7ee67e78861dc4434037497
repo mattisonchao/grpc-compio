@@ -1,0 +1,1 @@
+{"methodConfig":[{"name":[{"method":"TestMethod","service":"TestServ"}],"retryPolicy":{"retryableStatusCodes":["ABORTED"]}}]}

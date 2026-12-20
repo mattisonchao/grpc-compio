@@ -1,0 +1,3 @@
+{"name": "n",
+            "deny_rules": [{"name": "no-c", "request": {"paths": ["/a.B/C"]}}],
+            "allow_rules": [{"name": "all"}]}

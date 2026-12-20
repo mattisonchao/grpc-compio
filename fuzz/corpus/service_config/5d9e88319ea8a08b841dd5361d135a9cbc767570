@@ -1,0 +1,1 @@
+{"methodConfig":[{"hedgingPolicy":{"hedgingDelay":"0.1s","maxAttempts":5,"nonFatalStatusCodes":["UNAVAILABLE"]},"name":[{"service":"test.Svc"}]}]}

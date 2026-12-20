@@ -1,0 +1,115 @@
+//! Entry points for the fuzz targets in `fuzz/`, into parsers that aren't
+//! public. Built only under `--cfg fuzzing` (which `cargo fuzz` sets), so
+//! it is never part of the API.
+
+use std::time::Duration;
+
+#[cfg(feature = "server")]
+use bytes::Bytes;
+
+/// Reads a `grpc-timeout` value, as a server does.
+pub fn decode_timeout(value: &[u8]) -> Option<Duration> {
+    crate::timeout::decode_timeout(value)
+}
+
+/// Writes a `grpc-timeout` value, as a client does.
+#[cfg(feature = "client")]
+pub fn encode_timeout(timeout: Duration) -> String {
+    crate::timeout::encode_timeout(timeout)
+}
+
+/// The longest timeout [`decode_timeout`] returns.
+pub const LONGEST_TIMEOUT: Duration = crate::timeout::LONGEST;
+
+/// HTTP/3 steering: the core in a QUIC connection ID, and the socket a
+/// reuseport group picks for a datagram.
+#[cfg(feature = "http3")]
+pub mod cid {
+    use crate::transport::http3::cid;
+
+    /// The length of a steering connection ID.
+    pub const CID_LEN: usize = cid::CID_LEN;
+
+    /// The index meaning "no core named".
+    pub const NO_CORE: u32 = cid::NO_CORE;
+
+    /// A steering connection ID for `core`.
+    pub fn encode(core: u16, random: [u8; CID_LEN - 3]) -> [u8; CID_LEN] {
+        cid::encode(core, random)
+    }
+
+    /// The core a connection ID names.
+    pub fn decode(id: &[u8]) -> Option<u16> {
+        cid::decode(id)
+    }
+
+    /// The socket index the reuseport program returns for a UDP payload.
+    pub fn select(payload: &[u8]) -> u32 {
+        cid::select(payload)
+    }
+
+    /// The socket a group of `sockets` gives a UDP payload.
+    pub fn socket_for(payload: &[u8], sockets: u32) -> Option<u32> {
+        cid::socket_for(payload, sockets)
+    }
+
+    /// Whether core `core`'s endpoint takes a short-header datagram for
+    /// connection ID `id` (at most 20 bytes).
+    pub fn validate(core: u16, id: &[u8]) -> bool {
+        use compio::quic::ConnectionId;
+        use compio::quic::ConnectionIdGenerator;
+        cid::CoreCids::new(core)
+            .validate(&ConnectionId::new(id))
+            .is_ok()
+    }
+}
+
+/// What the CONNECT steering parser decided, with its bytes.
+#[cfg(feature = "server")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Steered {
+    /// Read more.
+    NeedMore,
+    /// Not a CONNECT: serve `bytes` (what earlier looks took) here.
+    Plain {
+        /// The bytes earlier looks took.
+        bytes: Bytes,
+    },
+    /// Steer to `core`; `rest` came after the head.
+    Steer {
+        /// The core asked for.
+        core: u32,
+        /// What came after the head.
+        rest: Bytes,
+    },
+    /// Refused, with the reply sent.
+    Refuse {
+        /// The reply.
+        reply: &'static [u8],
+    },
+}
+
+/// The CONNECT steering parser of one TCP connection.
+#[cfg(feature = "server")]
+#[derive(Debug, Default)]
+pub struct Steering(crate::routing::steer::Steering);
+
+#[cfg(feature = "server")]
+impl Steering {
+    /// The longest head taken.
+    pub const MAX_HEAD: usize = crate::routing::steer::MAX_HEAD;
+
+    /// Looks at what the connection has buffered: how many bytes it takes,
+    /// and its decision.
+    pub fn look(&mut self, buffered: &[u8]) -> (usize, Steered) {
+        use crate::routing::steer::Decision;
+        let (taken, decision) = self.0.look(buffered);
+        let steered = match decision {
+            Decision::NeedMore => Steered::NeedMore,
+            Decision::Plain { bytes } => Steered::Plain { bytes },
+            Decision::Steer { core, rest } => Steered::Steer { core, rest },
+            Decision::Refuse { reply, .. } => Steered::Refuse { reply },
+        };
+        (taken, steered)
+    }
+}

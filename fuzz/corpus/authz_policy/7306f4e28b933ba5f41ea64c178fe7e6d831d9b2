@@ -1,0 +1,26 @@
+{
+          "name": "example-policy",
+          "allow_rules": [
+            {
+              "name": "admin-access",
+              "source": {
+                "principals": [
+                  "spiffe://foo.com/sa/admin1",
+                  "spiffe://foo.com/sa/admin2"
+                ]
+              },
+              "request": { "paths": ["/pkg.service/*"] }
+            },
+            {
+              "name": "dev-access",
+              "source": { "principals": ["*", ""] },
+              "request": {
+                "paths": ["/pkg.service/dev/path/*"],
+                "headers": [{ "key": "dev-path", "values": ["/dev/path/*"] }]
+              }
+            }
+          ],
+          "deny_rules": [
+            { "name": "deny-access", "request": { "paths": ["*/secret"] } }
+          ]
+        }

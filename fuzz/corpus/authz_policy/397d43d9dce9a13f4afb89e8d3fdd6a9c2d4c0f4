@@ -1,0 +1,4 @@
+{"name": "n", "allow_rules": [{"name": "r",
+            "source": {"principals": ["spiffe://admin"]},
+            "request": {"paths": ["/a.Admin/*"],
+                        "headers": [{"key": "x-reason", "values": ["*"]}]}}]}

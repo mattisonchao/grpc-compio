@@ -1,0 +1,3 @@
+{"name": "n", "allow_rules": [{"name": "r"}], "audit_logging_options": {"audit_condition": "ON_DENY", "audit_loggers": [
+            {"name": "custom", "config": {"level": 3}, "is_optional": true},
+            {"name": "stdout_logger", "config": {}, "is_optional": true}]}}

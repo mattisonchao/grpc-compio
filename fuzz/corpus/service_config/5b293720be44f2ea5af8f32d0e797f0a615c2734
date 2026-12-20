@@ -1,0 +1,1 @@
+{"methodConfig":[{"maxRequestMessageBytes":"1024","maxResponseMessageBytes":"2048","name":[{"method":"Bar","service":"foo"}]},{"maxRequestMessageBytes":1024,"maxResponseMessageBytes":2048,"name":[{"method":"Bar","service":"foo"}]}]}

@@ -1,0 +1,1 @@
+{"name":"p","allow_rules":[{"name":"r","source":{"principals":["spiffe://a/*"]},"request":{"paths":["/pkg.Svc/*"],"headers":[{"key":"x-a","values":["v*"]}]}}],"deny_rules":[{"name":"d","request":{"paths":["*"]}}],"audit_logging_options":{"audit_condition":"ON_DENY","audit_loggers":[{"stdout_logger":{}}]}}
