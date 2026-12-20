@@ -347,9 +347,11 @@ miri:
 # sanitizer: `just sanitize address` or `just sanitize thread`. For
 # ThreadSanitizer the standard library is rebuilt with it (-Zbuild-std), as it
 # needs; it runs on x86_64 (and aarch64 kernels with 39, 42 or 48-bit
-# address spaces).
+# address spaces). Its suppressions, each with its reason, are in
+# scripts/dev/tsan-suppressions.txt.
 sanitize sanitizer *args:
     RUSTFLAGS="-Zsanitizer={{sanitizer}}" CARGO_TARGET_DIR=target/san-{{sanitizer}} \
+        TSAN_OPTIONS="suppressions=$PWD/scripts/dev/tsan-suppressions.txt ${TSAN_OPTIONS:-}" \
         scripts/dev/with-toolchain.sh "{{nightly_toolchain}}" cargo test {{ if sanitizer == "thread" { "-Zbuild-std" } else { "" } }} --target "$(rustc -vV | sed -n "s/^host: //p")" \
         --workspace --exclude benches --all-features --lib --tests {{args}}
 

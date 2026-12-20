@@ -1,0 +1,9 @@
+# ThreadSanitizer suppressions for `just sanitize thread`. Each entry says why
+# it is not a race in grpc-compio.
+
+# compio-driver's io_uring provided-buffer ring lives in memory it maps and
+# unmaps with raw syscalls (rustix), which TSan doesn't intercept. When one
+# test thread's runtime unmaps its ring and another thread's new ring gets the
+# same address, TSan pairs the old thread's tail write with the new thread's
+# read. Each ring belongs to one runtime on one thread; nothing is shared.
+race:compio_driver::sys::buffer_pool::iour::BufControl
