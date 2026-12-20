@@ -1,7 +1,7 @@
 //! xDS         assert_eq!(answering.seen(), ["answering.example"; 20]);uthority rewriting (gRFC A81), end to end: a route's
 //! `auto_host_rewrite` from a trusted server makes each call name the
 //! hostname EDS gives the endpoint it goes to, as the backend sees it.
-//! Runs on compio and under the deterministic runtime.
+//! Runs on compio and on compio-sim.
 
 use std::cell::RefCell;
 use std::net::SocketAddr;

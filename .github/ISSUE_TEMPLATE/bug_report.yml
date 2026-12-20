@@ -26,12 +26,12 @@ body:
     id: runtime
     attributes:
       label: Runtime and driver
-      description: Where it happens. The deterministic simulator is `grpc_compio::rt::test` built with `--cfg grpc_compio_sim`.
+      description: Where it happens. compio-sim is `grpc_compio::rt::test` built with `--cfg compio_sim`.
       multiple: true
       options:
         - compio, io_uring driver
         - compio, polling driver
-        - deterministic simulator
+        - compio-sim
         - not sure
     validations:
       required: true

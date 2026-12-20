@@ -1,8 +1,8 @@
 //! A load balancer that names each attempt's `:authority`
 //! ([`Picked::with_authority`]), as xDS authority rewriting does: the
 //! server sees the pick's authority, a retry on another endpoint names that
-//! endpoint's, and a call's own authority still wins. Runs on compio and
-//! under the deterministic runtime.
+//! endpoint's, and a call's own authority still wins. Runs on compio and on
+//! compio-sim.
 
 use crate::common;
 

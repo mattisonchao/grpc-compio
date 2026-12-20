@@ -17,9 +17,9 @@ them. The main ones:
 
 | Command | What it does |
 |---|---|
-| `just check` | What every change must pass: fmt, clippy, tests and docs on compio, the client-only and server-only builds, and clippy and tests on the deterministic simulator |
+| `just check` | What every change must pass: fmt, clippy, tests and docs on compio, the client-only and server-only builds, and clippy and tests on compio-sim |
 | `just test [args]` | The tests on compio, all features |
-| `just sim-test [seeds]` | The tests on the deterministic simulator (64 seeds by default) |
+| `just sim-test [seeds]` | The tests on compio-sim (64 seeds by default, each run twice to check it replays) |
 | `just sim-replay <seed> [filter]` | Replay one failing simulator seed exactly |
 | `just test-polling` | grpc-compio's tests on compio's polling driver alone (io_uring off) |
 | `just features-check` | Build, lint and test with only the client, then only the server |
