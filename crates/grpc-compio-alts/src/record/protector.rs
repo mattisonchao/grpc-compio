@@ -87,6 +87,7 @@ impl Protector {
     }
 
     /// The largest frame it seals: the most its length field holds.
+    #[cfg(test)]
     pub(crate) fn max_frame_size(&self) -> usize {
         self.max_frame_size
     }

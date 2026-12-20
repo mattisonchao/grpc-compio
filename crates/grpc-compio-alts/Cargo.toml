@@ -24,6 +24,9 @@ ring.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 
+[dev-dependencies]
+futures-util.workspace = true
+
 [build-dependencies]
 grpc-compio-build.workspace = true
 

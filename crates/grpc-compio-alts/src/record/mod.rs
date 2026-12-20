@@ -22,8 +22,6 @@ mod protector;
 mod protocol;
 
 pub(crate) use error::RecordError;
-pub(crate) use frame::ADVERTISED_MAX_FRAME_SIZE;
-pub(crate) use frame::negotiated_max_frame_size;
 pub(crate) use protector::Protector;
 pub(crate) use protocol::RecordProtocol;
 pub(crate) use protocol::Side;

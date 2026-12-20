@@ -1190,6 +1190,7 @@ dependencies = [
  "bytes",
  "compio-sim",
  "futures-channel",
+ "futures-util",
  "grpc-compio",
  "grpc-compio-build",
  "prost",
