@@ -270,18 +270,21 @@ fn overload_protection_is_counted() {
     rt::test(|| async {
         let metrics = Metrics::new();
         let server = Server::builder()
-            .timeout(Duration::from_millis(200))
+            .timeout(Duration::from_secs(2))
             .max_connections(1)
             .concurrency_limit_per_connection(1)
             .max_queued_calls_per_connection(1);
         let server = serve(&metrics, server).await;
         let c = client(server.addr);
-        // Runs until the server's 200 ms timeout ends it.
+        // Runs until its own 150 ms deadline ends it. The queued call waits
+        // behind it, well within the server's 2 s timeout, so a slow
+        // machine doesn't turn it into DEADLINE_EXCEEDED.
         let sleeping = {
             let c = c.clone();
             rt::spawn(async move {
-                c.unary(Request::new(num(0)), "/test.Svc/Sleep", Codec::default())
-                    .await
+                let mut req = Request::new(num(0));
+                req.set_timeout(Duration::from_millis(150));
+                c.unary(req, "/test.Svc/Sleep", Codec::default()).await
             })
         };
         rt::sleep(Duration::from_millis(20)).await;
