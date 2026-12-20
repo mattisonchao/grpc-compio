@@ -108,7 +108,7 @@ const TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(3600);
 impl<F, Fut> compio_sim::runner::Test for SimTest<F>
 where
     F: Fn() -> Fut,
-    Fut: std::future::Future<Output = ()>,
+    Fut: std::future::Future<Output = ()> + 'static,
 {
     fn configure(&self, builder: &mut compio_sim::Builder) {
         builder.time_limit(TIME_LIMIT);
@@ -116,10 +116,16 @@ where
 
     fn run(&self, sim: &mut compio_sim::Sim) -> Result<(), compio_sim::Error> {
         sim.block_on(async {
+            use compio::runtime::ResumeUnwind;
             // fastrand seeds itself from the clock and the thread; h3 uses
             // it, so it follows the run instead.
             fastrand::seed(compio_sim::rand::u64());
-            (self.0)().await;
+            // As on compio: the body runs as a spawned task, polled only
+            // when woken, so a lost wake on it shows.
+            compio::runtime::spawn((self.0)())
+                .await
+                .resume_unwind()
+                .expect("the test's task was cancelled");
         })
     }
 }
