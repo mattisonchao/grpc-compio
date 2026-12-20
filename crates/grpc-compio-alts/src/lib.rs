@@ -18,3 +18,6 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub mod pb;
+// The handshake (next) is what uses it; until it lands only tests do.
+#[allow(dead_code, unused_imports)]
+mod record;

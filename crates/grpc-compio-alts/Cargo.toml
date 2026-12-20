@@ -19,6 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 bytes.workspace = true
 grpc-compio = { workspace = true, features = ["client", "server", "prost", "io-uring", "polling"] }
 prost.workspace = true
+ring.workspace = true
 thiserror.workspace = true
 
 [build-dependencies]
