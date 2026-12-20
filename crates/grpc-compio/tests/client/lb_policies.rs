@@ -319,7 +319,7 @@ fn outlier_detection_ejects_a_failing_backend() {
         let channel = channel(
             &servers,
             r#"[{"outlier_detection_experimental": {
-                "interval": "0.1s", "baseEjectionTime": "30s", "maxEjectionPercent": 50,
+                "interval": "1s", "baseEjectionTime": "30s", "maxEjectionPercent": 50,
                 "failurePercentageEjection": {"threshold": 50, "enforcementPercentage": 100,
                     "minimumHosts": 3, "requestVolume": 5},
                 "childPolicy": [{"round_robin": {}}]}}]"#,
@@ -328,7 +328,8 @@ fn outlier_detection_ejects_a_failing_backend() {
         // Calls fail on backend 4 until it is ejected; then every call works.
         let mut streak = 0;
         let mut failed = 0;
-        for _ in 0..2000 {
+        let give_up = rt::now() + Duration::from_secs(60);
+        while rt::now() < give_up {
             match who(&c).await {
                 Ok(_) => streak += 1,
                 Err(status) => {
@@ -366,18 +367,21 @@ fn outlier_detection_ejects_by_success_rate() {
         servers.push(backend_with(5, flaky).await);
         // Four servers never fail and one fails half its calls: success
         // rates 1, 1, 1, 1 and 0.5 have mean 0.9 and deviation 0.2, so with
-        // a factor of 1 (1000) the bar is 0.7 and server 5 is under it.
+        // a factor of 1 (1000) the bar is 0.7 and server 5 is under it. The
+        // 1 s interval leaves room for the 10 calls per host a sweep needs,
+        // even in slow builds (ThreadSanitizer).
         let channel = channel(
             &servers,
             r#"[{"outlier_detection_experimental": {
-                "interval": "0.1s", "baseEjectionTime": "30s", "maxEjectionPercent": 50,
+                "interval": "1s", "baseEjectionTime": "30s", "maxEjectionPercent": 50,
                 "successRateEjection": {"stdevFactor": 1000, "enforcementPercentage": 100,
                     "minimumHosts": 5, "requestVolume": 10},
                 "childPolicy": [{"round_robin": {}}]}}]"#,
         );
         let c = Client::new(channel.clone());
         let mut streak = 0;
-        for _ in 0..4000 {
+        let give_up = rt::now() + Duration::from_secs(60);
+        while rt::now() < give_up {
             match who(&c).await {
                 Ok(_) => streak += 1,
                 Err(status) => {
