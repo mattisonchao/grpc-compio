@@ -546,7 +546,7 @@ impl AdsState {
             });
         }
 
-        if ty.all_resources_required_in_sotw() && !ignore_deletion {
+        if ty.is_all_resources_required_in_sotw() && !ignore_deletion {
             for (name, entry) in state.resources.iter_mut() {
                 if seen.contains(name) || entry.cached.is_none() {
                     continue;

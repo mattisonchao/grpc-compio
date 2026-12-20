@@ -81,7 +81,7 @@ impl ResourceType {
     /// Whether a state-of-the-world response lists every subscribed
     /// resource, so a resource missing from it has been deleted (LDS and
     /// CDS).
-    pub fn all_resources_required_in_sotw(self) -> bool {
+    pub fn is_all_resources_required_in_sotw(self) -> bool {
         matches!(self, ResourceType::Listener | ResourceType::Cluster)
     }
 

@@ -6,12 +6,12 @@
 //! use grpc_compio::server::Server;
 //! use grpc_compio_xds::bootstrap::Bootstrap;
 //! use grpc_compio_xds::client::XdsClient;
-//! use grpc_compio_xds::csds::CsdsServer;
+//! use grpc_compio_xds::csds::CsdsService;
 //!
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! let client = XdsClient::new(Bootstrap::from_env()?);
 //! Server::builder()
-//!     .add_service(CsdsServer::new([client]))
+//!     .add_service(CsdsService::new([client]).into_server())
 //!     .serve("[::1]:50052".parse()?)
 //!     .await?;
 //! # Ok(())
@@ -24,8 +24,11 @@ use std::future::Future;
 use std::pin::Pin;
 
 pub use self::fetch::{CsdsEntry, fetch_client_status};
-pub use self::server::CsdsServer;
+pub use self::server::{CsdsService, StatusStream};
 use crate::pb::envoy::service::status::v3::ClientStatusResponse;
+pub use crate::pb::envoy::service::status::v3::client_status_discovery_service_server::{
+    ClientStatusDiscoveryService, ClientStatusDiscoveryServiceServer,
+};
 
 type Pending = Pin<Box<dyn Future<Output = ClientStatusResponse>>>;
 

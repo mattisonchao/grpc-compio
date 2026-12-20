@@ -1,12 +1,9 @@
-use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
 
 use futures_core::Stream;
 use grpc_compio::codec::Streaming;
-use grpc_compio::server::{Call, NamedService, Service};
-use grpc_compio::service::CallType;
 use grpc_compio::{Request, Response, Status};
 
 use super::Pending;
@@ -20,19 +17,21 @@ use crate::pb::envoy::service::status::v3::{
     ClientConfig, ClientStatusRequest, ClientStatusResponse,
 };
 
-/// The CSDS service over some xDS clients of this core. Add it to a server
-/// (or the admin services) like any other service.
-pub struct CsdsServer {
-    inner: ClientStatusDiscoveryServiceServer<Csds>,
+/// The CSDS service over some xDS clients of this core. Mount it with
+/// [`into_server`](Self::into_server), on a server or among the admin
+/// services, like any other service.
+#[derive(Clone)]
+pub struct CsdsService {
+    clients: Rc<Vec<(String, XdsClient)>>,
 }
 
-impl std::fmt::Debug for CsdsServer {
+impl std::fmt::Debug for CsdsService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CsdsServer").finish_non_exhaustive()
+        f.debug_struct("CsdsService").finish_non_exhaustive()
     }
 }
 
-impl CsdsServer {
+impl CsdsService {
     /// CSDS for `clients`, each reported with an empty client scope.
     pub fn new(clients: impl IntoIterator<Item = XdsClient>) -> Self {
         Self::from_scopes(clients.into_iter().map(|c| (String::new(), c)))
@@ -41,30 +40,17 @@ impl CsdsServer {
     /// CSDS for clients named by scope (the channel target, for clients
     /// that are one per target).
     pub fn from_scopes(clients: impl IntoIterator<Item = (String, XdsClient)>) -> Self {
-        CsdsServer {
-            inner: ClientStatusDiscoveryServiceServer::new(Csds {
-                clients: Rc::new(clients.into_iter().collect()),
-            }),
+        CsdsService {
+            clients: Rc::new(clients.into_iter().collect()),
         }
     }
-}
 
-impl NamedService for CsdsServer {
-    const NAME: &'static str = "envoy.service.status.v3.ClientStatusDiscoveryService";
-}
-
-impl Service for CsdsServer {
-    fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a {
-        self.inner.call(call)
+    /// Wraps this service in the generated
+    /// [`ClientStatusDiscoveryServiceServer`], ready for
+    /// `Server::add_service`.
+    pub fn into_server(self) -> ClientStatusDiscoveryServiceServer<Self> {
+        ClientStatusDiscoveryServiceServer::new(self)
     }
-
-    fn call_type(&self, method: &str) -> Option<CallType> {
-        self.inner.call_type(method)
-    }
-}
-
-struct Csds {
-    clients: Rc<Vec<(String, XdsClient)>>,
 }
 
 pub(super) async fn status(
@@ -118,8 +104,9 @@ fn generic(d: ResourceDump, exclude_contents: bool) -> GenericXdsConfig {
     }
 }
 
-/// Answers each request of a `StreamClientStatus` call in turn.
-struct StatusStream {
+/// The response stream of a `StreamClientStatus` call: answers each
+/// request in turn.
+pub struct StatusStream {
     requests: Streaming<ClientStatusRequest>,
     clients: Rc<Vec<(String, XdsClient)>>,
     pending: Option<Pending>,
@@ -148,7 +135,7 @@ impl Stream for StatusStream {
     }
 }
 
-impl ClientStatusDiscoveryService for Csds {
+impl ClientStatusDiscoveryService for CsdsService {
     type StreamClientStatusStream = StatusStream;
 
     async fn stream_client_status(

@@ -159,8 +159,8 @@ impl XdsServer {
     /// How long the connections of a replaced or removed listener get to
     /// finish their calls; `None` for as long as they need. Default 10
     /// minutes.
-    pub fn drain_grace(self, grace: Option<Duration>) -> Self {
-        self.inner.drain_grace.set(grace);
+    pub fn drain_grace(self, grace: impl Into<Option<Duration>>) -> Self {
+        self.inner.drain_grace.set(grace.into());
         self
     }
 

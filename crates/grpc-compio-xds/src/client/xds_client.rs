@@ -174,11 +174,11 @@ impl XdsClient {
             node: self.inner.node.clone(),
             ignore_resource_deletion: servers
                 .iter()
-                .map(ServerConfig::ignore_resource_deletion)
+                .map(ServerConfig::is_resource_deletion_ignored)
                 .collect(),
             trusted_xds_server: servers
                 .iter()
-                .map(ServerConfig::trusted_xds_server)
+                .map(ServerConfig::is_trusted_xds_server)
                 .collect(),
             does_not_exist_timeout: self.inner.does_not_exist_timeout,
             decode: self.inner.decode.clone(),

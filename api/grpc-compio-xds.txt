@@ -119,9 +119,9 @@ pub grpc_compio_xds::bootstrap::ServerConfig::server_features: alloc::vec::Vec<a
 pub grpc_compio_xds::bootstrap::ServerConfig::server_uri: alloc::string::String
 impl grpc_compio_xds::bootstrap::ServerConfig
 pub fn grpc_compio_xds::bootstrap::ServerConfig::has_feature(&self, &str) -> bool
-pub fn grpc_compio_xds::bootstrap::ServerConfig::ignore_resource_deletion(&self) -> bool
 pub fn grpc_compio_xds::bootstrap::ServerConfig::insecure(impl core::convert::Into<alloc::string::String>) -> Self
-pub fn grpc_compio_xds::bootstrap::ServerConfig::trusted_xds_server(&self) -> bool
+pub fn grpc_compio_xds::bootstrap::ServerConfig::is_resource_deletion_ignored(&self) -> bool
+pub fn grpc_compio_xds::bootstrap::ServerConfig::is_trusted_xds_server(&self) -> bool
 impl core::clone::Clone for grpc_compio_xds::bootstrap::ServerConfig
 pub fn grpc_compio_xds::bootstrap::ServerConfig::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_xds::bootstrap::ServerConfig
@@ -432,6 +432,24 @@ pub fn grpc_compio_xds::control_plane::Store::default() -> Self
 impl core::fmt::Debug for grpc_compio_xds::control_plane::Store
 pub fn grpc_compio_xds::control_plane::Store::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub mod grpc_compio_xds::csds
+pub struct grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>
+impl<T> grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::new(T) -> Self
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_xds::csds::ClientStatusDiscoveryService> grpc_compio::server::Service for grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>
+pub async fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>
+pub fn grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>
+pub const grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<T>::NAME: &'static str
 #[non_exhaustive] pub struct grpc_compio_xds::csds::CsdsEntry
 pub grpc_compio_xds::csds::CsdsEntry::client_scope: alloc::string::String
 pub grpc_compio_xds::csds::CsdsEntry::nack: core::option::Option<alloc::string::String>
@@ -447,17 +465,31 @@ pub fn grpc_compio_xds::csds::CsdsEntry::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio_xds::csds::CsdsEntry
 pub fn grpc_compio_xds::csds::CsdsEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::csds::CsdsEntry
-pub struct grpc_compio_xds::csds::CsdsServer
-impl grpc_compio_xds::csds::CsdsServer
-pub fn grpc_compio_xds::csds::CsdsServer::from_scopes(impl core::iter::traits::collect::IntoIterator<Item = (alloc::string::String, grpc_compio_xds::client::XdsClient)>) -> Self
-pub fn grpc_compio_xds::csds::CsdsServer::new(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_xds::client::XdsClient>) -> Self
-impl core::fmt::Debug for grpc_compio_xds::csds::CsdsServer
-pub fn grpc_compio_xds::csds::CsdsServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl grpc_compio::server::NamedService for grpc_compio_xds::csds::CsdsServer
-pub const grpc_compio_xds::csds::CsdsServer::NAME: &'static str
-impl grpc_compio::server::Service for grpc_compio_xds::csds::CsdsServer
-pub fn grpc_compio_xds::csds::CsdsServer::call<'a>(&'a self, grpc_compio::server::service_call::Call) -> impl core::future::future::Future<Output = grpc_compio::status::Status> + 'a
-pub fn grpc_compio_xds::csds::CsdsServer::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+pub struct grpc_compio_xds::csds::CsdsService
+impl grpc_compio_xds::csds::CsdsService
+pub fn grpc_compio_xds::csds::CsdsService::from_scopes(impl core::iter::traits::collect::IntoIterator<Item = (alloc::string::String, grpc_compio_xds::client::XdsClient)>) -> Self
+pub fn grpc_compio_xds::csds::CsdsService::into_server(self) -> grpc_compio_xds::csds::ClientStatusDiscoveryServiceServer<Self>
+pub fn grpc_compio_xds::csds::CsdsService::new(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_xds::client::XdsClient>) -> Self
+impl core::clone::Clone for grpc_compio_xds::csds::CsdsService
+pub fn grpc_compio_xds::csds::CsdsService::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_xds::csds::CsdsService
+pub fn grpc_compio_xds::csds::CsdsService::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio_xds::csds::ClientStatusDiscoveryService for grpc_compio_xds::csds::CsdsService
+pub type grpc_compio_xds::csds::CsdsService::StreamClientStatusStream = grpc_compio_xds::csds::StatusStream
+pub async fn grpc_compio_xds::csds::CsdsService::fetch_client_status(&self, grpc_compio::request::Request<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_xds::csds::CsdsService::stream_client_status(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusRequest>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_xds::csds::StatusStream>, grpc_compio::status::Status>
+pub struct grpc_compio_xds::csds::StatusStream
+impl futures_core::stream::Stream for grpc_compio_xds::csds::StatusStream
+pub type grpc_compio_xds::csds::StatusStream::Item = core::result::Result<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusResponse, grpc_compio::status::Status>
+pub fn grpc_compio_xds::csds::StatusStream::poll_next(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::option::Option<Self::Item>>
+pub trait grpc_compio_xds::csds::ClientStatusDiscoveryService: 'static
+pub type grpc_compio_xds::csds::ClientStatusDiscoveryService::StreamClientStatusStream: futures_core::stream::Stream<Itemgrpc_compio::codec::write::ResponseItem<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusResponse>> + 'static
+pub async fn grpc_compio_xds::csds::ClientStatusDiscoveryService::fetch_client_status(&self, grpc_compio::request::Request<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_xds::csds::ClientStatusDiscoveryService::stream_client_status(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusRequest>>) -> core::result::Result<grpc_compio::response::Response<Self::StreamClientStatusStream>, grpc_compio::status::Status>
+impl grpc_compio_xds::csds::ClientStatusDiscoveryService for grpc_compio_xds::csds::CsdsService
+pub type grpc_compio_xds::csds::CsdsService::StreamClientStatusStream = grpc_compio_xds::csds::StatusStream
+pub async fn grpc_compio_xds::csds::CsdsService::fetch_client_status(&self, grpc_compio::request::Request<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusRequest>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusResponse>, grpc_compio::status::Status>
+pub async fn grpc_compio_xds::csds::CsdsService::stream_client_status(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_xds::pb::envoy::service::status::v3::ClientStatusRequest>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio_xds::csds::StatusStream>, grpc_compio::status::Status>
 pub async fn grpc_compio_xds::csds::fetch_client_status(grpc_compio::client::handle::Channel) -> core::result::Result<alloc::vec::Vec<grpc_compio_xds::csds::CsdsEntry>, grpc_compio::status::Status>
 pub mod grpc_compio_xds::lb
 pub struct grpc_compio_xds::lb::AutoHostRewrite
@@ -1166,8 +1198,8 @@ pub grpc_compio_xds::resource::ResourceType::Listener
 pub grpc_compio_xds::resource::ResourceType::RouteConfiguration
 impl grpc_compio_xds::resource::ResourceType
 pub const grpc_compio_xds::resource::ResourceType::ALL: [grpc_compio_xds::resource::ResourceType; 4]
-pub fn grpc_compio_xds::resource::ResourceType::all_resources_required_in_sotw(self) -> bool
 pub fn grpc_compio_xds::resource::ResourceType::from_type_url(&str) -> core::option::Option<Self>
+pub fn grpc_compio_xds::resource::ResourceType::is_all_resources_required_in_sotw(self) -> bool
 pub fn grpc_compio_xds::resource::ResourceType::short_name(self) -> &'static str
 pub fn grpc_compio_xds::resource::ResourceType::type_url(self) -> &'static str
 impl core::clone::Clone for grpc_compio_xds::resource::ResourceType
@@ -1494,7 +1526,7 @@ pub fn grpc_compio_xds::server::XdsServerError::fmt(&self, &mut core::fmt::Forma
 pub struct grpc_compio_xds::server::XdsServer
 impl grpc_compio_xds::server::XdsServer
 pub fn grpc_compio_xds::server::XdsServer::configure(&self, grpc_compio::server::builder::Server) -> grpc_compio::server::builder::Server
-pub fn grpc_compio_xds::server::XdsServer::drain_grace(self, core::option::Option<core::time::Duration>) -> Self
+pub fn grpc_compio_xds::server::XdsServer::drain_grace(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio_xds::server::XdsServer::new(grpc_compio_xds::client::XdsClient) -> Self
 pub fn grpc_compio_xds::server::XdsServer::on_serving_status(self, impl core::ops::function::Fn(&str, &grpc_compio_xds::server::state::ServingStatus) + 'static) -> Self
 pub async fn grpc_compio_xds::server::XdsServer::serve_with_listener(self, grpc_compio::server::builder::Router, grpc_compio::server::listener::Listener, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio_xds::server::XdsServerError>

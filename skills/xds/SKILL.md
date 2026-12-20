@@ -23,7 +23,7 @@ flowchart LR
         CM --> CDS[cds] --> P[priority] --> CI[xds_cluster_impl] --> OH[xds_override_host] --> WL[wrr_locality] --> EP["round_robin, ring_hash, ..."]
     end
     CI -. load .-> LRS[LrsClient] -- LRS --> MS
-    XC -. cache .-> CSDS[CsdsServer]
+    XC -. cache .-> CSDS[CsdsService]
 ```
 
 1. **`XdsClient`** keeps one ADS stream per management server: subscriptions, ACK and NACK, the cache, does-not-exist timers, reconnects.
@@ -129,17 +129,17 @@ Dropping the last watch of a resource unsubscribes it.
 
 ## Seeing what the client has (CSDS)
 
-`CsdsServer` serves the client status discovery service (gRFC A40): every subscribed resource, its version, whether it was accepted, and why it was rejected. Serve it with the other admin services (gRFC A38), next to channelz:
+`CsdsService` serves the client status discovery service (gRFC A40): every subscribed resource, its version, whether it was accepted, and why it was rejected. Serve it with the other admin services (gRFC A38), next to channelz:
 
 ```rust
 use grpc_compio::channelz::Channelz;
 use grpc_compio::server::Server;
 use grpc_compio_channelz::admin::AdminServices;
-use grpc_compio_xds::csds::CsdsServer;
+use grpc_compio_xds::csds::CsdsService;
 
 # async fn admin(client: grpc_compio_xds::client::XdsClient) -> Result<(), Box<dyn std::error::Error>> {
 AdminServices::new(&Channelz::new())
-    .add_service(CsdsServer::new([client]))
+    .add_service(CsdsService::new([client]).into_server())
     .add_to(Server::builder())
     .serve("[::1]:50052".parse()?)
     .await?;

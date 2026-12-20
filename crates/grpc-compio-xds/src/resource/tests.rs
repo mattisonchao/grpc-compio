@@ -9,10 +9,10 @@ fn type_urls_round_trip() {
         assert_eq!(ResourceType::from_type_url(t.type_url()), Some(t));
     }
     assert_eq!(ResourceType::from_type_url("type.googleapis.com/x"), None);
-    assert!(ResourceType::Listener.all_resources_required_in_sotw());
-    assert!(ResourceType::Cluster.all_resources_required_in_sotw());
-    assert!(!ResourceType::RouteConfiguration.all_resources_required_in_sotw());
-    assert!(!ResourceType::ClusterLoadAssignment.all_resources_required_in_sotw());
+    assert!(ResourceType::Listener.is_all_resources_required_in_sotw());
+    assert!(ResourceType::Cluster.is_all_resources_required_in_sotw());
+    assert!(!ResourceType::RouteConfiguration.is_all_resources_required_in_sotw());
+    assert!(!ResourceType::ClusterLoadAssignment.is_all_resources_required_in_sotw());
     assert_eq!(ResourceType::Cluster.to_string(), "CDS");
 }
 

@@ -129,7 +129,7 @@ async fn start_at(
         .initial_reconnect_backoff(Duration::from_millis(50))
         .build();
     let statuses = Rc::new(RefCell::new(Vec::new()));
-    let xds = configure(XdsServer::new(client).drain_grace(Some(Duration::from_secs(5))))
+    let xds = configure(XdsServer::new(client).drain_grace(Duration::from_secs(5)))
         .on_serving_status({
             let statuses = statuses.clone();
             move |_, status| statuses.borrow_mut().push(status.clone())

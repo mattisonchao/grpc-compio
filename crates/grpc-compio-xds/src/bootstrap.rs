@@ -133,7 +133,7 @@ impl ServerConfig {
     /// Whether resources this server stops sending are kept ([gRFC A53]).
     ///
     /// [gRFC A53]: https://github.com/grpc/proposal/blob/master/A53-xds-ignore-resource-deletion.md
-    pub fn ignore_resource_deletion(&self) -> bool {
+    pub fn is_resource_deletion_ignored(&self) -> bool {
         self.has_feature(FEATURE_IGNORE_RESOURCE_DELETION)
     }
 
@@ -141,7 +141,7 @@ impl ServerConfig {
     /// calls' authority (`auto_host_rewrite`).
     ///
     /// [gRFC A81]: https://github.com/grpc/proposal/blob/master/A81-xds-authority-rewriting.md
-    pub fn trusted_xds_server(&self) -> bool {
+    pub fn is_trusted_xds_server(&self) -> bool {
         self.has_feature(FEATURE_TRUSTED_XDS_SERVER)
     }
 }
@@ -627,11 +627,11 @@ mod tests {
         .unwrap();
         assert_eq!(b.servers.len(), 2);
         assert_eq!(b.servers[0].channel_creds, ChannelCreds::Insecure);
-        assert!(b.servers[0].ignore_resource_deletion());
+        assert!(b.servers[0].is_resource_deletion_ignored());
         assert!(b.servers[0].has_feature("xds_v3"));
-        assert!(!b.servers[1].ignore_resource_deletion());
-        assert!(!b.servers[0].trusted_xds_server());
-        assert!(b.servers[1].trusted_xds_server());
+        assert!(!b.servers[1].is_resource_deletion_ignored());
+        assert!(!b.servers[0].is_trusted_xds_server());
+        assert!(b.servers[1].is_trusted_xds_server());
         assert_eq!(b.node.id, "n1");
         assert_eq!(b.node.cluster, "c1");
         assert_eq!(

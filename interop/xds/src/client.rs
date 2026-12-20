@@ -21,7 +21,7 @@ use grpc_compio::{Request, Response, Status};
 use grpc_compio_channelz::admin::AdminServices;
 use grpc_compio_xds::bootstrap::Bootstrap;
 use grpc_compio_xds::client::XdsClient;
-use grpc_compio_xds::csds::CsdsServer;
+use grpc_compio_xds::csds::CsdsService;
 use grpc_compio_xds::lb::LoadStore;
 use grpc_compio_xds::lrs::LrsClient;
 use grpc_compio_xds::resolver::XdsResolver;
@@ -183,7 +183,7 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
         // As the other implementations' clients: the admin services (channelz
         // and CSDS) on the stats port too.
         AdminServices::new(&Channelz::new())
-            .add_service(CsdsServer::new([client.clone()]))
+            .add_service(CsdsService::new([client.clone()]).into_server())
             .add_to(Server::builder())
             .add_service(LoadBalancerStatsServiceServer::new(StatsService(
                 stats.clone(),
