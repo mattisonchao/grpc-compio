@@ -376,10 +376,9 @@ fn the_policy_timer_and_load_reports_reach_the_policy() {
 // Snapshots.
 
 fn args<'a>(metadata: &'a MetadataMap) -> PickArgs<'a> {
-    thread_local! {
-        static NONE: &'static http::Extensions = Box::leak(Box::new(http::Extensions::new()));
-    }
-    PickArgs::new("/a/b", metadata, NONE.with(|e| *e))
+    static NONE: std::sync::LazyLock<http::Extensions> =
+        std::sync::LazyLock::new(http::Extensions::new);
+    PickArgs::new("/a/b", metadata, &NONE)
 }
 
 /// A ready snapshot over handles `ids`, round_robin-style.
