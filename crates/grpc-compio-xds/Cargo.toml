@@ -38,6 +38,7 @@ tracing.workspace = true
 grpc-compio-channelz.workspace = true
 rcgen.workspace = true
 grpc-compio-health = { workspace = true, features = ["default"] }
+tokio = { workspace = true, features = ["io-util"] }
 
 [build-dependencies]
 grpc-compio-build.workspace = true
