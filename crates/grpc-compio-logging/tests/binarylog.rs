@@ -14,7 +14,6 @@ use grpc_compio::client::{Channel, Grpc as Client};
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, rt};
-use grpc_compio_logging::LoggedChannel;
 use grpc_compio_logging::binarylog::pb::grpc_log_entry::{EventType, Logger, Payload};
 use grpc_compio_logging::binarylog::pb::{GrpcLogEntry, Metadata, address};
 use grpc_compio_logging::binarylog::{BinaryLog, FileSink, Filter, Sink, read_entries};
@@ -63,13 +62,15 @@ fn filter(s: &str) -> Filter {
 }
 
 /// A server and a client each logging into memory with `filter`.
-async fn setup(filter_spec: &str) -> (Running, Client<LoggedChannel<Channel>>, Memory, Memory) {
+async fn setup(filter_spec: &str) -> (Running, Client<Channel>, Memory, Memory) {
     let server_log = Memory::default();
     let client_log = Memory::default();
     let server =
         start(Server::builder().observer(BinaryLog::new(filter(filter_spec), server_log.clone())))
             .await;
-    let channel = BinaryLog::new(filter(filter_spec), client_log.clone()).channel(server.channel());
+    let channel = server
+        .channel()
+        .observer(BinaryLog::new(filter(filter_spec), client_log.clone()));
     (server, Client::new(channel), server_log, client_log)
 }
 
@@ -148,7 +149,7 @@ fn unary_on_both_sides() {
                 _ => assert!(entries.iter().all(|e| e.peer.is_none())),
             }
         }
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -185,7 +186,7 @@ fn error_is_a_trailer_with_its_status() {
             assert_eq!(trailer.status_message, "nothing here");
             assert_eq!(keys(&trailer.metadata), ["x-trail"], "{logger:?}");
         }
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -236,7 +237,7 @@ fn bidi_streaming() {
                 "{k:?}"
             );
         }
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -262,7 +263,7 @@ fn cancel_ends_both_sides() {
             assert_eq!(*k.last().unwrap(), EventType::Cancel, "{logger:?}: {k:?}");
             assert!(!k.contains(&EventType::ServerTrailer), "{k:?}");
         }
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -303,7 +304,7 @@ fn filter_picks_methods_and_truncates() {
                 }
             }
         }
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }

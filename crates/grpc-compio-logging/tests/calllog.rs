@@ -13,7 +13,6 @@ use grpc_compio::client::{Channel, Grpc as Client};
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, rt};
-use grpc_compio_logging::LoggedChannel;
 use grpc_compio_logging::calllog::{CallLog, Config, EventKind, Events, LogEntry, Logger, Rule};
 
 #[derive(Clone, Default)]
@@ -44,12 +43,14 @@ fn pattern(s: &str) -> grpc_compio_logging::calllog::MethodPattern {
     s.parse().unwrap()
 }
 
-async fn setup(config: Config) -> (Running, Client<LoggedChannel<Channel>>, Memory, Memory) {
+async fn setup(config: Config) -> (Running, Client<Channel>, Memory, Memory) {
     let server_log = Memory::default();
     let client_log = Memory::default();
     let server =
         start(Server::builder().observer(CallLog::new(config.clone(), server_log.sink()))).await;
-    let channel = CallLog::new(config, client_log.sink()).channel(server.channel());
+    let channel = server
+        .channel()
+        .observer(CallLog::new(config, client_log.sink()));
     (server, Client::new(channel), server_log, client_log)
 }
 
@@ -110,7 +111,7 @@ fn every_event_with_payloads() {
             assert_eq!(json["methodName"], "Echo");
             assert_eq!(json["payload"]["metadata"]["x-tag"], "abc");
         }
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -179,7 +180,7 @@ fn rules_pick_methods_events_and_limits() {
         assert_eq!(message.payload.message_length, Some(bytes(300).len()));
         assert_eq!(message.payload.message.as_ref().unwrap().len(), 1);
         assert!(message.payload_truncated);
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -205,7 +206,7 @@ fn cancel_ends_both_sides() {
             assert!(!k.contains(&EventKind::ServerTrailer), "{k:?}");
             assert_eq!(entries.last().unwrap().to_json()["type"], "CANCEL");
         }
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }
@@ -376,7 +377,7 @@ fn json_names_follow_the_binary_log_schema() {
         ] {
             assert!(seen_types.contains(kind), "no {kind} entry: {seen_types:?}");
         }
-        c.inner().inner().close();
+        c.inner().close();
         server.shutdown().await;
     });
 }

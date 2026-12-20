@@ -295,7 +295,6 @@ impl core::fmt::Display for grpc_compio_logging::binarylog::ReadError
 pub fn grpc_compio_logging::binarylog::ReadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio_logging::binarylog::BinaryLog
 impl grpc_compio_logging::binarylog::BinaryLog
-pub fn grpc_compio_logging::binarylog::BinaryLog::channel<S: grpc_compio::client::GrpcService>(&self, S) -> grpc_compio_logging::LoggedChannel<S>
 pub fn grpc_compio_logging::binarylog::BinaryLog::filter(&self) -> &grpc_compio_logging::binarylog::Filter
 pub fn grpc_compio_logging::binarylog::BinaryLog::new(grpc_compio_logging::binarylog::Filter, impl grpc_compio_logging::binarylog::Sink) -> Self
 impl core::clone::Clone for grpc_compio_logging::binarylog::BinaryLog
@@ -425,7 +424,6 @@ impl core::marker::Copy for grpc_compio_logging::calllog::Logger
 impl core::marker::StructuralPartialEq for grpc_compio_logging::calllog::Logger
 pub struct grpc_compio_logging::calllog::CallLog
 impl grpc_compio_logging::calllog::CallLog
-pub fn grpc_compio_logging::calllog::CallLog::channel<S: grpc_compio::client::GrpcService>(&self, S) -> grpc_compio_logging::LoggedChannel<S>
 pub fn grpc_compio_logging::calllog::CallLog::config(&self) -> &grpc_compio_logging::calllog::Config
 pub fn grpc_compio_logging::calllog::CallLog::new(grpc_compio_logging::calllog::Config, impl grpc_compio_logging::calllog::Sink) -> Self
 impl core::clone::Clone for grpc_compio_logging::calllog::CallLog
@@ -565,12 +563,4 @@ pub fn grpc_compio_logging::LogSpan::on_request_end(&self)
 pub fn grpc_compio_logging::LogSpan::on_request_message(&self, &[u8])
 pub fn grpc_compio_logging::LogSpan::on_response_headers(&self, &grpc_compio::metadata::map::MetadataMap)
 pub fn grpc_compio_logging::LogSpan::on_response_message(&self, &[u8])
-pub struct grpc_compio_logging::LoggedChannel<S>
-impl<S> grpc_compio_logging::LoggedChannel<S>
-pub fn grpc_compio_logging::LoggedChannel<S>::inner(&self) -> &S
-impl<S: core::clone::Clone> core::clone::Clone for grpc_compio_logging::LoggedChannel<S>
-pub fn grpc_compio_logging::LoggedChannel<S>::clone(&self) -> Self
-impl<S: core::fmt::Debug> core::fmt::Debug for grpc_compio_logging::LoggedChannel<S>
-pub fn grpc_compio_logging::LoggedChannel<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio_logging::LoggedChannel<S>
-pub async fn grpc_compio_logging::LoggedChannel<S>::call(&self, &str, grpc_compio::request::Request<()>, usize) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
+pub fn grpc_compio_logging::LogSpan::on_response_trailers(&self, &grpc_compio::metadata::map::MetadataMap)

@@ -2,20 +2,19 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use grpc_compio::client::GrpcService;
 use grpc_compio::service::{CallInfo, CallObserver};
 use grpc_compio::{Code, Status};
 
 use super::config::{Config, EventKind, Events};
 use super::{LogEntry, Logger, Payload, Sink};
-use crate::capture::{self, CallRecord, Event, LogSpan, LoggedChannel, Recorder, Side};
+use crate::capture::{self, CallRecord, Event, LogSpan, Recorder, Side};
 
 /// A call log: logs the calls and events its [`Config`] picks into its
 /// [`Sink`].
 ///
-/// Use it as a server's observer for the calls the server serves, and
-/// wrap channels with [`channel`](CallLog::channel) for the calls made on
-/// them. Cheap to clone (an `Rc`) and `!Send`: build one per core.
+/// Use it as an observer: on a server for the calls it serves, and on a
+/// channel ([`Channel::observer`](grpc_compio::client::Channel::observer))
+/// for the calls made on it. Cheap to clone (an `Rc`) and `!Send`: build one per core.
 #[derive(Clone)]
 pub struct CallLog {
     pub(super) inner: Rc<Inner>,
@@ -49,15 +48,11 @@ impl CallLog {
     pub fn config(&self) -> &Config {
         &self.inner.config
     }
-
-    /// Wraps `channel` (or any [`GrpcService`]) so the calls made on it
-    /// are logged by the client rules.
-    pub fn channel<S: GrpcService>(&self, channel: S) -> LoggedChannel<S> {
-        LoggedChannel::new(channel, self.inner.clone())
-    }
 }
 
-/// Logs the calls a server serves, by the server rules.
+/// Logs the calls a server serves by the server rules, and the calls a
+/// channel makes by the client rules: set it with `Server::observer` or
+/// `Channel::observer`.
 impl CallObserver for CallLog {
     type Span = LogSpan;
 

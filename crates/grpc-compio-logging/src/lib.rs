@@ -10,7 +10,8 @@
 //!
 //! Both see calls on both sides: as a server's observer
 //! ([`Server::observer`](grpc_compio::server::Server::observer)), and
-//! through a [`LoggedChannel`] wrapping a client's channel. A call is
+//! as a channel's observer
+//! ([`Channel::observer`](grpc_compio::client::Channel::observer)). A call is
 //! logged as a sequence of events: the client header, client messages,
 //! the half-close, the server header, server messages, and the trailer
 //! with the status, or a cancel. When nothing is logged, a server or
@@ -24,4 +25,4 @@ pub mod binarylog;
 pub mod calllog;
 mod capture;
 
-pub use capture::{LogSpan, LoggedChannel};
+pub use capture::LogSpan;

@@ -140,7 +140,7 @@ let channel = Endpoint::from_static("http://[::1]:50051").channelz(&channelz).co
 
 ## Binary logs and call logs
 
-`grpc-compio-logging` logs each call as events: client header, client messages, half-close, server header, server messages, then a trailer (with the status), or a cancel. Both loggers work as a server observer and as a channel wrapper.
+`grpc-compio-logging` logs each call as events: client header, client messages, half-close, server header, server messages, then a trailer (with the status), or a cancel. Both loggers are observers, on a server or on a channel.
 
 **Binary logs** (gRFC A16) write `grpc.binarylog.v1.GrpcLogEntry` records, picked by the `GRPC_BINARY_LOG_FILTER` syntax:
 
@@ -151,7 +151,7 @@ let sink = FileSink::create("/var/log/grpc.binlog")?; // clones share the file a
 let filter = Filter::from_env()?.unwrap_or_default(); // GRPC_BINARY_LOG_FILTER
 let log = BinaryLog::new(filter, sink.clone());       // per core
 let server = Server::builder().observer(log.clone());
-let client = GreeterClient::new(log.channel(channel));
+let client = GreeterClient::new(channel.observer(log.clone()));
 ```
 
 | Filter | Logs |

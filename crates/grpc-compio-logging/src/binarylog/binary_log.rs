@@ -5,7 +5,6 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use grpc_compio::Status;
-use grpc_compio::client::GrpcService;
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::service::{CallInfo, CallObserver};
 
@@ -15,7 +14,7 @@ use super::pb::{
     Address, ClientHeader, GrpcLogEntry, Message, Metadata, MetadataEntry, ServerHeader, Trailer,
 };
 use super::sink::Sink;
-use crate::capture::{self, CallRecord, Event, LogSpan, LoggedChannel, Recorder, Side};
+use crate::capture::{self, CallRecord, Event, LogSpan, Recorder, Side};
 
 /// A binary log: logs the calls its [`Filter`] picks into its [`Sink`].
 ///
@@ -55,15 +54,10 @@ impl BinaryLog {
     pub fn filter(&self) -> &Filter {
         &self.inner.filter
     }
-
-    /// Wraps `channel` (or any [`GrpcService`]) so the calls made on it
-    /// are logged, as the client sees them.
-    pub fn channel<S: GrpcService>(&self, channel: S) -> LoggedChannel<S> {
-        LoggedChannel::new(channel, self.inner.clone())
-    }
 }
 
-/// Logs the calls a server serves, as the server sees them.
+/// Logs the calls a server serves or a channel makes, as that side sees
+/// them: set it with `Server::observer` or `Channel::observer`.
 impl CallObserver for BinaryLog {
     type Span = LogSpan;
 

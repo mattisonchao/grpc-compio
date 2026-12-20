@@ -2,9 +2,8 @@
 //! each event of the calls a filter picks.
 //!
 //! A [`BinaryLog`] holds a [`Filter`] (the `GRPC_BINARY_LOG_FILTER`
-//! syntax) and a [`Sink`]. Use it as a server's observer to log the calls
-//! the server serves, and wrap channels with [`BinaryLog::channel`] to log
-//! the calls made on them:
+//! syntax) and a [`Sink`]. Use it as an observer: on a server to log the
+//! calls it serves, and on a channel to log the calls made on it:
 //!
 //! ```no_run
 //! use grpc_compio::client::{Endpoint, Grpc};
@@ -16,8 +15,10 @@
 //! let log = BinaryLog::new(filter, sink);
 //!
 //! let server = Server::builder().observer(log.clone());
-//! let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy();
-//! let client = Grpc::new(log.channel(channel));
+//! let channel = Endpoint::from_static("http://[::1]:50051")
+//!     .connect_lazy()
+//!     .observer(log.clone());
+//! let client = Grpc::new(channel);
 //! ```
 //!
 //! Each call gets these entries, numbered from 1 by

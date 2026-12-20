@@ -16,7 +16,8 @@ let filter = Filter::from_env()?.unwrap_or_default(); // GRPC_BINARY_LOG_FILTER
 // On each core:
 let log = BinaryLog::new(filter, sink.clone());
 let server = Server::builder().observer(log.clone()); // the server's calls
-let client = GreeterClient::new(log.channel(channel)); // a client's calls
+let channel = channel.observer(log.clone());           // a client's calls
+let client = GreeterClient::new(channel);
 ```
 
 Structured call logs work the same way with `calllog::CallLog`, configured with
