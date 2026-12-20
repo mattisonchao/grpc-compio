@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
 
+use super::experiments::Experiments;
 use super::metadata::{self, Metadata};
 use super::{DecodeContext, VResult, ValidationError, bail, decode_msg, per_million};
 use crate::pb::envoy::config::core::v3 as core_pb;
@@ -104,14 +105,17 @@ pub struct DropOverload {
 
 pub(crate) fn decode(
     bytes: &[u8],
-    _ctx: &DecodeContext,
+    ctx: &DecodeContext,
 ) -> VResult<(String, VResult<ClusterLoadAssignment>)> {
     let cla: endpoint_pb::ClusterLoadAssignment = decode_msg(bytes, "ClusterLoadAssignment")?;
     let name = cla.cluster_name.clone();
-    Ok((name, validate(cla)))
+    Ok((name, validate(cla, ctx)))
 }
 
-fn validate(cla: endpoint_pb::ClusterLoadAssignment) -> VResult<ClusterLoadAssignment> {
+fn validate(
+    cla: endpoint_pb::ClusterLoadAssignment,
+    ctx: &DecodeContext,
+) -> VResult<ClusterLoadAssignment> {
     let mut by_priority: Vec<Vec<LocalityEndpoints>> = Vec::new();
     let mut seen_addresses = HashSet::new();
     for (i, l) in cla.endpoints.iter().enumerate() {
@@ -133,7 +137,7 @@ fn validate(cla: endpoint_pb::ClusterLoadAssignment) -> VResult<ClusterLoadAssig
         let mut endpoints = Vec::with_capacity(l.lb_endpoints.len());
         let mut total: u64 = 0;
         for (j, e) in l.lb_endpoints.iter().enumerate() {
-            let ep = validate_endpoint(e, &mut seen_addresses)
+            let ep = validate_endpoint(e, &mut seen_addresses, &ctx.experiments)
                 .map_err(|e| at(e.at(format!("lb_endpoints[{j}]"))))?;
             total += u64::from(ep.weight);
             endpoints.push(ep);
@@ -157,7 +161,12 @@ fn validate(cla: endpoint_pb::ClusterLoadAssignment) -> VResult<ClusterLoadAssig
                 "duplicate locality {locality:?} in priority {p}"
             ))));
         }
-        let metadata = metadata::parse(l.metadata.as_ref()).map_err(|e| at(e.at("metadata")))?;
+        // C++ reads locality metadata only for HTTP CONNECT.
+        let metadata = match ctx.experiments.http_connect {
+            true => metadata::parse(l.metadata.as_ref(), &ctx.experiments)
+                .map_err(|e| at(e.at("metadata")))?,
+            false => Metadata::new(),
+        };
         by_priority[p].push(LocalityEndpoints {
             locality,
             weight,
@@ -199,6 +208,7 @@ fn validate(cla: endpoint_pb::ClusterLoadAssignment) -> VResult<ClusterLoadAssig
 fn validate_endpoint(
     e: &endpoint_pb::LbEndpoint,
     seen: &mut HashSet<SocketAddr>,
+    experiments: &Experiments,
 ) -> VResult<Endpoint> {
     use endpoint_pb::lb_endpoint::HostIdentifier;
     let ep = match &e.host_identifier {
@@ -236,7 +246,8 @@ fn validate_endpoint(
         health,
         weight,
         hostname: ep.hostname.clone(),
-        metadata: metadata::parse(e.metadata.as_ref()).map_err(|e| e.at("metadata"))?,
+        metadata: metadata::parse(e.metadata.as_ref(), experiments)
+            .map_err(|e| e.at("metadata"))?,
     })
 }
 
@@ -328,7 +339,11 @@ pub(crate) mod tests {
 
     fn check(c: endpoint_pb::ClusterLoadAssignment) -> VResult<ClusterLoadAssignment> {
         let bytes = prost::Message::encode_to_vec(&c);
-        let (name, r) = decode(&bytes, &DecodeContext::default()).unwrap();
+        let ctx = DecodeContext {
+            experiments: Experiments::all(),
+            ..DecodeContext::default()
+        };
+        let (name, r) = decode(&bytes, &ctx).unwrap();
         assert_eq!(name, c.cluster_name);
         r
     }
@@ -336,6 +351,32 @@ pub(crate) mod tests {
     fn check_err(c: endpoint_pb::ClusterLoadAssignment, want: &str) {
         let err = check(c).unwrap_err();
         assert!(err.message().contains(want), "got {err}, want {want:?}");
+    }
+
+    #[test]
+    fn locality_metadata_and_addresses_need_http_connect() {
+        // Without GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT, C++ reads no locality
+        // metadata, and `Address` isn't a registered type.
+        let address = || core_pb::Metadata {
+            typed_filter_metadata: [(
+                "proxy".to_owned(),
+                crate::resource::testutil::any(
+                    "envoy.config.core.v3.Address",
+                    &sock("10.9.0.1", 3128),
+                ),
+            )]
+            .into(),
+            ..Default::default()
+        };
+        let mut e = lb_endpoint("10.0.0.1", 1);
+        e.metadata = Some(address());
+        let mut l = locality("a", 0, 1, vec![e]);
+        l.metadata = Some(address());
+        let bytes = prost::Message::encode_to_vec(&cla("c", vec![l]));
+        let (_, r) = decode(&bytes, &DecodeContext::default()).unwrap();
+        let parsed = r.unwrap();
+        assert!(parsed.priorities[0][0].metadata.is_empty());
+        assert!(parsed.priorities[0][0].endpoints[0].metadata.is_empty());
     }
 
     /// gRFC A86: endpoints and localities carry their metadata.

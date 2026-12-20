@@ -10,6 +10,7 @@ use super::metrics::RecorderSetting;
 use super::{Inner, XdsClient, node_pb};
 use crate::bootstrap::Bootstrap;
 use crate::resource::DecodeContext;
+use crate::resource::experiments::Experiments;
 
 /// Settings for an [`XdsClient`].
 #[derive(Debug, Clone)]
@@ -18,6 +19,9 @@ pub struct XdsClientBuilder {
     pub(super) does_not_exist_timeout: Duration,
     pub(super) initial_backoff: Duration,
     pub(super) metrics: Option<RecorderSetting>,
+    /// The C++ experiment guards, when set instead of read from the
+    /// environment (tests).
+    pub(super) experiments: Option<Experiments>,
 }
 
 impl XdsClientBuilder {
@@ -59,6 +63,13 @@ impl XdsClientBuilder {
         self
     }
 
+    /// Sets the C++ experiment guards instead of reading the environment.
+    #[cfg(test)]
+    pub(crate) fn experiments(mut self, experiments: Experiments) -> Self {
+        self.experiments = Some(experiments);
+        self
+    }
+
     /// Builds the client. No connection is made until the first watch.
     pub fn build(self) -> XdsClient {
         let metrics = match &self.metrics {
@@ -77,7 +88,7 @@ impl XdsClientBuilder {
                         .cloned()
                         .collect(),
                     trusted_xds_server: false,
-                    experiments: crate::resource::experiments::Experiments::from_env(),
+                    experiments: self.experiments.unwrap_or_else(Experiments::from_env),
                 },
                 bootstrap: self.bootstrap,
                 does_not_exist_timeout: self.does_not_exist_timeout,

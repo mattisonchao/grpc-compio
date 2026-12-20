@@ -255,7 +255,8 @@ fn validate(c: cluster_pb::Cluster, ctx: &DecodeContext) -> VResult<Cluster> {
         Some(ts) => transport_socket(ts, ctx).map_err(|e| e.at("transport_socket"))?,
         None => (None, false),
     };
-    let metadata = metadata::parse(c.metadata.as_ref()).map_err(|e| e.at("metadata"))?;
+    let metadata =
+        metadata::parse(c.metadata.as_ref(), &ctx.experiments).map_err(|e| e.at("metadata"))?;
 
     let lrs_to_self = match &c.lrs_server {
         None => false,
@@ -608,6 +609,9 @@ fn transport_socket(
     use crate::pb::envoy::config::core::v3::transport_socket::ConfigType;
     if let Some(ConfigType::TypedConfig(any)) = &ts.config_type
         && type_name(&any.type_url) == HTTP_11_PROXY_TYPE
+        // Behind GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT, as in C++; without it
+        // the wrapper is an unsupported transport socket.
+        && ctx.experiments.http_connect
     {
         let wrapper: http_11_pb::Http11ProxyUpstreamTransport =
             decode_msg(&any.value, "Http11ProxyUpstreamTransport")?;
@@ -752,7 +756,7 @@ pub(crate) mod tests {
         DecodeContext {
             certificate_providers: ["roots".to_owned(), "id".to_owned()].into(),
             trusted_xds_server: false,
-            ..Default::default()
+            experiments: crate::resource::experiments::Experiments::all(),
         }
     }
 
@@ -1275,6 +1279,26 @@ pub(crate) mod tests {
 
     /// gRFC A86: `Http11ProxyUpstreamTransport` turns on HTTP CONNECT, and
     /// its own transport socket is read as the cluster's would be.
+    #[test]
+    fn http_connect_needs_its_guard() {
+        // Without GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT the wrapper is an
+        // unsupported transport socket, as in C++.
+        let mut c = eds_cluster("c", "");
+        c.transport_socket = Some(core_pb::TransportSocket {
+            name: "envoy.transport_sockets.http_11_proxy".into(),
+            config_type: Some(core_pb::transport_socket::ConfigType::TypedConfig(any(
+                HTTP_11_PROXY_TYPE,
+                &http_11_pb::Http11ProxyUpstreamTransport::default(),
+            ))),
+        });
+        let (_, r) = decode(&c.encode_to_vec(), &DecodeContext::default()).unwrap();
+        let err = r.unwrap_err();
+        assert!(
+            err.message().contains("unsupported transport socket"),
+            "{err}"
+        );
+    }
+
     #[test]
     fn http_connect_wraps_the_transport_socket() {
         fn wrapped(inner: Option<core_pb::TransportSocket>) -> cluster_pb::Cluster {

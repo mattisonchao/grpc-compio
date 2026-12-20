@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 
+use super::experiments::Experiments;
 use super::{VResult, ValidationError, bail, decode_msg, struct_json, type_name};
 use crate::pb::envoy::config::core::v3 as core_pb;
 
@@ -30,8 +31,11 @@ pub enum MetadataValue {
 /// Parses `metadata` as A83 says: each `typed_filter_metadata` value of a
 /// registered type, which must be valid; values of other types are
 /// ignored. Then each `filter_metadata` value whose key isn't taken yet,
-/// as JSON.
-pub(crate) fn parse(metadata: Option<&core_pb::Metadata>) -> VResult<Metadata> {
+/// as JSON. `Address` is registered only with HTTP CONNECT on.
+pub(crate) fn parse(
+    metadata: Option<&core_pb::Metadata>,
+    experiments: &Experiments,
+) -> VResult<Metadata> {
     let mut parsed = Metadata::new();
     let Some(metadata) = metadata else {
         return Ok(parsed);
@@ -39,7 +43,10 @@ pub(crate) fn parse(metadata: Option<&core_pb::Metadata>) -> VResult<Metadata> {
     for (key, any) in &metadata.typed_filter_metadata {
         let at = |e: ValidationError| e.at(format!("typed_filter_metadata[{key:?}]"));
         let value = match type_name(&any.type_url) {
-            ADDRESS_TYPE => MetadataValue::Address(address(&any.value).map_err(at)?),
+            // Registered only with GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT, as in C++.
+            ADDRESS_TYPE if experiments.http_connect => {
+                MetadataValue::Address(address(&any.value).map_err(at)?)
+            }
             _ => continue,
         };
         parsed.insert(key.clone(), value);

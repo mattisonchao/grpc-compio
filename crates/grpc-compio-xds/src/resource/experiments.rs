@@ -11,6 +11,12 @@ pub(crate) struct Experiments {
     /// `audit_logging_options` (gRFC A59). C++'s
     /// `xds_http_rbac_filter.cc` ignores them without it.
     pub(crate) rbac_audit_logging: bool,
+    /// `GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT`: HTTP CONNECT through a proxy
+    /// (gRFC A86): the `Http11ProxyUpstreamTransport` transport socket,
+    /// `Address` metadata and locality metadata, as C++ gates them in
+    /// `xds_cluster_parser.cc`, `xds_endpoint_parser.cc` and
+    /// `xds_metadata_parser.cc`.
+    pub(crate) http_connect: bool,
 }
 
 impl Experiments {
@@ -19,6 +25,7 @@ impl Experiments {
     pub(crate) fn all() -> Self {
         Experiments {
             rbac_audit_logging: true,
+            http_connect: true,
         }
     }
 
@@ -31,6 +38,7 @@ impl Experiments {
         let on = |name: &str| enabled(var(name).as_deref(), false);
         Experiments {
             rbac_audit_logging: on("GRPC_EXPERIMENTAL_XDS_RBAC_AUDIT_LOGGING"),
+            http_connect: on("GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT"),
         }
     }
 }

@@ -79,6 +79,7 @@ impl XdsClient {
             does_not_exist_timeout: DEFAULT_DOES_NOT_EXIST_TIMEOUT,
             initial_backoff: BackoffConfig::default().initial,
             metrics: None,
+            experiments: None,
         }
     }
 

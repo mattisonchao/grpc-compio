@@ -461,6 +461,9 @@ pub(crate) fn client_builder_with_features(
     XdsClient::builder(bootstrap)
         .does_not_exist_timeout(DNE)
         .initial_reconnect_backoff(Duration::from_millis(50))
+        // Every guarded feature on; tests of a guard being off build
+        // their own context.
+        .experiments(crate::resource::experiments::Experiments::all())
 }
 
 /// What a [`Gate`] does with connections.

@@ -100,7 +100,7 @@ Federation (gRFC A47) adds `authorities`: `xds://authority/service` targets and 
 
 Clusters with an `UpstreamTlsContext` get TLS from the bootstrap's `certificate_providers` (gRFC A29) once the resolver is built with `XdsResolver::new(&client, target)?.xds_credentials(true)`. Without it, endpoints use the channel's own TLS or plaintext: the fallback credentials.
 
-A cluster whose transport socket is an `Http11ProxyUpstreamTransport` (gRFC A86) reaches each endpoint that has an `envoy.config.core.v3.Address` under `envoy.http11_proxy_transport_socket.proxy_address` in its EDS metadata (or its locality's) through that HTTP proxy, with `CONNECT` to the endpoint's address. This works with or without xDS credentials; an `UpstreamTlsContext` inside the wrapper is read as above. Endpoints without a proxy address connect directly.
+A cluster whose transport socket is an `Http11ProxyUpstreamTransport` (gRFC A86) reaches each endpoint that has an `envoy.config.core.v3.Address` under `envoy.http11_proxy_transport_socket.proxy_address` in its EDS metadata (or its locality's) through that HTTP proxy, with `CONNECT` to the endpoint's address. This works with or without xDS credentials; an `UpstreamTlsContext` inside the wrapper is read as above. Endpoints without a proxy address connect directly. As in gRPC C++, this needs `GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT=true`; without it the wrapper is an unsupported transport socket (NACK).
 
 A resource the client can't use is rejected as a whole: the management server gets a NACK naming the field, and the last good version stays in use.
 

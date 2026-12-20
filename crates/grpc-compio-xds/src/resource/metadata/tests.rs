@@ -51,7 +51,7 @@ fn typed_values_win_over_json_ones() {
         ]
         .into(),
     };
-    let parsed = parse(Some(&metadata)).unwrap();
+    let parsed = parse(Some(&metadata), &Experiments::all()).unwrap();
     assert_eq!(
         parsed,
         Metadata::from([
@@ -69,7 +69,7 @@ fn typed_values_win_over_json_ones() {
             ),
         ])
     );
-    assert!(parse(None).unwrap().is_empty());
+    assert!(parse(None, &Experiments::all()).unwrap().is_empty());
 }
 
 #[test]
@@ -79,7 +79,9 @@ fn invalid_addresses_are_refused() {
             typed_filter_metadata: [("k".to_owned(), value)].into(),
             ..Default::default()
         };
-        parse(Some(&metadata)).unwrap_err().to_string()
+        parse(Some(&metadata), &Experiments::all())
+            .unwrap_err()
+            .to_string()
     };
     let named = Some(core_pb::socket_address::PortSpecifier::NamedPort(
         "http".into(),
@@ -106,4 +108,25 @@ fn invalid_addresses_are_refused() {
         value: vec![0xff],
     };
     assert!(refused(garbage).contains("cannot decode Address"));
+}
+
+/// Without GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT, `Address` isn't a registered
+/// type: it is ignored, and the `filter_metadata` value of the key is used.
+#[test]
+fn addresses_need_http_connect() {
+    let metadata = core_pb::Metadata {
+        typed_filter_metadata: [(
+            "proxy".to_owned(),
+            any(ADDRESS_TYPE, &core_pb::Address::default()),
+        )]
+        .into(),
+        filter_metadata: [("proxy".to_owned(), json_struct("k", "v"))].into(),
+    };
+    assert_eq!(
+        parse(Some(&metadata), &Experiments::default()).unwrap(),
+        Metadata::from([(
+            "proxy".to_owned(),
+            MetadataValue::Json(serde_json::json!({"k": "v"}))
+        )])
+    );
 }
