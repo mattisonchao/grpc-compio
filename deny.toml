@@ -70,6 +70,7 @@ skip = [
     { crate = "rand@0.9", reason = "opentelemetry_sdk (grpc-compio-otel) is on rand 0.9" },
     { crate = "rand_core@0.9", reason = "rand 0.9, through opentelemetry_sdk (grpc-compio-otel)" },
     { crate = "syn@2", reason = "asn1-rs-derive (x509-parser) and other proc macros are on syn 2" },
+    { crate = "synstructure@0.13", reason = "asn1-rs-derive (x509-parser) is on 0.13; yoke-derive (icu, through hickory-proto's idna, the dns-records feature) is on 0.14" },
     { crate = "hashbrown@0.15", reason = "petgraph, through prost-build (build time only)" },
     { crate = "prettyplease@0.2", reason = "tonic-build, in the unpublished benches only" },
     { crate = "base64@0.22", reason = "tonic, in the unpublished benches only" },
