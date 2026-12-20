@@ -25,8 +25,10 @@ pub struct LoadReport {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Update {
-    /// The endpoints, without repeated ids, or why resolution failed. On an
-    /// error a policy keeps using the endpoints it has.
+    /// The endpoints, or why resolution failed. An id appears once per
+    /// path: one subchannel may be at several paths (two xDS clusters with
+    /// one backend address, #135), never twice at one. On an error a policy
+    /// keeps using the endpoints it has.
     pub endpoints: Result<Vec<EndpointState>, Status>,
     /// The policy's config. Its [`LbConfig::name`] is the policy's own: a
     /// parent builds a new child when a child's policy changes.
