@@ -31,6 +31,8 @@ pub use custom::CompioIo;
 pub use custom::{AsyncRead, AsyncWrite, ReadBuf};
 pub use error::Error;
 pub use handshake::{BoxedIo, Handshaken};
+#[cfg(feature = "http3")]
+pub use http3::CongestionControl;
 /// The rustls grpc-compio's TLS is built on, for configs made with
 /// [`ServerTlsConfig::from_rustls`] and [`ClientTlsConfig::from_rustls`]:
 /// build them with this version.

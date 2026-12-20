@@ -462,3 +462,26 @@ fn a_connection_the_server_closes_with_an_error_ends() {
         "{events:?}"
     );
 }
+
+#[test]
+fn the_default_keep_alive_keeps_a_connection_inside_its_idle_timeout() {
+    let secs = Duration::from_secs;
+    assert_eq!(default_keep_alive(Some(secs(30))), secs(15));
+    assert_eq!(
+        default_keep_alive(Some(secs(10))),
+        secs(5),
+        "half the timeout"
+    );
+    assert_eq!(default_keep_alive(Some(secs(600))), secs(15));
+    assert_eq!(default_keep_alive(None), secs(15), "no timeout");
+    assert_eq!(
+        default_keep_alive(Some(Duration::ZERO)),
+        secs(15),
+        "zero is none"
+    );
+    assert_eq!(
+        default_keep_alive(Some(Duration::from_micros(1))),
+        Duration::from_millis(1),
+        "never a busy loop"
+    );
+}

@@ -53,6 +53,18 @@ const CLOSE_GRACE: Duration = Duration::from_secs(1);
 /// timeout.
 const DEFAULT_KEEP_ALIVE: Duration = Duration::from_secs(15);
 
+/// The keep-alive when the endpoint sets none: every 15 s, or half the
+/// idle timeout if that is shorter, so a quiet connection stays open.
+fn default_keep_alive(idle_timeout: Option<Duration>) -> Duration {
+    match idle_timeout {
+        // Zero, as QUIC reads it, is no idle timeout.
+        Some(idle) if !idle.is_zero() => DEFAULT_KEEP_ALIVE
+            .min(idle / 2)
+            .max(Duration::from_millis(1)),
+        _ => DEFAULT_KEEP_ALIVE,
+    }
+}
+
 fn unavailable(message: String) -> Status {
     Status::unavailable(format!("connection error: desc = \"transport: {message}\""))
 }
@@ -88,11 +100,14 @@ pub(crate) async fn connect(
     transport
         .stream_receive_window(VarInt::from_u32(endpoint.stream_window()))
         .receive_window(VarInt::from_u32(endpoint.connection_window()));
-    // QUIC closes a connection that is quiet for its idle timeout (30 s by
-    // default), which would end quiet calls: ping often enough to keep it.
-    let keep_alive = endpoint
-        .keep_alive()
-        .map_or(DEFAULT_KEEP_ALIVE, |keep_alive| keep_alive.interval);
+    let quic = endpoint.http3_quic();
+    quic.apply(&mut transport);
+    // QUIC closes a connection that is quiet for its idle timeout, which
+    // would end quiet calls: ping often enough to keep it.
+    let keep_alive = endpoint.keep_alive().map_or_else(
+        || default_keep_alive(quic.idle_timeout),
+        |keep_alive| keep_alive.interval,
+    );
     // quinn arms its own timer for it: keep it within what timers take.
     transport.keep_alive_interval(Some(keep_alive.min(crate::util::LONGEST_TIMER)));
     let mut config = ClientConfig::new(Arc::new(crypto));

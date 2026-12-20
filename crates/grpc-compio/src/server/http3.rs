@@ -410,6 +410,7 @@ fn quic_config(config: &Config) -> Result<ServerConfig, Error> {
         // quinn arms its own timer for it: keep it within what timers take.
         transport.keep_alive_interval(Some(interval.min(crate::util::LONGEST_TIMER)));
     }
+    config.http3_quic.apply(&mut transport);
     let mut quic = ServerConfig::with_crypto(Arc::new(crypto));
     quic.transport_config(Arc::new(transport));
     Ok(quic)

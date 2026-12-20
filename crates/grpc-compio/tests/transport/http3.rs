@@ -19,7 +19,9 @@ use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::service::{CallHook, CallInfo, CallObserver, CallSpan};
-use grpc_compio::transport::{Certificate, ClientTlsConfig, Error, Identity, ServerTlsConfig};
+use grpc_compio::transport::{
+    Certificate, ClientTlsConfig, CongestionControl, Error, Identity, ServerTlsConfig,
+};
 use grpc_compio::{Code, Request, Response, Status};
 
 mod calls;
@@ -175,6 +177,13 @@ impl Service for Svc {
                 })
                 .await
             }
+            "/test.Svc/PeerPort" => {
+                grpc.unary(call, |req| async move {
+                    let port = req.remote_addr().map_or(0, |addr| addr.port());
+                    Ok(Response::new(num(i64::from(port))))
+                })
+                .await
+            }
             "/test.Svc/Peers" => {
                 grpc.unary(call, |req| async move {
                     let peers = req.peer_certs().map_or(0, |certs| certs.len());
@@ -315,4 +324,94 @@ impl CallSpan for EndSpan {
     fn on_end(self, status: &Status, _elapsed: Duration) {
         self.0.0.lock().unwrap().push(status.code());
     }
+}
+
+/// The client port the server sees for a call: a new one once the client
+/// has dialed a new connection.
+async fn peer_port(c: &Client<Channel>) -> i64 {
+    c.unary(Request::new(num(0)), "/test.Svc/PeerPort", Codec::default())
+        .await
+        .unwrap()
+        .into_inner()
+        .value
+}
+
+/// Two calls a second apart, from a client whose endpoint `client` sets
+/// up: whether the second went over a new connection.
+async fn redialed_after_a_quiet_second(client: Endpoint) -> bool {
+    let c = Client::new(client.connect_lazy());
+    let first = peer_port(&c).await;
+    rt::sleep(Duration::from_secs(1)).await;
+    let second = peer_port(&c).await;
+    c.inner().close();
+    first != second
+}
+
+#[test]
+fn the_servers_idle_timeout_closes_a_quiet_connection() {
+    rt::test(|| async {
+        let quiet = Duration::from_millis(300);
+        let server = start(Svc::default(), Server::builder().http3_idle_timeout(quiet)).await;
+        // A client that doesn't ping within the timeout.
+        let client = server
+            .endpoint()
+            .http2_keep_alive_interval(Duration::from_secs(3600));
+        assert!(redialed_after_a_quiet_second(client).await);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn the_clients_idle_timeout_closes_a_quiet_connection() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let client = server
+            .endpoint()
+            .http3_idle_timeout(Duration::from_millis(300))
+            .http2_keep_alive_interval(Duration::from_secs(3600));
+        assert!(redialed_after_a_quiet_second(client).await);
+        // Without a keep-alive interval, the client pings within its idle
+        // timeout and keeps the connection.
+        let client = server
+            .endpoint()
+            .http3_idle_timeout(Duration::from_millis(300));
+        assert!(!redialed_after_a_quiet_second(client).await);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn every_congestion_controller_carries_calls() {
+    rt::test(|| async {
+        for control in [
+            CongestionControl::Cubic,
+            CongestionControl::NewReno,
+            CongestionControl::Bbr,
+        ] {
+            let server = start(
+                Svc::default(),
+                Server::builder().http3_congestion_control(control),
+            )
+            .await;
+            let c = Client::new(
+                server
+                    .endpoint()
+                    .http3_congestion_control(control)
+                    .connect_lazy(),
+            );
+            let input = futures_util::stream::iter((1..=20).map(num));
+            let resp = c
+                .streaming(Request::new(input), "/test.Svc/Double", Codec::default())
+                .await
+                .unwrap();
+            let mut s = resp.into_inner();
+            let mut got = 0;
+            while let Some(n) = s.message().await.unwrap() {
+                got += n.value;
+            }
+            assert_eq!(got, 420, "{control:?}");
+            c.inner().close();
+            server.shutdown().await;
+        }
+    });
 }

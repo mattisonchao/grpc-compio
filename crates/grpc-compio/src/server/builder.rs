@@ -113,6 +113,9 @@ pub(super) struct Config {
     /// runs the server (else the core from `Server::core`).
     #[cfg(feature = "http3")]
     pub(super) http3_core: Option<crate::routing::CoreId>,
+    /// The QUIC idle timeout and congestion controller.
+    #[cfg(feature = "http3")]
+    pub(super) http3_quic: crate::transport::http3::QuicTuning,
     /// Decides per connection how to serve it.
     pub(super) gate: Option<Gate>,
     /// Looks at each request before it is checked as gRPC.
@@ -228,6 +231,8 @@ impl Default for Config {
             adapter: None,
             #[cfg(feature = "http1")]
             accept_http1: false,
+            #[cfg(feature = "http3")]
+            http3_quic: Default::default(),
             routing: RoutingSettings::default(),
             metrics_recorder: None,
             metrics: crate::metrics::MetricsScope::disabled(),
@@ -284,7 +289,8 @@ impl Server {
         Server::default()
     }
 
-    /// The HTTP/2 window of each stream. Default 1 MiB.
+    /// The HTTP/2 window of each stream. Default 1 MiB. Over HTTP/3, the
+    /// QUIC stream receive window.
     pub fn initial_stream_window_size(mut self, size: impl Into<Option<u32>>) -> Self {
         if let Some(size) = size.into() {
             self.config.initial_stream_window_size = size;
@@ -292,7 +298,8 @@ impl Server {
         self
     }
 
-    /// The HTTP/2 window of each connection. Default 16 MiB.
+    /// The HTTP/2 window of each connection. Default 16 MiB. Over HTTP/3,
+    /// the QUIC connection receive window.
     pub fn initial_connection_window_size(mut self, size: impl Into<Option<u32>>) -> Self {
         if let Some(size) = size.into() {
             self.config.initial_connection_window_size = size;
@@ -328,7 +335,32 @@ impl Server {
         self
     }
 
+    /// How long an HTTP/3 (QUIC) connection may stay quiet before it
+    /// closes: no packet either way, keep-alive PINGs included. Default
+    /// 30 s; `None`, zero, or more than a year never closes a quiet
+    /// connection. QUIC uses the lower of the server's and the client's
+    /// timeouts.
+    /// [`http2_keepalive_interval`](Self::http2_keepalive_interval) also
+    /// sends QUIC PINGs, which keep a connection from going idle.
+    #[cfg(feature = "http3")]
+    pub fn http3_idle_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.config.http3_quic.idle_timeout = timeout.into();
+        self
+    }
+
+    /// The congestion controller of the HTTP/3 (QUIC) connections, for
+    /// what the server sends. Default [`CongestionControl::Cubic`](crate::transport::CongestionControl::Cubic).
+    #[cfg(feature = "http3")]
+    pub fn http3_congestion_control(
+        mut self,
+        control: crate::transport::CongestionControl,
+    ) -> Self {
+        self.config.http3_quic.congestion = control;
+        self
+    }
+
     /// The most calls a client may have open at once on one connection.
+    /// Over HTTP/3, the QUIC limit on bidirectional streams.
     pub fn max_concurrent_streams(mut self, max: impl Into<Option<u32>>) -> Self {
         self.config.max_concurrent_streams = max.into();
         self

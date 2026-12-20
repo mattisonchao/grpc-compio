@@ -154,6 +154,9 @@ pub struct Endpoint {
     dns_srv_queries: bool,
     /// Secures each connection in place of TLS.
     handshaker: Option<crate::transport::handshake::ClientHandshakerSource>,
+    /// The QUIC idle timeout and congestion controller.
+    #[cfg(feature = "http3")]
+    http3_quic: crate::transport::http3::QuicTuning,
     /// Local credentials: dial only peers on this machine.
     local: bool,
     /// Metadata every call carries.
@@ -233,6 +236,8 @@ impl Endpoint {
             #[cfg(feature = "dns-records")]
             dns_srv_queries: false,
             handshaker: None,
+            #[cfg(feature = "http3")]
+            http3_quic: Default::default(),
             local: false,
             call_credentials: Default::default(),
             steer: None,
@@ -1177,8 +1182,9 @@ impl Endpoint {
     /// must select `h3` with ALPN. Requests go with the `https` scheme, unless
     /// [`http2_scheme`](Self::http2_scheme) sets another. The
     /// windows apply to QUIC, and QUIC pings keep the connection alive:
-    /// every keep-alive interval, or every 15 s without one, since QUIC
-    /// closes a connection that is quiet for 30 s.
+    /// every keep-alive interval, or without one every 15 s (or half the
+    /// [idle timeout](Self::http3_idle_timeout), if shorter), since QUIC
+    /// closes a connection that is quiet for its idle timeout.
     ///
     /// Without this setting, an `https` endpoint starts on HTTP/2 and moves
     /// to HTTP/3 when the server advertises it (`alt-svc: h3=":port"`, as a
@@ -1213,6 +1219,35 @@ impl Endpoint {
     #[cfg(feature = "dns-records")]
     pub(crate) fn has_dns_srv_queries(&self) -> bool {
         self.dns_srv_queries
+    }
+
+    /// How long an HTTP/3 (QUIC) connection may stay quiet before it
+    /// closes: no packet either way, keep-alive PINGs included. Default
+    /// 30 s; `None`, zero, or more than a year never closes a quiet
+    /// connection. QUIC uses the lower of the client's and the server's
+    /// timeouts. The client pings to keep its connections from going idle
+    /// (see [`http3`](Self::http3)).
+    #[cfg(feature = "http3")]
+    pub fn http3_idle_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.http3_quic.idle_timeout = timeout.into();
+        self
+    }
+
+    /// The congestion controller of the HTTP/3 (QUIC) connections, for
+    /// what the client sends. Default [`CongestionControl::Cubic`](crate::transport::CongestionControl::Cubic).
+    #[cfg(feature = "http3")]
+    pub fn http3_congestion_control(
+        mut self,
+        control: crate::transport::CongestionControl,
+    ) -> Self {
+        self.http3_quic.congestion = control;
+        self
+    }
+
+    /// The QUIC settings of this endpoint's HTTP/3 connections.
+    #[cfg(feature = "http3")]
+    pub(crate) fn http3_quic(&self) -> crate::transport::http3::QuicTuning {
+        self.http3_quic
     }
 
     /// Whether calls go over HTTP/3 only.
