@@ -108,6 +108,7 @@ pub struct Endpoint {
     connection_window: u32,
     adaptive_window: bool,
     max_frame_size: Option<u32>,
+    max_local_error_reset_streams: Option<usize>,
     header_limits: HeaderLimits,
     header_table_size: Option<u32>,
     encoder_header_table_size: Option<u32>,
@@ -212,6 +213,7 @@ impl Endpoint {
             connection_window: 16 * 1024 * 1024,
             adaptive_window: false,
             max_frame_size: None,
+            max_local_error_reset_streams: None,
             header_limits: HeaderLimits::default(),
             header_table_size: None,
             encoder_header_table_size: None,
@@ -977,6 +979,16 @@ impl Endpoint {
         self
     }
 
+    /// The most streams the channel may reset because the server broke the
+    /// protocol on them (invalid frames, for one): past it, the channel
+    /// sends `GOAWAY` with `ENHANCE_YOUR_CALM` and closes the connection,
+    /// as the server's `http2_max_local_error_reset_streams` does for clients.
+    /// Default (`None`): h2's, 1024. There is no setting for no limit.
+    pub fn http2_max_local_error_reset_streams(mut self, max: impl Into<Option<usize>>) -> Self {
+        self.max_local_error_reset_streams = max.into();
+        self
+    }
+
     /// The most response metadata the channel takes: the size of a header
     /// block (the response headers, or the trailers), counted as HTTP/2
     /// counts a header list (each name and value plus 32 bytes). Announced
@@ -1026,6 +1038,10 @@ impl Endpoint {
 
     pub(crate) fn max_frame_size_value(&self) -> Option<u32> {
         self.max_frame_size
+    }
+
+    pub(crate) fn max_local_error_reset_streams_value(&self) -> Option<usize> {
+        self.max_local_error_reset_streams
     }
 
     pub(crate) fn header_limits(&self) -> HeaderLimits {

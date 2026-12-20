@@ -20,6 +20,7 @@ use grpc_compio::{Code, Request, Response, Status};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 mod metadata;
+mod resets;
 mod settings;
 mod tables;
 

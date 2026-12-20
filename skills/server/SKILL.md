@@ -70,6 +70,8 @@ let router = Server::builder().add_routes(builder.routes());
 | `initial_connection_window_size` | 16 MiB | HTTP/2 window of each connection |
 | `max_concurrent_streams` | not set (no limit) | Most calls a client may have open on one connection |
 | `max_frame_size` | 16 KiB | Largest HTTP/2 frame accepted (`SETTINGS_MAX_FRAME_SIZE`) |
+| `http2_max_pending_accept_reset_streams` | h2's, 20 | Most streams a client may open and reset before the server takes them up; past it, `GOAWAY` `ENHANCE_YOUR_CALM` (the HTTP/2 rapid-reset attack, CVE-2023-44487) |
+| `http2_max_local_error_reset_streams` | h2's, 1024 | Most streams the server may reset for client protocol errors; past it, `GOAWAY` `ENHANCE_YOUR_CALM` |
 | `http2_max_header_list_size` | 16 KiB | Most request metadata a call may carry, announced in `SETTINGS_MAX_HEADER_LIST_SIZE`; more fails `RESOURCE_EXHAUSTED` before the handler (gRPC C++'s hard limit) |
 | `http2_soft_max_header_list_size` | 8 KiB | Above this, some calls fail `RESOURCE_EXHAUSTED` at random, more the closer to the hard limit (gRPC C++'s soft limit) |
 | `http2_header_table_size` | 4096 | HPACK table clients may use for what they send (`SETTINGS_HEADER_TABLE_SIZE`) |

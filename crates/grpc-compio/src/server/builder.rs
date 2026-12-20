@@ -69,6 +69,8 @@ pub(super) struct Config {
     pub(super) adaptive_window: bool,
     pub(super) max_concurrent_streams: Option<u32>,
     pub(super) max_frame_size: Option<u32>,
+    pub(super) max_pending_accept_reset_streams: Option<usize>,
+    pub(super) max_local_error_reset_streams: Option<usize>,
     pub(super) header_limits: HeaderLimits,
     pub(super) header_table_size: Option<u32>,
     pub(super) encoder_header_table_size: Option<u32>,
@@ -206,6 +208,8 @@ impl Default for Config {
             adaptive_window: false,
             max_concurrent_streams: None,
             max_frame_size: None,
+            max_pending_accept_reset_streams: None,
+            max_local_error_reset_streams: None,
             header_limits: HeaderLimits::default(),
             header_table_size: None,
             encoder_header_table_size: None,
@@ -402,6 +406,27 @@ impl Server {
     /// size outside HTTP/2's range (16 KiB to 16 MiB - 1) is moved into it.
     pub fn max_frame_size(mut self, size: impl Into<Option<u32>>) -> Self {
         self.config.max_frame_size = size.into().map(crate::transport::legal_frame_size);
+        self
+    }
+
+    /// The most streams the client may open and reset (`RST_STREAM`)
+    /// before the server has taken them up, as tonic's setter: past it,
+    /// the server sends `GOAWAY` with `ENHANCE_YOUR_CALM` and closes the
+    /// connection. It bounds the HTTP/2 "rapid reset" attack
+    /// (CVE-2023-44487), where a client opens and cancels streams faster
+    /// than the server runs them. Default (`None`): h2's, 20.
+    pub fn http2_max_pending_accept_reset_streams(mut self, max: impl Into<Option<usize>>) -> Self {
+        self.config.max_pending_accept_reset_streams = max.into();
+        self
+    }
+
+    /// The most streams the server may reset because the client broke the
+    /// protocol on them (invalid frames, for one), as tonic's setter: past
+    /// it, the server sends `GOAWAY` with `ENHANCE_YOUR_CALM` and closes the
+    /// connection, so a client can't make it reset streams without end.
+    /// Default (`None`): h2's, 1024. There is no setting for no limit.
+    pub fn http2_max_local_error_reset_streams(mut self, max: impl Into<Option<usize>>) -> Self {
+        self.config.max_local_error_reset_streams = max.into();
         self
     }
 

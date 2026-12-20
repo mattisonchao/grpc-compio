@@ -797,6 +797,12 @@ where
     if let Some(size) = config.max_frame_size {
         builder.max_frame_size(size);
     }
+    if let Some(max) = config.max_pending_accept_reset_streams {
+        builder.max_pending_accept_reset_streams(max);
+    }
+    if let Some(max) = config.max_local_error_reset_streams {
+        builder.max_local_error_reset_streams(Some(max));
+    }
     let header_limits = &config.header_limits;
     builder.max_header_list_size(header_limits.h2_limit());
     if let Some(size) = config.header_table_size {

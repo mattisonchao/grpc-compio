@@ -1372,6 +1372,7 @@ pub fn grpc_compio::client::Endpoint::http2_encoder_header_table_size(self, impl
 pub fn grpc_compio::client::Endpoint::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_keep_alive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::client::Endpoint::http2_max_local_error_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_max_pings_without_data(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_scheme(self, impl core::convert::Into<core::option::Option<http::uri::scheme::Scheme>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -2844,6 +2845,8 @@ pub fn grpc_compio::server::Server::http2_keepalive_min_time(self, impl core::co
 pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, bool) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_max_local_error_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::http2_max_pending_accept_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
 pub fn grpc_compio::server::Server::http3_early_data(self, bool) -> Self
@@ -3361,6 +3364,8 @@ pub fn grpc_compio::server::Server::http2_keepalive_min_time(self, impl core::co
 pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, bool) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_max_local_error_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::http2_max_pending_accept_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
 pub fn grpc_compio::server::Server::http3_early_data(self, bool) -> Self
@@ -3626,6 +3631,7 @@ pub fn grpc_compio::client::Endpoint::http2_encoder_header_table_size(self, impl
 pub fn grpc_compio::client::Endpoint::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_keep_alive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::client::Endpoint::http2_max_local_error_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_max_pings_without_data(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_scheme(self, impl core::convert::Into<core::option::Option<http::uri::scheme::Scheme>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -3765,6 +3771,8 @@ pub fn grpc_compio::server::Server::http2_keepalive_min_time(self, impl core::co
 pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, bool) -> Self
 pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_max_local_error_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::http2_max_pending_accept_reset_streams(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
 pub fn grpc_compio::server::Server::http3_early_data(self, bool) -> Self

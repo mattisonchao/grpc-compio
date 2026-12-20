@@ -196,6 +196,9 @@ impl Http2 {
         if let Some(size) = endpoint.max_frame_size_value() {
             builder.max_frame_size(size);
         }
+        if let Some(max) = endpoint.max_local_error_reset_streams_value() {
+            builder.max_local_error_reset_streams(Some(max));
+        }
         if let Some(size) = endpoint.header_table_size_value() {
             builder.header_table_size(size);
         }

@@ -50,6 +50,7 @@ let (a, b) = futures_util::join!(
 | `max_connections` | 1 (max 10) | Connections per address when the server's `MAX_CONCURRENT_STREAMS` is reached (gRFC A105) |
 | `initial_stream_window_size` / `initial_connection_window_size` | 1 MiB / 16 MiB | HTTP/2 windows |
 | `max_frame_size` | 16 KiB | Largest HTTP/2 frame accepted (`SETTINGS_MAX_FRAME_SIZE`) |
+| `http2_max_local_error_reset_streams` | h2's, 1024 | Most streams the channel may reset for server protocol errors; past it, `GOAWAY` `ENHANCE_YOUR_CALM` |
 | `http2_max_header_list_size` | 16 KiB | Most response metadata (headers, or trailers) a call takes, announced in `SETTINGS_MAX_HEADER_LIST_SIZE`; more fails `RESOURCE_EXHAUSTED` (gRPC C++'s hard limit) |
 | `http2_soft_max_header_list_size` | 8 KiB | Above this, some responses fail `RESOURCE_EXHAUSTED` at random, more the closer to the hard limit (gRPC C++'s soft limit) |
 | `http2_header_table_size` | 4096 | HPACK table the server may use for what it sends (`SETTINGS_HEADER_TABLE_SIZE`) |
