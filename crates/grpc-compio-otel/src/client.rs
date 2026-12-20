@@ -197,6 +197,9 @@ pub(crate) struct ClientSpan {
     labels: RefCell<[Option<StringValue>; attributes::ATTEMPT_LABELS.len()]>,
     /// `grpc.client.call.custom`, when enabled (gRFC A108).
     custom: Option<KeyValue>,
+    /// CSM's labels, for a CSM plugin's observer.
+    #[cfg(feature = "csm")]
+    csm: Option<crate::csm::CsmCall>,
 }
 
 impl ClientSpan {
@@ -230,6 +233,8 @@ impl ClientSpan {
                 let label = call.telemetry_label().unwrap_or_default();
                 KeyValue::new(attributes::CUSTOM, label.to_owned())
             }),
+            #[cfg(feature = "csm")]
+            csm: None,
         };
         span.count_attempt();
         span
@@ -270,6 +275,10 @@ impl ClientSpan {
 
     /// The pick of the attempt running now set the optional label `key`.
     pub(crate) fn optional_label(&self, key: &str, value: &str) {
+        #[cfg(feature = "csm")]
+        if let Some(csm) = &self.csm {
+            csm.optional_label(key, value);
+        }
         if let Some(i) = attributes::attempt_label(key)
             && self.enabled.labels[i]
         {
@@ -277,10 +286,29 @@ impl ClientSpan {
         }
     }
 
+    /// Adds CSM's labels to the attempt metrics.
+    #[cfg(feature = "csm")]
+    pub(crate) fn set_csm(&mut self, csm: crate::csm::CsmCall) {
+        self.csm = Some(csm);
+    }
+
+    /// The peer's metadata arrived: its response headers, or the trailers
+    /// of a Trailers-Only response.
+    #[cfg(feature = "csm")]
+    pub(crate) fn peer(&self, metadata: &grpc_compio::metadata::MetadataMap) {
+        if let Some(csm) = &self.csm {
+            csm.peer(metadata);
+        }
+    }
+
     /// An attempt ended with `status` and another one starts.
     pub(crate) fn attempt_end(&self, status: &Status) {
         let now = self.end_attempt(status);
         *self.labels.borrow_mut() = Default::default();
+        #[cfg(feature = "csm")]
+        if let Some(csm) = &self.csm {
+            csm.next_attempt();
+        }
         self.count_attempt();
         self.attempt.set(Attempt {
             start: now,
@@ -319,7 +347,17 @@ impl ClientSpan {
             all[len] = custom.clone();
             len += 1;
         }
-        let attributes = &all[..len];
+        #[cfg(feature = "csm")]
+        let with_csm: Vec<KeyValue>;
+        #[cfg_attr(not(feature = "csm"), allow(unused_mut))]
+        let mut attributes = &all[..len];
+        #[cfg(feature = "csm")]
+        if let Some(csm) = &self.csm {
+            let mut labelled = attributes.to_vec();
+            csm.add_to(&mut labelled, true);
+            with_csm = labelled;
+            attributes = &with_csm;
+        }
         let instruments = &self.instruments;
         let elapsed = now.saturating_duration_since(attempt.start).as_secs_f64();
         instruments.attempt_duration.record(elapsed, attributes);

@@ -19,6 +19,8 @@
 //!   across processes.
 //! - Outside calls, [`OtelMetrics`] records what load-balancing policies
 //!   and the xDS client report ([gRFC A78]), when they are given it.
+//! - With the `csm` feature, [`csm::CsmPlugin`] adds Cloud Service Mesh's
+//!   labels: the workloads at both ends of each call.
 //!
 //! The metrics are built from an [`opentelemetry::metrics::Meter`]: the observers
 //! once per core, [`OtelMetrics`] once for every core.
@@ -35,6 +37,9 @@
 
 mod attributes;
 mod client;
+#[cfg(feature = "csm")]
+#[cfg_attr(docsrs, doc(cfg(feature = "csm")))]
+pub mod csm;
 mod metrics;
 mod observer;
 mod propagator;

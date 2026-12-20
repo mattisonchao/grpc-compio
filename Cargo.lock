@@ -1406,6 +1406,7 @@ dependencies = [
 name = "grpc-compio-otel"
 version = "0.9.0"
 dependencies = [
+ "base64 0.23.1",
  "bytes",
  "futures-util",
  "grpc-compio",
@@ -1414,6 +1415,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry_sdk",
  "prost",
+ "prost-types",
  "serde_json",
  "tracing",
  "tracing-opentelemetry",

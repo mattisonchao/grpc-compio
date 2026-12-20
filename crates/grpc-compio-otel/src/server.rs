@@ -117,6 +117,9 @@ pub(crate) struct ServerSpan {
     method: KeyValue,
     sent: Cell<u64>,
     received: Cell<u64>,
+    /// CSM's labels, for a CSM plugin's observer.
+    #[cfg(feature = "csm")]
+    csm: Option<crate::csm::CsmCall>,
 }
 
 impl ServerSpan {
@@ -136,7 +139,21 @@ impl ServerSpan {
             method,
             sent: Cell::new(0),
             received: Cell::new(0),
+            #[cfg(feature = "csm")]
+            csm: None,
         }
+    }
+
+    /// Adds CSM's labels to the call's metrics, with the client's from
+    /// its request `metadata`.
+    #[cfg(feature = "csm")]
+    pub(crate) fn set_csm(
+        &mut self,
+        csm: crate::csm::CsmCall,
+        metadata: &grpc_compio::metadata::MetadataMap,
+    ) {
+        csm.peer(metadata);
+        self.csm = Some(csm);
     }
 
     pub(crate) fn received(&self, size: usize) {
@@ -148,12 +165,23 @@ impl ServerSpan {
     }
 
     pub(crate) fn end(self, status: &Status, elapsed: Duration) {
-        let attributes = [self.method, attributes::status(status.code())];
+        let all = [self.method, attributes::status(status.code())];
+        #[cfg(feature = "csm")]
+        let with_csm: Vec<KeyValue>;
+        #[cfg_attr(not(feature = "csm"), allow(unused_mut))]
+        let mut attributes = &all[..];
+        #[cfg(feature = "csm")]
+        if let Some(csm) = &self.csm {
+            let mut labelled = all.to_vec();
+            csm.add_to(&mut labelled, false);
+            with_csm = labelled;
+            attributes = &with_csm;
+        }
         let instruments = &self.instruments;
         instruments
             .duration
-            .record(elapsed.as_secs_f64(), &attributes);
-        instruments.sent.record(self.sent.get(), &attributes);
-        instruments.rcvd.record(self.received.get(), &attributes);
+            .record(elapsed.as_secs_f64(), attributes);
+        instruments.sent.record(self.sent.get(), attributes);
+        instruments.rcvd.record(self.received.get(), attributes);
     }
 }

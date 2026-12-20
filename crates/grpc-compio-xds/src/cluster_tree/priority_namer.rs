@@ -220,6 +220,7 @@ impl PriorityNamer {
                     override_host_status: c.override_host_status.clone(),
                     ignore_reresolution_requests: ignore_rr,
                     localities: localities.iter().map(|(l, w, _)| (l.clone(), *w)).collect(),
+                    telemetry_labels: c.telemetry_labels.clone(),
                 });
             }
         }

@@ -1,4 +1,46 @@
 pub mod grpc_compio_otel
+pub mod grpc_compio_otel::csm
+pub struct grpc_compio_otel::csm::CsmClientLayer
+impl core::clone::Clone for grpc_compio_otel::csm::CsmClientLayer
+pub fn grpc_compio_otel::csm::CsmClientLayer::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_otel::csm::CsmClientLayer
+pub fn grpc_compio_otel::csm::CsmClientLayer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::service::client_layer::ClientLayer for grpc_compio_otel::csm::CsmClientLayer
+pub async fn grpc_compio_otel::csm::CsmClientLayer::call(&self, &str, grpc_compio::request::Request<()>, grpc_compio::service::client_layer::ClientNext<'_>) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
+pub struct grpc_compio_otel::csm::CsmPlugin
+impl grpc_compio_otel::csm::CsmPlugin
+pub fn grpc_compio_otel::csm::CsmPlugin::builder() -> grpc_compio_otel::csm::CsmPluginBuilder
+pub fn grpc_compio_otel::csm::CsmPlugin::client_layer(&self, &str) -> grpc_compio_otel::csm::CsmClientLayer
+pub fn grpc_compio_otel::csm::CsmPlugin::client_observer(&self, &opentelemetry::metrics::meter::Meter, impl core::convert::Into<alloc::string::String>) -> grpc_compio_otel::OtelObserver
+pub fn grpc_compio_otel::csm::CsmPlugin::from_env() -> grpc_compio_otel::csm::CsmPluginBuilder
+pub fn grpc_compio_otel::csm::CsmPlugin::is_csm_target(&self, &str) -> bool
+pub fn grpc_compio_otel::csm::CsmPlugin::server_layer(&self) -> grpc_compio_otel::csm::CsmServerLayer
+pub fn grpc_compio_otel::csm::CsmPlugin::server_observer(&self, &opentelemetry::metrics::meter::Meter) -> grpc_compio_otel::OtelObserver
+impl core::clone::Clone for grpc_compio_otel::csm::CsmPlugin
+pub fn grpc_compio_otel::csm::CsmPlugin::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_otel::csm::CsmPlugin
+pub fn grpc_compio_otel::csm::CsmPlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_otel::csm::CsmPluginBuilder
+impl grpc_compio_otel::csm::CsmPluginBuilder
+pub fn grpc_compio_otel::csm::CsmPluginBuilder::build(self) -> grpc_compio_otel::csm::CsmPlugin
+pub fn grpc_compio_otel::csm::CsmPluginBuilder::canonical_service(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio_otel::csm::CsmPluginBuilder::mesh_id(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio_otel::csm::CsmPluginBuilder::resource_attributes(self, impl core::iter::traits::collect::IntoIterator<Item = opentelemetry::common::KeyValue>) -> Self
+pub fn grpc_compio_otel::csm::CsmPluginBuilder::target_filter(self, impl core::ops::function::Fn(&str) -> bool + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn grpc_compio_otel::csm::CsmPluginBuilder::workload_name(self, impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for grpc_compio_otel::csm::CsmPluginBuilder
+pub fn grpc_compio_otel::csm::CsmPluginBuilder::clone(&self) -> Self
+impl core::default::Default for grpc_compio_otel::csm::CsmPluginBuilder
+pub fn grpc_compio_otel::csm::CsmPluginBuilder::default() -> Self
+impl core::fmt::Debug for grpc_compio_otel::csm::CsmPluginBuilder
+pub fn grpc_compio_otel::csm::CsmPluginBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_otel::csm::CsmServerLayer
+impl core::clone::Clone for grpc_compio_otel::csm::CsmServerLayer
+pub fn grpc_compio_otel::csm::CsmServerLayer::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_otel::csm::CsmServerLayer
+pub fn grpc_compio_otel::csm::CsmServerLayer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::service::layer::Layer for grpc_compio_otel::csm::CsmServerLayer
+pub async fn grpc_compio_otel::csm::CsmServerLayer::call(&self, grpc_compio::server::service_call::Call, grpc_compio::service::layer::Next<'_>) -> grpc_compio::status::Status
 pub struct grpc_compio_otel::OtelMetrics
 impl grpc_compio_otel::OtelMetrics
 pub fn grpc_compio_otel::OtelMetrics::builder() -> grpc_compio_otel::OtelMetricsBuilder
@@ -66,4 +108,6 @@ pub fn grpc_compio_otel::OtelSpan::on_end(self, &grpc_compio::status::Status, co
 pub fn grpc_compio_otel::OtelSpan::on_message_received_bytes(&self, usize)
 pub fn grpc_compio_otel::OtelSpan::on_message_sent_bytes(&self, usize)
 pub fn grpc_compio_otel::OtelSpan::on_optional_label(&self, &str, &str)
+pub fn grpc_compio_otel::OtelSpan::on_response_headers(&self, &grpc_compio::metadata::map::MetadataMap)
+pub fn grpc_compio_otel::OtelSpan::on_response_trailers(&self, &grpc_compio::metadata::map::MetadataMap)
 pub fn grpc_compio_otel::OtelSpan::on_retry_stats(&self, grpc_compio::client::call::RetryStats)

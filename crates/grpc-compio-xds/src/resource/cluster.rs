@@ -8,7 +8,7 @@
 //! [gRFC A37]: https://github.com/grpc/proposal/blob/master/A37-xds-aggregate-and-logical-dns-clusters.md
 //! [gRFC A42]: https://github.com/grpc/proposal/blob/master/A42-xds-ring-hash-lb-policy.md
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use prost::Message;
@@ -69,6 +69,11 @@ pub struct Cluster {
     /// The endpoint health statuses a stateful session may still send
     /// calls to (gRFC A55). Defaults to unknown and healthy.
     pub override_host_status: Vec<HealthStatus>,
+    /// The string fields `service_name` and `service_namespace` of the
+    /// cluster's `com.google.csm.telemetry_labels` filter metadata, which
+    /// Cloud Service Mesh sets: its observability labels calls to the
+    /// cluster with them (`csm.service_name`, `csm.service_namespace_name`).
+    pub telemetry_labels: BTreeMap<String, String>,
 }
 
 /// The ORCA metrics a cluster's load reports carry: its
@@ -402,6 +407,7 @@ fn validate(c: cluster_pb::Cluster, ctx: &DecodeContext) -> VResult<Cluster> {
         false => MetricPropagation::legacy(),
     };
     let override_host_status = override_host_status(&c)?;
+    let telemetry_labels = telemetry_labels(&c);
     Ok(Cluster {
         name: c.name,
         kind,
@@ -414,7 +420,34 @@ fn validate(c: cluster_pb::Cluster, ctx: &DecodeContext) -> VResult<Cluster> {
         lrs_to_self,
         lrs_report_endpoint_metrics,
         override_host_status,
+        telemetry_labels,
     })
+}
+
+/// The filter metadata Cloud Service Mesh labels a cluster's calls with.
+const TELEMETRY_LABELS: &str = "com.google.csm.telemetry_labels";
+
+/// The `service_name` and `service_namespace` strings of the cluster's
+/// `com.google.csm.telemetry_labels` metadata; other fields and kinds are
+/// left out.
+fn telemetry_labels(c: &cluster_pb::Cluster) -> BTreeMap<String, String> {
+    use prost_types::value::Kind;
+    let Some(labels) = c
+        .metadata
+        .as_ref()
+        .and_then(|m| m.filter_metadata.get(TELEMETRY_LABELS))
+    else {
+        return BTreeMap::new();
+    };
+    labels
+        .fields
+        .iter()
+        .filter(|(k, _)| matches!(k.as_str(), "service_name" | "service_namespace"))
+        .filter_map(|(k, v)| match &v.kind {
+            Some(Kind::StringValue(s)) => Some((k.clone(), s.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 fn override_host_status(c: &cluster_pb::Cluster) -> VResult<Vec<HealthStatus>> {
@@ -938,6 +971,58 @@ pub(crate) mod tests {
                 service_name: Some("svc".into())
             }
         );
+    }
+
+    #[test]
+    fn csm_telemetry_labels_come_from_the_filter_metadata() {
+        use prost_types::value::Kind;
+        let string = |s: &str| prost_types::Value {
+            kind: Some(Kind::StringValue(s.to_owned())),
+        };
+        let mut c = eds_cluster("c", "");
+        assert!(check(c.clone()).unwrap().telemetry_labels.is_empty());
+        let labels = prost_types::Struct {
+            fields: [
+                ("service_name".to_owned(), string("svc")),
+                ("service_namespace".to_owned(), string("ns")),
+                ("other".to_owned(), string("x")),
+                (
+                    "service_namespace_number".to_owned(),
+                    prost_types::Value {
+                        kind: Some(Kind::NumberValue(1.0)),
+                    },
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let mut metadata = core_pb::Metadata::default();
+        metadata
+            .filter_metadata
+            .insert("com.google.csm.telemetry_labels".to_owned(), labels.clone());
+        metadata
+            .filter_metadata
+            .insert("some.other.filter".to_owned(), labels);
+        c.metadata = Some(metadata);
+        let got = check(c.clone()).unwrap().telemetry_labels;
+        let want: Vec<(&str, &str)> = vec![("service_name", "svc"), ("service_namespace", "ns")];
+        let got: Vec<(&str, &str)> = got.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(got, want);
+        // A field of another kind is left out.
+        let mut number = c;
+        let metadata = number.metadata.as_mut().unwrap();
+        let labels = metadata
+            .filter_metadata
+            .get_mut("com.google.csm.telemetry_labels")
+            .unwrap();
+        labels.fields.insert(
+            "service_name".to_owned(),
+            prost_types::Value {
+                kind: Some(Kind::BoolValue(true)),
+            },
+        );
+        let got = check(number).unwrap().telemetry_labels;
+        assert!(!got.contains_key("service_name"), "{got:?}");
     }
 
     #[test]

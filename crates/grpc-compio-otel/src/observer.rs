@@ -141,6 +141,9 @@ pub struct OtelObserver {
     side: Side,
     all_methods: bool,
     enabled: Enabled,
+    /// CSM's labels, for a CSM plugin's observer.
+    #[cfg(feature = "csm")]
+    csm: Option<Rc<crate::csm::CsmLabels>>,
 }
 
 #[derive(Clone)]
@@ -166,6 +169,8 @@ impl OtelObserver {
             side: Side::Server(Rc::new(server::Instruments::new(meter))),
             all_methods: false,
             enabled: Enabled::default(),
+            #[cfg(feature = "csm")]
+            csm: None,
         }
     }
 
@@ -176,7 +181,16 @@ impl OtelObserver {
             side: Side::Client(Rc::new(client::Instruments::new(meter, target.into()))),
             all_methods: false,
             enabled: Enabled::default(),
+            #[cfg(feature = "csm")]
+            csm: None,
         }
+    }
+
+    /// This observer adding CSM's labels to its metrics.
+    #[cfg(feature = "csm")]
+    pub(crate) fn with_csm(mut self, labels: Rc<crate::csm::CsmLabels>) -> Self {
+        self.csm = Some(labels);
+        self
     }
 
     /// Names every method in `grpc.method` instead of recording `other`:
@@ -237,7 +251,8 @@ impl CallObserver for OtelObserver {
     type Span = OtelSpan;
 
     fn on_start(&self, call: &CallInfo<'_>) -> OtelSpan {
-        OtelSpan(match &self.side {
+        #[cfg_attr(not(feature = "csm"), allow(unused_mut))]
+        let mut side = match &self.side {
             Side::Server(instruments) => {
                 SpanSide::Server(ServerSpan::start(instruments, call, self.all_methods))
             }
@@ -247,7 +262,16 @@ impl CallObserver for OtelObserver {
                 self.all_methods,
                 self.enabled,
             )),
-        })
+        };
+        #[cfg(feature = "csm")]
+        if let Some(labels) = &self.csm {
+            let csm = crate::csm::CsmCall::new(labels);
+            match &mut side {
+                SpanSide::Server(span) => span.set_csm(csm, call.metadata()),
+                SpanSide::Client(span) => span.set_csm(csm),
+            }
+        }
+        OtelSpan(side)
     }
 
     fn on_overload(&self, event: OverloadEvent) {
@@ -285,6 +309,20 @@ impl CallSpan for OtelSpan {
     fn on_optional_label(&self, key: &str, value: &str) {
         if let SpanSide::Client(span) = &self.0 {
             span.optional_label(key, value);
+        }
+    }
+
+    #[cfg(feature = "csm")]
+    fn on_response_headers(&self, metadata: &grpc_compio::metadata::MetadataMap) {
+        if let SpanSide::Client(span) = &self.0 {
+            span.peer(metadata);
+        }
+    }
+
+    #[cfg(feature = "csm")]
+    fn on_response_trailers(&self, trailers: &grpc_compio::metadata::MetadataMap) {
+        if let SpanSide::Client(span) = &self.0 {
+            span.peer(trailers);
         }
     }
 

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::rc::Rc;
 
@@ -37,6 +38,9 @@ pub struct PriorityChild {
     pub ignore_reresolution_requests: bool,
     /// The localities and their weights.
     pub localities: Vec<(LocalityId, u32)>,
+    /// The cluster's CSM telemetry labels (`service_name`,
+    /// `service_namespace`).
+    pub telemetry_labels: BTreeMap<String, String>,
 }
 
 /// An endpoint of the tree.
@@ -111,6 +115,9 @@ impl ClusterTree {
             if p.lrs_to_self {
                 imp["lrsLoadReportingServer"] = json!({});
                 imp["lrsBackendMetricPropagation"] = p.lrs_report_endpoint_metrics.to_json();
+            }
+            if !p.telemetry_labels.is_empty() {
+                imp["telemetryLabels"] = json!(p.telemetry_labels);
             }
             let mut config = json!({"xds_cluster_impl_experimental": imp});
             if let Some(od) = &p.outlier_detection {

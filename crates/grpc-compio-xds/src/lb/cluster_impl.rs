@@ -275,8 +275,14 @@ impl PolicyBuilder for Builder {
                 MetricPropagation::default()
             }),
         };
+        let telemetry = telemetry_labels(config, path, errors);
         let child = child_policy(config, "childPolicy", path, registry, errors)?;
         let cluster = cluster?;
+        let mut call_labels = vec![(
+            grpc_compio::metrics::BACKEND_SERVICE,
+            Rc::<str>::from(cluster.as_str()),
+        )];
+        call_labels.extend(telemetry);
         let load = self.loads.cluster(&cluster, &eds_service_name);
         Some(Rc::new(Config {
             cluster,
@@ -286,8 +292,39 @@ impl PolicyBuilder for Builder {
             propagation,
             load,
             child,
+            call_labels: Rc::from(call_labels),
         }))
     }
+}
+
+/// The CSM service labels of the config's `telemetryLabels` (the
+/// cluster's `com.google.csm.telemetry_labels` metadata), as optional
+/// labels.
+fn telemetry_labels(
+    config: &Map<String, Value>,
+    path: &str,
+    errors: &mut FieldErrors,
+) -> Vec<(&'static str, Rc<str>)> {
+    let Some(labels) = config.get("telemetryLabels") else {
+        return Vec::new();
+    };
+    let Some(labels) = labels.as_object() else {
+        errors.add(
+            &FieldErrors::field(path, "telemetryLabels"),
+            "must be an object",
+        );
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (field, label) in [
+        ("service_name", "csm.service_name"),
+        ("service_namespace", "csm.service_namespace_name"),
+    ] {
+        if let Some(value) = labels.get(field).and_then(Value::as_str) {
+            out.push((label, Rc::from(value)));
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -300,6 +337,9 @@ pub(super) struct Config {
     propagation: MetricPropagation,
     load: Rc<ClusterLoad>,
     child: Rc<dyn LbConfig>,
+    /// The optional labels every pick gives its call: the backend service
+    /// (gRFC A89) and the CSM service labels.
+    call_labels: Rc<[(&'static str, Rc<str>)]>,
 }
 
 impl LbConfig for Config {
@@ -352,6 +392,7 @@ impl ClusterImpl {
             localities: self.localities.clone(),
             hostnames: self.hostnames.clone(),
             labels: self.labels.clone(),
+            call_labels: config.call_labels.clone(),
             rng: self.rng.clone(),
         });
         out.publish(update.state, picker);
@@ -466,6 +507,7 @@ struct Picker {
     localities: HashMap<EndpointId, Rc<LocalityLoad>>,
     hostnames: Rc<HashMap<EndpointId, Authority>>,
     labels: Rc<HashMap<EndpointId, Rc<str>>>,
+    call_labels: Rc<[(&'static str, Rc<str>)]>,
     rng: Rc<Cell<u64>>,
 }
 
@@ -530,6 +572,9 @@ impl EndpointPicker for Picker {
                 }
                 if let Some(label) = self.labels.get(&endpoint) {
                     picked = picked.with_locality(label.clone());
+                }
+                for (key, value) in self.call_labels.iter() {
+                    picked = picked.with_label(key, value.clone());
                 }
                 PickResult::Ready(picked)
             }
@@ -1069,5 +1114,56 @@ mod more_tests {
         let p = ready(&h);
         assert_eq!(p.endpoint, 2);
         assert_eq!(p.locality(), Some("{region=r, zone=z, sub_zone=}"));
+    }
+
+    #[test]
+    fn picks_carry_the_backend_service_and_the_csm_service_labels() {
+        let labelled = r#"[{"xds_cluster_impl_experimental": {"cluster": "c",
+            "telemetryLabels": {"service_name": "svc", "service_namespace": "ns", "other": "x"},
+            "childPolicy": [{"round_robin": {}}]}}]"#;
+        let mut h = Harness::new(labelled);
+        h.update(vec![in_locality(1)]).unwrap();
+        h.ready([1]);
+        let p = ready(&h);
+        assert_eq!(p.label("grpc.lb.backend_service"), Some("c"));
+        assert_eq!(p.label("csm.service_name"), Some("svc"));
+        assert_eq!(p.label("csm.service_namespace_name"), Some("ns"));
+        let keys: Vec<&str> = p.labels().map(|(k, _)| k).collect();
+        assert_eq!(
+            keys,
+            [
+                "grpc.lb.locality",
+                "grpc.lb.backend_service",
+                "csm.service_name",
+                "csm.service_namespace_name"
+            ],
+            "no other labels"
+        );
+        // Without telemetry labels: only the backend service.
+        let mut h = Harness::new(&config(10));
+        h.update(vec![in_locality(1)]).unwrap();
+        h.ready([1]);
+        let p = ready(&h);
+        assert_eq!(p.label("grpc.lb.backend_service"), Some("c"));
+        assert_eq!(p.label("csm.service_name"), None);
+        // Labels that aren't an object are a config error.
+        let e = Harness::config_errors(
+            r#"[{"xds_cluster_impl_experimental": {"cluster": "c", "telemetryLabels": 1,
+                "childPolicy": [{"round_robin": {}}]}}]"#,
+        );
+        assert!(
+            e.iter().any(|(f, _)| f.ends_with("telemetryLabels")),
+            "{e:?}"
+        );
+        // Only a service name: no namespace label.
+        let mut h = Harness::new(
+            r#"[{"xds_cluster_impl_experimental": {"cluster": "c",
+                "telemetryLabels": {"service_name": "svc"}, "childPolicy": [{"round_robin": {}}]}}]"#,
+        );
+        h.update(vec![in_locality(1)]).unwrap();
+        h.ready([1]);
+        let p = ready(&h);
+        assert_eq!(p.label("csm.service_name"), Some("svc"));
+        assert_eq!(p.label("csm.service_namespace_name"), None);
     }
 }

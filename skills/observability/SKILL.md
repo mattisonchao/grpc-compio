@@ -117,6 +117,27 @@ let channel = channel.observer(
 - **Gauges per core.** The xDS client's gauges are callback gauges (gRFC A79), read when the meter collects; each core's client reports its own view.
 - **Other plugins.** Any `grpc_compio::metrics::MetricsRecorder` works; `grpc_compio::metrics::registry()` lists every metric with its unit and labels. A component can add its own metric with `metrics::register_metric` before plugins are built, and `metrics::register_recorder` gives every channel a recorder (`is_enabled_for_channel` picks which).
 
+### Cloud Service Mesh labels
+
+With the `csm` feature, `grpc_compio_otel::csm::CsmPlugin` labels the metrics with the workloads at both ends of each call, as gRPC's CSM observability plugins do in other languages. Each side sends its metadata in `x-envoy-peer-metadata`; build one plugin per process and give each core's channels and servers its observer and layer:
+
+```rust
+use grpc_compio_otel::csm::CsmPlugin;
+
+// CSM_CANONICAL_SERVICE_NAME, CSM_WORKLOAD_NAME and CSM_MESH_ID, as gRPC C++ reads them.
+let csm = CsmPlugin::from_env()
+    .resource_attributes(gcp_resource_attributes) // cloud.platform, cloud.account.id, ...
+    .build();
+let target = "xds:///greeter";
+let channel = channel.observer(csm.client_observer(&meter, target)).layer(csm.client_layer(target));
+let server = Server::builder().observer(csm.server_observer(&meter)).layer(csm.server_layer());
+```
+
+- **Labels:** `csm.workload_canonical_service` and `csm.mesh_id` (this workload), `csm.remote_workload_{type, canonical_service, project_id, location, cluster_name, namespace_name, name}` (the peer; GKE peers send all, GCE peers no cluster or namespace), and on the client `csm.service_name` and `csm.service_namespace_name` from the xDS cluster's `com.google.csm.telemetry_labels` metadata. Unknown values are `unknown`.
+- **Where:** the client attempt duration and size histograms, and the server call duration and size histograms; not the `started` counters.
+- **Which channels:** `xds:` targets with no authority or Traffic Director's. Others get a plain observer and send nothing (`CsmPluginBuilder::target_filter` changes this). A server answers with its metadata only to clients that sent theirs.
+
+
 ## Channelz and the admin services
 
 Channelz keeps live counters for servers, channels, subchannels and sockets, and serves them as the `grpc.channelz.v1.Channelz` service.

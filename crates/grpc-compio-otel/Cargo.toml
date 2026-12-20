@@ -19,6 +19,14 @@ grpc-compio = { workspace = true, features = ["client", "server"] }
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
 tracing.workspace = true
 tracing-opentelemetry.workspace = true
+# Cloud Service Mesh observability (`csm`).
+base64 = { workspace = true, optional = true }
+prost = { workspace = true, optional = true }
+prost-types = { workspace = true, optional = true }
+
+[features]
+# Cloud Service Mesh observability: `csm::CsmPlugin`.
+csm = ["dep:base64", "dep:prost", "dep:prost-types"]
 
 [dev-dependencies]
 bytes.workspace = true

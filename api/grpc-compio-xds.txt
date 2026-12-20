@@ -301,6 +301,7 @@ pub grpc_compio_xds::cluster_tree::PriorityChild::max_concurrent_requests: u32
 pub grpc_compio_xds::cluster_tree::PriorityChild::name: alloc::string::String
 pub grpc_compio_xds::cluster_tree::PriorityChild::outlier_detection: core::option::Option<grpc_compio_xds::resource::cluster::OutlierDetection>
 pub grpc_compio_xds::cluster_tree::PriorityChild::override_host_status: alloc::vec::Vec<grpc_compio_xds::resource::endpoint::HealthStatus>
+pub grpc_compio_xds::cluster_tree::PriorityChild::telemetry_labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub grpc_compio_xds::cluster_tree::PriorityChild::upstream_tls: core::option::Option<grpc_compio_xds::resource::cluster::UpstreamTls>
 impl core::clone::Clone for grpc_compio_xds::cluster_tree::PriorityChild
 pub fn grpc_compio_xds::cluster_tree::PriorityChild::clone(&self) -> Self
@@ -742,6 +743,7 @@ pub grpc_compio_xds::resource::cluster::Cluster::metadata: grpc_compio_xds::reso
 pub grpc_compio_xds::resource::cluster::Cluster::name: alloc::string::String
 pub grpc_compio_xds::resource::cluster::Cluster::outlier_detection: core::option::Option<grpc_compio_xds::resource::cluster::OutlierDetection>
 pub grpc_compio_xds::resource::cluster::Cluster::override_host_status: alloc::vec::Vec<grpc_compio_xds::resource::endpoint::HealthStatus>
+pub grpc_compio_xds::resource::cluster::Cluster::telemetry_labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub grpc_compio_xds::resource::cluster::Cluster::upstream_tls: core::option::Option<grpc_compio_xds::resource::cluster::UpstreamTls>
 impl core::clone::Clone for grpc_compio_xds::resource::cluster::Cluster
 pub fn grpc_compio_xds::resource::cluster::Cluster::clone(&self) -> Self
@@ -1373,6 +1375,7 @@ pub grpc_compio_xds::resource::Cluster::metadata: grpc_compio_xds::resource::met
 pub grpc_compio_xds::resource::Cluster::name: alloc::string::String
 pub grpc_compio_xds::resource::Cluster::outlier_detection: core::option::Option<grpc_compio_xds::resource::cluster::OutlierDetection>
 pub grpc_compio_xds::resource::Cluster::override_host_status: alloc::vec::Vec<grpc_compio_xds::resource::endpoint::HealthStatus>
+pub grpc_compio_xds::resource::Cluster::telemetry_labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub grpc_compio_xds::resource::Cluster::upstream_tls: core::option::Option<grpc_compio_xds::resource::cluster::UpstreamTls>
 impl core::clone::Clone for grpc_compio_xds::resource::cluster::Cluster
 pub fn grpc_compio_xds::resource::cluster::Cluster::clone(&self) -> Self

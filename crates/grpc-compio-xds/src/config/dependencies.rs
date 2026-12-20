@@ -530,6 +530,7 @@ pub(crate) mod tests {
                 crate::resource::endpoint::HealthStatus::Unknown,
                 crate::resource::endpoint::HealthStatus::Healthy,
             ],
+            telemetry_labels: BTreeMap::new(),
         })
     }
 

@@ -133,6 +133,35 @@ fn eds_cluster_tree() {
         p["children"]["c[child0]"]["ignoreReresolutionRequests"],
         true
     );
+    assert!(
+        imp.get("telemetryLabels").is_none(),
+        "none without metadata"
+    );
+}
+
+#[test]
+fn the_cluster_impl_gets_the_csm_telemetry_labels() {
+    let (name, mut entry) = eds_config(
+        "c",
+        vec![vec![locality(
+            "a",
+            1,
+            vec![ep("10.0.0.1:1", 1, HealthStatus::Healthy)],
+        )]],
+    );
+    let cluster = &mut entry.as_mut().unwrap().cluster;
+    let mut labelled = (**cluster).clone();
+    labelled
+        .telemetry_labels
+        .insert("service_name".into(), "svc".into());
+    *cluster = Rc::new(labelled);
+    let cfg = config(vec![(name, entry)]);
+    let tree = PriorityNamer::default()
+        .build(&cfg, "c", &BTreeMap::new())
+        .unwrap();
+    let j = tree.to_json();
+    let imp = &j["priority_experimental"]["children"]["c[child0]"]["config"][0]["xds_cluster_impl_experimental"];
+    assert_eq!(imp["telemetryLabels"], json!({"service_name": "svc"}));
 }
 
 #[test]
