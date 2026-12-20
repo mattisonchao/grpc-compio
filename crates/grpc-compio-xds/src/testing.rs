@@ -256,6 +256,11 @@ impl Fake {
         client_builder_with_features(self.addr, features).build()
     }
 
+    /// The settings of [`client`](Self::client).
+    pub(crate) fn client_builder(&self) -> crate::client::XdsClientBuilder {
+        client_builder_with_features(self.addr, &[])
+    }
+
     pub(crate) async fn next_stream(&self) -> AdsStream {
         self.ads.streams.pop().await
     }

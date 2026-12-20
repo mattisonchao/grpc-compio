@@ -34,11 +34,13 @@ use std::future::poll_fn;
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures_core::Stream;
 use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::metrics::{MetricsRecorder, MetricsScope};
 use grpc_compio::rt;
 
 use crate::bootstrap::{Bootstrap, ChannelCreds, Node, ServerConfig};
@@ -47,8 +49,10 @@ use crate::pb::envoy::service::discovery::v3::aggregated_discovery_service_clien
 use crate::pb::envoy::service::discovery::v3::{DiscoveryRequest, DiscoveryResponse};
 use crate::resource::{DecodeContext, ResourceType, XdsResource};
 
+mod metrics;
 mod state;
 
+use metrics::{DriverMetrics, RecorderSetting};
 use state::{Action, AdsState, BackoffConfig, Config, Event, WatcherId};
 pub use state::{ResourceDump, ResourceStatus};
 
@@ -99,6 +103,7 @@ pub struct XdsClientBuilder {
     bootstrap: Bootstrap,
     does_not_exist_timeout: Duration,
     initial_backoff: Duration,
+    metrics: Option<RecorderSetting>,
 }
 
 impl XdsClientBuilder {
@@ -118,10 +123,37 @@ impl XdsClientBuilder {
         self
     }
 
+    /// Records gRFC A78's xDS client metrics into `recorder`
+    /// (`grpc.xds_client.connected`, `server_failure`,
+    /// `resource_updates_valid`, `resource_updates_invalid` and the
+    /// `resources` gauge; see [`grpc_compio::metrics`]), with `grpc.target`
+    /// set to `target`: the channel target the client serves, as
+    /// `xds:///service`, or `#server` for an xDS-enabled server's client.
+    ///
+    /// The client of each core records its own view: gauges report the
+    /// latest value of any core, which agree as long as the cores watch the
+    /// same resources.
+    pub fn metrics_recorder(
+        mut self,
+        recorder: Arc<dyn MetricsRecorder>,
+        target: impl Into<String>,
+    ) -> Self {
+        self.metrics = Some(RecorderSetting {
+            recorder,
+            target: Arc::from(target.into()),
+        });
+        self
+    }
+
     /// Builds the client. No connection is made until the first watch.
     pub fn build(self) -> XdsClient {
+        let metrics = match &self.metrics {
+            Some(m) => MetricsScope::new(m.recorder.clone(), &m.target),
+            None => MetricsScope::disabled(),
+        };
         XdsClient {
             inner: Rc::new(Inner {
+                metrics,
                 node: node_pb(&self.bootstrap.node),
                 decode: DecodeContext {
                     certificate_providers: self
@@ -167,6 +199,8 @@ struct Inner {
     /// started on first use.
     servers: RefCell<BTreeMap<Vec<ServerConfig>, Server>>,
     next_watcher: Cell<WatcherId>,
+    /// Where it records its metrics.
+    metrics: MetricsScope,
 }
 
 struct Server {
@@ -187,6 +221,7 @@ impl XdsClient {
             bootstrap,
             does_not_exist_timeout: DEFAULT_DOES_NOT_EXIST_TIMEOUT,
             initial_backoff: BackoffConfig::default().initial,
+            metrics: None,
         }
     }
 
@@ -296,7 +331,17 @@ impl XdsClient {
             },
         };
         let channels = servers.iter().map(channel_for).collect();
-        let driver = rt::spawn(run_driver(shared.clone(), AdsState::new(config), channels));
+        let metrics = DriverMetrics {
+            scope: self.inner.metrics.clone(),
+            servers: servers.iter().map(|s| s.server_uri.clone()).collect(),
+            resources: BTreeMap::new(),
+        };
+        let driver = rt::spawn(run_driver(
+            shared.clone(),
+            AdsState::new(config),
+            channels,
+            metrics,
+        ));
         map.insert(
             servers,
             Server {
@@ -567,7 +612,12 @@ impl Stream for RequestStream {
 }
 
 /// The driver: the only code that touches the state machine.
-async fn run_driver(shared: Rc<Shared>, mut state: AdsState, channels: Vec<Channel>) {
+async fn run_driver(
+    shared: Rc<Shared>,
+    mut state: AdsState,
+    channels: Vec<Channel>,
+    mut metrics: DriverMetrics,
+) {
     // Per server: the request queue and task of its current stream.
     let mut streams: Vec<Option<(Rc<RequestQueue>, rt::JoinHandle<()>)>> =
         channels.iter().map(|_| None).collect();
@@ -623,8 +673,16 @@ async fn run_driver(shared: Rc<Shared>, mut state: AdsState, channels: Vec<Chann
                         slot.push(event);
                     }
                 }
+                Action::Connected { server, connected } => metrics.connected(server, connected),
+                Action::ResourceUpdates {
+                    server,
+                    ty,
+                    valid,
+                    invalid,
+                } => metrics.resource_updates(server, ty, valid, invalid),
             }
         }
+        metrics.resources(&state);
         match state.poll_timeout() {
             Some(deadline) => {
                 let _ = rt::timeout_at(deadline, shared.wait_for_command()).await;

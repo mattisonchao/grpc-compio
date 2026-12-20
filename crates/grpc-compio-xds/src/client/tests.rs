@@ -562,3 +562,95 @@ fn reconnects_back_off_until_a_response() {
         fake.shutdown().await;
     });
 }
+
+#[test]
+fn records_gauges_and_counters() {
+    use std::sync::Arc;
+
+    use grpc_compio::metrics::TestRecorder;
+
+    rt::test(|| async {
+        let fake = Fake::start().await;
+        let recorder = Arc::new(TestRecorder::default());
+        let client = fake
+            .client_builder()
+            .metrics_recorder(recorder.clone(), "xds:///svc")
+            .build();
+        let server = fake.addr().to_string();
+        let listener_type = "envoy.config.listener.v3.Listener";
+        let mut w1 = client.watch::<Listener>("l1");
+        let mut s = fake.next_stream().await;
+        s.request().await;
+        let connected = recorder.of("grpc.xds_client.connected");
+        assert_eq!(connected.len(), 1);
+        assert_eq!(connected[0].value, 1.0);
+        assert_eq!(connected[0].labels, ["xds:///svc", server.as_str()]);
+        let resources = recorder.take();
+        let requested = resources
+            .iter()
+            .find(|r| r.name == "grpc.xds_client.resources")
+            .expect("the requested resource");
+        assert_eq!(
+            requested.labels,
+            ["xds:///svc", "#old", "requested", listener_type]
+        );
+        assert_eq!(requested.value, 1.0);
+
+        // One valid resource, then one invalid: each counted, and the
+        // gauge moves from requested to acked to nacked_but_cached.
+        s.respond(LDS, "1", "a", vec![listener("l1", "r")]);
+        resource(&mut w1).await;
+        s.request().await;
+        s.respond(LDS, "2", "b", vec![bad_listener("l1")]);
+        update(&mut w1).await;
+        s.request().await;
+        let valid = recorder.of("grpc.xds_client.resource_updates_valid");
+        assert_eq!(valid.len(), 1);
+        assert_eq!(
+            valid[0].labels,
+            ["xds:///svc", server.as_str(), listener_type]
+        );
+        assert_eq!(
+            recorder.sum("grpc.xds_client.resource_updates_invalid"),
+            1.0
+        );
+        let gauges: Vec<(String, f64)> = recorder
+            .of("grpc.xds_client.resources")
+            .into_iter()
+            .map(|r| (r.labels[2].clone(), r.value))
+            .collect();
+        assert_eq!(
+            gauges,
+            [
+                ("acked".to_owned(), 1.0),
+                ("requested".to_owned(), 0.0),
+                ("nacked_but_cached".to_owned(), 1.0),
+                ("acked".to_owned(), 0.0),
+            ]
+        );
+        recorder.take();
+
+        // The stream fails after a response: still healthy. The next one
+        // fails before any: a server failure, and disconnected.
+        s.fail();
+        let mut s = fake.next_stream().await;
+        s.request().await;
+        assert_eq!(recorder.sum("grpc.xds_client.server_failure"), 0.0);
+        s.fail();
+        let mut s = fake.next_stream().await;
+        s.request().await;
+        assert_eq!(recorder.sum("grpc.xds_client.server_failure"), 1.0);
+        let connected = recorder.of("grpc.xds_client.connected");
+        assert_eq!(connected.last().expect("recorded").value, 0.0);
+        // A response: connected again.
+        s.respond(LDS, "3", "c", vec![listener("l1", "r3")]);
+        // After the errors the failures told.
+        while !matches!(update(&mut w1).await, WatchUpdate::Resource(_)) {}
+        let connected = recorder.of("grpc.xds_client.connected");
+        assert_eq!(connected.last().expect("recorded").value, 1.0);
+
+        drop(w1);
+        drop(client);
+        fake.shutdown().await;
+    });
+}

@@ -72,6 +72,22 @@ pub(crate) enum Action {
     },
     /// Tell a watcher something.
     Notify { watcher: WatcherId, event: Event },
+    /// Whether `server` has a working ADS stream changed (gRFC A78's
+    /// `grpc.xds_client.connected`): true when its first stream starts
+    /// and on the first response after a failure, false when a stream
+    /// fails before any response. False is a server failure (gRFC A57).
+    Connected {
+        server: ServerIndex,
+        connected: bool,
+    },
+    /// A response from `server` had `valid` valid and `invalid` invalid
+    /// resources of type `ty` (gRFC A78's resource update counters).
+    ResourceUpdates {
+        server: ServerIndex,
+        ty: ResourceType,
+        valid: u64,
+        invalid: u64,
+    },
 }
 
 /// Settings of the state machine.
@@ -151,6 +167,9 @@ struct Server {
     /// What validating this server's resources needs: the shared context,
     /// and whether the server is trusted.
     decode: DecodeContext,
+    /// Whether it has a working stream, as last reported; `None` before
+    /// its first stream.
+    healthy: Option<bool>,
 }
 
 impl Server {
@@ -247,6 +266,7 @@ impl AdsState {
                     trusted_xds_server: config.trusted_xds_server.get(i).copied().unwrap_or(false),
                     ..config.decode.clone()
                 },
+                healthy: None,
             })
             .collect();
         AdsState {
@@ -417,6 +437,7 @@ impl AdsState {
         }
         self.servers[server].backoff_next = self.config.backoff.initial;
         self.servers[server].last_error = None;
+        self.set_healthy(server, true);
 
         // A higher-priority server is back: use it, and close the lower ones.
         if server < self.active {
@@ -455,17 +476,25 @@ impl AdsState {
 
         let mut errors = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let (mut valid, mut invalid) = (0, 0);
         for (i, any) in resp.resources.iter().enumerate() {
             let (name, result) = match ty.decode(any, &self.servers[server].decode) {
                 Ok(r) => r,
                 Err(e) => {
+                    invalid += 1;
                     errors.push(format!("resource {i}: {e}"));
                     continue;
                 }
             };
             if !seen.insert(name.clone()) {
+                invalid += 1;
                 errors.push(format!("resource {name:?} appears twice"));
                 continue;
+            }
+            if result.is_ok() {
+                valid += 1;
+            } else {
+                invalid += 1;
             }
             let Some(entry) = state.resources.get_mut(&name) else {
                 // Not subscribed: ignored.
@@ -507,6 +536,14 @@ impl AdsState {
                     errors.push(msg);
                 }
             }
+        }
+        if valid + invalid > 0 {
+            self.actions.push(Action::ResourceUpdates {
+                server,
+                ty,
+                valid,
+                invalid,
+            });
         }
 
         if ty.all_resources_required_in_sotw() && !ignore_deletion {
@@ -562,6 +599,43 @@ impl AdsState {
             }
         }
         out
+    }
+
+    /// The number of subscribed resources by authority, cache state and
+    /// type, as gRFC A78's `grpc.xds_client.resources` counts them. The
+    /// authority of a name that isn't an `xdstp:` name is `#old`.
+    pub(crate) fn resource_counts(&self) -> BTreeMap<(String, &'static str, ResourceType), i64> {
+        let mut out = BTreeMap::new();
+        for (ty, state) in &self.types {
+            for (name, e) in &state.resources {
+                let authority = match name.strip_prefix("xdstp://") {
+                    Some(rest) => rest.split('/').next().unwrap_or_default(),
+                    None => "#old",
+                };
+                let cache_state = match (&e.nack, &e.cached) {
+                    (Some(_), Some(_)) => "nacked_but_cached",
+                    (Some(_), None) => "nacked",
+                    (None, Some(_)) => "acked",
+                    (None, None) if e.does_not_exist => "does_not_exist",
+                    (None, None) => "requested",
+                };
+                *out.entry((authority.to_owned(), cache_state, *ty))
+                    .or_default() += 1;
+            }
+        }
+        out
+    }
+
+    /// Reports whether `server` has a working stream, when that changed.
+    fn set_healthy(&mut self, server: ServerIndex, healthy: bool) {
+        let s = &mut self.servers[server];
+        if s.healthy != Some(healthy) {
+            s.healthy = Some(healthy);
+            self.actions.push(Action::Connected {
+                server,
+                connected: healthy,
+            });
+        }
     }
 
     /// Whether a subscribed resource has neither data nor an answer.
@@ -627,6 +701,7 @@ impl AdsState {
                 }
             }
         }
+        self.set_healthy(server, false);
         let delay = self.next_backoff(server, random);
         self.servers[server].stream = StreamState::Backoff { until: now + delay };
         // It never answered: fall back to the next server if some resource
@@ -678,6 +753,9 @@ impl AdsState {
     }
 
     fn start_stream(&mut self, server: ServerIndex, now: Instant) {
+        if self.servers[server].healthy.is_none() {
+            self.set_healthy(server, true);
+        }
         self.generation += 1;
         let s = &mut self.servers[server];
         s.stream = StreamState::Open {
@@ -827,6 +905,8 @@ mod tests {
         closed: Vec<ServerIndex>,
         sent: Vec<DiscoveryRequest>,
         events: Vec<(WatcherId, Event)>,
+        connected: Vec<(ServerIndex, bool)>,
+        updates: Vec<(ResourceType, u64, u64)>,
     }
 
     fn out(s: &mut AdsState) -> Out {
@@ -837,6 +917,10 @@ mod tests {
                 Action::CloseStream { server } => o.closed.push(server),
                 Action::Send { request, .. } => o.sent.push(*request),
                 Action::Notify { watcher, event } => o.events.push((watcher, event)),
+                Action::Connected { server, connected } => o.connected.push((server, connected)),
+                Action::ResourceUpdates {
+                    ty, valid, invalid, ..
+                } => o.updates.push((ty, valid, invalid)),
             }
         }
         o
@@ -1483,6 +1567,7 @@ mod tests {
                 Action::CloseStream { server } => closes.push(server),
                 Action::Send { server, request } => sends.push((server, *request)),
                 Action::Notify { watcher, event } => events.push((watcher, event)),
+                Action::Connected { .. } | Action::ResourceUpdates { .. } => {}
             }
         }
         (starts, closes, sends, events)
@@ -1690,5 +1775,87 @@ mod tests {
             d = s.next_backoff(0, 1u64 << 63);
         }
         assert_eq!(d, Duration::from_secs(120));
+    }
+
+    #[test]
+    fn reports_server_health_resource_updates_and_cache_states() {
+        let t0 = Instant::now();
+        let mut s = AdsState::new(config(false));
+        s.watch(LDS, "l1", 1, t0);
+        s.watch(LDS, "l2", 2, t0);
+        s.watch(
+            LDS,
+            "xdstp://auth/envoy.config.listener.v3.Listener/l3",
+            3,
+            t0,
+        );
+        // The first stream: connected.
+        assert_eq!(out(&mut s).connected, [(0, true)]);
+        let counts = s.resource_counts();
+        assert_eq!(counts[&("#old".into(), "requested", LDS)], 2);
+        assert_eq!(counts[&("auth".into(), "requested", LDS)], 1);
+
+        // A valid and an invalid resource (plus one nobody subscribed).
+        s.on_response(
+            1,
+            response(
+                LDS,
+                "v1",
+                "n1",
+                vec![
+                    listener("l1", "r"),
+                    bad_listener("l2"),
+                    listener("other", "r"),
+                ],
+            ),
+            t0,
+        );
+        let o = out(&mut s);
+        assert_eq!(o.updates, [(LDS, 2, 1)]);
+        assert!(o.connected.is_empty(), "already connected");
+        let counts = s.resource_counts();
+        assert_eq!(counts[&("#old".into(), "acked", LDS)], 1);
+        assert_eq!(counts[&("#old".into(), "nacked", LDS)], 1);
+        // An unchanged resource counts as valid again; a bad version of a
+        // cached one is nacked but cached.
+        s.on_response(
+            1,
+            response(
+                LDS,
+                "v2",
+                "n2",
+                vec![bad_listener("l1"), listener("l2", "r")],
+            ),
+            t0,
+        );
+        assert_eq!(out(&mut s).updates, [(LDS, 1, 1)]);
+        let counts = s.resource_counts();
+        assert_eq!(counts[&("#old".into(), "nacked_but_cached", LDS)], 1);
+        assert_eq!(counts[&("#old".into(), "acked", LDS)], 1);
+
+        // A stream that answered ends: still healthy, it reconnects.
+        s.on_stream_closed(1, "reset", t0, 0);
+        assert!(out(&mut s).connected.is_empty());
+        // One that fails before answering: a server failure, reported once.
+        s.on_stream_closed(2, "refused", t0, 0);
+        assert_eq!(out(&mut s).connected, [(0, false)]);
+        s.on_timer(t0 + Duration::from_secs(5));
+        out(&mut s);
+        s.on_stream_closed(3, "refused", t0 + Duration::from_secs(5), 0);
+        assert!(out(&mut s).connected.is_empty(), "already failing");
+        // The first response after that: connected again.
+        s.on_timer(t0 + Duration::from_secs(10));
+        out(&mut s);
+        s.on_response(4, response(LDS, "v3", "n3", vec![]), t0);
+        assert_eq!(out(&mut s).connected, [(0, true)]);
+        // The timer: does_not_exist.
+        s.unwatch(1, t0);
+        s.unwatch(2, t0);
+        out(&mut s);
+        s.on_timer(t0 + Duration::from_secs(100));
+        assert_eq!(
+            s.resource_counts().into_iter().collect::<Vec<_>>(),
+            [(("auth".into(), "does_not_exist", LDS), 1)]
+        );
     }
 }
