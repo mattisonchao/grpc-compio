@@ -52,6 +52,8 @@ futures-core = "0.3"
 futures-io = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 h2 = "0.4.21"
+# DNS wire format only (no resolver, no tokio), for the `dns-records` feature.
+hickory-proto = { version = "0.26.4", default-features = false, features = ["std"] }
 hdrhistogram = { version = "7", default-features = false }
 http = "1"
 libc = "0.2"

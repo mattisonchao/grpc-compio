@@ -2,7 +2,7 @@
 //! runtimes.
 //!
 //! Library code reaches the runtime only through this module: spawning,
-//! timers, the clock, TCP and Unix sockets, randomness and host files.
+//! timers, the clock, TCP, UDP and Unix sockets, randomness and host files.
 //! Normal builds use compio. Builds with `RUSTFLAGS="--cfg compio_sim"` use
 //! compio too, but [compio-sim](https://github.com/mattisonchao/compio-sim)
 //! simulates it: a seeded scheduler, virtual time, simulated machines and a
@@ -34,7 +34,7 @@
 //!   [`block_on`]. They have the shapes of compio's and tokio's, and tests
 //!   across the workspace depend on them.
 //! - **For tests that need sockets or files:** [`TcpListener`],
-//!   [`TcpStream`], [`SocketOptions`], the Unix socket types (Unix only),
+//!   [`TcpStream`], [`UdpSocket`], [`SocketOptions`], the Unix socket types (Unix only),
 //!   [`lookup_host`], [`random_u64`] and [`on_the_real_disk`]. Expect these
 //!   to change as compio-sim grows.
 //! - **compio-sim only:** `TcpListener::bind_reusable` exists only under
@@ -58,6 +58,7 @@
 //! | [`sleep`], [`sleep_until`], [`timeout`], [`timeout_at`], [`now`] | Timers and the monotonic clock; virtual time on compio-sim, where a long sleep costs no wall time |
 //! | [`yield_now`] | Lets the other ready tasks run |
 //! | [`TcpListener`], [`TcpStream`] | TCP on compio, with tokio's I/O traits (which h2 takes); the simulated machine's sockets on compio-sim |
+//! | [`UdpSocket`] | UDP on compio (bind, `send_to`, `recv_from`); the simulated machine's sockets on compio-sim |
 //! | [`SocketOptions`] | `SO_SNDBUF`/`SO_RCVBUF` set before [`TcpStream::connect_with_socket_options`] connects or [`TcpListener::bind_with_socket_options`] binds, for tests of flow control and back-pressure with small kernel buffers |
 //! | `TcpListener::bind_reusable` | compio-sim only: a listener bound through compio with `SO_REUSEADDR` and, if asked, `SO_REUSEPORT`, where a real build would bind through socket2, which compio-sim can't see |
 //! | `UnixListener`, `UnixStream`, `remove_unix_socket*` | Unix domain sockets and their socket files, simulated on compio-sim |

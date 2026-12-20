@@ -21,6 +21,9 @@ default = ["client", "server", "prost", "io-uring", "polling"]
 # (Status, metadata, codecs, Request and Response) build with either.
 client = ["dep:serde_json"]
 server = ["dep:serde_json"]
+# DNS records beyond addresses, through grpc-compio's own DNS client:
+# `dns://<server>/host` targets, and SRV lookups for grpclb (gRFC A5).
+dns-records = ["client", "dep:hickory-proto"]
 # compio drivers. With both on Linux, compio uses io_uring and falls back to
 # polling where io_uring is unavailable. macOS uses polling (kqueue).
 io-uring = ["compio/io-uring", "compio-dst/io-uring"]
@@ -55,6 +58,7 @@ flate2 = { workspace = true, optional = true }
 futures-core.workspace = true
 futures-io.workspace = true
 h2.workspace = true
+hickory-proto = { workspace = true, optional = true }
 http.workspace = true
 libc.workspace = true
 percent-encoding.workspace = true

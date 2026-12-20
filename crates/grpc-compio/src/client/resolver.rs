@@ -22,6 +22,9 @@ pub use super::registry::{
 };
 use crate::{Status, rt};
 
+#[cfg(feature = "dns-records")]
+pub(crate) mod dns_records;
+
 /// The shortest time between two lookups the channel asks for, as gRPC
 /// C++'s `GRPC_ARG_DNS_MIN_TIME_BETWEEN_RESOLUTIONS_MS` and grpc-go's
 /// DNS resolver: 30 s, so a flapping server can't drive DNS harder.

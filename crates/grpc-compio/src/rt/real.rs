@@ -472,6 +472,36 @@ impl AsyncWrite for TcpStream {
     }
 }
 
+/// A UDP socket on this core; the simulated machine's on compio-sim.
+#[derive(Debug)]
+pub struct UdpSocket(compio::net::UdpSocket);
+
+impl UdpSocket {
+    /// A socket bound to `addr` (port 0 for any free port).
+    pub async fn bind(addr: SocketAddr) -> io::Result<Self> {
+        compio::net::UdpSocket::bind(addr).await.map(UdpSocket)
+    }
+
+    /// Sends `data` to `to` as one datagram; how many bytes went.
+    pub async fn send_to(&self, data: Vec<u8>, to: SocketAddr) -> io::Result<usize> {
+        let compio::BufResult(sent, _) = self.0.send_to(data, to).await;
+        sent
+    }
+
+    /// Waits for the next datagram, keeping at most `max` of its bytes:
+    /// the bytes and who sent them.
+    pub async fn recv_from(&self, max: usize) -> io::Result<(Vec<u8>, SocketAddr)> {
+        let compio::BufResult(received, buffer) = self.0.recv_from(Vec::with_capacity(max)).await;
+        let (_, from) = received?;
+        Ok((buffer, from))
+    }
+
+    /// The address the socket is bound to.
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.0.local_addr()
+    }
+}
+
 /// The addresses of `host`, each with `port`. The lookup (`getaddrinfo`)
 /// runs on compio's blocking pool, not on the core.
 pub async fn lookup_host(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {

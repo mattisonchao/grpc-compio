@@ -2,6 +2,8 @@
 //! client, and framing.
 #![allow(dead_code)]
 
+#[cfg(feature = "dns-records")]
+pub mod dns;
 pub mod placements;
 pub mod script;
 
