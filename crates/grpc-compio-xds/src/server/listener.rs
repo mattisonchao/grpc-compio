@@ -295,7 +295,9 @@ fn validate_filters(
             (RBAC_TYPE, Some(bytes)) => ServerFilterConfig::Rbac(
                 validate_filter(bytes, &f.name, &ctx.experiments).map_err(at)?,
             ),
-            (crate::resource::composite::EXTENSION_WITH_MATCHER_TYPE, bytes) => {
+            (crate::resource::composite::EXTENSION_WITH_MATCHER_TYPE, bytes)
+                if ctx.experiments.composite_filter =>
+            {
                 ServerFilterConfig::Composite(
                     crate::resource::composite::top_level(
                         bytes,

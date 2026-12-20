@@ -17,6 +17,10 @@ pub(crate) struct Experiments {
     /// `xds_cluster_parser.cc`, `xds_endpoint_parser.cc` and
     /// `xds_metadata_parser.cc`.
     pub(crate) http_connect: bool,
+    /// `GRPC_EXPERIMENTAL_XDS_COMPOSITE_FILTER`: the composite filter
+    /// (gRFC A103) and its per-route override, which C++'s
+    /// `xds_bootstrap_grpc_builder.cc` registers only then.
+    pub(crate) composite_filter: bool,
 }
 
 impl Experiments {
@@ -26,6 +30,7 @@ impl Experiments {
         Experiments {
             rbac_audit_logging: true,
             http_connect: true,
+            composite_filter: true,
         }
     }
 
@@ -39,6 +44,7 @@ impl Experiments {
         Experiments {
             rbac_audit_logging: on("GRPC_EXPERIMENTAL_XDS_RBAC_AUDIT_LOGGING"),
             http_connect: on("GRPC_EXPERIMENTAL_XDS_HTTP_CONNECT"),
+            composite_filter: on("GRPC_EXPERIMENTAL_XDS_COMPOSITE_FILTER"),
         }
     }
 }

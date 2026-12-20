@@ -180,13 +180,15 @@ pub(crate) fn top_level(
         ROUTER_TYPE => Some(HttpFilterConfig::Router),
         FAULT_TYPE => Some(HttpFilterConfig::Fault(fault(bytes)?)),
         SESSION_TYPE => Some(HttpFilterConfig::StatefulSession(session(bytes)?)),
-        EXTENSION_WITH_MATCHER_TYPE => Some(HttpFilterConfig::Composite(composite::top_level(
-            bytes,
-            Side::Client,
-            1,
-            experiments,
-            &nested,
-        )?)),
+        EXTENSION_WITH_MATCHER_TYPE if experiments.composite_filter => {
+            Some(HttpFilterConfig::Composite(composite::top_level(
+                bytes,
+                Side::Client,
+                1,
+                experiments,
+                &nested,
+            )?))
+        }
         _ => None,
     })
 }
@@ -371,7 +373,7 @@ pub(crate) fn overrides(
                 fault(bytes).map_err(at)?,
             ))),
             SESSION_ROUTE_TYPE => Some(session_override(bytes).map_err(at)?),
-            EXTENSION_WITH_MATCHER_PER_ROUTE_TYPE => {
+            EXTENSION_WITH_MATCHER_PER_ROUTE_TYPE if experiments.composite_filter => {
                 Some(FilterOverride::Config(HttpFilterConfig::Composite(
                     composite::per_route(bytes, experiments, &nested).map_err(at)?,
                 )))

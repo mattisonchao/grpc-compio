@@ -207,7 +207,7 @@ fn ctx() -> DecodeContext {
     DecodeContext {
         certificate_providers: ["id".to_owned(), "roots".to_owned()].into(),
         trusted_xds_server: false,
-        ..Default::default()
+        experiments: crate::resource::experiments::Experiments::all(),
     }
 }
 
@@ -1123,4 +1123,11 @@ fn composite_filters_hold_server_filters() {
         ServerFilterConfig::Composite(_)
     ));
     check_err(with(fault_abort()), "not supported on servers");
+    // Without GRPC_EXPERIMENTAL_XDS_COMPOSITE_FILTER, an unknown filter.
+    let off = DecodeContext {
+        certificate_providers: ["id".to_owned(), "roots".to_owned()].into(),
+        ..Default::default()
+    };
+    let err = super::validate(with(rbac_deny_all()), &off).unwrap_err();
+    assert!(err.message().contains("unsupported filter type"), "{err}");
 }

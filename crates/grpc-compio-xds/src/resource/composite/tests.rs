@@ -365,3 +365,36 @@ fn per_route_overrides_replace_the_matcher() {
     assert_eq!(choose(&config, Some("x"), 0), Chosen::Skip);
     assert_eq!(choose(&config, Some("y"), 0), Chosen::NoMatch);
 }
+
+/// Without GRPC_EXPERIMENTAL_XDS_COMPOSITE_FILTER the composite filter and
+/// its override aren't registered, as in C++: a listener's is an unknown
+/// filter (skipped if optional, NACKed otherwise) and a route's an unknown
+/// override.
+#[test]
+fn the_composite_filter_needs_its_guard() {
+    use crate::resource::filter::{overrides, top_level as filter};
+    let off = Experiments::default();
+    let bytes = extension(None).encode_to_vec();
+    assert!(
+        filter(EXTENSION_WITH_MATCHER_TYPE, Some(&bytes), &off)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        filter(
+            EXTENSION_WITH_MATCHER_TYPE,
+            Some(&bytes),
+            &Experiments::all()
+        )
+        .unwrap()
+        .is_some()
+    );
+    let per_route = any(
+        EXTENSION_WITH_MATCHER_PER_ROUTE_TYPE,
+        &matching_pb::ExtensionWithMatcherPerRoute { xds_matcher: None },
+    );
+    let map = std::collections::HashMap::from([("c".to_owned(), per_route)]);
+    let error = overrides(&map, &off).unwrap_err().to_string();
+    assert!(error.contains("unsupported override"), "{error}");
+    assert!(overrides(&map, &Experiments::all()).is_ok());
+}

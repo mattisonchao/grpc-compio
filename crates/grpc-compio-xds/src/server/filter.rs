@@ -216,7 +216,11 @@ mod tests {
             virtual_hosts: vhosts,
             ..Default::default()
         };
-        crate::resource::route::validate(pb, &DecodeContext::default()).unwrap()
+        let ctx = DecodeContext {
+            experiments: crate::resource::experiments::Experiments::all(),
+            ..DecodeContext::default()
+        };
+        crate::resource::route::validate(pb, &ctx).unwrap()
     }
 
     fn vhost(domains: &[&str], routes: Vec<route_pb::Route>) -> route_pb::VirtualHost {
