@@ -347,3 +347,65 @@ fn file_sink_on_a_server() {
         server.shutdown().await;
     });
 }
+
+/// A sink on a full disk records the first failed write, drops the
+/// entries after it, and reports the failure on flush. Linux has
+/// `/dev/full`.
+#[cfg(target_os = "linux")]
+#[test]
+fn file_sink_reports_a_failed_write_on_flush() {
+    use grpc_compio_logging::binarylog::pb::Message;
+
+    let file = grpc_compio::rt::on_the_real_disk(|| {
+        std::fs::OpenOptions::new().write(true).open("/dev/full")
+    })
+    .unwrap();
+    let sink = std::sync::Arc::new(FileSink::from_file(file));
+    assert!(format!("{sink:?}").starts_with("FileSink"));
+    // Larger than the write buffer, so it goes to the file at once.
+    let big = GrpcLogEntry {
+        payload: Some(Payload::Message(Message {
+            length: 64 * 1024,
+            data: vec![0; 64 * 1024],
+        })),
+        ..Default::default()
+    };
+    sink.write(big.clone());
+    sink.write(big);
+    let err = sink.flush().unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(28), "ENOSPC: {err}");
+}
+
+/// `Filter::from_env` reads `GRPC_BINARY_LOG_FILTER`. The variable is set
+/// for a child run of this test binary rather than in this process.
+#[test]
+fn filter_from_env() {
+    use grpc_compio_logging::binarylog::{FILTER_ENV, Limits};
+
+    if std::env::var_os("GRPC_COMPIO_TEST_CHILD").is_some() {
+        let filter = Filter::from_env().unwrap().expect("the variable is set");
+        assert!(filter.limits("/test.Svc/Echo").is_some());
+        return;
+    }
+    if std::env::var_os(FILTER_ENV).is_none() {
+        assert!(Filter::from_env().unwrap().is_none());
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "filter_from_env", "--test-threads=1"])
+        .env("GRPC_COMPIO_TEST_CHILD", "1")
+        .env(FILTER_ENV, "*")
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    assert_eq!(Limits::default(), Limits::FULL);
+    let limits = Limits::new(10, 20);
+    assert_eq!((limits.header_bytes, limits.message_bytes), (10, 20));
+}
+
+#[test]
+fn binary_log_formats_and_exposes_its_filter() {
+    let log = BinaryLog::new(filter("*"), Memory::default());
+    assert!(format!("{log:?}").starts_with("BinaryLog"));
+    assert!(log.filter().limits("/a.B/C").is_some());
+}

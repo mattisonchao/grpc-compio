@@ -381,3 +381,79 @@ fn json_names_follow_the_binary_log_schema() {
         server.shutdown().await;
     });
 }
+
+/// Every status code by its gRPC name and `-bin` metadata in base64, in
+/// the JSON form; the public types' `Debug`, `Display` and defaults; a
+/// rule without methods; and the span's `Debug`.
+#[test]
+fn json_codes_binary_metadata_and_formatting() {
+    use grpc_compio::service::{CallInfo, CallObserver};
+    use grpc_compio_logging::LogSpan;
+
+    /// Formats each span it starts.
+    struct Probe(CallLog, Rc<RefCell<Vec<String>>>);
+
+    impl CallObserver for Probe {
+        type Span = LogSpan;
+
+        fn on_start(&self, call: &CallInfo<'_>) -> LogSpan {
+            let span = self.0.on_start(call);
+            self.1.borrow_mut().push(format!("{span:?}"));
+            span
+        }
+    }
+
+    rt::test(|| async {
+        let log = Memory::default();
+        let spans = Rc::new(RefCell::new(Vec::new()));
+        let call_log = CallLog::new(Config::new().server(Rule::all()), log.sink());
+        assert!(format!("{call_log:?}").starts_with("CallLog"));
+        assert!(call_log.config().server_rule("/test.Svc/Echo").is_some());
+        let server = start(Server::builder().observer(Probe(call_log, spans.clone()))).await;
+        let c = Client::new(server.channel());
+        c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        let entries = log.when(1, ends).await;
+        assert!(
+            spans.borrow()[0].contains("logged: true"),
+            "{:?}",
+            spans.borrow()
+        );
+
+        let mut entry = entries.into_iter().find(ends).unwrap();
+        entry.payload.metadata = vec![("x-raw-bin".to_owned(), vec![0xff, 0x00])];
+        let names = [
+            "OK",
+            "CANCELLED",
+            "UNKNOWN",
+            "INVALID_ARGUMENT",
+            "DEADLINE_EXCEEDED",
+            "NOT_FOUND",
+            "ALREADY_EXISTS",
+            "PERMISSION_DENIED",
+            "RESOURCE_EXHAUSTED",
+            "FAILED_PRECONDITION",
+            "ABORTED",
+            "OUT_OF_RANGE",
+            "UNIMPLEMENTED",
+            "INTERNAL",
+            "UNAVAILABLE",
+            "DATA_LOSS",
+            "UNAUTHENTICATED",
+        ];
+        for (n, name) in (0..).zip(names) {
+            entry.payload.status_code = Some(Code::from(n));
+            let json = entry.to_json();
+            assert_eq!(json["payload"]["statusCode"], name);
+            assert_eq!(json["payload"]["metadata"]["x-raw-bin"], "/wA=");
+        }
+        server.shutdown().await;
+    });
+
+    assert_eq!(EventKind::Cancel.to_string(), EventKind::Cancel.as_str());
+    assert_eq!(Events::default(), Events::ALL);
+    let config = Config::from_json(r#"{"server_rpc_events": [{}]}"#).unwrap();
+    // A rule without methods matches none.
+    assert!(config.server_rule("/any.Svc/Method").is_none());
+}
