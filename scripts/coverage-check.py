@@ -40,6 +40,7 @@ coverage of a crate is below that fraction of the first's.
 """
 
 import argparse
+import atexit
 import fnmatch
 import json
 import os
@@ -193,9 +194,27 @@ def load_allowlist(path):
     return entries, errors
 
 
-def crate_of(rel):
+# Crates that are never published, whatever their Cargo.toml says; any
+# crate with `publish = false` is left out too.
+UNPUBLISHED = {"grpc-compio-e2e"}
+PUBLISH_FALSE = re.compile(r"^\s*publish\s*=\s*false\s*$", re.M)
+_published = {}
+
+
+def published(crate, root):
+    if crate not in _published:
+        try:
+            manifest = Path(root, "crates", crate, "Cargo.toml").read_text()
+        except OSError:
+            manifest = ""
+        _published[crate] = crate not in UNPUBLISHED and not PUBLISH_FALSE.search(manifest)
+    return _published[crate]
+
+
+def crate_of(rel, root="."):
+    """The published library crate under crates/ that `rel` belongs to."""
     parts = rel.split("/")
-    if len(parts) > 2 and parts[0] == "crates":
+    if len(parts) > 2 and parts[0] == "crates" and published(parts[1], root):
         return parts[1]
     return None
 
@@ -215,7 +234,7 @@ class Run:
         self.raw = {}  # rel path -> {line: count}, before exclusions
         for abs_path, das in parse_lcov(lcov).items():
             rel = relative(abs_path, root)
-            if crate_of(rel) is None:
+            if crate_of(rel, root) is None:
                 continue
             self.raw[rel] = das
             info = sources.setdefault(rel, SourceInfo(os.path.join(root, rel)))
@@ -254,7 +273,7 @@ def regions_per_crate(json_path, root):
     for d in data["data"]:
         for fe in d["files"]:
             rel = relative(fe["filename"], root)
-            c = crate_of(rel)
+            c = crate_of(rel, root)
             if c is None:
                 continue
             r = fe["summary"]["regions"]
@@ -282,6 +301,7 @@ def main():
     ap.add_argument("--report-only", action="store_true", default=os.environ.get("COVERAGE_REPORT_ONLY") == "1")
     ap.add_argument("--crate", action="append", help="limit the report to these crates")
     ap.add_argument("--uncovered", action="store_true", help="list uncovered library lines")
+    ap.add_argument("--output", help="also write the report to this file")
     ap.add_argument("--compare", help="second lcov file (e.g. the compio-sim run)")
     ap.add_argument("--label", default="normal")
     ap.add_argument("--compare-label", default="sim")
@@ -292,6 +312,9 @@ def main():
     )
     args = ap.parse_args()
     root = os.path.abspath(args.root)
+    if args.output:
+        sys.stdout = Tee(sys.stdout, open(args.output, "w"))
+        atexit.register(sys.stdout.flush)
 
     allowlist, errors = load_allowlist(os.path.join(root, args.allowlist))
     sources = {}
@@ -381,6 +404,21 @@ def main():
         sys.exit(1)
     if failures:
         print("report-only: not failing")
+
+
+class Tee:
+    """Writes to several streams."""
+
+    def __init__(self, *streams):
+        self.streams = streams
+
+    def write(self, s):
+        for st in self.streams:
+            st.write(s)
+
+    def flush(self):
+        for st in self.streams:
+            st.flush()
 
 
 def union_crate(a, b, crate):
