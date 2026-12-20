@@ -225,6 +225,19 @@ impl MessageDeframer {
         self.len
     }
 
+    /// The longest message taken.
+    #[cfg(feature = "server")]
+    pub(crate) fn max_len(&self) -> usize {
+        self.max_len
+    }
+
+    /// Drops every byte that arrived and was not taken.
+    #[cfg(feature = "server")]
+    pub(crate) fn clear(&mut self) {
+        self.arrived.clear();
+        self.len = 0;
+    }
+
     /// Whether the last message taken arrived compressed (its flag was 1).
     pub fn is_last_compressed(&self) -> bool {
         self.last_compressed

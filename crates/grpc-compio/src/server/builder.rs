@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use tracing::Instrument;
 
+use super::call::Budget;
 use super::listener::{Listener, ListenerOptions};
 use super::load::{CoreLoad, LoadShed};
 use super::owner::queue::ConcurrencyLimit;
@@ -1068,6 +1069,21 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
             return refuse_call(head, stream, content_type, status, routes);
         }
     };
+    // So does a core that holds its memory budget of request bytes.
+    let buffered = match routes.load.buffer() {
+        Ok(buffered) => buffered,
+        Err(status) => {
+            let peer = head.extensions.get::<ConnectInfo>().and_then(|i| i.remote);
+            tracing::debug!(
+                peer = peer.map(tracing::field::display),
+                "call shed past the memory budget"
+            );
+            routes
+                .observer
+                .overload(OverloadEvent::CallOverMemoryBudget { peer });
+            return refuse_call(head, stream, content_type, status, routes);
+        }
+    };
     let path = head.uri.path();
     let service = routes.route(path).cloned();
     let call_type = service.as_ref().and_then(|service| service.call_type(path));
@@ -1092,6 +1108,10 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
             let open = open();
             let mut state = CallState::new(stream, content_type, DEFAULT_MAX_RECV_MESSAGE_SIZE);
             state.observe(observed);
+            if let Some(held) = buffered {
+                let observer = routes.observer.clone();
+                state.count_against(Budget::new(held, observer, peer));
+            }
             let span = trace.span().clone();
             state.trace(trace);
             let panics = (routes.handler_panics, routes.panicked.clone());

@@ -2386,6 +2386,7 @@ impl core::fmt::Debug for grpc_compio::server::ListenerOptions
 pub fn grpc_compio::server::ListenerOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::LoadShed
 impl grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::max_buffered_bytes(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::max_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::max_queued_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::new() -> Self
@@ -2541,6 +2542,8 @@ pub fn grpc_compio::service::CallType::hash<__H: core::hash::Hasher>(&self, &mut
 impl core::marker::Copy for grpc_compio::service::CallType
 impl core::marker::StructuralPartialEq for grpc_compio::service::CallType
 #[non_exhaustive] pub enum grpc_compio::service::OverloadEvent
+pub grpc_compio::service::OverloadEvent::CallOverMemoryBudget
+pub grpc_compio::service::OverloadEvent::CallOverMemoryBudget::peer: core::option::Option<core::net::socket_addr::SocketAddr>
 pub grpc_compio::service::OverloadEvent::CallQueued
 pub grpc_compio::service::OverloadEvent::CallQueued::peer: core::option::Option<core::net::socket_addr::SocketAddr>
 pub grpc_compio::service::OverloadEvent::CallShed
@@ -2806,6 +2809,7 @@ impl core::fmt::Debug for grpc_compio::server::ListenerOptions
 pub fn grpc_compio::server::ListenerOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::LoadShed
 impl grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::max_buffered_bytes(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::max_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::max_queued_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::LoadShed::new() -> Self

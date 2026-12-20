@@ -13,9 +13,18 @@
 //! the handler waits for a message that is still arriving, the window of
 //! that message's bytes is given back too, or a message larger than the
 //! window could never arrive.
+//!
+//! Memory: the bytes read and not yet taken count on the core's memory
+//! budget, if it has one (see [`LoadShed::max_buffered_bytes`]). Each
+//! request message is checked once, when its prefix is here and some of it
+//! is still to come; one that doesn't fit fails the call, and the call's
+//! bytes are dropped at once.
+//!
+//! [`LoadShed::max_buffered_bytes`]: crate::server::LoadShed::max_buffered_bytes
 
 use std::cell::RefCell;
 use std::future::{Future, poll_fn};
+use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
@@ -25,10 +34,11 @@ use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
 use crate::codec::compression::compress;
-use crate::codec::{CompressionEncoding, MessageDeframer, Outbox, ToSend};
+use crate::codec::{CompressionEncoding, MessageDeframer, Outbox, PREFIX_LEN, ToSend};
 use crate::metadata::MetadataMap;
+use crate::server::load::Buffered;
 use crate::server::stream::ServerStream;
-use crate::service::{HANDLER_PANICKED, Hooks, ObservedCall};
+use crate::service::{HANDLER_PANICKED, Hooks, ObservedCall, Observer, OverloadEvent};
 use crate::trace::CallTrace;
 use crate::transport::header_limits;
 use crate::{Code, Status};
@@ -57,9 +67,84 @@ struct Inbound {
     held: usize,
     /// The handler waiting for a message.
     reader: Option<Waker>,
+    /// What the bytes buffered count against, if the core has a budget.
+    budget: Option<Budget>,
+    /// Why the call failed past the budget: every read fails with it.
+    over_budget: Option<Status>,
+}
+
+/// A call's share of its core's memory budget.
+pub(crate) struct Budget {
+    held: Buffered,
+    /// The message at the front of the buffer was checked.
+    checked: bool,
+    /// Hears that the call failed past the budget.
+    observer: Observer,
+    peer: Option<SocketAddr>,
+}
+
+impl Budget {
+    /// Counts a call's bytes in `held`; `observer` hears if the call, from
+    /// `peer`, fails past the budget.
+    pub(crate) fn new(held: Buffered, observer: Observer, peer: Option<SocketAddr>) -> Self {
+        Budget {
+            held,
+            checked: false,
+            observer,
+            peer,
+        }
+    }
 }
 
 impl Inbound {
+    /// Counts the bytes buffered on the core, and checks the message at the
+    /// front against the budget, once, when its prefix is here. `Err` when
+    /// it doesn't fit.
+    fn account(&mut self) -> Result<(), Status> {
+        let Some(budget) = &mut self.budget else {
+            return Ok(());
+        };
+        let buffered = self.deframer.buffered();
+        budget.held.set(buffered);
+        if budget.checked {
+            return Ok(());
+        }
+        let Some(next) = self.deframer.next_len() else {
+            return Ok(());
+        };
+        budget.checked = true;
+        // The deframer refuses a message past its length limit itself.
+        if next.saturating_sub(PREFIX_LEN) > self.deframer.max_len() {
+            return Ok(());
+        }
+        let checked = budget.held.check(next.saturating_sub(buffered));
+        if checked.is_err() {
+            let peer = budget.peer;
+            tracing::debug!(
+                peer = peer.map(tracing::field::display),
+                "call failed past the memory budget"
+            );
+            let event = OverloadEvent::CallOverMemoryBudget { peer };
+            budget.observer.overload(event);
+        }
+        checked
+    }
+
+    /// The handler took a message: what is left counts, and the next
+    /// message is checked in turn.
+    fn took(&mut self) {
+        if let Some(budget) = &mut self.budget {
+            budget.held.set(self.deframer.buffered());
+            budget.checked = false;
+        }
+    }
+
+    /// Drops what is buffered and stops counting it.
+    fn release(&mut self) {
+        self.deframer.clear();
+        self.budget = None;
+    }
+
     /// How many held bytes to give back now: all but what is buffered, and
     /// while the handler `waits`, also the part of the buffer that belongs
     /// to the message it waits for.
@@ -127,6 +212,8 @@ impl<S: ServerStream> CallState<S> {
                 ended: false,
                 held: 0,
                 reader: None,
+                budget: None,
+                over_budget: None,
             },
             outbound: Outbound {
                 head: Head::Pending,
@@ -152,6 +239,11 @@ impl<S: ServerStream> CallState<S> {
     /// Lets the server's observer follow the messages and the end.
     pub(crate) fn observe(&mut self, observed: Option<ObservedCall>) {
         self.observed = observed;
+    }
+
+    /// Counts the call's request bytes against its core's memory budget.
+    pub(crate) fn count_against(&mut self, budget: Budget) {
+        self.inbound.budget = Some(budget);
     }
 
     /// Has `hook` see the call from now on, after the hooks attached before.
@@ -187,10 +279,16 @@ impl<S: ServerStream> CallState<S> {
         if self.finished {
             return Poll::Ready(Err(Status::cancelled("the call has ended")));
         }
+        if let Some(status) = &self.inbound.over_budget {
+            return Poll::Ready(Err(status.clone()));
+        }
         let message = match self.inbound.deframer.take_message() {
             Err(status) => return Poll::Ready(Err(self.fail(status))),
             Ok(message) => message,
         };
+        if message.is_some() {
+            self.inbound.took();
+        }
         if message.is_none() && !self.inbound.ended {
             self.give_back(true);
             self.inbound.reader = Some(cx.waker().clone());
@@ -329,13 +427,18 @@ impl<S: ServerStream> CallState<S> {
     /// gone.
     fn poll_inbound(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let mut news = false;
-        while !self.inbound.ended {
+        while !self.inbound.ended && self.inbound.over_budget.is_none() {
             match self.stream.poll_data(cx) {
                 Poll::Pending => break,
                 Poll::Ready(Some(Err(_))) => return Poll::Ready(()),
                 Poll::Ready(Some(Ok(data))) => {
                     self.inbound.held += data.len();
                     self.inbound.deframer.push(data);
+                    if let Err(status) = self.inbound.account() {
+                        // Nothing more is read: the call ends with this.
+                        self.inbound.release();
+                        self.inbound.over_budget = Some(self.fail(status));
+                    }
                 }
                 Poll::Ready(None) => self.inbound.ended = true,
             }
@@ -445,6 +548,8 @@ impl<S: ServerStream> CallState<S> {
             return;
         }
         self.finished = true;
+        // No read takes what is buffered any more.
+        self.inbound.release();
         let mut status = match outcome {
             Outcome::Done(status) => status,
             Outcome::Panicked(_) => Status::unknown(HANDLER_PANICKED),

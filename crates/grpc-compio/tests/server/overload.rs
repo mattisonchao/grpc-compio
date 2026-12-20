@@ -583,3 +583,133 @@ fn observers_and_channelz_see_what_overload_protection_did() {
         server.shutdown().await;
     });
 }
+
+/// Echoes the request; `Slow` first sleeps 200 ms, leaving what arrived
+/// buffered.
+fn slow_echo() -> common::script::Script {
+    script(|mut call: Call| async move {
+        if call.path().ends_with("/Slow") {
+            rt::sleep(200 * MS).await;
+        }
+        match call.requests.next().await {
+            Ok(Some(message)) => {
+                let _ = call.responses.send(message).await;
+                Status::ok("")
+            }
+            Ok(None) => Status::ok(""),
+            Err(status) => status,
+        }
+    })
+}
+
+/// A server on `max` bytes of memory budget whose observer keeps what
+/// overload protection did.
+async fn on_budget(max: usize) -> (common::Running, Events) {
+    let events = Events::default();
+    let shed = LoadShed::new()
+        .max_buffered_bytes(max)
+        .retry_pushback(Duration::from_millis(100));
+    let server = Server::builder().observer(events.clone()).load_shed(shed);
+    (common::start(slow_echo(), server).await, events)
+}
+
+/// Each overload event is a memory-budget one.
+fn all_over_budget(events: &Events) -> usize {
+    let seen = events.0.borrow();
+    for event in seen.iter() {
+        let OverloadEvent::CallOverMemoryBudget { peer } = event else {
+            panic!("expected only memory-budget events, got {event:?}");
+        };
+        assert!(peer.is_some());
+    }
+    seen.len()
+}
+
+#[test]
+fn a_core_holding_its_memory_budget_sheds_new_calls_until_handlers_take_it() {
+    rt::test(|| async {
+        let (server, events) = on_budget(100).await;
+        let one = connect(server.addr).await;
+        let mut two = connect(server.addr).await;
+        // 5 + 95 bytes, the whole budget, held while its handler sleeps.
+        let (a, mut tx) = open(&one, request(&path("Slow"), &[])).await;
+        tx.send_data(framed(&[7; 95]), true).unwrap();
+        rt::sleep(20 * MS).await;
+
+        let b = call(&mut two, request(&path("Echo"), &[]), framed(b"b")).await;
+        assert_eq!(b.code(), Code::ResourceExhausted);
+        assert!(
+            b.status().message().contains("memory budget"),
+            "{}",
+            b.status().message()
+        );
+        assert!(b.trailers.is_none(), "shed at once, Trailers-Only");
+        assert_eq!(b.grpc()["grpc-retry-pushback-ms"], "100");
+
+        // A's handler takes its message: the core has room again.
+        let a = read_answer(a).await;
+        assert_eq!(a.code(), Code::Ok);
+        assert_eq!(a.messages(), [Bytes::from(vec![7; 95])]);
+        let c = call(&mut two, request(&path("Echo"), &[]), framed(b"c")).await;
+        assert_eq!(c.code(), Code::Ok);
+        assert_eq!(all_over_budget(&events), 1);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_message_that_does_not_fit_fails_its_call_and_frees_its_bytes() {
+    rt::test(|| async {
+        let (server, events) = on_budget(1000).await;
+        let h2 = connect(server.addr).await;
+        // Announces 2000 bytes, of which 100 arrive: the call fails before
+        // the rest does.
+        let (big, mut tx) = open(&h2, request(&path("Echo"), &[])).await;
+        tx.send_data(framed(&[1; 2000]).slice(..105), false)
+            .unwrap();
+        let big = read_answer(big).await;
+        assert_eq!(big.code(), Code::ResourceExhausted);
+        assert!(
+            big.status().message().contains("memory budget"),
+            "{}",
+            big.status().message()
+        );
+        assert_eq!(big.grpc()["grpc-retry-pushback-ms"], "100");
+        drop(tx);
+
+        // None of its bytes still count: a message needing 995 of the 1000
+        // bytes fits, arriving in two parts.
+        let (fits, mut tx) = open(&h2, request(&path("Echo"), &[])).await;
+        let message = framed(&[2; 990]);
+        tx.send_data(message.slice(..505), false).unwrap();
+        rt::sleep(10 * MS).await;
+        tx.send_data(message.slice(505..), true).unwrap();
+        let fits = read_answer(fits).await;
+        assert_eq!(fits.code(), Code::Ok);
+        assert_eq!(fits.messages(), [Bytes::from(vec![2; 990])]);
+        assert_eq!(all_over_budget(&events), 1);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_reset_call_frees_its_bytes() {
+    rt::test(|| async {
+        let (server, events) = on_budget(100).await;
+        let one = connect(server.addr).await;
+        let mut two = connect(server.addr).await;
+        let (_a, mut tx) = open(&one, request(&path("Slow"), &[])).await;
+        tx.send_data(framed(&[7; 95]), false).unwrap();
+        rt::sleep(20 * MS).await;
+        let b = call(&mut two, request(&path("Echo"), &[]), framed(b"b")).await;
+        assert_eq!(b.code(), Code::ResourceExhausted);
+
+        // The client gives up on A while its handler still sleeps.
+        tx.send_reset(h2::Reason::CANCEL);
+        rt::sleep(20 * MS).await;
+        let c = call(&mut two, request(&path("Echo"), &[]), framed(b"c")).await;
+        assert_eq!(c.code(), Code::Ok);
+        assert_eq!(all_over_budget(&events), 1);
+        server.shutdown().await;
+    });
+}

@@ -63,8 +63,8 @@ pub trait CallObserver: 'static {
     fn on_start(&self, call: &CallInfo<'_>) -> Self::Span;
 
     /// The server's overload protection acted: it refused a connection,
-    /// made a call wait, or shed one. See [`OverloadEvent`]. Empty by
-    /// default.
+    /// made a call wait, shed one, or failed one past its memory budget.
+    /// See [`OverloadEvent`]. Empty by default.
     fn on_overload(&self, event: OverloadEvent) {
         let _ = event;
     }
@@ -96,6 +96,16 @@ pub enum OverloadEvent {
     /// [`LoadShed`](crate::server::LoadShed) limit. The observer sees it
     /// start and end too, as every call the server answers.
     CallShed {
+        /// The client's address.
+        peer: Option<SocketAddr>,
+    },
+    /// A call ended `RESOURCE_EXHAUSTED` for its core's memory budget,
+    /// [`LoadShed::max_buffered_bytes`](crate::server::LoadShed::max_buffered_bytes):
+    /// it arrived while the core held its budget of request bytes (shed
+    /// before its handler ran), or a request message of it didn't fit
+    /// (failed while it ran). Not reported as [`CallShed`](Self::CallShed)
+    /// as well. The observer sees the call end, as every call.
+    CallOverMemoryBudget {
         /// The client's address.
         peer: Option<SocketAddr>,
     },
