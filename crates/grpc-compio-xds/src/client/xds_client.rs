@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use grpc_compio::Code;
 use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::credentials::JwtTokenFileCallCredentials;
 use grpc_compio::metrics::MetricsScope;
 use grpc_compio::rt;
 
@@ -17,7 +18,7 @@ use super::metrics::DriverMetrics;
 use super::state::ResourceDump;
 use super::state::{AdsState, BackoffConfig, Config, DataErrorPolicy, Event, WatcherId};
 use super::{Command, DumpReply, ResourceWatch, Shared, WatchSlot, XdsClientBuilder, run_driver};
-use crate::bootstrap::{Bootstrap, ChannelCreds, Node, ServerConfig};
+use crate::bootstrap::{Bootstrap, CallCreds, ChannelCreds, Node, ServerConfig};
 use crate::env;
 use crate::pb::envoy::config::core::v3 as core_pb;
 use crate::resource::{DecodeContext, XdsResource};
@@ -215,20 +216,28 @@ impl XdsClient {
 }
 
 pub(crate) fn channel_for(server: &ServerConfig) -> Channel {
-    match server.channel_creds {
+    let endpoint = match server.channel_creds {
         ChannelCreds::Insecure => {
             let uri = server
                 .server_uri
                 .strip_prefix("dns:///")
                 .unwrap_or(&server.server_uri);
             Endpoint::from_shared(format!("http://{uri}"))
-                .map(|e| e.connect_lazy())
                 // A malformed URI fails every call on the channel instead.
-                .unwrap_or_else(|_| {
-                    Endpoint::from_static("http://invalid.invalid:1").connect_lazy()
-                })
+                .unwrap_or_else(|_| Endpoint::from_static("http://invalid.invalid:1"))
         }
-    }
+    };
+    // gRFC A97. Call credentials need transport security, so over insecure
+    // channel credentials the calls fail, as in gRPC C++.
+    server
+        .call_creds
+        .iter()
+        .fold(endpoint, |endpoint, creds| match creds {
+            CallCreds::JwtTokenFile { path } => {
+                endpoint.call_credentials(JwtTokenFileCallCredentials::new(path))
+            }
+        })
+        .connect_lazy()
 }
 
 /// The bootstrap node as sent to the server, with our user agent and

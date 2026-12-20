@@ -131,6 +131,7 @@ impl core::fmt::Debug for grpc_compio_xds::bootstrap::NodeLocality
 pub fn grpc_compio_xds::bootstrap::NodeLocality::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::bootstrap::NodeLocality
 #[non_exhaustive] pub struct grpc_compio_xds::bootstrap::ServerConfig
+pub grpc_compio_xds::bootstrap::ServerConfig::call_creds: alloc::vec::Vec<grpc_compio_xds::bootstrap::CallCreds>
 pub grpc_compio_xds::bootstrap::ServerConfig::channel_creds: grpc_compio_xds::bootstrap::ChannelCreds
 pub grpc_compio_xds::bootstrap::ServerConfig::server_features: alloc::vec::Vec<alloc::string::String>
 pub grpc_compio_xds::bootstrap::ServerConfig::server_uri: alloc::string::String

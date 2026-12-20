@@ -29,7 +29,7 @@ mod http3;
 mod idle;
 pub mod lb;
 mod observe;
-mod owner;
+pub(crate) mod owner;
 mod proxy;
 mod registry;
 mod replay;

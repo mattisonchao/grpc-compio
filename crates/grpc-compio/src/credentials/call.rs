@@ -42,6 +42,18 @@ impl<'a> RequestInfo<'a> {
     }
 }
 
+#[cfg(test)]
+impl RequestInfo<'static> {
+    /// Info for a call to `/test.Service/Method` over TLS.
+    pub(crate) fn for_test() -> Self {
+        RequestInfo {
+            service_url: "https://example.com/test.Service",
+            method_name: "Method",
+            security_level: SecurityLevel::PrivacyAndIntegrity,
+        }
+    }
+}
+
 /// Credentials a client attaches to each call, as metadata: a bearer token,
 /// a signed request, or whatever a server expects. gRPC's "call
 /// credentials", or a credentials plugin.

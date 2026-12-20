@@ -133,6 +133,31 @@ pub enum CallCreds {
     },
 }
 
+impl CallCreds {
+    /// The supported entries of a `call_creds` list.
+    fn parse_list(v: &Value) -> Result<Vec<Self>, BootstrapError> {
+        let list = v
+            .as_array()
+            .ok_or_else(|| invalid("\"call_creds\" must be an array"))?;
+        let mut creds = Vec::new();
+        for entry in list {
+            let (kind, config) = creds_entry(entry, "call_creds")?;
+            // Unknown types are skipped (gRFC A97).
+            if kind == "jwt_token_file" {
+                let path = config
+                    .and_then(|c| c.get("jwt_token_file"))
+                    .and_then(Value::as_str)
+                    .filter(|p| !p.is_empty())
+                    .ok_or_else(|| {
+                        invalid("jwt_token_file call_creds need a \"jwt_token_file\" string")
+                    })?;
+                creds.push(CallCreds::JwtTokenFile { path: path.into() });
+            }
+        }
+        Ok(creds)
+    }
+}
+
 /// A credentials entry's `type` and `config`.
 type CredsEntry<'a> = (&'a str, Option<&'a Map<String, Value>>);
 
@@ -186,6 +211,13 @@ pub struct ServerConfig {
     /// The credentials used to reach it: the first supported entry of the
     /// bootstrap's `channel_creds`.
     pub channel_creds: ChannelCreds,
+    /// The call credentials used on its calls: the supported entries of its
+    /// `call_creds` ([gRFC A97]), read only when
+    /// `GRPC_EXPERIMENTAL_XDS_BOOTSTRAP_CALL_CREDS` is on. They need secure
+    /// channel credentials: over `insecure`, calls to the server fail.
+    ///
+    /// [gRFC A97]: https://github.com/grpc/proposal/blob/master/A97-xds-jwt-call-creds.md
+    pub call_creds: Vec<CallCreds>,
     /// The server features the bootstrap lists, such as
     /// [`FEATURE_FAIL_ON_DATA_ERRORS`].
     pub server_features: Vec<String>,
@@ -197,6 +229,7 @@ impl ServerConfig {
         ServerConfig {
             server_uri: server_uri.into(),
             channel_creds: ChannelCreds::Insecure,
+            call_creds: Vec::new(),
             server_features: Vec::new(),
         }
     }
@@ -326,14 +359,26 @@ impl Bootstrap {
     }
 
     /// Parses a bootstrap from its JSON text.
+    ///
+    /// The `call_creds` of `xds_servers` entries (gRFC A97) are read only
+    /// when `GRPC_EXPERIMENTAL_XDS_BOOTSTRAP_CALL_CREDS` is on, as in gRPC
+    /// C++; otherwise they are ignored.
     pub fn from_json(text: &str) -> Result<Self, BootstrapError> {
+        Self::from_json_with(
+            text,
+            crate::env::enabled(crate::env::XDS_BOOTSTRAP_CALL_CREDS, false),
+        )
+    }
+
+    /// [`from_json`](Self::from_json), reading servers' `call_creds` or not.
+    pub(crate) fn from_json_with(text: &str, call_creds: bool) -> Result<Self, BootstrapError> {
         let root: Value = serde_json::from_str(text)?;
         let root = root
             .as_object()
             .ok_or_else(|| invalid("the bootstrap must be a JSON object"))?;
 
         let servers = match root.get("xds_servers") {
-            Some(v) => parse_servers(v, "xds_servers")?,
+            Some(v) => parse_servers(v, "xds_servers", call_creds)?,
             None => return Err(invalid("\"xds_servers\" is required")),
         };
         if servers.is_empty() {
@@ -361,7 +406,7 @@ impl Bootstrap {
                 .as_object()
                 .ok_or_else(|| invalid("\"authorities\" must be an object"))?;
             for (name, auth) in map {
-                authorities.insert(name.clone(), parse_authority(name, auth)?);
+                authorities.insert(name.clone(), parse_authority(name, auth, call_creds)?);
             }
         }
 
@@ -506,14 +551,18 @@ fn string(v: &Value, field: &str) -> Result<String, BootstrapError> {
         .ok_or_else(|| invalid(format!("{field:?} must be a string")))
 }
 
-fn parse_servers(v: &Value, field: &str) -> Result<Vec<ServerConfig>, BootstrapError> {
+fn parse_servers(
+    v: &Value,
+    field: &str,
+    call_creds: bool,
+) -> Result<Vec<ServerConfig>, BootstrapError> {
     let list = v
         .as_array()
         .ok_or_else(|| invalid(format!("{field:?} must be an array")))?;
-    list.iter().map(parse_server).collect()
+    list.iter().map(|s| parse_server(s, call_creds)).collect()
 }
 
-fn parse_server(v: &Value) -> Result<ServerConfig, BootstrapError> {
+fn parse_server(v: &Value, call_creds: bool) -> Result<ServerConfig, BootstrapError> {
     let obj = v
         .as_object()
         .ok_or_else(|| invalid("each xDS server must be an object"))?;
@@ -537,9 +586,14 @@ fn parse_server(v: &Value) -> Result<ServerConfig, BootstrapError> {
             }
         }
     }
+    let call_creds = match obj.get("call_creds") {
+        Some(v) if call_creds => CallCreds::parse_list(v)?,
+        _ => Vec::new(),
+    };
     Ok(ServerConfig {
         server_uri,
         channel_creds,
+        call_creds,
         server_features,
     })
 }
@@ -588,7 +642,7 @@ fn parse_node(v: &Value) -> Result<Node, BootstrapError> {
     })
 }
 
-fn parse_authority(name: &str, v: &Value) -> Result<Authority, BootstrapError> {
+fn parse_authority(name: &str, v: &Value, call_creds: bool) -> Result<Authority, BootstrapError> {
     let obj = v
         .as_object()
         .ok_or_else(|| invalid(format!("authority {name:?} must be an object")))?;
@@ -608,7 +662,7 @@ fn parse_authority(name: &str, v: &Value) -> Result<Authority, BootstrapError> {
         None => format!("{prefix}envoy.config.listener.v3.Listener/%s"),
     };
     let servers = match obj.get("xds_servers") {
-        Some(v) => parse_servers(v, "xds_servers")?,
+        Some(v) => parse_servers(v, "xds_servers", call_creds)?,
         None => Vec::new(),
     };
     Ok(Authority {
@@ -827,5 +881,69 @@ mod tests {
             Bootstrap::from_sources(Some(path.into()), None),
             Err(BootstrapError::Read { .. })
         ));
+    }
+
+    // gRFC A97: servers' call_creds, behind
+    // GRPC_EXPERIMENTAL_XDS_BOOTSTRAP_CALL_CREDS.
+    #[test]
+    fn server_call_creds() {
+        let text = r#"{
+            "xds_servers": [{"server_uri": "a", "channel_creds": [{"type": "insecure"}],
+                "call_creds": [{"type": "jwt_token_file", "config": {"jwt_token_file": "/t"}}, {"type": "other"}]}],
+            "authorities": {"x": {"xds_servers": [{"server_uri": "b", "channel_creds": [{"type": "insecure"}],
+                "call_creds": [{"type": "jwt_token_file", "config": {"jwt_token_file": "/u"}}]}]}}
+        }"#;
+        let b = Bootstrap::from_json_with(text, true).unwrap();
+        assert_eq!(
+            b.servers[0].call_creds,
+            [CallCreds::JwtTokenFile { path: "/t".into() }]
+        );
+        assert_eq!(
+            b.authorities["x"].servers[0].call_creds,
+            [CallCreds::JwtTokenFile { path: "/u".into() }]
+        );
+        // Off (the default): ignored, even when malformed.
+        let b = Bootstrap::from_json_with(text, false).unwrap();
+        assert!(b.servers[0].call_creds.is_empty());
+        assert_eq!(Bootstrap::from_json(text).unwrap(), b);
+        let malformed = r#"{"xds_servers": [{"server_uri": "a", "channel_creds": [{"type": "insecure"}],
+            "call_creds": 1}]}"#;
+        assert!(Bootstrap::from_json_with(malformed, false).is_ok());
+        assert!(
+            Bootstrap::from_json_with(malformed, true)
+                .unwrap_err()
+                .to_string()
+                .contains("\"call_creds\" must be an array")
+        );
+        assert!(ServerConfig::insecure("s").call_creds.is_empty());
+    }
+
+    #[test]
+    fn malformed_call_creds() {
+        for (creds, want) in [
+            ("{}", "\"call_creds\" must be an array"),
+            ("[1]", "each call_creds entry must be an object"),
+            ("[{}]", "a call_creds entry has no \"type\" string"),
+            (
+                r#"[{"type": "x", "config": 1}]"#,
+                "call_creds \"config\" must be an object",
+            ),
+            (
+                r#"[{"type": "jwt_token_file"}]"#,
+                "need a \"jwt_token_file\" string",
+            ),
+            (
+                r#"[{"type": "jwt_token_file", "config": {"jwt_token_file": ""}}]"#,
+                "need a \"jwt_token_file\" string",
+            ),
+        ] {
+            let text = format!(
+                r#"{{"xds_servers": [{{"server_uri": "a", "channel_creds": [{{"type": "insecure"}}], "call_creds": {creds}}}]}}"#
+            );
+            let e = Bootstrap::from_json_with(&text, true)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(want), "{e} / {want}");
+        }
     }
 }

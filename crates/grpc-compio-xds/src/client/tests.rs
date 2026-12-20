@@ -659,3 +659,31 @@ fn records_gauges_and_counters() {
         fake.shutdown().await;
     });
 }
+
+// gRFC A97: a server's call credentials go on its calls. They need
+// transport security, so over insecure channel credentials the stream
+// fails, as in gRPC C++, and watchers hear why.
+#[test]
+fn call_credentials_over_insecure_fail_the_stream() {
+    rt::test(|| async {
+        let fake = Fake::start().await;
+        let bootstrap = crate::bootstrap::Bootstrap::from_json_with(
+            &format!(
+                r#"{{"xds_servers": [{{"server_uri": "{}", "channel_creds": [{{"type": "insecure"}}],
+                    "call_creds": [{{"type": "jwt_token_file", "config": {{"jwt_token_file": "/no/such/token"}}}}]}}],
+                    "node": {{"id": "n"}}}}"#,
+                fake.addr()
+            ),
+            true,
+        )
+        .unwrap();
+        let client = XdsClient::builder(bootstrap)
+            .does_not_exist_timeout(DNE)
+            .build();
+        let mut l = client.watch::<Listener>("l1");
+        let e = error(&mut l).await;
+        assert!(e.contains("xDS stream failed"), "{e}");
+        drop((l, client));
+        fake.shutdown().await;
+    });
+}

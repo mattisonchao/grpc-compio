@@ -14,6 +14,9 @@ pub(crate) const PF_WEIGHTED_SHUFFLING: &str = "GRPC_EXPERIMENTAL_PF_WEIGHTED_SH
 
 /// Turns off gRFC A101's SNI fields when false (on by default, as in C++).
 pub(crate) const XDS_SNI: &str = "GRPC_EXPERIMENTAL_XDS_SNI";
+/// Reads `call_creds` in bootstrap `xds_servers` entries (gRFC A97; off by
+/// default, as in C++).
+pub(crate) const XDS_BOOTSTRAP_CALL_CREDS: &str = "GRPC_EXPERIMENTAL_XDS_BOOTSTRAP_CALL_CREDS";
 /// Sends the channel's host as SNI when no SNI applies, as before gRFC A101
 /// (off by default, as in C++).
 pub(crate) const USE_CHANNEL_AUTHORITY_IF_NO_SNI: &str =

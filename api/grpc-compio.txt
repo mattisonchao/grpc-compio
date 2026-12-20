@@ -1689,6 +1689,17 @@ impl core::clone::Clone for grpc_compio::credentials::ChannelCredentials
 pub fn grpc_compio::credentials::ChannelCredentials::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::credentials::ChannelCredentials
 pub fn grpc_compio::credentials::ChannelCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::credentials::JwtTokenFileCallCredentials
+impl grpc_compio::credentials::JwtTokenFileCallCredentials
+pub fn grpc_compio::credentials::JwtTokenFileCallCredentials::new(impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn grpc_compio::credentials::JwtTokenFileCallCredentials::path(&self) -> &std::path::Path
+impl core::clone::Clone for grpc_compio::credentials::JwtTokenFileCallCredentials
+pub fn grpc_compio::credentials::JwtTokenFileCallCredentials::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::credentials::JwtTokenFileCallCredentials
+pub fn grpc_compio::credentials::JwtTokenFileCallCredentials::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::credentials::CallCredentials for grpc_compio::credentials::JwtTokenFileCallCredentials
+pub async fn grpc_compio::credentials::JwtTokenFileCallCredentials::metadata(&self, &grpc_compio::credentials::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::MetadataMap, grpc_compio::Status>
+pub fn grpc_compio::credentials::JwtTokenFileCallCredentials::requires_transport_security(&self) -> bool
 pub struct grpc_compio::credentials::RequestInfo<'a>
 impl<'a> grpc_compio::credentials::RequestInfo<'a>
 pub fn grpc_compio::credentials::RequestInfo<'a>::method_name(&self) -> &'a str
@@ -1705,6 +1716,9 @@ pub fn grpc_compio::credentials::CallCredentials::requires_transport_security(&s
 impl grpc_compio::credentials::CallCredentials for grpc_compio::credentials::BearerToken
 pub async fn grpc_compio::credentials::BearerToken::metadata(&self, &grpc_compio::credentials::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::MetadataMap, grpc_compio::Status>
 pub fn grpc_compio::credentials::BearerToken::requires_transport_security(&self) -> bool
+impl grpc_compio::credentials::CallCredentials for grpc_compio::credentials::JwtTokenFileCallCredentials
+pub async fn grpc_compio::credentials::JwtTokenFileCallCredentials::metadata(&self, &grpc_compio::credentials::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::MetadataMap, grpc_compio::Status>
+pub fn grpc_compio::credentials::JwtTokenFileCallCredentials::requires_transport_security(&self) -> bool
 pub mod grpc_compio::metadata
 pub mod grpc_compio::metadata::errors
 pub struct grpc_compio::metadata::errors::InvalidMetadataKey

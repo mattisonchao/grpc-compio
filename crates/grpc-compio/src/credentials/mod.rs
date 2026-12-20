@@ -16,6 +16,8 @@ mod auth_info;
 mod call;
 #[cfg(feature = "client")]
 mod channel;
+#[cfg(feature = "client")]
+mod jwt_token_file;
 #[cfg(test)]
 mod tests;
 
@@ -28,3 +30,5 @@ pub(crate) use call::{Binding, CallCredentialsList};
 pub use channel::ChannelCredentials;
 #[cfg(feature = "client")]
 pub(crate) use channel::Kind as ChannelKind;
+#[cfg(feature = "client")]
+pub use jwt_token_file::JwtTokenFileCallCredentials;
