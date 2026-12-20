@@ -41,7 +41,7 @@ The gRFCs grpc-compio implements. The [README](../../README.md#features) groups 
 | [A42](https://github.com/grpc/proposal/blob/master/A42-xds-ring-hash-lb-policy.md) | Ring hash | grpc-compio |  |
 | [A43](https://github.com/grpc/proposal/blob/master/A43-grpc-authorization-api.md) | Authorization policy | grpc-compio | Static and file-watched policies (`PolicyFileWatcher`); `audit_logging_options` accepted, with optional audit loggers only |
 | [A44](https://github.com/grpc/proposal/blob/master/A44-xds-retry.md) | xDS retry | grpc-compio-xds |  |
-| [A45](https://github.com/grpc/proposal/blob/master/A45-retry-stats.md) | Retry stats | grpc-compio-otel | Partial: attempts are visible to observers and OpenTelemetry; no retry-count metrics |
+| [A45](https://github.com/grpc/proposal/blob/master/A45-retry-stats.md) | Retry stats | grpc-compio-otel | Partial: metrics in OpenTelemetry form (A96); `RetryStats` on `CallEvent::CallEnded` for other observers; no per-attempt span attributes |
 | [A46](https://github.com/grpc/proposal/blob/master/A46-xds-nack-semantics-improvement.md) | xDS NACK semantics | grpc-compio-xds |  |
 | [A47](https://github.com/grpc/proposal/blob/master/A47-xds-federation.md) | xDS federation | grpc-compio-xds |  |
 | [A48](https://github.com/grpc/proposal/blob/master/A48-xds-least-request-lb-policy.md) | Least request | grpc-compio |  |
@@ -69,5 +69,6 @@ The gRFCs grpc-compio implements. The [README](../../README.md#features) groups 
 | [A81](https://github.com/grpc/proposal/blob/master/A81-xds-authority-rewriting.md) | xDS authority rewriting | grpc-compio-xds | Partial: `trusted_xds_server` is parsed; no rewriting |
 | [A82](https://github.com/grpc/proposal/blob/master/A82-xds-system-root-certs.md) | xDS system root certificates | grpc-compio-xds |  |
 | [A90](https://github.com/grpc/proposal/blob/master/A90-health-service-list-method.md) | Health service List method | grpc-compio-health |  |
+| [A96](https://github.com/grpc/proposal/blob/master/A96-retry-otel-stats.md) | OpenTelemetry retry metrics | grpc-compio-otel | `grpc.client.call.retries`, `transparent_retries`, `hedges`, `retry_delay`; off by default (`OtelChannel::enable_metrics`) |
 | [A105](https://github.com/grpc/proposal/blob/master/A105-max_concurrent_streams-connection-scaling.md) | MAX_CONCURRENT_STREAMS connection scaling | grpc-compio |  |
 | [G2](https://github.com/grpc/proposal/blob/master/G2-http3-protocol.md) | gRPC over HTTP/3 | grpc-compio | `http3` feature; most other implementations don't speak it yet, so connections to them use HTTP/2 |
