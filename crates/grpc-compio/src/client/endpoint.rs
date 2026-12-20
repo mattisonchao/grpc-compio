@@ -401,7 +401,7 @@ impl Endpoint {
     /// `""` checks the server's overall health, `None` (the default)
     /// nothing.
     ///
-    /// A balanced channel ([`Policy::RoundRobin`](super::Policy::RoundRobin)
+    /// A balanced channel ([`Policy::RoundRobin`](super::lb::Policy::RoundRobin)
     /// or a custom picker) opens a `grpc.health.v1.Health/Watch` stream on
     /// each connection once it is up, and sends calls to an address only
     /// while its server reports the service `SERVING`. Until the first

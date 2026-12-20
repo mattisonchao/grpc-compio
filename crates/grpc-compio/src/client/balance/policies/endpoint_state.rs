@@ -27,7 +27,7 @@ pub struct EndpointState {
     /// with the child's name, with that name removed.
     pub path: Vec<Rc<str>>,
     /// What else the resolver says about it, by type (for example its
-    /// [`Locality`]).
+    /// [`Locality`](super::Locality)).
     pub attributes: Attributes,
 }
 

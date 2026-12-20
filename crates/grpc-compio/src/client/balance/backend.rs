@@ -6,7 +6,7 @@ use http::Uri;
 
 use super::super::subchannel::SubchannelHandle;
 
-/// A ready connection a [`Picker`] can choose.
+/// A ready connection a [`Picker`](super::Picker) can choose.
 #[derive(Clone)]
 pub struct Backend {
     uri: Uri,

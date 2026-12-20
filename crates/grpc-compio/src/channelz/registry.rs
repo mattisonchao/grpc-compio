@@ -21,7 +21,7 @@ pub const DEFAULT_PAGE_SIZE: usize = 100;
 /// answer in time (stopped, or blocked) has its entities left out.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The registry of channelz entities: see the [module](self) docs.
+/// The registry of channelz entities: see the [module](super) docs.
 ///
 /// Cheap to clone; clones share the registry.
 #[derive(Clone, Default)]

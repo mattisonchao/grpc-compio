@@ -1,6 +1,6 @@
 use crate::metadata::MetadataMap;
 
-/// The call a [`Picker`] picks a backend for.
+/// The call a [`Picker`](super::Picker) picks a backend for.
 #[derive(Debug)]
 pub struct PickInfo<'a> {
     path: &'a str,
