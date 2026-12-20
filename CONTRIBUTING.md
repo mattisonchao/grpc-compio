@@ -157,3 +157,22 @@ just semver-check v0.8.0   # against a given tag
 ```
 
 `just release-check` runs it too.
+
+## Dependencies
+
+`deny.toml` is the dependency policy, checked with
+[cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and
+[cargo-audit](https://github.com/rustsec/rustsec/tree/main/cargo-audit):
+permissive licenses only, no OpenSSL, no new duplicate versions, crates.io
+only, and no crate with a RustSec advisory. Every exception in it says why;
+add one only with a reason, and drop it once it no longer applies.
+
+```sh
+cargo install cargo-deny --version 0.22.3 --locked
+cargo install cargo-audit --version 0.23.0 --locked
+just deny         # licenses, bans, duplicates, sources: the deny job in CI
+just advisories   # RustSec advisories: the daily Advisories workflow
+```
+
+The Advisories workflow also runs on pull requests that change a
+`Cargo.toml`, `Cargo.lock` or `deny.toml`.

@@ -1,0 +1,52 @@
+name: Advisories
+
+# RustSec advisories against Cargo.lock (`just advisories`): vulnerabilities
+# with cargo-audit, unmaintained crates and yanked versions with cargo-deny
+# (deny.toml). A new advisory can appear any day without a change here, so
+# this runs daily and on changes to the dependencies, apart from the required
+# CI checks; a failure opens no pull request, so watch the Actions tab or
+# its notification.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - Cargo.lock
+      - deny.toml
+      - .github/workflows/advisories.yml
+  push:
+    branches: [main, "release/**"]
+    paths:
+      - "**/Cargo.toml"
+      - Cargo.lock
+      - deny.toml
+      - .github/workflows/advisories.yml
+
+concurrency:
+  group: advisories-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: RustSec advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      # The justfile pins both tools, so CI and `just advisories` agree.
+      - name: Read the pinned versions
+        run: |
+          echo "DENY_TOOL=$(just --evaluate deny_tool)" >> "$GITHUB_ENV"
+          echo "AUDIT_TOOL=$(just --evaluate audit_tool)" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@${{ env.DENY_TOOL }},cargo-audit@${{ env.AUDIT_TOOL }}
+      - run: just advisories

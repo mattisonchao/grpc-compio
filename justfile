@@ -189,6 +189,28 @@ semver-check baseline="":
     for crate in {{published}}; do args+=(-p "$crate"); done
     cargo semver-checks check-release "${args[@]}" --all-features --baseline-rev "$baseline"
 
+# cargo-deny and cargo-audit, pinned so local runs match CI.
+deny_tool := "0.22.3"
+audit_tool := "0.23.0"
+
+# Check the dependency graph against deny.toml with cargo-deny: licenses,
+# banned and duplicate crates, and sources. No build, only `cargo metadata`.
+deny:
+    @cargo deny --version | grep -qx "cargo-deny {{deny_tool}}" \
+        || { echo "deny needs cargo-deny {{deny_tool}}: cargo install cargo-deny --version {{deny_tool}} --locked"; exit 1; }
+    cargo deny --locked check licenses bans sources
+
+# Check Cargo.lock against the RustSec advisory database: vulnerabilities
+# (cargo-audit), plus unmaintained crates and yanked versions (cargo-deny,
+# deny.toml). A new advisory can appear any day, so CI runs this daily and on
+# pull requests that change the dependencies, not on every pull request.
+advisories:
+    @cargo deny --version | grep -qx "cargo-deny {{deny_tool}}" \
+        || { echo "advisories needs cargo-deny {{deny_tool}}: cargo install cargo-deny --version {{deny_tool}} --locked"; exit 1; }
+    @cargo audit --version | grep -qE "^cargo-audit(-audit)? {{audit_tool}}$" \
+        || { echo "advisories needs cargo-audit {{audit_tool}}: cargo install cargo-audit --version {{audit_tool}} --locked"; exit 1; }
+    cargo deny --locked check advisories
+    cargo audit --deny warnings
 
 # Everything a change must pass before it lands.
 check: fmt-check module-files lint test features-check sim-lint sim-test doc
