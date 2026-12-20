@@ -53,7 +53,9 @@ use state::{Action, AdsState, BackoffConfig, Config, Event, WatcherId};
 pub use state::{ResourceDump, ResourceStatus};
 
 /// How long a subscribed resource may go unanswered before it is reported
-/// as not existing (gRFC A27).
+/// as not existing (gRFC A27). The time counts from when its subscription
+/// reached the management server, not while the client is still connecting
+/// (gRFC A57).
 pub const DEFAULT_DOES_NOT_EXIST_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Client features sent in the node.
@@ -84,8 +86,10 @@ pub enum WatchUpdate<T> {
     /// The resource does not exist: the server never sent it in time, or
     /// deleted it.
     DoesNotExist,
-    /// The server sent an invalid version, or the connection failed. A
-    /// resource received earlier stays valid.
+    /// The server sent an invalid version, or the management server could
+    /// not be reached (the stream failed before any response, with the
+    /// reason). A resource received earlier stays valid. A stream that ends
+    /// after a response is not an error: the client reconnects quietly.
     Error(XdsError),
 }
 
@@ -466,6 +470,11 @@ enum Command {
     Unwatch {
         id: WatcherId,
     },
+    /// The stream reached the server: the call is on a connection and
+    /// started sending.
+    Connected {
+        generation: u64,
+    },
     Response {
         generation: u64,
         response: DiscoveryResponse,
@@ -530,16 +539,27 @@ impl RequestQueue {
     }
 }
 
-struct RequestStream(Rc<RequestQueue>);
+struct RequestStream {
+    queue: Rc<RequestQueue>,
+    /// Told once, on the first poll, that the stream reached the server.
+    connected: Option<(Rc<Shared>, u64)>,
+}
 
 impl Stream for RequestStream {
     type Item = DiscoveryRequest;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<DiscoveryRequest>> {
-        match self.0.queue.borrow_mut().pop_front() {
+        let this = self.get_mut();
+        // The call polls its messages only once it has a stream on a
+        // connection whose server has spoken: the point from which gRFC
+        // A57 runs the does-not-exist timers.
+        if let Some((shared, generation)) = this.connected.take() {
+            shared.command(Command::Connected { generation });
+        }
+        match this.queue.queue.borrow_mut().pop_front() {
             Some(r) => Poll::Ready(Some(r)),
             None => {
-                *self.0.waker.borrow_mut() = Some(cx.waker().clone());
+                *this.queue.waker.borrow_mut() = Some(cx.waker().clone());
                 Poll::Pending
             }
         }
@@ -558,6 +578,7 @@ async fn run_driver(shared: Rc<Shared>, mut state: AdsState, channels: Vec<Chann
             match c {
                 Command::Watch { ty, name, id } => state.watch(ty, &name, id, now),
                 Command::Unwatch { id } => state.unwatch(id, now),
+                Command::Connected { generation } => state.on_stream_connected(generation, now),
                 Command::Response {
                     generation,
                     response,
@@ -622,7 +643,10 @@ async fn run_stream(
 ) {
     let client = AggregatedDiscoveryServiceClient::new(channel);
     let reason = match client
-        .stream_aggregated_resources(RequestStream(requests))
+        .stream_aggregated_resources(RequestStream {
+            queue: requests,
+            connected: Some((shared.clone(), generation)),
+        })
         .await
     {
         Err(status) => status.to_string(),

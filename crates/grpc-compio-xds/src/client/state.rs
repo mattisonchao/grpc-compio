@@ -8,6 +8,15 @@
 //! [`Action`]s it returns: open or close a stream, send a request, tell a
 //! watcher.
 //!
+//! Failures follow [gRFC A57]. A stream that ends before any response is a
+//! connectivity error: every watcher hears it (watchers that have data keep
+//! using it), and the next attempt backs off. A stream that ends after a
+//! response is not an error: servers close streams in normal operation, so
+//! the client reconnects at once and says nothing. The does-not-exist timer
+//! of a resource starts only once its subscription is on a stream that
+//! reached the server, and on each new stream only for resources without
+//! data.
+//!
 //! The servers are in priority order. The client talks to the first one.
 //! When the server it uses fails before answering and some subscribed
 //! resource has no data yet, it falls back to the next server, while the
@@ -15,6 +24,7 @@
 //! higher-priority server makes it the one in use again, and the streams to
 //! the lower ones close.
 //!
+//! [gRFC A57]: https://github.com/grpc/proposal/blob/master/A57-xds-client-failure-mode-behavior.md
 //! [gRFC A71]: https://github.com/grpc/proposal/blob/master/A71-xds-fallback.md
 
 use std::collections::{BTreeMap, HashMap};
@@ -40,7 +50,7 @@ pub(crate) enum Event {
     /// The resource does not exist (timer, or deleted by the server).
     DoesNotExist,
     /// The server sent an invalid version of the resource, or the stream
-    /// failed. A cached resource stays in use.
+    /// failed before any response. A cached resource stays in use.
     Error(Rc<str>),
 }
 
@@ -113,8 +123,12 @@ enum StreamState {
     /// A stream is open (or opening).
     Open {
         generation: u64,
+        /// Whether the stream reached the server: the channel connected and
+        /// the call started sending. Does-not-exist timers run only from
+        /// then on (gRFC A57).
+        connected: bool,
         /// Whether a response arrived on it; if so a failure reconnects at
-        /// once.
+        /// once and is not an error.
         got_response: bool,
     },
     /// Waiting to reconnect.
@@ -128,6 +142,9 @@ struct Server {
     /// Whether the node was sent on the current stream.
     node_sent: bool,
     backoff_next: Duration,
+    /// Why its last stream failed before any response; cleared by a
+    /// response. Watchers that subscribe meanwhile are told at once.
+    last_error: Option<Rc<str>>,
     /// Per type: the last version accepted from this server, and the last
     /// nonce on the current stream.
     versions: BTreeMap<ResourceType, (String, String)>,
@@ -139,6 +156,16 @@ struct Server {
 impl Server {
     fn is_open(&self) -> bool {
         matches!(self.stream, StreamState::Open { .. })
+    }
+
+    fn is_connected(&self) -> bool {
+        matches!(
+            self.stream,
+            StreamState::Open {
+                connected: true,
+                ..
+            }
+        )
     }
 }
 
@@ -214,6 +241,7 @@ impl AdsState {
                 stream: StreamState::Idle,
                 node_sent: false,
                 backoff_next: config.backoff.initial,
+                last_error: None,
                 versions: BTreeMap::new(),
                 decode: DecodeContext {
                     trusted_xds_server: config.trusted_xds_server.get(i).copied().unwrap_or(false),
@@ -254,7 +282,7 @@ impl AdsState {
             })
             .min();
         // Timers only run while the server in use is connected.
-        let dne = if self.servers[self.active].is_open() {
+        let dne = if self.servers[self.active].is_connected() {
             self.types
                 .values()
                 .flat_map(|t| t.resources.values())
@@ -288,6 +316,13 @@ impl AdsState {
             self.actions.push(Action::Notify {
                 watcher: id,
                 event: Event::DoesNotExist,
+            });
+        } else if let Some(error) = &self.servers[self.active].last_error {
+            // The server in use is unreachable: say why rather than leave
+            // the watcher waiting (gRFC A57).
+            self.actions.push(Action::Notify {
+                watcher: id,
+                event: Event::Error(error.clone()),
             });
         }
         if new_name {
@@ -333,15 +368,55 @@ impl AdsState {
         )
     }
 
-    /// A response arrived on the stream of `generation`.
-    pub(crate) fn on_response(&mut self, generation: u64, resp: DiscoveryResponse, _now: Instant) {
+    /// The stream of `generation` reached the server: the channel connected
+    /// and the call started sending its requests. The does-not-exist timers
+    /// of the server in use start now (gRFC A57).
+    pub(crate) fn on_stream_connected(&mut self, generation: u64, now: Instant) {
         let Some(server) = self.server_of(generation) else {
             return;
         };
+        self.mark_connected(server, now);
+    }
+
+    fn mark_connected(&mut self, server: ServerIndex, now: Instant) {
+        if let StreamState::Open { connected, .. } = &mut self.servers[server].stream {
+            if *connected {
+                return;
+            }
+            *connected = true;
+        }
+        if server == self.active {
+            self.start_timers(now);
+        }
+    }
+
+    /// Starts the does-not-exist timers of resources that have neither data
+    /// nor an answer, and no timer yet.
+    fn start_timers(&mut self, now: Instant) {
+        let timeout = self.config.does_not_exist_timeout;
+        for entry in self
+            .types
+            .values_mut()
+            .flat_map(|t| t.resources.values_mut())
+        {
+            if entry.cached.is_none() && !entry.does_not_exist && entry.dne_deadline.is_none() {
+                entry.dne_deadline = Some(now + timeout);
+            }
+        }
+    }
+
+    /// A response arrived on the stream of `generation`.
+    pub(crate) fn on_response(&mut self, generation: u64, resp: DiscoveryResponse, now: Instant) {
+        let Some(server) = self.server_of(generation) else {
+            return;
+        };
+        // A response proves the stream reached the server.
+        self.mark_connected(server, now);
         if let StreamState::Open { got_response, .. } = &mut self.servers[server].stream {
             *got_response = true;
         }
         self.servers[server].backoff_next = self.config.backoff.initial;
+        self.servers[server].last_error = None;
 
         // A higher-priority server is back: use it, and close the lower ones.
         if server < self.active {
@@ -353,6 +428,7 @@ impl AdsState {
                 }
             }
             self.active = server;
+            self.start_timers(now);
         }
 
         let Some(ty) = ResourceType::from_type_url(&resp.type_url) else {
@@ -519,25 +595,37 @@ impl AdsState {
             nonce.clear();
         }
         if server == self.active {
-            // Timers only run while the server in use is up.
-            let msg: Rc<str> = Rc::from(format!("xDS stream failed: {reason}").as_str());
-            for state in self.types.values_mut() {
-                for entry in state.resources.values_mut() {
-                    entry.dne_deadline = None;
-                    for w in &entry.watchers {
-                        self.actions.push(Action::Notify {
-                            watcher: *w,
-                            event: Event::Error(msg.clone()),
-                        });
-                    }
-                }
+            // Timers only run while the server in use is up; the next
+            // stream starts them again for resources still without data.
+            for entry in self
+                .types
+                .values_mut()
+                .flat_map(|t| t.resources.values_mut())
+            {
+                entry.dne_deadline = None;
             }
         }
         if got_response {
-            // The server worked: try again straight away.
+            // Not an error: servers end streams in normal operation (to
+            // rebalance, or at a maximum connection age). Try again
+            // straight away (gRFC A57).
             self.servers[server].backoff_next = self.config.backoff.initial;
             self.start_stream(server, now);
             return;
+        }
+        // It never answered: a connectivity error, which every watcher
+        // hears. Those with data keep using it.
+        let msg: Rc<str> = Rc::from(format!("xDS stream failed: {reason}").as_str());
+        self.servers[server].last_error = Some(msg.clone());
+        if server == self.active {
+            for entry in self.types.values().flat_map(|t| t.resources.values()) {
+                for w in &entry.watchers {
+                    self.actions.push(Action::Notify {
+                        watcher: *w,
+                        event: Event::Error(msg.clone()),
+                    });
+                }
+            }
         }
         let delay = self.next_backoff(server, random);
         self.servers[server].stream = StreamState::Backoff { until: now + delay };
@@ -560,7 +648,7 @@ impl AdsState {
                 self.start_stream(i, now);
             }
         }
-        if !self.servers[self.active].is_open() {
+        if !self.servers[self.active].is_connected() {
             return;
         }
         for state in self.types.values_mut() {
@@ -594,6 +682,7 @@ impl AdsState {
         let s = &mut self.servers[server];
         s.stream = StreamState::Open {
             generation: self.generation,
+            connected: false,
             got_response: false,
         };
         s.node_sent = false;
@@ -613,11 +702,13 @@ impl AdsState {
     }
 
     /// Sends the current subscription of `ty` to `server`; on the server in
-    /// use, starts the timers of names that have no answer yet.
+    /// use, if its stream reached the server, starts the timers of names
+    /// that have no answer yet. (Otherwise they start once it does.)
     fn send_request(&mut self, server: ServerIndex, ty: ResourceType, now: Instant) {
         let timeout = self.config.does_not_exist_timeout;
+        let connected = self.servers[server].is_connected();
         let state = self.types.entry(ty).or_default();
-        if server == self.active {
+        if server == self.active && connected {
             for entry in state.resources.values_mut() {
                 if entry.cached.is_none() && !entry.does_not_exist && entry.dne_deadline.is_none() {
                     entry.dne_deadline = Some(now + timeout);
@@ -775,6 +866,9 @@ mod tests {
         assert_eq!(r.version_info, "");
         assert_eq!(r.response_nonce, "");
         assert_eq!(r.node.as_ref().unwrap().id, "node");
+        // The timer starts once the stream reaches the server.
+        assert_eq!(s.poll_timeout(), None);
+        s.on_stream_connected(1, t0);
         assert_eq!(s.poll_timeout(), Some(t0 + DNE));
 
         // A second type: the node is not sent again.
@@ -964,6 +1058,7 @@ mod tests {
         let t0 = Instant::now();
         let mut s = AdsState::new(config(false));
         s.watch(LDS, "missing", 1, t0);
+        s.on_stream_connected(1, t0);
         out(&mut s);
         s.on_timer(t0 + DNE - Duration::from_millis(1));
         assert!(out(&mut s).events.is_empty());
@@ -1102,15 +1197,12 @@ mod tests {
         s.on_response(1, response(LDS, "v1", "n1", vec![listener("l1", "r")]), t0);
         out(&mut s);
 
-        s.on_stream_closed(1, "reset", t0, 0);
+        let t1 = t0 + Duration::from_secs(5);
+        s.on_stream_closed(1, "reset", t1, 0);
         let o = out(&mut s);
-        // Every watcher hears the error; l1 keeps its cache.
-        assert_eq!(o.events.len(), 3);
-        assert!(
-            o.events
-                .iter()
-                .all(|(_, e)| matches!(e, Event::Error(m) if m.contains("reset")))
-        );
+        // Not an error after a response (gRFC A57): nobody hears of it, and
+        // l1 keeps its cache.
+        assert!(o.events.is_empty(), "{:?}", o.events);
         assert_eq!(o.starts, vec![2]);
         // Both types are resubscribed with the last accepted version and no
         // nonce; the node goes with the first request.
@@ -1125,8 +1217,21 @@ mod tests {
         assert_eq!(lds.response_nonce, "");
         assert!(o.sent[0].node.is_some());
         assert!(o.sent[1].node.is_none());
-        // Only names without data have timers again.
-        assert_eq!(s.poll_timeout(), Some(t0 + DNE));
+        // Once the new stream reaches the server, only names without data
+        // have timers again, counted afresh.
+        assert_eq!(s.poll_timeout(), None);
+        s.on_stream_connected(2, t1);
+        assert_eq!(s.poll_timeout(), Some(t1 + DNE));
+        s.on_timer(t1 + DNE);
+        let o = out(&mut s);
+        let mut dne: Vec<_> = o
+            .events
+            .iter()
+            .filter(|(_, e)| matches!(e, Event::DoesNotExist))
+            .map(|(w, _)| *w)
+            .collect();
+        dne.sort();
+        assert_eq!(dne, [2, 3]);
 
         // Events for the old stream are ignored.
         s.on_response(1, response(LDS, "v9", "n9", vec![listener("l2", "r")]), t0);
@@ -1138,6 +1243,124 @@ mod tests {
         s.watch(LDS, "l1", 4, t0);
         let o = out(&mut s);
         assert!(listener_of(&o.events[0].1).name == "l1");
+    }
+
+    /// gRFC A57: the does-not-exist timer starts once the subscription is on
+    /// a stream that reached the server, not while the channel connects;
+    /// a stream that fails before answering starts it afresh on the next.
+    #[test]
+    fn does_not_exist_timers_wait_for_the_stream_to_reach_the_server() {
+        let t0 = Instant::now();
+        let mut s = AdsState::new(config(false));
+        s.watch(LDS, "l1", 1, t0);
+        assert_eq!(out(&mut s).sent.len(), 1);
+        // Still connecting, for much longer than the timeout.
+        let t1 = t0 + 10 * DNE;
+        assert_eq!(s.poll_timeout(), None);
+        s.on_timer(t1);
+        assert!(out(&mut s).events.is_empty());
+
+        // Connected: the timer counts from now.
+        s.on_stream_connected(1, t1);
+        assert_eq!(s.poll_timeout(), Some(t1 + DNE));
+        // A name subscribed on the connected stream starts at once.
+        let t2 = t1 + Duration::from_secs(1);
+        s.watch(LDS, "l2", 2, t2);
+        out(&mut s);
+        // A second "connected" for the same stream changes nothing.
+        s.on_stream_connected(1, t2);
+        assert_eq!(s.poll_timeout(), Some(t1 + DNE));
+
+        // The stream fails before any answer: no timer while it is down,
+        // nor while the next one connects.
+        let t3 = t1 + Duration::from_secs(10);
+        s.on_stream_closed(1, "refused", t3, MID);
+        out(&mut s);
+        assert_eq!(s.poll_timeout(), Some(t3 + Duration::from_secs(1)));
+        let t4 = t3 + Duration::from_secs(1);
+        s.on_timer(t4);
+        assert_eq!(out(&mut s).starts, [2]);
+        assert_eq!(s.poll_timeout(), None);
+        s.on_timer(t4 + 2 * DNE);
+        assert!(out(&mut s).events.is_empty());
+        // Connected again: both timers start afresh.
+        let t5 = t4 + 2 * DNE;
+        s.on_stream_connected(2, t5);
+        assert_eq!(s.poll_timeout(), Some(t5 + DNE));
+        s.on_timer(t5 + DNE);
+        let o = out(&mut s);
+        assert_eq!(o.events.len(), 2);
+        assert!(
+            o.events
+                .iter()
+                .all(|(_, e)| matches!(e, Event::DoesNotExist))
+        );
+
+        // A late "connected" of an old stream is ignored.
+        s.on_stream_connected(1, t5);
+        assert!(out(&mut s).events.is_empty());
+    }
+
+    /// gRFC A57: a stream that ends before any response is a connectivity
+    /// error every watcher hears, with the reason; watchers with data keep
+    /// it. One that ends after a response is not an error.
+    #[test]
+    fn only_a_stream_failing_before_any_response_is_an_error() {
+        let t0 = Instant::now();
+        let mut s = AdsState::new(config(false));
+        s.watch(LDS, "l1", 1, t0);
+        s.watch(ResourceType::Cluster, "c1", 2, t0);
+        out(&mut s);
+        s.on_response(1, response(LDS, "v1", "n1", vec![listener("l1", "r")]), t0);
+        out(&mut s);
+
+        // After a response: quiet, and straight back.
+        s.on_stream_closed(1, "max connection age", t0, MID);
+        let o = out(&mut s);
+        assert!(o.events.is_empty());
+        assert_eq!(o.starts, [2]);
+
+        // Before any response: every watcher hears why, the one with data
+        // too, and the data stays.
+        s.on_stream_closed(2, "connection refused", t0, MID);
+        let o = out(&mut s);
+        let mut told: Vec<_> = o
+            .events
+            .iter()
+            .map(|(w, e)| match e {
+                Event::Error(m) => {
+                    assert!(m.contains("connection refused"), "{m}");
+                    *w
+                }
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        told.sort();
+        assert_eq!(told, [1, 2]);
+        let d: BTreeMap<_, _> = s.dump().into_iter().map(|d| (d.name.clone(), d)).collect();
+        assert_eq!(d["l1"].status, ResourceStatus::Acked);
+
+        // A watcher of a name without data, arriving while the server is
+        // unreachable, hears why at once; one of a cached name gets the
+        // data.
+        s.watch(LDS, "l3", 3, t0);
+        let o = out(&mut s);
+        assert!(matches!(&o.events[..], [(3, Event::Error(m))] if m.contains("refused")));
+        s.watch(LDS, "l1", 4, t0);
+        let o = out(&mut s);
+        assert!(matches!(&o.events[..], [(4, Event::Resource(_))]));
+
+        // Reconnected, and still unanswered: the error stands.
+        s.on_timer(t0 + Duration::from_secs(1));
+        out(&mut s);
+        s.on_stream_connected(3, t0 + Duration::from_secs(1));
+        s.watch(LDS, "l5", 5, t0 + Duration::from_secs(1));
+        assert!(matches!(&out(&mut s).events[..], [(5, Event::Error(_))]));
+        // A response clears it.
+        s.on_response(3, response(LDS, "v1", "n2", vec![listener("l1", "r")]), t0);
+        out(&mut s);
+        s.watch(LDS, "l6", 6, t0);
+        assert!(out(&mut s).events.is_empty());
     }
 
     #[test]

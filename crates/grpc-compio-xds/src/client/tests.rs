@@ -26,6 +26,15 @@ async fn resource<T: XdsResource>(w: &mut ResourceWatch<T>) -> Rc<T> {
     }
 }
 
+/// Asserts that `w` gets no update for `period` (none already queued, for
+/// zero).
+async fn quiet<T: XdsResource + std::fmt::Debug>(w: &mut ResourceWatch<T>, period: Duration) {
+    let next = rt::timeout(period.max(Duration::from_millis(1)), w.next()).await;
+    if let Ok(update) = next {
+        panic!("expected no update, got {update:?}");
+    }
+}
+
 fn route_of(l: Rc<Listener>) -> String {
     match &l.http_connection_manager.route_config {
         RouteSource::Rds(r) => r.clone(),
@@ -153,12 +162,13 @@ fn reconnect_and_resubscribe() {
         assert_eq!(resource(&mut c).await.name, "c1");
         s.request().await;
 
-        // The stream breaks: watchers hear it, and the client reconnects
-        // and asks for everything again with the versions it has.
+        // The stream breaks after responses: not an error, so watchers hear
+        // nothing (gRFC A57). The client reconnects at once and asks for
+        // everything again with the versions it has.
         s.fail();
-        assert!(matches!(update(&mut l).await, WatchUpdate::Error(_)));
-        assert!(matches!(update(&mut c).await, WatchUpdate::Error(_)));
         let mut s = fake.next_stream().await;
+        quiet(&mut l, Duration::ZERO).await;
+        quiet(&mut c, Duration::ZERO).await;
         let lds = s.request().await;
         assert_eq!(lds.type_url, LDS.type_url());
         assert_eq!(lds.resource_names, vec!["l1"]);
@@ -180,9 +190,9 @@ fn reconnect_and_resubscribe() {
         // Twice in a row works too.
         s.request().await;
         s.fail();
-        assert!(matches!(update(&mut l).await, WatchUpdate::Error(_)));
         let mut s = fake.next_stream().await;
         assert_eq!(s.request().await.version_info, "9");
+        quiet(&mut l, Duration::ZERO).await;
 
         drop((l, c, client));
         fake.shutdown().await;
