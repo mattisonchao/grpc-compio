@@ -25,6 +25,7 @@ them. The main ones:
 | `just features-check` | Build, lint and test with only the client, then only the server |
 | `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
 | `just docs-rs` | Each published crate's docs as docs.rs builds them (the pinned nightly, every feature, `--cfg docsrs`) |
+| `just file-size` | The file-size budget, without a build (see [File size](#file-size)) |
 
 Use the recipes rather than raw cargo commands: the simulator needs both
 `RUSTFLAGS` and `RUSTDOCFLAGS` set, which they do.
@@ -63,6 +64,26 @@ compio-sim doesn't simulate yet.
 The interop run needs Go, Docker (for gRPC C++), and cmake with a C++ compiler
 (for grpc-rust); [interop/README.md](interop/README.md) says how to build the
 peers and run single cases. Run it when you change anything on the wire.
+
+## Checks beyond `just check`
+
+`just check` is what every change must pass. CI also runs the checks below,
+some on every pull request and some nightly or weekly. Each has a recipe, so
+you can run it locally before CI does.
+
+### File size
+
+A Rust file stays within 500 lines (800 for a test file), and unit tests live
+in their own file, not in an inline `mod tests { .. }`
+([style/api.md](style/api.md#file-size)). Files over the budget are listed in
+`scripts/dev/file-size-allowlist.txt` with their size as a ceiling; the list
+only shrinks. Until the big files are split (#29), the CI job reports without
+failing.
+
+```sh
+just file-size        # check the tree; no build
+just file-size main   # also fail if the allowlist grew compared with main
+```
 
 ## Pull requests
 
