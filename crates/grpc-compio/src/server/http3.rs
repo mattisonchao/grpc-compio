@@ -29,6 +29,7 @@ use crate::codec::Chunk;
 use crate::request::ConnectInfo;
 use crate::rt;
 use crate::server::builder::{CallSource, Config, PeerCerts, Router, Routes, prepare, start_call};
+use crate::server::load::CoreLoad;
 use crate::server::redirect::{Hinted, Placed, Routed};
 use crate::server::relay;
 use crate::server::shutdown::{Shutdown, Watch};
@@ -77,6 +78,7 @@ impl Router {
         routes.core.check();
         routes.observer.serve(socket.local_addr().ok());
         routes.authz.serve();
+        routes.load = Rc::new(CoreLoad::new(self.config.load_shed));
         let routes = Rc::new(routes);
         // Takes the calls other cores hand to this one, until serving ends.
         let _handed = {
