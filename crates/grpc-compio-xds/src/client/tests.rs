@@ -584,6 +584,9 @@ fn records_gauges_and_counters() {
         let mut w1 = client.watch::<Listener>("l1");
         let mut s = fake.next_stream().await;
         s.request().await;
+        // Callback gauges (gRFC A79): read when the plugin collects.
+        assert!(recorder.of("grpc.xds_client.connected").is_empty());
+        recorder.collect();
         let connected = recorder.of("grpc.xds_client.connected");
         assert_eq!(connected.len(), 1);
         assert_eq!(connected[0].value, 1.0);
@@ -617,20 +620,14 @@ fn records_gauges_and_counters() {
             recorder.sum("grpc.xds_client.resource_updates_invalid"),
             1.0
         );
+        recorder.take();
+        recorder.collect();
         let gauges: Vec<(String, f64)> = recorder
             .of("grpc.xds_client.resources")
             .into_iter()
             .map(|r| (r.labels[2].clone(), r.value))
             .collect();
-        assert_eq!(
-            gauges,
-            [
-                ("acked".to_owned(), 1.0),
-                ("requested".to_owned(), 0.0),
-                ("nacked_but_cached".to_owned(), 1.0),
-                ("acked".to_owned(), 0.0),
-            ]
-        );
+        assert_eq!(gauges, [("nacked_but_cached".to_owned(), 1.0)]);
         recorder.take();
 
         // The stream fails after a response: still healthy. The next one
@@ -643,18 +640,22 @@ fn records_gauges_and_counters() {
         let mut s = fake.next_stream().await;
         s.request().await;
         assert_eq!(recorder.sum("grpc.xds_client.server_failure"), 1.0);
+        recorder.collect();
         let connected = recorder.of("grpc.xds_client.connected");
         assert_eq!(connected.last().expect("recorded").value, 0.0);
         // A response: connected again.
         s.respond(LDS, "3", "c", vec![listener("l1", "r3")]);
         // After the errors the failures told.
         while !matches!(update(&mut w1).await, WatchUpdate::Resource(_)) {}
+        recorder.collect();
         let connected = recorder.of("grpc.xds_client.connected");
         assert_eq!(connected.last().expect("recorded").value, 1.0);
 
+        // The client gone, its callback is too.
         drop(w1);
         drop(client);
         fake.shutdown().await;
+        assert_eq!(recorder.callbacks(), 0);
     });
 }
 

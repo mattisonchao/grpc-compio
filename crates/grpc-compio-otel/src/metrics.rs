@@ -1,34 +1,46 @@
 //! Metrics outside calls: an OpenTelemetry
 //! [`MetricsRecorder`](grpc_compio::metrics::MetricsRecorder) for the
 //! metrics of [`grpc_compio::metrics::registry`] (gRFC A78's pick_first,
-//! weighted_round_robin and xDS client metrics).
+//! weighted_round_robin and xDS client metrics, A91's and A94's).
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use grpc_compio::metrics::{InstrumentKind, MetricDescriptor, MetricsRecorder, registry};
+use grpc_compio::metrics::{
+    CallbackId, CallbackReporter, InstrumentKind, MetricDescriptor, MetricsCallback,
+    MetricsRecorder, registry,
+};
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
+use opentelemetry::metrics::{
+    AsyncInstrument, Counter, Gauge, Histogram, Meter, ObservableGauge, UpDownCounter,
+};
 
-/// Records the metrics grpc-compio's load-balancing policies and xDS client
-/// record outside calls ([gRFC A79]), into OpenTelemetry instruments of the
-/// names, units and labels [gRFC A78] gives them:
+/// Records the metrics grpc-compio's load-balancing policies, subchannels
+/// and xDS client record outside calls ([gRFC A79]), into OpenTelemetry
+/// instruments of the names, units and labels [gRFC A78], A91 and A94 give
+/// them, and those other components [registered](grpc_compio::metrics::register_metric):
 ///
 /// | Instrument | Kind | Unit | Labels |
 /// |---|---|---|---|
-/// | `grpc.lb.wrr.rr_fallback` | counter | `{update}` | `grpc.target`, `grpc.lb.locality` (optional) |
-/// | `grpc.lb.wrr.endpoint_weight_not_yet_usable` | counter | `{endpoint}` | `grpc.target`, `grpc.lb.locality` (optional) |
-/// | `grpc.lb.wrr.endpoint_weight_stale` | counter | `{endpoint}` | `grpc.target`, `grpc.lb.locality` (optional) |
-/// | `grpc.lb.wrr.endpoint_weights` | histogram | `{weight}` | `grpc.target`, `grpc.lb.locality` (optional) |
+/// | `grpc.lb.wrr.rr_fallback` | counter | `{update}` | `grpc.target`, `grpc.lb.locality` (optional), `grpc.lb.backend_service` (optional) |
+/// | `grpc.lb.wrr.endpoint_weight_not_yet_usable` | counter | `{endpoint}` | `grpc.target`, `grpc.lb.locality` (optional), `grpc.lb.backend_service` (optional) |
+/// | `grpc.lb.wrr.endpoint_weight_stale` | counter | `{endpoint}` | `grpc.target`, `grpc.lb.locality` (optional), `grpc.lb.backend_service` (optional) |
+/// | `grpc.lb.wrr.endpoint_weights` | histogram | `{weight}` | `grpc.target`, `grpc.lb.locality` (optional), `grpc.lb.backend_service` (optional) |
 /// | `grpc.lb.pick_first.disconnections` | counter | `{disconnection}` | `grpc.target` |
 /// | `grpc.lb.pick_first.connection_attempts_succeeded` | counter | `{attempt}` | `grpc.target` |
 /// | `grpc.lb.pick_first.connection_attempts_failed` | counter | `{attempt}` | `grpc.target` |
-/// | `grpc.xds_client.connected` | gauge | `{bool}` | `grpc.target`, `grpc.xds.server` |
+/// | `grpc.subchannel.disconnections` | counter | `{disconnection}` | `grpc.target`, `grpc.lb.backend_service`, `grpc.lb.locality`, `grpc.disconnect_error` (optional) |
+/// | `grpc.subchannel.connection_attempts_succeeded` | counter | `{attempt}` | `grpc.target`, `grpc.lb.backend_service`, `grpc.lb.locality` (optional) |
+/// | `grpc.subchannel.connection_attempts_failed` | counter | `{attempt}` | `grpc.target`, `grpc.lb.backend_service`, `grpc.lb.locality` (optional) |
+/// | `grpc.subchannel.open_connections` | up/down counter | `{connection}` | `grpc.target`, `grpc.security_level`, `grpc.lb.backend_service`, `grpc.lb.locality` (optional) |
+/// | `grpc.lb.outlier_detection.ejections_enforced` | counter | `{ejection}` | `grpc.target`, `grpc.lb.outlier_detection.detection_method`, `grpc.lb.backend_service` (optional) |
+/// | `grpc.lb.outlier_detection.ejections_unenforced` | counter | `{ejection}` | `grpc.target`, `grpc.lb.outlier_detection.detection_method`, `grpc.lb.outlier_detection.unenforced_reason`, `grpc.lb.backend_service` (optional) |
+/// | `grpc.xds_client.connected` | callback gauge | `{bool}` | `grpc.target`, `grpc.xds.server` |
 /// | `grpc.xds_client.server_failure` | counter | `{failure}` | `grpc.target`, `grpc.xds.server` |
 /// | `grpc.xds_client.resource_updates_valid` | counter | `{resource}` | `grpc.target`, `grpc.xds.server`, `grpc.xds.resource_type` |
 /// | `grpc.xds_client.resource_updates_invalid` | counter | `{resource}` | `grpc.target`, `grpc.xds.server`, `grpc.xds.resource_type` |
-/// | `grpc.xds_client.resources` | gauge | `{resource}` | `grpc.target`, `grpc.xds.authority`, `grpc.xds.cache_state`, `grpc.xds.resource_type` |
+/// | `grpc.xds_client.resources` | callback gauge | `{resource}` | `grpc.target`, `grpc.xds.authority`, `grpc.xds.cache_state`, `grpc.xds.resource_type` |
 ///
 /// They are all experimental, so off by default: enable the ones to record
 /// by name ([`OtelMetricsBuilder::enable_metrics`]). Optional labels are
@@ -61,20 +73,74 @@ use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
 #[derive(Clone)]
 pub struct OtelMetrics {
     instruments: Arc<HashMap<&'static str, Recorded>>,
+    callbacks: Callbacks,
 }
 
-/// An enabled metric: its instrument and which optional labels it keeps.
+/// The registered callbacks (gRFC A79), which the callback gauges run when
+/// the meter collects.
+// Registered when a channel or xDS client starts, read at each collection,
+// never on a call's path: a lock is fine.
+#[allow(clippy::disallowed_types)]
+type Callbacks = Arc<Mutex<Vec<(CallbackId, Arc<MetricsCallback>)>>>;
+
+/// An enabled metric: its instrument and which labels it records.
 struct Recorded {
-    descriptor: &'static MetricDescriptor,
+    labeling: Arc<Labeling>,
     instrument: Instrument,
+}
+
+/// A metric's labels, and which of its optional labels are recorded.
+struct Labeling {
+    descriptor: &'static MetricDescriptor,
     /// Per optional label of the descriptor, whether it is recorded.
     optional: Vec<bool>,
+}
+
+impl Labeling {
+    fn attributes(&self, labels: &[&str], optional_labels: &[&str]) -> Vec<KeyValue> {
+        let descriptor = self.descriptor;
+        let mut attributes = Vec::with_capacity(labels.len() + optional_labels.len());
+        for (key, value) in descriptor.labels.iter().zip(labels) {
+            attributes.push(KeyValue::new(*key, (*value).to_owned()));
+        }
+        let optional = descriptor.optional_labels.iter().zip(&self.optional);
+        for ((key, keep), value) in optional.zip(optional_labels) {
+            if *keep {
+                attributes.push(KeyValue::new(*key, (*value).to_owned()));
+            }
+        }
+        attributes
+    }
 }
 
 enum Instrument {
     Counter(Counter<u64>),
     Histogram(Histogram<f64>),
     Gauge(Gauge<i64>),
+    UpDownCounter(UpDownCounter<i64>),
+    /// Kept so the callback stays registered with the meter.
+    CallbackGauge(#[allow(dead_code)] ObservableGauge<i64>),
+}
+
+/// Observes what callbacks report for one callback gauge.
+struct Observing<'a> {
+    labeling: &'a Labeling,
+    observer: &'a dyn AsyncInstrument<i64>,
+}
+
+impl CallbackReporter for Observing<'_> {
+    fn report(
+        &mut self,
+        metric: &MetricDescriptor,
+        value: i64,
+        labels: &[&str],
+        optional_labels: &[&str],
+    ) {
+        if metric.name == self.labeling.descriptor.name {
+            let attributes = self.labeling.attributes(labels, optional_labels);
+            self.observer.observe(value, &attributes);
+        }
+    }
 }
 
 /// Which metrics an [`OtelMetrics`] records, and with which optional labels.
@@ -146,12 +212,22 @@ impl OtelMetricsBuilder {
     /// Creates the instruments of the enabled metrics in `meter`.
     pub fn build(&self, meter: &Meter) -> OtelMetrics {
         let mut instruments = HashMap::new();
+        let callbacks = Callbacks::default();
         for descriptor in registry() {
             if !self.is_enabled(descriptor) {
                 continue;
             }
             let (name, description, unit) =
                 (descriptor.name, descriptor.description, descriptor.unit);
+            let optional = descriptor
+                .optional_labels
+                .iter()
+                .map(|label| self.optional_labels.contains(*label))
+                .collect();
+            let labeling = Arc::new(Labeling {
+                descriptor,
+                optional,
+            });
             let instrument = match descriptor.kind {
                 InstrumentKind::Counter => Instrument::Counter(
                     meter
@@ -174,25 +250,38 @@ impl OtelMetricsBuilder {
                         .with_unit(unit)
                         .build(),
                 ),
+                InstrumentKind::UpDownCounter => Instrument::UpDownCounter(
+                    meter
+                        .i64_up_down_counter(name)
+                        .with_description(description)
+                        .with_unit(unit)
+                        .build(),
+                ),
+                InstrumentKind::CallbackGauge => {
+                    let (labeling, callbacks) = (labeling.clone(), callbacks.clone());
+                    Instrument::CallbackGauge(
+                        meter
+                            .i64_observable_gauge(name)
+                            .with_description(description)
+                            .with_unit(unit)
+                            .with_callback(move |observer| observe(&labeling, &callbacks, observer))
+                            .build(),
+                    )
+                }
                 // A kind this version doesn't know: not recorded.
                 _ => continue, // coverage: unreachable (no other kind; non_exhaustive)
             };
-            let optional = descriptor
-                .optional_labels
-                .iter()
-                .map(|label| self.optional_labels.contains(*label))
-                .collect();
             instruments.insert(
                 name,
                 Recorded {
-                    descriptor,
+                    labeling,
                     instrument,
-                    optional,
                 },
             );
         }
         OtelMetrics {
             instruments: Arc::new(instruments),
+            callbacks,
         }
     }
 }
@@ -217,17 +306,7 @@ impl OtelMetrics {
         optional_labels: &[&str],
     ) -> Option<(&Instrument, Vec<KeyValue>)> {
         let recorded = self.instruments.get(metric.name)?;
-        let descriptor = recorded.descriptor;
-        let mut attributes = Vec::with_capacity(labels.len() + optional_labels.len());
-        for (key, value) in descriptor.labels.iter().zip(labels) {
-            attributes.push(KeyValue::new(*key, (*value).to_owned()));
-        }
-        let optional = descriptor.optional_labels.iter().zip(&recorded.optional);
-        for ((key, keep), value) in optional.zip(optional_labels) {
-            if *keep {
-                attributes.push(KeyValue::new(*key, (*value).to_owned()));
-            }
-        }
+        let attributes = recorded.labeling.attributes(labels, optional_labels);
         Some((&recorded.instrument, attributes))
     }
 }
@@ -274,6 +353,31 @@ impl MetricsRecorder for OtelMetrics {
             g.record(value, &attributes);
         }
     }
+
+    fn add_up_down_counter(
+        &self,
+        metric: &MetricDescriptor,
+        value: i64,
+        labels: &[&str],
+        optional_labels: &[&str],
+    ) {
+        if let Some((Instrument::UpDownCounter(c), attributes)) =
+            self.attributes(metric, labels, optional_labels)
+        {
+            c.add(value, &attributes);
+        }
+    }
+
+    fn register_callback(&self, id: CallbackId, callback: Arc<MetricsCallback>) {
+        // Only callbacks for a gauge it records.
+        if callback.metrics().iter().any(|m| self.is_enabled(m.name)) {
+            lock(&self.callbacks).push((id, callback));
+        }
+    }
+
+    fn unregister_callback(&self, id: CallbackId) {
+        lock(&self.callbacks).retain(|(i, _)| *i != id);
+    }
 }
 
 impl fmt::Debug for OtelMetrics {
@@ -283,5 +387,31 @@ impl fmt::Debug for OtelMetrics {
         f.debug_struct("OtelMetrics")
             .field("enabled", &enabled)
             .finish()
+    }
+}
+
+#[allow(clippy::disallowed_types)]
+fn lock(
+    callbacks: &Callbacks,
+) -> std::sync::MutexGuard<'_, Vec<(CallbackId, Arc<MetricsCallback>)>> {
+    callbacks.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs the callbacks that report the callback gauge of `labeling` into
+/// `observer`, as the meter collects.
+fn observe(labeling: &Labeling, callbacks: &Callbacks, observer: &dyn AsyncInstrument<i64>) {
+    // Run them unlocked: a callback may register or unregister another.
+    let callbacks: Vec<Arc<MetricsCallback>> = lock(callbacks)
+        .iter()
+        .filter(|(_, c)| {
+            c.metrics()
+                .iter()
+                .any(|m| m.name == labeling.descriptor.name)
+        })
+        .map(|(_, c)| c.clone())
+        .collect();
+    let mut observing = Observing { labeling, observer };
+    for callback in callbacks {
+        callback.run(&mut observing);
     }
 }

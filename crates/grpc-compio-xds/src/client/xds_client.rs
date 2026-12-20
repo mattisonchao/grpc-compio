@@ -188,11 +188,10 @@ impl XdsClient {
             },
         };
         let channels = servers.iter().map(channel_for).collect();
-        let metrics = DriverMetrics {
-            scope: self.inner.metrics.clone(),
-            servers: servers.iter().map(|s| s.server_uri.clone()).collect(),
-            resources: BTreeMap::new(),
-        };
+        let metrics = DriverMetrics::new(
+            self.inner.metrics.clone(),
+            servers.iter().map(|s| s.server_uri.clone()).collect(),
+        );
         let driver = rt::spawn(run_driver(
             shared.clone(),
             AdsState::new(config),

@@ -9,8 +9,11 @@ impl core::fmt::Debug for grpc_compio_otel::OtelMetrics
 pub fn grpc_compio_otel::OtelMetrics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::metrics::MetricsRecorder for grpc_compio_otel::OtelMetrics
 pub fn grpc_compio_otel::OtelMetrics::add_counter(&self, &grpc_compio::metrics::MetricDescriptor, u64, &[&str], &[&str])
+pub fn grpc_compio_otel::OtelMetrics::add_up_down_counter(&self, &grpc_compio::metrics::MetricDescriptor, i64, &[&str], &[&str])
 pub fn grpc_compio_otel::OtelMetrics::record_gauge(&self, &grpc_compio::metrics::MetricDescriptor, i64, &[&str], &[&str])
 pub fn grpc_compio_otel::OtelMetrics::record_histogram(&self, &grpc_compio::metrics::MetricDescriptor, f64, &[&str], &[&str])
+pub fn grpc_compio_otel::OtelMetrics::register_callback(&self, grpc_compio::metrics::CallbackId, alloc::rcs::arc::Arc<grpc_compio::metrics::MetricsCallback>)
+pub fn grpc_compio_otel::OtelMetrics::unregister_callback(&self, grpc_compio::metrics::CallbackId)
 pub struct grpc_compio_otel::OtelMetricsBuilder
 impl grpc_compio_otel::OtelMetricsBuilder
 pub fn grpc_compio_otel::OtelMetricsBuilder::build(&self, &opentelemetry::metrics::meter::Meter) -> grpc_compio_otel::OtelMetrics

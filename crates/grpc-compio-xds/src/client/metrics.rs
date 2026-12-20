@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use grpc_compio::metrics::{
-    MetricsRecorder, MetricsScope, XDS_CLIENT_CONNECTED, XDS_CLIENT_RESOURCE_UPDATES_INVALID,
-    XDS_CLIENT_RESOURCE_UPDATES_VALID, XDS_CLIENT_RESOURCES, XDS_CLIENT_SERVER_FAILURE,
+    CallbackRegistration, CallbackReporter, MetricsRecorder, MetricsScope, XDS_CLIENT_CONNECTED,
+    XDS_CLIENT_RESOURCE_UPDATES_INVALID, XDS_CLIENT_RESOURCE_UPDATES_VALID, XDS_CLIENT_RESOURCES,
+    XDS_CLIENT_SERVER_FAILURE,
 };
 
 use super::state::AdsState;
@@ -28,21 +29,65 @@ impl fmt::Debug for RecorderSetting {
     }
 }
 
-/// What a driver records its metrics with (gRFC A78).
+/// What a driver records its metrics with (gRFC A78). Its gauges are
+/// callback gauges (gRFC A79), as in gRPC C++: the plugin reads them from
+/// a snapshot when it collects.
 pub(super) struct DriverMetrics {
     pub(super) scope: MetricsScope,
     /// The URI of each server, by index: the `grpc.xds.server` label.
-    pub(super) servers: Vec<String>,
-    /// The `grpc.xds_client.resources` gauges last recorded, so that a
-    /// count that is gone is recorded as 0.
-    pub(super) resources: BTreeMap<(String, &'static str, ResourceType), i64>,
+    servers: Arc<[String]>,
+    snapshot: Snapshot,
+    _callback: CallbackRegistration,
+}
+
+// Written by the driver as things change, read by the plugin when it
+// collects: never on a call's path, so a lock is fine.
+#[allow(clippy::disallowed_types)]
+type Snapshot = Arc<Mutex<Gauges>>;
+
+/// The values of the gauges.
+#[derive(Default)]
+struct Gauges {
+    /// Per server, whether it is connected, once known.
+    connected: Vec<Option<bool>>,
+    /// The resource counts, by authority, cache state and type.
+    resources: BTreeMap<(String, &'static str, ResourceType), i64>,
+}
+
+#[allow(clippy::disallowed_types)]
+fn gauges(snapshot: &Snapshot) -> std::sync::MutexGuard<'_, Gauges> {
+    snapshot.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl DriverMetrics {
+    /// Records into `scope`, for the servers `servers`.
+    pub(super) fn new(scope: MetricsScope, servers: Vec<String>) -> Self {
+        let servers: Arc<[String]> = servers.into();
+        let snapshot = Snapshot::default();
+        let callback = {
+            let (snapshot, servers) = (snapshot.clone(), servers.clone());
+            scope.register_callback(
+                &[&XDS_CLIENT_CONNECTED, &XDS_CLIENT_RESOURCES],
+                move |reporter| report(&gauges(&snapshot), &servers, reporter),
+            )
+        };
+        DriverMetrics {
+            scope,
+            servers,
+            snapshot,
+            _callback: callback,
+        }
+    }
+
     pub(super) fn connected(&self, server: usize, connected: bool) {
         let labels = [self.servers[server].as_str()];
-        self.scope
-            .record_gauge(&XDS_CLIENT_CONNECTED, i64::from(connected), &labels, &[]);
+        if self.scope.is_enabled() {
+            let mut gauges = gauges(&self.snapshot);
+            if gauges.connected.len() <= server {
+                gauges.connected.resize(server + 1, None);
+            }
+            gauges.connected[server] = Some(connected);
+        }
         if !connected {
             self.scope
                 .add_counter(&XDS_CLIENT_SERVER_FAILURE, 1, &labels, &[]);
@@ -67,30 +112,25 @@ impl DriverMetrics {
         }
     }
 
-    /// Records the resource counts that changed since the last call.
+    /// Takes the resource counts of `state`.
     pub(super) fn resources(&mut self, state: &AdsState) {
-        if !self.scope.is_enabled() {
-            return;
+        if self.scope.is_enabled() {
+            gauges(&self.snapshot).resources = state.resource_counts();
         }
-        let now = state.resource_counts();
-        for (key, count) in &now {
-            if self.resources.get(key) != Some(count) {
-                self.record_resources(key, *count);
-            }
-        }
-        for key in self.resources.keys() {
-            if !now.contains_key(key) {
-                self.record_resources(key, 0);
-            }
-        }
-        self.resources = now;
     }
+}
 
-    fn record_resources(&self, key: &(String, &'static str, ResourceType), count: i64) {
-        let (authority, cache_state, ty) = key;
+/// Reports the gauges' values, as a plugin collects them.
+fn report(gauges: &Gauges, servers: &[String], reporter: &mut dyn CallbackReporter) {
+    for (server, connected) in servers.iter().zip(&gauges.connected) {
+        if let Some(connected) = connected {
+            let value = i64::from(*connected);
+            reporter.report(&XDS_CLIENT_CONNECTED, value, &[server], &[]);
+        }
+    }
+    for ((authority, cache_state, ty), count) in &gauges.resources {
         let labels = [authority.as_str(), cache_state, type_label(*ty)];
-        self.scope
-            .record_gauge(&XDS_CLIENT_RESOURCES, count, &labels, &[]);
+        reporter.report(&XDS_CLIENT_RESOURCES, *count, &labels, &[]);
     }
 }
 

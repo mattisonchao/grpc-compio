@@ -12,6 +12,7 @@ use grpc_compio::client::lb::{
     BuildContext, EndpointId, FieldErrors, GracefulSwitch, LbConfig, LoadBalancer, LoadReport,
     Output, PolicyBuilder, Registry, SubchannelState, Update, config_of,
 };
+use grpc_compio::metrics::BACKEND_SERVICE;
 use serde_json::{Map, Value};
 
 use super::{child_policy, string_field};
@@ -46,6 +47,7 @@ impl PolicyBuilder for Builder {
                     return Some(Rc::new(Config {
                         cluster,
                         child: Child::Pending,
+                        backend_service: None,
                     }));
                 }
             },
@@ -60,7 +62,15 @@ impl PolicyBuilder for Builder {
         } else {
             Child::Tree(child_policy(source, "childPolicy", path, registry, errors)?)
         };
-        Some(Rc::new(Config { cluster, child }))
+        let backend_service = source
+            .get("backendService")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Some(Rc::new(Config {
+            cluster,
+            child,
+            backend_service,
+        }))
     }
 }
 
@@ -68,6 +78,9 @@ impl PolicyBuilder for Builder {
 pub(super) struct Config {
     cluster: String,
     child: Child,
+    /// The `grpc.lb.backend_service` its policies label their metrics
+    /// with (gRFC A89): the cluster, unless it is an aggregate.
+    backend_service: Option<String>,
 }
 
 /// What a cds policy runs.
@@ -88,9 +101,13 @@ impl LbConfig for Config {
     }
 
     fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
+        let ctx = match &self.backend_service {
+            Some(name) => ctx.clone().with_label(BACKEND_SERVICE, name.as_str()),
+            None => ctx.clone(),
+        };
         Box::new(Cds {
-            ctx: ctx.clone(),
             child: GracefulSwitch::new(ctx.clone()),
+            ctx,
         })
     }
 

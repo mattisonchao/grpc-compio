@@ -20,7 +20,8 @@ use grpc_compio::client::lb::{
 use grpc_compio::client::resolver::StaticResolver;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::metrics::{
-    MetricsRecorder, WRR_ENDPOINT_WEIGHTS, WRR_RR_FALLBACK, XDS_CLIENT_CONNECTED,
+    MetricsRecorder, MetricsScope, SUBCHANNEL_OPEN_CONNECTIONS, WRR_ENDPOINT_WEIGHTS,
+    WRR_RR_FALLBACK, XDS_CLIENT_CONNECTED, XDS_CLIENT_RESOURCES,
 };
 use grpc_compio::transport::Server;
 use grpc_compio::{Request, Status, rt};
@@ -84,12 +85,12 @@ fn optional_labels_are_recorded_only_when_asked_for() {
         .build(&metrics.meter());
     labelled.add_counter(&WRR_RR_FALLBACK, 2, &["t2"], &[LOCALITY]);
     labelled.record_histogram(&WRR_ENDPOINT_WEIGHTS, 2.5, &["t2"], &[LOCALITY]);
-    labelled.record_gauge(
-        &XDS_CLIENT_CONNECTED,
-        1,
-        &["t2", "xds.example.com:443"],
-        &[],
-    );
+    // A callback gauge (gRFC A79): its callback reports when the meter
+    // collects.
+    let scope = MetricsScope::new(Arc::new(labelled.clone()), "t2");
+    let _connected = scope.register_callback(&[&XDS_CLIENT_CONNECTED], |reporter| {
+        reporter.report(&XDS_CLIENT_CONNECTED, 1, &["xds.example.com:443"], &[]);
+    });
 
     let points = metrics.points("grpc.lb.wrr.rr_fallback");
     let t1 = points
@@ -329,4 +330,53 @@ fn disabled_metrics_of_every_kind_are_not_recorded() {
     let debug = format!("{recorder:?}");
     assert!(debug.starts_with("OtelMetrics"), "{debug}");
     assert!(debug.contains(SUCCEEDED), "{debug}");
+}
+
+#[test]
+fn up_down_counters_and_callback_gauges() {
+    let metrics = Metrics::new();
+    let recorder = OtelMetrics::builder()
+        .enable_metrics([
+            "grpc.subchannel.open_connections",
+            "grpc.xds_client.resources",
+        ])
+        .optional_labels(["grpc.security_level"])
+        .build(&metrics.meter());
+    let open = &SUBCHANNEL_OPEN_CONNECTIONS;
+    recorder.add_up_down_counter(open, 2, &["t"], &["privacy_and_integrity", "", ""]);
+    recorder.add_up_down_counter(open, -1, &["t"], &["privacy_and_integrity", "", ""]);
+    assert_eq!(
+        metrics.counter(
+            "grpc.subchannel.open_connections",
+            &[
+                ("grpc.target", "t"),
+                ("grpc.security_level", "privacy_and_integrity")
+            ]
+        ),
+        1
+    );
+    assert_eq!(
+        metrics.unit("grpc.subchannel.open_connections"),
+        "{connection}"
+    );
+
+    // A callback runs at each collection, until its registration drops.
+    let scope = MetricsScope::new(Arc::new(recorder.clone()), "xds:///svc");
+    let registration = scope.register_callback(&[&XDS_CLIENT_RESOURCES], |reporter| {
+        let labels = ["#old", "acked", "envoy.config.listener.v3.Listener"];
+        reporter.report(&XDS_CLIENT_RESOURCES, 3, &labels, &[]);
+        // Another gauge's report isn't this gauge's.
+        reporter.report(&XDS_CLIENT_CONNECTED, 1, &["s"], &[]);
+    });
+    let wanted = [
+        ("grpc.target", "xds:///svc"),
+        ("grpc.xds.cache_state", "acked"),
+    ];
+    assert_eq!(metrics.counter("grpc.xds_client.resources", &wanted), 3);
+    assert_eq!(metrics.points("grpc.xds_client.resources").len(), 1);
+    drop(registration);
+    assert!(metrics.points("grpc.xds_client.resources").is_empty());
+    // A callback for gauges it doesn't record isn't kept.
+    let _ignored = scope.register_callback(&[&XDS_CLIENT_CONNECTED], |_| unreachable!());
+    assert!(metrics.points("grpc.xds_client.connected").is_empty());
 }

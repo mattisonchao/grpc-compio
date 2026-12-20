@@ -6,6 +6,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::task::{Context, Waker};
 
+use super::OptionalLabels;
 use crate::metrics::MetricsScope;
 
 /// Asks the channel to run its policy again, from work the policy started
@@ -99,6 +100,7 @@ pub struct BuildContext {
     waker: PolicyWaker,
     metrics: MetricsScope,
     locality: Option<Rc<str>>,
+    labels: OptionalLabels,
 }
 
 impl BuildContext {
@@ -109,6 +111,7 @@ impl BuildContext {
             waker,
             metrics: MetricsScope::disabled(),
             locality: None,
+            labels: OptionalLabels::default(),
         }
     }
 
@@ -140,8 +143,8 @@ impl BuildContext {
         self.locality.as_deref()
     }
 
-    /// The same waker, metrics and locality, with another seed: for a
-    /// child.
+    /// The same waker, metrics, locality and labels, with another seed: for
+    /// a child.
     pub fn with_seed(&self, seed: u64) -> Self {
         BuildContext {
             seed,
@@ -159,6 +162,22 @@ impl BuildContext {
     pub fn with_locality(mut self, locality: impl Into<Rc<str>>) -> Self {
         self.locality = Some(locality.into());
         self
+    }
+
+    /// This context with the optional metric label `key` = `value`, which
+    /// the policy and its children add to their metrics: `cds` sets gRFC
+    /// A89's `grpc.lb.backend_service` to its cluster for
+    /// `weighted_round_robin` and `outlier_detection`. Setting a key again
+    /// replaces its value.
+    pub fn with_label(mut self, key: &'static str, value: impl Into<Rc<str>>) -> Self {
+        self.labels.set(key, value.into());
+        self
+    }
+
+    /// The value of the optional metric label `key`, if a parent set it
+    /// ([`with_label`](Self::with_label)).
+    pub fn label(&self, key: &str) -> Option<&str> {
+        self.labels.get(key)
     }
 }
 

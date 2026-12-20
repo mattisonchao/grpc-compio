@@ -99,17 +99,19 @@ let channel = channel.observer(
 | Metrics | Recorded by | Labels |
 |---|---|---|
 | `grpc.subchannel.{connection_attempts_succeeded, connection_attempts_failed}` | every subchannel, whatever the policy | `grpc.target`, optional `grpc.lb.backend_service`, `grpc.lb.locality` |
+| `grpc.subchannel.open_connections` (up/down counter) | every subchannel | the same, and optional `grpc.security_level` (`none`, `privacy_and_integrity`) |
 | `grpc.subchannel.disconnections` | every subchannel, as an open connection ends | the same, and optional `grpc.disconnect_error` (`GOAWAY NO_ERROR`, `subchannel shutdown`, `connection reset`, `connection timed out`, `connection aborted`, `socket error`, `unknown`) |
 | `grpc.lb.pick_first.{disconnections, connection_attempts_succeeded, connection_attempts_failed}` | pick_first (deprecated by A94's `grpc.subchannel.*`; still recorded) | `grpc.target` |
 | `grpc.lb.outlier_detection.ejections_enforced`, `ejections_unenforced` | outlier_detection, at each ejection sweep | `grpc.target`, `grpc.lb.outlier_detection.detection_method`, `grpc.lb.outlier_detection.unenforced_reason` (unenforced only), optional `grpc.lb.backend_service` |
-| `grpc.lb.wrr.{rr_fallback, endpoint_weight_not_yet_usable, endpoint_weight_stale}`, `grpc.lb.wrr.endpoint_weights` (histogram) | weighted_round_robin, at each scheduler update | `grpc.target`, optional `grpc.lb.locality` |
-| `grpc.xds_client.{connected (gauge), server_failure, resource_updates_valid, resource_updates_invalid}` | the xDS client | `grpc.target`, `grpc.xds.server`, and `grpc.xds.resource_type` for updates |
-| `grpc.xds_client.resources` (gauge) | the xDS client | `grpc.target`, `grpc.xds.authority`, `grpc.xds.cache_state`, `grpc.xds.resource_type` |
+| `grpc.lb.wrr.{rr_fallback, endpoint_weight_not_yet_usable, endpoint_weight_stale}`, `grpc.lb.wrr.endpoint_weights` (histogram) | weighted_round_robin, at each scheduler update | `grpc.target`, optional `grpc.lb.locality`, `grpc.lb.backend_service` |
+| `grpc.xds_client.{connected (callback gauge), server_failure, resource_updates_valid, resource_updates_invalid}` | the xDS client | `grpc.target`, `grpc.xds.server`, and `grpc.xds.resource_type` for updates |
+| `grpc.xds_client.resources` (callback gauge) | the xDS client | `grpc.target`, `grpc.xds.authority`, `grpc.xds.cache_state`, `grpc.xds.resource_type` |
 
 - **`grpc.target`** is the endpoint's `metrics_target`: by default the target given to `Channel::from_target`, else the endpoint's URI. Set it to `xds:///service` for an xDS channel, and give a server's xDS client `#server`.
 - **`grpc.lb.locality`** is `{region=.., zone=.., sub_zone=..}` under xDS, or empty. With `OtelObserver::optional_labels`, the attempt duration and size histograms carry it too, and `grpc.lb.backend_service` (gRFC A89) the same way.
-- **Gauges per core.** Each core's xDS client reports its own view; the gauge shows the latest.
-- **Other plugins.** Any `grpc_compio::metrics::MetricsRecorder` works; `grpc_compio::metrics::registry()` lists every metric with its unit and labels.
+- **`grpc.lb.backend_service`** is the xDS cluster calls go to, or empty (gRFC A89). With `OtelObserver::optional_labels`, the attempt metrics carry it too.
+- **Gauges per core.** The xDS client's gauges are callback gauges (gRFC A79), read when the meter collects; each core's client reports its own view.
+- **Other plugins.** Any `grpc_compio::metrics::MetricsRecorder` works; `grpc_compio::metrics::registry()` lists every metric with its unit and labels. A component can add its own metric with `metrics::register_metric` before plugins are built, and `metrics::register_recorder` gives every channel a recorder (`is_enabled_for_channel` picks which).
 
 ## Channelz and the admin services
 

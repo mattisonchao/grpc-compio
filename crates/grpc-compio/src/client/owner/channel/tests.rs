@@ -827,3 +827,41 @@ fn a_policy_gets_subchannels_of_its_own() {
     h.ev(Event::Close);
     assert!(h.owner.own.is_empty());
 }
+
+#[test]
+fn endpoints_with_other_metric_labels_get_their_own_subchannel() {
+    use crate::client::lb::{EndpointLabels, Locality};
+
+    let labelled = |cluster: &str| {
+        ResolvedEndpoint::new([addr(1)])
+            .with_attribute(EndpointLabels::new().with_label(BACKEND_SERVICE, cluster))
+    };
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    let mut out = Vec::new();
+    let update = ResolverUpdate::new([labelled("a"), labelled("b")]);
+    h.owner.handle(Event::Resolved(Ok(update)), h.now, &mut out);
+    let labels: Vec<SubchannelLabels> = out
+        .iter()
+        .filter_map(|a| match a {
+            Action::CreateSubchannel { labels, .. } => Some(labels.clone()),
+            _ => None,
+        })
+        .collect();
+    // One address, two backend services: two subchannels (gRFC A94).
+    assert_eq!(labels.len(), 2);
+    assert_eq!(&*labels[0].backend_service, "a");
+    assert_eq!(&*labels[1].backend_service, "b");
+    assert_eq!(&*labels[0].locality, "");
+
+    // The locality: from the labels, else from the Locality attribute.
+    let name = r#"{"region":"r","zone":"z","subZone":""}"#;
+    let attributes = Attributes::new().with(Locality::new(name, 1));
+    assert_eq!(
+        &*metric_labels(&attributes).locality,
+        "{region=r, zone=z, sub_zone=}"
+    );
+    let attributes = attributes.with(EndpointLabels::new().with_label(LOCALITY_LABEL, "mine"));
+    let labels = metric_labels(&attributes);
+    assert_eq!((&*labels.locality, &*labels.backend_service), ("mine", ""));
+}

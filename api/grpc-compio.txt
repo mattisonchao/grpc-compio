@@ -438,11 +438,13 @@ pub fn grpc_compio::client::lb::Backend::fmt(&self, &mut core::fmt::Formatter<'_
 pub struct grpc_compio::client::lb::BuildContext
 impl grpc_compio::client::lb::BuildContext
 pub fn grpc_compio::client::lb::BuildContext::detached(u64) -> Self
+pub fn grpc_compio::client::lb::BuildContext::label(&self, &str) -> core::option::Option<&str>
 pub fn grpc_compio::client::lb::BuildContext::locality(&self) -> core::option::Option<&str>
 pub fn grpc_compio::client::lb::BuildContext::metrics(&self) -> &grpc_compio::metrics::MetricsScope
 pub fn grpc_compio::client::lb::BuildContext::new(u64, grpc_compio::client::lb::PolicyWaker) -> Self
 pub fn grpc_compio::client::lb::BuildContext::seed(&self) -> u64
 pub fn grpc_compio::client::lb::BuildContext::waker(&self) -> &grpc_compio::client::lb::PolicyWaker
+pub fn grpc_compio::client::lb::BuildContext::with_label(self, &'static str, impl core::convert::Into<alloc::rcs::rc::Rc<str>>) -> Self
 pub fn grpc_compio::client::lb::BuildContext::with_locality(self, impl core::convert::Into<alloc::rcs::rc::Rc<str>>) -> Self
 pub fn grpc_compio::client::lb::BuildContext::with_metrics(self, grpc_compio::metrics::MetricsScope) -> Self
 pub fn grpc_compio::client::lb::BuildContext::with_seed(&self, u64) -> Self
@@ -510,6 +512,22 @@ impl core::clone::Clone for grpc_compio::client::lb::ConfiguredPolicy
 pub fn grpc_compio::client::lb::ConfiguredPolicy::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::lb::ConfiguredPolicy
 pub fn grpc_compio::client::lb::ConfiguredPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::client::lb::EndpointLabels(_)
+impl grpc_compio::client::lb::EndpointLabels
+pub fn grpc_compio::client::lb::EndpointLabels::label(&self, &str) -> core::option::Option<&str>
+pub fn grpc_compio::client::lb::EndpointLabels::labels(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&'static str, &str)>
+pub fn grpc_compio::client::lb::EndpointLabels::new() -> Self
+pub fn grpc_compio::client::lb::EndpointLabels::with_label(self, &'static str, impl core::convert::Into<alloc::rcs::rc::Rc<str>>) -> Self
+impl core::clone::Clone for grpc_compio::client::lb::EndpointLabels
+pub fn grpc_compio::client::lb::EndpointLabels::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::client::lb::EndpointLabels
+impl core::cmp::PartialEq for grpc_compio::client::lb::EndpointLabels
+pub fn grpc_compio::client::lb::EndpointLabels::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::client::lb::EndpointLabels
+pub fn grpc_compio::client::lb::EndpointLabels::default() -> Self
+impl core::fmt::Debug for grpc_compio::client::lb::EndpointLabels
+pub fn grpc_compio::client::lb::EndpointLabels::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::client::lb::EndpointLabels
 pub struct grpc_compio::client::lb::EndpointShardingConfig
 impl grpc_compio::client::lb::EndpointShardingConfig
 pub fn grpc_compio::client::lb::EndpointShardingConfig::new(alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>, bool) -> Self
@@ -2174,9 +2192,11 @@ pub type grpc_compio::metadata::BinaryMetadataKey = grpc_compio::metadata::Metad
 pub type grpc_compio::metadata::BinaryMetadataValue = grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>
 pub mod grpc_compio::metrics
 #[non_exhaustive] pub enum grpc_compio::metrics::InstrumentKind
+pub grpc_compio::metrics::InstrumentKind::CallbackGauge
 pub grpc_compio::metrics::InstrumentKind::Counter
 pub grpc_compio::metrics::InstrumentKind::Gauge
 pub grpc_compio::metrics::InstrumentKind::Histogram
+pub grpc_compio::metrics::InstrumentKind::UpDownCounter
 impl core::clone::Clone for grpc_compio::metrics::InstrumentKind
 pub fn grpc_compio::metrics::InstrumentKind::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio::metrics::InstrumentKind
@@ -2186,6 +2206,40 @@ impl core::fmt::Debug for grpc_compio::metrics::InstrumentKind
 pub fn grpc_compio::metrics::InstrumentKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::metrics::InstrumentKind
 impl core::marker::StructuralPartialEq for grpc_compio::metrics::InstrumentKind
+#[non_exhaustive] pub enum grpc_compio::metrics::MetricsError
+pub grpc_compio::metrics::MetricsError::DuplicateName(alloc::string::String)
+impl core::clone::Clone for grpc_compio::metrics::MetricsError
+pub fn grpc_compio::metrics::MetricsError::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::metrics::MetricsError
+impl core::cmp::PartialEq for grpc_compio::metrics::MetricsError
+pub fn grpc_compio::metrics::MetricsError::eq(&self, &Self) -> bool
+impl core::error::Error for grpc_compio::metrics::MetricsError
+impl core::fmt::Debug for grpc_compio::metrics::MetricsError
+pub fn grpc_compio::metrics::MetricsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::metrics::MetricsError
+pub fn grpc_compio::metrics::MetricsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::metrics::MetricsError
+pub struct grpc_compio::metrics::CallbackId(_)
+impl core::clone::Clone for grpc_compio::metrics::CallbackId
+pub fn grpc_compio::metrics::CallbackId::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::metrics::CallbackId
+impl core::cmp::Ord for grpc_compio::metrics::CallbackId
+pub fn grpc_compio::metrics::CallbackId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio::metrics::CallbackId
+pub fn grpc_compio::metrics::CallbackId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio::metrics::CallbackId
+pub fn grpc_compio::metrics::CallbackId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for grpc_compio::metrics::CallbackId
+pub fn grpc_compio::metrics::CallbackId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio::metrics::CallbackId
+pub fn grpc_compio::metrics::CallbackId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio::metrics::CallbackId
+impl core::marker::StructuralPartialEq for grpc_compio::metrics::CallbackId
+pub struct grpc_compio::metrics::CallbackRegistration
+impl core::fmt::Debug for grpc_compio::metrics::CallbackRegistration
+pub fn grpc_compio::metrics::CallbackRegistration::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for grpc_compio::metrics::CallbackRegistration
+pub fn grpc_compio::metrics::CallbackRegistration::drop(&mut self)
 #[non_exhaustive] pub struct grpc_compio::metrics::MetricDescriptor
 pub grpc_compio::metrics::MetricDescriptor::description: &'static str
 pub grpc_compio::metrics::MetricDescriptor::enabled_by_default: bool
@@ -2194,20 +2248,31 @@ pub grpc_compio::metrics::MetricDescriptor::labels: &'static [&'static str]
 pub grpc_compio::metrics::MetricDescriptor::name: &'static str
 pub grpc_compio::metrics::MetricDescriptor::optional_labels: &'static [&'static str]
 pub grpc_compio::metrics::MetricDescriptor::unit: &'static str
+impl grpc_compio::metrics::MetricDescriptor
+pub const fn grpc_compio::metrics::MetricDescriptor::enabled_by_default(self, bool) -> Self
+pub const fn grpc_compio::metrics::MetricDescriptor::new(&'static str, &'static str, &'static str, grpc_compio::metrics::InstrumentKind, &'static [&'static str], &'static [&'static str]) -> Self
 impl core::cmp::Eq for grpc_compio::metrics::MetricDescriptor
 impl core::cmp::PartialEq for grpc_compio::metrics::MetricDescriptor
 pub fn grpc_compio::metrics::MetricDescriptor::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio::metrics::MetricDescriptor
 pub fn grpc_compio::metrics::MetricDescriptor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio::metrics::MetricDescriptor
+pub struct grpc_compio::metrics::MetricsCallback
+impl grpc_compio::metrics::MetricsCallback
+pub fn grpc_compio::metrics::MetricsCallback::metrics(&self) -> &[&'static grpc_compio::metrics::MetricDescriptor]
+pub fn grpc_compio::metrics::MetricsCallback::run(&self, &mut dyn grpc_compio::metrics::CallbackReporter)
+impl core::fmt::Debug for grpc_compio::metrics::MetricsCallback
+pub fn grpc_compio::metrics::MetricsCallback::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::metrics::MetricsScope
 impl grpc_compio::metrics::MetricsScope
 pub fn grpc_compio::metrics::MetricsScope::add_counter(&self, &grpc_compio::metrics::MetricDescriptor, u64, &[&str], &[&str])
+pub fn grpc_compio::metrics::MetricsScope::add_up_down_counter(&self, &grpc_compio::metrics::MetricDescriptor, i64, &[&str], &[&str])
 pub fn grpc_compio::metrics::MetricsScope::disabled() -> Self
 pub fn grpc_compio::metrics::MetricsScope::is_enabled(&self) -> bool
 pub fn grpc_compio::metrics::MetricsScope::new(alloc::rcs::arc::Arc<dyn grpc_compio::metrics::MetricsRecorder>, &str) -> Self
 pub fn grpc_compio::metrics::MetricsScope::record_gauge(&self, &grpc_compio::metrics::MetricDescriptor, i64, &[&str], &[&str])
 pub fn grpc_compio::metrics::MetricsScope::record_histogram(&self, &grpc_compio::metrics::MetricDescriptor, f64, &[&str], &[&str])
+pub fn grpc_compio::metrics::MetricsScope::register_callback(&self, &[&'static grpc_compio::metrics::MetricDescriptor], impl core::ops::function::Fn(&mut dyn grpc_compio::metrics::CallbackReporter) + core::marker::Send + core::marker::Sync + 'static) -> grpc_compio::metrics::CallbackRegistration
 pub fn grpc_compio::metrics::MetricsScope::target(&self) -> &str
 impl core::clone::Clone for grpc_compio::metrics::MetricsScope
 pub fn grpc_compio::metrics::MetricsScope::clone(&self) -> Self
@@ -2220,6 +2285,7 @@ pub const grpc_compio::metrics::DISCONNECT_ERROR: &str
 pub const grpc_compio::metrics::LOCALITY: &str
 pub const grpc_compio::metrics::OUTLIER_DETECTION_METHOD: &str
 pub const grpc_compio::metrics::OUTLIER_UNENFORCED_REASON: &str
+pub const grpc_compio::metrics::SECURITY_LEVEL: &str
 pub const grpc_compio::metrics::TARGET: &str
 pub const grpc_compio::metrics::XDS_AUTHORITY: &str
 pub const grpc_compio::metrics::XDS_CACHE_STATE: &str
@@ -2233,6 +2299,7 @@ pub static grpc_compio::metrics::PICK_FIRST_DISCONNECTIONS: grpc_compio::metrics
 pub static grpc_compio::metrics::SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::SUBCHANNEL_DISCONNECTIONS: grpc_compio::metrics::MetricDescriptor
+pub static grpc_compio::metrics::SUBCHANNEL_OPEN_CONNECTIONS: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::WRR_ENDPOINT_WEIGHTS: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::WRR_ENDPOINT_WEIGHT_STALE: grpc_compio::metrics::MetricDescriptor
@@ -2242,11 +2309,20 @@ pub static grpc_compio::metrics::XDS_CLIENT_RESOURCES: grpc_compio::metrics::Met
 pub static grpc_compio::metrics::XDS_CLIENT_RESOURCE_UPDATES_INVALID: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::XDS_CLIENT_RESOURCE_UPDATES_VALID: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::XDS_CLIENT_SERVER_FAILURE: grpc_compio::metrics::MetricDescriptor
+pub trait grpc_compio::metrics::CallbackReporter
+pub fn grpc_compio::metrics::CallbackReporter::report(&mut self, &grpc_compio::metrics::MetricDescriptor, i64, &[&str], &[&str])
 pub trait grpc_compio::metrics::MetricsRecorder: core::marker::Send + core::marker::Sync
 pub fn grpc_compio::metrics::MetricsRecorder::add_counter(&self, &grpc_compio::metrics::MetricDescriptor, u64, &[&str], &[&str])
+pub fn grpc_compio::metrics::MetricsRecorder::add_up_down_counter(&self, &grpc_compio::metrics::MetricDescriptor, i64, &[&str], &[&str])
+pub fn grpc_compio::metrics::MetricsRecorder::is_enabled_for_channel(&self, &str, &str) -> bool
+pub fn grpc_compio::metrics::MetricsRecorder::is_enabled_for_server(&self) -> bool
 pub fn grpc_compio::metrics::MetricsRecorder::record_gauge(&self, &grpc_compio::metrics::MetricDescriptor, i64, &[&str], &[&str])
 pub fn grpc_compio::metrics::MetricsRecorder::record_histogram(&self, &grpc_compio::metrics::MetricDescriptor, f64, &[&str], &[&str])
-pub fn grpc_compio::metrics::registry() -> &'static [&'static grpc_compio::metrics::MetricDescriptor]
+pub fn grpc_compio::metrics::MetricsRecorder::register_callback(&self, grpc_compio::metrics::CallbackId, alloc::rcs::arc::Arc<grpc_compio::metrics::MetricsCallback>)
+pub fn grpc_compio::metrics::MetricsRecorder::unregister_callback(&self, grpc_compio::metrics::CallbackId)
+pub fn grpc_compio::metrics::register_metric(&'static grpc_compio::metrics::MetricDescriptor) -> core::result::Result<(), grpc_compio::metrics::MetricsError>
+pub fn grpc_compio::metrics::register_recorder(alloc::rcs::arc::Arc<dyn grpc_compio::metrics::MetricsRecorder>)
+pub fn grpc_compio::metrics::registry() -> alloc::vec::Vec<&'static grpc_compio::metrics::MetricDescriptor>
 pub mod grpc_compio::routing
 #[non_exhaustive] pub enum grpc_compio::routing::Lookup
 pub grpc_compio::routing::Lookup::Core(grpc_compio::routing::CoreId)

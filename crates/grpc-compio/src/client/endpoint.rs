@@ -645,16 +645,21 @@ impl Endpoint {
         self
     }
 
-    /// What the channel's policies record into, with `target` (the
-    /// channel's) unless a metrics target was set.
+    /// What the channel's policies and subchannels record into: the
+    /// endpoint's recorder and the globally registered ones enabled for the
+    /// channel, with `target` (the channel's) unless a metrics target was
+    /// set.
     pub(crate) fn metrics_scope(&self, target: &str) -> MetricsScope {
-        match &self.metrics_recorder {
-            Some(RecorderSetting(recorder)) => MetricsScope::new(
-                recorder.clone(),
-                self.metrics_target.as_deref().unwrap_or(target),
-            ),
-            None => MetricsScope::disabled(),
-        }
+        let own = self
+            .metrics_recorder
+            .as_ref()
+            .map(|RecorderSetting(recorder)| recorder.clone());
+        let authority = match self.authority_value() {
+            Some(authority) => authority.as_str(),
+            None => self.uri().authority().map_or("", |a| a.as_str()),
+        };
+        let target = self.metrics_target.as_deref().unwrap_or(target);
+        MetricsScope::for_channel(own, target, authority)
     }
 
     /// The HTTP/2 window of each stream. Default 1 MiB.

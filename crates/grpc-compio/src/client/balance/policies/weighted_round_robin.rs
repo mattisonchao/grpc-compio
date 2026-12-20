@@ -35,7 +35,7 @@ use super::{
 use crate::Status;
 use crate::client::service_config::json::{self, Errors};
 use crate::metrics::{
-    MetricsScope, WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE, WRR_ENDPOINT_WEIGHT_STALE,
+    BACKEND_SERVICE, MetricsScope, WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE, WRR_ENDPOINT_WEIGHT_STALE,
     WRR_ENDPOINT_WEIGHTS, WRR_RR_FALLBACK,
 };
 
@@ -120,6 +120,7 @@ impl LbConfig for Config {
             rng: Rng::new(ctx.seed()),
             metrics: ctx.metrics().clone(),
             locality: Rc::from(ctx.locality().unwrap_or_default()),
+            backend_service: Rc::from(ctx.label(BACKEND_SERVICE).unwrap_or_default()),
         })
     }
 
@@ -181,6 +182,9 @@ struct WeightedRoundRobin {
     metrics: MetricsScope,
     /// The `grpc.lb.locality` label of its metrics: its locality, or empty.
     locality: Rc<str>,
+    /// The `grpc.lb.backend_service` label of its metrics (gRFC A89), or
+    /// empty.
+    backend_service: Rc<str>,
 }
 
 impl WeightedRoundRobin {
@@ -240,7 +244,7 @@ impl WeightedRoundRobin {
         if !self.metrics.is_enabled() {
             return;
         }
-        let locality = [&*self.locality];
+        let locality = [&*self.locality, &*self.backend_service];
         let metrics = &self.metrics;
         if fallback {
             metrics.add_counter(&WRR_RR_FALLBACK, 1, &[], &locality);
@@ -600,7 +604,8 @@ mod tests {
         let recorder = Arc::new(TestRecorder::default());
         let ctx = BuildContext::detached(1)
             .with_metrics(MetricsScope::new(recorder.clone(), "dns:///svc:443"))
-            .with_locality("{region=r, zone=z, sub_zone=s}");
+            .with_locality("{region=r, zone=z, sub_zone=s}")
+            .with_label(crate::metrics::BACKEND_SERVICE, "cluster-a");
         let config = r#"[{"weighted_round_robin": {"blackoutPeriod": "2s", "weightExpirationPeriod": "5s"}}]"#;
         let mut h = Harness::with_context(config, &ctx);
         h.update(endpoints(1..=2)).unwrap();
@@ -628,7 +633,7 @@ mod tests {
         assert!(
             records
                 .iter()
-                .all(|r| r.optional_labels == ["{region=r, zone=z, sub_zone=s}"])
+                .all(|r| r.optional_labels == ["{region=r, zone=z, sub_zone=s}", "cluster-a"])
         );
 
         // Past the blackout: both weights are usable.

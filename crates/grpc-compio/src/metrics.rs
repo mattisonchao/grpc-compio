@@ -28,7 +28,8 @@
 
 use std::fmt;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// The label naming the channel's target (`grpc.target`), on every metric
 /// of gRFC A78. A server's xDS client records `#server`.
@@ -68,6 +69,10 @@ pub const OUTLIER_UNENFORCED_REASON: &str = "grpc.lb.outlier_detection.unenforce
 /// `connection timed out` (keep-alive too), `connection aborted`,
 /// `socket error` or `unknown`.
 pub const DISCONNECT_ERROR: &str = "grpc.disconnect_error";
+/// The optional label telling how well a connection is protected
+/// (`grpc.security_level`, gRFC A94): `none`, `integrity_only` or
+/// `privacy_and_integrity`.
+pub const SECURITY_LEVEL: &str = "grpc.security_level";
 
 /// What kind of instrument a metric is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +84,13 @@ pub enum InstrumentKind {
     Histogram,
     /// A gauge of `i64`s: the latest value recorded for a set of labels.
     Gauge,
+    /// A counter of `i64`s that goes up and down, such as open connections.
+    UpDownCounter,
+    /// A gauge of `i64`s whose values a [`MetricsCallback`] reports when the
+    /// plugin collects ([gRFC A79]), not recorded as they change.
+    ///
+    /// [gRFC A79]: https://github.com/grpc/proposal/blob/master/A79-non-per-call-metrics-architecture.md
+    CallbackGauge,
 }
 
 /// Describes one metric: what a stats plugin needs to create its
@@ -102,6 +114,28 @@ pub struct MetricDescriptor {
     /// Whether a plugin records it unless told otherwise. Experimental
     /// metrics (all of gRFC A78's) are off by default.
     pub enabled_by_default: bool,
+}
+
+impl MetricDescriptor {
+    /// A metric of `kind` named `name`, off by default (see
+    /// [`enabled_by_default`](Self::enabled_by_default)): for a component
+    /// outside grpc-compio to [register](register_metric).
+    pub const fn new(
+        name: &'static str,
+        description: &'static str,
+        unit: &'static str,
+        kind: InstrumentKind,
+        labels: &'static [&'static str],
+        optional_labels: &'static [&'static str],
+    ) -> Self {
+        experimental(name, description, unit, kind, labels, optional_labels)
+    }
+
+    /// This metric, on by default when `on`.
+    pub const fn enabled_by_default(mut self, on: bool) -> Self {
+        self.enabled_by_default = on;
+        self
+    }
 }
 
 const fn experimental(
@@ -132,7 +166,7 @@ pub static WRR_RR_FALLBACK: MetricDescriptor = experimental(
     "{update}",
     InstrumentKind::Counter,
     &[TARGET],
-    &[LOCALITY],
+    &[LOCALITY, BACKEND_SERVICE],
 );
 
 /// `grpc.lb.wrr.endpoint_weight_not_yet_usable`: endpoints, per scheduler
@@ -144,7 +178,7 @@ pub static WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE: MetricDescriptor = experimental(
     "{endpoint}",
     InstrumentKind::Counter,
     &[TARGET],
-    &[LOCALITY],
+    &[LOCALITY, BACKEND_SERVICE],
 );
 
 /// `grpc.lb.wrr.endpoint_weight_stale`: endpoints, per scheduler update,
@@ -155,7 +189,7 @@ pub static WRR_ENDPOINT_WEIGHT_STALE: MetricDescriptor = experimental(
     "{endpoint}",
     InstrumentKind::Counter,
     &[TARGET],
-    &[LOCALITY],
+    &[LOCALITY, BACKEND_SERVICE],
 );
 
 /// `grpc.lb.wrr.endpoint_weights`: each endpoint's weight at every
@@ -166,7 +200,7 @@ pub static WRR_ENDPOINT_WEIGHTS: MetricDescriptor = experimental(
     "{weight}",
     InstrumentKind::Histogram,
     &[TARGET],
-    &[LOCALITY],
+    &[LOCALITY, BACKEND_SERVICE],
 );
 
 /// `grpc.lb.pick_first.disconnections`: times the connection pick_first
@@ -243,13 +277,26 @@ pub static SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED: MetricDescriptor = experimenta
     &[BACKEND_SERVICE, LOCALITY],
 );
 
+/// `grpc.subchannel.open_connections`: a subchannel's open connections
+/// ([gRFC A94]).
+///
+/// [gRFC A94]: https://github.com/grpc/proposal/blob/master/A94-subchannel-otel-metrics.md
+pub static SUBCHANNEL_OPEN_CONNECTIONS: MetricDescriptor = experimental(
+    "grpc.subchannel.open_connections",
+    "EXPERIMENTAL. Number of open connections.",
+    "{connection}",
+    InstrumentKind::UpDownCounter,
+    &[TARGET],
+    &[SECURITY_LEVEL, BACKEND_SERVICE, LOCALITY],
+);
+
 /// `grpc.xds_client.connected`: 1 while the xDS client has a working ADS
 /// stream to the server, 0 after the stream failed without a response.
 pub static XDS_CLIENT_CONNECTED: MetricDescriptor = experimental(
     "grpc.xds_client.connected",
     "EXPERIMENTAL. Whether or not the xDS client currently has a working ADS stream to the xDS server.",
     "{bool}",
-    InstrumentKind::Gauge,
+    InstrumentKind::CallbackGauge,
     &[TARGET, XDS_SERVER],
     &[],
 );
@@ -293,7 +340,7 @@ pub static XDS_CLIENT_RESOURCES: MetricDescriptor = experimental(
     "grpc.xds_client.resources",
     "EXPERIMENTAL. Number of xDS resources.",
     "{resource}",
-    InstrumentKind::Gauge,
+    InstrumentKind::CallbackGauge,
     &[TARGET, XDS_AUTHORITY, XDS_CACHE_STATE, XDS_RESOURCE_TYPE],
     &[],
 );
@@ -325,7 +372,7 @@ pub static OUTLIER_DETECTION_EJECTIONS_UNENFORCED: MetricDescriptor = experiment
     &[BACKEND_SERVICE],
 );
 
-static REGISTRY: [&MetricDescriptor; 17] = [
+static REGISTRY: [&MetricDescriptor; 18] = [
     &WRR_RR_FALLBACK,
     &WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE,
     &WRR_ENDPOINT_WEIGHT_STALE,
@@ -336,6 +383,7 @@ static REGISTRY: [&MetricDescriptor; 17] = [
     &SUBCHANNEL_DISCONNECTIONS,
     &SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED,
     &SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED,
+    &SUBCHANNEL_OPEN_CONNECTIONS,
     &XDS_CLIENT_CONNECTED,
     &XDS_CLIENT_SERVER_FAILURE,
     &XDS_CLIENT_RESOURCE_UPDATES_VALID,
@@ -345,10 +393,99 @@ static REGISTRY: [&MetricDescriptor; 17] = [
     &OUTLIER_DETECTION_EJECTIONS_UNENFORCED,
 ];
 
-/// Every metric grpc-compio and its crates record outside calls: what a
-/// stats plugin creates instruments for. Names are unique.
-pub fn registry() -> &'static [&'static MetricDescriptor] {
-    &REGISTRY
+/// Descriptors other crates registered ([`register_metric`]).
+// Written at startup and read when a plugin or channel is made, never per
+// call: a lock is fine.
+#[allow(clippy::disallowed_types)]
+static REGISTERED: Mutex<Vec<&'static MetricDescriptor>> = Mutex::new(Vec::new());
+
+/// Recorders every channel and server records into ([`register_recorder`]).
+#[allow(clippy::disallowed_types)]
+static GLOBAL_RECORDERS: Mutex<Vec<Arc<dyn MetricsRecorder>>> = Mutex::new(Vec::new());
+
+/// Every metric grpc-compio, its crates and other registered components
+/// ([`register_metric`]) record outside calls: what a stats plugin creates
+/// instruments for when it is built. Names are unique.
+pub fn registry() -> Vec<&'static MetricDescriptor> {
+    let registered = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+    REGISTRY
+        .iter()
+        .copied()
+        .chain(registered.iter().copied())
+        .collect()
+}
+
+/// Registers the metric `descriptor` of a component outside grpc-compio,
+/// such as a custom load-balancing policy, in the [`registry`]: stats
+/// plugins built afterwards create its instrument ([gRFC A79]'s global
+/// instruments registry). Register at startup, before building plugins.
+///
+/// ```
+/// use grpc_compio::metrics::{self, InstrumentKind, MetricDescriptor, TARGET};
+///
+/// static PICKS: MetricDescriptor = MetricDescriptor::new(
+///     "example.lb.picks",
+///     "EXPERIMENTAL. Picks made by the example policy.",
+///     "{pick}",
+///     InstrumentKind::Counter,
+///     &[TARGET],
+///     &[],
+/// );
+/// metrics::register_metric(&PICKS).unwrap();
+/// assert!(metrics::registry().iter().any(|d| d.name == "example.lb.picks"));
+/// // A name can be registered once.
+/// assert!(metrics::register_metric(&PICKS).is_err());
+/// ```
+///
+/// [gRFC A79]: https://github.com/grpc/proposal/blob/master/A79-non-per-call-metrics-architecture.md
+pub fn register_metric(descriptor: &'static MetricDescriptor) -> Result<(), MetricsError> {
+    let mut registered = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+    let taken = REGISTRY
+        .iter()
+        .chain(registered.iter())
+        .any(|d| d.name == descriptor.name);
+    if taken {
+        return Err(MetricsError::DuplicateName(descriptor.name.to_owned()));
+    }
+    registered.push(descriptor);
+    Ok(())
+}
+
+/// Registers `recorder` with every channel and server made afterwards
+/// ([gRFC A79]'s stats plugin registry), besides the recorder an endpoint
+/// or server builder names: a channel records into it when
+/// [`is_enabled_for_channel`](MetricsRecorder::is_enabled_for_channel)
+/// says so, a server when
+/// [`is_enabled_for_server`](MetricsRecorder::is_enabled_for_server) does.
+///
+/// [gRFC A79]: https://github.com/grpc/proposal/blob/master/A79-non-per-call-metrics-architecture.md
+pub fn register_recorder(recorder: Arc<dyn MetricsRecorder>) {
+    GLOBAL_RECORDERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(recorder);
+}
+
+/// The registered recorders that `accepts`.
+fn global_recorders(
+    accepts: impl Fn(&dyn MetricsRecorder) -> bool,
+) -> Vec<Arc<dyn MetricsRecorder>> {
+    GLOBAL_RECORDERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|r| accepts(&***r))
+        .cloned()
+        .collect()
+}
+
+/// A mistake registering metrics.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum MetricsError {
+    /// A metric of this name is in the [`registry`] already.
+    #[error("a metric named {0} is registered already")]
+    DuplicateName(String),
 }
 
 /// Records metrics that aren't per call: a stats plugin. It is shared by
@@ -386,23 +523,194 @@ pub trait MetricsRecorder: Send + Sync {
         labels: &[&str],
         optional_labels: &[&str],
     );
+
+    /// Adds `value` (negative to subtract) to an
+    /// [up/down counter](InstrumentKind::UpDownCounter). Does nothing by
+    /// default.
+    fn add_up_down_counter(
+        &self,
+        metric: &MetricDescriptor,
+        value: i64,
+        labels: &[&str],
+        optional_labels: &[&str],
+    ) {
+        let _ = (metric, value, labels, optional_labels);
+    }
+
+    /// Keeps `callback` under `id` until
+    /// [`unregister_callback`](Self::unregister_callback), and runs it each
+    /// time the plugin collects its [callback gauges](InstrumentKind::CallbackGauge)
+    /// ([gRFC A79]): it reports their current values. It runs on the
+    /// plugin's collection thread. Does nothing by default.
+    ///
+    /// [gRFC A79]: https://github.com/grpc/proposal/blob/master/A79-non-per-call-metrics-architecture.md
+    fn register_callback(&self, id: CallbackId, callback: Arc<MetricsCallback>) {
+        let _ = (id, callback);
+    }
+
+    /// Forgets the callback registered under `id`.
+    fn unregister_callback(&self, id: CallbackId) {
+        let _ = id;
+    }
+
+    /// Whether a channel to `target` (its `grpc.target`) for `authority`
+    /// records into this recorder when it was
+    /// [registered globally](register_recorder). Yes by default.
+    fn is_enabled_for_channel(&self, target: &str, authority: &str) -> bool {
+        let _ = (target, authority);
+        true
+    }
+
+    /// Whether servers record into this recorder when it was
+    /// [registered globally](register_recorder). Yes by default.
+    fn is_enabled_for_server(&self) -> bool {
+        true
+    }
 }
 
-/// A [`MetricsRecorder`] and the `grpc.target` of what records through it
-/// (a channel's policies, an xDS client), which it puts first in every
-/// recording. Without a recorder it records nothing. Cheap to clone; it
-/// stays on its core.
-#[derive(Clone, Default)]
+/// Names a [`MetricsCallback`] registered with a recorder. Unique in the
+/// process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CallbackId(u64);
+
+impl CallbackId {
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        CallbackId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Where a [`MetricsCallback`] reports the values of its callback gauges.
+pub trait CallbackReporter {
+    /// Reports that callback gauge `metric` is `value` for these labels,
+    /// given as in [`MetricsRecorder::record_gauge`].
+    fn report(
+        &mut self,
+        metric: &MetricDescriptor,
+        value: i64,
+        labels: &[&str],
+        optional_labels: &[&str],
+    );
+}
+
+type CallbackFn = dyn Fn(&mut dyn CallbackReporter) + Send + Sync;
+
+/// A callback that reports the current values of some
+/// [callback gauges](InstrumentKind::CallbackGauge) when a plugin collects
+/// them ([gRFC A79]). Made with [`MetricsScope::register_callback`].
+///
+/// [gRFC A79]: https://github.com/grpc/proposal/blob/master/A79-non-per-call-metrics-architecture.md
+pub struct MetricsCallback {
+    metrics: Vec<&'static MetricDescriptor>,
+    f: Box<CallbackFn>,
+}
+
+impl MetricsCallback {
+    /// The callback gauges it reports.
+    pub fn metrics(&self) -> &[&'static MetricDescriptor] {
+        &self.metrics
+    }
+
+    /// Runs it: it reports each of its gauges' values to `reporter`.
+    pub fn run(&self, reporter: &mut dyn CallbackReporter) {
+        (self.f)(reporter)
+    }
+}
+
+impl fmt::Debug for MetricsCallback {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.metrics.iter().map(|d| d.name).collect();
+        f.debug_struct("MetricsCallback")
+            .field("metrics", &names)
+            .finish()
+    }
+}
+
+/// A callback registered with [`MetricsScope::register_callback`]: dropping
+/// it unregisters the callback from every recorder.
+#[must_use = "dropping it unregisters the callback"]
+pub struct CallbackRegistration {
+    id: CallbackId,
+    recorders: Rc<[Arc<dyn MetricsRecorder>]>,
+}
+
+impl Drop for CallbackRegistration {
+    fn drop(&mut self) {
+        for recorder in self.recorders.iter() {
+            recorder.unregister_callback(self.id);
+        }
+    }
+}
+
+impl fmt::Debug for CallbackRegistration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CallbackRegistration")
+            .field("id", &self.id)
+            .finish()
+    }
+}
+
+/// Puts the scope's target first in each report.
+struct Targeted<'a> {
+    target: &'a str,
+    inner: &'a mut dyn CallbackReporter,
+}
+
+impl CallbackReporter for Targeted<'_> {
+    fn report(
+        &mut self,
+        metric: &MetricDescriptor,
+        value: i64,
+        labels: &[&str],
+        optional_labels: &[&str],
+    ) {
+        let mut all = Vec::with_capacity(labels.len() + 1);
+        all.push(self.target);
+        all.extend_from_slice(labels);
+        self.inner.report(metric, value, &all, optional_labels);
+    }
+}
+
+/// The recorders (a stats plugin's, and those [registered
+/// globally](register_recorder)) and the `grpc.target` of what records
+/// through them (a channel's policies and subchannels, an xDS client),
+/// which it puts first in every recording. Without a recorder it records
+/// nothing. Cheap to clone; it stays on its core.
+#[derive(Clone)]
 pub struct MetricsScope {
-    recorder: Option<Arc<dyn MetricsRecorder>>,
+    recorders: Rc<[Arc<dyn MetricsRecorder>]>,
     target: Rc<str>,
+}
+
+impl Default for MetricsScope {
+    fn default() -> Self {
+        MetricsScope {
+            recorders: Rc::new([]),
+            target: Rc::from(""),
+        }
+    }
 }
 
 impl MetricsScope {
     /// Records into `recorder`, with `grpc.target` set to `target`.
     pub fn new(recorder: Arc<dyn MetricsRecorder>, target: &str) -> Self {
         MetricsScope {
-            recorder: Some(recorder),
+            recorders: Rc::new([recorder]),
+            target: Rc::from(target),
+        }
+    }
+
+    /// A channel's scope: its endpoint's recorder, if any, and the global
+    /// ones enabled for `target` and `authority`.
+    pub(crate) fn for_channel(
+        own: Option<Arc<dyn MetricsRecorder>>,
+        target: &str,
+        authority: &str,
+    ) -> Self {
+        let mut recorders = global_recorders(|r| r.is_enabled_for_channel(target, authority));
+        recorders.extend(own);
+        MetricsScope {
+            recorders: recorders.into(),
             target: Rc::from(target),
         }
     }
@@ -414,7 +722,7 @@ impl MetricsScope {
 
     /// Whether there is a recorder.
     pub fn is_enabled(&self) -> bool {
-        self.recorder.is_some()
+        !self.recorders.is_empty()
     }
 
     /// The `grpc.target` it records.
@@ -431,9 +739,11 @@ impl MetricsScope {
         labels: &[&str],
         optional_labels: &[&str],
     ) {
-        if let Some(recorder) = &self.recorder {
+        if self.is_enabled() {
             let labels = self.with_target(labels);
-            recorder.add_counter(metric, value, &labels, optional_labels);
+            for recorder in self.recorders.iter() {
+                recorder.add_counter(metric, value, &labels, optional_labels);
+            }
         }
     }
 
@@ -446,9 +756,11 @@ impl MetricsScope {
         labels: &[&str],
         optional_labels: &[&str],
     ) {
-        if let Some(recorder) = &self.recorder {
+        if self.is_enabled() {
             let labels = self.with_target(labels);
-            recorder.record_histogram(metric, value, &labels, optional_labels);
+            for recorder in self.recorders.iter() {
+                recorder.record_histogram(metric, value, &labels, optional_labels);
+            }
         }
     }
 
@@ -461,9 +773,62 @@ impl MetricsScope {
         labels: &[&str],
         optional_labels: &[&str],
     ) {
-        if let Some(recorder) = &self.recorder {
+        if self.is_enabled() {
             let labels = self.with_target(labels);
-            recorder.record_gauge(metric, value, &labels, optional_labels);
+            for recorder in self.recorders.iter() {
+                recorder.record_gauge(metric, value, &labels, optional_labels);
+            }
+        }
+    }
+
+    /// Adds `value` to up/down counter `metric`, whose labels after
+    /// `grpc.target` are `labels`.
+    pub fn add_up_down_counter(
+        &self,
+        metric: &MetricDescriptor,
+        value: i64,
+        labels: &[&str],
+        optional_labels: &[&str],
+    ) {
+        if self.is_enabled() {
+            let labels = self.with_target(labels);
+            for recorder in self.recorders.iter() {
+                recorder.add_up_down_counter(metric, value, &labels, optional_labels);
+            }
+        }
+    }
+
+    /// Registers `f` with every recorder, as the callback of the callback
+    /// gauges `metrics` ([gRFC A79]): each time a plugin collects them, `f`
+    /// reports their values, with the labels after `grpc.target`. Dropping
+    /// the registration unregisters it. `f` runs on the plugin's thread, so
+    /// it reads shared state (atomics, a snapshot), not a core's.
+    ///
+    /// [gRFC A79]: https://github.com/grpc/proposal/blob/master/A79-non-per-call-metrics-architecture.md
+    pub fn register_callback(
+        &self,
+        metrics: &[&'static MetricDescriptor],
+        f: impl Fn(&mut dyn CallbackReporter) + Send + Sync + 'static,
+    ) -> CallbackRegistration {
+        let id = CallbackId::next();
+        if self.is_enabled() {
+            let target: Arc<str> = Arc::from(&*self.target);
+            let callback = Arc::new(MetricsCallback {
+                metrics: metrics.to_vec(),
+                f: Box::new(move |inner: &mut dyn CallbackReporter| {
+                    f(&mut Targeted {
+                        target: &target,
+                        inner,
+                    })
+                }),
+            });
+            for recorder in self.recorders.iter() {
+                recorder.register_callback(id, callback.clone());
+            }
+        }
+        CallbackRegistration {
+            id,
+            recorders: self.recorders.clone(),
         }
     }
 
@@ -478,7 +843,7 @@ impl MetricsScope {
 impl fmt::Debug for MetricsScope {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MetricsScope")
-            .field("enabled", &self.is_enabled())
+            .field("recorders", &self.recorders.len())
             .field("target", &self.target)
             .finish()
     }
@@ -492,6 +857,8 @@ pub struct TestRecorder {
     // Tests only; a lock is fine here.
     #[allow(clippy::disallowed_types)]
     records: std::sync::Mutex<Vec<TestRecord>>,
+    #[allow(clippy::disallowed_types)]
+    callbacks: std::sync::Mutex<Vec<(CallbackId, Arc<MetricsCallback>)>>,
 }
 
 /// One recording a [`TestRecorder`] kept.
@@ -574,6 +941,67 @@ impl MetricsRecorder for TestRecorder {
     ) {
         self.keep(metric, value as f64, labels, optional);
     }
+
+    fn add_up_down_counter(
+        &self,
+        metric: &MetricDescriptor,
+        value: i64,
+        labels: &[&str],
+        optional: &[&str],
+    ) {
+        self.keep(metric, value as f64, labels, optional);
+    }
+
+    fn register_callback(&self, id: CallbackId, callback: Arc<MetricsCallback>) {
+        self.callbacks
+            .lock()
+            .expect("not poisoned")
+            .push((id, callback));
+    }
+
+    fn unregister_callback(&self, id: CallbackId) {
+        self.callbacks
+            .lock()
+            .expect("not poisoned")
+            .retain(|(i, _)| *i != id);
+    }
+}
+
+impl TestRecorder {
+    /// Runs the registered callbacks, as a plugin collecting does: what
+    /// they report is kept as recordings.
+    pub fn collect(&self) {
+        let callbacks: Vec<Arc<MetricsCallback>> = self
+            .callbacks
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .map(|(_, c)| c.clone())
+            .collect();
+        let mut reporter = Collector(self);
+        for callback in callbacks {
+            callback.run(&mut reporter);
+        }
+    }
+
+    /// How many callbacks are registered.
+    pub fn callbacks(&self) -> usize {
+        self.callbacks.lock().expect("not poisoned").len()
+    }
+}
+
+struct Collector<'a>(&'a TestRecorder);
+
+impl CallbackReporter for Collector<'_> {
+    fn report(
+        &mut self,
+        metric: &MetricDescriptor,
+        value: i64,
+        labels: &[&str],
+        optional: &[&str],
+    ) {
+        self.0.keep(metric, value as f64, labels, optional);
+    }
 }
 
 #[cfg(test)]
@@ -620,5 +1048,130 @@ mod tests {
         let off = MetricsScope::disabled();
         assert!(!off.is_enabled());
         off.add_counter(&WRR_RR_FALLBACK, 1, &[], &[""]);
+    }
+
+    static GAUGE: MetricDescriptor = MetricDescriptor::new(
+        "test.gauge",
+        "EXPERIMENTAL. A test gauge.",
+        "{thing}",
+        InstrumentKind::CallbackGauge,
+        &[TARGET, "test.kind"],
+        &["test.extra"],
+    );
+
+    #[test]
+    fn up_down_counters_and_callbacks_go_through_the_scope() {
+        let recorder = Arc::new(TestRecorder::default());
+        let scope = MetricsScope::new(recorder.clone(), "dns:///a:1");
+        scope.add_up_down_counter(&SUBCHANNEL_OPEN_CONNECTIONS, -1, &[], &["none", "", ""]);
+        let [r] = &recorder.take()[..] else { panic!() };
+        assert_eq!(
+            (r.name, r.value),
+            ("grpc.subchannel.open_connections", -1.0)
+        );
+        assert_eq!(r.labels, ["dns:///a:1"]);
+
+        let registration = scope.register_callback(&[&GAUGE], |reporter| {
+            reporter.report(&GAUGE, 7, &["k"], &["x"]);
+        });
+        assert_eq!(recorder.callbacks(), 1);
+        recorder.collect();
+        recorder.collect();
+        let records = recorder.take();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].name, "test.gauge");
+        assert_eq!(records[0].value, 7.0);
+        assert_eq!(records[0].labels, ["dns:///a:1", "k"]);
+        assert_eq!(records[0].optional_labels, ["x"]);
+        assert!(format!("{registration:?}").contains("CallbackRegistration"));
+        drop(registration);
+        assert_eq!(recorder.callbacks(), 0);
+        recorder.collect();
+        assert!(recorder.take().is_empty());
+
+        // Without a recorder: nothing to register with.
+        let off = MetricsScope::disabled();
+        off.add_up_down_counter(&SUBCHANNEL_OPEN_CONNECTIONS, 1, &[], &[]);
+        drop(off.register_callback(&[&GAUGE], |_| unreachable!()));
+    }
+
+    #[test]
+    fn a_callback_knows_its_gauges() {
+        let recorder = Arc::new(TestRecorder::default());
+        let scope = MetricsScope::new(recorder.clone(), "t");
+        let _registration = scope.register_callback(&[&GAUGE], |_| {});
+        let callback = recorder.callbacks.lock().unwrap()[0].1.clone();
+        assert_eq!(callback.metrics().len(), 1);
+        assert_eq!(callback.metrics()[0].name, "test.gauge");
+        assert!(format!("{callback:?}").contains("test.gauge"));
+    }
+
+    struct Picky(TestRecorder);
+
+    impl MetricsRecorder for Picky {
+        fn add_counter(&self, m: &MetricDescriptor, v: u64, l: &[&str], o: &[&str]) {
+            self.0.add_counter(m, v, l, o);
+        }
+        fn record_histogram(&self, m: &MetricDescriptor, v: f64, l: &[&str], o: &[&str]) {
+            self.0.record_histogram(m, v, l, o);
+        }
+        fn record_gauge(&self, m: &MetricDescriptor, v: i64, l: &[&str], o: &[&str]) {
+            self.0.record_gauge(m, v, l, o);
+        }
+        fn is_enabled_for_channel(&self, target: &str, authority: &str) -> bool {
+            target == "dns:///picky:1" && authority == "picky:1"
+        }
+    }
+
+    #[test]
+    fn global_recorders_join_the_channels_they_accept() {
+        let picky = Arc::new(Picky(TestRecorder::default()));
+        register_recorder(picky.clone());
+        // Default trait methods: no up/down counters or callbacks, every
+        // server.
+        assert!(picky.is_enabled_for_server());
+        picky.add_up_down_counter(&SUBCHANNEL_OPEN_CONNECTIONS, 1, &[], &[]);
+        picky.register_callback(
+            CallbackId::next(),
+            Arc::new(MetricsCallback {
+                metrics: Vec::new(),
+                f: Box::new(|_| {}),
+            }),
+        );
+        picky.unregister_callback(CallbackId::next());
+
+        let own = Arc::new(TestRecorder::default());
+        let scope = MetricsScope::for_channel(Some(own.clone()), "dns:///picky:1", "picky:1");
+        assert!(format!("{scope:?}").contains("recorders"));
+        scope.add_counter(&WRR_RR_FALLBACK, 1, &[], &["", ""]);
+        scope.record_histogram(&WRR_ENDPOINT_WEIGHTS, 1.0, &[], &["", ""]);
+        scope.record_gauge(&XDS_CLIENT_CONNECTED, 1, &["s"], &[]);
+        assert_eq!(own.take().len(), 3);
+        assert_eq!(picky.0.take().len(), 3);
+        // Another channel: only its own recorder, or none.
+        let other = MetricsScope::for_channel(None, "dns:///other:1", "other:1");
+        assert!(!other.is_enabled());
+        other.add_counter(&WRR_RR_FALLBACK, 1, &[], &["", ""]);
+        assert!(picky.0.take().is_empty());
+    }
+
+    #[test]
+    fn descriptors_from_other_crates() {
+        let d = MetricDescriptor::new("x", "d", "u", InstrumentKind::Counter, &[], &[]);
+        assert!(!d.enabled_by_default);
+        assert!(d.enabled_by_default(true).enabled_by_default);
+        static DUP: MetricDescriptor = MetricDescriptor::new(
+            "grpc.lb.wrr.rr_fallback",
+            "",
+            "",
+            InstrumentKind::Counter,
+            &[],
+            &[],
+        );
+        let err = register_metric(&DUP).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "a metric named grpc.lb.wrr.rr_fallback is registered already"
+        );
     }
 }

@@ -24,7 +24,8 @@ use super::{
 use crate::Status;
 use crate::client::service_config::json::{self, Errors};
 use crate::metrics::{
-    MetricsScope, OUTLIER_DETECTION_EJECTIONS_ENFORCED, OUTLIER_DETECTION_EJECTIONS_UNENFORCED,
+    BACKEND_SERVICE, MetricsScope, OUTLIER_DETECTION_EJECTIONS_ENFORCED,
+    OUTLIER_DETECTION_EJECTIONS_UNENFORCED,
 };
 
 pub(super) const NAME: &str = "outlier_detection_experimental";
@@ -164,7 +165,7 @@ impl LbConfig for Config {
             rng: Rng::new(ctx.seed()),
             scratch: Output::default(),
             metrics: ctx.metrics().clone(),
-            backend_service: Rc::from(""),
+            backend_service: Rc::from(ctx.label(BACKEND_SERVICE).unwrap_or("")),
         })
     }
 
@@ -760,7 +761,8 @@ mod tests {
         ];
         let recorder = Arc::new(TestRecorder::default());
         let ctx = BuildContext::detached(42)
-            .with_metrics(MetricsScope::new(recorder.clone(), "dns:///svc:443"));
+            .with_metrics(MetricsScope::new(recorder.clone(), "dns:///svc:443"))
+            .with_label(crate::metrics::BACKEND_SERVICE, "cluster-a");
         let start = |json: &str, n: u64| {
             let mut h = Harness::with_context(json, &ctx);
             h.update(endpoints(1..=n)).unwrap();
@@ -781,7 +783,7 @@ mod tests {
         assert_eq!(of(enforced).len(), 2);
         for r in of(enforced) {
             assert_eq!(r.labels, ["dns:///svc:443", "failure_percentage"]);
-            assert_eq!(r.optional_labels, [""]);
+            assert_eq!(r.optional_labels, ["cluster-a"]);
             assert_eq!(r.value, 1.0);
         }
         let [overflow] = of(unenforced)[..] else {

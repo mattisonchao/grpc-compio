@@ -1,12 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::rc::{Rc, Weak};
 use std::task::Poll;
 
 use grpc_compio::Status;
-use grpc_compio::client::lb::{Hostname, Locality, Registry};
+use grpc_compio::client::lb::{EndpointLabels, Hostname, Locality, Registry};
 use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::metrics::BACKEND_SERVICE;
 use grpc_compio::rt;
 use grpc_compio::transport::TransportSecurity;
 use serde_json::{Value, json};
@@ -209,7 +210,9 @@ impl XdsResolver {
                 let cds = match self.secured_tree(&config, cluster, dns) {
                     Ok((tree, tls)) => {
                         endpoints = endpoints_of(&tree, std::slice::from_ref(child), &tls);
-                        json!({"cluster": cluster, "childPolicy": [tree.to_json()]})
+                        let mut cds = tree_json(&tree, cluster);
+                        cds["cluster"] = json!(cluster);
+                        cds
                     }
                     Err(e) => json!({"cluster": cluster, "error": e}),
                 };
@@ -303,7 +306,7 @@ impl XdsResolver {
                         &[child.clone(), Rc::from(name.as_str())],
                         &tls,
                     ));
-                    json!({"childPolicy": [tree.to_json()]})
+                    tree_json(&tree, name)
                 }
                 Err(e) => json!({"error": e}),
             };
@@ -318,6 +321,18 @@ impl XdsResolver {
     }
 }
 
+/// The `cds_experimental` config of `cluster`'s `tree`: its child policy,
+/// and for a cluster that isn't an aggregate (all its priorities come from
+/// it), its name as the `backendService` its policies label their metrics
+/// with (gRFC A89).
+fn tree_json(tree: &crate::cluster_tree::ClusterTree, cluster: &str) -> Value {
+    let mut cds = json!({"childPolicy": [tree.to_json()]});
+    if !tree.priorities.is_empty() && tree.priorities.iter().all(|p| p.cluster == cluster) {
+        cds["backendService"] = json!(cluster);
+    }
+    cds
+}
+
 /// The endpoints of a cluster tree, under `prefix`, each with the TLS of
 /// its priority if it has one.
 fn endpoints_of(
@@ -325,6 +340,14 @@ fn endpoints_of(
     prefix: &[Rc<str>],
     tls: &Tls,
 ) -> Vec<ResolvedEndpoint> {
+    // The leaf cluster of each priority child: the endpoint's
+    // `grpc.lb.backend_service` (gRFC A89, A94), as cluster_impl names it
+    // per call.
+    let cluster_of: HashMap<&str, Rc<str>> = tree
+        .priorities
+        .iter()
+        .map(|p| (p.name.as_str(), Rc::from(p.cluster.as_str())))
+        .collect();
     tree.endpoints
         .iter()
         .map(|e| {
@@ -335,6 +358,12 @@ fn endpoints_of(
                 .with_path(path)
                 .with_attribute(Locality::new(e.locality.0.clone(), e.locality.1))
                 .with_attribute(EndpointHealth(e.health));
+            let endpoint = match e.path.first().and_then(|p| cluster_of.get(&**p)) {
+                Some(cluster) => endpoint.with_attribute(
+                    EndpointLabels::new().with_label(BACKEND_SERVICE, cluster.clone()),
+                ),
+                None => endpoint,
+            };
             // The hostname from EDS (or LOGICAL_DNS), for authority
             // rewriting (gRFC A81).
             let endpoint = if e.hostname.is_empty() {

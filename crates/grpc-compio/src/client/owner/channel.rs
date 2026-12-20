@@ -34,13 +34,13 @@ use crate::client::balance::policies::{
     SubchannelState, Update, fixed_picker,
 };
 use crate::client::balance::{Policy, SubchannelId, Target};
-use crate::client::lb::locality_label;
+use super::subchannel::SubchannelLabels;
 use crate::client::config_selector::ConfigSelector;
+use crate::client::lb::{EndpointLabels, LOCALITY_LABEL, Locality, locality_label};
 use crate::client::resolver::{ResolvedEndpoint, ResolverUpdate};
 use crate::client::service_config::ServiceConfig;
 use crate::metadata::MetadataMap;
-use super::subchannel::SubchannelLabels;
-use crate::metrics::MetricsScope;
+use crate::metrics::{BACKEND_SERVICE, MetricsScope};
 
 /// What happened, as the channel's driver saw it.
 #[derive(Debug, Clone)]
@@ -154,14 +154,21 @@ impl PartialEq for DialSecurity {
 
 impl Eq for DialSecurity {}
 
-/// The labels of a subchannel's metrics, from its endpoint's attributes:
-/// the locality xDS puts on each endpoint.
-fn metric_labels(attributes: &crate::client::lb::Attributes) -> SubchannelLabels {
-    SubchannelLabels {
-        backend_service: Rc::from(""),
-        locality: attributes
-            .get::<crate::client::lb::Locality>()
+/// The labels of a subchannel's metrics (gRFC A94), from its endpoint's
+/// attributes: its [`EndpointLabels`], and for the locality, else its
+/// [`Locality`].
+fn metric_labels(attributes: &Attributes) -> SubchannelLabels {
+    let labels = attributes.get::<EndpointLabels>();
+    let label = |key| labels.and_then(|l| l.label(key));
+    let locality = match label(LOCALITY_LABEL) {
+        Some(locality) => Rc::from(locality),
+        None => attributes
+            .get::<Locality>()
             .map_or_else(|| Rc::from(""), |l| locality_label(&l.name).into()),
+    };
+    SubchannelLabels {
+        backend_service: Rc::from(label(BACKEND_SERVICE).unwrap_or("")),
+        locality,
     }
 }
 

@@ -5,7 +5,8 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use grpc_compio::client::lb::Locality;
+use grpc_compio::client::lb::{EndpointLabels, Locality};
+use grpc_compio::metrics::BACKEND_SERVICE;
 use grpc_compio::client::lb::{
     EndpointState, LoadBalancer, Output, PickArgs, PickResult, PickerUpdate, SubchannelState,
     Update,
@@ -175,6 +176,20 @@ fn listener_to_picks() {
             serde_json::from_str(update.service_config.as_ref().unwrap()).unwrap();
         let children =
             &sc["loadBalancingConfig"][0]["xds_cluster_manager_experimental"]["children"];
+        // Each endpoint's subchannel labels its metrics with its leaf
+        // cluster (gRFC A94), the cluster cluster_impl labels calls with
+        // (A89), and cds labels its policies with.
+        for e in &update.endpoints {
+            let labels = e.attributes.get::<EndpointLabels>().expect("labels");
+            let backend = labels.label(BACKEND_SERVICE).unwrap();
+            let child = &*e.path[0];
+            assert_eq!(child, format!("cluster:{backend}"));
+            let cds = &children[child]["childPolicy"][0]["cds_experimental"];
+            assert_eq!(cds["backendService"], backend);
+            let priority = &cds["childPolicy"][0]["priority_experimental"]["children"][&*e.path[1]];
+            let imp = &priority["config"][0]["xds_cluster_impl_experimental"];
+            assert_eq!(imp["cluster"], backend);
+        }
         assert!(
             children["cluster:missing"]["childPolicy"][0]["cds_experimental"]["error"]
                 .as_str()
@@ -580,4 +595,53 @@ fn session_filters_need_a_cookie_and_a_cluster() {
     assert_eq!(sel.select("/rls/M", &md).unwrap().filters.len(), 1);
     let shown = format!("{sel:?}");
     assert!(shown.starts_with("XdsConfigSelector { routes: "), "{shown}");
+}
+
+#[test]
+fn aggregate_clusters_label_each_endpoint_with_its_leaf() {
+    rt::test(|| async {
+        let store = Rc::new(Store::default());
+        store.set(L, "svc", listener("svc", "rc"));
+        store.set(R, "rc", route_config("rc", &[("/", "agg")]));
+        // A leaf name with a bracket: the label comes from the tree, not
+        // from parsing the priority child name.
+        store.set(C, "agg", aggregate_cluster("agg", &["leaf[1]", "c2"]));
+        store.set(C, "leaf[1]", cluster("leaf[1]"));
+        store.set(C, "c2", cluster("c2"));
+        store.set(E, "leaf[1]", endpoints("leaf[1]", &["10.0.0.1:80"]));
+        store.set(E, "c2", endpoints("c2", &["10.0.0.2:80"]));
+        let fake = Fake::serving(store.clone()).await;
+        let client = fake.client();
+        let mut resolver = XdsResolver::new(&client, "xds:///svc").unwrap();
+        let update = rt::timeout(WAIT, resolver.next()).await.unwrap().unwrap();
+        let mut labels: Vec<(String, String)> = update
+            .endpoints
+            .iter()
+            .map(|e| {
+                let labels = e.attributes.get::<EndpointLabels>().expect("labels");
+                (
+                    e.addresses[0].to_string(),
+                    labels.label(BACKEND_SERVICE).unwrap().to_owned(),
+                )
+            })
+            .collect();
+        labels.sort();
+        assert_eq!(
+            labels,
+            [
+                ("10.0.0.1:80".to_owned(), "leaf[1]".to_owned()),
+                ("10.0.0.2:80".to_owned(), "c2".to_owned()),
+            ]
+        );
+        // The aggregate's cds labels nothing: its policies serve two
+        // backend services.
+        let sc: serde_json::Value =
+            serde_json::from_str(update.service_config.as_ref().unwrap()).unwrap();
+        let cds = &sc["loadBalancingConfig"][0]["xds_cluster_manager_experimental"]["children"]["cluster:agg"]
+            ["childPolicy"][0]["cds_experimental"];
+        assert_eq!(cds["cluster"], "agg");
+        assert!(cds.get("backendService").is_none(), "{cds}");
+        drop((resolver, client));
+        fake.shutdown().await;
+    });
 }

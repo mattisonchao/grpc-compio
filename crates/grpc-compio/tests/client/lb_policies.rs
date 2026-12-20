@@ -519,12 +519,19 @@ fn pick_first_and_subchannels_record_connection_attempts() {
         live.shutdown().await;
         recorded(&recorder, "grpc.lb.pick_first.disconnections", 1.0).await;
         recorded(&recorder, "grpc.subchannel.disconnections", 1.0).await;
+        // One connection opened and closed: none open now.
+        assert_eq!(recorder.sum("grpc.subchannel.open_connections"), 0.0);
+        assert_eq!(recorder.of("grpc.subchannel.open_connections").len(), 2);
         for r in recorder.take() {
             assert_eq!(r.labels, ["static:///backends"], "{r:?}");
             match r.name {
                 "grpc.subchannel.disconnections" => {
                     // The server said GOAWAY as it shut down.
                     assert_eq!(r.optional_labels, ["", "", "GOAWAY NO_ERROR"], "{r:?}");
+                }
+                "grpc.subchannel.open_connections" => {
+                    // Plaintext.
+                    assert_eq!(r.optional_labels, ["none", "", ""], "{r:?}");
                 }
                 name if name.starts_with("grpc.subchannel.") => {
                     assert_eq!(r.optional_labels, ["", ""], "{r:?}");
@@ -579,8 +586,9 @@ fn weighted_round_robin_records_its_scheduler_updates() {
             .filter(|r| r.name.starts_with("grpc.lb.wrr."));
         for r in wrr {
             assert_eq!(r.labels, ["static:///backends"], "{r:?}");
-            // Not under weighted_target: no locality.
-            assert_eq!(r.optional_labels, [""], "{r:?}");
+            // Not under weighted_target or cds: no locality or backend
+            // service.
+            assert_eq!(r.optional_labels, ["", ""], "{r:?}");
         }
         stop(channel, servers).await;
     });

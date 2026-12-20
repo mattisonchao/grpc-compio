@@ -25,7 +25,7 @@ use crate::ConnectivityState;
 use crate::channelz::{ChannelNode, Severity, SocketCounters, SocketNode};
 use crate::metrics::{
     MetricsScope, SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED, SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED,
-    SUBCHANNEL_DISCONNECTIONS,
+    SUBCHANNEL_DISCONNECTIONS, SUBCHANNEL_OPEN_CONNECTIONS,
 };
 use crate::{Status, rt};
 
@@ -76,9 +76,24 @@ pub(crate) enum PickConn {
 pub(crate) struct SubchannelMetrics {
     pub(crate) scope: MetricsScope,
     pub(crate) labels: SubchannelLabels,
+    /// The `grpc.security_level` of its connections: `none`,
+    /// `integrity_only` or `privacy_and_integrity`.
+    pub(crate) security_level: &'static str,
 }
 
 impl SubchannelMetrics {
+    /// Adds `by` to its open connections.
+    fn open(&self, by: i64) {
+        let labels = &self.labels;
+        let optional = [
+            self.security_level,
+            &*labels.backend_service,
+            &*labels.locality,
+        ];
+        self.scope
+            .add_up_down_counter(&SUBCHANNEL_OPEN_CONNECTIONS, by, &[], &optional);
+    }
+
     fn record(&self, metric: ConnMetric) {
         if !self.scope.is_enabled() {
             return;
@@ -87,8 +102,13 @@ impl SubchannelMetrics {
         let optional = [&*labels.backend_service, &*labels.locality];
         match metric {
             ConnMetric::Connected => {
-                self.scope
-                    .add_counter(&SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED, 1, &[], &optional)
+                self.scope.add_counter(
+                    &SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED,
+                    1,
+                    &[],
+                    &optional,
+                );
+                self.open(1);
             }
             ConnMetric::ConnectFailed => {
                 self.scope
@@ -102,8 +122,19 @@ impl SubchannelMetrics {
                     &[],
                     &[optional[0], optional[1], &reason],
                 );
+                self.open(-1);
             }
         }
+    }
+}
+
+/// The `grpc.security_level` label of `level` (gRFC A94).
+pub(crate) fn security_label(level: crate::credentials::SecurityLevel) -> &'static str {
+    use crate::credentials::SecurityLevel;
+    match level {
+        SecurityLevel::NoSecurity => "none",
+        SecurityLevel::IntegrityOnly => "integrity_only",
+        SecurityLevel::PrivacyAndIntegrity => "privacy_and_integrity",
     }
 }
 
@@ -603,5 +634,81 @@ fn connectivity(state: &SubchannelState) -> ConnectivityState {
         SubchannelState::Connecting => ConnectivityState::Connecting,
         SubchannelState::Ready => ConnectivityState::Ready,
         SubchannelState::TransientFailure(_) => ConnectivityState::TransientFailure,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::credentials::SecurityLevel;
+    use crate::metrics::TestRecorder;
+
+    #[test]
+    fn security_levels() {
+        assert_eq!(security_label(SecurityLevel::NoSecurity), "none");
+        assert_eq!(
+            security_label(SecurityLevel::IntegrityOnly),
+            "integrity_only"
+        );
+        assert_eq!(
+            security_label(SecurityLevel::PrivacyAndIntegrity),
+            "privacy_and_integrity"
+        );
+    }
+
+    #[test]
+    fn records_each_metric_with_its_labels() {
+        let recorder = Arc::new(TestRecorder::default());
+        let metrics = SubchannelMetrics {
+            scope: MetricsScope::new(recorder.clone(), "xds:///svc"),
+            labels: SubchannelLabels {
+                backend_service: "c1".into(),
+                locality: "l1".into(),
+            },
+            security_level: "privacy_and_integrity",
+        };
+        metrics.record(ConnMetric::ConnectFailed);
+        metrics.record(ConnMetric::Connected);
+        metrics.record(ConnMetric::Disconnected(Disconnect::Reset));
+        let records: Vec<_> = recorder
+            .take()
+            .into_iter()
+            .map(|r| (r.name, r.value, r.optional_labels))
+            .collect();
+        let s = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            records,
+            [
+                (
+                    "grpc.subchannel.connection_attempts_failed",
+                    1.0,
+                    s(&["c1", "l1"])
+                ),
+                (
+                    "grpc.subchannel.connection_attempts_succeeded",
+                    1.0,
+                    s(&["c1", "l1"])
+                ),
+                (
+                    "grpc.subchannel.open_connections",
+                    1.0,
+                    s(&["privacy_and_integrity", "c1", "l1"])
+                ),
+                (
+                    "grpc.subchannel.disconnections",
+                    1.0,
+                    s(&["c1", "l1", "connection reset"])
+                ),
+                (
+                    "grpc.subchannel.open_connections",
+                    -1.0,
+                    s(&["privacy_and_integrity", "c1", "l1"])
+                ),
+            ]
+        );
+        // Without a recorder: nothing.
+        SubchannelMetrics::default().record(ConnMetric::Connected);
     }
 }
