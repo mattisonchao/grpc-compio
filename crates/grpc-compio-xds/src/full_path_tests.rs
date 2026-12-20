@@ -5,8 +5,8 @@
 
 use std::rc::Rc;
 
-use grpc_compio::client::NameResolver;
 use grpc_compio::client::lb::OverrideHost;
+use grpc_compio::client::resolver::NameResolver;
 use grpc_compio::rt;
 
 use crate::lb::LoadStore;

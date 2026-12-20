@@ -25,7 +25,7 @@ use std::task::Poll;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{Hostname, Locality, Registry};
-use grpc_compio::client::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::rt;
 use serde_json::{Value, json};
 

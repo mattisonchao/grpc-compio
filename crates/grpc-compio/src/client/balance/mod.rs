@@ -132,7 +132,7 @@ impl Policy {
     /// whose policy grpc-compio knows. Its config is validated as gRPC does.
     ///
     /// ```
-    /// use grpc_compio::client::Policy;
+    /// use grpc_compio::client::lb::Policy;
     ///
     /// let policy = Policy::from_json(r#"[
     ///     {"some_unknown_policy": {}},
@@ -215,7 +215,7 @@ impl fmt::Debug for Policy {
 /// state in a `Cell`.
 ///
 /// ```
-/// use grpc_compio::client::{Backend, PickInfo, Picker, Policy};
+/// use grpc_compio::client::lb::{Backend, PickInfo, Picker, Policy};
 ///
 /// /// Calls with the same `x-shard` go to the same backend while the set of
 /// /// ready backends stays the same.

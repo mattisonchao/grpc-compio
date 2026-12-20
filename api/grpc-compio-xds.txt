@@ -1533,7 +1533,7 @@ impl core::clone::Clone for grpc_compio_xds::session::SessionFilter
 pub fn grpc_compio_xds::session::SessionFilter::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_xds::session::SessionFilter
 pub fn grpc_compio_xds::session::SessionFilter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl grpc_compio::client::config_selector::ClientCallFilter for grpc_compio_xds::session::SessionFilter
-pub fn grpc_compio_xds::session::SessionFilter::new_call(&self, &str) -> alloc::boxed::Box<dyn grpc_compio::client::config_selector::CallFilter>
+impl grpc_compio::client::config_selector::RouteFilter for grpc_compio_xds::session::SessionFilter
+pub fn grpc_compio_xds::session::SessionFilter::new_call(&self, &str) -> alloc::boxed::Box<dyn grpc_compio::client::config_selector::RouteFilterCall>
 pub fn grpc_compio_xds::session::from_request<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a str>, &str) -> core::option::Option<grpc_compio_xds::session::Session>
 pub fn grpc_compio_xds::session::set_cookie(&grpc_compio_xds::resource::filter::SessionCookie, &[core::net::socket_addr::SocketAddr], &str) -> alloc::string::String

@@ -27,7 +27,7 @@ pub(super) const NAME: &str = "endpoint_sharding";
 /// The config of endpoint sharding: a child of policy `child` per
 /// endpoint, taken in turn. It has no registry name; build it in code, as a
 /// parent's child or with
-/// [`Policy::from_config`](crate::client::Policy::from_config).
+/// [`Policy::from_config`](crate::client::lb::Policy::from_config).
 #[derive(Debug, Clone)]
 pub struct EndpointShardingConfig {
     pub(crate) child: Rc<dyn LbConfig>,

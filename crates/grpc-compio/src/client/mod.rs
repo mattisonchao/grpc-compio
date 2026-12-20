@@ -25,11 +25,12 @@ mod http2;
 #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
 mod http3;
 mod idle;
+pub mod lb;
 mod owner;
 mod proxy;
 mod registry;
 mod replay;
-mod resolver;
+pub mod resolver;
 pub mod service_config;
 mod subchannel;
 mod tap;
@@ -39,8 +40,6 @@ use std::fmt;
 use std::future::Future;
 use std::rc::Rc;
 
-pub use self::balance::policies as lb;
-pub use self::balance::{Backend, ConfiguredPolicy, PickInfo, Picker, Policy};
 pub(crate) use self::call::ResponseSource;
 pub use self::call::{CallEvent, ClientStream, RetryStats};
 use self::channel::ChannelShared;
@@ -51,14 +50,9 @@ pub use self::connector::{Connector, DialTarget, TcpConnector};
 pub use self::core_aware::CoreAwareChannel;
 pub use self::endpoint::Endpoint;
 pub use self::grpc::Grpc;
+use self::lb::Policy;
 pub use self::proxy::{Proxy, ProxyError};
-pub use self::registry::{
-    BoxResolver, DEFAULT_PORT, Resolution, ResolverBuilder, ResolverRegistry, TargetUri,
-};
-pub use self::resolver::{
-    DnsResolver, ManualResolver, NameResolver, ResolvedEndpoint, Resolver, ResolverUpdate,
-    StaticResolver,
-};
+use self::resolver::{NameResolver, Resolution, ResolverRegistry};
 pub use self::tap::CallTap;
 use crate::ConnectivityState;
 use crate::service::{CallTarget, ClientLayers, ClientNext};
@@ -147,7 +141,9 @@ impl Channel {
     /// follows their changes.
     ///
     /// ```
-    /// # use grpc_compio::client::{Channel, DnsResolver, Endpoint, Policy};
+    /// # use grpc_compio::client::{Channel, Endpoint};
+    /// # use grpc_compio::client::lb::Policy;
+    /// # use grpc_compio::client::resolver::DnsResolver;
     /// let channel = Channel::balance_with(
     ///     Endpoint::from_static("http://my-service.default.svc:50051"),
     ///     DnsResolver::new("my-service.default.svc", 50051),
@@ -164,7 +160,9 @@ impl Channel {
     /// [`build`](Balanced::build) it.
     ///
     /// ```
-    /// # use grpc_compio::client::{Channel, Endpoint, Policy, StaticResolver};
+    /// # use grpc_compio::client::{Channel, Endpoint};
+    /// # use grpc_compio::client::lb::Policy;
+    /// # use grpc_compio::client::resolver::StaticResolver;
     /// # use grpc_compio::client::lb::Registry;
     /// let registry = Registry::default(); // and register more policies
     /// let policy = Policy::from_json_with(&registry, r#"[{"round_robin": {}}]"#).unwrap();
@@ -217,7 +215,9 @@ impl Channel {
     ///
     /// ```
     /// # use std::time::Duration;
-    /// # use grpc_compio::client::{Channel, Policy, ResolverRegistry};
+    /// # use grpc_compio::client::Channel;
+    /// # use grpc_compio::client::lb::Policy;
+    /// # use grpc_compio::client::resolver::ResolverRegistry;
     /// let channel = Channel::from_target_with(
     ///     "ipv4:10.0.0.1:50051,10.0.0.2:50051",
     ///     &ResolverRegistry::new(),

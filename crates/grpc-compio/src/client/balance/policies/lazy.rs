@@ -22,7 +22,7 @@ pub(super) const NAME: &str = "lazy";
 
 /// The config of a lazy policy: `child`, built only when the first call
 /// comes. It has no registry name; build it in code, as a parent's child
-/// or with [`Policy::from_config`](crate::client::Policy::from_config).
+/// or with [`Policy::from_config`](crate::client::lb::Policy::from_config).
 #[derive(Debug, Clone)]
 pub struct LazyConfig {
     pub(crate) child: Rc<dyn LbConfig>,

@@ -15,16 +15,14 @@ use std::time::Instant;
 use common::*;
 use grpc_compio::client::lb::{
     BuildContext, ConfigErrors, EndpointId, EndpointPicker, Hostname, LbConfig, LoadBalancer,
-    Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry, SubchannelState, Update,
+    Output, PickArgs, PickResult, Picked, Policy, PolicyBuilder, Registry, SubchannelState, Update,
 };
+use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::service_config::ServiceConfig;
-use grpc_compio::client::{
-    Channel, Endpoint, Grpc as Client, Policy, ResolvedEndpoint, ResolverUpdate,
-};
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
-use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::transport::Server;
+use grpc_compio::server::{Call, Grpc, NamedService, Server, Service};
 use grpc_compio::{Request, Response, Status};
 use serde_json::{Map, Value};
 
@@ -198,7 +196,7 @@ fn channel_with(endpoints: Vec<ResolvedEndpoint>, template: Endpoint) -> Channel
 /// A resolver that gives one update.
 struct StaticResolver(Option<ResolverUpdate>);
 
-impl grpc_compio::client::NameResolver for StaticResolver {
+impl grpc_compio::client::resolver::NameResolver for StaticResolver {
     async fn next(&mut self) -> Result<ResolverUpdate, Status> {
         match self.0.take() {
             Some(update) => Ok(update),

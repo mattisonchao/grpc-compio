@@ -36,7 +36,7 @@ pub fn grpc_compio::authz::AuthorizationPolicy::deny_rule(self, grpc_compio::aut
 pub fn grpc_compio::authz::AuthorizationPolicy::name(&self) -> &str
 pub fn grpc_compio::authz::AuthorizationPolicy::new(impl core::convert::Into<alloc::string::String>) -> Self
 impl grpc_compio::authz::AuthorizationPolicy
-pub fn grpc_compio::authz::AuthorizationPolicy::check(&self, &grpc_compio::transport::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
+pub fn grpc_compio::authz::AuthorizationPolicy::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
 impl grpc_compio::authz::AuthorizationPolicy
 pub fn grpc_compio::authz::AuthorizationPolicy::from_json(&str) -> core::result::Result<Self, grpc_compio::authz::PolicyError>
 impl core::clone::Clone for grpc_compio::authz::AuthorizationPolicy
@@ -131,25 +131,6 @@ pub fn grpc_compio::authz::StringMatch::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::authz::StringMatch
 pub fn grpc_compio::authz::StringMatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub mod grpc_compio::channelz
-#[non_exhaustive] pub enum grpc_compio::channelz::ConnectivityState
-pub grpc_compio::channelz::ConnectivityState::Connecting
-pub grpc_compio::channelz::ConnectivityState::Idle
-pub grpc_compio::channelz::ConnectivityState::Ready
-pub grpc_compio::channelz::ConnectivityState::Shutdown
-pub grpc_compio::channelz::ConnectivityState::TransientFailure
-impl core::clone::Clone for grpc_compio::channelz::ConnectivityState
-pub fn grpc_compio::channelz::ConnectivityState::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::channelz::ConnectivityState
-impl core::cmp::PartialEq for grpc_compio::channelz::ConnectivityState
-pub fn grpc_compio::channelz::ConnectivityState::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio::channelz::ConnectivityState
-pub fn grpc_compio::channelz::ConnectivityState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::channelz::ConnectivityState
-pub fn grpc_compio::channelz::ConnectivityState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::hash::Hash for grpc_compio::channelz::ConnectivityState
-pub fn grpc_compio::channelz::ConnectivityState::hash<__H: core::hash::Hasher>(&self, &mut __H)
-impl core::marker::Copy for grpc_compio::channelz::ConnectivityState
-impl core::marker::StructuralPartialEq for grpc_compio::channelz::ConnectivityState
 #[non_exhaustive] pub enum grpc_compio::channelz::Severity
 pub grpc_compio::channelz::Severity::Error
 pub grpc_compio::channelz::Severity::Info
@@ -205,7 +186,7 @@ pub grpc_compio::channelz::ChannelInfo::calls: grpc_compio::channelz::CallStats
 pub grpc_compio::channelz::ChannelInfo::channels: alloc::vec::Vec<grpc_compio::channelz::EntityRef>
 pub grpc_compio::channelz::ChannelInfo::id: grpc_compio::channelz::EntityRef
 pub grpc_compio::channelz::ChannelInfo::sockets: alloc::vec::Vec<grpc_compio::channelz::EntityRef>
-pub grpc_compio::channelz::ChannelInfo::state: grpc_compio::channelz::ConnectivityState
+pub grpc_compio::channelz::ChannelInfo::state: grpc_compio::ConnectivityState
 pub grpc_compio::channelz::ChannelInfo::subchannels: alloc::vec::Vec<grpc_compio::channelz::EntityRef>
 pub grpc_compio::channelz::ChannelInfo::target: alloc::string::String
 pub grpc_compio::channelz::ChannelInfo::trace: grpc_compio::channelz::ChannelTrace
@@ -218,9 +199,9 @@ impl grpc_compio::channelz::ChannelNode
 pub fn grpc_compio::channelz::ChannelNode::calls(&self) -> &grpc_compio::channelz::CallCounters
 pub fn grpc_compio::channelz::ChannelNode::channel(&self, impl core::convert::Into<alloc::string::String>) -> grpc_compio::channelz::ChannelNode
 pub fn grpc_compio::channelz::ChannelNode::id(&self) -> u64
-pub fn grpc_compio::channelz::ChannelNode::set_state(&self, grpc_compio::channelz::ConnectivityState)
+pub fn grpc_compio::channelz::ChannelNode::set_state(&self, grpc_compio::ConnectivityState)
 pub fn grpc_compio::channelz::ChannelNode::socket(&self, core::option::Option<core::net::socket_addr::SocketAddr>, core::option::Option<core::net::socket_addr::SocketAddr>) -> grpc_compio::channelz::SocketNode
-pub fn grpc_compio::channelz::ChannelNode::state_from(&self, impl core::ops::function::Fn() -> grpc_compio::channelz::ConnectivityState + 'static)
+pub fn grpc_compio::channelz::ChannelNode::state_from(&self, impl core::ops::function::Fn() -> grpc_compio::ConnectivityState + 'static)
 pub fn grpc_compio::channelz::ChannelNode::subchannel(&self, impl core::convert::Into<alloc::string::String>) -> grpc_compio::channelz::ChannelNode
 pub fn grpc_compio::channelz::ChannelNode::trace(&self, grpc_compio::channelz::Severity, impl core::convert::Into<alloc::string::String>)
 impl core::fmt::Debug for grpc_compio::channelz::ChannelNode
@@ -393,18 +374,6 @@ pub const grpc_compio::channelz::DEFAULT_PAGE_SIZE: usize
 pub const grpc_compio::channelz::TRACE_EVENTS: usize
 pub mod grpc_compio::client
 pub mod grpc_compio::client::lb
-pub enum grpc_compio::client::lb::Connectivity
-pub grpc_compio::client::lb::Connectivity::Connecting
-pub grpc_compio::client::lb::Connectivity::Idle
-pub grpc_compio::client::lb::Connectivity::Ready
-pub grpc_compio::client::lb::Connectivity::TransientFailure(grpc_compio::Status)
-impl grpc_compio::client::lb::Connectivity
-pub fn grpc_compio::client::lb::Connectivity::is_failure(&self) -> bool
-pub fn grpc_compio::client::lb::Connectivity::is_ready(&self) -> bool
-impl core::clone::Clone for grpc_compio::client::lb::Connectivity
-pub fn grpc_compio::client::lb::Connectivity::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::client::lb::Connectivity
-pub fn grpc_compio::client::lb::Connectivity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum grpc_compio::client::lb::PickResult
 pub grpc_compio::client::lb::PickResult::Connect(grpc_compio::client::lb::EndpointId)
 pub grpc_compio::client::lb::PickResult::ExitIdle
@@ -413,6 +382,36 @@ pub grpc_compio::client::lb::PickResult::Queue
 pub grpc_compio::client::lb::PickResult::Ready(grpc_compio::client::lb::Picked)
 impl core::fmt::Debug for grpc_compio::client::lb::PickResult
 pub fn grpc_compio::client::lb::PickResult::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum grpc_compio::client::lb::Policy
+pub grpc_compio::client::lb::Policy::Configured(grpc_compio::client::lb::ConfiguredPolicy)
+pub grpc_compio::client::lb::Policy::Custom(alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::Picker>)
+pub grpc_compio::client::lb::Policy::PickFirst
+pub grpc_compio::client::lb::Policy::RoundRobin
+impl grpc_compio::client::lb::Policy
+pub fn grpc_compio::client::lb::Policy::custom(impl grpc_compio::client::lb::Picker) -> Self
+pub fn grpc_compio::client::lb::Policy::from_config(alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>) -> Self
+pub fn grpc_compio::client::lb::Policy::from_json(&str) -> core::result::Result<Self, grpc_compio::client::service_config::ServiceConfigError>
+pub fn grpc_compio::client::lb::Policy::from_json_with(&grpc_compio::client::lb::Registry, &str) -> core::result::Result<Self, grpc_compio::client::service_config::ServiceConfigError>
+pub fn grpc_compio::client::lb::Policy::from_service_config(&grpc_compio::client::service_config::ServiceConfig) -> core::result::Result<Self, grpc_compio::client::service_config::ServiceConfigError>
+pub fn grpc_compio::client::lb::Policy::from_service_config_with(&grpc_compio::client::lb::Registry, &grpc_compio::client::service_config::ServiceConfig) -> core::result::Result<Self, grpc_compio::client::service_config::ServiceConfigError>
+impl core::clone::Clone for grpc_compio::client::lb::Policy
+pub fn grpc_compio::client::lb::Policy::clone(&self) -> Self
+impl core::default::Default for grpc_compio::client::lb::Policy
+pub fn grpc_compio::client::lb::Policy::default() -> Self
+impl core::fmt::Debug for grpc_compio::client::lb::Policy
+pub fn grpc_compio::client::lb::Policy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum grpc_compio::client::lb::SubchannelState
+pub grpc_compio::client::lb::SubchannelState::Connecting
+pub grpc_compio::client::lb::SubchannelState::Idle
+pub grpc_compio::client::lb::SubchannelState::Ready
+pub grpc_compio::client::lb::SubchannelState::TransientFailure(grpc_compio::Status)
+impl grpc_compio::client::lb::SubchannelState
+pub fn grpc_compio::client::lb::SubchannelState::is_failure(&self) -> bool
+pub fn grpc_compio::client::lb::SubchannelState::is_ready(&self) -> bool
+impl core::clone::Clone for grpc_compio::client::lb::SubchannelState
+pub fn grpc_compio::client::lb::SubchannelState::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::client::lb::SubchannelState
+pub fn grpc_compio::client::lb::SubchannelState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::lb::Attributes(_)
 impl grpc_compio::client::lb::Attributes
 pub fn grpc_compio::client::lb::Attributes::get<T: 'static>(&self) -> core::option::Option<&T>
@@ -425,6 +424,14 @@ impl core::default::Default for grpc_compio::client::lb::Attributes
 pub fn grpc_compio::client::lb::Attributes::default() -> Self
 impl core::fmt::Debug for grpc_compio::client::lb::Attributes
 pub fn grpc_compio::client::lb::Attributes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::client::lb::Backend
+impl grpc_compio::client::lb::Backend
+pub fn grpc_compio::client::lb::Backend::address(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::client::lb::Backend::uri(&self) -> &http::uri::Uri
+impl core::clone::Clone for grpc_compio::client::lb::Backend
+pub fn grpc_compio::client::lb::Backend::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::client::lb::Backend
+pub fn grpc_compio::client::lb::Backend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::lb::BuildContext
 impl grpc_compio::client::lb::BuildContext
 pub fn grpc_compio::client::lb::BuildContext::detached(u64) -> Self
@@ -457,7 +464,7 @@ pub fn grpc_compio::client::lb::CallTracker::drop(&mut self)
 pub struct grpc_compio::client::lb::ChildManager
 impl grpc_compio::client::lb::ChildManager
 pub fn grpc_compio::client::lb::ChildManager::deactivate(&mut self, &str, std::time::Instant)
-pub fn grpc_compio::client::lb::ChildManager::endpoint_state(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::Connectivity, std::time::Instant, &mut grpc_compio::client::lb::Output) -> alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
+pub fn grpc_compio::client::lb::ChildManager::endpoint_state(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::SubchannelState, std::time::Instant, &mut grpc_compio::client::lb::Output) -> alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
 pub fn grpc_compio::client::lb::ChildManager::exit_idle(&mut self, &str, std::time::Instant, &mut grpc_compio::client::lb::Output) -> bool
 pub fn grpc_compio::client::lb::ChildManager::is_active(&self, &str) -> bool
 pub fn grpc_compio::client::lb::ChildManager::load_report(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::LoadReport, std::time::Instant, &mut grpc_compio::client::lb::Output) -> alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
@@ -466,7 +473,7 @@ pub fn grpc_compio::client::lb::ChildManager::new(grpc_compio::client::lb::Build
 pub fn grpc_compio::client::lb::ChildManager::poll_timeout(&self) -> core::option::Option<std::time::Instant>
 pub fn grpc_compio::client::lb::ChildManager::reactivate(&mut self, &str)
 pub fn grpc_compio::client::lb::ChildManager::remove(&mut self, &str)
-pub fn grpc_compio::client::lb::ChildManager::set_endpoints(&mut self, core::result::Result<alloc::vec::Vec<grpc_compio::client::lb::Endpoint>, grpc_compio::Status>)
+pub fn grpc_compio::client::lb::ChildManager::set_endpoints(&mut self, core::result::Result<alloc::vec::Vec<grpc_compio::client::lb::EndpointState>, grpc_compio::Status>)
 pub fn grpc_compio::client::lb::ChildManager::state(&self, &str) -> core::option::Option<&grpc_compio::client::lb::PickerUpdate>
 pub fn grpc_compio::client::lb::ChildManager::timer(&mut self, std::time::Instant, &mut grpc_compio::client::lb::Output) -> alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
 pub fn grpc_compio::client::lb::ChildManager::update(&mut self, &alloc::rcs::rc::Rc<str>, alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>, bool, std::time::Instant, &mut grpc_compio::client::lb::Output) -> bool
@@ -478,19 +485,13 @@ impl core::default::Default for grpc_compio::client::lb::ConfigErrors
 pub fn grpc_compio::client::lb::ConfigErrors::default() -> Self
 impl core::fmt::Debug for grpc_compio::client::lb::ConfigErrors
 pub fn grpc_compio::client::lb::ConfigErrors::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct grpc_compio::client::lb::Endpoint
-pub grpc_compio::client::lb::Endpoint::addresses: alloc::rcs::rc::Rc<[core::net::socket_addr::SocketAddr]>
-pub grpc_compio::client::lb::Endpoint::attributes: grpc_compio::client::lb::Attributes
-pub grpc_compio::client::lb::Endpoint::hash_key: alloc::rcs::rc::Rc<str>
-pub grpc_compio::client::lb::Endpoint::id: grpc_compio::client::lb::EndpointId
-pub grpc_compio::client::lb::Endpoint::path: alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
-pub grpc_compio::client::lb::Endpoint::weight: u32
-impl grpc_compio::client::lb::Endpoint
-pub fn grpc_compio::client::lb::Endpoint::new(grpc_compio::client::lb::EndpointId, impl core::convert::Into<alloc::rcs::rc::Rc<str>>) -> Self
-impl core::clone::Clone for grpc_compio::client::lb::Endpoint
-pub fn grpc_compio::client::lb::Endpoint::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::client::lb::Endpoint
-pub fn grpc_compio::client::lb::Endpoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::client::lb::ConfiguredPolicy
+impl grpc_compio::client::lb::ConfiguredPolicy
+pub fn grpc_compio::client::lb::ConfiguredPolicy::name(&self) -> &str
+impl core::clone::Clone for grpc_compio::client::lb::ConfiguredPolicy
+pub fn grpc_compio::client::lb::ConfiguredPolicy::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::client::lb::ConfiguredPolicy
+pub fn grpc_compio::client::lb::ConfiguredPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::lb::EndpointShardingConfig
 impl grpc_compio::client::lb::EndpointShardingConfig
 pub fn grpc_compio::client::lb::EndpointShardingConfig::new(alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>, bool) -> Self
@@ -502,14 +503,27 @@ impl grpc_compio::client::lb::LbConfig for grpc_compio::client::lb::EndpointShar
 pub fn grpc_compio::client::lb::EndpointShardingConfig::as_any(&self) -> &dyn core::any::Any
 pub fn grpc_compio::client::lb::EndpointShardingConfig::build(&self, &grpc_compio::client::lb::BuildContext) -> alloc::boxed::Box<dyn grpc_compio::client::lb::LoadBalancer>
 pub fn grpc_compio::client::lb::EndpointShardingConfig::name(&self) -> &'static str
+#[non_exhaustive] pub struct grpc_compio::client::lb::EndpointState
+pub grpc_compio::client::lb::EndpointState::addresses: alloc::rcs::rc::Rc<[core::net::socket_addr::SocketAddr]>
+pub grpc_compio::client::lb::EndpointState::attributes: grpc_compio::client::lb::Attributes
+pub grpc_compio::client::lb::EndpointState::hash_key: alloc::rcs::rc::Rc<str>
+pub grpc_compio::client::lb::EndpointState::id: grpc_compio::client::lb::EndpointId
+pub grpc_compio::client::lb::EndpointState::path: alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
+pub grpc_compio::client::lb::EndpointState::weight: u32
+impl grpc_compio::client::lb::EndpointState
+pub fn grpc_compio::client::lb::EndpointState::new(grpc_compio::client::lb::EndpointId, impl core::convert::Into<alloc::rcs::rc::Rc<str>>) -> Self
+impl core::clone::Clone for grpc_compio::client::lb::EndpointState
+pub fn grpc_compio::client::lb::EndpointState::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::client::lb::EndpointState
+pub fn grpc_compio::client::lb::EndpointState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::lb::GracefulSwitch
 impl grpc_compio::client::lb::GracefulSwitch
 pub fn grpc_compio::client::lb::GracefulSwitch::current_name(&self) -> core::option::Option<&'static str>
 pub fn grpc_compio::client::lb::GracefulSwitch::new(grpc_compio::client::lb::BuildContext) -> Self
 pub fn grpc_compio::client::lb::GracefulSwitch::pending_name(&self) -> core::option::Option<&'static str>
-pub fn grpc_compio::client::lb::GracefulSwitch::seed_states(&mut self, impl core::iter::traits::collect::IntoIterator<Item = (grpc_compio::client::lb::EndpointId, grpc_compio::client::lb::Connectivity)>)
+pub fn grpc_compio::client::lb::GracefulSwitch::seed_states(&mut self, impl core::iter::traits::collect::IntoIterator<Item = (grpc_compio::client::lb::EndpointId, grpc_compio::client::lb::SubchannelState)>)
 impl grpc_compio::client::lb::LoadBalancer for grpc_compio::client::lb::GracefulSwitch
-pub fn grpc_compio::client::lb::GracefulSwitch::endpoint_state(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::Connectivity, std::time::Instant, &mut grpc_compio::client::lb::Output)
+pub fn grpc_compio::client::lb::GracefulSwitch::endpoint_state(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::SubchannelState, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::GracefulSwitch::exit_idle(&mut self, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::GracefulSwitch::load_report(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::LoadReport, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::GracefulSwitch::poll_timeout(&self) -> core::option::Option<std::time::Instant>
@@ -570,8 +584,8 @@ pub grpc_compio::client::lb::Output::state: core::option::Option<grpc_compio::cl
 impl grpc_compio::client::lb::Output
 pub fn grpc_compio::client::lb::Output::absorb(&mut self, &mut grpc_compio::client::lb::Output, bool) -> core::option::Option<grpc_compio::client::lb::PickerUpdate>
 pub fn grpc_compio::client::lb::Output::connect(&mut self, grpc_compio::client::lb::EndpointId)
-pub fn grpc_compio::client::lb::Output::publish(&mut self, grpc_compio::client::lb::Connectivity, alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::EndpointPicker>)
-pub fn grpc_compio::client::lb::Output::publish_fixed(&mut self, grpc_compio::client::lb::Connectivity)
+pub fn grpc_compio::client::lb::Output::publish(&mut self, grpc_compio::client::lb::SubchannelState, alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::EndpointPicker>)
+pub fn grpc_compio::client::lb::Output::publish_fixed(&mut self, grpc_compio::client::lb::SubchannelState)
 pub fn grpc_compio::client::lb::Output::request_resolution(&mut self)
 impl core::default::Default for grpc_compio::client::lb::Output
 pub fn grpc_compio::client::lb::Output::default() -> Self
@@ -597,6 +611,13 @@ pub fn grpc_compio::client::lb::PickArgs<'a>::override_host(&self) -> core::opti
 impl<'a> core::clone::Clone for grpc_compio::client::lb::PickArgs<'a>
 pub fn grpc_compio::client::lb::PickArgs<'a>::clone(&self) -> Self
 impl<'a> core::marker::Copy for grpc_compio::client::lb::PickArgs<'a>
+pub struct grpc_compio::client::lb::PickInfo<'a>
+impl<'a> grpc_compio::client::lb::PickInfo<'a>
+pub fn grpc_compio::client::lb::PickInfo<'a>::extensions(&self) -> &'a http::extensions::Extensions
+pub fn grpc_compio::client::lb::PickInfo<'a>::metadata(&self) -> &'a grpc_compio::metadata::MetadataMap
+pub fn grpc_compio::client::lb::PickInfo<'a>::path(&self) -> &'a str
+impl<'a> core::fmt::Debug for grpc_compio::client::lb::PickInfo<'a>
+pub fn grpc_compio::client::lb::PickInfo<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::lb::Picked
 pub grpc_compio::client::lb::Picked::endpoint: grpc_compio::client::lb::EndpointId
 pub grpc_compio::client::lb::Picked::tracker: grpc_compio::client::lb::CallTracker
@@ -610,7 +631,7 @@ impl core::fmt::Debug for grpc_compio::client::lb::Picked
 pub fn grpc_compio::client::lb::Picked::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::lb::PickerUpdate
 pub grpc_compio::client::lb::PickerUpdate::picker: alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::EndpointPicker>
-pub grpc_compio::client::lb::PickerUpdate::state: grpc_compio::client::lb::Connectivity
+pub grpc_compio::client::lb::PickerUpdate::state: grpc_compio::client::lb::SubchannelState
 impl core::clone::Clone for grpc_compio::client::lb::PickerUpdate
 pub fn grpc_compio::client::lb::PickerUpdate::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::lb::PickerUpdate
@@ -651,7 +672,7 @@ impl core::marker::Copy for grpc_compio::client::lb::RequestHash
 impl core::marker::StructuralPartialEq for grpc_compio::client::lb::RequestHash
 pub struct grpc_compio::client::lb::Update
 pub grpc_compio::client::lb::Update::config: alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>
-pub grpc_compio::client::lb::Update::endpoints: core::result::Result<alloc::vec::Vec<grpc_compio::client::lb::Endpoint>, grpc_compio::Status>
+pub grpc_compio::client::lb::Update::endpoints: core::result::Result<alloc::vec::Vec<grpc_compio::client::lb::EndpointState>, grpc_compio::Status>
 impl core::clone::Clone for grpc_compio::client::lb::Update
 pub fn grpc_compio::client::lb::Update::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::lb::Update
@@ -673,25 +694,163 @@ pub fn grpc_compio::client::lb::LazyConfig::as_any(&self) -> &dyn core::any::Any
 pub fn grpc_compio::client::lb::LazyConfig::build(&self, &grpc_compio::client::lb::BuildContext) -> alloc::boxed::Box<dyn grpc_compio::client::lb::LoadBalancer>
 pub fn grpc_compio::client::lb::LazyConfig::name(&self) -> &'static str
 pub trait grpc_compio::client::lb::LoadBalancer
-pub fn grpc_compio::client::lb::LoadBalancer::endpoint_state(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::Connectivity, std::time::Instant, &mut grpc_compio::client::lb::Output)
+pub fn grpc_compio::client::lb::LoadBalancer::endpoint_state(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::SubchannelState, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::LoadBalancer::exit_idle(&mut self, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::LoadBalancer::load_report(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::LoadReport, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::LoadBalancer::poll_timeout(&self) -> core::option::Option<std::time::Instant>
 pub fn grpc_compio::client::lb::LoadBalancer::timer(&mut self, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::LoadBalancer::update(&mut self, grpc_compio::client::lb::Update, std::time::Instant, &mut grpc_compio::client::lb::Output) -> core::result::Result<(), grpc_compio::Status>
 impl grpc_compio::client::lb::LoadBalancer for grpc_compio::client::lb::GracefulSwitch
-pub fn grpc_compio::client::lb::GracefulSwitch::endpoint_state(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::Connectivity, std::time::Instant, &mut grpc_compio::client::lb::Output)
+pub fn grpc_compio::client::lb::GracefulSwitch::endpoint_state(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::SubchannelState, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::GracefulSwitch::exit_idle(&mut self, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::GracefulSwitch::load_report(&mut self, grpc_compio::client::lb::EndpointId, &grpc_compio::client::lb::LoadReport, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::GracefulSwitch::poll_timeout(&self) -> core::option::Option<std::time::Instant>
 pub fn grpc_compio::client::lb::GracefulSwitch::timer(&mut self, std::time::Instant, &mut grpc_compio::client::lb::Output)
 pub fn grpc_compio::client::lb::GracefulSwitch::update(&mut self, grpc_compio::client::lb::Update, std::time::Instant, &mut grpc_compio::client::lb::Output) -> core::result::Result<(), grpc_compio::Status>
+pub trait grpc_compio::client::lb::Picker: 'static
+pub fn grpc_compio::client::lb::Picker::pick(&self, &grpc_compio::client::lb::PickInfo<'_>, &[grpc_compio::client::lb::Backend]) -> usize
 pub trait grpc_compio::client::lb::PolicyBuilder
 pub fn grpc_compio::client::lb::PolicyBuilder::name(&self) -> &'static str
 pub fn grpc_compio::client::lb::PolicyBuilder::parse_config(&self, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>, &str, &grpc_compio::client::lb::Registry, &mut grpc_compio::client::lb::ConfigErrors) -> core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>>
 pub fn grpc_compio::client::lb::config_of<T: core::clone::Clone + 'static>(&dyn grpc_compio::client::lb::LbConfig, &str) -> core::result::Result<T, grpc_compio::Status>
-pub fn grpc_compio::client::lb::fixed_picker(&grpc_compio::client::lb::Connectivity) -> alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::EndpointPicker>
+pub fn grpc_compio::client::lb::fixed_picker(&grpc_compio::client::lb::SubchannelState) -> alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::EndpointPicker>
 pub type grpc_compio::client::lb::EndpointId = u64
+pub mod grpc_compio::client::resolver
+pub enum grpc_compio::client::resolver::Resolution
+pub grpc_compio::client::resolver::Resolution::Resolver(grpc_compio::client::resolver::BoxResolver)
+pub grpc_compio::client::resolver::Resolution::Unix(alloc::string::String)
+impl core::fmt::Debug for grpc_compio::client::resolver::Resolution
+pub fn grpc_compio::client::resolver::Resolution::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::client::resolver::BoxResolver(_)
+impl grpc_compio::client::resolver::BoxResolver
+pub fn grpc_compio::client::resolver::BoxResolver::new(impl grpc_compio::client::resolver::Resolver) -> Self
+impl core::fmt::Debug for grpc_compio::client::resolver::BoxResolver
+pub fn grpc_compio::client::resolver::BoxResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::BoxResolver
+pub fn grpc_compio::client::resolver::BoxResolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>>
+pub fn grpc_compio::client::resolver::BoxResolver::resolve_now(&mut self)
+pub struct grpc_compio::client::resolver::DnsResolver
+impl grpc_compio::client::resolver::DnsResolver
+pub fn grpc_compio::client::resolver::DnsResolver::min_time_between_resolutions(self, core::time::Duration) -> Self
+pub fn grpc_compio::client::resolver::DnsResolver::new(impl core::convert::Into<alloc::string::String>, u16) -> Self
+pub fn grpc_compio::client::resolver::DnsResolver::refresh_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+impl core::clone::Clone for grpc_compio::client::resolver::DnsResolver
+pub fn grpc_compio::client::resolver::DnsResolver::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::client::resolver::DnsResolver
+pub fn grpc_compio::client::resolver::DnsResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::DnsResolver
+pub async fn grpc_compio::client::resolver::DnsResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub fn grpc_compio::client::resolver::DnsResolver::resolve_now(&mut self)
+pub struct grpc_compio::client::resolver::ManualResolver
+impl grpc_compio::client::resolver::ManualResolver
+pub fn grpc_compio::client::resolver::ManualResolver::fail(&self, impl core::convert::Into<alloc::string::String>)
+pub fn grpc_compio::client::resolver::ManualResolver::new() -> Self
+pub fn grpc_compio::client::resolver::ManualResolver::resolve_now_count(&self) -> usize
+pub fn grpc_compio::client::resolver::ManualResolver::update(&self, impl core::iter::traits::collect::IntoIterator<Item = core::net::socket_addr::SocketAddr>)
+impl core::clone::Clone for grpc_compio::client::resolver::ManualResolver
+pub fn grpc_compio::client::resolver::ManualResolver::clone(&self) -> Self
+impl core::default::Default for grpc_compio::client::resolver::ManualResolver
+pub fn grpc_compio::client::resolver::ManualResolver::default() -> Self
+impl core::fmt::Debug for grpc_compio::client::resolver::ManualResolver
+pub fn grpc_compio::client::resolver::ManualResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::ManualResolver
+pub async fn grpc_compio::client::resolver::ManualResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub fn grpc_compio::client::resolver::ManualResolver::resolve_now(&mut self)
+#[non_exhaustive] pub struct grpc_compio::client::resolver::ResolvedEndpoint
+pub grpc_compio::client::resolver::ResolvedEndpoint::addresses: alloc::vec::Vec<core::net::socket_addr::SocketAddr>
+pub grpc_compio::client::resolver::ResolvedEndpoint::attributes: grpc_compio::client::lb::Attributes
+pub grpc_compio::client::resolver::ResolvedEndpoint::hash_key: core::option::Option<alloc::rcs::rc::Rc<str>>
+pub grpc_compio::client::resolver::ResolvedEndpoint::path: alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
+pub grpc_compio::client::resolver::ResolvedEndpoint::weight: u32
+impl grpc_compio::client::resolver::ResolvedEndpoint
+pub fn grpc_compio::client::resolver::ResolvedEndpoint::new(impl core::iter::traits::collect::IntoIterator<Item = core::net::socket_addr::SocketAddr>) -> Self
+pub fn grpc_compio::client::resolver::ResolvedEndpoint::with_attribute<T: 'static>(self, T) -> Self
+pub fn grpc_compio::client::resolver::ResolvedEndpoint::with_hash_key(self, impl core::convert::Into<alloc::rcs::rc::Rc<str>>) -> Self
+pub fn grpc_compio::client::resolver::ResolvedEndpoint::with_path(self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::rcs::rc::Rc<str>>>) -> Self
+pub fn grpc_compio::client::resolver::ResolvedEndpoint::with_weight(self, u32) -> Self
+impl core::clone::Clone for grpc_compio::client::resolver::ResolvedEndpoint
+pub fn grpc_compio::client::resolver::ResolvedEndpoint::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::client::resolver::ResolvedEndpoint
+pub fn grpc_compio::client::resolver::ResolvedEndpoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::client::resolver::ResolverRegistry
+impl grpc_compio::client::resolver::ResolverRegistry
+pub fn grpc_compio::client::resolver::ResolverRegistry::build(&self, &str) -> core::result::Result<(grpc_compio::client::resolver::TargetUri, grpc_compio::client::resolver::Resolution), grpc_compio::transport::Error>
+pub fn grpc_compio::client::resolver::ResolverRegistry::has_scheme(&self, &str) -> bool
+pub fn grpc_compio::client::resolver::ResolverRegistry::new() -> Self
+pub fn grpc_compio::client::resolver::ResolverRegistry::register(&mut self, impl grpc_compio::client::resolver::ResolverBuilder)
+pub fn grpc_compio::client::resolver::ResolverRegistry::set_default_scheme(&mut self, &str) -> core::result::Result<(), grpc_compio::transport::Error>
+pub fn grpc_compio::client::resolver::ResolverRegistry::target(&self, &str) -> grpc_compio::client::resolver::TargetUri
+impl core::clone::Clone for grpc_compio::client::resolver::ResolverRegistry
+pub fn grpc_compio::client::resolver::ResolverRegistry::clone(&self) -> Self
+impl core::default::Default for grpc_compio::client::resolver::ResolverRegistry
+pub fn grpc_compio::client::resolver::ResolverRegistry::default() -> Self
+impl core::fmt::Debug for grpc_compio::client::resolver::ResolverRegistry
+pub fn grpc_compio::client::resolver::ResolverRegistry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::client::resolver::ResolverUpdate
+pub grpc_compio::client::resolver::ResolverUpdate::config_selector: core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::ConfigSelector>>
+pub grpc_compio::client::resolver::ResolverUpdate::endpoints: alloc::vec::Vec<grpc_compio::client::resolver::ResolvedEndpoint>
+pub grpc_compio::client::resolver::ResolverUpdate::service_config: core::option::Option<alloc::string::String>
+impl grpc_compio::client::resolver::ResolverUpdate
+pub fn grpc_compio::client::resolver::ResolverUpdate::new(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::client::resolver::ResolvedEndpoint>) -> Self
+pub fn grpc_compio::client::resolver::ResolverUpdate::with_config_selector(self, alloc::rcs::rc::Rc<dyn grpc_compio::client::ConfigSelector>) -> Self
+pub fn grpc_compio::client::resolver::ResolverUpdate::with_service_config(self, impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for grpc_compio::client::resolver::ResolverUpdate
+pub fn grpc_compio::client::resolver::ResolverUpdate::clone(&self) -> Self
+impl core::default::Default for grpc_compio::client::resolver::ResolverUpdate
+pub fn grpc_compio::client::resolver::ResolverUpdate::default() -> Self
+impl core::fmt::Debug for grpc_compio::client::resolver::ResolverUpdate
+pub fn grpc_compio::client::resolver::ResolverUpdate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::client::resolver::StaticResolver
+impl grpc_compio::client::resolver::StaticResolver
+pub fn grpc_compio::client::resolver::StaticResolver::new(impl core::iter::traits::collect::IntoIterator<Item = core::net::socket_addr::SocketAddr>) -> Self
+impl core::clone::Clone for grpc_compio::client::resolver::StaticResolver
+pub fn grpc_compio::client::resolver::StaticResolver::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::client::resolver::StaticResolver
+pub fn grpc_compio::client::resolver::StaticResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::StaticResolver
+pub async fn grpc_compio::client::resolver::StaticResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub fn grpc_compio::client::resolver::StaticResolver::resolve_now(&mut self)
+pub struct grpc_compio::client::resolver::TargetUri
+impl grpc_compio::client::resolver::TargetUri
+pub fn grpc_compio::client::resolver::TargetUri::authority(&self) -> &str
+pub fn grpc_compio::client::resolver::TargetUri::endpoint(&self) -> &str
+pub fn grpc_compio::client::resolver::TargetUri::parse(&str) -> core::option::Option<grpc_compio::client::resolver::TargetUri>
+pub fn grpc_compio::client::resolver::TargetUri::scheme(&self) -> &str
+impl core::clone::Clone for grpc_compio::client::resolver::TargetUri
+pub fn grpc_compio::client::resolver::TargetUri::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::client::resolver::TargetUri
+impl core::cmp::PartialEq for grpc_compio::client::resolver::TargetUri
+pub fn grpc_compio::client::resolver::TargetUri::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::client::resolver::TargetUri
+pub fn grpc_compio::client::resolver::TargetUri::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::client::resolver::TargetUri
+pub fn grpc_compio::client::resolver::TargetUri::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::client::resolver::TargetUri
+pub const grpc_compio::client::resolver::DEFAULT_PORT: u16
+pub trait grpc_compio::client::resolver::NameResolver: 'static
+pub fn grpc_compio::client::resolver::NameResolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<grpc_compio::client::resolver::ResolverUpdate, grpc_compio::Status>>
+pub fn grpc_compio::client::resolver::NameResolver::resolve_now(&mut self)
+impl<R: grpc_compio::client::resolver::Resolver> grpc_compio::client::resolver::NameResolver for R
+pub async fn R::next(&mut self) -> core::result::Result<grpc_compio::client::resolver::ResolverUpdate, grpc_compio::Status>
+pub fn R::resolve_now(&mut self)
+pub trait grpc_compio::client::resolver::Resolver: 'static
+pub fn grpc_compio::client::resolver::Resolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>>
+pub fn grpc_compio::client::resolver::Resolver::resolve_now(&mut self)
+impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::BoxResolver
+pub fn grpc_compio::client::resolver::BoxResolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>>
+pub fn grpc_compio::client::resolver::BoxResolver::resolve_now(&mut self)
+impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::DnsResolver
+pub async fn grpc_compio::client::resolver::DnsResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub fn grpc_compio::client::resolver::DnsResolver::resolve_now(&mut self)
+impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::ManualResolver
+pub async fn grpc_compio::client::resolver::ManualResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub fn grpc_compio::client::resolver::ManualResolver::resolve_now(&mut self)
+impl grpc_compio::client::resolver::Resolver for grpc_compio::client::resolver::StaticResolver
+pub async fn grpc_compio::client::resolver::StaticResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
+pub fn grpc_compio::client::resolver::StaticResolver::resolve_now(&mut self)
+pub trait grpc_compio::client::resolver::ResolverBuilder: 'static
+pub fn grpc_compio::client::resolver::ResolverBuilder::build(&self, &grpc_compio::client::resolver::TargetUri) -> core::result::Result<grpc_compio::client::resolver::Resolution, grpc_compio::transport::Error>
+pub fn grpc_compio::client::resolver::ResolverBuilder::scheme(&self) -> &str
 pub mod grpc_compio::client::service_config
 pub enum grpc_compio::client::service_config::HedgingDecision
 pub grpc_compio::client::service_config::HedgingDecision::Fail
@@ -899,74 +1058,16 @@ pub grpc_compio::client::CallEvent::MessageSent
 pub grpc_compio::client::CallEvent::MessageSent::size: usize
 impl<'a> core::fmt::Debug for grpc_compio::client::CallEvent<'a>
 pub fn grpc_compio::client::CallEvent<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub enum grpc_compio::client::ConnectivityState
-pub grpc_compio::client::ConnectivityState::Connecting
-pub grpc_compio::client::ConnectivityState::Idle
-pub grpc_compio::client::ConnectivityState::Ready
-pub grpc_compio::client::ConnectivityState::Shutdown
-pub grpc_compio::client::ConnectivityState::TransientFailure
-impl core::clone::Clone for grpc_compio::channelz::ConnectivityState
-pub fn grpc_compio::channelz::ConnectivityState::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::channelz::ConnectivityState
-impl core::cmp::PartialEq for grpc_compio::channelz::ConnectivityState
-pub fn grpc_compio::channelz::ConnectivityState::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio::channelz::ConnectivityState
-pub fn grpc_compio::channelz::ConnectivityState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::channelz::ConnectivityState
-pub fn grpc_compio::channelz::ConnectivityState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::hash::Hash for grpc_compio::channelz::ConnectivityState
-pub fn grpc_compio::channelz::ConnectivityState::hash<__H: core::hash::Hasher>(&self, &mut __H)
-impl core::marker::Copy for grpc_compio::channelz::ConnectivityState
-impl core::marker::StructuralPartialEq for grpc_compio::channelz::ConnectivityState
-#[non_exhaustive] pub enum grpc_compio::client::Policy
-pub grpc_compio::client::Policy::Configured(grpc_compio::client::ConfiguredPolicy)
-pub grpc_compio::client::Policy::Custom(alloc::rcs::rc::Rc<dyn grpc_compio::client::Picker>)
-pub grpc_compio::client::Policy::PickFirst
-pub grpc_compio::client::Policy::RoundRobin
-impl grpc_compio::client::Policy
-pub fn grpc_compio::client::Policy::custom(impl grpc_compio::client::Picker) -> Self
-pub fn grpc_compio::client::Policy::from_config(alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::LbConfig>) -> Self
-pub fn grpc_compio::client::Policy::from_json(&str) -> core::result::Result<Self, grpc_compio::client::service_config::ServiceConfigError>
-pub fn grpc_compio::client::Policy::from_json_with(&grpc_compio::client::lb::Registry, &str) -> core::result::Result<Self, grpc_compio::client::service_config::ServiceConfigError>
-pub fn grpc_compio::client::Policy::from_service_config(&grpc_compio::client::service_config::ServiceConfig) -> core::result::Result<Self, grpc_compio::client::service_config::ServiceConfigError>
-pub fn grpc_compio::client::Policy::from_service_config_with(&grpc_compio::client::lb::Registry, &grpc_compio::client::service_config::ServiceConfig) -> core::result::Result<Self, grpc_compio::client::service_config::ServiceConfigError>
-impl core::clone::Clone for grpc_compio::client::Policy
-pub fn grpc_compio::client::Policy::clone(&self) -> Self
-impl core::default::Default for grpc_compio::client::Policy
-pub fn grpc_compio::client::Policy::default() -> Self
-impl core::fmt::Debug for grpc_compio::client::Policy
-pub fn grpc_compio::client::Policy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub enum grpc_compio::client::Resolution
-pub grpc_compio::client::Resolution::Resolver(grpc_compio::client::BoxResolver)
-pub grpc_compio::client::Resolution::Unix(alloc::string::String)
-impl core::fmt::Debug for grpc_compio::client::Resolution
-pub fn grpc_compio::client::Resolution::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::client::Backend
-impl grpc_compio::client::Backend
-pub fn grpc_compio::client::Backend::address(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
-pub fn grpc_compio::client::Backend::uri(&self) -> &http::uri::Uri
-impl core::clone::Clone for grpc_compio::client::Backend
-pub fn grpc_compio::client::Backend::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::client::Backend
-pub fn grpc_compio::client::Backend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::Balanced
 impl grpc_compio::client::Balanced
 pub fn grpc_compio::client::Balanced::build(self) -> grpc_compio::client::Channel
-pub fn grpc_compio::client::Balanced::policy(self, grpc_compio::client::Policy) -> Self
+pub fn grpc_compio::client::Balanced::policy(self, grpc_compio::client::lb::Policy) -> Self
 pub fn grpc_compio::client::Balanced::registry(self, grpc_compio::client::lb::Registry) -> Self
 impl core::fmt::Debug for grpc_compio::client::Balanced
 pub fn grpc_compio::client::Balanced::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::client::BoxResolver(_)
-impl grpc_compio::client::BoxResolver
-pub fn grpc_compio::client::BoxResolver::new(impl grpc_compio::client::Resolver) -> Self
-impl core::fmt::Debug for grpc_compio::client::BoxResolver
-pub fn grpc_compio::client::BoxResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl grpc_compio::client::Resolver for grpc_compio::client::BoxResolver
-pub fn grpc_compio::client::BoxResolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>>
-pub fn grpc_compio::client::BoxResolver::resolve_now(&mut self)
 #[non_exhaustive] pub struct grpc_compio::client::CallConfig
 pub grpc_compio::client::CallConfig::extensions: http::extensions::Extensions
-pub grpc_compio::client::CallConfig::filters: alloc::vec::Vec<alloc::rcs::rc::Rc<dyn grpc_compio::client::ClientCallFilter>>
+pub grpc_compio::client::CallConfig::filters: alloc::vec::Vec<alloc::rcs::rc::Rc<dyn grpc_compio::client::RouteFilter>>
 pub grpc_compio::client::CallConfig::hedging_policy: core::option::Option<grpc_compio::client::service_config::HedgingPolicy>
 pub grpc_compio::client::CallConfig::max_request_message_bytes: core::option::Option<usize>
 pub grpc_compio::client::CallConfig::max_response_message_bytes: core::option::Option<usize>
@@ -985,18 +1086,18 @@ pub fn grpc_compio::client::CallConfig::fmt(&self, &mut core::fmt::Formatter<'_>
 pub struct grpc_compio::client::Channel
 impl grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::balance_list(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::client::Endpoint>) -> Self
-pub fn grpc_compio::client::Channel::balance_with(grpc_compio::client::Endpoint, impl grpc_compio::client::NameResolver, grpc_compio::client::Policy) -> Self
-pub fn grpc_compio::client::Channel::balanced(grpc_compio::client::Endpoint, impl grpc_compio::client::NameResolver) -> grpc_compio::client::Balanced
+pub fn grpc_compio::client::Channel::balance_with(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver, grpc_compio::client::lb::Policy) -> Self
+pub fn grpc_compio::client::Channel::balanced(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver) -> grpc_compio::client::Balanced
 pub fn grpc_compio::client::Channel::close(&self)
 pub fn grpc_compio::client::Channel::from_endpoint(grpc_compio::client::Endpoint) -> Self
 pub fn grpc_compio::client::Channel::from_target(&str) -> core::result::Result<Self, grpc_compio::transport::Error>
-pub fn grpc_compio::client::Channel::from_target_with(&str, &grpc_compio::client::ResolverRegistry, grpc_compio::client::Policy, impl core::ops::function::FnOnce(grpc_compio::client::Endpoint) -> grpc_compio::client::Endpoint) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::client::Channel::from_target_with(&str, &grpc_compio::client::resolver::ResolverRegistry, grpc_compio::client::lb::Policy, impl core::ops::function::FnOnce(grpc_compio::client::Endpoint) -> grpc_compio::client::Endpoint) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Channel::is_connected(&self) -> bool
 pub async fn grpc_compio::client::Channel::ready(&self) -> core::result::Result<(), grpc_compio::Status>
 pub fn grpc_compio::client::Channel::set_config_selector(&self, impl grpc_compio::client::ConfigSelector)
 pub fn grpc_compio::client::Channel::shutdown(&self)
-pub fn grpc_compio::client::Channel::state(&self, bool) -> grpc_compio::channelz::ConnectivityState
-pub async fn grpc_compio::client::Channel::wait_for_state_change(&self, grpc_compio::channelz::ConnectivityState) -> grpc_compio::channelz::ConnectivityState
+pub fn grpc_compio::client::Channel::state(&self, bool) -> grpc_compio::ConnectivityState
+pub async fn grpc_compio::client::Channel::wait_for_state_change(&self, grpc_compio::ConnectivityState) -> grpc_compio::ConnectivityState
 impl grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
 impl core::clone::Clone for grpc_compio::client::Channel
@@ -1027,13 +1128,6 @@ impl core::fmt::Debug for grpc_compio::client::ClientStream
 pub fn grpc_compio::client::ClientStream::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for grpc_compio::client::ClientStream
 pub fn grpc_compio::client::ClientStream::drop(&mut self)
-pub struct grpc_compio::client::ConfiguredPolicy
-impl grpc_compio::client::ConfiguredPolicy
-pub fn grpc_compio::client::ConfiguredPolicy::name(&self) -> &str
-impl core::clone::Clone for grpc_compio::client::ConfiguredPolicy
-pub fn grpc_compio::client::ConfiguredPolicy::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::client::ConfiguredPolicy
-pub fn grpc_compio::client::ConfiguredPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::CoreAwareChannel
 impl grpc_compio::client::CoreAwareChannel
 pub fn grpc_compio::client::CoreAwareChannel::connections_per_core(self, usize) -> Self
@@ -1041,8 +1135,8 @@ pub fn grpc_compio::client::CoreAwareChannel::core_of(&self, u64) -> core::optio
 pub fn grpc_compio::client::CoreAwareChannel::new(grpc_compio::client::Endpoint, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::option::Option<u64> + 'static) -> Self
 pub async fn grpc_compio::client::CoreAwareChannel::ready(&self) -> core::result::Result<(), grpc_compio::Status>
 pub fn grpc_compio::client::CoreAwareChannel::shutdown(&self)
-pub fn grpc_compio::client::CoreAwareChannel::state(&self, bool) -> grpc_compio::channelz::ConnectivityState
-pub async fn grpc_compio::client::CoreAwareChannel::wait_for_state_change(&self, grpc_compio::channelz::ConnectivityState) -> grpc_compio::channelz::ConnectivityState
+pub fn grpc_compio::client::CoreAwareChannel::state(&self, bool) -> grpc_compio::ConnectivityState
+pub async fn grpc_compio::client::CoreAwareChannel::wait_for_state_change(&self, grpc_compio::ConnectivityState) -> grpc_compio::ConnectivityState
 impl grpc_compio::client::CoreAwareChannel
 pub fn grpc_compio::client::CoreAwareChannel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
 impl core::clone::Clone for grpc_compio::client::CoreAwareChannel
@@ -1061,21 +1155,9 @@ impl core::clone::Clone for grpc_compio::client::DialTarget
 pub fn grpc_compio::client::DialTarget::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::client::DialTarget
 pub fn grpc_compio::client::DialTarget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::client::DnsResolver
-impl grpc_compio::client::DnsResolver
-pub fn grpc_compio::client::DnsResolver::min_time_between_resolutions(self, core::time::Duration) -> Self
-pub fn grpc_compio::client::DnsResolver::new(impl core::convert::Into<alloc::string::String>, u16) -> Self
-pub fn grpc_compio::client::DnsResolver::refresh_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
-impl core::clone::Clone for grpc_compio::client::DnsResolver
-pub fn grpc_compio::client::DnsResolver::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::client::DnsResolver
-pub fn grpc_compio::client::DnsResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl grpc_compio::client::Resolver for grpc_compio::client::DnsResolver
-pub async fn grpc_compio::client::DnsResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
-pub fn grpc_compio::client::DnsResolver::resolve_now(&mut self)
 pub struct grpc_compio::client::Endpoint
 impl grpc_compio::client::Endpoint
-pub const grpc_compio::client::Endpoint::MAX_CONNECTIONS: usize
+pub const grpc_compio::client::Endpoint::MAX_CONNECTIONS_PER_ADDRESS: usize
 pub fn grpc_compio::client::Endpoint::authority(self, http::uri::authority::Authority) -> Self
 pub fn grpc_compio::client::Endpoint::call_credentials<C>(self, C) -> Self where C: grpc_compio::credentials::CallCredentials + core::clone::Clone + core::marker::Send + core::marker::Sync
 pub fn grpc_compio::client::Endpoint::call_credentials_with<C, F>(self, F) -> Self where C: grpc_compio::credentials::CallCredentials, F: core::ops::function::Fn() -> C + core::marker::Send + core::marker::Sync + 'static
@@ -1104,7 +1186,7 @@ pub fn grpc_compio::client::Endpoint::initial_connection_window_size(self, impl 
 pub fn grpc_compio::client::Endpoint::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::keep_alive_timeout(self, core::time::Duration) -> Self
 pub fn grpc_compio::client::Endpoint::keep_alive_while_idle(self, bool) -> Self
-pub fn grpc_compio::client::Endpoint::max_connections(self, usize) -> Self
+pub fn grpc_compio::client::Endpoint::max_connections_per_address(self, usize) -> Self
 pub fn grpc_compio::client::Endpoint::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::no_proxy(self) -> Self
 pub fn grpc_compio::client::Endpoint::proxy(self, grpc_compio::client::Proxy) -> Self
@@ -1133,7 +1215,7 @@ pub fn grpc_compio::client::Endpoint::fmt(&self, &mut core::fmt::Formatter<'_>) 
 #[non_exhaustive] pub struct grpc_compio::client::FilterRequest<'a>
 pub grpc_compio::client::FilterRequest::extensions: &'a mut http::extensions::Extensions
 pub grpc_compio::client::FilterRequest::metadata: &'a mut grpc_compio::metadata::MetadataMap
-pub grpc_compio::client::FilterRequest::method_path: &'a str
+pub grpc_compio::client::FilterRequest::path: &'a str
 impl<'a> grpc_compio::client::FilterRequest<'a>
 pub fn grpc_compio::client::FilterRequest<'a>::new(&'a str, &'a mut grpc_compio::metadata::MetadataMap, &'a mut http::extensions::Extensions) -> Self
 impl<'a> core::fmt::Debug for grpc_compio::client::FilterRequest<'a>
@@ -1166,28 +1248,6 @@ impl<T: core::clone::Clone> core::clone::Clone for grpc_compio::client::Grpc<T>
 pub fn grpc_compio::client::Grpc<T>::clone(&self) -> Self
 impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio::client::Grpc<T>
 pub fn grpc_compio::client::Grpc<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::client::ManualResolver
-impl grpc_compio::client::ManualResolver
-pub fn grpc_compio::client::ManualResolver::fail(&self, impl core::convert::Into<alloc::string::String>)
-pub fn grpc_compio::client::ManualResolver::new() -> Self
-pub fn grpc_compio::client::ManualResolver::resolve_now_count(&self) -> usize
-pub fn grpc_compio::client::ManualResolver::update(&self, impl core::iter::traits::collect::IntoIterator<Item = core::net::socket_addr::SocketAddr>)
-impl core::clone::Clone for grpc_compio::client::ManualResolver
-pub fn grpc_compio::client::ManualResolver::clone(&self) -> Self
-impl core::default::Default for grpc_compio::client::ManualResolver
-pub fn grpc_compio::client::ManualResolver::default() -> Self
-impl core::fmt::Debug for grpc_compio::client::ManualResolver
-pub fn grpc_compio::client::ManualResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl grpc_compio::client::Resolver for grpc_compio::client::ManualResolver
-pub async fn grpc_compio::client::ManualResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
-pub fn grpc_compio::client::ManualResolver::resolve_now(&mut self)
-pub struct grpc_compio::client::PickInfo<'a>
-impl<'a> grpc_compio::client::PickInfo<'a>
-pub fn grpc_compio::client::PickInfo<'a>::extensions(&self) -> &'a http::extensions::Extensions
-pub fn grpc_compio::client::PickInfo<'a>::metadata(&self) -> &'a grpc_compio::metadata::MetadataMap
-pub fn grpc_compio::client::PickInfo<'a>::path(&self) -> &'a str
-impl<'a> core::fmt::Debug for grpc_compio::client::PickInfo<'a>
-pub fn grpc_compio::client::PickInfo<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::Proxy
 impl grpc_compio::client::Proxy
 pub fn grpc_compio::client::Proxy::basic_auth(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
@@ -1214,50 +1274,6 @@ pub fn grpc_compio::client::ProxyError::fmt(&self, &mut core::fmt::Formatter<'_>
 impl core::fmt::Display for grpc_compio::client::ProxyError
 pub fn grpc_compio::client::ProxyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio::client::ProxyError
-#[non_exhaustive] pub struct grpc_compio::client::ResolvedEndpoint
-pub grpc_compio::client::ResolvedEndpoint::addresses: alloc::vec::Vec<core::net::socket_addr::SocketAddr>
-pub grpc_compio::client::ResolvedEndpoint::attributes: grpc_compio::client::lb::Attributes
-pub grpc_compio::client::ResolvedEndpoint::hash_key: core::option::Option<alloc::rcs::rc::Rc<str>>
-pub grpc_compio::client::ResolvedEndpoint::path: alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
-pub grpc_compio::client::ResolvedEndpoint::weight: u32
-impl grpc_compio::client::ResolvedEndpoint
-pub fn grpc_compio::client::ResolvedEndpoint::new(impl core::iter::traits::collect::IntoIterator<Item = core::net::socket_addr::SocketAddr>) -> Self
-pub fn grpc_compio::client::ResolvedEndpoint::with_attribute<T: 'static>(self, T) -> Self
-pub fn grpc_compio::client::ResolvedEndpoint::with_hash_key(self, impl core::convert::Into<alloc::rcs::rc::Rc<str>>) -> Self
-pub fn grpc_compio::client::ResolvedEndpoint::with_path(self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::rcs::rc::Rc<str>>>) -> Self
-pub fn grpc_compio::client::ResolvedEndpoint::with_weight(self, u32) -> Self
-impl core::clone::Clone for grpc_compio::client::ResolvedEndpoint
-pub fn grpc_compio::client::ResolvedEndpoint::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::client::ResolvedEndpoint
-pub fn grpc_compio::client::ResolvedEndpoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::client::ResolverRegistry
-impl grpc_compio::client::ResolverRegistry
-pub fn grpc_compio::client::ResolverRegistry::build(&self, &str) -> core::result::Result<(grpc_compio::client::TargetUri, grpc_compio::client::Resolution), grpc_compio::transport::Error>
-pub fn grpc_compio::client::ResolverRegistry::has_scheme(&self, &str) -> bool
-pub fn grpc_compio::client::ResolverRegistry::new() -> Self
-pub fn grpc_compio::client::ResolverRegistry::register(&mut self, impl grpc_compio::client::ResolverBuilder)
-pub fn grpc_compio::client::ResolverRegistry::set_default_scheme(&mut self, &str) -> core::result::Result<(), grpc_compio::transport::Error>
-pub fn grpc_compio::client::ResolverRegistry::target(&self, &str) -> grpc_compio::client::TargetUri
-impl core::clone::Clone for grpc_compio::client::ResolverRegistry
-pub fn grpc_compio::client::ResolverRegistry::clone(&self) -> Self
-impl core::default::Default for grpc_compio::client::ResolverRegistry
-pub fn grpc_compio::client::ResolverRegistry::default() -> Self
-impl core::fmt::Debug for grpc_compio::client::ResolverRegistry
-pub fn grpc_compio::client::ResolverRegistry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct grpc_compio::client::ResolverUpdate
-pub grpc_compio::client::ResolverUpdate::config_selector: core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::ConfigSelector>>
-pub grpc_compio::client::ResolverUpdate::endpoints: alloc::vec::Vec<grpc_compio::client::ResolvedEndpoint>
-pub grpc_compio::client::ResolverUpdate::service_config: core::option::Option<alloc::string::String>
-impl grpc_compio::client::ResolverUpdate
-pub fn grpc_compio::client::ResolverUpdate::new(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::client::ResolvedEndpoint>) -> Self
-pub fn grpc_compio::client::ResolverUpdate::with_config_selector(self, alloc::rcs::rc::Rc<dyn grpc_compio::client::ConfigSelector>) -> Self
-pub fn grpc_compio::client::ResolverUpdate::with_service_config(self, impl core::convert::Into<alloc::string::String>) -> Self
-impl core::clone::Clone for grpc_compio::client::ResolverUpdate
-pub fn grpc_compio::client::ResolverUpdate::clone(&self) -> Self
-impl core::default::Default for grpc_compio::client::ResolverUpdate
-pub fn grpc_compio::client::ResolverUpdate::default() -> Self
-impl core::fmt::Debug for grpc_compio::client::ResolverUpdate
-pub fn grpc_compio::client::ResolverUpdate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct grpc_compio::client::RetryStats
 pub grpc_compio::client::RetryStats::hedges: u32
 pub grpc_compio::client::RetryStats::retries: u32
@@ -1274,32 +1290,6 @@ impl core::fmt::Debug for grpc_compio::client::RetryStats
 pub fn grpc_compio::client::RetryStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::client::RetryStats
 impl core::marker::StructuralPartialEq for grpc_compio::client::RetryStats
-pub struct grpc_compio::client::StaticResolver
-impl grpc_compio::client::StaticResolver
-pub fn grpc_compio::client::StaticResolver::new(impl core::iter::traits::collect::IntoIterator<Item = core::net::socket_addr::SocketAddr>) -> Self
-impl core::clone::Clone for grpc_compio::client::StaticResolver
-pub fn grpc_compio::client::StaticResolver::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::client::StaticResolver
-pub fn grpc_compio::client::StaticResolver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl grpc_compio::client::Resolver for grpc_compio::client::StaticResolver
-pub async fn grpc_compio::client::StaticResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
-pub fn grpc_compio::client::StaticResolver::resolve_now(&mut self)
-pub struct grpc_compio::client::TargetUri
-impl grpc_compio::client::TargetUri
-pub fn grpc_compio::client::TargetUri::authority(&self) -> &str
-pub fn grpc_compio::client::TargetUri::endpoint(&self) -> &str
-pub fn grpc_compio::client::TargetUri::parse(&str) -> core::option::Option<grpc_compio::client::TargetUri>
-pub fn grpc_compio::client::TargetUri::scheme(&self) -> &str
-impl core::clone::Clone for grpc_compio::client::TargetUri
-pub fn grpc_compio::client::TargetUri::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::client::TargetUri
-impl core::cmp::PartialEq for grpc_compio::client::TargetUri
-pub fn grpc_compio::client::TargetUri::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio::client::TargetUri
-pub fn grpc_compio::client::TargetUri::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::client::TargetUri
-pub fn grpc_compio::client::TargetUri::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for grpc_compio::client::TargetUri
 pub struct grpc_compio::client::TcpConnector
 impl grpc_compio::client::TcpConnector
 pub async fn grpc_compio::client::TcpConnector::dial(&self, &grpc_compio::client::DialTarget) -> core::io::error::Result<rt::TcpStream>
@@ -1317,20 +1307,12 @@ impl core::marker::Copy for grpc_compio::client::TcpConnector
 impl grpc_compio::client::Connector for grpc_compio::client::TcpConnector
 pub type grpc_compio::client::TcpConnector::Io = TcpStream
 pub async fn grpc_compio::client::TcpConnector::connect(&self, grpc_compio::client::DialTarget) -> core::io::error::Result<rt::TcpStream>
-pub const grpc_compio::client::DEFAULT_PORT: u16
-pub trait grpc_compio::client::CallFilter
-pub fn grpc_compio::client::CallFilter::on_end(&mut self, &grpc_compio::Status)
-pub fn grpc_compio::client::CallFilter::on_request_headers(&mut self, &mut grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status>
-pub fn grpc_compio::client::CallFilter::on_response_headers(&mut self, &mut grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status>
-pub fn grpc_compio::client::CallFilter::start(&mut self, &mut grpc_compio::client::FilterRequest<'_>) -> grpc_compio::client::FilterStart
 pub trait grpc_compio::client::CallTap: 'static
 pub fn grpc_compio::client::CallTap::on_half_close(&self)
 pub fn grpc_compio::client::CallTap::on_headers(&self, &grpc_compio::metadata::MetadataMap)
 pub fn grpc_compio::client::CallTap::on_message_received(&self, &[u8])
 pub fn grpc_compio::client::CallTap::on_message_sent(&self, &[u8])
 pub fn grpc_compio::client::CallTap::on_trailers(&self, &grpc_compio::metadata::MetadataMap)
-pub trait grpc_compio::client::ClientCallFilter: 'static
-pub fn grpc_compio::client::ClientCallFilter::new_call(&self, &str) -> alloc::boxed::Box<dyn grpc_compio::client::CallFilter>
 pub trait grpc_compio::client::ConfigSelector: 'static
 pub fn grpc_compio::client::ConfigSelector::select(&self, &str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<grpc_compio::client::CallConfig, grpc_compio::Status>
 impl grpc_compio::client::ConfigSelector for grpc_compio::client::service_config::ServiceConfig
@@ -1354,32 +1336,13 @@ impl<S: grpc_compio::client::GrpcService, I: grpc_compio::service::Interceptor> 
 pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio::channelz::TrackedChannel<S>
 pub async fn grpc_compio::channelz::TrackedChannel<S>::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
-pub trait grpc_compio::client::NameResolver: 'static
-pub fn grpc_compio::client::NameResolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<grpc_compio::client::ResolverUpdate, grpc_compio::Status>>
-pub fn grpc_compio::client::NameResolver::resolve_now(&mut self)
-impl<R: grpc_compio::client::Resolver> grpc_compio::client::NameResolver for R
-pub async fn R::next(&mut self) -> core::result::Result<grpc_compio::client::ResolverUpdate, grpc_compio::Status>
-pub fn R::resolve_now(&mut self)
-pub trait grpc_compio::client::Picker: 'static
-pub fn grpc_compio::client::Picker::pick(&self, &grpc_compio::client::PickInfo<'_>, &[grpc_compio::client::Backend]) -> usize
-pub trait grpc_compio::client::Resolver: 'static
-pub fn grpc_compio::client::Resolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>>
-pub fn grpc_compio::client::Resolver::resolve_now(&mut self)
-impl grpc_compio::client::Resolver for grpc_compio::client::BoxResolver
-pub fn grpc_compio::client::BoxResolver::next(&mut self) -> impl core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>>
-pub fn grpc_compio::client::BoxResolver::resolve_now(&mut self)
-impl grpc_compio::client::Resolver for grpc_compio::client::DnsResolver
-pub async fn grpc_compio::client::DnsResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
-pub fn grpc_compio::client::DnsResolver::resolve_now(&mut self)
-impl grpc_compio::client::Resolver for grpc_compio::client::ManualResolver
-pub async fn grpc_compio::client::ManualResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
-pub fn grpc_compio::client::ManualResolver::resolve_now(&mut self)
-impl grpc_compio::client::Resolver for grpc_compio::client::StaticResolver
-pub async fn grpc_compio::client::StaticResolver::next(&mut self) -> core::result::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>, grpc_compio::transport::Error>
-pub fn grpc_compio::client::StaticResolver::resolve_now(&mut self)
-pub trait grpc_compio::client::ResolverBuilder: 'static
-pub fn grpc_compio::client::ResolverBuilder::build(&self, &grpc_compio::client::TargetUri) -> core::result::Result<grpc_compio::client::Resolution, grpc_compio::transport::Error>
-pub fn grpc_compio::client::ResolverBuilder::scheme(&self) -> &str
+pub trait grpc_compio::client::RouteFilter: 'static
+pub fn grpc_compio::client::RouteFilter::new_call(&self, &str) -> alloc::boxed::Box<dyn grpc_compio::client::RouteFilterCall>
+pub trait grpc_compio::client::RouteFilterCall
+pub fn grpc_compio::client::RouteFilterCall::on_end(&mut self, &grpc_compio::Status)
+pub fn grpc_compio::client::RouteFilterCall::on_request_headers(&mut self, &mut grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status>
+pub fn grpc_compio::client::RouteFilterCall::on_response_headers(&mut self, &mut grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status>
+pub fn grpc_compio::client::RouteFilterCall::start(&mut self, &mut grpc_compio::client::FilterRequest<'_>) -> grpc_compio::client::FilterStart
 pub mod grpc_compio::codec
 #[non_exhaustive] pub enum grpc_compio::codec::CompressionEncoding
 pub grpc_compio::codec::CompressionEncoding::Deflate
@@ -1669,18 +1632,8 @@ pub fn grpc_compio::credentials::BearerToken::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::credentials::BearerToken
 pub fn grpc_compio::credentials::BearerToken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::credentials::CallCredentials for grpc_compio::credentials::BearerToken
-pub async fn grpc_compio::credentials::BearerToken::metadata(&self, &grpc_compio::credentials::CallInfo<'_>) -> core::result::Result<grpc_compio::metadata::MetadataMap, grpc_compio::Status>
+pub async fn grpc_compio::credentials::BearerToken::metadata(&self, &grpc_compio::credentials::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::MetadataMap, grpc_compio::Status>
 pub fn grpc_compio::credentials::BearerToken::requires_transport_security(&self) -> bool
-pub struct grpc_compio::credentials::CallInfo<'a>
-impl<'a> grpc_compio::credentials::CallInfo<'a>
-pub fn grpc_compio::credentials::CallInfo<'a>::method(&self) -> &'a str
-pub fn grpc_compio::credentials::CallInfo<'a>::security_level(&self) -> grpc_compio::credentials::SecurityLevel
-pub fn grpc_compio::credentials::CallInfo<'a>::service_url(&self) -> &'a str
-impl<'a> core::clone::Clone for grpc_compio::credentials::CallInfo<'a>
-pub fn grpc_compio::credentials::CallInfo<'a>::clone(&self) -> Self
-impl<'a> core::fmt::Debug for grpc_compio::credentials::CallInfo<'a>
-pub fn grpc_compio::credentials::CallInfo<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<'a> core::marker::Copy for grpc_compio::credentials::CallInfo<'a>
 pub struct grpc_compio::credentials::ChannelCredentials
 impl grpc_compio::credentials::ChannelCredentials
 pub fn grpc_compio::credentials::ChannelCredentials::insecure() -> Self
@@ -1705,11 +1658,21 @@ impl core::fmt::Display for grpc_compio::credentials::InvalidToken
 pub fn grpc_compio::credentials::InvalidToken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::credentials::InvalidToken
 impl core::marker::StructuralPartialEq for grpc_compio::credentials::InvalidToken
+pub struct grpc_compio::credentials::RequestInfo<'a>
+impl<'a> grpc_compio::credentials::RequestInfo<'a>
+pub fn grpc_compio::credentials::RequestInfo<'a>::method_name(&self) -> &'a str
+pub fn grpc_compio::credentials::RequestInfo<'a>::security_level(&self) -> grpc_compio::credentials::SecurityLevel
+pub fn grpc_compio::credentials::RequestInfo<'a>::service_url(&self) -> &'a str
+impl<'a> core::clone::Clone for grpc_compio::credentials::RequestInfo<'a>
+pub fn grpc_compio::credentials::RequestInfo<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for grpc_compio::credentials::RequestInfo<'a>
+pub fn grpc_compio::credentials::RequestInfo<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for grpc_compio::credentials::RequestInfo<'a>
 pub trait grpc_compio::credentials::CallCredentials: 'static
-pub fn grpc_compio::credentials::CallCredentials::metadata(&self, &grpc_compio::credentials::CallInfo<'_>) -> impl core::future::future::Future<Output = core::result::Result<grpc_compio::metadata::MetadataMap, grpc_compio::Status>>
+pub fn grpc_compio::credentials::CallCredentials::metadata(&self, &grpc_compio::credentials::RequestInfo<'_>) -> impl core::future::future::Future<Output = core::result::Result<grpc_compio::metadata::MetadataMap, grpc_compio::Status>>
 pub fn grpc_compio::credentials::CallCredentials::requires_transport_security(&self) -> bool
 impl grpc_compio::credentials::CallCredentials for grpc_compio::credentials::BearerToken
-pub async fn grpc_compio::credentials::BearerToken::metadata(&self, &grpc_compio::credentials::CallInfo<'_>) -> core::result::Result<grpc_compio::metadata::MetadataMap, grpc_compio::Status>
+pub async fn grpc_compio::credentials::BearerToken::metadata(&self, &grpc_compio::credentials::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::MetadataMap, grpc_compio::Status>
 pub fn grpc_compio::credentials::BearerToken::requires_transport_security(&self) -> bool
 pub mod grpc_compio::metadata
 pub mod grpc_compio::metadata::errors
@@ -2270,6 +2233,43 @@ pub fn grpc_compio::routing::jump_hash(u64, u32) -> u32
 pub const fn grpc_compio::routing::mix64(u64) -> u64
 pub type grpc_compio::routing::Job = alloc::boxed::Box<(dyn core::ops::function::FnOnce() + core::marker::Send + 'static)>
 pub mod grpc_compio::server
+#[non_exhaustive] pub enum grpc_compio::server::HandlerPanics
+pub grpc_compio::server::HandlerPanics::Answer
+pub grpc_compio::server::HandlerPanics::Propagate
+impl core::clone::Clone for grpc_compio::server::HandlerPanics
+pub fn grpc_compio::server::HandlerPanics::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::HandlerPanics
+impl core::cmp::PartialEq for grpc_compio::server::HandlerPanics
+pub fn grpc_compio::server::HandlerPanics::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::server::HandlerPanics
+pub fn grpc_compio::server::HandlerPanics::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::HandlerPanics
+pub fn grpc_compio::server::HandlerPanics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::HandlerPanics
+impl core::marker::StructuralPartialEq for grpc_compio::server::HandlerPanics
+pub struct grpc_compio::server::Accepted
+impl grpc_compio::server::Accepted
+pub fn grpc_compio::server::Accepted::from_std(std::net::tcp::TcpStream) -> core::io::error::Result<Self>
+pub fn grpc_compio::server::Accepted::new(impl tokio::io::async_read::AsyncRead + tokio::io::async_write::AsyncWrite + core::marker::Unpin + 'static) -> Self
+pub fn grpc_compio::server::Accepted::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::Accepted::with_local_addr(self, core::net::socket_addr::SocketAddr) -> Self
+pub fn grpc_compio::server::Accepted::with_remote_addr(self, core::net::socket_addr::SocketAddr) -> Self
+impl core::fmt::Debug for grpc_compio::server::Accepted
+pub fn grpc_compio::server::Accepted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::Admission
+impl grpc_compio::server::Admission
+pub fn grpc_compio::server::Admission::call_filter(self, alloc::rcs::rc::Rc<dyn grpc_compio::server::CallFilter>) -> Self
+pub fn grpc_compio::server::Admission::drain_on(self, &grpc_compio::server::Drain) -> Self
+pub fn grpc_compio::server::Admission::plaintext(self) -> Self
+pub fn grpc_compio::server::Admission::refuse() -> Self
+pub fn grpc_compio::server::Admission::serve() -> Self
+pub fn grpc_compio::server::Admission::tls(self, &grpc_compio::transport::ServerTransportSecurity) -> Self
+impl core::clone::Clone for grpc_compio::server::Admission
+pub fn grpc_compio::server::Admission::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Admission
+pub fn grpc_compio::server::Admission::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Admission
+pub fn grpc_compio::server::Admission::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Call
 pub grpc_compio::server::Call::requests: grpc_compio::server::Requests
 pub grpc_compio::server::Call::responses: grpc_compio::server::Responses
@@ -2282,7 +2282,7 @@ pub fn grpc_compio::server::Call::extensions_mut(&mut self) -> &mut http::extens
 pub fn grpc_compio::server::Call::headers(&self) -> &http::header::map::HeaderMap
 pub fn grpc_compio::server::Call::headers_mut(&mut self) -> &mut http::header::map::HeaderMap
 pub fn grpc_compio::server::Call::hook(&mut self, impl grpc_compio::service::CallHook)
-pub fn grpc_compio::server::Call::method(&self) -> &str
+pub fn grpc_compio::server::Call::path(&self) -> &str
 pub fn grpc_compio::server::Call::path_and_query(&self) -> &str
 pub fn grpc_compio::server::Call::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
 pub fn grpc_compio::server::Call::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
@@ -2290,6 +2290,27 @@ pub fn grpc_compio::server::Call::take_parts(&mut self) -> (http::header::map::H
 pub fn grpc_compio::server::Call::uri(&self) -> &http::uri::Uri
 impl core::fmt::Debug for grpc_compio::server::Call
 pub fn grpc_compio::server::Call::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::Drain(_)
+impl grpc_compio::server::Drain
+pub fn grpc_compio::server::Drain::fire(&self, core::option::Option<core::time::Duration>)
+pub fn grpc_compio::server::Drain::is_fired(&self) -> bool
+pub fn grpc_compio::server::Drain::new() -> Self
+impl core::clone::Clone for grpc_compio::server::Drain
+pub fn grpc_compio::server::Drain::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Drain
+pub fn grpc_compio::server::Drain::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Drain
+pub fn grpc_compio::server::Drain::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::ExternalAcceptor
+impl grpc_compio::server::ExternalAcceptor
+pub fn grpc_compio::server::ExternalAcceptor::hand_over(&self, impl core::convert::Into<grpc_compio::server::Accepted>) -> core::result::Result<(), grpc_compio::server::HandOverError>
+pub fn grpc_compio::server::ExternalAcceptor::is_closed(&self) -> bool
+impl core::clone::Clone for grpc_compio::server::ExternalAcceptor
+pub fn grpc_compio::server::ExternalAcceptor::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::ExternalAcceptor
+pub fn grpc_compio::server::ExternalAcceptor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for grpc_compio::server::ExternalAcceptor
+pub fn grpc_compio::server::ExternalAcceptor::drop(&mut self)
 pub struct grpc_compio::server::Grpc<C>
 impl<C: grpc_compio::codec::Codec> grpc_compio::server::Grpc<C>
 pub fn grpc_compio::server::Grpc<C>::accept_compressed(self, grpc_compio::codec::CompressionEncoding) -> Self
@@ -2303,6 +2324,87 @@ pub async fn grpc_compio::server::Grpc<C>::streaming<F, Fut, S>(&mut self, grpc_
 pub async fn grpc_compio::server::Grpc<C>::unary<F, Fut>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<<C as grpc_compio::codec::Codec>::Decode>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<<C as grpc_compio::codec::Codec>::Encode>, grpc_compio::Status>>
 impl<C: core::fmt::Debug> core::fmt::Debug for grpc_compio::server::Grpc<C>
 pub fn grpc_compio::server::Grpc<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::HandOverError
+impl grpc_compio::server::HandOverError
+pub fn grpc_compio::server::HandOverError::into_inner(self) -> grpc_compio::server::Accepted
+impl core::error::Error for grpc_compio::server::HandOverError
+impl core::fmt::Debug for grpc_compio::server::HandOverError
+pub fn grpc_compio::server::HandOverError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::server::HandOverError
+pub fn grpc_compio::server::HandOverError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::IncomingCall<'a>
+impl<'a> grpc_compio::server::IncomingCall<'a>
+pub fn grpc_compio::server::IncomingCall<'a>::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
+pub fn grpc_compio::server::IncomingCall<'a>::authority(&self) -> core::option::Option<&'a str>
+pub fn grpc_compio::server::IncomingCall<'a>::headers(&self) -> &'a http::header::map::HeaderMap
+pub fn grpc_compio::server::IncomingCall<'a>::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::IncomingCall<'a>::new(&'a http::request::Parts) -> Self
+pub fn grpc_compio::server::IncomingCall<'a>::path(&self) -> &'a str
+pub fn grpc_compio::server::IncomingCall<'a>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
+pub fn grpc_compio::server::IncomingCall<'a>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+impl<'a> core::clone::Clone for grpc_compio::server::IncomingCall<'a>
+pub fn grpc_compio::server::IncomingCall<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for grpc_compio::server::IncomingCall<'a>
+pub fn grpc_compio::server::IncomingCall<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for grpc_compio::server::IncomingCall<'a>
+pub struct grpc_compio::server::IncomingConnection
+impl grpc_compio::server::IncomingConnection
+pub fn grpc_compio::server::IncomingConnection::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::IncomingConnection::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+impl core::clone::Clone for grpc_compio::server::IncomingConnection
+pub fn grpc_compio::server::IncomingConnection::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::IncomingConnection
+pub fn grpc_compio::server::IncomingConnection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::IncomingConnection
+pub struct grpc_compio::server::Listener
+impl grpc_compio::server::Listener
+pub async fn grpc_compio::server::Listener::bind(core::net::socket_addr::SocketAddr, grpc_compio::server::ListenerOptions) -> core::io::error::Result<grpc_compio::server::Listener>
+pub async fn grpc_compio::server::Listener::bind_unix(impl core::convert::AsRef<std::path::Path>) -> core::io::error::Result<grpc_compio::server::Listener>
+pub fn grpc_compio::server::Listener::core_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::Listener::external() -> (grpc_compio::server::Listener, grpc_compio::server::ExternalAcceptor)
+pub fn grpc_compio::server::Listener::from_incoming<S, C>(S) -> grpc_compio::server::Listener where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::server::Accepted>
+pub fn grpc_compio::server::Listener::from_std(std::net::tcp::TcpListener) -> core::io::error::Result<grpc_compio::server::Listener>
+pub fn grpc_compio::server::Listener::in_process() -> (grpc_compio::server::Listener, grpc_compio::client::Endpoint)
+pub fn grpc_compio::server::Listener::local_addr(&self) -> core::io::error::Result<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::Listener::local_path(&self) -> core::option::Option<&std::path::Path>
+impl core::fmt::Debug for grpc_compio::server::Listener
+pub fn grpc_compio::server::Listener::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::ListenerOptions
+impl grpc_compio::server::ListenerOptions
+pub fn grpc_compio::server::ListenerOptions::configure(self, impl core::ops::function::FnOnce(&socket2::socket::Socket) -> core::io::error::Result<()> + 'static) -> Self
+pub fn grpc_compio::server::ListenerOptions::core_port(self, u16) -> Self
+pub fn grpc_compio::server::ListenerOptions::new() -> Self
+pub fn grpc_compio::server::ListenerOptions::reuse_port(self, bool) -> Self
+pub fn grpc_compio::server::ListenerOptions::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::server::ListenerOptions::tcp_nodelay(self, bool) -> Self
+impl core::default::Default for grpc_compio::server::ListenerOptions
+pub fn grpc_compio::server::ListenerOptions::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::ListenerOptions
+pub fn grpc_compio::server::ListenerOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::LoadShed
+impl grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::max_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::LoadShed::max_queued_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::LoadShed::new() -> Self
+pub fn grpc_compio::server::LoadShed::retry_pushback(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+impl core::clone::Clone for grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::LoadShed
+impl core::cmp::PartialEq for grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::LoadShed
+impl core::marker::StructuralPartialEq for grpc_compio::server::LoadShed
+pub struct grpc_compio::server::PerCoreServer
+impl grpc_compio::server::PerCoreServer
+pub fn grpc_compio::server::PerCoreServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
+pub fn grpc_compio::server::PerCoreServer::local_addr(&self) -> core::net::socket_addr::SocketAddr
+pub fn grpc_compio::server::PerCoreServer::shutdown(&self)
+impl core::fmt::Debug for grpc_compio::server::PerCoreServer
+pub fn grpc_compio::server::PerCoreServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Requests
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
@@ -2322,6 +2424,83 @@ pub fn grpc_compio::server::Responses::send_headers(&mut self)
 pub fn grpc_compio::server::Responses::set_metadata(&mut self, http::header::map::HeaderMap)
 impl core::fmt::Debug for grpc_compio::server::Responses
 pub fn grpc_compio::server::Responses::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::Router
+impl grpc_compio::server::Router
+pub fn grpc_compio::server::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
+pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
+pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
+pub fn grpc_compio::server::Router::layer(self, impl grpc_compio::service::Layer) -> Self
+pub async fn grpc_compio::server::Router::serve(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_with_incoming<S, C>(self, S) -> core::result::Result<(), grpc_compio::transport::Error> where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::server::Accepted>
+pub async fn grpc_compio::server::Router::serve_with_incoming_shutdown<S, C>(self, S, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error> where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::server::Accepted>
+pub async fn grpc_compio::server::Router::serve_with_listener(self, grpc_compio::server::Listener, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_with_shutdown(self, core::net::socket_addr::SocketAddr, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+impl grpc_compio::server::Router
+pub async fn grpc_compio::server::Router::serve_http3(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_http3_with_shutdown(self, core::net::socket_addr::SocketAddr, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_http3_with_socket(self, std::net::udp::UdpSocket, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_with_http3(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_with_http3_and_shutdown(self, core::net::socket_addr::SocketAddr, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_with_http3_listeners(self, grpc_compio::server::Listener, std::net::udp::UdpSocket, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+impl core::fmt::Debug for grpc_compio::server::Router
+pub fn grpc_compio::server::Router::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::Server
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
+pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
+pub fn grpc_compio::server::Server::builder() -> Self
+pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
+pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
+pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
+pub fn grpc_compio::server::Server::handshake_timeout(self, core::time::Duration) -> Self
+pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
+pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_min_time(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, bool) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, core::time::Duration) -> Self
+pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Layer) -> Self
+pub fn grpc_compio::server::Server::load_shed(self, grpc_compio::server::LoadShed) -> Self
+pub fn grpc_compio::server::Server::local_credentials(self) -> Self
+pub fn grpc_compio::server::Server::max_concurrent_streams(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::max_connection_age(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::max_connection_idle(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::max_queued_calls_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
+pub fn grpc_compio::server::Server::timeout(self, core::time::Duration) -> Self
+pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::core_group(self, &grpc_compio::routing::CoreGroup, grpc_compio::routing::CoreId) -> Self
+pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::option::Option<u64> + 'static) -> Self
+pub fn grpc_compio::server::Server::tap(self, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status> + 'static) -> Self
+impl core::clone::Clone for grpc_compio::server::Server
+pub fn grpc_compio::server::Server::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Server
+pub fn grpc_compio::server::Server::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Server
+pub fn grpc_compio::server::Server::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub trait grpc_compio::server::CallFilter: 'static
+pub fn grpc_compio::server::CallFilter::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
+impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status> + 'static> grpc_compio::server::CallFilter for F
+pub fn F::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
+pub trait grpc_compio::server::ConnectionGate: 'static
+pub fn grpc_compio::server::ConnectionGate::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
+impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission + 'static> grpc_compio::server::ConnectionGate for F
+pub fn F::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
 pub trait grpc_compio::server::NamedService
 pub const grpc_compio::server::NamedService::NAME: &'static str
 impl<S: grpc_compio::server::NamedService, I> grpc_compio::server::NamedService for grpc_compio::service::InterceptedService<S, I>
@@ -2337,6 +2516,8 @@ pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) ->
 impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::server::serve_per_core<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::CoreId) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::server::serve_per_core_with<F, Fut>(usize, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::CoreId) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::server::Router, grpc_compio::server::Listener)>>
 pub mod grpc_compio::service
 #[non_exhaustive] pub enum grpc_compio::service::CallType
 pub grpc_compio::service::CallType::BidiStreaming
@@ -2378,8 +2559,8 @@ pub fn grpc_compio::service::CallInfo<'a>::authority(&self) -> core::option::Opt
 pub fn grpc_compio::service::CallInfo<'a>::call_type(&self) -> core::option::Option<grpc_compio::service::CallType>
 pub fn grpc_compio::service::CallInfo<'a>::deadline(&self) -> core::option::Option<std::time::Instant>
 pub fn grpc_compio::service::CallInfo<'a>::metadata(&self) -> &'a grpc_compio::metadata::MetadataMap
-pub fn grpc_compio::service::CallInfo<'a>::method(&self) -> &'a str
-pub fn grpc_compio::service::CallInfo<'a>::peer(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::service::CallInfo<'a>::path(&self) -> &'a str
+pub fn grpc_compio::service::CallInfo<'a>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 impl<'a> core::fmt::Debug for grpc_compio::service::CallInfo<'a>
 pub fn grpc_compio::service::CallInfo<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::service::ClientNext<'a>
@@ -2473,6 +2654,292 @@ pub use grpc_compio::transport::AsyncWrite
 pub use grpc_compio::transport::CertificateDer
 pub use grpc_compio::transport::ReadBuf
 pub use grpc_compio::transport::rustls
+pub mod grpc_compio::transport::server
+#[non_exhaustive] pub enum grpc_compio::transport::server::HandlerPanics
+pub grpc_compio::transport::server::HandlerPanics::Answer
+pub grpc_compio::transport::server::HandlerPanics::Propagate
+impl core::clone::Clone for grpc_compio::server::HandlerPanics
+pub fn grpc_compio::server::HandlerPanics::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::HandlerPanics
+impl core::cmp::PartialEq for grpc_compio::server::HandlerPanics
+pub fn grpc_compio::server::HandlerPanics::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::server::HandlerPanics
+pub fn grpc_compio::server::HandlerPanics::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::HandlerPanics
+pub fn grpc_compio::server::HandlerPanics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::HandlerPanics
+impl core::marker::StructuralPartialEq for grpc_compio::server::HandlerPanics
+pub struct grpc_compio::transport::server::Accepted
+impl grpc_compio::server::Accepted
+pub fn grpc_compio::server::Accepted::from_std(std::net::tcp::TcpStream) -> core::io::error::Result<Self>
+pub fn grpc_compio::server::Accepted::new(impl tokio::io::async_read::AsyncRead + tokio::io::async_write::AsyncWrite + core::marker::Unpin + 'static) -> Self
+pub fn grpc_compio::server::Accepted::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::Accepted::with_local_addr(self, core::net::socket_addr::SocketAddr) -> Self
+pub fn grpc_compio::server::Accepted::with_remote_addr(self, core::net::socket_addr::SocketAddr) -> Self
+impl core::fmt::Debug for grpc_compio::server::Accepted
+pub fn grpc_compio::server::Accepted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::Admission
+impl grpc_compio::server::Admission
+pub fn grpc_compio::server::Admission::call_filter(self, alloc::rcs::rc::Rc<dyn grpc_compio::server::CallFilter>) -> Self
+pub fn grpc_compio::server::Admission::drain_on(self, &grpc_compio::server::Drain) -> Self
+pub fn grpc_compio::server::Admission::plaintext(self) -> Self
+pub fn grpc_compio::server::Admission::refuse() -> Self
+pub fn grpc_compio::server::Admission::serve() -> Self
+pub fn grpc_compio::server::Admission::tls(self, &grpc_compio::transport::ServerTransportSecurity) -> Self
+impl core::clone::Clone for grpc_compio::server::Admission
+pub fn grpc_compio::server::Admission::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Admission
+pub fn grpc_compio::server::Admission::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Admission
+pub fn grpc_compio::server::Admission::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::Call
+pub grpc_compio::transport::server::Call::requests: grpc_compio::server::Requests
+pub grpc_compio::transport::server::Call::responses: grpc_compio::server::Responses
+impl grpc_compio::server::Call
+pub fn grpc_compio::server::Call::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
+pub fn grpc_compio::server::Call::authority(&self) -> core::option::Option<&str>
+pub fn grpc_compio::server::Call::call_type(&self) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::server::Call::deadline(&self) -> core::option::Option<std::time::Instant>
+pub fn grpc_compio::server::Call::extensions_mut(&mut self) -> &mut http::extensions::Extensions
+pub fn grpc_compio::server::Call::headers(&self) -> &http::header::map::HeaderMap
+pub fn grpc_compio::server::Call::headers_mut(&mut self) -> &mut http::header::map::HeaderMap
+pub fn grpc_compio::server::Call::hook(&mut self, impl grpc_compio::service::CallHook)
+pub fn grpc_compio::server::Call::path(&self) -> &str
+pub fn grpc_compio::server::Call::path_and_query(&self) -> &str
+pub fn grpc_compio::server::Call::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
+pub fn grpc_compio::server::Call::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::Call::take_parts(&mut self) -> (http::header::map::HeaderMap, http::extensions::Extensions)
+pub fn grpc_compio::server::Call::uri(&self) -> &http::uri::Uri
+impl core::fmt::Debug for grpc_compio::server::Call
+pub fn grpc_compio::server::Call::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::Drain(_)
+impl grpc_compio::server::Drain
+pub fn grpc_compio::server::Drain::fire(&self, core::option::Option<core::time::Duration>)
+pub fn grpc_compio::server::Drain::is_fired(&self) -> bool
+pub fn grpc_compio::server::Drain::new() -> Self
+impl core::clone::Clone for grpc_compio::server::Drain
+pub fn grpc_compio::server::Drain::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Drain
+pub fn grpc_compio::server::Drain::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Drain
+pub fn grpc_compio::server::Drain::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::ExternalAcceptor
+impl grpc_compio::server::ExternalAcceptor
+pub fn grpc_compio::server::ExternalAcceptor::hand_over(&self, impl core::convert::Into<grpc_compio::server::Accepted>) -> core::result::Result<(), grpc_compio::server::HandOverError>
+pub fn grpc_compio::server::ExternalAcceptor::is_closed(&self) -> bool
+impl core::clone::Clone for grpc_compio::server::ExternalAcceptor
+pub fn grpc_compio::server::ExternalAcceptor::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::ExternalAcceptor
+pub fn grpc_compio::server::ExternalAcceptor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for grpc_compio::server::ExternalAcceptor
+pub fn grpc_compio::server::ExternalAcceptor::drop(&mut self)
+pub struct grpc_compio::transport::server::Grpc<C>
+impl<C: grpc_compio::codec::Codec> grpc_compio::server::Grpc<C>
+pub fn grpc_compio::server::Grpc<C>::accept_compressed(self, grpc_compio::codec::CompressionEncoding) -> Self
+pub fn grpc_compio::server::Grpc<C>::apply_compression_config(self, grpc_compio::codec::EnabledCompressionEncodings, grpc_compio::codec::EnabledCompressionEncodings) -> Self
+pub fn grpc_compio::server::Grpc<C>::apply_max_message_size_config(self, core::option::Option<usize>, core::option::Option<usize>) -> Self
+pub async fn grpc_compio::server::Grpc<C>::client_streaming<F, Fut>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<grpc_compio::codec::Streaming<<C as grpc_compio::codec::Codec>::Decode>>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<<C as grpc_compio::codec::Codec>::Encode>, grpc_compio::Status>>
+pub fn grpc_compio::server::Grpc<C>::new(C) -> Self
+pub fn grpc_compio::server::Grpc<C>::send_compressed(self, grpc_compio::codec::CompressionEncoding) -> Self
+pub async fn grpc_compio::server::Grpc<C>::server_streaming<F, Fut, S>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<<C as grpc_compio::codec::Codec>::Decode>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<S>, grpc_compio::Status>>, S: futures_core::stream::Stream, <S as futures_core::stream::Stream>::Item: grpc_compio::codec::ResponseItem<<C as grpc_compio::codec::Codec>::Encode>
+pub async fn grpc_compio::server::Grpc<C>::streaming<F, Fut, S>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<grpc_compio::codec::Streaming<<C as grpc_compio::codec::Codec>::Decode>>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<S>, grpc_compio::Status>>, S: futures_core::stream::Stream, <S as futures_core::stream::Stream>::Item: grpc_compio::codec::ResponseItem<<C as grpc_compio::codec::Codec>::Encode>
+pub async fn grpc_compio::server::Grpc<C>::unary<F, Fut>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<<C as grpc_compio::codec::Codec>::Decode>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<<C as grpc_compio::codec::Codec>::Encode>, grpc_compio::Status>>
+impl<C: core::fmt::Debug> core::fmt::Debug for grpc_compio::server::Grpc<C>
+pub fn grpc_compio::server::Grpc<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::HandOverError
+impl grpc_compio::server::HandOverError
+pub fn grpc_compio::server::HandOverError::into_inner(self) -> grpc_compio::server::Accepted
+impl core::error::Error for grpc_compio::server::HandOverError
+impl core::fmt::Debug for grpc_compio::server::HandOverError
+pub fn grpc_compio::server::HandOverError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::server::HandOverError
+pub fn grpc_compio::server::HandOverError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::IncomingCall<'a>
+impl<'a> grpc_compio::server::IncomingCall<'a>
+pub fn grpc_compio::server::IncomingCall<'a>::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
+pub fn grpc_compio::server::IncomingCall<'a>::authority(&self) -> core::option::Option<&'a str>
+pub fn grpc_compio::server::IncomingCall<'a>::headers(&self) -> &'a http::header::map::HeaderMap
+pub fn grpc_compio::server::IncomingCall<'a>::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::IncomingCall<'a>::new(&'a http::request::Parts) -> Self
+pub fn grpc_compio::server::IncomingCall<'a>::path(&self) -> &'a str
+pub fn grpc_compio::server::IncomingCall<'a>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
+pub fn grpc_compio::server::IncomingCall<'a>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+impl<'a> core::clone::Clone for grpc_compio::server::IncomingCall<'a>
+pub fn grpc_compio::server::IncomingCall<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for grpc_compio::server::IncomingCall<'a>
+pub fn grpc_compio::server::IncomingCall<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for grpc_compio::server::IncomingCall<'a>
+pub struct grpc_compio::transport::server::IncomingConnection
+impl grpc_compio::server::IncomingConnection
+pub fn grpc_compio::server::IncomingConnection::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::IncomingConnection::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+impl core::clone::Clone for grpc_compio::server::IncomingConnection
+pub fn grpc_compio::server::IncomingConnection::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::IncomingConnection
+pub fn grpc_compio::server::IncomingConnection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::IncomingConnection
+pub struct grpc_compio::transport::server::Listener
+impl grpc_compio::server::Listener
+pub async fn grpc_compio::server::Listener::bind(core::net::socket_addr::SocketAddr, grpc_compio::server::ListenerOptions) -> core::io::error::Result<grpc_compio::server::Listener>
+pub async fn grpc_compio::server::Listener::bind_unix(impl core::convert::AsRef<std::path::Path>) -> core::io::error::Result<grpc_compio::server::Listener>
+pub fn grpc_compio::server::Listener::core_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::Listener::external() -> (grpc_compio::server::Listener, grpc_compio::server::ExternalAcceptor)
+pub fn grpc_compio::server::Listener::from_incoming<S, C>(S) -> grpc_compio::server::Listener where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::server::Accepted>
+pub fn grpc_compio::server::Listener::from_std(std::net::tcp::TcpListener) -> core::io::error::Result<grpc_compio::server::Listener>
+pub fn grpc_compio::server::Listener::in_process() -> (grpc_compio::server::Listener, grpc_compio::client::Endpoint)
+pub fn grpc_compio::server::Listener::local_addr(&self) -> core::io::error::Result<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::Listener::local_path(&self) -> core::option::Option<&std::path::Path>
+impl core::fmt::Debug for grpc_compio::server::Listener
+pub fn grpc_compio::server::Listener::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::ListenerOptions
+impl grpc_compio::server::ListenerOptions
+pub fn grpc_compio::server::ListenerOptions::configure(self, impl core::ops::function::FnOnce(&socket2::socket::Socket) -> core::io::error::Result<()> + 'static) -> Self
+pub fn grpc_compio::server::ListenerOptions::core_port(self, u16) -> Self
+pub fn grpc_compio::server::ListenerOptions::new() -> Self
+pub fn grpc_compio::server::ListenerOptions::reuse_port(self, bool) -> Self
+pub fn grpc_compio::server::ListenerOptions::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::server::ListenerOptions::tcp_nodelay(self, bool) -> Self
+impl core::default::Default for grpc_compio::server::ListenerOptions
+pub fn grpc_compio::server::ListenerOptions::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::ListenerOptions
+pub fn grpc_compio::server::ListenerOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::LoadShed
+impl grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::max_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::LoadShed::max_queued_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::LoadShed::new() -> Self
+pub fn grpc_compio::server::LoadShed::retry_pushback(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+impl core::clone::Clone for grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::LoadShed
+impl core::cmp::PartialEq for grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::LoadShed
+pub fn grpc_compio::server::LoadShed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::LoadShed
+impl core::marker::StructuralPartialEq for grpc_compio::server::LoadShed
+pub struct grpc_compio::transport::server::PerCoreServer
+impl grpc_compio::server::PerCoreServer
+pub fn grpc_compio::server::PerCoreServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
+pub fn grpc_compio::server::PerCoreServer::local_addr(&self) -> core::net::socket_addr::SocketAddr
+pub fn grpc_compio::server::PerCoreServer::shutdown(&self)
+impl core::fmt::Debug for grpc_compio::server::PerCoreServer
+pub fn grpc_compio::server::PerCoreServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::Requests
+impl grpc_compio::server::Requests
+pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
+impl grpc_compio::server::Requests
+pub fn grpc_compio::server::Requests::last_message_compressed(&self) -> bool
+pub async fn grpc_compio::server::Requests::next(&mut self) -> core::result::Result<core::option::Option<bytes::bytes::Bytes>, grpc_compio::Status>
+pub fn grpc_compio::server::Requests::set_encoding(&mut self, core::option::Option<grpc_compio::codec::CompressionEncoding>)
+pub fn grpc_compio::server::Requests::set_max_message_size(&mut self, usize)
+pub async fn grpc_compio::server::Requests::single(&mut self) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status>
+impl core::fmt::Debug for grpc_compio::server::Requests
+pub fn grpc_compio::server::Requests::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::Responses
+impl grpc_compio::server::Responses
+pub async fn grpc_compio::server::Responses::send(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
+pub async fn grpc_compio::server::Responses::send_compressed(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
+pub fn grpc_compio::server::Responses::send_headers(&mut self)
+pub fn grpc_compio::server::Responses::set_metadata(&mut self, http::header::map::HeaderMap)
+impl core::fmt::Debug for grpc_compio::server::Responses
+pub fn grpc_compio::server::Responses::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::Router
+impl grpc_compio::server::Router
+pub fn grpc_compio::server::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
+pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
+pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
+pub fn grpc_compio::server::Router::layer(self, impl grpc_compio::service::Layer) -> Self
+pub async fn grpc_compio::server::Router::serve(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_with_incoming<S, C>(self, S) -> core::result::Result<(), grpc_compio::transport::Error> where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::server::Accepted>
+pub async fn grpc_compio::server::Router::serve_with_incoming_shutdown<S, C>(self, S, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error> where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::server::Accepted>
+pub async fn grpc_compio::server::Router::serve_with_listener(self, grpc_compio::server::Listener, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_with_shutdown(self, core::net::socket_addr::SocketAddr, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+impl grpc_compio::server::Router
+pub async fn grpc_compio::server::Router::serve_http3(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_http3_with_shutdown(self, core::net::socket_addr::SocketAddr, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_http3_with_socket(self, std::net::udp::UdpSocket, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_with_http3(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_with_http3_and_shutdown(self, core::net::socket_addr::SocketAddr, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+pub async fn grpc_compio::server::Router::serve_with_http3_listeners(self, grpc_compio::server::Listener, std::net::udp::UdpSocket, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
+impl core::fmt::Debug for grpc_compio::server::Router
+pub fn grpc_compio::server::Router::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::Server
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
+pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
+pub fn grpc_compio::server::Server::builder() -> Self
+pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
+pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
+pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
+pub fn grpc_compio::server::Server::handshake_timeout(self, core::time::Duration) -> Self
+pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
+pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_min_time(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, bool) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, core::time::Duration) -> Self
+pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Layer) -> Self
+pub fn grpc_compio::server::Server::load_shed(self, grpc_compio::server::LoadShed) -> Self
+pub fn grpc_compio::server::Server::local_credentials(self) -> Self
+pub fn grpc_compio::server::Server::max_concurrent_streams(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::max_connection_age(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::max_connection_idle(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::max_queued_calls_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
+pub fn grpc_compio::server::Server::timeout(self, core::time::Duration) -> Self
+pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::core_group(self, &grpc_compio::routing::CoreGroup, grpc_compio::routing::CoreId) -> Self
+pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::option::Option<u64> + 'static) -> Self
+pub fn grpc_compio::server::Server::tap(self, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status> + 'static) -> Self
+impl core::clone::Clone for grpc_compio::server::Server
+pub fn grpc_compio::server::Server::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Server
+pub fn grpc_compio::server::Server::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Server
+pub fn grpc_compio::server::Server::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub trait grpc_compio::transport::server::CallFilter: 'static
+pub fn grpc_compio::transport::server::CallFilter::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
+impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status> + 'static> grpc_compio::server::CallFilter for F
+pub fn F::check(&self, &grpc_compio::server::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
+pub trait grpc_compio::transport::server::ConnectionGate: 'static
+pub fn grpc_compio::transport::server::ConnectionGate::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
+impl<F: core::ops::function::Fn(&grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission + 'static> grpc_compio::server::ConnectionGate for F
+pub fn F::admit(&self, &grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission
+pub trait grpc_compio::transport::server::NamedService
+pub const grpc_compio::transport::server::NamedService::NAME: &'static str
+impl<S: grpc_compio::server::NamedService, I> grpc_compio::server::NamedService for grpc_compio::service::InterceptedService<S, I>
+pub const grpc_compio::service::InterceptedService<S, I>::NAME: &'static str
+impl<S: grpc_compio::server::NamedService, L> grpc_compio::server::NamedService for grpc_compio::service::Layered<S, L>
+pub const grpc_compio::service::Layered<S, L>::NAME: &'static str
+pub trait grpc_compio::transport::server::Service: 'static
+pub fn grpc_compio::transport::server::Service::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
+pub fn grpc_compio::transport::server::Service::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc_compio::server::Service for grpc_compio::service::InterceptedService<S, I>
+pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, grpc_compio::server::Call) -> grpc_compio::Status
+pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
+pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
+pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::transport::server::serve_per_core<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::CoreId) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::transport::server::serve_per_core_with<F, Fut>(usize, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::CoreId) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::server::Router, grpc_compio::server::Listener)>>
 #[non_exhaustive] pub enum grpc_compio::transport::Error
 pub grpc_compio::transport::Error::Accept(core::io::error::Error)
 pub grpc_compio::transport::Error::Bind
@@ -2490,43 +2957,6 @@ impl core::fmt::Debug for grpc_compio::transport::Error
 pub fn grpc_compio::transport::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for grpc_compio::transport::Error
 pub fn grpc_compio::transport::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub enum grpc_compio::transport::HandlerPanics
-pub grpc_compio::transport::HandlerPanics::Answer
-pub grpc_compio::transport::HandlerPanics::Propagate
-impl core::clone::Clone for grpc_compio::transport::HandlerPanics
-pub fn grpc_compio::transport::HandlerPanics::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::transport::HandlerPanics
-impl core::cmp::PartialEq for grpc_compio::transport::HandlerPanics
-pub fn grpc_compio::transport::HandlerPanics::eq(&self, &Self) -> bool
-impl core::default::Default for grpc_compio::transport::HandlerPanics
-pub fn grpc_compio::transport::HandlerPanics::default() -> Self
-impl core::fmt::Debug for grpc_compio::transport::HandlerPanics
-pub fn grpc_compio::transport::HandlerPanics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::transport::HandlerPanics
-impl core::marker::StructuralPartialEq for grpc_compio::transport::HandlerPanics
-pub struct grpc_compio::transport::Accepted
-impl grpc_compio::transport::Accepted
-pub fn grpc_compio::transport::Accepted::from_std(std::net::tcp::TcpStream) -> core::io::error::Result<Self>
-pub fn grpc_compio::transport::Accepted::new(impl tokio::io::async_read::AsyncRead + tokio::io::async_write::AsyncWrite + core::marker::Unpin + 'static) -> Self
-pub fn grpc_compio::transport::Accepted::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
-pub fn grpc_compio::transport::Accepted::with_local_addr(self, core::net::socket_addr::SocketAddr) -> Self
-pub fn grpc_compio::transport::Accepted::with_remote_addr(self, core::net::socket_addr::SocketAddr) -> Self
-impl core::fmt::Debug for grpc_compio::transport::Accepted
-pub fn grpc_compio::transport::Accepted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::Admission
-impl grpc_compio::transport::Admission
-pub fn grpc_compio::transport::Admission::call_filter(self, alloc::rcs::rc::Rc<dyn grpc_compio::transport::CallFilter>) -> Self
-pub fn grpc_compio::transport::Admission::drain_on(self, &grpc_compio::transport::Drain) -> Self
-pub fn grpc_compio::transport::Admission::plaintext(self) -> Self
-pub fn grpc_compio::transport::Admission::refuse() -> Self
-pub fn grpc_compio::transport::Admission::serve() -> Self
-pub fn grpc_compio::transport::Admission::tls(self, &grpc_compio::transport::ServerTransportSecurity) -> Self
-impl core::clone::Clone for grpc_compio::transport::Admission
-pub fn grpc_compio::transport::Admission::clone(&self) -> Self
-impl core::default::Default for grpc_compio::transport::Admission
-pub fn grpc_compio::transport::Admission::default() -> Self
-impl core::fmt::Debug for grpc_compio::transport::Admission
-pub fn grpc_compio::transport::Admission::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::Certificate
 impl grpc_compio::transport::Certificate
 pub fn grpc_compio::transport::Certificate::from_pem(impl core::convert::AsRef<[u8]>) -> Self
@@ -2546,18 +2976,18 @@ pub fn grpc_compio::transport::CertificateStore::material(&self) -> alloc::rcs::
 pub struct grpc_compio::transport::Channel
 impl grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::balance_list(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::client::Endpoint>) -> Self
-pub fn grpc_compio::client::Channel::balance_with(grpc_compio::client::Endpoint, impl grpc_compio::client::NameResolver, grpc_compio::client::Policy) -> Self
-pub fn grpc_compio::client::Channel::balanced(grpc_compio::client::Endpoint, impl grpc_compio::client::NameResolver) -> grpc_compio::client::Balanced
+pub fn grpc_compio::client::Channel::balance_with(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver, grpc_compio::client::lb::Policy) -> Self
+pub fn grpc_compio::client::Channel::balanced(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver) -> grpc_compio::client::Balanced
 pub fn grpc_compio::client::Channel::close(&self)
 pub fn grpc_compio::client::Channel::from_endpoint(grpc_compio::client::Endpoint) -> Self
 pub fn grpc_compio::client::Channel::from_target(&str) -> core::result::Result<Self, grpc_compio::transport::Error>
-pub fn grpc_compio::client::Channel::from_target_with(&str, &grpc_compio::client::ResolverRegistry, grpc_compio::client::Policy, impl core::ops::function::FnOnce(grpc_compio::client::Endpoint) -> grpc_compio::client::Endpoint) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::client::Channel::from_target_with(&str, &grpc_compio::client::resolver::ResolverRegistry, grpc_compio::client::lb::Policy, impl core::ops::function::FnOnce(grpc_compio::client::Endpoint) -> grpc_compio::client::Endpoint) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Channel::is_connected(&self) -> bool
 pub async fn grpc_compio::client::Channel::ready(&self) -> core::result::Result<(), grpc_compio::Status>
 pub fn grpc_compio::client::Channel::set_config_selector(&self, impl grpc_compio::client::ConfigSelector)
 pub fn grpc_compio::client::Channel::shutdown(&self)
-pub fn grpc_compio::client::Channel::state(&self, bool) -> grpc_compio::channelz::ConnectivityState
-pub async fn grpc_compio::client::Channel::wait_for_state_change(&self, grpc_compio::channelz::ConnectivityState) -> grpc_compio::channelz::ConnectivityState
+pub fn grpc_compio::client::Channel::state(&self, bool) -> grpc_compio::ConnectivityState
+pub async fn grpc_compio::client::Channel::wait_for_state_change(&self, grpc_compio::ConnectivityState) -> grpc_compio::ConnectivityState
 impl grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::layer(self, impl grpc_compio::service::ClientLayer) -> Self
 impl core::clone::Clone for grpc_compio::client::Channel
@@ -2597,42 +3027,9 @@ impl<S> tokio::io::async_write::AsyncWrite for grpc_compio::transport::CompioIo<
 pub fn grpc_compio::transport::CompioIo<S>::poll_flush(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::io::error::Result<()>>
 pub fn grpc_compio::transport::CompioIo<S>::poll_shutdown(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::io::error::Result<()>>
 pub fn grpc_compio::transport::CompioIo<S>::poll_write(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>, &[u8]) -> core::task::poll::Poll<core::io::error::Result<usize>>
-pub struct grpc_compio::transport::CoreIndex(pub usize)
-impl core::clone::Clone for grpc_compio::transport::CoreIndex
-pub fn grpc_compio::transport::CoreIndex::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::transport::CoreIndex
-impl core::cmp::PartialEq for grpc_compio::transport::CoreIndex
-pub fn grpc_compio::transport::CoreIndex::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio::transport::CoreIndex
-pub fn grpc_compio::transport::CoreIndex::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::hash::Hash for grpc_compio::transport::CoreIndex
-pub fn grpc_compio::transport::CoreIndex::hash<__H: core::hash::Hasher>(&self, &mut __H)
-impl core::marker::Copy for grpc_compio::transport::CoreIndex
-impl core::marker::StructuralPartialEq for grpc_compio::transport::CoreIndex
-pub struct grpc_compio::transport::DialTarget
-impl grpc_compio::client::DialTarget
-pub fn grpc_compio::client::DialTarget::addresses(&self) -> &[core::net::socket_addr::SocketAddr]
-pub fn grpc_compio::client::DialTarget::host(&self) -> &str
-pub fn grpc_compio::client::DialTarget::port(&self) -> u16
-pub fn grpc_compio::client::DialTarget::uri(&self) -> &http::uri::Uri
-impl core::clone::Clone for grpc_compio::client::DialTarget
-pub fn grpc_compio::client::DialTarget::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::client::DialTarget
-pub fn grpc_compio::client::DialTarget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::Drain(_)
-impl grpc_compio::transport::Drain
-pub fn grpc_compio::transport::Drain::fire(&self, core::option::Option<core::time::Duration>)
-pub fn grpc_compio::transport::Drain::is_fired(&self) -> bool
-pub fn grpc_compio::transport::Drain::new() -> Self
-impl core::clone::Clone for grpc_compio::transport::Drain
-pub fn grpc_compio::transport::Drain::clone(&self) -> Self
-impl core::default::Default for grpc_compio::transport::Drain
-pub fn grpc_compio::transport::Drain::default() -> Self
-impl core::fmt::Debug for grpc_compio::transport::Drain
-pub fn grpc_compio::transport::Drain::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::Endpoint
 impl grpc_compio::client::Endpoint
-pub const grpc_compio::client::Endpoint::MAX_CONNECTIONS: usize
+pub const grpc_compio::client::Endpoint::MAX_CONNECTIONS_PER_ADDRESS: usize
 pub fn grpc_compio::client::Endpoint::authority(self, http::uri::authority::Authority) -> Self
 pub fn grpc_compio::client::Endpoint::call_credentials<C>(self, C) -> Self where C: grpc_compio::credentials::CallCredentials + core::clone::Clone + core::marker::Send + core::marker::Sync
 pub fn grpc_compio::client::Endpoint::call_credentials_with<C, F>(self, F) -> Self where C: grpc_compio::credentials::CallCredentials, F: core::ops::function::Fn() -> C + core::marker::Send + core::marker::Sync + 'static
@@ -2661,7 +3058,7 @@ pub fn grpc_compio::client::Endpoint::initial_connection_window_size(self, impl 
 pub fn grpc_compio::client::Endpoint::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::keep_alive_timeout(self, core::time::Duration) -> Self
 pub fn grpc_compio::client::Endpoint::keep_alive_while_idle(self, bool) -> Self
-pub fn grpc_compio::client::Endpoint::max_connections(self, usize) -> Self
+pub fn grpc_compio::client::Endpoint::max_connections_per_address(self, usize) -> Self
 pub fn grpc_compio::client::Endpoint::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::no_proxy(self) -> Self
 pub fn grpc_compio::client::Endpoint::proxy(self, grpc_compio::client::Proxy) -> Self
@@ -2687,24 +3084,6 @@ pub type grpc_compio::client::Endpoint::Error = grpc_compio::transport::Error
 pub fn grpc_compio::client::Endpoint::try_from(http::uri::Uri) -> core::result::Result<Self, grpc_compio::transport::Error>
 impl core::fmt::Debug for grpc_compio::client::Endpoint
 pub fn grpc_compio::client::Endpoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::ExternalAcceptor
-impl grpc_compio::transport::ExternalAcceptor
-pub fn grpc_compio::transport::ExternalAcceptor::hand_over(&self, impl core::convert::Into<grpc_compio::transport::Accepted>) -> core::result::Result<(), grpc_compio::transport::HandOverError>
-pub fn grpc_compio::transport::ExternalAcceptor::is_closed(&self) -> bool
-impl core::clone::Clone for grpc_compio::transport::ExternalAcceptor
-pub fn grpc_compio::transport::ExternalAcceptor::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::transport::ExternalAcceptor
-pub fn grpc_compio::transport::ExternalAcceptor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::ops::drop::Drop for grpc_compio::transport::ExternalAcceptor
-pub fn grpc_compio::transport::ExternalAcceptor::drop(&mut self)
-pub struct grpc_compio::transport::HandOverError
-impl grpc_compio::transport::HandOverError
-pub fn grpc_compio::transport::HandOverError::into_inner(self) -> grpc_compio::transport::Accepted
-impl core::error::Error for grpc_compio::transport::HandOverError
-impl core::fmt::Debug for grpc_compio::transport::HandOverError
-pub fn grpc_compio::transport::HandOverError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for grpc_compio::transport::HandOverError
-pub fn grpc_compio::transport::HandOverError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::Identity
 impl grpc_compio::transport::Identity
 pub fn grpc_compio::transport::Identity::from_pem(impl core::convert::AsRef<[u8]>, impl core::convert::AsRef<[u8]>) -> Self
@@ -2712,30 +3091,6 @@ impl core::clone::Clone for grpc_compio::transport::Identity
 pub fn grpc_compio::transport::Identity::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::transport::Identity
 pub fn grpc_compio::transport::Identity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::IncomingCall<'a>
-impl<'a> grpc_compio::transport::IncomingCall<'a>
-pub fn grpc_compio::transport::IncomingCall<'a>::auth_info(&self) -> core::option::Option<grpc_compio::credentials::AuthInfo>
-pub fn grpc_compio::transport::IncomingCall<'a>::authority(&self) -> core::option::Option<&'a str>
-pub fn grpc_compio::transport::IncomingCall<'a>::headers(&self) -> &'a http::header::map::HeaderMap
-pub fn grpc_compio::transport::IncomingCall<'a>::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
-pub fn grpc_compio::transport::IncomingCall<'a>::new(&'a http::request::Parts) -> Self
-pub fn grpc_compio::transport::IncomingCall<'a>::path(&self) -> &'a str
-pub fn grpc_compio::transport::IncomingCall<'a>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
-pub fn grpc_compio::transport::IncomingCall<'a>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
-impl<'a> core::clone::Clone for grpc_compio::transport::IncomingCall<'a>
-pub fn grpc_compio::transport::IncomingCall<'a>::clone(&self) -> Self
-impl<'a> core::fmt::Debug for grpc_compio::transport::IncomingCall<'a>
-pub fn grpc_compio::transport::IncomingCall<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<'a> core::marker::Copy for grpc_compio::transport::IncomingCall<'a>
-pub struct grpc_compio::transport::IncomingConnection
-impl grpc_compio::transport::IncomingConnection
-pub fn grpc_compio::transport::IncomingConnection::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
-pub fn grpc_compio::transport::IncomingConnection::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
-impl core::clone::Clone for grpc_compio::transport::IncomingConnection
-pub fn grpc_compio::transport::IncomingConnection::clone(&self) -> Self
-impl core::fmt::Debug for grpc_compio::transport::IncomingConnection
-pub fn grpc_compio::transport::IncomingConnection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::transport::IncomingConnection
 pub struct grpc_compio::transport::KeyMaterial
 impl grpc_compio::transport::KeyMaterial
 pub fn grpc_compio::transport::KeyMaterial::check(&self) -> core::result::Result<(), grpc_compio::transport::Error>
@@ -2750,48 +3105,6 @@ impl core::default::Default for grpc_compio::transport::KeyMaterial
 pub fn grpc_compio::transport::KeyMaterial::default() -> Self
 impl core::fmt::Debug for grpc_compio::transport::KeyMaterial
 pub fn grpc_compio::transport::KeyMaterial::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::Listener
-impl grpc_compio::transport::Listener
-pub async fn grpc_compio::transport::Listener::bind(core::net::socket_addr::SocketAddr, grpc_compio::transport::ListenerOptions) -> core::io::error::Result<grpc_compio::transport::Listener>
-pub async fn grpc_compio::transport::Listener::bind_unix(impl core::convert::AsRef<std::path::Path>) -> core::io::error::Result<grpc_compio::transport::Listener>
-pub fn grpc_compio::transport::Listener::core_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
-pub fn grpc_compio::transport::Listener::external() -> (grpc_compio::transport::Listener, grpc_compio::transport::ExternalAcceptor)
-pub fn grpc_compio::transport::Listener::from_incoming<S, C>(S) -> grpc_compio::transport::Listener where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::transport::Accepted>
-pub fn grpc_compio::transport::Listener::from_std(std::net::tcp::TcpListener) -> core::io::error::Result<grpc_compio::transport::Listener>
-pub fn grpc_compio::transport::Listener::in_process() -> (grpc_compio::transport::Listener, grpc_compio::client::Endpoint)
-pub fn grpc_compio::transport::Listener::local_addr(&self) -> core::io::error::Result<core::net::socket_addr::SocketAddr>
-pub fn grpc_compio::transport::Listener::local_path(&self) -> core::option::Option<&std::path::Path>
-impl core::fmt::Debug for grpc_compio::transport::Listener
-pub fn grpc_compio::transport::Listener::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::ListenerOptions
-impl grpc_compio::transport::ListenerOptions
-pub fn grpc_compio::transport::ListenerOptions::configure(self, impl core::ops::function::FnOnce(&socket2::socket::Socket) -> core::io::error::Result<()> + 'static) -> Self
-pub fn grpc_compio::transport::ListenerOptions::core_port(self, u16) -> Self
-pub fn grpc_compio::transport::ListenerOptions::new() -> Self
-pub fn grpc_compio::transport::ListenerOptions::reuse_port(self, bool) -> Self
-pub fn grpc_compio::transport::ListenerOptions::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
-pub fn grpc_compio::transport::ListenerOptions::tcp_nodelay(self, bool) -> Self
-impl core::default::Default for grpc_compio::transport::ListenerOptions
-pub fn grpc_compio::transport::ListenerOptions::default() -> Self
-impl core::fmt::Debug for grpc_compio::transport::ListenerOptions
-pub fn grpc_compio::transport::ListenerOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::LoadShed
-impl grpc_compio::transport::LoadShed
-pub fn grpc_compio::transport::LoadShed::max_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
-pub fn grpc_compio::transport::LoadShed::max_queued_calls(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
-pub fn grpc_compio::transport::LoadShed::new() -> Self
-pub fn grpc_compio::transport::LoadShed::retry_pushback(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
-impl core::clone::Clone for grpc_compio::transport::LoadShed
-pub fn grpc_compio::transport::LoadShed::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::transport::LoadShed
-impl core::cmp::PartialEq for grpc_compio::transport::LoadShed
-pub fn grpc_compio::transport::LoadShed::eq(&self, &Self) -> bool
-impl core::default::Default for grpc_compio::transport::LoadShed
-pub fn grpc_compio::transport::LoadShed::default() -> Self
-impl core::fmt::Debug for grpc_compio::transport::LoadShed
-pub fn grpc_compio::transport::LoadShed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::transport::LoadShed
-impl core::marker::StructuralPartialEq for grpc_compio::transport::LoadShed
 pub struct grpc_compio::transport::PemFileWatcher
 impl grpc_compio::transport::PemFileWatcher
 pub const grpc_compio::transport::PemFileWatcher::DEFAULT_REFRESH_INTERVAL: core::time::Duration
@@ -2812,33 +3125,6 @@ impl core::clone::Clone for grpc_compio::transport::PemFileWatcherBuilder
 pub fn grpc_compio::transport::PemFileWatcherBuilder::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::transport::PemFileWatcherBuilder
 pub fn grpc_compio::transport::PemFileWatcherBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::PerCoreServer
-impl grpc_compio::transport::PerCoreServer
-pub fn grpc_compio::transport::PerCoreServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
-pub fn grpc_compio::transport::PerCoreServer::local_addr(&self) -> core::net::socket_addr::SocketAddr
-pub fn grpc_compio::transport::PerCoreServer::shutdown(&self)
-impl core::fmt::Debug for grpc_compio::transport::PerCoreServer
-pub fn grpc_compio::transport::PerCoreServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio::transport::Router
-impl grpc_compio::transport::Router
-pub fn grpc_compio::transport::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
-pub fn grpc_compio::transport::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
-pub fn grpc_compio::transport::Router::fallback(self, impl grpc_compio::server::Service) -> Self
-pub fn grpc_compio::transport::Router::layer(self, impl grpc_compio::service::Layer) -> Self
-pub async fn grpc_compio::transport::Router::serve(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
-pub async fn grpc_compio::transport::Router::serve_with_incoming<S, C>(self, S) -> core::result::Result<(), grpc_compio::transport::Error> where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::transport::Accepted>
-pub async fn grpc_compio::transport::Router::serve_with_incoming_shutdown<S, C>(self, S, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error> where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::transport::Accepted>
-pub async fn grpc_compio::transport::Router::serve_with_listener(self, grpc_compio::transport::Listener, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
-pub async fn grpc_compio::transport::Router::serve_with_shutdown(self, core::net::socket_addr::SocketAddr, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
-impl grpc_compio::transport::Router
-pub async fn grpc_compio::transport::Router::serve_http3(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
-pub async fn grpc_compio::transport::Router::serve_http3_with_shutdown(self, core::net::socket_addr::SocketAddr, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
-pub async fn grpc_compio::transport::Router::serve_http3_with_socket(self, std::net::udp::UdpSocket, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
-pub async fn grpc_compio::transport::Router::serve_with_http3(self, core::net::socket_addr::SocketAddr) -> core::result::Result<(), grpc_compio::transport::Error>
-pub async fn grpc_compio::transport::Router::serve_with_http3_and_shutdown(self, core::net::socket_addr::SocketAddr, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
-pub async fn grpc_compio::transport::Router::serve_with_http3_listeners(self, grpc_compio::transport::Listener, std::net::udp::UdpSocket, impl core::future::future::Future<Output = ()>) -> core::result::Result<(), grpc_compio::transport::Error>
-impl core::fmt::Debug for grpc_compio::transport::Router
-pub fn grpc_compio::transport::Router::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::SanMatchers(_)
 impl grpc_compio::transport::SanMatchers
 pub fn grpc_compio::transport::SanMatchers::new(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::authz::StringMatch>) -> Self
@@ -2851,54 +3137,54 @@ pub fn grpc_compio::transport::SanMatchers::fmt(&self, &mut core::fmt::Formatter
 impl grpc_compio::transport::ServerNameCheck for grpc_compio::transport::SanMatchers
 pub fn grpc_compio::transport::SanMatchers::check(&self, &grpc_compio::transport::SubjectAltNames) -> bool
 pub struct grpc_compio::transport::Server
-impl grpc_compio::transport::Server
-pub fn grpc_compio::transport::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::transport::Router
-pub fn grpc_compio::transport::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::transport::Router
-pub fn grpc_compio::transport::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
-pub fn grpc_compio::transport::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
-pub fn grpc_compio::transport::Server::builder() -> Self
-pub fn grpc_compio::transport::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
-pub fn grpc_compio::transport::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
-pub fn grpc_compio::transport::Server::connection_gate(self, impl grpc_compio::transport::ConnectionGate) -> Self
-pub fn grpc_compio::transport::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::transport::Router
-pub fn grpc_compio::transport::Server::handler_panics(self, grpc_compio::transport::HandlerPanics) -> Self
-pub fn grpc_compio::transport::Server::handshake_timeout(self, core::time::Duration) -> Self
-pub fn grpc_compio::transport::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
-pub fn grpc_compio::transport::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::transport::Server::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::transport::Server::http2_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
-pub fn grpc_compio::transport::Server::http2_keepalive_min_time(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
-pub fn grpc_compio::transport::Server::http2_keepalive_permit_without_stream(self, bool) -> Self
-pub fn grpc_compio::transport::Server::http2_keepalive_timeout(self, core::time::Duration) -> Self
-pub fn grpc_compio::transport::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::transport::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::transport::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::transport::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::transport::Server::layer(self, impl grpc_compio::service::Layer) -> Self
-pub fn grpc_compio::transport::Server::load_shed(self, grpc_compio::transport::LoadShed) -> Self
-pub fn grpc_compio::transport::Server::local_credentials(self) -> Self
-pub fn grpc_compio::transport::Server::max_concurrent_streams(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::transport::Server::max_connection_age(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
-pub fn grpc_compio::transport::Server::max_connection_age_grace(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
-pub fn grpc_compio::transport::Server::max_connection_idle(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
-pub fn grpc_compio::transport::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
-pub fn grpc_compio::transport::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
-pub fn grpc_compio::transport::Server::max_queued_calls_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
-pub fn grpc_compio::transport::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
-pub fn grpc_compio::transport::Server::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
-pub fn grpc_compio::transport::Server::tcp_nodelay(self, bool) -> Self
-pub fn grpc_compio::transport::Server::timeout(self, core::time::Duration) -> Self
-pub fn grpc_compio::transport::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
-impl grpc_compio::transport::Server
-pub fn grpc_compio::transport::Server::core_group(self, &grpc_compio::routing::CoreGroup, grpc_compio::routing::CoreId) -> Self
-pub fn grpc_compio::transport::Server::route_by(self, impl grpc_compio::routing::Placement, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::option::Option<u64> + 'static) -> Self
-pub fn grpc_compio::transport::Server::tap(self, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status> + 'static) -> Self
-impl core::clone::Clone for grpc_compio::transport::Server
-pub fn grpc_compio::transport::Server::clone(&self) -> Self
-impl core::default::Default for grpc_compio::transport::Server
-pub fn grpc_compio::transport::Server::default() -> Self
-impl core::fmt::Debug for grpc_compio::transport::Server
-pub fn grpc_compio::transport::Server::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
+pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
+pub fn grpc_compio::server::Server::builder() -> Self
+pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
+pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
+pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
+pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
+pub fn grpc_compio::server::Server::handshake_timeout(self, core::time::Duration) -> Self
+pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
+pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_min_time(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_permit_without_stream(self, bool) -> Self
+pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, core::time::Duration) -> Self
+pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::initial_stream_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::layer(self, impl grpc_compio::service::Layer) -> Self
+pub fn grpc_compio::server::Server::load_shed(self, grpc_compio::server::LoadShed) -> Self
+pub fn grpc_compio::server::Server::local_credentials(self) -> Self
+pub fn grpc_compio::server::Server::max_concurrent_streams(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::max_connection_age(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::max_connection_idle(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::max_queued_calls_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
+pub fn grpc_compio::server::Server::timeout(self, core::time::Duration) -> Self
+pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::core_group(self, &grpc_compio::routing::CoreGroup, grpc_compio::routing::CoreId) -> Self
+pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::option::Option<u64> + 'static) -> Self
+pub fn grpc_compio::server::Server::tap(self, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status> + 'static) -> Self
+impl core::clone::Clone for grpc_compio::server::Server
+pub fn grpc_compio::server::Server::clone(&self) -> Self
+impl core::default::Default for grpc_compio::server::Server
+pub fn grpc_compio::server::Server::default() -> Self
+impl core::fmt::Debug for grpc_compio::server::Server
+pub fn grpc_compio::server::Server::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::ServerTlsConfig
 impl grpc_compio::transport::ServerTlsConfig
 pub fn grpc_compio::transport::ServerTlsConfig::certificate_provider(self, alloc::rcs::arc::Arc<dyn grpc_compio::transport::CertificateProvider>) -> Self
@@ -2939,23 +3225,6 @@ pub fn grpc_compio::transport::SubjectAltNames::default() -> Self
 impl core::fmt::Debug for grpc_compio::transport::SubjectAltNames
 pub fn grpc_compio::transport::SubjectAltNames::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio::transport::SubjectAltNames
-pub struct grpc_compio::transport::TcpConnector
-impl grpc_compio::client::TcpConnector
-pub async fn grpc_compio::client::TcpConnector::dial(&self, &grpc_compio::client::DialTarget) -> core::io::error::Result<rt::TcpStream>
-pub async fn grpc_compio::client::TcpConnector::dial_any(&self, &[core::net::socket_addr::SocketAddr]) -> core::io::error::Result<rt::TcpStream>
-pub fn grpc_compio::client::TcpConnector::new() -> Self
-pub fn grpc_compio::client::TcpConnector::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
-pub fn grpc_compio::client::TcpConnector::tcp_nodelay(self, bool) -> Self
-impl core::clone::Clone for grpc_compio::client::TcpConnector
-pub fn grpc_compio::client::TcpConnector::clone(&self) -> Self
-impl core::default::Default for grpc_compio::client::TcpConnector
-pub fn grpc_compio::client::TcpConnector::default() -> Self
-impl core::fmt::Debug for grpc_compio::client::TcpConnector
-pub fn grpc_compio::client::TcpConnector::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::client::TcpConnector
-impl grpc_compio::client::Connector for grpc_compio::client::TcpConnector
-pub type grpc_compio::client::TcpConnector::Io = TcpStream
-pub async fn grpc_compio::client::TcpConnector::connect(&self, grpc_compio::client::DialTarget) -> core::io::error::Result<rt::TcpStream>
 pub struct grpc_compio::transport::TcpKeepalive
 impl grpc_compio::transport::TcpKeepalive
 pub fn grpc_compio::transport::TcpKeepalive::interval(self, core::time::Duration) -> Self
@@ -2977,37 +3246,18 @@ impl core::clone::Clone for grpc_compio::transport::TransportSecurity
 pub fn grpc_compio::transport::TransportSecurity::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::transport::TransportSecurity
 pub fn grpc_compio::transport::TransportSecurity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub trait grpc_compio::transport::CallFilter: 'static
-pub fn grpc_compio::transport::CallFilter::check(&self, &grpc_compio::transport::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
-impl<F: core::ops::function::Fn(&grpc_compio::transport::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status> + 'static> grpc_compio::transport::CallFilter for F
-pub fn F::check(&self, &grpc_compio::transport::IncomingCall<'_>) -> core::result::Result<(), grpc_compio::Status>
 pub trait grpc_compio::transport::CertificateProvider: core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::transport::CertificateProvider::material(&self) -> alloc::rcs::arc::Arc<grpc_compio::transport::KeyMaterial>
 impl grpc_compio::transport::CertificateProvider for grpc_compio::transport::CertificateStore
 pub fn grpc_compio::transport::CertificateStore::material(&self) -> alloc::rcs::arc::Arc<grpc_compio::transport::KeyMaterial>
 impl grpc_compio::transport::CertificateProvider for grpc_compio::transport::PemFileWatcher
 pub fn grpc_compio::transport::PemFileWatcher::material(&self) -> alloc::rcs::arc::Arc<grpc_compio::transport::KeyMaterial>
-pub trait grpc_compio::transport::ConnectionGate: 'static
-pub fn grpc_compio::transport::ConnectionGate::admit(&self, &grpc_compio::transport::IncomingConnection) -> grpc_compio::transport::Admission
-impl<F: core::ops::function::Fn(&grpc_compio::transport::IncomingConnection) -> grpc_compio::transport::Admission + 'static> grpc_compio::transport::ConnectionGate for F
-pub fn F::admit(&self, &grpc_compio::transport::IncomingConnection) -> grpc_compio::transport::Admission
-pub trait grpc_compio::transport::Connector: 'static
-pub type grpc_compio::transport::Connector::Io: tokio::io::async_read::AsyncRead + tokio::io::async_write::AsyncWrite + core::marker::Unpin + 'static
-pub fn grpc_compio::transport::Connector::connect(&self, grpc_compio::client::DialTarget) -> impl core::future::future::Future<Output = core::io::error::Result<Self::Io>>
-impl grpc_compio::client::Connector for grpc_compio::client::TcpConnector
-pub type grpc_compio::client::TcpConnector::Io = TcpStream
-pub async fn grpc_compio::client::TcpConnector::connect(&self, grpc_compio::client::DialTarget) -> core::io::error::Result<rt::TcpStream>
-impl<F, Fut, I> grpc_compio::client::Connector for F where F: core::ops::function::Fn(grpc_compio::client::DialTarget) -> Fut + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<I>>, I: tokio::io::async_read::AsyncRead + tokio::io::async_write::AsyncWrite + core::marker::Unpin + 'static
-pub type F::Io = I
-pub fn F::connect(&self, grpc_compio::client::DialTarget) -> impl core::future::future::Future<Output = core::io::error::Result<I>>
 pub trait grpc_compio::transport::ServerNameCheck: core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::transport::ServerNameCheck::check(&self, &grpc_compio::transport::SubjectAltNames) -> bool
 impl grpc_compio::transport::ServerNameCheck for grpc_compio::transport::SanMatchers
 pub fn grpc_compio::transport::SanMatchers::check(&self, &grpc_compio::transport::SubjectAltNames) -> bool
 impl<F: core::ops::function::Fn(&grpc_compio::transport::SubjectAltNames) -> bool + core::marker::Send + core::marker::Sync + 'static> grpc_compio::transport::ServerNameCheck for F
 pub fn F::check(&self, &grpc_compio::transport::SubjectAltNames) -> bool
-pub fn grpc_compio::transport::serve_per_core<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::transport::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::transport::CoreIndex) -> grpc_compio::transport::Router + core::marker::Send + core::marker::Sync + 'static
-pub fn grpc_compio::transport::serve_per_core_with<F, Fut>(usize, F) -> core::result::Result<grpc_compio::transport::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::transport::CoreIndex) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::io::error::Result<(grpc_compio::transport::Router, grpc_compio::transport::Listener)>>
 pub macro grpc_compio::include_proto!
 pub enum grpc_compio::Code
 pub grpc_compio::Code::Aborted = 10
@@ -3048,6 +3298,25 @@ impl core::hash::Hash for grpc_compio::Code
 pub fn grpc_compio::Code::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::Copy for grpc_compio::Code
 impl core::marker::StructuralPartialEq for grpc_compio::Code
+#[non_exhaustive] pub enum grpc_compio::ConnectivityState
+pub grpc_compio::ConnectivityState::Connecting
+pub grpc_compio::ConnectivityState::Idle
+pub grpc_compio::ConnectivityState::Ready
+pub grpc_compio::ConnectivityState::Shutdown
+pub grpc_compio::ConnectivityState::TransientFailure
+impl core::clone::Clone for grpc_compio::ConnectivityState
+pub fn grpc_compio::ConnectivityState::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::ConnectivityState
+impl core::cmp::PartialEq for grpc_compio::ConnectivityState
+pub fn grpc_compio::ConnectivityState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::ConnectivityState
+pub fn grpc_compio::ConnectivityState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::ConnectivityState
+pub fn grpc_compio::ConnectivityState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio::ConnectivityState
+pub fn grpc_compio::ConnectivityState::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio::ConnectivityState
+impl core::marker::StructuralPartialEq for grpc_compio::ConnectivityState
 pub struct grpc_compio::CancellationHandle
 impl grpc_compio::CancellationHandle
 pub fn grpc_compio::CancellationHandle::cancel(self)

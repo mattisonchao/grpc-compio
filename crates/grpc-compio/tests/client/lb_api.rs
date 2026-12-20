@@ -17,14 +17,14 @@ use std::task::{Poll, Waker};
 use std::time::Instant;
 
 use common::Trigger;
+use grpc_compio::client::lb::Policy;
 use grpc_compio::client::lb::{
     BuildContext, ConfigErrors, EndpointId, EndpointPicker, EndpointShardingConfig, LbConfig,
     LoadBalancer, Locality, Output, PickArgs, PickResult, Picked, PolicyBuilder, PolicyWaker,
     Registry, RequestHash, SubchannelState, Update,
 };
-use grpc_compio::client::{
-    Channel, Endpoint, Grpc as Client, NameResolver, Policy, ResolvedEndpoint, ResolverUpdate,
-};
+use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};

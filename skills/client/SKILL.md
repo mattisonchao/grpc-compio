@@ -77,7 +77,9 @@ request.set_authority("tenant-a.example.com".parse()?); // this call only
 ## Balancing and resolvers
 
 ```rust
-use grpc_compio::client::{Channel, DnsResolver, Endpoint, Policy, StaticResolver};
+use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::client::lb::Policy;
+use grpc_compio::client::resolver::{DnsResolver, StaticResolver};
 
 // Fixed endpoints, round_robin:
 let a = Channel::balance_list([
@@ -102,7 +104,7 @@ let c = Channel::balance_with(template, StaticResolver::new(addrs), Policy::Roun
 A `Picker` sees the call's path and metadata and the ready `Backend`s (each with `uri()` and `address()`), and returns an index; it runs on the call path, so it takes `&self` (keep state in a `Cell`). For every other policy gRPC's service config can name (ring hash, weighted round robin, least request, priority, ...), and for writing a whole policy of your own, connect side included, see [load-balancing](../load-balancing/SKILL.md).
 
 ```rust
-use grpc_compio::client::{Backend, PickInfo, Picker, Policy};
+use grpc_compio::client::lb::{Backend, PickInfo, Picker, Policy};
 
 struct ByShard;
 impl Picker for ByShard {

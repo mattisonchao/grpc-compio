@@ -14,8 +14,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::Trigger;
+use grpc_compio::client::lb::Policy;
+use grpc_compio::client::resolver::StaticResolver;
 use grpc_compio::client::service_config::ServiceConfig;
-use grpc_compio::client::{Channel, Endpoint, Grpc as Client, Policy, StaticResolver};
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
 use grpc_compio::rt;

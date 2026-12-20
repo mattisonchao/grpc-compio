@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use grpc_compio::client::{DnsResolver, Resolver, StaticResolver};
+use grpc_compio::client::resolver::{DnsResolver, Resolver, StaticResolver};
 use grpc_compio::rt;
 
 #[test]

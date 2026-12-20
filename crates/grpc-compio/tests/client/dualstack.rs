@@ -15,9 +15,8 @@ use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use common::Trigger;
-use grpc_compio::client::{
-    Channel, Endpoint, Grpc as Client, NameResolver, ResolvedEndpoint, ResolverUpdate,
-};
+use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, Listener, ListenerOptions, NamedService, Server, Service};

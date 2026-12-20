@@ -6,9 +6,9 @@
 use crate::common;
 
 use common::*;
-use grpc_compio::client::{
-    Channel, Endpoint, Grpc as Client, GrpcService, Policy, ResolverRegistry,
-};
+use grpc_compio::client::lb::Policy;
+use grpc_compio::client::resolver::ResolverRegistry;
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client, GrpcService};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
 use grpc_compio::server::Server;

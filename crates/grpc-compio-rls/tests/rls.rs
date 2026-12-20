@@ -352,10 +352,10 @@ fn expired_answers_are_looked_up_again() {
 
 // --- The rls_experimental policy --------------------------------------------
 
+use grpc_compio::client::lb::Policy;
 use grpc_compio::client::lb::Registry;
-use grpc_compio::client::{
-    Channel, Endpoint, NameResolver, Policy, ResolvedEndpoint, ResolverUpdate,
-};
+use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
+use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio_rls::{RlsPolicy, TargetSubscriber};
 
 /// Hands out one update, then nothing more.

@@ -1,4 +1,10 @@
 //! Name resolution: where the servers behind a balanced channel are.
+//!
+//! A [`Resolver`] (or the simpler [`NameResolver`]) reports the
+//! [`ResolvedEndpoint`]s a channel balances across, in [`ResolverUpdate`]s.
+//! [`StaticResolver`], [`DnsResolver`] and [`ManualResolver`] are built in.
+//! A channel target names its resolver by scheme ([`TargetUri`]); the
+//! [`ResolverRegistry`] maps schemes to [`ResolverBuilder`]s.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -10,6 +16,9 @@ use std::time::{Duration, Instant};
 
 use super::config_selector::ConfigSelector;
 use super::lb::Attributes;
+pub use super::registry::{
+    BoxResolver, DEFAULT_PORT, Resolution, ResolverBuilder, ResolverRegistry, TargetUri,
+};
 use crate::transport::Error;
 use crate::{Status, rt};
 
@@ -49,7 +58,7 @@ pub trait Resolver: 'static {
 /// A fixed list of addresses.
 ///
 /// ```
-/// # use grpc_compio::client::StaticResolver;
+/// # use grpc_compio::client::resolver::StaticResolver;
 /// let resolver = StaticResolver::new([
 ///     "10.0.0.1:50051".parse().unwrap(),
 ///     "10.0.0.2:50051".parse().unwrap(),
@@ -87,7 +96,7 @@ impl Resolver for StaticResolver {
 /// turns periodic lookups on.
 ///
 /// ```
-/// # use grpc_compio::client::DnsResolver;
+/// # use grpc_compio::client::resolver::DnsResolver;
 /// let resolver = DnsResolver::new("my-service.default.svc", 50051);
 /// ```
 #[derive(Debug, Clone)]
@@ -206,7 +215,9 @@ impl Resolver for DnsResolver {
 /// that made it.
 ///
 /// ```
-/// # use grpc_compio::client::{Channel, Endpoint, ManualResolver, Policy};
+/// # use grpc_compio::client::{Channel, Endpoint};
+/// # use grpc_compio::client::lb::Policy;
+/// # use grpc_compio::client::resolver::ManualResolver;
 /// let resolver = ManualResolver::new();
 /// let channel = Channel::balance_with(
 ///     Endpoint::from_static("http://my-service:50051"),

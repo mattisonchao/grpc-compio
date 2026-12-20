@@ -14,10 +14,9 @@ use std::time::Duration;
 
 use common::{Refusing, Trigger};
 use grpc_compio::ConnectivityState;
-use grpc_compio::client::{
-    Backend, Channel, Endpoint, Grpc as Client, ManualResolver, PickInfo, Picker, Policy,
-    StaticResolver,
-};
+use grpc_compio::client::lb::{Backend, PickInfo, Picker, Policy};
+use grpc_compio::client::resolver::{ManualResolver, StaticResolver};
+use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::MetadataValue;
 use grpc_compio::rt;
@@ -583,7 +582,7 @@ fn a_custom_picker_chooses_the_backend() {
 mod sim {
     use std::net::IpAddr;
 
-    use grpc_compio::client::DnsResolver;
+    use grpc_compio::client::resolver::DnsResolver;
     use grpc_compio::rt::sim::net::register_host;
 
     use super::*;

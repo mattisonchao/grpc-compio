@@ -10,7 +10,9 @@ A balanced channel gets **endpoints** from its resolver; its **policy** decides 
 ## Choosing a policy
 
 ```rust
-use grpc_compio::client::{Channel, DnsResolver, Endpoint, Policy};
+use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::client::lb::Policy;
+use grpc_compio::client::resolver::DnsResolver;
 
 let policy = Policy::from_json(
     r#"[{"least_request_experimental": {"choiceCount": 3}}, {"round_robin": {}}]"#,

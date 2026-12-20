@@ -16,15 +16,11 @@ use grpc_compio::Response as _;
 use grpc_compio::Status as _;
 use grpc_compio::TimeoutExpired as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::Backend as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::Channel as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ClientStream as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::CoreAwareChannel as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::DnsResolver as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::Endpoint as _;
 #[cfg(feature = "client")]
@@ -32,17 +28,21 @@ use grpc_compio::client::Grpc as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::GrpcService as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::ManualResolver as _;
+use grpc_compio::client::lb::Backend as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::PickInfo as _;
+use grpc_compio::client::lb::PickInfo as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::Picker as _;
+use grpc_compio::client::lb::Picker as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::Policy as _;
+use grpc_compio::client::lb::Policy as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::Resolver as _;
+use grpc_compio::client::resolver::DnsResolver as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::StaticResolver as _;
+use grpc_compio::client::resolver::ManualResolver as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::resolver::Resolver as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::resolver::StaticResolver as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::service_config::HedgingDecision as _;
 #[cfg(feature = "client")]
@@ -268,14 +268,6 @@ use grpc_compio::client::CallEvent as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::CallTap as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::ConfiguredPolicy as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::NameResolver as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::ResolvedEndpoint as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::ResolverUpdate as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::lb::Attributes as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::BuildContext as _;
@@ -289,6 +281,8 @@ use grpc_compio::client::lb::CallTracker as _;
 use grpc_compio::client::lb::ChildManager as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::ConfigErrors as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::lb::ConfiguredPolicy as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::EndpointId as _;
 #[cfg(feature = "client")]
@@ -337,6 +331,12 @@ use grpc_compio::client::lb::Update as _;
 use grpc_compio::client::lb::config_of as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::lb::fixed_picker as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::resolver::NameResolver as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::resolver::ResolvedEndpoint as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::resolver::ResolverUpdate as _;
 
 // Used by the code grpc-compio-build generates (hidden from the docs, but
 // generated code names these paths).
@@ -354,13 +354,9 @@ use grpc_compio::authz::Principal as _;
 use grpc_compio::authz::Rule as _;
 use grpc_compio::authz::StringMatch as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::BoxResolver as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::CallConfig as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ConfigSelector as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::DEFAULT_PORT as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::FilterRequest as _;
 #[cfg(feature = "client")]
@@ -370,17 +366,21 @@ use grpc_compio::client::Proxy as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::ProxyError as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::Resolution as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::ResolverBuilder as _;
-#[cfg(feature = "client")]
-use grpc_compio::client::ResolverRegistry as _;
-#[cfg(feature = "client")]
 use grpc_compio::client::RouteFilter as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::RouteFilterCall as _;
 #[cfg(feature = "client")]
-use grpc_compio::client::TargetUri as _;
+use grpc_compio::client::resolver::BoxResolver as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::resolver::DEFAULT_PORT as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::resolver::Resolution as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::resolver::ResolverBuilder as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::resolver::ResolverRegistry as _;
+#[cfg(feature = "client")]
+use grpc_compio::client::resolver::TargetUri as _;
 #[cfg(feature = "client")]
 use grpc_compio::client::service_config::InvalidRetryPolicy as _;
 use grpc_compio::credentials::AuthInfo as _;

@@ -936,10 +936,10 @@ fn the_connection_gate_picks_tls_per_connection() {
 }
 
 /// Hands out one update, then nothing more.
-struct OneUpdate(Option<grpc_compio::client::ResolverUpdate>);
+struct OneUpdate(Option<grpc_compio::client::resolver::ResolverUpdate>);
 
-impl grpc_compio::client::NameResolver for OneUpdate {
-    async fn next(&mut self) -> Result<grpc_compio::client::ResolverUpdate, Status> {
+impl grpc_compio::client::resolver::NameResolver for OneUpdate {
+    async fn next(&mut self) -> Result<grpc_compio::client::resolver::ResolverUpdate, Status> {
         match self.0.take() {
             Some(update) => Ok(update),
             None => std::future::pending().await,
@@ -951,7 +951,8 @@ impl grpc_compio::client::NameResolver for OneUpdate {
 /// dialed with it: per-endpoint TLS, as xDS sets it per cluster.
 #[test]
 fn an_endpoint_attribute_secures_its_subchannel() {
-    use grpc_compio::client::{Policy, ResolvedEndpoint, ResolverUpdate};
+    use grpc_compio::client::lb::Policy;
+    use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
     use grpc_compio::transport::TransportSecurity;
     let pki = Pki::new();
     rt::test(|| {

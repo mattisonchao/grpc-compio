@@ -15,7 +15,9 @@
 use std::collections::BTreeMap;
 
 use grpc_compio::Request;
-use grpc_compio::client::{Channel, Endpoint, Policy, StaticResolver};
+use grpc_compio::client::lb::Policy;
+use grpc_compio::client::resolver::StaticResolver;
+use grpc_compio::client::{Channel, Endpoint};
 
 use lb::NameRequest;
 use lb::who_client::WhoClient;
