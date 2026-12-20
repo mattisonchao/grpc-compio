@@ -7,13 +7,15 @@
 //!   [`Server::observer`](grpc_compio::transport::Server::observer).
 //! - On a client, [`OtelChannel`] wraps a channel as a
 //!   [`GrpcService`](grpc_compio::client::GrpcService): make calls on it as
-//!   on the channel.
+//!   on the channel. It also records [gRFC A96]'s per-call retry metrics
+//!   (off by default; see [`OtelChannel::enable_metrics`]).
 //!
 //! Each is built from an [`opentelemetry::metrics::Meter`], once per core.
 //! The call path takes no locks of its own: it records into the meter's
 //! instruments, which are the SDK's.
 //!
 //! [gRFC A66]: https://github.com/grpc/proposal/blob/master/A66-otel-stats.md
+//! [gRFC A96]: https://github.com/grpc/proposal/blob/master/A96-retry-otel-stats.md
 
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]

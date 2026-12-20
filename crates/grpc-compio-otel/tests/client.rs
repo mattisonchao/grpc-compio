@@ -1,7 +1,7 @@
 //! `OtelChannel`: A66's client metrics for each kind of call, for calls
-//! that fail, run past their deadline, are cancelled or never connect, and
-//! A78's split of a call into attempts (a transparent retry). Runs on
-//! compio and under the deterministic runtime.
+//! that fail, run past their deadline, are cancelled or never connect;
+//! A78's split of a call into attempts (a transparent retry); and A96's
+//! retry metrics. Runs on compio and under the deterministic runtime.
 
 mod common;
 
@@ -355,5 +355,201 @@ fn sizes_are_compressed_bytes() {
         assert!(sent > 4000.0, "{sent}");
         c.inner().inner().close();
         server.shutdown().await;
+    });
+}
+
+const RETRIES: &str = "grpc.client.call.retries";
+const TRANSPARENT: &str = "grpc.client.call.transparent_retries";
+const HEDGES: &str = "grpc.client.call.hedges";
+const DELAY: &str = "grpc.client.call.retry_delay";
+const RETRY_METRICS: [&str; 4] = [RETRIES, TRANSPARENT, HEDGES, DELAY];
+
+/// A client of `addr` whose `test.Svc/Fail` has `policy` (a `retryPolicy`
+/// or `hedgingPolicy`), recording A96's instruments too.
+fn retrying_client(
+    metrics: &Metrics,
+    addr: SocketAddr,
+    policy: &str,
+) -> Client<OtelChannel<Channel>> {
+    let config = grpc_compio::client::service_config::ServiceConfig::parse(&format!(
+        r#"{{"methodConfig": [{{"name": [{{"service": "test.Svc", "method": "Fail"}}], {policy}}}]}}"#
+    ))
+    .unwrap();
+    let endpoint = Endpoint::from_shared(format!("http://{addr}"))
+        .unwrap()
+        .service_config(config);
+    Client::new(
+        OtelChannel::new(endpoint.connect_lazy(), &metrics.meter(), TARGET)
+            .enable_metrics(RETRY_METRICS),
+    )
+}
+
+fn per_call(name: &str) -> [(&'static str, &str); 2] {
+    [("grpc.method", name), ("grpc.target", RECORDED)]
+}
+
+/// gRFC A96: a call with two retries records 2, and its delay is the
+/// backoff it waited out; no transparent retries or hedges are recorded.
+#[test]
+fn retries_and_their_delay() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let server = start(Server::builder()).await;
+        let c = retrying_client(
+            &metrics,
+            server.addr,
+            r#""retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.05s",
+                "maxBackoff": "1s", "backoffMultiplier": 2,
+                "retryableStatusCodes": ["INVALID_ARGUMENT"]}"#,
+        );
+        let err = c
+            .unary(named(num(1), "Fail"), "/test.Svc/Fail", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+        let fail = per_call("test.Svc/Fail");
+        let (calls, call_seconds) = metrics
+            .settle(CALL, &refs(&ended("test.Svc/Fail", "INVALID_ARGUMENT")), 1)
+            .await;
+        assert_eq!(calls, 1);
+        assert_eq!(metrics.histogram(RETRIES, &fail), (1, 2.0));
+        assert_eq!(metrics.unit(RETRIES), "{retry}");
+        assert!(metrics.points(TRANSPARENT).is_empty());
+        assert!(metrics.points(HEDGES).is_empty());
+        // Backoffs of about 50 ms, then about 100 ms (±20 %), within the
+        // call.
+        let (n, delay) = metrics.histogram(DELAY, &fail);
+        assert_eq!(n, 1);
+        assert!(
+            (0.12..=call_seconds).contains(&delay),
+            "{delay} of {call_seconds}"
+        );
+        assert_eq!(
+            metrics.counter(STARTED, &fail),
+            3,
+            "three attempts, two of them retries"
+        );
+        c.inner().inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// gRFC A96: a call without retries records no counts and a zero delay;
+/// the instruments carry only `grpc.method` and `grpc.target`, with A96's
+/// units.
+#[test]
+fn a_call_without_retries() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let server = start(Server::builder()).await;
+        let c = retrying_client(
+            &metrics,
+            server.addr,
+            r#""retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.05s",
+                "maxBackoff": "1s", "backoffMultiplier": 2,
+                "retryableStatusCodes": ["UNAVAILABLE"]}"#,
+        );
+        c.unary(named(num(1), "Echo"), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        // Not retryable: fails at once.
+        c.unary(named(num(1), "Fail"), "/test.Svc/Fail", Codec::default())
+            .await
+            .unwrap_err();
+        metrics
+            .settle(CALL, &refs(&ended("test.Svc/Fail", "INVALID_ARGUMENT")), 1)
+            .await;
+        for name in [RETRIES, TRANSPARENT, HEDGES] {
+            assert!(metrics.points(name).is_empty(), "{name}");
+        }
+        for method in ["test.Svc/Echo", "test.Svc/Fail"] {
+            assert_eq!(metrics.histogram(DELAY, &per_call(method)), (1, 0.0));
+        }
+        let keys: Vec<Vec<String>> = metrics
+            .points(DELAY)
+            .into_iter()
+            .map(|p| p.attributes.into_iter().map(|(k, _)| k).collect())
+            .collect();
+        assert_eq!(keys, [["grpc.method", "grpc.target"]; 2]);
+        assert_eq!(metrics.unit(DELAY), "s");
+        c.inner().inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// gRFC A96: a transparent retry is counted apart from retries.
+#[test]
+fn transparent_retries_are_their_own() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let addr = refuse_first().await;
+        let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+        let c = Client::new(
+            OtelChannel::new(endpoint.connect_lazy(), &metrics.meter(), TARGET)
+                .enable_metrics(RETRY_METRICS),
+        );
+        c.unary(named(num(300), "Echo"), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        let echo = per_call("test.Svc/Echo");
+        metrics
+            .settle(CALL, &refs(&ended("test.Svc/Echo", "OK")), 1)
+            .await;
+        assert_eq!(metrics.histogram(TRANSPARENT, &echo), (1, 1.0));
+        assert!(metrics.points(RETRIES).is_empty());
+        assert!(metrics.points(HEDGES).is_empty());
+        // The retry starts as the refusal arrives.
+        assert_eq!(metrics.histogram(DELAY, &echo), (1, 0.0));
+        assert_eq!(metrics.unit(TRANSPARENT), "{transparent_retry}");
+        c.inner().inner().close();
+    });
+}
+
+/// gRFC A96: hedged attempts are hedges, not retries.
+#[test]
+fn hedges_are_their_own() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let server = start(Server::builder()).await;
+        let c = retrying_client(
+            &metrics,
+            server.addr,
+            r#""hedgingPolicy": {"maxAttempts": 3, "hedgingDelay": "1s",
+                "nonFatalStatusCodes": ["INVALID_ARGUMENT"]}"#,
+        );
+        // Each failure sends the next hedge at once.
+        c.unary(named(num(1), "Fail"), "/test.Svc/Fail", Codec::default())
+            .await
+            .unwrap_err();
+        let fail = per_call("test.Svc/Fail");
+        metrics
+            .settle(CALL, &refs(&ended("test.Svc/Fail", "INVALID_ARGUMENT")), 1)
+            .await;
+        assert_eq!(metrics.histogram(HEDGES, &fail), (1, 2.0));
+        assert!(metrics.points(RETRIES).is_empty());
+        assert!(metrics.points(TRANSPARENT).is_empty());
+        assert_eq!(metrics.unit(HEDGES), "{hedge}");
+        c.inner().inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// A96's instruments are off unless named.
+#[test]
+fn retry_metrics_are_off_by_default() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        let addr = refuse_first().await;
+        let c = client(&metrics, addr);
+        c.unary(named(num(1), "Echo"), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap();
+        metrics
+            .settle(CALL, &refs(&ended("test.Svc/Echo", "OK")), 1)
+            .await;
+        for name in RETRY_METRICS {
+            assert!(metrics.points(name).is_empty(), "{name}");
+        }
+        c.inner().inner().close();
     });
 }

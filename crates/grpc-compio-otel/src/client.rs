@@ -1,12 +1,12 @@
 //! Client metrics: a channel wrapper recording A66's `grpc.client.*`
-//! instruments.
+//! instruments, and A96's retry instruments when asked.
 
 use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 use std::time::Instant;
 
-use grpc_compio::client::{CallEvent, ClientStream, GrpcService};
+use grpc_compio::client::{CallEvent, ClientStream, GrpcService, RetryStats};
 use grpc_compio::{GrpcMethod, Request, Status, rt};
 use opentelemetry::metrics::{Counter, Histogram, Meter};
 use opentelemetry::{KeyValue, StringValue};
@@ -42,8 +42,27 @@ use crate::attributes::{self, Methods};
 /// the connection is picked; each ends when its status is known. A stream
 /// the server refuses unprocessed is retried transparently, as a new
 /// attempt that resends the request messages (see
-/// [`CallEvent::AttemptEnded`]); retries will start attempts the same way.
+/// [`CallEvent::AttemptEnded`]); retries and hedged attempts under the
+/// service config's policy start attempts the same way.
 /// The call's duration runs from its start until its status is delivered.
+///
+/// [gRFC A96]'s per-call retry instruments (gRFC A45 in OpenTelemetry form)
+/// are experimental there, so they are off until
+/// [`enable_metrics`](Self::enable_metrics) names them:
+///
+/// | Instrument | Kind | Unit | Attributes |
+/// |---|---|---|---|
+/// | `grpc.client.call.retries` | histogram | `{retry}` | `grpc.method`, `grpc.target` |
+/// | `grpc.client.call.transparent_retries` | histogram | `{transparent_retry}` | `grpc.method`, `grpc.target` |
+/// | `grpc.client.call.hedges` | histogram | `{hedge}` | `grpc.method`, `grpc.target` |
+/// | `grpc.client.call.retry_delay` | histogram | `s` | `grpc.method`, `grpc.target` |
+///
+/// Each records once per call, as the call ends: the attempts the retry
+/// policy made after the first, the transparent retries of streams the
+/// server refused unprocessed, the attempts the hedging policy made after
+/// the first, and the total time the call had no attempt in flight (see
+/// [`RetryStats`]). As A96 says, the three counts are not recorded when
+/// they are zero; the delay is recorded for every call, zero included.
 /// The optional `grpc.lb.locality` label of gRFC A78 is not recorded: it
 /// needs xDS.
 ///
@@ -66,10 +85,36 @@ use crate::attributes::{self, Methods};
 /// ```
 ///
 /// [gRFC A66]: https://github.com/grpc/proposal/blob/master/A66-otel-stats.md
+/// [gRFC A96]: https://github.com/grpc/proposal/blob/master/A96-retry-otel-stats.md
 pub struct OtelChannel<S> {
     inner: S,
     instruments: Rc<Instruments>,
     all_methods: bool,
+    enabled: Enabled,
+}
+
+/// `grpc.client.call.retries` (gRFC A96).
+const RETRIES: &str = "grpc.client.call.retries";
+/// `grpc.client.call.transparent_retries` (gRFC A96).
+const TRANSPARENT_RETRIES: &str = "grpc.client.call.transparent_retries";
+/// `grpc.client.call.hedges` (gRFC A96).
+const HEDGES: &str = "grpc.client.call.hedges";
+/// `grpc.client.call.retry_delay` (gRFC A96).
+const RETRY_DELAY: &str = "grpc.client.call.retry_delay";
+
+/// Which of the instruments that are off by default are on.
+#[derive(Clone, Copy, Debug, Default)]
+struct Enabled {
+    retries: bool,
+    transparent_retries: bool,
+    hedges: bool,
+    retry_delay: bool,
+}
+
+impl Enabled {
+    fn any_retry(self) -> bool {
+        self.retries || self.transparent_retries || self.hedges || self.retry_delay
+    }
 }
 
 struct Instruments {
@@ -79,6 +124,10 @@ struct Instruments {
     attempt_sent: Histogram<u64>,
     attempt_rcvd: Histogram<u64>,
     call_duration: Histogram<f64>,
+    call_retries: Histogram<u64>,
+    call_transparent_retries: Histogram<u64>,
+    call_hedges: Histogram<u64>,
+    call_retry_delay: Histogram<f64>,
     methods: Methods,
 }
 
@@ -92,6 +141,14 @@ impl<S> OtelChannel<S> {
                 .with_description(description)
                 .with_unit("s")
                 .with_boundaries(attributes::latency_buckets())
+                .build()
+        };
+        let counts = |name, description, unit, boundaries| {
+            meter
+                .u64_histogram(name)
+                .with_description(description)
+                .with_unit(unit)
+                .with_boundaries(boundaries)
                 .build()
         };
         let sizes = |name, description| {
@@ -129,10 +186,65 @@ impl<S> OtelChannel<S> {
                     "grpc.client.call.duration",
                     "End-to-end time the gRPC library takes to complete an RPC, from the application's perspective.",
                 ),
+                call_retries: counts(
+                    RETRIES,
+                    "Number of retries during the client call. If there were no retries, 0 is not reported.",
+                    "{retry}",
+                    attributes::retry_buckets(),
+                ),
+                call_transparent_retries: counts(
+                    TRANSPARENT_RETRIES,
+                    "Number of transparent retries during the client call. If there were no transparent retries, 0 is not reported.",
+                    "{transparent_retry}",
+                    attributes::transparent_retry_buckets(),
+                ),
+                call_hedges: counts(
+                    HEDGES,
+                    "Number of hedges during the client call. If there were no hedges, 0 is not reported.",
+                    "{hedge}",
+                    attributes::retry_buckets(),
+                ),
+                call_retry_delay: duration(
+                    RETRY_DELAY,
+                    "Total time of delay while there is no active attempt during the client call.",
+                ),
                 methods: Methods::default(),
             }),
             all_methods: false,
+            enabled: Enabled::default(),
         }
+    }
+
+    /// Turns on the instruments named that are off by default: gRFC A96's
+    /// `grpc.client.call.retries`, `grpc.client.call.transparent_retries`,
+    /// `grpc.client.call.hedges` and `grpc.client.call.retry_delay`. Other
+    /// names (the instruments that are always on, or unknown ones) change
+    /// nothing.
+    ///
+    /// ```no_run
+    /// use grpc_compio::client::Endpoint;
+    /// use grpc_compio_otel::OtelChannel;
+    ///
+    /// let meter = opentelemetry::global::meter("grpc-compio");
+    /// let channel = Endpoint::from_static("http://[::1]:50051").connect_lazy();
+    /// let channel = OtelChannel::new(channel, &meter, "dns:///[::1]:50051").enable_metrics([
+    ///     "grpc.client.call.retries",
+    ///     "grpc.client.call.transparent_retries",
+    ///     "grpc.client.call.hedges",
+    ///     "grpc.client.call.retry_delay",
+    /// ]);
+    /// ```
+    pub fn enable_metrics<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
+        for name in names {
+            match name {
+                RETRIES => self.enabled.retries = true,
+                TRANSPARENT_RETRIES => self.enabled.transparent_retries = true,
+                HEDGES => self.enabled.hedges = true,
+                RETRY_DELAY => self.enabled.retry_delay = true,
+                _ => {}
+            }
+        }
+        self
     }
 
     /// Names every method in `grpc.method`, also generic calls', instead of
@@ -159,6 +271,7 @@ impl<S: Clone> Clone for OtelChannel<S> {
             inner: self.inner.clone(),
             instruments: self.instruments.clone(),
             all_methods: self.all_methods,
+            enabled: self.enabled,
         }
     }
 }
@@ -186,10 +299,13 @@ struct CallRecorder {
     method: KeyValue,
     start: Instant,
     attempt: Cell<Attempt>,
+    enabled: Enabled,
+    /// What the call's attempts came to, once it ends.
+    retry_stats: Cell<RetryStats>,
 }
 
 impl CallRecorder {
-    fn start(instruments: Rc<Instruments>, method: KeyValue) -> Rc<Self> {
+    fn start(instruments: Rc<Instruments>, method: KeyValue, enabled: Enabled) -> Rc<Self> {
         let start = rt::now();
         let call = Rc::new(CallRecorder {
             instruments,
@@ -200,6 +316,8 @@ impl CallRecorder {
                 sent: 0,
                 rcvd: 0,
             }),
+            enabled,
+            retry_stats: Cell::default(),
         });
         call.count_attempt();
         call
@@ -228,6 +346,7 @@ impl CallRecorder {
                     rcvd: 0,
                 };
             }
+            CallEvent::CallEnded { retry_stats } => self.retry_stats.set(*retry_stats),
             _ => {}
         }
         self.attempt.set(attempt);
@@ -260,6 +379,36 @@ impl CallRecorder {
         ];
         let elapsed = now.saturating_duration_since(self.start).as_secs_f64();
         self.instruments.call_duration.record(elapsed, &attributes);
+        if self.enabled.any_retry() {
+            self.record_retries();
+        }
+    }
+
+    /// Records what the call's attempts came to (gRFC A96): each count
+    /// only when it isn't zero, the delay always.
+    fn record_retries(&self) {
+        let stats = self.retry_stats.get();
+        let attributes = [self.method.clone(), self.target()];
+        let instruments = &self.instruments;
+        let enabled = self.enabled;
+        let counts = [
+            (enabled.retries, stats.retries, &instruments.call_retries),
+            (
+                enabled.transparent_retries,
+                stats.transparent_retries,
+                &instruments.call_transparent_retries,
+            ),
+            (enabled.hedges, stats.hedges, &instruments.call_hedges),
+        ];
+        for (on, count, histogram) in counts {
+            if on && count > 0 {
+                histogram.record(u64::from(count), &attributes);
+            }
+        }
+        if enabled.retry_delay {
+            let delay = stats.retry_delay.as_secs_f64();
+            instruments.call_retry_delay.record(delay, &attributes);
+        }
     }
 }
 
@@ -277,7 +426,7 @@ impl<S: GrpcService> GrpcService for OtelChannel<S> {
         } else {
             attributes::other_method()
         };
-        let call = CallRecorder::start(instruments.clone(), method);
+        let call = CallRecorder::start(instruments.clone(), method, self.enabled);
         match self.inner.call(path, request, max_response_size).await {
             Ok(stream) => {
                 let events = call.clone();

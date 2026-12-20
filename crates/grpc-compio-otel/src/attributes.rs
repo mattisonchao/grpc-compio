@@ -1,4 +1,4 @@
-//! The attributes and histogram buckets gRFC A66 names.
+//! The attributes and histogram buckets gRFCs A66 and A96 name.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -26,6 +26,16 @@ pub(crate) fn latency_buckets() -> Vec<f64> {
         0.006, 0.008, 0.01, 0.013, 0.016, 0.02, 0.025, 0.03, 0.04, 0.05, 0.065, 0.08, 0.1, 0.13,
         0.16, 0.2, 0.25, 0.3, 0.4, 0.5, 0.65, 0.8, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0,
     ]
+}
+
+/// A96's buckets for the retries and hedges of a call.
+pub(crate) fn retry_buckets() -> Vec<f64> {
+    vec![1.0, 2.0, 3.0, 4.0, 5.0]
+}
+
+/// A96's buckets for the transparent retries of a call.
+pub(crate) fn transparent_retry_buckets() -> Vec<f64> {
+    vec![1.0, 2.0, 3.0, 4.0, 5.0, 10.0]
 }
 
 /// A66's buckets for sizes, in bytes.
