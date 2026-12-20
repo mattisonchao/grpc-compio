@@ -290,6 +290,51 @@ fn stateful_sessions_stick_to_their_endpoint() {
 }
 
 #[test]
+fn an_eds_endpoint_answers_at_its_additional_address() {
+    rt::test(|| async {
+        // The endpoint's first address accepts connections but never
+        // speaks HTTP/2; its additional address (gRFC A61) is a backend.
+        let silent = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let a = Backend::start(ServingStatus::Serving).await;
+        let scenario = Scenario::from_json(&format!(
+            r#"{{
+              "listeners": [{{"name": "svc", "route_config": "rc"}}],
+              "route_configs": [{{"name": "rc", "virtual_hosts": [{{"domains": ["*"],
+                "routes": [{{"prefix": "/", "cluster": "a"}}]}}]}}],
+              "clusters": [{{"name": "a"}}],
+              "endpoints": [{{"name": "a", "addresses": [["{}", "{}"]]}}]
+            }}"#,
+            silent.local_addr().unwrap(),
+            a.addr
+        ))
+        .unwrap();
+        let fake = Fake::serving(Store::from_scenario(&scenario)).await;
+        let client = fake.client();
+        let channel = Channel::balanced(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+        )
+        .registry(lb::registry(Rc::new(LoadStore::default())))
+        .build();
+        let health = HealthClient::new(channel);
+        // One endpoint: the second address takes over after the 250 ms
+        // attempt delay, well before the 20 s connect timeout.
+        let start = rt::now();
+        assert_eq!(who(&health, &[]).await, Ok("a"));
+        assert!(rt::now() - start < Duration::from_secs(3));
+        for _ in 0..3 {
+            assert_eq!(who(&health, &[]).await, Ok("a"));
+        }
+
+        drop((health, client));
+        fake.shutdown().await;
+        a.shutdown().await;
+    });
+}
+
+#[test]
 fn virtual_hosts_match_the_channel_default_authority() {
     rt::test(|| async {
         let a = Backend::start(ServingStatus::Serving).await;

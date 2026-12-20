@@ -32,8 +32,9 @@
 //!   `ring_hash` or `least_request`; `max_requests` sets circuit breaking,
 //!   `lrs: true` reports load to this server.
 //! - Endpoints are named by cluster (or EDS service name): `addresses` in
-//!   one locality (each `"ip:port"`, or `{"address", "hostname"}` to give
-//!   the endpoint a hostname), or `localities` with weights and
+//!   one locality (each `"ip:port"`; a list of one endpoint's addresses, the
+//!   first then its `additional_addresses`; or `{"address", "hostname"}` to
+//!   give the endpoint a hostname), or `localities` with weights and
 //!   priorities; `drops` lists `{"category", "per_million"}`.
 //! - A server listener (gRFC A36) is for `address` (named by the listener
 //!   template `grpc/server?xds.resource.listening_address=<address>`
@@ -460,12 +461,27 @@ fn socket(addr: &str) -> Result<core_pb::Address, ScenarioError> {
     })
 }
 
-fn lb_endpoint(addr: &str, hostname: &str) -> Result<endpoint_pb::LbEndpoint, ScenarioError> {
+/// An endpoint at `addr`, and at `more` too (`additional_addresses`, gRFC
+/// A61), with `hostname` (gRFC A81; empty for none).
+fn lb_endpoint(
+    addr: &str,
+    more: &[&str],
+    hostname: &str,
+) -> Result<endpoint_pb::LbEndpoint, ScenarioError> {
+    let additional_addresses = more
+        .iter()
+        .map(|a| {
+            Ok(endpoint_pb::endpoint::AdditionalAddress {
+                address: Some(socket(a)?),
+            })
+        })
+        .collect::<Result<_, ScenarioError>>()?;
     Ok(endpoint_pb::LbEndpoint {
         host_identifier: Some(endpoint_pb::lb_endpoint::HostIdentifier::Endpoint(
             endpoint_pb::Endpoint {
                 address: Some(socket(addr)?),
                 hostname: hostname.into(),
+                additional_addresses,
                 ..Default::default()
             },
         )),
@@ -477,13 +493,21 @@ fn addresses(v: &Value) -> Result<Vec<endpoint_pb::LbEndpoint>, ScenarioError> {
     list(v, "addresses")?
         .iter()
         .map(|a| match a {
-            Value::String(a) => lb_endpoint(a, ""),
+            Value::String(a) => lb_endpoint(a, &[], ""),
+            Value::Array(list) => {
+                let list: Option<Vec<&str>> = list.iter().map(Value::as_str).collect();
+                match list.as_deref() {
+                    Some([first, more @ ..]) => lb_endpoint(first, more, ""),
+                    _ => Err(err("an address is a string, or a list of an endpoint's addresses")),
+                }
+            }
             Value::Object(_) => lb_endpoint(
                 str_of(a, "address", "an endpoint")?,
+                &[],
                 a.get("hostname").and_then(Value::as_str).unwrap_or(""),
             ),
             _ => Err(err(
-                "addresses must be strings or {\"address\", \"hostname\"}",
+                "an address is a string, a list of an endpoint's addresses, or {\"address\", \"hostname\"}",
             )),
         })
         .collect()
@@ -520,7 +544,7 @@ fn cluster(v: &Value) -> Result<(String, prost_types::Any), ScenarioError> {
         c.load_assignment = Some(endpoint_pb::ClusterLoadAssignment {
             cluster_name: name.into(),
             endpoints: vec![endpoint_pb::LocalityLbEndpoints {
-                lb_endpoints: vec![lb_endpoint(hp, "")?],
+                lb_endpoints: vec![lb_endpoint(hp, &[], "")?],
                 load_balancing_weight: Some(1),
                 ..Default::default()
             }],
@@ -886,7 +910,7 @@ mod tests {
                    {"name": "b", "lb_policy": "ring_hash", "eds_service_name": "b-svc"},
                    {"name": "agg", "aggregate": ["a", "dns"]},
                    {"name": "dns", "dns": "localhost:8080"}],
-      "endpoints": [{"name": "a", "addresses": ["127.0.0.1:8081", "[::1]:8082"],
+      "endpoints": [{"name": "a", "addresses": ["127.0.0.1:8081", ["[::1]:8082", "127.0.0.1:8085"]],
                      "drops": [{"category": "lb", "per_million": 100}]},
                     {"name": "b-svc", "localities": [
                        {"zone": "z1", "weight": 2, "priority": 0, "addresses": ["127.0.0.1:8083"]},
@@ -922,6 +946,10 @@ mod tests {
             (
                 r#"{"endpoints": [{"name": "e", "addresses": ["nope"]}]}"#,
                 "host:port",
+            ),
+            (
+                r#"{"endpoints": [{"name": "e", "addresses": [[]]}]}"#,
+                "list of an endpoint's addresses",
             ),
         ] {
             let e = Scenario::from_json(text).unwrap_err().to_string();
