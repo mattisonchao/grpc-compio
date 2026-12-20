@@ -48,6 +48,18 @@ impl Service for Svc {
                 )
                 .await
             }
+            // The caller's uid and pid as `uid << 32 | pid` (pid 0 when the
+            // system doesn't say), or -1 without credentials.
+            #[cfg(unix)]
+            "/test.Svc/PeerCred" => {
+                grpc.unary(call, |req| async move {
+                    let packed = req.peer_cred().map_or(-1, |cred| {
+                        (i64::from(cred.uid()) << 32) | i64::from(cred.pid().unwrap_or(0))
+                    });
+                    Ok(Response::new(num(packed)))
+                })
+                .await
+            }
             // 1 when the call has no remote address.
             "/test.Svc/NoPeer" => {
                 grpc.unary(call, |req| async move {
@@ -171,6 +183,61 @@ fn unix_calls() {
         // unix://absolute_path, as gRPC names it.
         let endpoint = Endpoint::from_shared(format!("unix://{}", path.display())).unwrap();
         exercise(endpoint.connect_lazy()).await;
+        server.shutdown().await;
+    });
+}
+
+/// The packed credentials the `PeerCred` method sees on `channel`.
+#[cfg(unix)]
+async fn peer_cred(channel: Channel) -> i64 {
+    Client::new(channel)
+        .unary(Request::new(num(0)), "/test.Svc/PeerCred", Codec::default())
+        .await
+        .unwrap()
+        .into_inner()
+        .value
+}
+
+/// A call on a Unix socket carries the calling process's credentials; one
+/// on TCP or in process carries none. compio-sim's sockets have none.
+#[cfg(unix)]
+#[test]
+fn unix_calls_carry_the_peer_credentials() {
+    use std::os::unix::fs::MetadataExt;
+
+    rt::test(|| async {
+        let path = socket_path();
+        let server = serve(Listener::bind_unix(&path).await.unwrap());
+        let packed = peer_cred(unix_channel(&path)).await;
+        if cfg!(compio_sim) {
+            assert_eq!(packed, -1);
+        } else {
+            // The socket file is ours: its owner is this process's user.
+            let uid = std::fs::metadata(&path).unwrap().uid();
+            assert_eq!(packed >> 32, i64::from(uid));
+            let pid = if cfg!(any(target_os = "linux", target_os = "android")) {
+                i64::from(std::process::id())
+            } else {
+                0
+            };
+            assert_eq!(packed & 0xffff_ffff, pid);
+        }
+        server.shutdown().await;
+
+        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = serve(listener);
+        let tcp = Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connect_lazy();
+        assert_eq!(peer_cred(tcp).await, -1);
+        server.shutdown().await;
+
+        let (listener, endpoint) = Listener::in_process();
+        let server = serve(listener);
+        assert_eq!(peer_cred(endpoint.connect_lazy()).await, -1);
         server.shutdown().await;
     });
 }

@@ -26,6 +26,8 @@ pub(crate) mod tcp_metrics;
 pub(crate) mod tls;
 #[cfg(test)]
 pub(crate) mod transport_tests;
+#[cfg(unix)]
+pub(crate) mod ucred;
 
 pub use custom::CompioIo;
 pub use custom::{AsyncRead, AsyncWrite, ReadBuf};
@@ -52,6 +54,8 @@ pub use tls::{
 pub use tls::{ClientTlsConfig, SanMatchers, ServerNameCheck, SubjectAltNames, TransportSecurity};
 #[cfg(all(feature = "tls", feature = "server"))]
 pub use tls::{ServerTlsConfig, ServerTransportSecurity};
+#[cfg(unix)]
+pub use ucred::UCred;
 
 /// The server, at tonic's path `transport::server`: the same module as
 /// [`crate::server`].

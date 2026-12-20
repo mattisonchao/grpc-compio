@@ -36,7 +36,15 @@ impl UnixListener {
     /// Accepts a connection.
     pub async fn accept(&self) -> io::Result<UnixStream> {
         let (stream, _) = self.inner.accept().await?;
-        Ok(UnixStream::new(stream))
+        // compio-sim's Unix sockets carry no credentials.
+        #[cfg(compio_sim)]
+        let peer_cred = None;
+        #[cfg(not(compio_sim))]
+        let peer_cred = crate::transport::ucred::of(&stream);
+        Ok(UnixStream {
+            peer_cred,
+            ..UnixStream::new(stream)
+        })
     }
 }
 
@@ -44,13 +52,25 @@ impl UnixListener {
 #[derive(Debug)]
 pub struct UnixStream {
     io: SocketIo<compio::net::UnixStream>,
+    /// The peer's credentials, on a connection a listener accepted.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    peer_cred: Option<crate::transport::UCred>,
 }
 
 impl UnixStream {
     fn new(stream: compio::net::UnixStream) -> Self {
         UnixStream {
             io: SocketIo::new(stream, None),
+            peer_cred: None,
         }
+    }
+
+    /// The credentials of the process at the other end, on a connection
+    /// a [`UnixListener`] accepted; `None` on one this side dialed, and
+    /// under compio-sim.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn peer_cred(&self) -> Option<crate::transport::UCred> {
+        self.peer_cred
     }
 
     /// Connects to the socket file at `path`.

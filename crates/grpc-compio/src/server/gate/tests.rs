@@ -72,6 +72,7 @@ fn an_incoming_call_reads_the_connection() {
         local: Some(local),
         remote: None,
         auth: crate::credentials::AuthInfo::INSECURE,
+        ..ConnectInfo::default()
     });
     #[cfg(feature = "tls")]
     {

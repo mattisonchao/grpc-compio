@@ -38,6 +38,7 @@ fn head(auth: AuthInfo) -> http::request::Parts {
         local: None,
         remote: None,
         auth,
+        ..ConnectInfo::default()
     });
     head
 }

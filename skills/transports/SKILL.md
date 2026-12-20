@@ -58,6 +58,7 @@ let client = GreeterClient::connect("unix:/run/greeter.sock").await?;
 - `unix:path` takes a relative or absolute path; `unix://` must be followed by an absolute path (`unix:///run/greeter.sock`). Calls carry `http://localhost` as their URI.
 - A stale socket file left by a dead server is replaced. A socket a live server listens on, or a file that isn't a socket, fails with `AddrInUse`.
 - The file is removed when the listener is dropped. Unix only; elsewhere the endpoint is an error.
+- `request.peer_cred()` gives a handler the client process's credentials, a `transport::UCred` with `uid()`, `gid()` and `pid()` (as tonic's `UdsConnectInfo::peer_cred`), read with `SO_PEERCRED` (Linux, Android) or `getpeereid` (macOS, the BSDs; no pid there) when the server accepts the connection. `None` on other transports.
 
 ## In-process
 

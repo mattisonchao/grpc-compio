@@ -70,6 +70,7 @@ fn options_default_off() {
         local: None,
         remote: Some(remote),
         auth: crate::credentials::AuthInfo::TLS,
+        ..ConnectInfo::default()
     });
     assert_eq!(request.remote_addr(), Some(remote));
     assert_eq!(request.auth_info(), Some(crate::credentials::AuthInfo::TLS));

@@ -481,6 +481,7 @@ async fn serve_connection(
             local: Some(local),
             remote: Some(remote),
             auth: crate::credentials::AuthInfo::TLS,
+            ..ConnectInfo::default()
         },
         peer_certs: RefCell::new(None),
         handshaken: Shutdown::default(),

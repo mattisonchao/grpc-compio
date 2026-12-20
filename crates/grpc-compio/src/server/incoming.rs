@@ -113,9 +113,13 @@ impl From<rt::TcpStream> for Accepted {
 #[cfg(unix)]
 impl From<rt::UnixStream> for Accepted {
     fn from(stream: rt::UnixStream) -> Self {
+        let info = ConnectInfo {
+            peer_cred: stream.peer_cred(),
+            ..ConnectInfo::default()
+        };
         Accepted {
             conn: Conn::Unix(stream),
-            info: ConnectInfo::default(),
+            info,
             custom: false,
         }
     }

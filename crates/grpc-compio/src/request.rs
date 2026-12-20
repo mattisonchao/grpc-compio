@@ -186,6 +186,18 @@ impl<T> Request<T> {
         self.connect_info().and_then(|info| info.remote)
     }
 
+    /// On the server, the credentials of the client process (its user,
+    /// group and process IDs) for a call that came in on a Unix domain
+    /// socket, as tonic's `UdsConnectInfo::peer_cred`. The kernel reports
+    /// them when the server accepts the connection.
+    ///
+    /// `None` on the client side, on other transports, where the system
+    /// doesn't report them, and under compio-sim.
+    #[cfg(unix)]
+    pub fn peer_cred(&self) -> Option<crate::transport::UCred> {
+        self.connect_info().and_then(|info| info.peer_cred)
+    }
+
     fn connect_info(&self) -> Option<&ConnectInfo> {
         self.extensions.get()
     }
@@ -732,6 +744,9 @@ pub(crate) struct ConnectInfo {
     pub(crate) remote: Option<SocketAddr>,
     /// How the connection is secured.
     pub(crate) auth: crate::credentials::AuthInfo,
+    /// The peer process's credentials, on a Unix socket.
+    #[cfg(unix)]
+    pub(crate) peer_cred: Option<crate::transport::UCred>,
 }
 
 /// The client certificate chain of a TLS connection, put in each request's

@@ -3884,6 +3884,22 @@ impl core::clone::Clone for grpc_compio::transport::TransportSecurity
 pub fn grpc_compio::transport::TransportSecurity::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::transport::TransportSecurity
 pub fn grpc_compio::transport::TransportSecurity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::UCred
+impl grpc_compio::transport::UCred
+pub fn grpc_compio::transport::UCred::gid(&self) -> u32
+pub fn grpc_compio::transport::UCred::pid(&self) -> core::option::Option<i32>
+pub fn grpc_compio::transport::UCred::uid(&self) -> u32
+impl core::clone::Clone for grpc_compio::transport::UCred
+pub fn grpc_compio::transport::UCred::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::transport::UCred
+impl core::cmp::PartialEq for grpc_compio::transport::UCred
+pub fn grpc_compio::transport::UCred::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::transport::UCred
+pub fn grpc_compio::transport::UCred::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio::transport::UCred
+pub fn grpc_compio::transport::UCred::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio::transport::UCred
+impl core::marker::StructuralPartialEq for grpc_compio::transport::UCred
 pub trait grpc_compio::transport::CertificateProvider: core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::transport::CertificateProvider::material(&self) -> alloc::rcs::arc::Arc<grpc_compio::transport::KeyMaterial>
 impl grpc_compio::transport::CertificateProvider for grpc_compio::transport::CertificateStore
@@ -4031,6 +4047,7 @@ pub fn grpc_compio::Request<T>::new(T) -> Self
 pub fn grpc_compio::Request<T>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
 pub fn grpc_compio::Request<T>::propagate_from<U>(&mut self, &grpc_compio::Request<U>)
 pub fn grpc_compio::Request<T>::propagate_from_with<U>(&mut self, &grpc_compio::Request<U>, grpc_compio::PropagationOptions)
+pub fn grpc_compio::Request<T>::peer_cred(&self) -> core::option::Option<grpc_compio::transport::UCred>
 pub fn grpc_compio::Request<T>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::Request<T>::set_authority(&mut self, http::uri::authority::Authority)
 pub fn grpc_compio::Request<T>::set_call_credentials<C>(&mut self, C) where C: grpc_compio::credentials::CallCredentials + core::marker::Send + core::marker::Sync
