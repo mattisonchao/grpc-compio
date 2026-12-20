@@ -1,6 +1,10 @@
 //! The registry, pagination and the core-local answers, without a server.
 
+use std::time::Duration;
+
 use super::*;
+use crate::ConnectivityState;
+use crate::rt;
 
 #[test]
 fn ids_are_stable_and_increasing() {

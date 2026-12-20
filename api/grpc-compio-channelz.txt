@@ -5,11 +5,11 @@ pub struct grpc_compio_channelz::admin::AdminServices
 impl grpc_compio_channelz::admin::AdminServices
 pub fn grpc_compio_channelz::admin::AdminServices::add_to(self, grpc_compio::server::builder::Server) -> grpc_compio::server::builder::Router
 pub fn grpc_compio_channelz::admin::AdminServices::names(&self) -> alloc::vec::Vec<&'static str>
-pub fn grpc_compio_channelz::admin::AdminServices::new(&grpc_compio::channelz::Channelz) -> Self
+pub fn grpc_compio_channelz::admin::AdminServices::new(&grpc_compio::channelz::registry::Channelz) -> Self
 pub fn grpc_compio_channelz::admin::AdminServices::with<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
 impl core::fmt::Debug for grpc_compio_channelz::admin::AdminServices
 pub fn grpc_compio_channelz::admin::AdminServices::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn grpc_compio_channelz::admin::add_admin_services(grpc_compio::server::builder::Server, &grpc_compio::channelz::Channelz) -> grpc_compio::server::builder::Router
+pub fn grpc_compio_channelz::admin::add_admin_services(grpc_compio::server::builder::Server, &grpc_compio::channelz::registry::Channelz) -> grpc_compio::server::builder::Router
 pub mod grpc_compio_channelz::pb
 pub mod grpc_compio_channelz::pb::address
 pub enum grpc_compio_channelz::pb::address::Address
@@ -981,7 +981,7 @@ impl<T> grpc_compio::server::NamedService for grpc_compio_channelz::pb::channelz
 pub const grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::NAME: &'static str
 pub struct grpc_compio_channelz::ChannelzService
 impl grpc_compio_channelz::ChannelzService
-pub fn grpc_compio_channelz::ChannelzService::new(grpc_compio::channelz::Channelz) -> Self
+pub fn grpc_compio_channelz::ChannelzService::new(grpc_compio::channelz::registry::Channelz) -> Self
 impl core::clone::Clone for grpc_compio_channelz::ChannelzService
 pub fn grpc_compio_channelz::ChannelzService::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_channelz::ChannelzService
