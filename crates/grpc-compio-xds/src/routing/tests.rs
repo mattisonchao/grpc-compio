@@ -420,3 +420,105 @@ fn filter_overrides() {
     );
     assert!(filters("/split/y", &[1]).is_empty());
 }
+
+/// A header hash policy with a regex rewrite hashes the rewritten value.
+#[test]
+fn hash_of_a_rewritten_header() {
+    use crate::pb::envoy::config::route::v3 as route_pb;
+    use crate::pb::envoy::r#type::matcher::v3 as matcher_pb;
+    use prost::Message;
+    use route_pb::route_action::hash_policy::{Header, PolicySpecifier};
+
+    // A rewrite is only made by validating a route's hash policy.
+    let rc = route_pb::RouteConfiguration {
+        name: "rc".into(),
+        virtual_hosts: vec![route_pb::VirtualHost {
+            name: "vh".into(),
+            domains: vec!["*".into()],
+            routes: vec![route_pb::Route {
+                r#match: Some(route_pb::RouteMatch {
+                    path_specifier: Some(route_pb::route_match::PathSpecifier::Prefix("/".into())),
+                    ..Default::default()
+                }),
+                action: Some(route_pb::route::Action::Route(route_pb::RouteAction {
+                    cluster_specifier: Some(route_pb::route_action::ClusterSpecifier::Cluster(
+                        "c".into(),
+                    )),
+                    hash_policy: vec![route_pb::route_action::HashPolicy {
+                        policy_specifier: Some(PolicySpecifier::Header(Header {
+                            header_name: "user".into(),
+                            regex_rewrite: Some(matcher_pb::RegexMatchAndSubstitute {
+                                pattern: Some(matcher_pb::RegexMatcher {
+                                    regex: "-.*".into(),
+                                    engine_type: None,
+                                }),
+                                substitution: String::new(),
+                            }),
+                        })),
+                        terminal: false,
+                    }],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let (_, rc) = crate::resource::route::decode(&rc.encode_to_vec(), &Default::default()).unwrap();
+    let route = rc.unwrap().virtual_hosts[0].routes[0].clone();
+    let t = table(vec![route], None);
+    let hdrs = |n: &str| (n == "user").then(|| "alice-session-7".to_owned());
+    let r = t.route("/a/b", &hdrs, 0, &mut rng(&[7])).unwrap();
+    assert_eq!(r.hash, xxh64(b"alice", 0));
+}
+
+/// Calls routed to the same child hold equal cluster refs; other children's
+/// differ.
+#[test]
+fn cluster_refs_compare_by_child() {
+    let t = table(
+        vec![prefix_route("/a/", to("a")), prefix_route("/", to("b"))],
+        None,
+    );
+    let held = |p: &str| {
+        t.route(p, &no_headers, 0, &mut rng(&[]))
+            .unwrap()
+            .cluster_ref
+            .unwrap()
+    };
+    assert_eq!(held("/a/x"), held("/a/y"));
+    assert_ne!(held("/a/x"), held("/b/x"));
+    assert_eq!(held("/b/x").child(), "cluster:b");
+}
+
+/// When the last holder of a retained child's token goes, the resolver's
+/// waker is woken.
+#[test]
+fn releasing_a_retained_child_wakes_the_resolver() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Wake, Waker};
+
+    struct Flag(AtomicBool);
+    impl Wake for Flag {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let flag = Arc::new(Flag(AtomicBool::new(false)));
+    let released = Rc::new(Released::default());
+    *released.waker.borrow_mut() = Some(Waker::from(flag.clone()));
+    let t = table(vec![prefix_route("/", to("c"))], None);
+    for token in t.tokens() {
+        *token.retained_by.borrow_mut() = Some(released.clone());
+    }
+    let call = t.route("/a/b", &no_headers, 0, &mut rng(&[])).unwrap();
+    drop(t);
+    assert!(!released.fired.get(), "a call still holds the child");
+    drop(call);
+    assert!(released.fired.get());
+    assert!(flag.0.load(Ordering::SeqCst));
+    assert!(released.waker.borrow().is_none());
+}
