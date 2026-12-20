@@ -114,6 +114,9 @@ pub struct Endpoint {
     /// to HTTP/3 when the server advertises it.
     #[cfg(feature = "http3")]
     http3: Option<bool>,
+    /// Whether the built-in `dns:` resolver also looks up grpclb SRV records.
+    #[cfg(feature = "dns-records")]
+    dns_srv_queries: bool,
     /// Local credentials: dial only peers on this machine.
     local: bool,
     /// Metadata every call carries.
@@ -180,6 +183,8 @@ impl Endpoint {
             tls: None,
             #[cfg(feature = "http3")]
             http3: None,
+            #[cfg(feature = "dns-records")]
+            dns_srv_queries: false,
             local: false,
             call_credentials: Default::default(),
             steer: None,
@@ -818,6 +823,27 @@ impl Endpoint {
     pub fn http3(mut self, enabled: bool) -> Self {
         self.http3 = Some(enabled);
         self
+    }
+
+    /// Also looks up the target's grpclb balancers in DNS, for the built-in
+    /// `dns:` resolver of a channel made with
+    /// [`Channel::from_target_with`](super::Channel::from_target_with): the
+    /// `_grpclb._tcp.<host>` SRV records, each target's addresses, handed to
+    /// the policy as [`GrpclbBalancers`](super::lb::GrpclbBalancers) (gRFC
+    /// A5). Default false, as gRPC C++'s `GRPC_ARG_DNS_ENABLE_SRV_QUERIES`.
+    /// See [`DnsResolver::srv_queries`](super::resolver::DnsResolver::srv_queries).
+    /// A resolver registered for `dns` in place of the built-in one doesn't
+    /// see it.
+    #[cfg(feature = "dns-records")]
+    pub fn dns_srv_queries(mut self, enabled: bool) -> Self {
+        self.dns_srv_queries = enabled;
+        self
+    }
+
+    /// Whether the built-in `dns:` resolver looks up grpclb SRV records.
+    #[cfg(feature = "dns-records")]
+    pub(crate) fn has_dns_srv_queries(&self) -> bool {
+        self.dns_srv_queries
     }
 
     /// Whether calls go over HTTP/3 only.

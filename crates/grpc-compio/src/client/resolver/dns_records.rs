@@ -20,13 +20,18 @@
 //! (`GRPC_ARG_DNS_ARES_QUERY_TIMEOUT_MS`), which leaves a channel with no
 //! addresses for two minutes behind one dead server.
 
+use std::future::{Future, poll_fn};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::pin;
+use std::rc::Rc;
+use std::task::Poll;
 use std::time::Duration;
 
 use hickory_proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
 use hickory_proto::rr::{Name, RData, Record, RecordType};
 
+use crate::client::lb::GrpclbBalancer;
 use crate::rt;
 
 /// How long one try at one server waits for its reply, unless
@@ -40,10 +45,6 @@ pub(crate) const LOOKUP_TIMEOUT: Duration = Duration::from_secs(30);
 const ATTEMPTS: u32 = 2;
 
 /// The most servers taken from `/etc/resolv.conf`, as glibc (`MAXNS`).
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "SRV lookups use the system servers")
-)]
 const MAX_SERVERS: usize = 3;
 
 /// The DNS port.
@@ -57,10 +58,6 @@ const MAX_UDP_REPLY: usize = 4096;
 const MAX_CNAMES: usize = 8;
 
 /// Where the system's resolver configuration lives.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "SRV lookups use the system servers")
-)]
 const RESOLV_CONF: &str = "/etc/resolv.conf";
 
 /// Why a DNS lookup failed. A name that doesn't exist, or has no records of
@@ -111,29 +108,15 @@ impl DnsConfig {
     }
 
     /// The system's servers, from `/etc/resolv.conf`.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "SRV lookups use the system servers")
-    )]
     pub(crate) fn system() -> Self {
         Self::from_file(RESOLV_CONF)
     }
-
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "SRV lookups use the system servers")
-    )]
     /// The servers in the resolv.conf at `path`; with none (or no file),
     /// the local server, as glibc assumes.
     fn from_file(path: &str) -> Self {
         let text = rt::on_the_real_disk(|| std::fs::read_to_string(path)).unwrap_or_default();
         Self::parse(&text)
     }
-
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "SRV lookups use the system servers")
-    )]
     /// Reads resolv.conf: the first three `nameserver` lines, and the
     /// `timeout:` and `attempts:` options (capped at 30 s and 5, as glibc).
     fn parse(text: &str) -> Self {
@@ -288,7 +271,10 @@ pub(crate) async fn query(
         let mut last = DnsError::NoServers;
         for _ in 0..config.attempts {
             for &server in &config.servers {
-                match rt::timeout(config.try_timeout, exchange(&question, server)).await {
+                // Boxed: a try (UDP, then TCP) is the bulk of a lookup's
+                // future, which several lookups nest (SRV, then A and AAAA).
+                let exchange = Box::pin(exchange(&question, server));
+                match rt::timeout(config.try_timeout, exchange).await {
                     Ok(Ok(records)) => return Ok(records),
                     Ok(Err(error)) => last = error,
                     Err(rt::Elapsed) => last = DnsError::Timeout,
@@ -313,8 +299,11 @@ pub(crate) async fn lookup_ip(
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
-    let v6 = query(config, host, RecordType::AAAA).await;
-    let v4 = query(config, host, RecordType::A).await;
+    let (v6, v4) = join(
+        query(config, host, RecordType::AAAA),
+        query(config, host, RecordType::A),
+    )
+    .await;
     let error = match (&v6, &v4) {
         (Err(e), Err(_)) => Some(io::Error::other(e.to_string())),
         _ => None,
@@ -334,6 +323,66 @@ pub(crate) async fn lookup_ip(
             format!("{host}: no addresses in DNS"),
         )),
     }
+}
+
+/// The grpclb balancers of `host` (gRFC A5): the targets of its
+/// `_grpclb._tcp.<host>` SRV records, each at its addresses with the
+/// record's port, in the order DNS gave them; priority and weight are
+/// ignored. A failed or empty lookup gives none, as does a target with no
+/// addresses: the channel then has the host's addresses only, as in gRPC
+/// C++.
+pub(crate) async fn grpclb_balancers(config: &DnsConfig, host: &str) -> Vec<GrpclbBalancer> {
+    let service = format!("_grpclb._tcp.{host}");
+    let records = match query(config, &service, RecordType::SRV).await {
+        Ok(records) => records,
+        Err(error) => {
+            tracing::debug!(%service, %error, "no grpclb balancers");
+            return Vec::new();
+        }
+    };
+    let mut balancers = Vec::new();
+    for record in records {
+        let RData::SRV(srv) = record.data else {
+            continue;
+        };
+        let target = srv.target.to_ascii();
+        let name: Rc<str> = target.trim_end_matches('.').into();
+        match lookup_ip(config, &name, srv.port).await {
+            Ok(addresses) => balancers.extend(
+                addresses
+                    .into_iter()
+                    .map(|address| GrpclbBalancer::new(address, name.clone())),
+            ),
+            Err(error) => tracing::debug!(%name, %error, "a grpclb balancer has no address"),
+        }
+    }
+    balancers
+}
+
+/// Runs `a` and `b` together, on this task; both outputs, once both ended.
+pub(crate) async fn join<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+    let (mut a, mut b) = (pin!(a), pin!(b));
+    let (mut a_out, mut b_out) = (None, None);
+    poll_fn(|cx| {
+        if a_out.is_none()
+            && let Poll::Ready(out) = a.as_mut().poll(cx)
+        {
+            a_out = Some(out);
+        }
+        if b_out.is_none()
+            && let Poll::Ready(out) = b.as_mut().poll(cx)
+        {
+            b_out = Some(out);
+        }
+        match (a_out.take(), b_out.take()) {
+            (Some(a), Some(b)) => Poll::Ready((a, b)),
+            (a, b) => {
+                (a_out, b_out) = (a, b);
+                Poll::Pending
+            }
+        }
+    })
+    .await
 }
 
 /// One try at `server`: over UDP, then TCP if the answer was truncated.

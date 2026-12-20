@@ -76,7 +76,12 @@ async fn addresses(resolution: Resolution) -> Vec<SocketAddr> {
     let Resolution::Resolver(mut resolver) = resolution else {
         panic!("not a resolver: {resolution:?}");
     };
-    resolver.next().await.unwrap()
+    let update = NameResolver::next(&mut resolver).await.unwrap();
+    update
+        .endpoints
+        .into_iter()
+        .flat_map(|endpoint| endpoint.addresses)
+        .collect()
 }
 
 fn addr(s: &str) -> SocketAddr {

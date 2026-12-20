@@ -20,6 +20,8 @@ mod config_selector;
 mod core_aware;
 mod credentials;
 mod decode_errors;
+#[cfg(feature = "dns-records")]
+mod dns_srv;
 mod dualstack;
 mod idle;
 mod keepalive;

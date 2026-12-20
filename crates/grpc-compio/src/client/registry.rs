@@ -16,7 +16,8 @@ use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::rc::Rc;
 
-use super::resolver::{DnsResolver, Resolver, StaticResolver};
+use super::resolver::{DnsResolver, NameResolver, ResolverUpdate, StaticResolver};
+use crate::Status;
 use crate::transport::Error;
 
 /// The port of an address that names none: gRPC's default, 443.
@@ -174,6 +175,8 @@ pub trait ResolverBuilder: 'static {
 pub struct ResolverRegistry {
     builders: HashMap<String, Rc<dyn ResolverBuilder>>,
     default_scheme: String,
+    /// Whether `dns` is still the built-in resolver.
+    builtin_dns: bool,
 }
 
 impl ResolverRegistry {
@@ -182,6 +185,7 @@ impl ResolverRegistry {
         let mut registry = ResolverRegistry {
             builders: HashMap::new(),
             default_scheme: "dns".to_owned(),
+            builtin_dns: true,
         };
         registry.register(Dns);
         registry.register(IpList {
@@ -194,12 +198,16 @@ impl ResolverRegistry {
         });
         registry.register(Unix);
         registry.register(Passthrough);
+        registry.builtin_dns = true;
         registry
     }
 
     /// Adds `builder` for its scheme, replacing any before.
     pub fn register(&mut self, builder: impl ResolverBuilder) {
         let scheme = builder.scheme().to_ascii_lowercase();
+        if scheme == "dns" {
+            self.builtin_dns = false;
+        }
         self.builders.insert(scheme, Rc::new(builder));
     }
 
@@ -235,6 +243,13 @@ impl ResolverRegistry {
         }
     }
 
+    /// The built-in DNS resolver for `target`, if it is a `dns:` target and
+    /// `dns` wasn't registered over: what lets an endpoint setting reach it.
+    #[cfg(feature = "dns-records")]
+    pub(crate) fn builtin_dns(&self, target: &TargetUri) -> Option<Result<DnsResolver, Error>> {
+        (self.builtin_dns && target.scheme() == "dns").then(|| dns_resolver(target))
+    }
+
     /// The resolution of `target`.
     pub fn build(&self, target: &str) -> Result<(TargetUri, Resolution), Error> {
         let target = self.target(target);
@@ -261,12 +276,14 @@ impl fmt::Debug for ResolverRegistry {
     }
 }
 
-/// A [`Resolver`] of any type, so a registry can hand out different ones.
+/// A [`NameResolver`] of any type, so a registry can hand out different
+/// ones. Every [`Resolver`](super::resolver::Resolver) is a `NameResolver`,
+/// so it boxes those too.
 pub struct BoxResolver(Box<dyn ErasedResolver>);
 
 impl BoxResolver {
     /// Boxes `resolver`.
-    pub fn new(resolver: impl Resolver) -> Self {
+    pub fn new(resolver: impl NameResolver) -> Self {
         BoxResolver(Box::new(resolver))
     }
 }
@@ -277,25 +294,25 @@ impl fmt::Debug for BoxResolver {
     }
 }
 
-type NextFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<SocketAddr>, std::io::Error>> + 'a>>;
+type NextFuture<'a> = Pin<Box<dyn Future<Output = Result<ResolverUpdate, Status>> + 'a>>;
 
 trait ErasedResolver {
     fn next_boxed(&mut self) -> NextFuture<'_>;
     fn resolve_now_erased(&mut self);
 }
 
-impl<R: Resolver> ErasedResolver for R {
+impl<R: NameResolver> ErasedResolver for R {
     fn next_boxed(&mut self) -> NextFuture<'_> {
-        Box::pin(self.next())
+        Box::pin(NameResolver::next(self))
     }
 
     fn resolve_now_erased(&mut self) {
-        self.resolve_now();
+        NameResolver::resolve_now(self);
     }
 }
 
-impl Resolver for BoxResolver {
-    fn next(&mut self) -> impl Future<Output = Result<Vec<SocketAddr>, std::io::Error>> {
+impl NameResolver for BoxResolver {
+    fn next(&mut self) -> impl Future<Output = Result<ResolverUpdate, Status>> {
         self.0.next_boxed()
     }
 
@@ -347,26 +364,30 @@ impl ResolverBuilder for Dns {
     }
 
     fn build(&self, target: &TargetUri) -> Result<Resolution, Error> {
-        let (host, port) =
-            host_port(target.endpoint()).ok_or_else(|| invalid(target, "not host[:port]"))?;
-        let resolver = DnsResolver::new(host, port);
-        if target.authority().is_empty() {
-            return Ok(Resolution::Resolver(BoxResolver::new(resolver)));
-        }
-        #[cfg(feature = "dns-records")]
-        {
-            let server = dns_server(target.authority())
-                .ok_or_else(|| invalid(target, "the DNS server is not ip[:port]"))?;
-            Ok(Resolution::Resolver(BoxResolver::new(
-                resolver.nameservers(server),
-            )))
-        }
-        #[cfg(not(feature = "dns-records"))]
-        Err(invalid(
-            target,
-            "a DNS server authority needs the dns-records feature",
-        ))
+        dns_resolver(target).map(|resolver| Resolution::Resolver(BoxResolver::new(resolver)))
     }
+}
+
+/// The DNS resolver for a `dns:` target: getaddrinfo, or the DNS server its
+/// authority names.
+fn dns_resolver(target: &TargetUri) -> Result<DnsResolver, Error> {
+    let (host, port) =
+        host_port(target.endpoint()).ok_or_else(|| invalid(target, "not host[:port]"))?;
+    let resolver = DnsResolver::new(host, port);
+    if target.authority().is_empty() {
+        return Ok(resolver);
+    }
+    #[cfg(feature = "dns-records")]
+    {
+        let server = dns_server(target.authority())
+            .ok_or_else(|| invalid(target, "the DNS server is not ip[:port]"))?;
+        Ok(resolver.nameservers(server))
+    }
+    #[cfg(not(feature = "dns-records"))]
+    Err(invalid(
+        target,
+        "a DNS server authority needs the dns-records feature",
+    ))
 }
 
 /// The DNS server a `dns://<server>/` authority names: an IP address, IPv6

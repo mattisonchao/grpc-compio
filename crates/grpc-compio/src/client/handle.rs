@@ -212,7 +212,16 @@ impl Channel {
                     Endpoint::from_shared(format!("http://{}", registry::authority_of(&target)))
                         .or_else(|_| Endpoint::from_shared("http://localhost"))?
                         .metrics_target(target.to_string());
-                Self::balance_with(configure(template), resolver, policy)
+                let template = configure(template);
+                // The endpoint's DNS setting reaches the built-in `dns:` resolver.
+                #[cfg(feature = "dns-records")]
+                let resolver = match registry.builtin_dns(&target) {
+                    Some(dns) if template.has_dns_srv_queries() => {
+                        super::resolver::BoxResolver::new(dns?.srv_queries(true))
+                    }
+                    _ => resolver,
+                };
+                Self::balance_with(template, resolver, policy)
             }
         })
     }

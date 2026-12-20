@@ -10,6 +10,8 @@ use crate::util::later;
 use std::cell::RefCell;
 use std::fmt;
 use std::future::{Future, poll_fn};
+#[cfg(feature = "dns-records")]
+use std::net::IpAddr;
 use std::net::SocketAddr;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
@@ -118,6 +120,9 @@ pub struct DnsResolver {
     /// `dns://<server>/` target names one; `None` for `getaddrinfo`.
     #[cfg(feature = "dns-records")]
     dns: Option<dns_records::DnsConfig>,
+    /// Whether to look up the grpclb SRV records too.
+    #[cfg(feature = "dns-records")]
+    srv: bool,
 }
 
 /// When [`DnsResolver`] looks its name up next.
@@ -142,6 +147,8 @@ impl DnsResolver {
             failures: 0,
             #[cfg(feature = "dns-records")]
             dns: None,
+            #[cfg(feature = "dns-records")]
+            srv: false,
         }
     }
 
@@ -162,6 +169,26 @@ impl DnsResolver {
         self
     }
 
+    /// Also looks up the host's grpclb balancers (gRFC A5): the targets of
+    /// its `_grpclb._tcp.<host>` SRV records, each at its addresses (A and
+    /// AAAA) with the record's port, in the order DNS gave them, handed to the
+    /// policy as a [`GrpclbBalancers`](super::lb::GrpclbBalancers) attribute
+    /// of the update. Priority and weight are ignored, as A5 says. Default
+    /// false, as gRPC C++'s `GRPC_ARG_DNS_ENABLE_SRV_QUERIES`.
+    ///
+    /// The SRV lookup runs beside the address lookup, with grpc-compio's own
+    /// DNS client: it asks the servers in `/etc/resolv.conf` (or the one a
+    /// `dns://<server>/` target names), 5 s per try and 30 s at most. A
+    /// failed or empty SRV lookup isn't an error: the update has the host's
+    /// addresses only, as in gRPC C++. Balancers found when the address
+    /// lookup fails make an update with no endpoints. An IP address or
+    /// `localhost` is never looked up.
+    #[cfg(feature = "dns-records")]
+    pub fn srv_queries(mut self, enabled: bool) -> Self {
+        self.srv = enabled;
+        self
+    }
+
     /// Asks the DNS server at `server` instead of the system's resolver,
     /// with grpc-compio's own DNS client (A and AAAA records), for a
     /// `dns://<server>/host` target.
@@ -169,6 +196,36 @@ impl DnsResolver {
     pub(crate) fn nameservers(mut self, server: SocketAddr) -> Self {
         self.dns = Some(dns_records::DnsConfig::server(server));
         self
+    }
+
+    /// `host`'s addresses, and its grpclb balancers if asked for, looked up
+    /// together.
+    #[cfg(feature = "dns-records")]
+    async fn resolve(&self, host: &str) -> (std::io::Result<Vec<SocketAddr>>, Attributes) {
+        if !self.srv || host.parse::<IpAddr>().is_ok() || host.eq_ignore_ascii_case("localhost") {
+            return (self.lookup(host).await, Attributes::new());
+        }
+        let system;
+        let config = match &self.dns {
+            Some(config) => config,
+            None => {
+                system = dns_records::DnsConfig::system();
+                &system
+            }
+        };
+        let balancers = Box::pin(dns_records::grpclb_balancers(config, host));
+        let (addresses, balancers) = dns_records::join(self.lookup(host), balancers).await;
+        let attributes = match balancers.is_empty() {
+            true => Attributes::new(),
+            false => Attributes::new().with(super::lb::GrpclbBalancers::new(balancers)),
+        };
+        (addresses, attributes)
+    }
+
+    /// `host`'s addresses; no attributes.
+    #[cfg(not(feature = "dns-records"))]
+    async fn resolve(&self, host: &str) -> (std::io::Result<Vec<SocketAddr>>, Attributes) {
+        (self.lookup(host).await, Attributes::new())
     }
 
     /// `host`'s addresses with this resolver's port.
@@ -189,10 +246,11 @@ impl DnsResolver {
             .saturating_mul(1 << failures.saturating_sub(1).min(5))
             .min(MAX_RETRY)
     }
-}
 
-impl Resolver for DnsResolver {
-    async fn next(&mut self) -> Result<Vec<SocketAddr>, std::io::Error> {
+    /// Waits until a lookup is due, looks the name up and schedules the next:
+    /// the addresses, and the attributes for the policy (the grpclb
+    /// balancers, if asked for and found). Balancers alone count as found.
+    async fn lookup_when_due(&mut self) -> Result<(Vec<SocketAddr>, Attributes), std::io::Error> {
         match self.due {
             Due::Now => {}
             Due::At(due) => rt::sleep_until(due).await,
@@ -200,7 +258,11 @@ impl Resolver for DnsResolver {
             Due::WhenAsked => std::future::pending().await,
         }
         let host = self.host.trim_start_matches('[').trim_end_matches(']');
-        let result = self.lookup(host).await;
+        let (result, attributes) = self.resolve(host).await;
+        let result = match result {
+            Err(_) if !attributes.is_empty() => Ok(Vec::new()),
+            other => other,
+        };
         let now = rt::now();
         self.last = Some(now);
         match result {
@@ -210,13 +272,30 @@ impl Resolver for DnsResolver {
                     Some(refresh) => Due::At(later(now, refresh)),
                     None => Due::WhenAsked,
                 };
-                Ok(addresses)
+                Ok((addresses, attributes))
             }
             Err(e) => {
                 self.failures = self.failures.saturating_add(1);
                 self.due = Due::At(now + Self::retry_after(self.failures));
                 Err(e)
             }
+        }
+    }
+}
+
+/// A [`NameResolver`], not a [`Resolver`]: its updates can carry more than
+/// addresses (with the `dns-records` feature, the grpclb balancers of an
+/// SRV lookup).
+impl NameResolver for DnsResolver {
+    async fn next(&mut self) -> Result<ResolverUpdate, Status> {
+        match self.lookup_when_due().await {
+            Ok((addresses, attributes)) => {
+                let mut update =
+                    ResolverUpdate::new(addresses.into_iter().map(|a| ResolvedEndpoint::new([a])));
+                update.attributes = attributes;
+                Ok(update)
+            }
+            Err(e) => Err(Status::unavailable(format!("name resolver error: {e}"))),
         }
     }
 

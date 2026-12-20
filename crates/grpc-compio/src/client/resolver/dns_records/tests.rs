@@ -497,3 +497,77 @@ fn lookup_ip_finds_both_families() {
         assert!(error.to_string().contains("DNS server error"), "{error}");
     });
 }
+
+// --- grpclb balancers (gRFC A5) ---
+
+#[test]
+fn grpclb_balancers_keep_dns_order_and_skip_targets_without_addresses() {
+    rt::test(|| async {
+        let dns = FakeDns::start().await;
+        dns.srv_weighted("_grpclb._tcp.svc", 9, 1, "lb-b", 1001)
+            .srv("_grpclb._tcp.svc", "gone", 1002)
+            .srv_weighted("_grpclb._tcp.svc", 0, 9, "lb-a.", 1003)
+            .ip("lb-b", Ipv4Addr::new(10, 0, 0, 2))
+            .ip("lb-a", Ipv6Addr::LOCALHOST)
+            .ip("lb-a", Ipv4Addr::new(10, 0, 0, 1));
+        let config = quick(vec![dns.addr()]);
+        let balancers = grpclb_balancers(&config, "svc").await;
+        let found: Vec<(SocketAddr, &str)> =
+            balancers.iter().map(|b| (b.address, &*b.name)).collect();
+        assert_eq!(
+            found,
+            [
+                ("10.0.0.2:1001".parse().unwrap(), "lb-b"),
+                ("[::1]:1003".parse().unwrap(), "lb-a"),
+                ("10.0.0.1:1003".parse().unwrap(), "lb-a"),
+            ]
+        );
+        // No SRV records, or a failed lookup: none.
+        assert!(grpclb_balancers(&config, "other").await.is_empty());
+        dns.fail("_grpclb._tcp.broken", ResponseCode::ServFail);
+        assert!(grpclb_balancers(&config, "broken").await.is_empty());
+    });
+}
+
+#[test]
+fn join_waits_for_both() {
+    rt::test(|| async {
+        let start = rt::now();
+        let (a, b) = join(
+            async {
+                rt::sleep(Duration::from_millis(20)).await;
+                1
+            },
+            async {
+                rt::sleep(Duration::from_millis(10)).await;
+                2
+            },
+        )
+        .await;
+        assert_eq!((a, b), (1, 2));
+        assert!(rt::now() - start >= Duration::from_millis(20));
+    });
+}
+
+/// Without a `dns://` authority, SRV lookups ask the servers in the host's
+/// /etc/resolv.conf. compio-sim only: on compio this would query the real
+/// network; in the simulation those servers don't exist, so the lookup
+/// finds nothing and the update has the addresses only.
+#[cfg(compio_sim)]
+#[test]
+fn srv_without_an_authority_asks_the_system_servers() {
+    use super::super::{DnsResolver, NameResolver};
+    rt::test(|| async {
+        compio_sim::net::remove_host("svc.sim");
+        compio_sim::net::add_host("svc.sim", Ipv4Addr::new(10, 0, 0, 1).into());
+        let mut resolver = DnsResolver::new("svc.sim", 7).srv_queries(true);
+        let update = resolver.next().await.unwrap();
+        let addresses: Vec<SocketAddr> = update
+            .endpoints
+            .iter()
+            .flat_map(|e| e.addresses.iter().copied())
+            .collect();
+        assert_eq!(addresses, ["10.0.0.1:7".parse().unwrap()]);
+        assert!(update.attributes.is_empty());
+    });
+}
