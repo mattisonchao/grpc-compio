@@ -97,6 +97,39 @@ async fn start_server() -> SocketAddr {
 - `rt` is how tests reach the runtime, but it isn't a stable API yet: what each item does and which are settled is in the `grpc_compio::rt` module docs (hidden from docs.rs; read them in `crates/grpc-compio/src/rt/mod.rs`).
 - An escape fails the run on compio-sim: a `std::fs` file outside `rt::on_the_real_disk`, a `std::thread`. A delay measured on the wall clock (`std::thread::sleep`) doesn't move virtual time.
 
+### Clusters of gRPC nodes
+
+`grpc_compio::rt::sim` (compio-sim only, with the `client` and `server` features) is the gRPC layer over compio-sim. `Cluster` starts gRPC server nodes, each a process on a machine of its own named `<name>-<i>`, which resolves in DNS:
+
+```rust
+use grpc_compio::rt::{self, sim::Cluster};
+
+rt::test(|| async {
+    let cluster = Cluster::builder()
+        .nodes(3)          // node-0..node-2 unless .name("kv")
+        .start(|node| async move {
+            // Runs at every boot of the node, once per core: fresh memory, same disk.
+            Server::builder().add_service(KvServer::new(Kv::open(node.index()).await))
+        })
+        .await
+        .unwrap();         // returns once every node serves
+    let all = cluster.channel_all();   // round-robin over the nodes
+    let one = cluster[0].channel();
+
+    cluster[0].kill();                 // crash: the process dies, machine and disk stay
+    cluster[0].restart();
+    cluster[0].serving().await;
+    cluster.isolate(&cluster[1]);      // partition, heal, heal_all, add_latency take nodes
+    cluster.heal_all();
+    cluster[2].shutdown(Duration::from_secs(5)).await.unwrap(); // GOAWAY drain, then down
+});
+```
+
+- `Node` also has `power_off`/`power_on` (power loss: unsynced writes are lost, sockets vanish without a FIN), `wipe` (a new, empty disk), `boots()`, `is_up()` and `is_serving()`. The factory's `NodeCx` has the node's `index`, `name`, `addr`, `peers`, `peer_uri(i)`, `core` and `boot`.
+- `cluster.spawn_client(name, future)` runs a client on a machine of its own, so it can be partitioned from the nodes (`cluster.partition(&client, &cluster[0])`); `isolate_from_clients` cuts a node off from the test body and the clients.
+- `.cores(n)` gives each node n cores, each serving its own router on the node's port with `SO_REUSEPORT`; `.datacenters(n)` spreads the nodes over datacenters.
+- For compio-sim's `TestSpec`, where the seed draws the cluster and fault workloads break it: `sim::serve(port, |member| async { router })` is a `ClusterSpec::class` main, and `sim::channel_to(&peers, port)` a round-robin channel for a workload.
+
 ### Seeds, replay and sharding
 
 ```mermaid

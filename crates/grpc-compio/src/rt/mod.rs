@@ -95,6 +95,10 @@ mod real_unix;
 mod zerocopy;
 #[cfg(unix)]
 pub use real_unix::*;
+// The gRPC simulation layer: clusters and RPC faults for simulated tests.
+#[cfg(all(compio_sim, feature = "client", feature = "server"))]
+#[doc(hidden)]
+pub mod sim;
 
 /// Why a spawned task produced no output.
 #[derive(Debug)]

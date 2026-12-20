@@ -1084,6 +1084,13 @@ impl Router {
             .await
     }
 
+    /// Listener options that carry this router's TCP settings, for the
+    /// simulation layer, which binds its nodes' listeners itself.
+    #[cfg(all(compio_sim, feature = "client"))]
+    pub(crate) fn listener_options(&self) -> ListenerOptions {
+        ListenerOptions::new().tcp(self.config.tcp)
+    }
+
     /// Fails on settings the server can't serve with. Every `serve*` method
     /// checks them first, before it binds or accepts anything.
     pub(super) fn check_settings(&self) -> Result<(), Error> {
