@@ -67,12 +67,14 @@ Linux only:
 | ✅ | Authorization policies | [A43] | grpc-compio |
 | ✅ | Observability: OpenTelemetry, channelz, binary logging, ORCA | [A66], [A78], [A79], [A45], [A96], [A14], [A16], [A51] | grpc-compio-otel, grpc-compio-channelz, grpc-compio-logging, grpc-compio-orca |
 | ✅ | xDS, fault injection, RLS | [A27], [A28], [A36], [A57], [A81], [A33] | grpc-compio-xds, grpc-compio-fault, grpc-compio-rls |
+| ✅ | grpclb, with balancers from DNS SRV records | [A26], [A5] | grpc-compio-grpclb, grpc-compio |
 | ✅ | HTTP/3 over QUIC | [G2] | grpc-compio |
 | ✅ | Interceptors, overload protection, custom transports | — | grpc-compio |
 | ⭐ | Core routing (server and client) | — | grpc-compio |
 
 ✅ supported · ⭐ only in grpc-compio · [every gRFC, with notes](skills/reference/compatibility.md#grfcs)
 
+[A5]: https://github.com/grpc/proposal/blob/master/A5-grpclb-in-dns.md
 [A6]: https://github.com/grpc/proposal/blob/master/A6-client-retries.md
 [A8]: https://github.com/grpc/proposal/blob/master/A8-client-side-keepalive.md
 [A9]: https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md
@@ -82,6 +84,7 @@ Linux only:
 [A17]: https://github.com/grpc/proposal/blob/master/A17-client-side-health-checking.md
 [A21]: https://github.com/grpc/proposal/blob/master/A21-service-config-error-handling.md
 [A24]: https://github.com/grpc/proposal/blob/master/A24-lb-policy-config.md
+[A26]: https://github.com/grpc/proposal/blob/master/A26-grpclb-selection.md
 [A27]: https://github.com/grpc/proposal/blob/master/A27-xds-global-load-balancing.md
 [A28]: https://github.com/grpc/proposal/blob/master/A28-xds-traffic-splitting-and-routing.md
 [A33]: https://github.com/grpc/proposal/blob/master/A33-Fault-Injection.md

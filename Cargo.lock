@@ -1182,6 +1182,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-grpclb"
+version = "0.8.0"
+dependencies = [
+ "futures-core",
+ "grpc-compio",
+ "grpc-compio-build",
+ "http",
+ "prost",
+ "prost-types",
+ "serde_json",
+]
+
+[[package]]
 name = "grpc-compio-health"
 version = "0.9.0"
 dependencies = [
@@ -1205,6 +1218,7 @@ dependencies = [
  "futures-util",
  "grpc-compio",
  "grpc-compio-build",
+ "grpc-compio-grpclb",
  "grpc-compio-health",
  "grpc-compio-orca",
  "grpc-compio-otel",

@@ -26,6 +26,7 @@ futures-util.workspace = true
 bytes.workspace = true
 flate2.workspace = true
 grpc-compio = { workspace = true, features = ["default", "tls", "http3", "gzip"] }
+grpc-compio-grpclb.workspace = true
 grpc-compio-health = { workspace = true, features = ["default"] }
 grpc-compio-reflection = { workspace = true, features = ["default"] }
 http.workspace = true

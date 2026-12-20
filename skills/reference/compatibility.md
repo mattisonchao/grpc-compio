@@ -45,7 +45,7 @@ How to read the tables:
 | [A1](https://github.com/grpc/proposal/blob/master/A1-http-connect-proxy-support.md) | HTTP CONNECT Proxy Support | Implemented | yes | yes? | yes? | no | Yes (grpc-compio) |
 | [A2](https://github.com/grpc/proposal/blob/master/A2-service-configs-in-dns.md) | Service Config via DNS | Implemented | yes | yes? | yes? | no | Planned for 0.9.0 ([#86](https://github.com/mattisonchao/grpc-compio/issues/86)); the service config format itself is in (A6, A21, A24) |
 | [A3](https://github.com/grpc/proposal/blob/master/A3-channel-tracing.md) | Channel Tracing | Implemented | yes? | yes? | yes? | no | Yes (grpc-compio) |
-| [A5](https://github.com/grpc/proposal/blob/master/A5-grpclb-in-dns.md) | Load Balancing and DNS | Implemented | yes | yes? | yes? | no | Planned for 0.9.0 ([#87](https://github.com/mattisonchao/grpc-compio/issues/87)) |
+| [A5](https://github.com/grpc/proposal/blob/master/A5-grpclb-in-dns.md) | Load Balancing and DNS | Implemented | yes | yes? | yes? | no | Yes (grpc-compio, feature `dns-records`): `DnsResolver::srv_queries`, `Endpoint::dns_srv_queries`; off by default, as gRPC C++ |
 | [A6](https://github.com/grpc/proposal/blob/master/A6-client-retries.md) | gRPC Retry Design | Implemented | partial (no hedging) | partial (no hedging) | yes | no | Yes (grpc-compio) |
 | [A8](https://github.com/grpc/proposal/blob/master/A8-client-side-keepalive.md) | Client-side Keepalive | Implemented | yes | yes | yes | yes | Yes (grpc-compio) |
 | [A9](https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md) | Server-side Connection Management | Implemented | yes | yes | yes | partial (no max_connection_idle, no ping enforcement) | Yes (grpc-compio) |
@@ -57,7 +57,7 @@ How to read the tables:
 | [A18](https://github.com/grpc/proposal/blob/master/A18-tcp-user-timeout.md) | TCP User Timeout | Implemented | yes? | yes? | yes? | no | Planned for 0.9.0 ([#34](https://github.com/mattisonchao/grpc-compio/issues/34)) |
 | [A21](https://github.com/grpc/proposal/blob/master/A21-service-config-error-handling.md) | Service Config Error Handling | Implemented | yes? | yes? | yes? | no | Yes (grpc-compio) |
 | [A24](https://github.com/grpc/proposal/blob/master/A24-lb-policy-config.md) | Load Balancing Policy Configuration | Implemented | yes | yes? | yes? | no | Yes (grpc-compio) |
-| [A26](https://github.com/grpc/proposal/blob/master/A26-grpclb-selection.md) | gRPCLB Selection | Implemented | yes | yes? | yes? | no | Planned for 0.9.0 ([#87](https://github.com/mattisonchao/grpc-compio/issues/87)) |
+| [A26](https://github.com/grpc/proposal/blob/master/A26-grpclb-selection.md) | gRPCLB Selection | Implemented | yes | yes? | yes? | no | Yes (grpc-compio-grpclb): balancers from the `GrpclbBalancers` resolver attribute; `round_robin` or `pick_first` children |
 | [A27](https://github.com/grpc/proposal/blob/master/A27-xds-global-load-balancing.md) | xDS-Based Global Load Balancing | Implemented | yes (1.30) | yes (1.30) | yes (1.30) | no | Yes (grpc-compio-xds) |
 | [A28](https://github.com/grpc/proposal/blob/master/A28-xds-traffic-splitting-and-routing.md) | gRPC xDS traffic splitting and routing | Implemented | yes (1.31) | yes (1.31) | yes (1.31) | no | Yes (grpc-compio-xds) |
 | [A29](https://github.com/grpc/proposal/blob/master/A29-xds-tls-security.md) | xDS-Based Security for gRPC Clients and Servers | Implemented | yes (1.41) | yes (1.41) | yes (1.41) | no | Yes (grpc-compio-xds) |

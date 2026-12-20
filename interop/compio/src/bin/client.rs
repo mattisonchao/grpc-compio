@@ -932,6 +932,9 @@ async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
     ) {
         return lb_case(flags, case).await;
     }
+    if case == "lb_grpclb" {
+        return lb_grpclb_case(flags).await;
+    }
     if matches!(
         case,
         "lb_least_request" | "lb_ring_hash" | "lb_weighted_round_robin" | "lb_outlier_detection"
@@ -1220,4 +1223,61 @@ async fn raw_call(
     }
     call.close_send();
     call.message().await
+}
+
+// lb_grpclb (gRFC A26): the grpclb policy against a grpclb balancer
+// (grpc-go's interop/fake_grpclb) at --balancer_address, which lists the
+// servers of --server_addresses. Calls go to every server, through the
+// balancer's list; the balancer is asked about --grpclb_service_name.
+
+/// Hands the channel one update naming the balancer, then nothing more.
+struct BalancerOnly(Option<grpc_compio::client::resolver::ResolverUpdate>);
+
+impl grpc_compio::client::resolver::NameResolver for BalancerOnly {
+    async fn next(&mut self) -> Result<grpc_compio::client::resolver::ResolverUpdate, Status> {
+        match self.0.take() {
+            Some(update) => Ok(update),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+async fn lb_grpclb_case(flags: &Flags) -> CaseResult {
+    use grpc_compio::client::lb::{GrpclbBalancer, GrpclbBalancers, Registry};
+    use grpc_compio::client::resolver::ResolverUpdate;
+    use grpc_compio_grpclb::GrpclbPolicy;
+
+    let addrs = lb_addresses(flags)?;
+    let balancer = flags
+        .str("balancer_address", "")
+        .to_socket_addrs()
+        .map_err(|e| format!("bad --balancer_address: {e}"))?
+        .next()
+        .ok_or("--balancer_address has no address")?;
+    let service = flags.str("grpclb_service_name", "lb-interop");
+    let mut registry = Registry::default();
+    registry.register(GrpclbPolicy::new(service));
+    let policy =
+        Policy::from_json_with(&registry, r#"[{"grpclb": {}}]"#).map_err(|e| e.to_string())?;
+    let update =
+        ResolverUpdate::new([]).with_attribute(GrpclbBalancers::new([GrpclbBalancer::new(
+            balancer,
+            "lb-interop-balancer",
+        )]));
+    let channel = Channel::balanced(
+        Endpoint::from_static("http://lb-interop"),
+        BalancerOnly(Some(update)),
+    )
+    .policy(policy)
+    .registry(registry)
+    .build();
+    let c = TestServiceClient::new(channel);
+    lb_warm_up(&c, &addrs, lb_request).await?;
+    let counts = lb_count(&c, 30 * addrs.len(), lb_request).await;
+    ensure!(!counts.contains_key(&None), "failed calls: {counts:?}");
+    for addr in &addrs {
+        let n = counts.get(&Some(*addr)).copied().unwrap_or(0);
+        ensure!(n >= 20, "{addr} took {n} calls: {counts:?}");
+    }
+    Ok(())
 }

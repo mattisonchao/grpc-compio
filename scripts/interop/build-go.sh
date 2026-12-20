@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds grpc-go's interop client and server at GRPC_GO_VERSION into
-# $INTEROP_CACHE/bin/go-interop-client and go-interop-server, and our health
+# $INTEROP_CACHE/bin/go-interop-client and go-interop-server (and its
+# fake_grpclb balancer into go-fake-grpclb), and our health
 # and reflection peer (interop/go/introspect) into go-introspect, and our
 # CONNECT proxy (interop/go/connect-proxy) into go-connect-proxy.
 # Skips the interop binaries when they exist for that version; the peer is
@@ -18,13 +19,14 @@ if [[ ! -d "${src}" ]]; then
 fi
 
 stamp="${INTEROP_BIN}/.go-${GRPC_GO_VERSION}"
-if [[ -f "${stamp}" && -x "${INTEROP_BIN}/go-interop-client" && -x "${INTEROP_BIN}/go-interop-server" ]]; then
+if [[ -f "${stamp}" && -x "${INTEROP_BIN}/go-interop-client" && -x "${INTEROP_BIN}/go-interop-server" && -x "${INTEROP_BIN}/go-fake-grpclb" ]]; then
   log "grpc-go ${GRPC_GO_VERSION} interop binaries already built"
 else
   log "building grpc-go ${GRPC_GO_VERSION} interop client and server"
   (cd "${src}" \
     && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/go-interop-client" ./interop/client \
-    && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/go-interop-server" ./interop/server)
+    && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/go-interop-server" ./interop/server \
+    && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/go-fake-grpclb" ./interop/fake_grpclb)
   rm -f "${INTEROP_BIN}"/.go-*
   touch "${stamp}"
 fi

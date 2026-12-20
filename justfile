@@ -17,7 +17,7 @@ sim_features := "grpc-compio/tls,grpc-compio/tls-webpki-roots,grpc-compio/gzip,g
 sim_profile := "sim"
 
 # The crates published to crates.io, in dependency order.
-published := "grpc-compio-build grpc-compio grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-xds"
+published := "grpc-compio-build grpc-compio grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-xds grpc-compio-grpclb"
 
 # List the recipes.
 default:
@@ -265,6 +265,11 @@ interop-obs *args: interop-build
 # grpc-compio servers.
 interop-lb *args: interop-build
     scripts/interop/lb.sh {{args}}
+
+# grpclb interop: our client, with the grpclb policy, behind grpc-go's fake
+# balancer (build it with scripts/interop/build-go.sh).
+interop-grpclb *args: interop-build
+    scripts/interop/grpclb.sh {{args}}
 
 # Run the xDS interop cases through grpc-compio's control plane: grpc-go and
 # grpc-compio xDS clients, then grpc-go clients against grpc-compio xDS servers.
