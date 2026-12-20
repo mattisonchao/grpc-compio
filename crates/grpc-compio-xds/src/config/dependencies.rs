@@ -1055,7 +1055,8 @@ pub(crate) mod tests {
         assert!(ch.config.is_none() && ch.watch.is_empty() && ch.unwatch.is_empty());
     }
 
-    /// A route to a cluster specifier plugin needs no cluster up front.
+    /// Routes to a cluster specifier plugin, or that forward nothing, need
+    /// no cluster up front.
     #[test]
     fn plugin_routes_need_no_clusters() {
         let mut d = Dependencies::new("lis", "a.com");
@@ -1064,10 +1065,10 @@ pub(crate) mod tests {
             "inline",
             vec![(
                 &["*"],
-                vec![prefix_route(
-                    "/",
-                    forward(ClusterTarget::Plugin("rls".into())),
-                )],
+                vec![
+                    prefix_route("/nf/", RouteAction::NonForwarding),
+                    prefix_route("/", forward(ClusterTarget::Plugin("rls".into()))),
+                ],
             )],
         );
         let ch = d.on_listener(
