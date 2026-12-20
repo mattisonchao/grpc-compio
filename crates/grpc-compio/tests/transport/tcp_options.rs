@@ -46,11 +46,8 @@ struct Options {
 
 /// The options of this process's TCP socket from `local` to `peer`.
 ///
-/// Under compio-sim the scan sees every simulated host's sockets, and the
-/// loopbacks of two hosts can hold the same address pair. So each test
-/// keeps its sockets on one host with addresses no other host has: the
-/// tests on the root host use its loopback while no other host has
-/// sockets, and a process uses its own machine's address.
+/// Under compio-sim, "this process" is the simulated process the scan runs
+/// in: another process's socket fails with `EBADF`, as on a real machine.
 fn options_of(local: SocketAddr, peer: SocketAddr) -> Option<Options> {
     for raw in 0..4096 {
         // SAFETY: the descriptor is only borrowed for the calls below, and
@@ -248,19 +245,20 @@ fn a_server_binding_its_own_listeners_takes_the_builder_options() {
     rt::test(|| async {
         let process = compio_sim::process::Builder::new("server").cores(1);
         let options = crate::common::on_process(process, async {
-            // The machine's own address: no other host has its sockets.
-            let ip = compio_sim::machine::current()
-                .expect("a process runs on a machine")
-                .ip();
-            let server =
-                grpc_compio::server::PerCoreServer::start(1, SocketAddr::new(ip, 0), |_| {
+            let server = grpc_compio::server::PerCoreServer::start(
+                1,
+                "127.0.0.1:0".parse().unwrap(),
+                |_| {
                     Server::builder()
-                        .tcp_keepalive(Some(keepalive()))
+                        .tcp_keepalive(Some(Duration::from_secs(21)))
+                        .tcp_keepalive_interval(Duration::from_secs(7))
+                        .tcp_keepalive_retries(5)
                         .tcp_nodelay(false)
                         .add_service(Okay)
-                })
-                .await
-                .unwrap();
+                },
+            )
+            .await
+            .unwrap();
             let addr = server.local_addr().expect("start binds a shared address");
             let mut client = rt::TcpStream::connect(addr).await.unwrap();
             client.write_all(PREFACE_AND_SETTINGS).await.unwrap();
