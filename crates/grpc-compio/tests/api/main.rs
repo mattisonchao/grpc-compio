@@ -12,6 +12,7 @@ mod common;
 #[cfg(all(feature = "client", feature = "server"))]
 mod custom_codec;
 mod metadata;
+mod metadata_api;
 mod placement;
 mod public_api;
 mod request;
