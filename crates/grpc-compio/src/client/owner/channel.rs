@@ -37,6 +37,7 @@ use crate::client::config_selector::ConfigSelector;
 use crate::client::resolver::{ResolvedEndpoint, ResolverUpdate};
 use crate::client::service_config::ServiceConfig;
 use crate::metadata::MetadataMap;
+use crate::metrics::MetricsScope;
 
 /// What happened, as the channel's driver saw it.
 #[derive(Debug, Clone)]
@@ -202,6 +203,8 @@ pub(crate) struct ChannelOwner {
     shut: bool,
     rng: Rng,
     out: Output,
+    /// Where the policy records its metrics.
+    metrics: MetricsScope,
 }
 
 impl ChannelOwner {
@@ -231,6 +234,7 @@ impl ChannelOwner {
             shut: false,
             rng,
             out: Output::default(),
+            metrics: MetricsScope::disabled(),
         }
     }
 
@@ -243,6 +247,19 @@ impl ChannelOwner {
             resolver_started: true,
             ..Self::new(policy, Rc::new(Registry::default()), seed)
         }
+    }
+
+    /// Has the policy record its metrics into `metrics`. Called before the
+    /// first event: the policy is built anew.
+    pub(crate) fn set_metrics(&mut self, metrics: MetricsScope) {
+        self.metrics = metrics;
+        self.lb = GracefulSwitch::new(self.context());
+    }
+
+    /// What the policy is built with: a fresh seed, the waker, the metrics.
+    fn context(&mut self) -> BuildContext {
+        BuildContext::new(self.rng.next_u64(), self.waker.clone())
+            .with_metrics(self.metrics.clone())
     }
 
     /// Whether its policy checks the health of its addresses.
@@ -349,8 +366,7 @@ impl ChannelOwner {
                     out.push(Action::RemoveSubchannel { id });
                 }
                 self.by_target.clear();
-                self.lb =
-                    GracefulSwitch::new(BuildContext::new(self.rng.next_u64(), self.waker.clone()));
+                self.lb = GracefulSwitch::new(self.context());
                 self.out = Output::default();
                 self.state = SubchannelState::Idle;
                 self.picker = fixed_picker(&SubchannelState::Idle);
@@ -392,7 +408,7 @@ impl ChannelOwner {
             out.push(Action::CloseSubchannel { id });
         }
         self.by_target.clear();
-        self.lb = GracefulSwitch::new(BuildContext::new(self.rng.next_u64(), self.waker.clone()));
+        self.lb = GracefulSwitch::new(self.context());
         self.out = Output::default();
         self.state = SubchannelState::Idle;
         self.picker = fixed_picker(&SubchannelState::Idle);

@@ -84,6 +84,31 @@ impl Locality {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hostname(pub Rc<str>);
 
+/// The `grpc.lb.locality` label of gRFC A78 for a locality named `name`:
+/// `{region=..., zone=..., sub_zone=...}` for the JSON names the xDS
+/// resolver gives localities (`{"region": .., "zone": .., "subZone": ..}`),
+/// and `name` itself for any other name.
+///
+/// ```
+/// use grpc_compio::client::lb::locality_label;
+///
+/// let name = r#"{"region":"us-east1","zone":"us-east1-b","subZone":""}"#;
+/// assert_eq!(locality_label(name), "{region=us-east1, zone=us-east1-b, sub_zone=}");
+/// assert_eq!(locality_label("east"), "east");
+/// ```
+pub fn locality_label(name: &str) -> String {
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(name) else {
+        return name.to_owned();
+    };
+    let field = |key: &str| fields.get(key).and_then(serde_json::Value::as_str);
+    match (field("region"), field("zone"), field("subZone")) {
+        (Some(region), Some(zone), Some(sub_zone)) => {
+            format!("{{region={region}, zone={zone}, sub_zone={sub_zone}}}")
+        }
+        _ => name.to_owned(),
+    }
+}
+
 /// A per-call attribute, in the request's extensions: the hash ring_hash
 /// places the call by, as the xDS config selector computes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

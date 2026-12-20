@@ -95,6 +95,7 @@ pub mod codec;
 #[doc(hidden)]
 pub mod codegen;
 pub mod credentials;
+pub mod metrics;
 pub mod routing;
 #[doc(hidden)]
 pub mod rt;

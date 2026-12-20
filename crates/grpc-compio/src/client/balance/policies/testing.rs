@@ -86,10 +86,15 @@ pub(super) struct Harness {
 impl Harness {
     /// A policy from a `loadBalancingConfig` list.
     pub(super) fn new(json: &str) -> Self {
+        Self::with_context(json, &BuildContext::detached(42))
+    }
+
+    /// A policy from a `loadBalancingConfig` list, built with `ctx`.
+    pub(super) fn with_context(json: &str, ctx: &BuildContext) -> Self {
         let config = config(json);
         let now = Instant::now();
         Harness {
-            lb: config.build(&BuildContext::detached(42)),
+            lb: config.build(ctx),
             config,
             start: now,
             now,

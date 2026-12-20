@@ -234,11 +234,14 @@ impl Channel {
     ) -> Result<Self, crate::transport::Error> {
         let (target, resolution) = registry.build(target)?;
         Ok(match resolution {
-            Resolution::Unix(path) => Self::from_endpoint(configure(Endpoint::from_shared(path)?)),
+            Resolution::Unix(path) => Self::from_endpoint(configure(
+                Endpoint::from_shared(path)?.metrics_target(target.to_string()),
+            )),
             Resolution::Resolver(resolver) => {
                 let template =
                     Endpoint::from_shared(format!("http://{}", registry::authority_of(&target)))
-                        .or_else(|_| Endpoint::from_shared("http://localhost"))?;
+                        .or_else(|_| Endpoint::from_shared("http://localhost"))?
+                        .metrics_target(target.to_string());
                 Self::balance_with(configure(template), resolver, policy)
             }
         })

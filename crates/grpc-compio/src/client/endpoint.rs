@@ -12,6 +12,7 @@ use http::{HeaderValue, Uri};
 
 use super::Channel;
 use super::owner::backoff::BackoffConfig;
+use crate::metrics::{MetricsRecorder, MetricsScope};
 use crate::rt;
 use crate::transport::header_limits::HeaderLimits;
 use crate::transport::tcp::TcpOptions;
@@ -31,6 +32,16 @@ pub(crate) struct KeepAlive {
 /// The user agent calls carry: gRPC's `grpc-<implementation>/<version>`.
 fn default_user_agent() -> HeaderValue {
     HeaderValue::from_static(concat!("grpc-compio/", env!("CARGO_PKG_VERSION")))
+}
+
+/// An endpoint's metrics recorder.
+#[derive(Clone)]
+struct RecorderSetting(std::sync::Arc<dyn MetricsRecorder>);
+
+impl std::fmt::Debug for RecorderSetting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MetricsRecorder")
+    }
 }
 
 /// How an endpoint is dialed.
@@ -92,6 +103,10 @@ pub struct Endpoint {
     channel_buffer: usize,
     user_agent: HeaderValue,
     channelz: Option<crate::channelz::Channelz>,
+    /// Where the channel's policies record their metrics (gRFC A78).
+    metrics_recorder: Option<RecorderSetting>,
+    /// The `grpc.target` they record, instead of the channel's URI.
+    metrics_target: Option<std::sync::Arc<str>>,
     #[cfg(feature = "tls")]
     tls: Option<crate::transport::tls::ClientTls>,
     /// `Some(true)`: HTTP/3 only; `Some(false)`: h2 only; `None`: h2, moving
@@ -174,6 +189,8 @@ impl Endpoint {
             per_call_buffer: super::replay::DEFAULT_PER_CALL_LIMIT,
             channel_buffer: super::replay::DEFAULT_PER_CHANNEL_LIMIT,
             channelz: None,
+            metrics_recorder: None,
+            metrics_target: None,
             #[cfg(feature = "tls")]
             tls: None,
             #[cfg(feature = "http3")]
@@ -514,6 +531,64 @@ impl Endpoint {
 
     pub(crate) fn channelz_value(&self) -> Option<&crate::channelz::Channelz> {
         self.channelz.as_ref()
+    }
+
+    /// Has the load-balancing policies of channels made from this endpoint
+    /// record their metrics into `recorder` (gRFC A78's pick_first and
+    /// weighted_round_robin metrics; see [`metrics`](crate::metrics)). A
+    /// balanced channel takes this setting from its first endpoint (or its
+    /// template). Their `grpc.target` is the
+    /// [`metrics_target`](Self::metrics_target), by default the target
+    /// [`Channel::from_target`](super::Channel::from_target) was given, or
+    /// else the endpoint's URI.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use grpc_compio::client::Endpoint;
+    /// use grpc_compio::metrics::{MetricDescriptor, MetricsRecorder};
+    ///
+    /// struct Log;
+    ///
+    /// impl MetricsRecorder for Log {
+    ///     fn add_counter(&self, m: &MetricDescriptor, v: u64, labels: &[&str], _: &[&str]) {
+    ///         println!("{} {labels:?} += {v}", m.name);
+    ///     }
+    ///     fn record_histogram(&self, m: &MetricDescriptor, v: f64, labels: &[&str], _: &[&str]) {
+    ///         println!("{} {labels:?}: {v}", m.name);
+    ///     }
+    ///     fn record_gauge(&self, m: &MetricDescriptor, v: i64, labels: &[&str], _: &[&str]) {
+    ///         println!("{} {labels:?} = {v}", m.name);
+    ///     }
+    /// }
+    ///
+    /// let endpoint = Endpoint::from_static("http://[::1]:50051")
+    ///     .metrics_recorder(Arc::new(Log))
+    ///     .metrics_target("dns:///[::1]:50051");
+    /// ```
+    pub fn metrics_recorder(mut self, recorder: std::sync::Arc<dyn MetricsRecorder>) -> Self {
+        self.metrics_recorder = Some(RecorderSetting(recorder));
+        self
+    }
+
+    /// The `grpc.target` the channel's policies record their metrics with
+    /// (see [`metrics_recorder`](Self::metrics_recorder)): the channel's
+    /// target, as `dns:///example.com:443` or `xds:///service`.
+    pub fn metrics_target(mut self, target: impl Into<String>) -> Self {
+        self.metrics_target = Some(std::sync::Arc::from(target.into()));
+        self
+    }
+
+    /// What the channel's policies record into, with `target` (the
+    /// channel's) unless a metrics target was set.
+    pub(crate) fn metrics_scope(&self, target: &str) -> MetricsScope {
+        match &self.metrics_recorder {
+            Some(RecorderSetting(recorder)) => MetricsScope::new(
+                recorder.clone(),
+                self.metrics_target.as_deref().unwrap_or(target),
+            ),
+            None => MetricsScope::disabled(),
+        }
     }
 
     /// The HTTP/2 window of each stream. Default 1 MiB.

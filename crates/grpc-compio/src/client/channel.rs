@@ -246,7 +246,7 @@ impl ChannelShared {
             .and_then(Endpoint::channelz_value)
             .map(|channelz| Rc::new(channelz.channel(self.source.target())));
         self.channelz.replace(node.clone());
-        let owner = match &*self.source {
+        let mut owner = match &*self.source {
             Source::List(endpoints) => {
                 ChannelOwner::with_endpoints(self.policy.clone(), endpoints.len(), rt::random_u64())
             }
@@ -254,6 +254,12 @@ impl ChannelShared {
                 ChannelOwner::new(self.policy.clone(), self.registry.clone(), rt::random_u64())
             }
         };
+        if let Some(defaults) = self.source.defaults() {
+            let metrics = defaults.metrics_scope(&self.source.target());
+            if metrics.is_enabled() {
+                owner.set_metrics(metrics);
+            }
+        }
         *driver = Some(rt::spawn(run(
             owner,
             self.source.clone(),

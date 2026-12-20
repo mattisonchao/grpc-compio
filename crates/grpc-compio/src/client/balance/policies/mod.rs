@@ -30,7 +30,9 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 use std::time::Instant;
 
-pub use self::attributes::{Attributes, Hostname, Locality, OverrideHost, RequestHash};
+pub use self::attributes::{
+    Attributes, Hostname, Locality, OverrideHost, RequestHash, locality_label,
+};
 pub use self::children::{CHILD_RETENTION, ChildManager};
 pub use self::context::{BuildContext, PolicyWaker};
 pub use self::endpoint_sharding::EndpointShardingConfig;

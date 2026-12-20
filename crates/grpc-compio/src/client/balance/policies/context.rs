@@ -6,6 +6,8 @@ use std::fmt;
 use std::rc::Rc;
 use std::task::{Context, Waker};
 
+use crate::metrics::MetricsScope;
+
 /// Asks the channel to run its policy again, from work the policy started
 /// outside the channel (an RLS lookup, a timer of its own): cheap to clone,
 /// and belongs to the channel's core.
@@ -86,19 +88,28 @@ impl fmt::Debug for PolicyWaker {
     }
 }
 
-/// What [`LbConfig::build`](super::LbConfig::build) gets: the policy's seed
-/// and the channel's [`PolicyWaker`]. A parent builds each child with
-/// [`with_seed`](Self::with_seed), so children share the waker.
+/// What [`LbConfig::build`](super::LbConfig::build) gets: the policy's seed,
+/// the channel's [`PolicyWaker`], where the policy records its metrics
+/// ([`MetricsScope`], with the channel's target), and the locality the
+/// policy balances within, if a parent named one. A parent builds each child
+/// with [`with_seed`](Self::with_seed), so children share the rest.
 #[derive(Clone, Debug)]
 pub struct BuildContext {
     seed: u64,
     waker: PolicyWaker,
+    metrics: MetricsScope,
+    locality: Option<Rc<str>>,
 }
 
 impl BuildContext {
-    /// A context with `seed` and `waker`.
+    /// A context with `seed` and `waker`, recording no metrics.
     pub fn new(seed: u64, waker: PolicyWaker) -> Self {
-        BuildContext { seed, waker }
+        BuildContext {
+            seed,
+            waker,
+            metrics: MetricsScope::disabled(),
+            locality: None,
+        }
     }
 
     /// A context with `seed` and a [detached](PolicyWaker::detached) waker,
@@ -117,9 +128,37 @@ impl BuildContext {
         &self.waker
     }
 
-    /// The same waker, with another seed: for a child.
+    /// Where the policy records its metrics (gRFC A78).
+    pub fn metrics(&self) -> &MetricsScope {
+        &self.metrics
+    }
+
+    /// The locality the policy balances within, as gRFC A78's
+    /// `grpc.lb.locality` label: `weighted_target` names each child's (see
+    /// [`locality_label`](super::locality_label)). `None` outside one.
+    pub fn locality(&self) -> Option<&str> {
+        self.locality.as_deref()
+    }
+
+    /// The same waker, metrics and locality, with another seed: for a
+    /// child.
     pub fn with_seed(&self, seed: u64) -> Self {
-        Self::new(seed, self.waker.clone())
+        BuildContext {
+            seed,
+            ..self.clone()
+        }
+    }
+
+    /// This context recording metrics into `metrics`.
+    pub fn with_metrics(mut self, metrics: MetricsScope) -> Self {
+        self.metrics = metrics;
+        self
+    }
+
+    /// This context for a policy balancing within `locality`.
+    pub fn with_locality(mut self, locality: impl Into<Rc<str>>) -> Self {
+        self.locality = Some(locality.into());
+        self
     }
 }
 
