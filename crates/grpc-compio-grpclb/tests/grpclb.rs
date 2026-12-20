@@ -632,6 +632,8 @@ fn the_balancer_can_order_fallback() {
         updates.push(w.update(&[w.lb_addr]));
         let c = w.client(policy(), json!({}), &updates);
         until(&c, "a").await;
+        // A response of a kind the client doesn't know is ignored.
+        w.lb.send(LoadBalanceResponse::default());
         w.lb.send(fallback_response());
         until(&c, "fallback").await;
         w.lb.send(server_list(&[E::B(w.b, "tb")]));
@@ -757,6 +759,27 @@ fn balancer_settings_and_config_changes() {
         until(&c, "b").await;
         rt::sleep(Duration::from_millis(200)).await;
         assert_eq!(pick(&c).await, "b tb");
+        w.stop_all();
+    });
+}
+
+#[test]
+fn a_refusing_balancer_is_asked_again_with_backoff() {
+    rt::test(|| async {
+        let w = World::start().await;
+        w.lb.greet(vec![server_list(&[E::B(w.a, "ta")])]);
+        w.lb.refuse.set(true);
+        let updates = Updates::default();
+        updates.push(w.update(&[w.lb_addr]));
+        let c = w.client(policy(), json!({}), &updates);
+        // Refused before any list: fallback at once.
+        assert_eq!(pick(&c).await, "fallback");
+        // The calls after 1 s and 2.6 s (give or take 20%) are refused too;
+        // the one after that gets the list.
+        rt::sleep(Duration::from_millis(1500)).await;
+        w.lb.refuse.set(false);
+        until(&c, "a").await;
+        assert_eq!(pick(&c).await, "a ta");
         w.stop_all();
     });
 }

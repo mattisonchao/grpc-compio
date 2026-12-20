@@ -213,7 +213,18 @@ impl LbConfig for Config {
     }
 
     fn build(&self, ctx: &BuildContext) -> Box<dyn LoadBalancer> {
-        Box::new(GrpclbLb {
+        Box::new(self.lb(ctx))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl Config {
+    /// A new policy of this config.
+    fn lb(&self, ctx: &BuildContext) -> GrpclbLb {
+        GrpclbLb {
             config: self.clone(),
             child: GracefulSwitch::new(ctx.clone()),
             scratch: Output::default(),
@@ -233,11 +244,7 @@ impl LbConfig for Config {
             fallback_at: None,
             seen_list: false,
             last_now: None,
-        })
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
+        }
     }
 }
 
@@ -405,13 +412,13 @@ impl GrpclbLb {
             self.enter_fallback(now, out);
             return;
         }
-        if !self.fallback && self.servers.is_none() {
-            out.publish_fixed(SubchannelState::Connecting);
-            return;
-        }
-        let Some(child) = self.child_state.clone() else {
-            out.publish_fixed(SubchannelState::Connecting);
-            return;
+        // Before a list or fallback, or before the child spoke: connecting.
+        let child = match self.child_state.clone() {
+            Some(child) if self.fallback || self.servers.is_some() => child,
+            _ => {
+                out.publish_fixed(SubchannelState::Connecting);
+                return;
+            }
         };
         if self.fallback {
             out.publish(child.state, child.picker);
@@ -686,5 +693,89 @@ mod tests {
             out.state.take().unwrap().state,
             SubchannelState::TransientFailure(_)
         ));
+    }
+
+    /// The grpclb config of `json`, with `registry`'s policies.
+    fn config_with(registry: &mut Registry, json: &str) -> Rc<dyn LbConfig> {
+        registry.register(GrpclbPolicy::new("svc"));
+        registry
+            .parse(&serde_json::from_str(json).unwrap())
+            .unwrap()
+    }
+
+    #[test]
+    fn a_child_policy_the_registry_refuses_is_a_config_error() {
+        /// A `pick_first` that takes no config.
+        struct Picky;
+
+        impl PolicyBuilder for Picky {
+            fn name(&self) -> &'static str {
+                "pick_first"
+            }
+
+            fn parse_config(
+                &self,
+                _: &Map<String, Value>,
+                path: &str,
+                _: &Registry,
+                errors: &mut FieldErrors,
+            ) -> Option<Rc<dyn LbConfig>> {
+                errors.add(path, "no");
+                None
+            }
+        }
+
+        let mut registry = Registry::default();
+        registry.register(Picky);
+        registry.register(GrpclbPolicy::new("svc"));
+        let json = r#"[{"grpclb": {"childPolicy": [{"pick_first": {}}]}}]"#;
+        let error = registry
+            .parse(&serde_json::from_str(json).unwrap())
+            .unwrap_err();
+        assert!(error.to_string().contains("childPolicy"), "{error}");
+    }
+
+    #[test]
+    fn events_of_an_older_balancer_call_are_ignored() {
+        let config = config_with(&mut Registry::default(), r#"[{"grpclb": {}}]"#);
+        let config: Config = config_of(&*config, NAME).unwrap();
+        let mut lb = config.lb(&BuildContext::detached(1));
+        let now = Instant::now();
+        let mut out = Output::default();
+        lb.generation = 5;
+        lb.inbox.push(4, Event::ServerList(Vec::new()));
+        lb.inbox.push(4, Event::Fallback);
+        lb.last_now = Some(now);
+        assert_eq!(lb.poll_timeout(), Some(now), "events to take");
+        lb.timer(now, &mut out);
+        assert!(lb.servers.is_none() && !lb.fallback);
+        // A second fallback order changes nothing.
+        lb.inbox.push(5, Event::Fallback);
+        lb.inbox.push(5, Event::Fallback);
+        lb.timer(now, &mut out);
+        assert!(lb.fallback);
+    }
+
+    #[test]
+    fn the_child_policy_s_timers_run() {
+        let json = r#"[{"grpclb": {"childPolicy": [{"pick_first": {}}]}}]"#;
+        let config = config_with(&mut Registry::default(), json);
+        let mut lb = config.build(&BuildContext::detached(1));
+        let now = Instant::now();
+        let mut out = Output::default();
+        let endpoints = vec![
+            EndpointState::new(1, "10.0.0.1:443"),
+            EndpointState::new(2, "10.0.0.2:443"),
+        ];
+        // No balancers: pick_first over the resolver's endpoints.
+        lb.update(Update::new(Ok(endpoints), config), now, &mut out)
+            .unwrap();
+        lb.exit_idle(now, &mut out);
+        lb.endpoint_state(1, &SubchannelState::Connecting, now, &mut out);
+        // pick_first tries the next endpoint after its attempt delay.
+        let at = lb.poll_timeout().expect("pick_first's attempt delay");
+        out.connect.clear();
+        lb.timer(at, &mut out);
+        assert_eq!(out.connect, [2]);
     }
 }

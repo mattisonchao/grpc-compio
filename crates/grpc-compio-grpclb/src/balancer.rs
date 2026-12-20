@@ -56,7 +56,7 @@ impl Inbox {
         }
     }
 
-    fn push(&self, generation: u64, event: Event) {
+    pub(crate) fn push(&self, generation: u64, event: Event) {
         self.events.borrow_mut().push((generation, event));
         self.waker.wake();
     }
