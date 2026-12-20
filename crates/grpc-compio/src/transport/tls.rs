@@ -109,9 +109,19 @@ const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// handshake.
 pub(crate) type PeerCerts = Arc<Vec<CertificateDer<'static>>>;
 
-/// rustls's ring provider. rustls 0.23.48 deprecated it because ring has no
-/// post-quantum key exchange. grpc-compio keeps it: it builds without the
-/// CMake toolchain that aws-lc-rs needs.
+/// The rustls provider of every config grpc-compio builds, under
+/// `tls-aws-lc`: aws-lc-rs, which offers the post-quantum hybrid
+/// X25519MLKEM768 first, and builds for FIPS with rustls's `fips` feature.
+#[cfg(feature = "tls-aws-lc")]
+pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
+/// The rustls provider of every config grpc-compio builds, under `tls`
+/// alone: ring. rustls 0.23.48 deprecated it because ring has no
+/// post-quantum key exchange; `tls` keeps it because it builds without
+/// aws-lc's C toolchain (`tls-aws-lc` selects aws-lc-rs).
+#[cfg(not(feature = "tls-aws-lc"))]
 #[allow(deprecated)]
 pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
@@ -1307,5 +1317,59 @@ mod sni_tests {
         let after = tls.source.current();
         assert!(!Arc::ptr_eq(&before, &after), "rebuilt");
         assert!(!after.enable_sni);
+    }
+}
+
+#[cfg(all(test, feature = "client", feature = "server"))]
+mod provider_tests {
+    use rustls::NamedGroup;
+    use rustls::{ClientConnection, ServerConnection};
+
+    use super::{Certificate, ClientTlsConfig, Identity, ServerTlsConfig};
+
+    /// Two grpc-compio peers' key exchange group, from a handshake in
+    /// memory.
+    fn negotiated_group() -> NamedGroup {
+        let rcgen::CertifiedKey { cert, signing_key } =
+            rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let server = ServerTlsConfig::new()
+            .identity(Identity::from_pem(cert.pem(), signing_key.serialize_pem()))
+            .build()
+            .unwrap();
+        let client = ClientTlsConfig::new()
+            .ca_certificate(Certificate::from_pem(cert.pem()))
+            .build("localhost")
+            .unwrap();
+        let mut server = ServerConnection::new(server.source.current()).unwrap();
+        let mut client =
+            ClientConnection::new(client.source.current(), client.server_name.clone()).unwrap();
+        while client.is_handshaking() || server.is_handshaking() {
+            let mut bytes = Vec::new();
+            client.write_tls(&mut bytes).unwrap();
+            server.read_tls(&mut bytes.as_slice()).unwrap();
+            server.process_new_packets().unwrap();
+            bytes.clear();
+            server.write_tls(&mut bytes).unwrap();
+            client.read_tls(&mut bytes.as_slice()).unwrap();
+            client.process_new_packets().unwrap();
+        }
+        let group = client.negotiated_key_exchange_group().unwrap().name();
+        assert_eq!(
+            server.negotiated_key_exchange_group().unwrap().name(),
+            group
+        );
+        group
+    }
+
+    #[test]
+    #[cfg(feature = "tls-aws-lc")]
+    fn aws_lc_negotiates_post_quantum_hybrid() {
+        assert_eq!(negotiated_group(), NamedGroup::X25519MLKEM768);
+    }
+
+    #[test]
+    #[cfg(not(feature = "tls-aws-lc"))]
+    fn ring_has_no_post_quantum_group() {
+        assert_ne!(negotiated_group(), NamedGroup::X25519MLKEM768);
     }
 }

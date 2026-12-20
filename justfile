@@ -109,17 +109,21 @@ soak *args:
 
 # Build, lint and test with only the client, then with only the server (the
 # test binaries that need both sides are skipped; so are doctests, which
-# often show both).
+# often show both). Then the TLS tests on ring (`tls` without `tls-aws-lc`).
 features-check:
     for side in client server; do \
         echo "== $side only"; \
         cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling,tls,tls-webpki-roots,gzip,deflate,zstd,http3" -- -D warnings; \
+        cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling,tls-aws-lc,http3" -- -D warnings; \
         cargo clippy -p grpc-compio --all-targets --no-default-features --features "$side,prost,io-uring,polling" -- -D warnings; \
         cargo test -p grpc-compio --lib --tests --no-default-features --features "$side,prost,io-uring,polling"; \
         for crate in codegen-tests grpc-compio-health grpc-compio-reflection grpc-compio-types; do \
             cargo clippy -p "$crate" --all-targets --no-default-features --features "$side" -- -D warnings; \
         done; \
     done
+    # `just test` runs with --all-features, so on aws-lc-rs: the TLS tests
+    # again on ring, the provider of `tls` alone.
+    cargo test -p grpc-compio --lib --test transport --features tls,tls-webpki-roots,http3 tls
 
 # Build and lint the whole workspace on compio-sim, all targets and the sim
 # features: only the sim-e2e crate's scenarios run there, but every crate must

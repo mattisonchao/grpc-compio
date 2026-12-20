@@ -14,7 +14,8 @@
 //! | `server` | yes | [`server`] and the server side of [`transport`]: the builder, listeners, serving on every core |
 //! | `prost` | yes | The protobuf codec, on prost |
 //! | `io-uring`, `polling` | yes | compio's drivers: io_uring on Linux, with polling where io_uring is unavailable |
-//! | `tls` | no | TLS and mutual TLS on rustls, with ALPN `h2` |
+//! | `tls` | no | TLS and mutual TLS on rustls (ring provider), with ALPN `h2` |
+//! | `tls-aws-lc` | no | `tls` on rustls's aws-lc-rs provider: post-quantum key exchange (X25519MLKEM768) first, and FIPS with rustls's `fips` feature |
 //! | `gzip`, `deflate`, `zstd` | no | Message compression |
 //! | `http3` | no | gRPC over HTTP/3 (QUIC), with the TLS of `tls` |
 //!

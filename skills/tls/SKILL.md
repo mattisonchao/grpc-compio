@@ -5,7 +5,7 @@ description: Serve and call over TLS and mutual TLS with rustls, choose the clie
 
 # TLS and mutual TLS
 
-TLS is the opt-in `tls` cargo feature: rustls with the ring provider, TLS 1.2 and 1.3.
+TLS is the opt-in `tls` cargo feature: rustls with the ring provider, TLS 1.2 and 1.3. `tls-aws-lc` uses aws-lc-rs instead, for post-quantum key exchange and FIPS (see [crypto provider](#crypto-provider-ring-or-aws-lc-rs)).
 
 ```toml
 grpc-compio = { version = "0.8", features = ["tls"] }
@@ -150,6 +150,19 @@ let tls = ClientTlsConfig::new()
 
 Before 0.7, a client given no roots failed to build ("a client needs a CA certificate"). It now trusts the default roots; `default_roots(false)` keeps the old behavior.
 
+## Crypto provider: ring or aws-lc-rs
+
+`tls` uses rustls's ring provider. The `tls-aws-lc` feature (tonic's name) switches every config grpc-compio builds to rustls's aws-lc-rs provider instead:
+
+```toml
+grpc-compio = { version = "0.9", features = ["tls-aws-lc"] }
+```
+
+- **Post-quantum key exchange (gRFC A120).** aws-lc-rs offers the hybrid X25519MLKEM768 first, so two `tls-aws-lc` peers (or a peer like gRPC C++ on BoringSSL) negotiate it with no settings. ring has no post-quantum group; a ring peer and an aws-lc-rs peer settle on a classical group.
+- **FIPS.** Add rustls's `fips` feature in your own manifest, `rustls = { version = "0.23", features = ["fips"] }`. Cargo unifies it, so aws-lc-rs builds its FIPS module (aws-lc-fips-sys) and rustls offers only FIPS-approved key exchange groups. The FIPS build needs CMake and Go besides a C compiler.
+- **Building.** aws-lc-rs compiles aws-lc from C source: a C compiler is enough on Linux (x86_64, arm64) and macOS; CMake is needed only for FIPS and some other targets. `tls` alone needs no C toolchain.
+- `from_rustls` configs keep the provider they were built with; the feature doesn't change them.
+
 ## Key logging for debugging
 
 To read gRPC traffic in Wireshark, log the TLS session secrets in the NSS key log format and point Wireshark's TLS "(Pre)-Master-Secret log filename" setting at the file:
@@ -176,7 +189,7 @@ use std::sync::Arc;
 use grpc_compio::transport::rustls;
 use grpc_compio::transport::{ClientTlsConfig, ServerTlsConfig};
 
-#[allow(deprecated)] // ring, the provider grpc-compio uses
+#[allow(deprecated)] // ring, the provider of `tls` (aws-lc-rs under `tls-aws-lc`)
 let provider = Arc::new(rustls::crypto::ring::default_provider());
 
 // Server: TLS 1.3 only, mutual TLS, the key pair from a resolver.
