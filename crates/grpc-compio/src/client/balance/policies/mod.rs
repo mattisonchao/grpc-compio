@@ -220,7 +220,9 @@ pub type EndpointId = u64;
 pub struct Endpoint {
     /// The channel's name for it.
     pub id: EndpointId,
-    /// Its addresses, in the order its subchannel tries them. Empty for the
+    /// Its addresses. Its subchannel tries them in this order, but with
+    /// their families interleaved, racing them with Happy Eyeballs (gRFC
+    /// A61): the next starts when one has run 250 ms. Empty for the
     /// endpoints of `Channel::balance_list`, which connect by URI.
     pub addresses: Rc<[SocketAddr]>,
     /// What ring_hash and random_subsetting hash it by: the resolver's hash

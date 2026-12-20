@@ -6,5 +6,6 @@
 
 pub(crate) mod backoff;
 pub(crate) mod channel;
+pub(crate) mod happy_eyeballs;
 pub(crate) mod queue;
 pub(crate) mod subchannel;

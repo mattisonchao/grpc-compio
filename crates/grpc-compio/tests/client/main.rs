@@ -21,6 +21,7 @@ mod config_selector;
 mod core_aware;
 mod credentials;
 mod decode_errors;
+mod dualstack;
 mod idle;
 mod keepalive;
 mod keepalive_pings;

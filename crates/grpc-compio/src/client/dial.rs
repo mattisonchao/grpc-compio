@@ -1,8 +1,12 @@
 //! Dialing: from an endpoint (and maybe a resolved address) to a
 //! connection calls can be opened on.
 
+use std::future::{Future, poll_fn};
 use std::net::SocketAddr;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
+use std::task::Poll;
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::field::{Empty, display};
@@ -11,6 +15,7 @@ use tracing::{Instrument, Span};
 use super::connector::{ConnectorSource, DialTarget};
 use super::endpoint::{Endpoint, Target};
 use super::http2::Http2;
+use super::owner::happy_eyeballs::{CONNECTION_ATTEMPT_DELAY, Family, Next, Race, interleave_by};
 use super::proxy::{self, Proxy};
 use super::transport::{ClientTransport, Peer};
 use crate::channelz::Security;
@@ -43,9 +48,11 @@ impl Dialed {
     }
 }
 
-/// Dials `endpoint`, at the first of `addresses` that answers when a
-/// resolver found some, and starts HTTP/2 (or HTTP/3, when the endpoint asks for it) on the connection,
-/// in a connection span of its own.
+/// Dials `endpoint` at `addresses` when a resolver found some (else at what
+/// its host resolves to), and starts HTTP/2 (or HTTP/3, when the endpoint
+/// asks for it) on the connection, in a connection span of its own. Over
+/// TCP the addresses race with Happy Eyeballs ([`race`]), their families
+/// interleaved.
 pub(crate) async fn dial(endpoint: &Endpoint, addresses: &[SocketAddr]) -> Result<Dialed, Status> {
     let span = tracing::debug_span!(
         "grpc.client.connection",
@@ -108,34 +115,25 @@ async fn dial_in(
                     .map_err(|e| unavailable(format!("resolve {uri}: {e}")))?,
                 listed => listed.to_vec(),
             };
-            let mut last = format!("dial {uri}: no addresses");
-            let mut stream = None;
+            let mut last = unavailable(format!("dial {uri}: no addresses"));
+            let mut usable = Vec::with_capacity(addresses.len());
             for address in addresses {
                 if endpoint.is_local_only() && !address.ip().is_loopback() {
-                    last = format!("local credentials: {address} is not a loopback address");
+                    last = unavailable(format!(
+                        "local credentials: {address} is not a loopback address"
+                    ));
                     continue;
                 }
-                tracing::debug!(%address, "connecting");
-                match rt::TcpStream::connect_with(address, endpoint.tcp_options()).await {
-                    Ok(connected) => {
-                        span.record("peer", display(address));
-                        stream = Some((connected, address));
-                        break;
-                    }
-                    Err(e) => {
-                        tracing::debug!(%address, error = %e, "connect attempt failed");
-                        last = format!("dial tcp {address}: {e}");
-                    }
-                }
+                usable.push(address);
             }
-            let (stream, remote) = stream.ok_or_else(|| unavailable(last))?;
-            tracing::debug!("connected");
-            let local = stream.local_addr();
-            Dialed::new(
-                secure(stream, endpoint, Some(remote)).await?,
-                Some(local),
-                Some(remote),
-            )
+            let addresses = interleave_by(usable, Family::of);
+            let dialed = race(&addresses, CONNECTION_ATTEMPT_DELAY, |address| {
+                connect_tcp(endpoint, address)
+            })
+            .await
+            .map_err(|failed| failed.unwrap_or(last))?;
+            span.record("peer", display(dialed.remote.expect("TCP has a peer")));
+            dialed
         }
         #[cfg(unix)]
         Target::Unix(path) => {
@@ -311,5 +309,88 @@ async fn try_http3(
             with_cache(|cache| cache.failed(&key, rt::now()));
             None
         }
+    }
+}
+
+/// Connects to `address` over TCP and starts TLS and HTTP/2 on it: one
+/// attempt of a [`race`].
+async fn connect_tcp(endpoint: &Endpoint, address: SocketAddr) -> Result<Dialed, Status> {
+    let stream = rt::TcpStream::connect_with(address, endpoint.tcp_options())
+        .await
+        .map_err(|e| unavailable(format!("dial tcp {address}: {e}")))?;
+    tracing::debug!(%address, "connected");
+    let local = stream.local_addr();
+    Ok(Dialed::new(
+        secure(stream, endpoint, Some(address)).await?,
+        Some(local),
+        Some(address),
+    ))
+}
+
+/// Dials `addresses` with Happy Eyeballs (gRFC A61, RFC 8305): an attempt
+/// (`attempt`, which ends once the connection is ready for calls) on the
+/// first address, another on the next address each time `delay` passes
+/// with no attempt done or the latest one fails, and the first that
+/// succeeds wins; the others are dropped, which gives them up. Fails with
+/// the last failure, or `None` when there are no addresses.
+async fn race<F, Fut>(
+    addresses: &[SocketAddr],
+    delay: Duration,
+    attempt: F,
+) -> Result<Dialed, Option<Status>>
+where
+    F: Fn(SocketAddr) -> Fut,
+    Fut: Future<Output = Result<Dialed, Status>>,
+{
+    let mut race = Race::new(addresses.len(), delay);
+    // The attempts running, by address index: a few at most.
+    let mut running: Vec<(usize, Pin<Box<Fut>>)> = Vec::new();
+    let mut last = None;
+    let mut next = race.start(rt::now());
+    loop {
+        match next {
+            Next::Attempt(index) => {
+                let address = addresses[index];
+                tracing::debug!(%address, "connecting");
+                running.push((index, Box::pin(attempt(address))));
+            }
+            Next::AllFailed => return Err(last),
+            Next::Wait => {}
+        }
+        let timer = race.poll_timeout();
+        if running.is_empty() && timer.is_none() {
+            // Not reached: a race waits only on an attempt or its timer.
+            return Err(last);
+        }
+        let mut sleep = pin!(async {
+            match timer {
+                Some(at) => rt::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        });
+        let ended = poll_fn(|cx| {
+            let done = running
+                .iter_mut()
+                .enumerate()
+                .find_map(|(k, (_, dialing))| match dialing.as_mut().poll(cx) {
+                    Poll::Ready(result) => Some((k, result)),
+                    Poll::Pending => None,
+                });
+            if let Some((k, result)) = done {
+                let (index, _) = running.swap_remove(k);
+                return Poll::Ready(Some((index, result)));
+            }
+            sleep.as_mut().poll(cx).map(|()| None)
+        })
+        .await;
+        next = match ended {
+            Some((_, Ok(dialed))) => return Ok(dialed),
+            Some((index, Err(status))) => {
+                tracing::debug!(address = %addresses[index], reason = %status, "connect attempt failed");
+                last = Some(status);
+                race.failed(index, rt::now())
+            }
+            None => race.tick(rt::now()),
+        };
     }
 }
