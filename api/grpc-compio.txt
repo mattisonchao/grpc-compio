@@ -1493,6 +1493,28 @@ impl core::fmt::Display for grpc_compio::codec::CompressionEncoding
 pub fn grpc_compio::codec::CompressionEncoding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for grpc_compio::codec::CompressionEncoding
 impl core::marker::StructuralPartialEq for grpc_compio::codec::CompressionEncoding
+#[non_exhaustive] pub enum grpc_compio::codec::CompressionLevel
+pub grpc_compio::codec::CompressionLevel::High
+pub grpc_compio::codec::CompressionLevel::Low
+pub grpc_compio::codec::CompressionLevel::Medium
+pub grpc_compio::codec::CompressionLevel::None
+impl core::clone::Clone for grpc_compio::codec::CompressionLevel
+pub fn grpc_compio::codec::CompressionLevel::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::codec::CompressionLevel
+impl core::cmp::Ord for grpc_compio::codec::CompressionLevel
+pub fn grpc_compio::codec::CompressionLevel::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio::codec::CompressionLevel
+pub fn grpc_compio::codec::CompressionLevel::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio::codec::CompressionLevel
+pub fn grpc_compio::codec::CompressionLevel::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::default::Default for grpc_compio::codec::CompressionLevel
+pub fn grpc_compio::codec::CompressionLevel::default() -> Self
+impl core::fmt::Debug for grpc_compio::codec::CompressionLevel
+pub fn grpc_compio::codec::CompressionLevel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio::codec::CompressionLevel
+pub fn grpc_compio::codec::CompressionLevel::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio::codec::CompressionLevel
+impl core::marker::StructuralPartialEq for grpc_compio::codec::CompressionLevel
 pub enum grpc_compio::codec::SingleMessageCompressionOverride
 pub grpc_compio::codec::SingleMessageCompressionOverride::Disable
 pub grpc_compio::codec::SingleMessageCompressionOverride::Inherit
@@ -2716,6 +2738,7 @@ pub fn grpc_compio::server::Server::call_filter(self, impl grpc_compio::server::
 pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
+pub fn grpc_compio::server::Server::default_compression_level(self, impl core::convert::Into<core::option::Option<grpc_compio::codec::CompressionLevel>>) -> Self
 pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -3212,6 +3235,7 @@ pub fn grpc_compio::server::Server::call_filter(self, impl grpc_compio::server::
 pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
+pub fn grpc_compio::server::Server::default_compression_level(self, impl core::convert::Into<core::option::Option<grpc_compio::codec::CompressionLevel>>) -> Self
 pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -3513,6 +3537,7 @@ pub fn grpc_compio::server::Server::call_filter(self, impl grpc_compio::server::
 pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
+pub fn grpc_compio::server::Server::default_compression_level(self, impl core::convert::Into<core::option::Option<grpc_compio::codec::CompressionLevel>>) -> Self
 pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -3720,6 +3745,8 @@ pub fn grpc_compio::Request<T>::new(T) -> Self
 pub fn grpc_compio::Request<T>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
 pub fn grpc_compio::Request<T>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::Request<T>::set_authority(&mut self, http::uri::authority::Authority)
+pub fn grpc_compio::Request<T>::set_compression_level(&mut self, grpc_compio::codec::CompressionLevel)
+pub fn grpc_compio::Request<T>::set_send_compressed(&mut self, impl core::convert::Into<core::option::Option<grpc_compio::codec::CompressionEncoding>>)
 pub fn grpc_compio::Request<T>::set_timeout(&mut self, core::time::Duration)
 pub fn grpc_compio::Request<T>::set_wait_for_ready(&mut self, bool)
 pub fn grpc_compio::Request<T>::wait_for_ready(&self) -> bool
@@ -3746,6 +3773,7 @@ pub fn grpc_compio::Response<T>::metadata_mut(&mut self) -> &mut grpc_compio::me
 pub fn grpc_compio::Response<T>::new(T) -> Self
 pub fn grpc_compio::Response<T>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
 pub fn grpc_compio::Response<T>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::Response<T>::set_compression_level(&mut self, grpc_compio::codec::CompressionLevel)
 pub fn grpc_compio::Response<T>::set_trailers(&mut self, grpc_compio::metadata::MetadataMap)
 pub fn grpc_compio::Response<T>::trailers(&self) -> core::option::Option<&grpc_compio::metadata::MetadataMap>
 pub fn grpc_compio::Response<T>::trailers_mut(&mut self) -> &mut grpc_compio::metadata::MetadataMap

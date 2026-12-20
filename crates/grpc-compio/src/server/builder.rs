@@ -82,6 +82,8 @@ pub(super) struct Config {
     pub(super) max_queued_per_connection: Option<usize>,
     /// When each core sheds calls.
     pub(super) load_shed: LoadShed,
+    /// The compression level of responses that set none.
+    pub(super) default_compression_level: Option<crate::codec::CompressionLevel>,
     /// What h2 responses advertise in `alt-svc`: HTTP/3, when served too.
     pub(super) alt_svc: Option<HeaderValue>,
     #[cfg(feature = "tls")]
@@ -196,6 +198,7 @@ impl Default for Config {
             concurrency_limit: None,
             max_queued_per_connection: None,
             load_shed: LoadShed::new(),
+            default_compression_level: None,
             alt_svc: None,
             #[cfg(feature = "tls")]
             tls: None,
@@ -594,6 +597,25 @@ impl Server {
     /// pushback, if set.
     pub fn load_shed(mut self, shed: LoadShed) -> Self {
         self.config.load_shed = shed;
+        self
+    }
+
+    /// Compresses responses with the algorithm `level` picks (see
+    /// [`CompressionLevel`](crate::codec::CompressionLevel)) among those a
+    /// service sends with and the client accepts, in place of the
+    /// service's `send_compressed` choice. As gRPC C++'s
+    /// `ServerBuilder::SetDefaultCompressionLevel`. Default (and `None`):
+    /// no level, so each service's `send_compressed` decides.
+    ///
+    /// A response's
+    /// [`set_compression_level`](crate::Response::set_compression_level)
+    /// overrides it. Only services built on
+    /// [`Grpc`](super::Grpc), as generated ones are, follow it.
+    pub fn default_compression_level(
+        mut self,
+        level: impl Into<Option<crate::codec::CompressionLevel>>,
+    ) -> Self {
+        self.config.default_compression_level = level.into();
         self
     }
 
@@ -1291,6 +1313,10 @@ pub(super) fn prepare<S: ServerStream>(
     let arrived = rt::now();
     head.extensions.insert(info);
     head.extensions.insert(crate::request::CallArrived(arrived));
+    if let Some(level) = config.default_compression_level {
+        head.extensions
+            .insert(crate::codec::compression::DefaultCompressionLevel(level));
+    }
     #[cfg(feature = "tls")]
     if let Some(certs) = peer_certs {
         head.extensions

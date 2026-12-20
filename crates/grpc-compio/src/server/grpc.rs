@@ -8,7 +8,10 @@ use bytes::BytesMut;
 use futures_core::Stream;
 use http::{Extensions, HeaderMap};
 
-use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER};
+use crate::codec::compression::{
+    ACCEPT_ENCODING_HEADER, CallCompression, CompressionLevel, DefaultCompressionLevel,
+    ENCODING_HEADER,
+};
 use crate::codec::{
     Codec, CompressionEncoding, DEFAULT_MAX_RECV_MESSAGE_SIZE, DEFAULT_MAX_SEND_MESSAGE_SIZE,
     EnabledCompressionEncodings, ResponseItem, SingleMessageCompressionOverride, Streaming,
@@ -106,8 +109,8 @@ impl<C: Codec> Grpc<C> {
         F: FnOnce(Request<C::Decode>) -> Fut,
         Fut: Future<Output = Result<Response<C::Encode>, Status>>,
     {
-        let encoding = match self.start(&mut call) {
-            Ok(encoding) => encoding,
+        let compression = match self.start(&mut call) {
+            Ok(compression) => compression,
             Err(status) => return status,
         };
         let request = match self.single_request(&mut call).await {
@@ -118,7 +121,7 @@ impl<C: Codec> Grpc<C> {
             Ok(response) => response,
             Err(status) => return status,
         };
-        self.send_one(&mut call, response, encoding).await
+        self.send_one(&mut call, response, compression).await
     }
 
     /// Runs a client-streaming call: a stream of request messages in, one
@@ -128,8 +131,8 @@ impl<C: Codec> Grpc<C> {
         F: FnOnce(Request<Streaming<C::Decode>>) -> Fut,
         Fut: Future<Output = Result<Response<C::Encode>, Status>>,
     {
-        let encoding = match self.start(&mut call) {
-            Ok(encoding) => encoding,
+        let compression = match self.start(&mut call) {
+            Ok(compression) => compression,
             Err(status) => return status,
         };
         let request = self.streaming_request(&mut call);
@@ -137,7 +140,7 @@ impl<C: Codec> Grpc<C> {
             Ok(response) => response,
             Err(status) => return status,
         };
-        self.send_one(&mut call, response, encoding).await
+        self.send_one(&mut call, response, compression).await
     }
 
     /// Runs a server-streaming call: one request message in, a stream of
@@ -151,8 +154,8 @@ impl<C: Codec> Grpc<C> {
         S: Stream,
         S::Item: ResponseItem<C::Encode>,
     {
-        let encoding = match self.start(&mut call) {
-            Ok(encoding) => encoding,
+        let compression = match self.start(&mut call) {
+            Ok(compression) => compression,
             Err(status) => return status,
         };
         let request = match self.single_request(&mut call).await {
@@ -163,7 +166,7 @@ impl<C: Codec> Grpc<C> {
             Ok(response) => response,
             Err(status) => return status,
         };
-        self.send_stream(&mut call, response, encoding).await
+        self.send_stream(&mut call, response, compression).await
     }
 
     /// Runs a bidirectional streaming call. Response items are as for
@@ -175,8 +178,8 @@ impl<C: Codec> Grpc<C> {
         S: Stream,
         S::Item: ResponseItem<C::Encode>,
     {
-        let encoding = match self.start(&mut call) {
-            Ok(encoding) => encoding,
+        let compression = match self.start(&mut call) {
+            Ok(compression) => compression,
             Err(status) => return status,
         };
         let request = self.streaming_request(&mut call);
@@ -184,13 +187,14 @@ impl<C: Codec> Grpc<C> {
             Ok(response) => response,
             Err(status) => return status,
         };
-        self.send_stream(&mut call, response, encoding).await
+        self.send_stream(&mut call, response, compression).await
     }
 
     /// Sets up the call's request messages: their size limit, and their
-    /// encoding from `grpc-encoding`, which must be one accepted. Returns the
-    /// encoding of the responses, from the client's `grpc-accept-encoding`.
-    fn start(&self, call: &mut Call) -> Result<Option<CompressionEncoding>, Status> {
+    /// encoding from `grpc-encoding`, which must be one accepted. Returns how
+    /// the responses may be compressed, from the client's
+    /// `grpc-accept-encoding` and the server's default level.
+    fn start(&self, call: &mut Call) -> Result<ResponseCompression, Status> {
         let request_encoding = CompressionEncoding::from_encoding_header(
             call.headers(),
             self.accept_compression_encodings,
@@ -198,10 +202,16 @@ impl<C: Codec> Grpc<C> {
         call.requests
             .set_max_decoding_message_size(self.max_decoding_message_size);
         call.requests.set_encoding(request_encoding);
-        Ok(CompressionEncoding::from_accept_encoding_header(
-            call.headers(),
-            self.send_compression_encodings,
-        ))
+        let default_level = call
+            .extensions_mut()
+            .remove::<DefaultCompressionLevel>()
+            .map(|level| level.0);
+        Ok(ResponseCompression {
+            usable: self
+                .send_compression_encodings
+                .accepted_by_peer(call.headers()),
+            default_level,
+        })
     }
 
     /// The handler's request for a call with one request message.
@@ -250,9 +260,10 @@ impl<C: Codec> Grpc<C> {
         &mut self,
         call: &mut Call,
         response: Response<C::Encode>,
-        encoding: Option<CompressionEncoding>,
+        compression: ResponseCompression,
     ) -> Status {
         let (metadata, message, mut extensions) = response.into_parts();
+        let encoding = compression.choose(&extensions);
         let trailers = take_trailers(&mut extensions);
         call.responses.set_metadata(MetadataMap::from_headers(
             self.response_headers(metadata, encoding),
@@ -277,13 +288,14 @@ impl<C: Codec> Grpc<C> {
         &mut self,
         call: &mut Call,
         response: Response<S>,
-        encoding: Option<CompressionEncoding>,
+        compression: ResponseCompression,
     ) -> Status
     where
         S: Stream,
         S::Item: ResponseItem<C::Encode>,
     {
         let (metadata, stream, mut extensions) = response.into_parts();
+        let encoding = compression.choose(&extensions);
         let trailers = take_trailers(&mut extensions);
         call.responses.set_metadata(MetadataMap::from_headers(
             self.response_headers(metadata, encoding),
@@ -332,6 +344,32 @@ impl<C: Codec> Grpc<C> {
         match compress_with {
             None => call.responses.send_message(bytes).await,
             Some(encoding) => call.responses.send_compressing(bytes, encoding).await,
+        }
+    }
+}
+
+/// How a call's responses may be compressed, worked out from its request.
+#[derive(Debug, Clone, Copy)]
+struct ResponseCompression {
+    /// The encodings the service sends with that the client accepts, in
+    /// the client's order.
+    usable: EnabledCompressionEncodings,
+    /// The server's default level, if it has one.
+    default_level: Option<CompressionLevel>,
+}
+
+impl ResponseCompression {
+    /// The encoding of the responses: the one the response's level picks,
+    /// else the server's default level, else the client's first choice.
+    fn choose(&self, extensions: &Extensions) -> Option<CompressionEncoding> {
+        // A response sets only a level: `Response` has no per-call encoding.
+        let level = match extensions.get::<CallCompression>() {
+            Some(CallCompression::Level(level)) => Some(*level),
+            _ => self.default_level,
+        };
+        match level {
+            Some(level) => level.pick(self.usable),
+            None => self.usable.first(),
         }
     }
 }

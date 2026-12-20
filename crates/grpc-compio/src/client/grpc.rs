@@ -12,7 +12,7 @@ use http::Extensions;
 use tracing::{Instrument, Span};
 
 use super::{ClientStream, GrpcService, ResponseSource};
-use crate::codec::compression::{ACCEPT_ENCODING_HEADER, ENCODING_HEADER};
+use crate::codec::compression::{ACCEPT_ENCODING_HEADER, CallCompression, ENCODING_HEADER};
 use crate::codec::{
     Codec, CompressionEncoding, DEFAULT_MAX_RECV_MESSAGE_SIZE, DEFAULT_MAX_SEND_MESSAGE_SIZE,
     EnabledCompressionEncodings, Outgoing, Streaming, ToSend, WriteOptions, decode_message,
@@ -94,6 +94,7 @@ impl<T: GrpcService> Grpc<T> {
         path: &str,
         request: Request<()>,
         call_type: CallType,
+        sender: Sender,
         trace: &mut Option<CallTrace>,
     ) -> Result<ClientStream, Status> {
         let (metadata, mut extensions, ()) = request.into_parts();
@@ -101,7 +102,7 @@ impl<T: GrpcService> Grpc<T> {
         let mut headers = metadata.into_headers();
         headers.remove(ENCODING_HEADER);
         headers.remove(ACCEPT_ENCODING_HEADER);
-        if let Some(encoding) = self.send_compression_encoding {
+        if let Some(encoding) = sender.encoding {
             headers.insert(ENCODING_HEADER, encoding.into_header_value());
         }
         if let Some(accepted) = self
@@ -137,10 +138,20 @@ impl<T: GrpcService> Grpc<T> {
         Ok(headers)
     }
 
-    fn sender(&self) -> Sender {
+    /// How `request`'s messages go out: its own compression, if it set
+    /// one, else the client's.
+    fn sender<M>(&self, request: &Request<M>) -> Sender {
+        let encoding = match request.extensions().get::<CallCompression>() {
+            None => self.send_compression_encoding,
+            Some(CallCompression::Encoding(encoding)) => *encoding,
+            Some(CallCompression::Level(level)) => level.pick(
+                self.accept_compression_encodings
+                    .with(self.send_compression_encoding),
+            ),
+        };
         Sender {
             limit: self.max_encoding_message_size,
-            encoding: self.send_compression_encoding,
+            encoding,
         }
     }
 
@@ -158,18 +169,19 @@ impl<T: GrpcService> Grpc<T> {
             // Encoded first: a message over the limit fails the call before
             // it reaches the server.
             let (request, message) = split(request);
-            let bytes = self.sender().encode(
+            let sender = self.sender(&request);
+            let bytes = sender.encode(
                 &mut codec.encoder(),
                 message,
                 WriteOptions::new(),
                 &mut BytesMut::new(),
             )?;
             let stream = self
-                .open(path, request, CallType::Unary, &mut trace)
+                .open(path, request, CallType::Unary, sender, &mut trace)
                 .await?;
             stream.expect_one_message();
             // A failed send means the call has ended; its status comes below.
-            let _ = self.sender().send(&stream, bytes).await;
+            let _ = sender.send(&stream, bytes).await;
             stream.close_send();
             let headers = self.headers(&stream).await?;
             let decoder = &mut codec.decoder();
@@ -201,8 +213,9 @@ impl<T: GrpcService> Grpc<T> {
         let (mut trace, span) = start_trace(path, CallType::ClientStreaming);
         let result = async {
             let (request, messages) = split(request);
+            let sender = self.sender(&request);
             let stream = self
-                .open(path, request, CallType::ClientStreaming, &mut trace)
+                .open(path, request, CallType::ClientStreaming, sender, &mut trace)
                 .await?;
             stream.expect_one_message();
             // The response is read while the request is sent: the server may
@@ -216,7 +229,7 @@ impl<T: GrpcService> Grpc<T> {
                     .await?;
                 Ok(single_response(headers, message, &stream))
             });
-            let mut sending = pin!(send_all(&stream, messages, &mut codec, self.sender()));
+            let mut sending = pin!(send_all(&stream, messages, &mut codec, sender));
             let mut sent = false;
             poll_fn(|cx| {
                 if !sent {
@@ -245,16 +258,17 @@ impl<T: GrpcService> Grpc<T> {
             // Encoded first: a message over the limit fails the call before
             // it reaches the server.
             let (request, message) = split(request);
-            let bytes = self.sender().encode(
+            let sender = self.sender(&request);
+            let bytes = sender.encode(
                 &mut codec.encoder(),
                 message,
                 WriteOptions::new(),
                 &mut BytesMut::new(),
             )?;
             let stream = self
-                .open(path, request, CallType::ServerStreaming, &mut trace)
+                .open(path, request, CallType::ServerStreaming, sender, &mut trace)
                 .await?;
-            let _ = self.sender().send(&stream, bytes).await;
+            let _ = sender.send(&stream, bytes).await;
             stream.close_send();
             let headers = self.headers(&stream).await?;
             let extensions = extensions_of(&stream);
@@ -284,20 +298,20 @@ impl<T: GrpcService> Grpc<T> {
         let (mut trace, span) = start_trace(path, CallType::BidiStreaming);
         let result = async {
             let (request, messages) = split(request);
+            let sender = self.sender(&request);
             let stream = self
-                .open(path, request, CallType::BidiStreaming, &mut trace)
+                .open(path, request, CallType::BidiStreaming, sender, &mut trace)
                 .await?;
             let stream = Rc::new(stream);
-            let sender = {
+            let send_task = {
                 let stream = stream.clone();
                 let mut codec = codec.clone();
-                let sender = self.sender();
                 let task = async move { send_all(&stream, messages, &mut codec, sender).await };
                 rt::spawn(task.instrument(Span::current()))
             };
             let headers = self.headers(&stream).await?;
             let extensions = extensions_of(&stream);
-            let streaming = response_streaming(stream, Some(sender), codec);
+            let streaming = response_streaming(stream, Some(send_task), codec);
             Ok(Response::from_parts(headers, streaming, extensions))
         }
         .instrument(span)

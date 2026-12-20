@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use futures_core::Stream;
 use http::Extensions;
 
+use crate::codec::compression::CallCompression;
+use crate::codec::{CompressionEncoding, CompressionLevel};
 use crate::metadata::{GRPC_TIMEOUT_HEADER, MetadataMap, MetadataValue};
 
 /// An RPC call's input: the message (or message stream) together with the
@@ -235,6 +237,32 @@ impl<T> Request<T> {
     /// waiting on. `false` unless set.
     pub fn wait_for_ready(&self) -> bool {
         matches!(self.extensions.get(), Some(WaitForReady(true)))
+    }
+
+    /// Client side: compresses this call's request messages with
+    /// `encoding`, in place of the client's
+    /// [`send_compressed`](crate::client::Grpc::send_compressed); `None`
+    /// sends them uncompressed. As gRPC C++'s
+    /// `ClientContext::set_compression_algorithm`. Replaces a
+    /// [`set_compression_level`](Request::set_compression_level).
+    ///
+    /// The server must accept the encoding, or it fails the call with
+    /// `Unimplemented`.
+    pub fn set_send_compressed(&mut self, encoding: impl Into<Option<CompressionEncoding>>) {
+        self.extensions
+            .insert(CallCompression::Encoding(encoding.into()));
+    }
+
+    /// Client side: compresses this call's request messages with the
+    /// algorithm `level` picks (see [`CompressionLevel`]), in place of the
+    /// client's [`send_compressed`](crate::client::Grpc::send_compressed).
+    /// Replaces a [`set_send_compressed`](Request::set_send_compressed).
+    ///
+    /// The client hasn't seen the server's `grpc-accept-encoding` before
+    /// the call, so the level picks among the client's own encodings: those
+    /// it accepts for responses, and the one it sends with.
+    pub fn set_compression_level(&mut self, level: CompressionLevel) {
+        self.extensions.insert(CallCompression::Level(level));
     }
 
     /// Client side: sets this call's `:authority`, in place of the

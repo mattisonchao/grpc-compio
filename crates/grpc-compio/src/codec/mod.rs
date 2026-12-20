@@ -24,7 +24,8 @@ use crate::Status;
 
 pub use self::buffer::{DecodeBuf, EncodeBuf};
 pub use self::compression::{
-    CompressionEncoding, EnabledCompressionEncodings, SingleMessageCompressionOverride,
+    CompressionEncoding, CompressionLevel, EnabledCompressionEncodings,
+    SingleMessageCompressionOverride,
 };
 pub(crate) use self::framing::{Chunk, encode_message_in};
 pub use self::framing::{

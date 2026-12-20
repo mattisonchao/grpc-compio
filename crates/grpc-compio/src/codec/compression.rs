@@ -68,6 +68,40 @@ impl EnabledCompressionEncodings {
         self.slots[0].is_none()
     }
 
+    /// The encodings of `self` the peer lists in its
+    /// `grpc-accept-encoding` headers, in the peer's order.
+    #[cfg(any(feature = "server", test))]
+    pub(crate) fn accepted_by_peer(self, headers: &HeaderMap) -> Self {
+        let mut both = EnabledCompressionEncodings::default();
+        if self.is_empty() {
+            return both;
+        }
+        for value in headers.get_all(ACCEPT_ENCODING_HEADER) {
+            for name in value.as_bytes().split(|&b| b == b',') {
+                if let Some(found) = CompressionEncoding::lookup(name.trim_ascii(), self) {
+                    both.enable(found);
+                }
+            }
+        }
+        both
+    }
+
+    /// The encoding enabled first: the peer's first choice, for a set from
+    /// [`accepted_by_peer`](Self::accepted_by_peer).
+    #[cfg(any(feature = "server", test))]
+    pub(crate) fn first(&self) -> Option<CompressionEncoding> {
+        self.slots[0]
+    }
+
+    /// These encodings and those of `other`.
+    #[cfg(feature = "client")]
+    pub(crate) fn with(mut self, other: impl IntoIterator<Item = CompressionEncoding>) -> Self {
+        for encoding in other {
+            self.enable(encoding);
+        }
+        self
+    }
+
     /// The `grpc-accept-encoding` value advertising these encodings in
     /// order, followed by `identity`; `None` when nothing is enabled.
     pub(crate) fn into_accept_encoding_header_value(self) -> Option<HeaderValue> {
@@ -118,27 +152,6 @@ impl CompressionEncoding {
             .iter()
             .copied()
             .find(|e| e.as_str().as_bytes() == name && enabled.is_enabled(*e))
-    }
-
-    /// Chooses how to compress what we send: the first encoding in the
-    /// peer's `grpc-accept-encoding` list that we have enabled. `None` means
-    /// send uncompressed.
-    #[cfg(any(feature = "server", test))]
-    pub(crate) fn from_accept_encoding_header(
-        headers: &HeaderMap,
-        enabled: EnabledCompressionEncodings,
-    ) -> Option<Self> {
-        if enabled.is_empty() {
-            return None;
-        }
-        for value in headers.get_all(ACCEPT_ENCODING_HEADER) {
-            for name in value.as_bytes().split(|&b| b == b',') {
-                if let Some(found) = Self::lookup(name.trim_ascii(), enabled) {
-                    return Some(found);
-                }
-            }
-        }
-        None
     }
 
     /// Works out how the peer compressed its messages from its
@@ -199,6 +212,75 @@ impl fmt::Display for CompressionEncoding {
         f.pad(self.as_str())
     }
 }
+
+/// How much to compress, as gRPC C++'s compression levels: a level picks
+/// one of the algorithms usable for a call, not how hard that algorithm
+/// works.
+///
+/// The algorithms are ranked by how small they make a message: `gzip`,
+/// then `deflate`, then `zstd`. Among those usable, `Low` takes the lowest
+/// ranked, `High` the highest, and `Medium` the middle one (of two, the
+/// higher). `None` sends messages uncompressed, and so does every level
+/// when no algorithm is usable.
+///
+/// A level replaces the encoding `send_compressed` chooses. See
+/// [`Request::set_compression_level`](crate::Request::set_compression_level)
+/// for what is usable on a client, and
+/// [`Response::set_compression_level`](crate::Response::set_compression_level)
+/// on a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[non_exhaustive]
+pub enum CompressionLevel {
+    /// No compression. The default.
+    #[default]
+    None,
+    /// The usable algorithm that compresses least.
+    Low,
+    /// The middle one of the usable algorithms.
+    Medium,
+    /// The usable algorithm that compresses most.
+    High,
+}
+
+impl CompressionLevel {
+    /// The encoding this level picks among `usable`; `None` for identity.
+    #[cfg_attr(
+        not(any(feature = "gzip", feature = "deflate", feature = "zstd")),
+        allow(unused_variables, unused_mut)
+    )]
+    pub(crate) fn pick(self, usable: EnabledCompressionEncodings) -> Option<CompressionEncoding> {
+        // `ENCODINGS` is in rank order.
+        let mut ranked = CompressionEncoding::ENCODINGS
+            .iter()
+            .copied()
+            .filter(|e| usable.is_enabled(*e));
+        let count = ranked.clone().count();
+        let index = match self {
+            CompressionLevel::None => return None,
+            CompressionLevel::Low => 0,
+            CompressionLevel::Medium => count / 2,
+            CompressionLevel::High => count.checked_sub(1)?,
+        };
+        ranked.nth(index)
+    }
+}
+
+/// How one call compresses what it sends, in place of its side's setting.
+/// Kept in a [`Request`](crate::Request)'s or a
+/// [`Response`](crate::Response)'s extensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallCompression {
+    /// This encoding, or identity.
+    Encoding(Option<CompressionEncoding>),
+    /// The encoding this level picks.
+    Level(CompressionLevel),
+}
+
+/// A server's default compression level, in each call's extensions until
+/// the call's [`Grpc`](crate::server::Grpc) takes it.
+#[derive(Debug, Clone, Copy)]
+#[cfg(feature = "server")]
+pub(crate) struct DefaultCompressionLevel(pub(crate) CompressionLevel);
 
 /// Lets one response message opt out of the call's compression.
 ///
@@ -332,12 +414,16 @@ mod tests {
         map
     }
 
-    fn all_enabled() -> EnabledCompressionEncodings {
+    fn enabled(encodings: &[CompressionEncoding]) -> EnabledCompressionEncodings {
         let mut set = EnabledCompressionEncodings::default();
-        for &e in CompressionEncoding::ENCODINGS {
+        for &e in encodings {
             set.enable(e);
         }
         set
+    }
+
+    fn all_enabled() -> EnabledCompressionEncodings {
+        enabled(CompressionEncoding::ENCODINGS)
     }
 
     #[test]
@@ -346,7 +432,7 @@ mod tests {
         assert!(none.is_empty());
         assert!(none.into_accept_encoding_header_value().is_none());
         let offer = headers(&ACCEPT_ENCODING_HEADER, &["gzip,zstd,deflate"]);
-        assert!(CompressionEncoding::from_accept_encoding_header(&offer, none).is_none());
+        assert!(none.accepted_by_peer(&offer).first().is_none());
     }
 
     #[test]
@@ -433,10 +519,11 @@ mod tests {
         set.enable(Zstd);
 
         let pick = |values: &[&'static str], set| {
-            CompressionEncoding::from_accept_encoding_header(
-                &headers(&ACCEPT_ENCODING_HEADER, values),
+            EnabledCompressionEncodings::accepted_by_peer(
                 set,
+                &headers(&ACCEPT_ENCODING_HEADER, values),
             )
+            .first()
         };
         assert_eq!(pick(&["br, zstd ,gzip"], set), Some(Zstd));
         assert_eq!(pick(&["identity", "gzip"], set), Some(Gzip));
@@ -446,6 +533,55 @@ mod tests {
         let mut gzip_only = EnabledCompressionEncodings::default();
         gzip_only.enable(Gzip);
         assert_eq!(pick(&["zstd,gzip"], gzip_only), Some(Gzip));
+    }
+
+    #[test]
+    fn level_none_or_nothing_usable_is_identity() {
+        use CompressionLevel::*;
+        assert_eq!(CompressionLevel::default(), None);
+        assert!(None < Low && Low < Medium && Medium < High);
+        let nothing = EnabledCompressionEncodings::default();
+        for level in [None, Low, Medium, High] {
+            assert_eq!(level.pick(nothing), Option::None, "{level:?}");
+        }
+        assert_eq!(None.pick(all_enabled()), Option::None);
+    }
+
+    #[cfg(all(feature = "gzip", feature = "deflate", feature = "zstd"))]
+    #[test]
+    fn levels_pick_by_rank_among_usable() {
+        use CompressionEncoding::*;
+        use CompressionLevel::{High, Low, Medium};
+        let set = |encodings: &[CompressionEncoding]| enabled(encodings);
+        // Enabled order doesn't matter, only rank.
+        let three = set(&[Zstd, Gzip, Deflate]);
+        assert_eq!(Low.pick(three), Some(Gzip));
+        assert_eq!(Medium.pick(three), Some(Deflate));
+        assert_eq!(High.pick(three), Some(Zstd));
+        let two = set(&[Zstd, Gzip]);
+        assert_eq!(Low.pick(two), Some(Gzip));
+        assert_eq!(Medium.pick(two), Some(Zstd));
+        assert_eq!(High.pick(two), Some(Zstd));
+        let one = set(&[Deflate]);
+        for level in [Low, Medium, High] {
+            assert_eq!(level.pick(one), Some(Deflate));
+        }
+    }
+
+    #[cfg(all(feature = "gzip", feature = "zstd"))]
+    #[test]
+    fn accepted_by_peer_keeps_the_peer_order() {
+        use CompressionEncoding::*;
+        let ours = enabled(&[Gzip, Zstd]);
+        let offer = headers(&ACCEPT_ENCODING_HEADER, &["br,zstd", "identity, gzip,zstd"]);
+        let both = ours.accepted_by_peer(&offer);
+        assert_eq!(
+            both.into_accept_encoding_header_value().unwrap(),
+            "zstd,gzip,identity"
+        );
+        assert_eq!(both.first(), Some(Zstd));
+        let none = EnabledCompressionEncodings::default().accepted_by_peer(&offer);
+        assert!(none.is_empty() && none.first().is_none());
     }
 
     #[test]

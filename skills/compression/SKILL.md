@@ -67,6 +67,35 @@ sequenceDiagram
 
 Compression is per message: each message carries its own compressed flag, so a stream may mix compressed and plain messages.
 
+## Per call: algorithm and level
+
+One call can pick its own request encoding, in place of the client's `send_compressed`, as gRPC C++'s `ClientContext::set_compression_algorithm`. `None` sends it uncompressed. The server must accept the encoding.
+
+```rust
+let mut request = Request::new(HelloRequest { name });
+request.set_send_compressed(CompressionEncoding::Zstd);
+client.say_hello(request).await?;
+```
+
+A `CompressionLevel` (`None`, `Low`, `Medium`, `High`) works as in gRPC C++: it picks an algorithm, not how hard the algorithm works. The algorithms are ranked by how small they make a message: gzip, then deflate, then zstd. Among the usable ones, `Low` takes the lowest-ranked, `High` the highest, and `Medium` the middle one (of two, the higher one). `None`, or no usable algorithm, sends uncompressed. A level replaces `send_compressed`.
+
+| Where | Set with | Usable algorithms |
+|---|---|---|
+| A client call | `Request::set_compression_level(level)` | The client's own: those it accepts plus the one it sends with (it hasn't seen the server's list yet) |
+| Every response of a server | `Server::builder().default_compression_level(level)` | Those the service sends with that the client accepts |
+| One response | `Response::set_compression_level(level)` (overrides the server default) | Same as above |
+
+```rust
+// zstd if the client accepts it, else deflate, else gzip
+Server::builder().default_compression_level(CompressionLevel::High)
+
+// in a handler: the lightest one the client takes
+let mut reply = Response::new(reply);
+reply.set_compression_level(CompressionLevel::Low);
+```
+
+On a request, `set_send_compressed` and `set_compression_level` replace each other; the last one set wins. Server levels apply to services built on `server::Grpc`, which includes generated ones.
+
 ## Limits and errors
 
 | Case | Status |

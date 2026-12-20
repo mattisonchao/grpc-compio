@@ -11,6 +11,7 @@ mod certs;
 #[path = "../common/mod.rs"]
 mod common;
 mod compression_client;
+mod compression_levels;
 mod compression_server;
 mod custom;
 mod h2_conformance;

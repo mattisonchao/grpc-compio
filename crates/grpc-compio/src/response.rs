@@ -203,6 +203,18 @@ impl<T> Response<T> {
         use crate::codec::SingleMessageCompressionOverride as Override;
         self.extensions.insert(Override::Disable);
     }
+
+    /// Server side: compresses this call's response messages with the
+    /// algorithm `level` picks (see
+    /// [`CompressionLevel`](crate::codec::CompressionLevel)) among those the
+    /// service sends with and the client accepts. Replaces the service's
+    /// `send_compressed` choice and the server's
+    /// `default_compression_level`. As gRPC C++'s
+    /// `ServerContext::set_compression_level`.
+    pub fn set_compression_level(&mut self, level: crate::codec::CompressionLevel) {
+        use crate::codec::compression::CallCompression;
+        self.extensions.insert(CallCompression::Level(level));
+    }
 }
 
 /// The trailing metadata of a [`Response`], kept in its extensions so that
