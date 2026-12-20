@@ -43,6 +43,10 @@ type Codec = ProstCodec<Msg, Msg>;
 ///   `grpc-message: why`; `trailers-status-<v>` the same in trailers after a
 ///   message;
 /// - `reset-<n>`: RST_STREAM with error code n.
+/// - `encoding-snappy`: a message and an OK status, in an encoding the
+///   client didn't accept;
+/// - `no-message`: headers and an OK status, with no message;
+/// - `undecodable`: a message that fails to decode, and an OK status.
 fn answer(method: &str, respond: &mut h2::server::SendResponse<Bytes>) {
     let head = |status: u16, headers: &[(&str, &str)]| {
         let mut response = http::Response::builder().status(status);
@@ -89,6 +93,21 @@ fn answer(method: &str, respond: &mut h2::server::SendResponse<Bytes>) {
         return;
     }
     match method {
+        "encoding-snappy" => {
+            let headers = [GRPC, ("grpc-encoding", "snappy")];
+            let mut send = respond.send_response(head(200, &headers), false).unwrap();
+            let _ = send.send_data(common::framed(&[]), false);
+            let _ = send.send_trailers(ok_trailers());
+        }
+        "no-message" => {
+            let mut send = respond.send_response(head(200, &[GRPC]), false).unwrap();
+            let _ = send.send_trailers(ok_trailers());
+        }
+        "undecodable" => {
+            let mut send = respond.send_response(head(200, &[GRPC]), false).unwrap();
+            let _ = send.send_data(common::framed(&[0xff, 0xff]), false);
+            let _ = send.send_trailers(ok_trailers());
+        }
         "trailers-only-no-status" => {
             let _ = respond.send_response(head(200, &[GRPC]), true);
         }
@@ -436,6 +455,67 @@ fn a_passed_deadline_sends_no_stream() {
             1,
             "no stream for the expired call: {streams:?}"
         );
+        c.inner().close();
+    });
+}
+
+/// A hook that records the status each call ends with, and turns any error
+/// into DATA_LOSS: a change the caller must get.
+struct Rewrite(Rc<RefCell<Vec<Code>>>);
+
+impl grpc_compio::service::CallHook for Rewrite {
+    fn on_end(&self, status: &mut Status) {
+        self.0.borrow_mut().push(status.code());
+        if status.code() != Code::Ok {
+            *status = Status::data_loss("rewritten by the hook");
+        }
+    }
+}
+
+struct Rewriting(Rc<RefCell<Vec<Code>>>);
+
+impl grpc_compio::service::ClientLayer for Rewriting {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<()>,
+        next: grpc_compio::service::ClientNext<'_>,
+    ) -> Result<grpc_compio::client::ClientStream, Status> {
+        let stream = next.run(path, request).await?;
+        stream.hook(Rewrite(self.0.clone()));
+        Ok(stream)
+    }
+}
+
+/// Whatever fails a call on the client's side (a response encoding it
+/// didn't accept, a unary response with no message, a message that fails
+/// to decode), the call's hooks see that error, and the caller gets the
+/// status they leave: the hooks, the span, metrics and load reports record
+/// the status the caller sees.
+#[test]
+fn hooks_see_and_set_the_status_the_caller_gets() {
+    rt::test(|| async {
+        let addr = serve().await;
+        let ends = Rc::new(RefCell::new(Vec::new()));
+        let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+        let c = Client::new(endpoint.connect_lazy().layer(Rewriting(ends.clone())));
+        for method in [
+            "status-13",
+            "status-0",
+            "encoding-snappy",
+            "no-message",
+            "undecodable",
+        ] {
+            let mut request = Request::new(Msg::default());
+            request.set_timeout(Duration::from_secs(5));
+            let got = c
+                .unary(request, &format!("/test.Wire/{method}"), Codec::default())
+                .await
+                .unwrap_err();
+            assert_eq!(got.code(), Code::DataLoss, "{method}: {got:?}");
+            assert_eq!(*ends.borrow(), [Code::Internal], "{method}");
+            ends.borrow_mut().clear();
+        }
         c.inner().close();
     });
 }

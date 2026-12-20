@@ -208,6 +208,11 @@ struct Call {
     trace: Option<CallTrace>,
     socket: Option<Rc<SocketCounters>>,
     header_limits: HeaderLimits,
+    /// The response must hold exactly one message (unary and
+    /// client-streaming calls): one that ends OK with none fails INTERNAL.
+    expects_one: bool,
+    /// A response message has been read.
+    received: bool,
 }
 
 impl ClientStream {
@@ -240,6 +245,8 @@ impl ClientStream {
                 on_headers: options.on_headers,
                 socket: options.socket,
                 header_limits: options.header_limits,
+                expects_one: false,
+                received: false,
             }),
         }
     }
@@ -419,15 +426,13 @@ impl ClientStream {
         decode: impl FnOnce(Bytes) -> Result<T, Status>,
     ) -> Result<T, Status> {
         let Some(message) = self.message().await? else {
-            return Err(Status::internal(
-                "received no response message for a call that expects one",
-            ));
+            // The call ended OK before it was told to expect one message.
+            return Err(Status::internal(NO_MESSAGE));
         };
         let message = match decode(message) {
             Ok(message) => message,
             Err(status) => {
-                self.call.borrow_mut().abort(status.clone(), Reset::Cancel);
-                return Err(status);
+                return Err(self.abort(status));
             }
         };
         if self.message().await?.is_some() {
@@ -526,12 +531,25 @@ impl ClientStream {
         self.deadline
     }
 
+    /// The response must hold exactly one message: if it ends OK with
+    /// none, the call ends INTERNAL, which is also what its hooks, metrics
+    /// and load reports see.
+    pub(crate) fn expect_one_message(&self) {
+        self.call.borrow_mut().expects_one = true;
+    }
+
     /// Ends the call early with `status`, resetting the stream (RST_STREAM
     /// with CANCEL): for an error on the client's side, such as a request
-    /// message that can't be encoded. Returns the call's final status, as
-    /// its hooks left it, which is what the caller gets.
+    /// message that can't be encoded. Returns the error the caller gets:
+    /// the call's final status, as its hooks left it, or `status` itself if
+    /// the call had already ended OK.
     pub(crate) fn abort(&self, status: Status) -> Status {
-        self.call.borrow_mut().abort(status, Reset::Cancel)
+        let ended = self.call.borrow_mut().abort(status.clone(), Reset::Cancel);
+        if ended.code() == Code::Ok {
+            status
+        } else {
+            ended
+        }
     }
 
     /// The deadline passed: ends the call with `DeadlineExceeded`.
@@ -688,7 +706,11 @@ impl Call {
         if let Some(ended) = &self.status {
             return ended.clone();
         }
-        let mut status = status;
+        let mut status = if status.code() == Code::Ok && self.expects_one && !self.received {
+            Status::internal(NO_MESSAGE)
+        } else {
+            status
+        };
         self.call_hooks.end(&mut status);
         self.status = Some(status.clone());
         self.drop_attempts();
@@ -851,6 +873,7 @@ impl Call {
             let before = self.deframer.buffered();
             match self.deframer.take_message() {
                 Ok(Some(message)) => {
+                    self.received = true;
                     // Window goes back to the server as messages are read.
                     let used = before - self.deframer.buffered();
                     let early = self.released_early.min(used);
@@ -922,6 +945,9 @@ impl Call {
         }
     }
 }
+
+/// The error of a response with no message for a call that expects one.
+const NO_MESSAGE: &str = "received no response message for a call that expects one";
 
 /// The status of a response with HTTP status `status` and no gRPC status,
 /// as gRPC's HTTP-to-gRPC status mapping.

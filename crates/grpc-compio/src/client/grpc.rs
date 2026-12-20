@@ -132,7 +132,7 @@ impl<T: GrpcService> Grpc<T> {
             headers.as_ref(),
             self.accept_compression_encodings,
         )
-        .map_err(|refused| Status::internal(refused.message()))?;
+        .map_err(|refused| stream.abort(Status::internal(refused.message())))?;
         stream.set_encoding(encoding);
         Ok(headers)
     }
@@ -167,6 +167,7 @@ impl<T: GrpcService> Grpc<T> {
             let stream = self
                 .open(path, request, CallType::Unary, &mut trace)
                 .await?;
+            stream.expect_one_message();
             // A failed send means the call has ended; its status comes below.
             let _ = self.sender().send(&stream, bytes).await;
             stream.close_send();
@@ -203,6 +204,7 @@ impl<T: GrpcService> Grpc<T> {
             let stream = self
                 .open(path, request, CallType::ClientStreaming, &mut trace)
                 .await?;
+            stream.expect_one_message();
             send_all(&stream, messages, &mut codec, self.sender()).await;
             let headers = self.headers(&stream).await?;
             let decoder = &mut codec.decoder();
