@@ -622,7 +622,12 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_core_is_not_
 /// Over HTTP/3, against `serve_per_core_http3` with `route_by`: the steered
 /// connection's first Initial names the owner core, which the server's
 /// reuseport program routes it to.
-#[cfg(all(feature = "tls", feature = "http3"))]
+///
+/// Linux only: the reuseport program is classic BPF on Linux. Elsewhere the
+/// server can't route datagrams by connection ID, so a steered connection
+/// lands on a hashed core and its calls hop (the documented fallback), and
+/// this test's "calls move to a steered connection" never holds.
+#[cfg(all(feature = "tls", feature = "http3", target_os = "linux"))]
 #[test]
 fn http3_calls_are_steered_to_their_owner_core() {
     use common::placements::{HashPlacement, shard_router};
