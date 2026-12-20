@@ -71,7 +71,12 @@ where
 {
     #[cfg(not(grpc_compio_sim))]
     {
-        block_on(f());
+        use compio::runtime::ResumeUnwind;
+        // Run the body as a spawned task, which is polled only when woken.
+        // compio polls `block_on`'s own future on every turn of its loop,
+        // woken or not, which would hide a lost wake on the test's task.
+        block_on(async { compio::runtime::spawn(f()).await.resume_unwind() })
+            .expect("the test's task was cancelled");
     }
     #[cfg(grpc_compio_sim)]
     {

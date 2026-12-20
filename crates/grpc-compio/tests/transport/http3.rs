@@ -455,6 +455,42 @@ fn the_end_of_a_late_request_goes_out() {
     });
 }
 
+/// As `the_end_of_a_late_request_goes_out`, with the response read by a
+/// spawned task, which runs only when woken. Nothing else wakes the reader
+/// here: the server has sent the response head and waits for the request,
+/// and QUIC wakes a stream's reader only for that stream's data. So the
+/// request's last message must go out on its own.
+#[test]
+fn a_spawned_reader_sends_the_end_of_a_late_request() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let c = server.client();
+        let reading = rt::spawn({
+            let c = c.clone();
+            async move {
+                let input = futures_util::stream::once(async {
+                    rt::sleep(Duration::from_millis(100)).await;
+                    num(1)
+                });
+                let resp = c
+                    .streaming(Request::new(input), "/test.Svc/Double", Codec::default())
+                    .await
+                    .unwrap();
+                let mut s = resp.into_inner();
+                let reply = rt::timeout(Duration::from_secs(2), s.message())
+                    .await
+                    .expect("the request's last message never went out")
+                    .unwrap();
+                assert_eq!(reply.map(|n| n.value), Some(2));
+                assert!(s.message().await.unwrap().is_none());
+            }
+        });
+        reading.await.expect("the reading task panicked");
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
 /// A streaming response's headers go out before the first request message:
 /// a client may wait for them before it sends one.
 #[test]
