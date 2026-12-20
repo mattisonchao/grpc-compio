@@ -117,6 +117,9 @@ pub struct Endpoint {
     metrics_target: Option<std::sync::Arc<str>>,
     #[cfg(feature = "tls")]
     tls: Option<crate::transport::tls::ClientTls>,
+    /// `tls_handshake_timeout`.
+    #[cfg(feature = "tls")]
+    tls_handshake_timeout: Option<Duration>,
     /// `Some(true)`: HTTP/3 only; `Some(false)`: h2 only; `None`: h2, moving
     /// to HTTP/3 when the server advertises it.
     #[cfg(feature = "http3")]
@@ -187,6 +190,8 @@ impl Endpoint {
             metrics_target: None,
             #[cfg(feature = "tls")]
             tls: None,
+            #[cfg(feature = "tls")]
+            tls_handshake_timeout: None,
             #[cfg(feature = "http3")]
             http3: None,
             handshaker: None,
@@ -540,6 +545,35 @@ impl Endpoint {
         self
     }
 
+    /// Whether `TCP_NODELAY` is set on each connection
+    /// ([`tcp_nodelay`](Self::tcp_nodelay)).
+    pub fn get_tcp_nodelay(&self) -> bool {
+        self.tcp.nodelay
+    }
+
+    /// The [`connect_timeout`](Self::connect_timeout) set, if any.
+    pub fn get_connect_timeout(&self) -> Option<Duration> {
+        self.connect_timeout
+    }
+
+    /// The TCP keep-alive idle time ([`tcp_keepalive`](Self::tcp_keepalive)):
+    /// `None` while keep-alive is off.
+    pub fn get_tcp_keepalive(&self) -> Option<Duration> {
+        self.tcp.keepalive_time()
+    }
+
+    /// The [`tcp_keepalive_interval`](Self::tcp_keepalive_interval) set, if
+    /// any.
+    pub fn get_tcp_keepalive_interval(&self) -> Option<Duration> {
+        self.tcp.keepalive_interval()
+    }
+
+    /// The [`tcp_keepalive_retries`](Self::tcp_keepalive_retries) set, if
+    /// any.
+    pub fn get_tcp_keepalive_retries(&self) -> Option<u32> {
+        self.tcp.keepalive_retries()
+    }
+
     /// The TCP options set on each connection.
     pub(crate) fn tcp_options(&self) -> &TcpOptions {
         &self.tcp
@@ -759,7 +793,9 @@ impl Endpoint {
 
     /// Dials with TLS, using `config`.
     ///
-    /// The server must select HTTP/2 with ALPN, as grpc-go requires. An
+    /// The server must select HTTP/2 with ALPN, as grpc-go requires. (Or
+    /// select none, with
+    /// [`ClientTlsConfig::assume_http2`](crate::transport::ClientTlsConfig::assume_http2).) An
     /// `https` endpoint needs this; an `http` one with it uses TLS too.
     ///
     /// # Errors
@@ -799,6 +835,24 @@ impl Endpoint {
         }
         self.tls = Some(security.for_host(self.uri.host().unwrap_or_default())?);
         Ok(self)
+    }
+
+    /// How long the TLS handshake of a new connection may take, on its own:
+    /// a server that doesn't finish it in time fails the dial, which backs
+    /// off as any failed dial does. Default (and `None`): no limit but the
+    /// dial's [`connect_timeout`](Self::connect_timeout), which covers the
+    /// TCP connect and the handshake together, as in gRPC C++. HTTP/3's
+    /// handshake has its own limit (see [`http3`](Self::http3)).
+    #[cfg(feature = "tls")]
+    pub fn tls_handshake_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.tls_handshake_timeout = timeout.into();
+        self
+    }
+
+    /// The [`tls_handshake_timeout`](Self::tls_handshake_timeout) set, if any.
+    #[cfg(feature = "tls")]
+    pub fn get_tls_handshake_timeout(&self) -> Option<Duration> {
+        self.tls_handshake_timeout
     }
 
     /// The TLS to dial with, if any.

@@ -49,10 +49,13 @@ let (a, b) = futures_util::join!(
 | `http2_encoder_header_table_size` | the server's offer | Cap on the HPACK table the channel compresses its headers with; 0 turns indexing off |
 | `user_agent` | `grpc-compio/<version>` | Prefix for the user agent |
 | `tls_config` | none | TLS with a `ClientTlsConfig` (`tls` feature) |
+| `tls_handshake_timeout` | none | Limit on the TLS handshake alone (`tls` feature); `connect_timeout` still covers TCP plus the handshake, as gRPC C++ |
 | `http3` | false | Calls over HTTP/3 (`http3` feature, TLS only) |
 | `authority` | the URI's | `:authority` every call carries (see [Authority](#authority)) |
 
 A server GOAWAY with `too_many_pings` doubles the keep-alive interval, as gRFC A8 asks.
+
+Getters read the settings back, with tonic's names: `uri()`, `get_tcp_nodelay()`, `get_connect_timeout()`, `get_tcp_keepalive()`, `get_tcp_keepalive_interval()`, `get_tcp_keepalive_retries()` and `get_tls_handshake_timeout()`.
 
 Request metadata bigger than what the server announced (`SETTINGS_MAX_HEADER_LIST_SIZE`) fails the call `RESOURCE_EXHAUSTED` before it is sent; the connection is fine for other calls. A server that answers HTTP 431 (as tonic does over its limit) ends the call `UNKNOWN`, as gRPC's HTTP status mapping says, with a message that names the metadata size as the cause.
 

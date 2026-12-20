@@ -312,3 +312,36 @@ fn a_server_binding_its_own_listeners_takes_the_builder_options() {
         }
     );
 }
+
+#[test]
+fn endpoint_getters_read_back_the_settings() {
+    let endpoint = Endpoint::from_static("http://localhost:50051");
+    assert_eq!(endpoint.uri(), "http://localhost:50051/");
+    assert!(endpoint.get_tcp_nodelay());
+    assert_eq!(endpoint.get_connect_timeout(), None);
+    assert_eq!(endpoint.get_tcp_keepalive(), None);
+    assert_eq!(endpoint.get_tcp_keepalive_interval(), None);
+    assert_eq!(endpoint.get_tcp_keepalive_retries(), None);
+    #[cfg(feature = "tls")]
+    assert_eq!(endpoint.get_tls_handshake_timeout(), None);
+
+    // The interval and retries read back before keep-alive is on, as set.
+    let endpoint = endpoint
+        .tcp_nodelay(false)
+        .connect_timeout(Duration::from_secs(3))
+        .tcp_keepalive_interval(Duration::from_secs(5))
+        .tcp_keepalive_retries(4);
+    assert!(!endpoint.get_tcp_nodelay());
+    assert_eq!(endpoint.get_connect_timeout(), Some(Duration::from_secs(3)));
+    assert_eq!(endpoint.get_tcp_keepalive(), None);
+    assert_eq!(
+        endpoint.get_tcp_keepalive_interval(),
+        Some(Duration::from_secs(5))
+    );
+    assert_eq!(endpoint.get_tcp_keepalive_retries(), Some(4));
+
+    let endpoint = endpoint.tcp_keepalive(Duration::from_secs(60));
+    assert_eq!(endpoint.get_tcp_keepalive(), Some(Duration::from_secs(60)));
+    let endpoint = endpoint.tcp_keepalive(None);
+    assert_eq!(endpoint.get_tcp_keepalive(), None);
+}

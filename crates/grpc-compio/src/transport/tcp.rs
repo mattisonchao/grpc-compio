@@ -70,6 +70,24 @@ impl TcpOptions {
         }
     }
 
+    /// The keep-alive idle time, while keep-alive is on.
+    #[cfg(feature = "client")]
+    pub(crate) fn keepalive_time(&self) -> Option<Duration> {
+        self.keepalive.as_ref().map(|keepalive| keepalive.idle)
+    }
+
+    /// The interval set between probes.
+    #[cfg(feature = "client")]
+    pub(crate) fn keepalive_interval(&self) -> Option<Duration> {
+        self.keepalive_interval
+    }
+
+    /// The retries set.
+    #[cfg(feature = "client")]
+    pub(crate) fn keepalive_retries(&self) -> Option<u32> {
+        self.keepalive_retries
+    }
+
     /// Sets the options on `socket`.
     pub(crate) fn apply(&self, socket: socket2::SockRef<'_>) -> std::io::Result<()> {
         socket.set_tcp_nodelay(self.nodelay)?;

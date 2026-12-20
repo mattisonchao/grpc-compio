@@ -1215,6 +1215,12 @@ pub fn grpc_compio::client::Endpoint::connector_with<C, F>(self, F) -> Self wher
 pub fn grpc_compio::client::Endpoint::credentials(self, grpc_compio::credentials::ChannelCredentials) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::from_shared(impl core::convert::Into<bytes::bytes::Bytes>) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::from_static(&'static str) -> Self
+pub fn grpc_compio::client::Endpoint::get_connect_timeout(&self) -> core::option::Option<core::time::Duration>
+pub fn grpc_compio::client::Endpoint::get_tcp_keepalive(&self) -> core::option::Option<core::time::Duration>
+pub fn grpc_compio::client::Endpoint::get_tcp_keepalive_interval(&self) -> core::option::Option<core::time::Duration>
+pub fn grpc_compio::client::Endpoint::get_tcp_keepalive_retries(&self) -> core::option::Option<u32>
+pub fn grpc_compio::client::Endpoint::get_tcp_nodelay(&self) -> bool
+pub fn grpc_compio::client::Endpoint::get_tls_handshake_timeout(&self) -> core::option::Option<core::time::Duration>
 pub fn grpc_compio::client::Endpoint::handshaker_with<H, F>(self, F) -> core::result::Result<Self, grpc_compio::transport::Error> where H: grpc_compio::transport::ClientHandshaker, F: core::ops::function::Fn() -> H + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::client::Endpoint::health_check_service<'a>(self, impl core::convert::Into<core::option::Option<&'a str>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
@@ -1243,6 +1249,7 @@ pub fn grpc_compio::client::Endpoint::tcp_keepalive_retries(self, impl core::con
 pub fn grpc_compio::client::Endpoint::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::tls_config(self, grpc_compio::transport::ClientTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::client::Endpoint::tls_handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::transport_security(self, &grpc_compio::transport::TransportSecurity) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::uri(&self) -> &http::uri::Uri
 pub fn grpc_compio::client::Endpoint::user_agent(self, impl core::convert::AsRef<str>) -> core::result::Result<Self, grpc_compio::transport::Error>
@@ -3117,6 +3124,7 @@ impl grpc_compio::client::GrpcService for grpc_compio::client::Channel
 pub async fn grpc_compio::client::Channel::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 pub struct grpc_compio::transport::ClientTlsConfig
 impl grpc_compio::transport::ClientTlsConfig
+pub fn grpc_compio::transport::ClientTlsConfig::assume_http2(self, bool) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::ca_certificate(self, grpc_compio::transport::Certificate) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::certificate_provider(self, alloc::rcs::arc::Arc<dyn grpc_compio::transport::CertificateProvider>) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::default_roots(self, bool) -> Self
@@ -3165,6 +3173,12 @@ pub fn grpc_compio::client::Endpoint::connector_with<C, F>(self, F) -> Self wher
 pub fn grpc_compio::client::Endpoint::credentials(self, grpc_compio::credentials::ChannelCredentials) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::from_shared(impl core::convert::Into<bytes::bytes::Bytes>) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::from_static(&'static str) -> Self
+pub fn grpc_compio::client::Endpoint::get_connect_timeout(&self) -> core::option::Option<core::time::Duration>
+pub fn grpc_compio::client::Endpoint::get_tcp_keepalive(&self) -> core::option::Option<core::time::Duration>
+pub fn grpc_compio::client::Endpoint::get_tcp_keepalive_interval(&self) -> core::option::Option<core::time::Duration>
+pub fn grpc_compio::client::Endpoint::get_tcp_keepalive_retries(&self) -> core::option::Option<u32>
+pub fn grpc_compio::client::Endpoint::get_tcp_nodelay(&self) -> bool
+pub fn grpc_compio::client::Endpoint::get_tls_handshake_timeout(&self) -> core::option::Option<core::time::Duration>
 pub fn grpc_compio::client::Endpoint::handshaker_with<H, F>(self, F) -> core::result::Result<Self, grpc_compio::transport::Error> where H: grpc_compio::transport::ClientHandshaker, F: core::ops::function::Fn() -> H + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::client::Endpoint::health_check_service<'a>(self, impl core::convert::Into<core::option::Option<&'a str>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
@@ -3193,6 +3207,7 @@ pub fn grpc_compio::client::Endpoint::tcp_keepalive_retries(self, impl core::con
 pub fn grpc_compio::client::Endpoint::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::tls_config(self, grpc_compio::transport::ClientTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::client::Endpoint::tls_handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::transport_security(self, &grpc_compio::transport::TransportSecurity) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::uri(&self) -> &http::uri::Uri
 pub fn grpc_compio::client::Endpoint::user_agent(self, impl core::convert::AsRef<str>) -> core::result::Result<Self, grpc_compio::transport::Error>
