@@ -147,6 +147,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: just test-polling
 
+  # cargo-semver-checks against the previous release (CONTRIBUTING.md,
+  # "Semver checks"): fails when the change needs a bigger version bump
+  # than the workspace version says.
+  semver:
+    name: semver checks
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The release tags, which the baseline is built from.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      # The justfile pins the tool, so CI and `just semver-check` agree.
+      - run: echo "SEMVER_TOOL=$(just --evaluate semver_tool)" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks@${{ env.SEMVER_TOOL }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: semver
+      - run: just semver-check
+
   sim:
     name: compio-sim, 64 seeds (${{ matrix.os }})
     needs: changes
@@ -203,7 +230,7 @@ jobs:
   ci-result:
     name: ci-result
     if: always()
-    needs: [changes, docs, check, features, msrv, polling, sim, sim-deep]
+    needs: [changes, docs, check, features, msrv, polling, semver, sim, sim-deep]
     runs-on: ubuntu-latest
     steps:
       - env:

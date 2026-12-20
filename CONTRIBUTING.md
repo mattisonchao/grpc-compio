@@ -139,3 +139,21 @@ change. The snapshots leave out blanket and auto-trait impls (`Send`, `Sync`,
 
 Bumping the nightly or the tool regenerates every snapshot; do it in a pull
 request of its own, with no API change in it.
+
+## Semver checks
+
+The semver job runs [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks)
+on every pull request and push: it compares each published crate with the
+previous release (the newest `v*` tag below the workspace version) and fails when the change needs a
+bigger version bump than the workspace version says. A patch version (0.8.0 →
+0.8.1) may not change the API; the next minor (0.8 → 0.9) may break it. So
+`main` moves to the next minor version right after a release, and a
+`release/0.x` branch keeps the patch version.
+
+```sh
+cargo install cargo-semver-checks --version 0.52.0 --locked
+just semver-check          # against the newest release tag
+just semver-check v0.8.0   # against a given tag
+```
+
+`just release-check` runs it too.

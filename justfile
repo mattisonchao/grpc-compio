@@ -156,6 +156,40 @@ api-check: api-snapshot
         echo "The public API changed: run 'just api-snapshot' and commit api/."; exit 1; \
     fi
 
+# cargo-semver-checks, pinned so local runs match CI.
+semver_tool := "0.52.0"
+
+# Check each published crate's API against the previous release with
+# cargo-semver-checks: a patch version may not change the API, and a minor
+# one (0.x) is free to break it. The release type comes from the workspace
+# version, so main carries the next version right after a release.
+# `baseline` defaults to the newest v* tag below the workspace version, so
+# main (0.9.0) compares with the latest 0.8.x release from its release branch,
+# a release branch with its previous patch, and a tagged release with the one
+# before it.
+semver-check baseline="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo semver-checks --version | grep -qx "cargo-semver-checks {{semver_tool}}" \
+        || { echo "semver-check needs cargo-semver-checks {{semver_tool}}: cargo install cargo-semver-checks --version {{semver_tool}} --locked"; exit 1; }
+    version=$(cargo metadata --no-deps --format-version 1 \
+        | jq -r '.packages[] | select(.name == "grpc-compio") | .version')
+    baseline="{{baseline}}"
+    if [ -z "$baseline" ]; then
+        for tag in $(git tag --list 'v[0-9]*' --sort=-v:refname); do
+            if [ "${tag#v}" != "$version" ] \
+                && [ "$(printf '%s\n%s\n' "${tag#v}" "$version" | sort -V | head -n 1)" = "${tag#v}" ]; then
+                baseline=$tag; break
+            fi
+        done
+    fi
+    [ -n "$baseline" ] || { echo "semver-check: no release tag to compare with (fetch the tags)"; exit 1; }
+    echo "semver-check: $version against $baseline"
+    args=()
+    for crate in {{published}}; do args+=(-p "$crate"); done
+    cargo semver-checks check-release "${args[@]}" --all-features --baseline-rev "$baseline"
+
+
 # Everything a change must pass before it lands.
 check: fmt-check module-files lint test features-check sim-lint sim-test doc
 
@@ -228,10 +262,11 @@ publish:
         fi
     done
 
-# What a release must pass locally: the full check, interop and packaging. The
-# deep simulator run (1024 seeds) runs in CI on every push to main or a release
-# branch, and the release workflow publishes only a commit whose CI passed.
-release-check: check interop publish-check
+# What a release must pass locally: the full check, semver against the last
+# release, interop and packaging. The deep simulator run (1024 seeds) runs in
+# CI on every push to main or a release branch, and the release workflow
+# publishes only a commit whose CI passed.
+release-check: check semver-check interop publish-check
 
 # Check that relative links in the Markdown files point at files that exist.
 doc-links:
