@@ -469,3 +469,131 @@ fn tcp_options_on_both_ends_change_no_call() {
         server.shutdown().await;
     });
 }
+
+#[test]
+fn abstract_and_vsock_endpoint_names() {
+    let linux = cfg!(target_os = "linux");
+    let e = Endpoint::from_shared("unix-abstract:grpc-compio-name");
+    assert_eq!(e.is_ok(), linux || cfg!(target_os = "android"));
+    if let Ok(e) = e {
+        assert_eq!(e.uri(), "http://localhost/");
+    }
+    assert!(Endpoint::from_shared("unix-abstract:").is_err());
+    let e = Endpoint::from_shared("vsock:2:50051");
+    assert_eq!(e.is_ok(), linux);
+    if let Ok(e) = e {
+        assert_eq!(e.uri(), "http://localhost/");
+    }
+    for bad in [
+        "vsock:",
+        "vsock:2",
+        "vsock:2:x",
+        "vsock:-1:5",
+        "vsock:2:5:6",
+    ] {
+        assert!(Endpoint::from_shared(bad).is_err(), "{bad}");
+    }
+}
+
+/// A name no other test uses, in the abstract namespace.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn abstract_name() -> String {
+    let path = socket_path();
+    let name = path.file_name().unwrap().to_string_lossy();
+    format!("grpc-compio-test/{name}")
+}
+
+/// Calls over an abstract Unix socket, by endpoint and by target. compio-sim
+/// doesn't simulate abstract sockets, so there binding one fails.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn unix_abstract_calls() {
+    rt::test(|| async {
+        let name = abstract_name();
+        let bound = Listener::bind_unix_abstract(&name).await;
+        if cfg!(compio_sim) {
+            let err = bound.unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+            let dialed = Endpoint::from_shared(format!("unix-abstract:{name}"))
+                .unwrap()
+                .connect()
+                .await
+                .unwrap_err();
+            assert!(dialed.to_string().contains("unix-abstract:"), "{dialed}");
+            return;
+        }
+        let listener = bound.unwrap();
+        assert!(listener.local_addr().is_err());
+        assert_eq!(listener.local_path(), None);
+        // The name is taken while the listener lives.
+        let taken = Listener::bind_unix_abstract(&name).await.unwrap_err();
+        assert_eq!(taken.kind(), std::io::ErrorKind::AddrInUse);
+        let server = serve(listener);
+        let endpoint = Endpoint::from_shared(format!("unix-abstract:{name}")).unwrap();
+        exercise(endpoint.connect_lazy()).await;
+        exercise(Channel::from_target(&format!("unix-abstract:{name}")).unwrap()).await;
+        // An abstract socket is a Unix socket: the peer's credentials come.
+        let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap());
+        assert_eq!(
+            peer_cred(endpoint.connect_lazy()).await >> 32,
+            i64::from(uid)
+        );
+        server.shutdown().await;
+        // Free again, and nobody listens.
+        let err = echo(endpoint.connect_lazy()).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        drop(Listener::bind_unix_abstract(&name).await.unwrap());
+    });
+}
+
+/// Calls over vsock, through the host's loopback (`VMADDR_CID_LOCAL`), where
+/// the host has it (the `vsock_loopback` module); skipped elsewhere.
+/// compio-sim doesn't simulate vsock, so there binding fails.
+#[cfg(target_os = "linux")]
+#[test]
+fn vsock_calls() {
+    const ANY: u32 = u32::MAX;
+    const LOCAL: u32 = 1;
+
+    rt::test(|| async {
+        // A port per process and test thread.
+        let port = 40_000 + std::process::id() % 20_000;
+        let bound = Listener::bind_vsock(ANY, port).await;
+        if cfg!(compio_sim) {
+            let err = bound.unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+            let dialed = Endpoint::from_shared(format!("vsock:{LOCAL}:{port}"))
+                .unwrap()
+                .connect()
+                .await
+                .unwrap_err();
+            assert!(dialed.to_string().contains("vsock:"), "{dialed}");
+            return;
+        }
+        let listener = match bound {
+            Ok(listener) => listener,
+            Err(e) => {
+                eprintln!("skipped: this host has no vsock ({e})");
+                return;
+            }
+        };
+        assert!(listener.local_addr().is_err());
+        let server = serve(listener);
+        let target = format!("vsock:{LOCAL}:{port}");
+        match Endpoint::from_shared(target.clone())
+            .unwrap()
+            .connect()
+            .await
+        {
+            Ok(channel) => {
+                exercise(channel).await;
+                exercise(Channel::from_target(&target).unwrap()).await;
+                // vsock peers have no Unix credentials.
+                assert_eq!(peer_cred(Channel::from_target(&target).unwrap()).await, -1);
+            }
+            // vsock without its loopback transport: nothing to call.
+            Err(e) => eprintln!("skipped: no vsock loopback ({e})"),
+        }
+        server.shutdown().await;
+    });
+}

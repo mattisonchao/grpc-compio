@@ -161,6 +161,9 @@ enum Inner {
     Tcp(rt::TcpListener),
     #[cfg(unix)]
     Unix(super::unix::UnixListener),
+    /// A socket with no file: an abstract Unix socket, or vsock.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    Socket(rt::UnixListener),
     #[cfg(feature = "client")]
     InProcess(crate::transport::in_process::InProcessListener),
     /// The application's own stream of connections.
@@ -221,6 +224,42 @@ impl Listener {
     pub async fn bind_unix(path: impl AsRef<Path>) -> io::Result<Listener> {
         Ok(Listener {
             inner: Inner::Unix(super::unix::UnixListener::bind(path.as_ref()).await?),
+            tcp: TcpOptions::default(),
+        })
+    }
+
+    /// Binds the abstract Unix socket `name` (Linux), for clients that dial
+    /// `unix-abstract:<name>`, as gRPC C++ names them.
+    ///
+    /// An abstract socket has no file: the name, without the leading NUL
+    /// the kernel puts in front, is free again once the listener closes. Any
+    /// process that can see the network namespace may connect; no file
+    /// permissions apply. A name in use fails with `AddrInUse`. Calls on
+    /// these connections have no [`remote_addr`](crate::Request::remote_addr).
+    /// compio-sim doesn't simulate abstract sockets: there it fails with
+    /// `Unsupported`.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub async fn bind_unix_abstract(name: impl AsRef<[u8]>) -> io::Result<Listener> {
+        Ok(Listener {
+            inner: Inner::Socket(rt::UnixListener::bind_abstract(name.as_ref()).await?),
+            tcp: TcpOptions::default(),
+        })
+    }
+
+    /// Binds vsock port `port` for context `cid` (Linux), for clients
+    /// (in a virtual machine and its host) that dial `vsock:<cid>:<port>`,
+    /// as gRPC C++ names them. `cid` is usually `u32::MAX`
+    /// (`VMADDR_CID_ANY`), to take connections on every context of this
+    /// machine.
+    ///
+    /// Fails where the host has no vsock (`AddrNotAvailable`, or the
+    /// address family isn't supported). Calls on these connections have no
+    /// [`remote_addr`](crate::Request::remote_addr). compio-sim doesn't
+    /// simulate vsock: there it fails with `Unsupported`.
+    #[cfg(target_os = "linux")]
+    pub async fn bind_vsock(cid: u32, port: u32) -> io::Result<Listener> {
+        Ok(Listener {
+            inner: Inner::Socket(rt::UnixListener::bind_vsock(cid, port).await?),
             tcp: TcpOptions::default(),
         })
     }
@@ -350,6 +389,11 @@ impl Listener {
                 io::ErrorKind::Unsupported,
                 "a Unix socket listener has no socket address",
             )),
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            Inner::Socket(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "an abstract Unix socket or vsock listener has no IP address",
+            )),
             #[cfg(feature = "client")]
             Inner::InProcess(_) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -402,6 +446,10 @@ impl Listener {
             Inner::Tcp(listener) => listener.accept_with(&self.tcp).await?,
             #[cfg(unix)]
             Inner::Unix(listener) => {
+                return Ok(Some(Accepted::from(listener.accept().await?)));
+            }
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            Inner::Socket(listener) => {
                 return Ok(Some(Accepted::from(listener.accept().await?)));
             }
             #[cfg(feature = "client")]

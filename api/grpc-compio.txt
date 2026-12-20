@@ -873,9 +873,13 @@ pub fn grpc_compio::client::lb::fixed_picker(&grpc_compio::client::lb::Subchanne
 pub fn grpc_compio::client::lb::locality_label(&str) -> alloc::string::String
 pub type grpc_compio::client::lb::EndpointId = u64
 pub mod grpc_compio::client::resolver
-pub enum grpc_compio::client::resolver::Resolution
+#[non_exhaustive] pub enum grpc_compio::client::resolver::Resolution
 pub grpc_compio::client::resolver::Resolution::Resolver(grpc_compio::client::resolver::BoxResolver)
 pub grpc_compio::client::resolver::Resolution::Unix(alloc::string::String)
+pub grpc_compio::client::resolver::Resolution::UnixAbstract(alloc::vec::Vec<u8>)
+pub grpc_compio::client::resolver::Resolution::Vsock
+pub grpc_compio::client::resolver::Resolution::Vsock::cid: u32
+pub grpc_compio::client::resolver::Resolution::Vsock::port: u32
 impl core::fmt::Debug for grpc_compio::client::resolver::Resolution
 pub fn grpc_compio::client::resolver::Resolution::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::client::resolver::BoxResolver(_)
@@ -2696,6 +2700,8 @@ pub struct grpc_compio::server::Listener
 impl grpc_compio::server::Listener
 pub async fn grpc_compio::server::Listener::bind(core::net::socket_addr::SocketAddr, grpc_compio::server::ListenerOptions) -> core::io::error::Result<grpc_compio::server::Listener>
 pub async fn grpc_compio::server::Listener::bind_unix(impl core::convert::AsRef<std::path::Path>) -> core::io::error::Result<grpc_compio::server::Listener>
+pub async fn grpc_compio::server::Listener::bind_unix_abstract(impl core::convert::AsRef<[u8]>) -> core::io::error::Result<grpc_compio::server::Listener>
+pub async fn grpc_compio::server::Listener::bind_vsock(u32, u32) -> core::io::error::Result<grpc_compio::server::Listener>
 pub fn grpc_compio::server::Listener::external() -> (grpc_compio::server::Listener, grpc_compio::server::ExternalAcceptor)
 pub fn grpc_compio::server::Listener::from_incoming<S, C>(S) -> grpc_compio::server::Listener where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::server::Accepted>
 pub fn grpc_compio::server::Listener::from_std(std::net::tcp::TcpListener) -> core::io::error::Result<grpc_compio::server::Listener>
@@ -3215,6 +3221,8 @@ pub struct grpc_compio::transport::server::Listener
 impl grpc_compio::server::Listener
 pub async fn grpc_compio::server::Listener::bind(core::net::socket_addr::SocketAddr, grpc_compio::server::ListenerOptions) -> core::io::error::Result<grpc_compio::server::Listener>
 pub async fn grpc_compio::server::Listener::bind_unix(impl core::convert::AsRef<std::path::Path>) -> core::io::error::Result<grpc_compio::server::Listener>
+pub async fn grpc_compio::server::Listener::bind_unix_abstract(impl core::convert::AsRef<[u8]>) -> core::io::error::Result<grpc_compio::server::Listener>
+pub async fn grpc_compio::server::Listener::bind_vsock(u32, u32) -> core::io::error::Result<grpc_compio::server::Listener>
 pub fn grpc_compio::server::Listener::external() -> (grpc_compio::server::Listener, grpc_compio::server::ExternalAcceptor)
 pub fn grpc_compio::server::Listener::from_incoming<S, C>(S) -> grpc_compio::server::Listener where S: futures_core::stream::Stream<Item = core::io::error::Result<C>> + 'static, C: core::convert::Into<grpc_compio::server::Accepted>
 pub fn grpc_compio::server::Listener::from_std(std::net::tcp::TcpListener) -> core::io::error::Result<grpc_compio::server::Listener>
@@ -4045,9 +4053,9 @@ pub fn grpc_compio::Request<T>::metadata(&self) -> &grpc_compio::metadata::Metad
 pub fn grpc_compio::Request<T>::metadata_mut(&mut self) -> &mut grpc_compio::metadata::MetadataMap
 pub fn grpc_compio::Request<T>::new(T) -> Self
 pub fn grpc_compio::Request<T>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
+pub fn grpc_compio::Request<T>::peer_cred(&self) -> core::option::Option<grpc_compio::transport::UCred>
 pub fn grpc_compio::Request<T>::propagate_from<U>(&mut self, &grpc_compio::Request<U>)
 pub fn grpc_compio::Request<T>::propagate_from_with<U>(&mut self, &grpc_compio::Request<U>, grpc_compio::PropagationOptions)
-pub fn grpc_compio::Request<T>::peer_cred(&self) -> core::option::Option<grpc_compio::transport::UCred>
 pub fn grpc_compio::Request<T>::remote_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::Request<T>::set_authority(&mut self, http::uri::authority::Authority)
 pub fn grpc_compio::Request<T>::set_call_credentials<C>(&mut self, C) where C: grpc_compio::credentials::CallCredentials + core::marker::Send + core::marker::Sync

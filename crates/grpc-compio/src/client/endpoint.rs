@@ -69,6 +69,12 @@ pub(crate) enum Target {
     /// The Unix domain socket at a path.
     #[cfg(unix)]
     Unix(PathBuf),
+    /// The abstract Unix socket with this name (no leading NUL).
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    UnixAbstract(Vec<u8>),
+    /// A vsock context and port.
+    #[cfg(target_os = "linux")]
+    Vsock { cid: u32, port: u32 },
     /// The in-process listener with this id, on the current thread.
     #[cfg(feature = "server")]
     InProcess(u64),
@@ -177,7 +183,7 @@ pub struct Endpoint {
 
 impl Endpoint {
     fn new(uri: Uri) -> Result<Self, Error> {
-        if uri.scheme_str() == Some("unix") {
+        if matches!(uri.scheme_str(), Some("unix" | "unix-abstract" | "vsock")) {
             return Self::from_shared(uri.to_string());
         }
         if uri.authority().is_none() {
@@ -292,6 +298,42 @@ impl Endpoint {
         ))
     }
 
+    /// An abstract Unix socket endpoint from what follows `unix-abstract:`:
+    /// the name, without the leading NUL.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn unix_abstract(name: &[u8]) -> Result<Self, Error> {
+        if name.is_empty() {
+            return Err(Error::InvalidUri("unix-abstract:: no name".into()));
+        }
+        Ok(Self::with_target(
+            Uri::from_static("http://localhost"),
+            Target::UnixAbstract(name.to_vec()),
+        ))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    fn unix_abstract(_name: &[u8]) -> Result<Self, Error> {
+        Err(Error::InvalidUri(
+            "abstract Unix sockets are Linux only".into(),
+        ))
+    }
+
+    /// A vsock endpoint from what follows `vsock:`: `cid:port`.
+    #[cfg(target_os = "linux")]
+    fn vsock(rest: &[u8]) -> Result<Self, Error> {
+        let (cid, port) = parse_vsock(rest)?;
+        Ok(Self::with_target(
+            Uri::from_static("http://localhost"),
+            Target::Vsock { cid, port },
+        ))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn vsock(rest: &[u8]) -> Result<Self, Error> {
+        parse_vsock(rest)?;
+        Err(Error::InvalidUri("vsock is Linux only".into()))
+    }
+
     /// An endpoint from a static string such as `http://host:port`, or
     /// `unix:/path` for a Unix domain socket.
     ///
@@ -305,12 +347,20 @@ impl Endpoint {
     /// An endpoint from a string such as `http://host:port`.
     ///
     /// On Unix, `unix:path` and `unix://absolute_path` (as gRPC names them)
-    /// dial a Unix domain socket, with `localhost` as the authority calls
-    /// carry.
+    /// dial a Unix domain socket. On Linux, `unix-abstract:name` dials the
+    /// abstract Unix socket `name` (the kernel's leading NUL left out), and
+    /// `vsock:cid:port` dials vsock. Calls on these carry `localhost` as
+    /// their authority.
     pub fn from_shared(s: impl Into<Bytes>) -> Result<Self, Error> {
         let s: Bytes = s.into();
         if let Some(rest) = s.strip_prefix(b"unix:") {
             return Self::unix(rest);
+        }
+        if let Some(name) = s.strip_prefix(b"unix-abstract:") {
+            return Self::unix_abstract(name);
+        }
+        if let Some(rest) = s.strip_prefix(b"vsock:") {
+            return Self::vsock(rest);
         }
         let uri = Uri::from_maybe_shared(s).map_err(|e| Error::InvalidUri(e.to_string()))?;
         Self::new(uri)
@@ -1669,4 +1719,18 @@ impl TryFrom<Uri> for Endpoint {
     fn try_from(uri: Uri) -> Result<Self, Error> {
         Self::new(uri)
     }
+}
+
+/// The `cid:port` of a vsock target (what follows `vsock:`), both decimal.
+pub(crate) fn parse_vsock(rest: &[u8]) -> Result<(u32, u32), Error> {
+    let invalid = || {
+        Error::InvalidUri(format!(
+            "vsock:{}: want vsock:cid:port",
+            String::from_utf8_lossy(rest)
+        ))
+    };
+    let text = std::str::from_utf8(rest).map_err(|_| invalid())?;
+    let (cid, port) = text.split_once(':').ok_or_else(invalid)?;
+    let number = |s: &str| s.parse::<u32>().map_err(|_| invalid());
+    Ok((number(cid)?, number(port)?))
 }

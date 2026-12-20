@@ -194,6 +194,23 @@ async fn dial_in(
                 .map_err(|e| unavailable(format!("dial unix:{}: {e}", path.display())))?;
             Dialed::new(secure(stream, endpoint, None, log).await?, None, None)
         }
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        Target::UnixAbstract(name) => {
+            let stream = rt::UnixStream::connect_abstract(name).await.map_err(|e| {
+                unavailable(format!(
+                    "dial unix-abstract:{}: {e}",
+                    String::from_utf8_lossy(name)
+                ))
+            })?;
+            Dialed::new(secure(stream, endpoint, None, log).await?, None, None)
+        }
+        #[cfg(target_os = "linux")]
+        Target::Vsock { cid, port } => {
+            let stream = rt::UnixStream::connect_vsock(*cid, *port)
+                .await
+                .map_err(|e| unavailable(format!("dial vsock:{cid}:{port}: {e}")))?;
+            Dialed::new(secure(stream, endpoint, None, log).await?, None, None)
+        }
         #[cfg(feature = "server")]
         Target::InProcess(id) => {
             let stream = crate::transport::in_process::connect(*id)

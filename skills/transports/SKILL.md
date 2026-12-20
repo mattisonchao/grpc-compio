@@ -26,6 +26,8 @@ Every byte-stream transport (TCP, Unix, in-process, custom) carries HTTP/2, with
 |---|---|---|---|
 | TCP | `serve(addr)`, or `Listener::bind` | `http://host:port`, `https://...` | yes |
 | Unix socket | `Listener::bind_unix(path)` | `unix:path`, `unix:///abs/path` | `None` |
+| Abstract Unix socket (Linux) | `Listener::bind_unix_abstract(name)` | `unix-abstract:name` | `None` |
+| vsock (Linux) | `Listener::bind_vsock(cid, port)` | `vsock:cid:port` | `None` |
 | In-process | `Listener::in_process()` | returned with the listener | `None` |
 | Custom stream | `Listener::from_incoming(stream)`, `Listener::external()` | any URI with `.connector(c)` | if given |
 | HTTP/3 | `serve_http3(addr)` | `https://...` with `.http3(true)` | yes |
@@ -59,6 +61,10 @@ let client = GreeterClient::connect("unix:/run/greeter.sock").await?;
 - A stale socket file left by a dead server is replaced. A socket a live server listens on, or a file that isn't a socket, fails with `AddrInUse`.
 - The file is removed when the listener is dropped. Unix only; elsewhere the endpoint is an error.
 - `request.peer_cred()` gives a handler the client process's credentials, a `transport::UCred` with `uid()`, `gid()` and `pid()` (as tonic's `UdsConnectInfo::peer_cred`), read with `SO_PEERCRED` (Linux, Android) or `getpeereid` (macOS, the BSDs; no pid there) when the server accepts the connection. `None` on other transports.
+
+### Abstract sockets and vsock (Linux)
+
+`Listener::bind_unix_abstract("my-service")` and `unix-abstract:my-service` use Linux's abstract namespace, as gRPC C++ names it: no file (the kernel's leading NUL is left out of the name), the name is free again when the listener closes, and no file permissions apply, so any process in the network namespace may connect. `Listener::bind_vsock(u32::MAX, port)` (`VMADDR_CID_ANY`) and `vsock:cid:port` talk between a virtual machine and its host (cid 2 is the host, 1 this machine through `vsock_loopback`). Both are targets too (`Channel::from_target("vsock:2:50051")`), and both fail on other platforms. compio-sim doesn't simulate either: there they fail with `Unsupported`.
 
 ## In-process
 

@@ -106,12 +106,23 @@ impl fmt::Display for TargetUri {
 }
 
 /// What a [`ResolverBuilder`] makes of a target.
+#[non_exhaustive]
 pub enum Resolution {
     /// A resolver for the addresses of the target's servers.
     Resolver(BoxResolver),
     /// A Unix domain socket: `unix:path` or `unix:///absolute/path`, as
     /// [`Endpoint::from_shared`](super::Endpoint::from_shared) takes it.
     Unix(String),
+    /// The abstract Unix socket with this name, without the kernel's
+    /// leading NUL (`unix-abstract:name`; Linux).
+    UnixAbstract(Vec<u8>),
+    /// A vsock context and port (`vsock:cid:port`; Linux).
+    Vsock {
+        /// The context ID: the machine (a virtual machine, or its host).
+        cid: u32,
+        /// The port.
+        port: u32,
+    },
 }
 
 impl fmt::Debug for Resolution {
@@ -119,6 +130,15 @@ impl fmt::Debug for Resolution {
         match self {
             Resolution::Resolver(_) => f.write_str("Resolver(..)"),
             Resolution::Unix(path) => f.debug_tuple("Unix").field(path).finish(),
+            Resolution::UnixAbstract(name) => f
+                .debug_tuple("UnixAbstract")
+                .field(&String::from_utf8_lossy(name))
+                .finish(),
+            Resolution::Vsock { cid, port } => f
+                .debug_struct("Vsock")
+                .field("cid", cid)
+                .field("port", port)
+                .finish(),
         }
     }
 }
@@ -167,6 +187,8 @@ pub trait ResolverBuilder: 'static {
 /// | `ipv4:addr[:port][,addr[:port],...]` | those addresses |
 /// | `ipv6:addr` or `ipv6:[addr]:port`, comma separated | those addresses |
 /// | `unix:path`, `unix:///absolute/path` | that Unix domain socket |
+/// | `unix-abstract:name` | that abstract Unix socket (Linux) |
+/// | `vsock:cid:port` | that vsock port (Linux) |
 /// | `passthrough:///host:port` | the address as given, looked up once if it is a name |
 ///
 /// A missing port is 443. Without the `dns-records` feature, `dns` takes no
@@ -197,6 +219,8 @@ impl ResolverRegistry {
             v6: true,
         });
         registry.register(Unix);
+        registry.register(UnixAbstract);
+        registry.register(Vsock);
         registry.register(Passthrough);
         registry.builtin_dns = true;
         registry
@@ -462,6 +486,44 @@ impl ResolverBuilder for Unix {
             format!("unix:{}", target.endpoint())
         };
         Ok(Resolution::Unix(path))
+    }
+}
+
+/// `unix-abstract:name`: an abstract Unix socket, as gRPC C++ names it.
+struct UnixAbstract;
+
+impl ResolverBuilder for UnixAbstract {
+    fn scheme(&self) -> &str {
+        "unix-abstract"
+    }
+
+    fn build(&self, target: &TargetUri) -> Result<Resolution, Error> {
+        if target.has_authority {
+            return Err(invalid(target, "takes no authority"));
+        }
+        if target.endpoint().is_empty() {
+            return Err(invalid(target, "no name"));
+        }
+        Ok(Resolution::UnixAbstract(
+            target.endpoint().as_bytes().to_vec(),
+        ))
+    }
+}
+
+/// `vsock:cid:port`, as gRPC C++ names it.
+struct Vsock;
+
+impl ResolverBuilder for Vsock {
+    fn scheme(&self) -> &str {
+        "vsock"
+    }
+
+    fn build(&self, target: &TargetUri) -> Result<Resolution, Error> {
+        if target.has_authority {
+            return Err(invalid(target, "takes no authority"));
+        }
+        let (cid, port) = super::endpoint::parse_vsock(target.endpoint().as_bytes())?;
+        Ok(Resolution::Vsock { cid, port })
     }
 }
 

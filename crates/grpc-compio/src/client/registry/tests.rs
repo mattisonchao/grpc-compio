@@ -108,6 +108,18 @@ fn standard_schemes() {
         assert!(matches!(r, Resolution::Unix(p) if p == "unix:rel/a.sock"));
         let (_, r) = registry.build("unix:///tmp/a.sock").unwrap();
         assert!(matches!(r, Resolution::Unix(p) if p == "unix:///tmp/a.sock"));
+        let (_, r) = registry.build("unix-abstract:grpc@test").unwrap();
+        assert!(matches!(&r, Resolution::UnixAbstract(n) if n == b"grpc@test"));
+        assert_eq!(format!("{r:?}"), "UnixAbstract(\"grpc@test\")");
+        let (_, r) = registry.build("vsock:3:50051").unwrap();
+        assert!(matches!(
+            r,
+            Resolution::Vsock {
+                cid: 3,
+                port: 50051
+            }
+        ));
+        assert_eq!(format!("{r:?}"), "Vsock { cid: 3, port: 50051 }");
 
         for bad in [
             "ipv4:10.0.0.1:x",
@@ -117,6 +129,12 @@ fn standard_schemes() {
             "ipv4://host/10.0.0.1",
             "unix:",
             "unix://host/a",
+            "unix-abstract:",
+            "unix-abstract://host/a",
+            "vsock:3",
+            "vsock:x:1",
+            "vsock:3:99999999999",
+            "vsock://host/3:1",
             #[cfg(not(feature = "dns-records"))]
             "dns://8.8.8.8/example.com",
             "dns:///host:notaport",

@@ -17,19 +17,60 @@ const BACKLOG: i32 = 4096;
 #[derive(Debug)]
 pub struct UnixListener {
     inner: compio::net::UnixListener,
+    /// An `AF_UNIX` socket, whose peers have credentials (vsock's don't).
+    #[cfg_attr(compio_sim, allow(dead_code))]
+    unix: bool,
 }
 
 impl UnixListener {
     /// Binds to the socket file at `path`, which must not exist.
     pub async fn bind(path: &Path) -> io::Result<Self> {
         // compio-sim simulates sockets made through socket2 too.
-        let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
-        socket.bind(&socket2::SockAddr::unix(path)?)?;
+        Self::listen_on(socket2::Domain::UNIX, &socket2::SockAddr::unix(path)?)
+    }
+
+    /// Binds the abstract Unix socket `name` (Linux): no file, and the name
+    /// is free again once the socket closes.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) async fn bind_abstract(name: &[u8]) -> io::Result<Self> {
+        #[cfg(not(compio_sim))]
+        {
+            Self::listen_on(socket2::Domain::UNIX, &abstract_addr(name)?)
+        }
+        #[cfg(compio_sim)]
+        {
+            let _ = name;
+            Err(not_simulated("abstract Unix sockets"))
+        }
+    }
+
+    /// Binds vsock port `port` of context `cid` (Linux).
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) async fn bind_vsock(cid: u32, port: u32) -> io::Result<Self> {
+        #[cfg(not(compio_sim))]
+        {
+            Self::listen_on(socket2::Domain::VSOCK, &socket2::SockAddr::vsock(cid, port))
+        }
+        #[cfg(compio_sim)]
+        {
+            let _ = (cid, port);
+            Err(not_simulated("vsock"))
+        }
+    }
+
+    /// A stream socket of `domain` listening on `addr`. compio takes any
+    /// connected stream socket as a Unix stream.
+    fn listen_on(domain: socket2::Domain, addr: &socket2::SockAddr) -> io::Result<Self> {
+        let socket = socket2::Socket::new(domain, socket2::Type::STREAM, None)?;
+        socket.bind(addr)?;
         socket.listen(BACKLOG)?;
         socket.set_nonblocking(true)?;
         let listener = std::os::unix::net::UnixListener::from(std::os::fd::OwnedFd::from(socket));
         Ok(UnixListener {
             inner: compio::net::UnixListener::from_std(listener)?,
+            unix: domain == socket2::Domain::UNIX,
         })
     }
 
@@ -40,7 +81,10 @@ impl UnixListener {
         #[cfg(compio_sim)]
         let peer_cred = None;
         #[cfg(not(compio_sim))]
-        let peer_cred = crate::transport::ucred::of(&stream);
+        let peer_cred = self
+            .unix
+            .then(|| crate::transport::ucred::of(&stream))
+            .flatten();
         Ok(UnixStream {
             peer_cred,
             ..UnixStream::new(stream)
@@ -77,6 +121,72 @@ impl UnixStream {
     pub async fn connect(path: &Path) -> io::Result<Self> {
         Ok(Self::new(compio::net::UnixStream::connect(path).await?))
     }
+
+    /// Connects to the abstract Unix socket `name` (Linux).
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) async fn connect_abstract(name: &[u8]) -> io::Result<Self> {
+        #[cfg(not(compio_sim))]
+        {
+            let addr = abstract_addr(name)?;
+            Ok(Self::new(
+                compio::net::UnixStream::connect_addr(&addr).await?,
+            ))
+        }
+        #[cfg(compio_sim)]
+        {
+            let _ = name;
+            Err(not_simulated("abstract Unix sockets"))
+        }
+    }
+
+    /// Connects to vsock port `port` of context `cid` (Linux).
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) async fn connect_vsock(cid: u32, port: u32) -> io::Result<Self> {
+        #[cfg(not(compio_sim))]
+        {
+            // compio connects Unix sockets only, so the connect is the plain
+            // blocking call, on compio's blocking pool rather than the core.
+            let socket = socket2::Socket::new(socket2::Domain::VSOCK, socket2::Type::STREAM, None)?;
+            let connected = compio::runtime::spawn_blocking(move || {
+                socket
+                    .connect(&socket2::SockAddr::vsock(cid, port))
+                    .map(|()| socket)
+            })
+            .await
+            .map_err(|_| io::Error::other("the vsock connect panicked"))??;
+            let stream =
+                std::os::unix::net::UnixStream::from(std::os::fd::OwnedFd::from(connected));
+            Ok(Self::new(compio::net::UnixStream::from_std(stream)?))
+        }
+        #[cfg(compio_sim)]
+        {
+            let _ = (cid, port);
+            Err(not_simulated("vsock"))
+        }
+    }
+}
+
+/// The address of the abstract Unix socket `name`: a leading NUL, then the
+/// name.
+#[cfg(all(any(target_os = "linux", target_os = "android"), not(compio_sim)))]
+fn abstract_addr(name: &[u8]) -> io::Result<socket2::SockAddr> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut path = Vec::with_capacity(name.len() + 1);
+    path.push(0);
+    path.extend_from_slice(name);
+    socket2::SockAddr::unix(std::ffi::OsStr::from_bytes(&path))
+}
+
+/// The error for a socket kind compio-sim doesn't simulate.
+#[cfg(all(any(target_os = "linux", target_os = "android"), compio_sim))]
+fn not_simulated(what: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("compio-sim doesn't simulate {what}"),
+    )
 }
 
 impl AsyncRead for UnixStream {

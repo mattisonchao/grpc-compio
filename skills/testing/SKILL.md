@@ -264,6 +264,7 @@ What compio-sim doesn't simulate yet, and the tests that stay on real compio bec
 - **OS threads.** `serve_per_core`, `serve_per_core_with` and `PerCoreServer::join`, and any test that runs two real runtimes on two threads (a restart through `serve_per_core`, the authorization file watcher across cores, health shared by two cores). Use `PerCoreServer::start` and `wait` on simulated cores instead where you can.
 - **HTTP/3 steering tests, not ported yet.** compio-sim 0.3 runs `SO_REUSEPORT` steering programs (`SO_ATTACH_REUSEPORT_CBPF`) and NAT rebinding of a UDP peer, but the HTTP/3 rebinding tests still run on OS threads, so they run on compio only until they are ported (#27).
 - **Unix peer credentials.** compio-sim's Unix sockets carry none, so `Request::peer_cred()` is `None` under the cfg; the test checks the real uid and pid on compio only.
+- **Abstract Unix sockets and vsock.** compio-sim has neither, so binding or dialing them fails with `Unsupported` under the cfg; their call tests run on compio only (vsock where the host has it).
 
 ## Interop
 

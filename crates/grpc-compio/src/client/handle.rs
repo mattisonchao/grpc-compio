@@ -206,6 +206,16 @@ impl Channel {
             Resolution::Unix(path) => Self::from_endpoint(configure(
                 Endpoint::from_shared(path)?.metrics_target(target.to_string()),
             )),
+            Resolution::UnixAbstract(name) => {
+                let uri = [b"unix-abstract:".as_slice(), &name].concat();
+                Self::from_endpoint(configure(
+                    Endpoint::from_shared(uri)?.metrics_target(target.to_string()),
+                ))
+            }
+            Resolution::Vsock { cid, port } => Self::from_endpoint(configure(
+                Endpoint::from_shared(format!("vsock:{cid}:{port}"))?
+                    .metrics_target(target.to_string()),
+            )),
             Resolution::Resolver(resolver) => {
                 let template =
                     Endpoint::from_shared(format!("http://{}", registry::authority_of(&target)))
