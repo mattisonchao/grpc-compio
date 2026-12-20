@@ -427,3 +427,61 @@ fn watched_and_fixed_policies_chain() {
         std::fs::remove_file(path).unwrap();
     });
 }
+
+/// The core that reads a watched policy file stops (its runtime exits)
+/// while another core still serves: that core goes on reading the file.
+/// Real runtimes on two threads, so compio only.
+#[cfg(not(grpc_compio_sim))]
+#[test]
+fn a_watched_policy_file_is_read_while_any_core_serves() {
+    use grpc_compio::authz::PolicyFileWatcher;
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let interval = Duration::from_millis(100);
+    let path = policy_file("first-core-stops", &allowing("/test.Svc/Get"));
+    let watcher = PolicyFileWatcher::new(&path, interval).unwrap();
+
+    // The first core serves first, so its runtime runs the refresh task.
+    let (started, wait_started) = mpsc::channel();
+    let (stop, wait_stop) = mpsc::channel::<()>();
+    let first = std::thread::spawn({
+        let watcher = watcher.clone();
+        move || {
+            rt::block_on(async move {
+                let server = start(
+                    Svc::default(),
+                    Server::builder().authorization_policy_watcher(watcher),
+                )
+                .await;
+                assert_eq!(call(server.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+                started.send(()).unwrap();
+                wait_stop.recv().unwrap();
+                server.shutdown().await;
+            });
+        }
+    });
+    wait_started.recv().unwrap();
+
+    rt::block_on(async {
+        let second = start(
+            Svc::default(),
+            Server::builder().authorization_policy_watcher(watcher.clone()),
+        )
+        .await;
+        assert_eq!(call(second.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+        // The first core stops, and its runtime with it.
+        stop.send(()).unwrap();
+        first.join().unwrap();
+
+        std::fs::write(&path, allowing("/test.Svc/Put")).unwrap();
+        rt::sleep(interval * 3).await;
+        assert_denied(call(second.addr, "/test.Svc/Get", &[]).await);
+        assert_eq!(call(second.addr, "/test.Svc/Put", &[]).await.unwrap(), 7);
+        std::fs::write(&path, allowing("/test.Svc/Get")).unwrap();
+        rt::sleep(interval * 3).await;
+        assert_eq!(watcher.policy().name(), "file");
+        assert_eq!(call(second.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+        second.shutdown().await;
+    });
+    std::fs::remove_file(path).unwrap();
+}

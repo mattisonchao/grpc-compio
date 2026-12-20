@@ -80,23 +80,25 @@ fn reload_takes_new_contents_and_keeps_the_last_good_policy() {
 /// A core copies the policy again only when the version moved.
 #[test]
 fn a_core_copies_a_new_policy_once() {
-    let path = file("copies", &policy("v1"));
-    let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
-    let mut policies = Policies::default();
-    policies.push_watcher(watcher.clone());
-    let Source::Watched(watched) = &policies.sources[0] else {
-        panic!("a watched policy");
-    };
-    let first = watched.current();
-    assert!(Rc::ptr_eq(&first, &watched.current()), "copied again");
-    assert_eq!(first.name(), "v1");
+    rt::test(|| async {
+        let path = file("copies", &policy("v1"));
+        let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
+        let mut policies = Policies::default();
+        policies.push_watcher(watcher.clone());
+        let Source::Watched(watched) = &policies.sources[0] else {
+            panic!("a watched policy");
+        };
+        let first = watched.current();
+        assert!(Rc::ptr_eq(&first, &watched.current()), "copied again");
+        assert_eq!(first.name(), "v1");
 
-    std::fs::write(&path, policy("v2")).unwrap();
-    watcher.reload().unwrap();
-    let second = watched.current();
-    assert_eq!(second.name(), "v2");
-    assert!(Rc::ptr_eq(&second, &watched.current()), "copied again");
-    std::fs::remove_file(path).unwrap();
+        std::fs::write(&path, policy("v2")).unwrap();
+        watcher.reload().unwrap();
+        let second = watched.current();
+        assert_eq!(second.name(), "v2");
+        assert!(Rc::ptr_eq(&second, &watched.current()), "copied again");
+        std::fs::remove_file(path).unwrap();
+    });
 }
 
 #[test]
@@ -163,6 +165,36 @@ fn a_stopped_refresh_task_lets_another_core_take_over() {
         drop(rt::spawn(refresh(Arc::downgrade(&watcher.shared))));
         rt::yield_now().await;
         assert!(!watcher.shared.refreshing.load(Ordering::Acquire));
+        std::fs::remove_file(path).unwrap();
+    });
+}
+
+#[test]
+fn a_core_checking_a_call_takes_over_from_a_stopped_task() {
+    rt::test(|| async {
+        let path = file("take-over-reads", &policy("v1"));
+        let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
+        let mut policies = Policies::default();
+        policies.push_watcher(watcher.clone());
+        // The core that ran the task stopped its runtime, dropping it.
+        assert!(!watcher.shared.refreshing.swap(true, Ordering::AcqRel));
+        drop(rt::spawn(refresh(Arc::downgrade(&watcher.shared))));
+        rt::yield_now().await;
+        assert!(!watcher.shared.refreshing.load(Ordering::Acquire));
+
+        // Another core checks a call: it reads the file at once, as the
+        // stopped task may have missed a change, then every interval.
+        std::fs::write(&path, policy("v2")).unwrap();
+        let Source::Watched(watched) = &policies.sources[0] else {
+            unreachable!("one watched policy")
+        };
+        assert_eq!(watched.current().name(), "v2");
+        assert!(watcher.shared.refreshing.load(Ordering::Acquire));
+        std::fs::write(&path, policy("v3")).unwrap();
+        rt::sleep(INTERVAL * 3 / 2).await;
+        assert_eq!(watcher.policy().name(), "v3");
+        drop(policies);
+        drop(watcher);
         std::fs::remove_file(path).unwrap();
     });
 }

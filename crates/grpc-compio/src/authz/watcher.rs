@@ -30,7 +30,8 @@ use crate::rt;
 /// last good policy stays in use and a warning is logged.
 ///
 /// One watcher serves every core: clone it (a cheap handle) into each
-/// core's server. One core reads the file, on a task of its runtime; the
+/// core's server. One core reads the file, on a task of its runtime (if
+/// that runtime stops, the next core to check a call takes over); the
 /// others see the new policy without taking a lock. The task stops once
 /// every handle (the application's and the servers') is dropped.
 /// [`reload`](Self::reload) reads the file at once, for a signal handler
@@ -142,12 +143,23 @@ impl PolicyFileWatcher {
     }
 
     /// Starts reading the file every refresh interval on the current core,
-    /// unless another core already does.
-    pub(crate) fn start_refreshing(&self) {
+    /// unless another core already does. `true` when this core started it.
+    pub(crate) fn start_refreshing(&self) -> bool {
         if self.shared.refreshing.swap(true, Ordering::AcqRel) {
-            return;
+            return false;
         }
         rt::spawn(refresh(Arc::downgrade(&self.shared))).detach();
+        true
+    }
+
+    /// Takes over reading the file when no core does any more (the core
+    /// that did stopped its runtime), reading it at once since that task
+    /// may have missed a change.
+    fn take_over_if_stopped(&self) {
+        if self.shared.refreshing.load(Ordering::Acquire) || !self.start_refreshing() {
+            return;
+        }
+        self.shared.reload_and_log();
     }
 }
 
@@ -167,6 +179,22 @@ impl Shared {
         state.policy = Arc::new(policy);
         self.version.fetch_add(1, Ordering::Release);
         Ok(true)
+    }
+
+    /// [`reload`](Self::reload), logging what happened.
+    fn reload_and_log(&self) {
+        match self.reload() {
+            Ok(true) => tracing::info!(
+                path = %self.path.display(),
+                "authorization policy reloaded"
+            ),
+            Ok(false) => {}
+            Err(error) => tracing::warn!(
+                path = %self.path.display(),
+                %error,
+                "authorization policy not reloaded; keeping the last good one"
+            ),
+        }
     }
 }
 
@@ -206,18 +234,7 @@ async fn refresh_every_interval(shared: Weak<Shared>) {
         let Some(shared) = shared.upgrade() else {
             return;
         };
-        match shared.reload() {
-            Ok(true) => tracing::info!(
-                path = %shared.path.display(),
-                "authorization policy reloaded"
-            ),
-            Ok(false) => {}
-            Err(error) => tracing::warn!(
-                path = %shared.path.display(),
-                %error,
-                "authorization policy not reloaded; keeping the last good one"
-            ),
-        }
+        shared.reload_and_log();
     }
 }
 
@@ -259,7 +276,7 @@ impl Policies {
     pub(crate) fn serve(&self) {
         for source in &self.sources {
             if let Source::Watched(watched) = source {
-                watched.watcher.start_refreshing();
+                let _ = watched.watcher.start_refreshing();
             }
         }
     }
@@ -297,6 +314,7 @@ impl Watched {
     /// This core's copy of the watcher's policy, copied again when the
     /// watcher has a newer one.
     fn current(&self) -> Rc<AuthorizationPolicy> {
+        self.watcher.take_over_if_stopped();
         let shared = &self.watcher.shared;
         let mut cached = self.cached.borrow_mut();
         if shared.version.load(Ordering::Acquire) != cached.0 {
