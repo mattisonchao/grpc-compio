@@ -280,3 +280,55 @@ fn max_active_faults() {
         server.stop.fire();
     });
 }
+
+/// The injector reads every `grpc-timeout` unit, and ignores malformed
+/// values: a valid deadline shrinks by the delay, a malformed one is left
+/// alone.
+#[test]
+fn delay_reads_every_timeout_unit() {
+    rt::test(|| async {
+        let injector = FaultInjector::new(
+            FaultConfig::new().delay(delay(DelaySource::Fixed(Duration::from_millis(10)), 100)),
+        );
+        for (value, valid) in [
+            ("1H", true),
+            ("2M", true),
+            ("3S", true),
+            ("40m", true),
+            ("50000u", true),
+            ("60000000n", true),
+            ("S", false),
+            ("123456789S", false),
+            ("1xS", false),
+            ("5Z", false),
+        ] {
+            let mut request = Request::new(());
+            request
+                .metadata_mut()
+                .insert("grpc-timeout", MetadataValue::from_static(value));
+            let active = injector.apply(&mut request).await.unwrap();
+            assert!(active.is_some(), "{value}");
+            let after = request.metadata().get("grpc-timeout").unwrap();
+            assert_eq!(after != value, valid, "{value} -> {after:?}");
+        }
+    });
+}
+
+#[test]
+fn public_types_format_and_expose_their_parts() {
+    use grpc_compio_fault::Denominator;
+
+    let percent = FractionalPercent::new(25, Denominator::TenThousand);
+    assert_eq!(percent.numerator, 25);
+    assert_eq!(percent.denominator.value(), 10_000);
+    assert_eq!(Denominator::Million.value(), 1_000_000);
+
+    let config = FaultConfig::new().abort(abort(AbortSource::Grpc(Code::Internal), 100));
+    let injector = FaultInjector::new(config);
+    assert_eq!(injector.config(), &config);
+    let debug = format!("{injector:?}");
+    assert!(debug.starts_with("FaultInjector"), "{debug}");
+    assert!(debug.contains("active: 0"), "{debug}");
+    let layer = FaultLayer::new(injector);
+    assert_eq!(layer.injector().config(), &config);
+}
