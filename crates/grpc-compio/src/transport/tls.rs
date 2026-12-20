@@ -761,8 +761,9 @@ impl ClientTlsConfig {
     /// as gRPC's system root certificates are). They are loaded once per
     /// process, the first time a config needs them.
     ///
-    /// Building the config fails with [`Error::Tls`] if the trust store
-    /// can't be read, or has no certificates and no other CA is given.
+    /// A trust store that can't be read or has no certificates adds none,
+    /// with a warning; building the config fails with [`Error::Tls`] only
+    /// when that leaves it no roots at all.
     pub fn native_roots(mut self, enabled: bool) -> Self {
         self.native_roots = enabled;
         self
@@ -913,10 +914,24 @@ impl ClientTlsConfig {
         for ca in self.cas.iter().chain(more_roots) {
             roots.roots.extend(ca.roots()?.roots);
         }
+        // What was tried and gave nothing, for the error when no roots are
+        // left.
+        let mut tried = Vec::new();
         if self.native_roots {
-            for cert in native_roots()? {
-                // Certificates rustls can't use are skipped, as the OS would.
-                let _ = roots.add(cert.clone());
+            match native_roots() {
+                Ok(certs) => {
+                    for cert in certs {
+                        // Certificates rustls can't use are skipped, as the
+                        // OS would.
+                        let _ = roots.add(cert.clone());
+                    }
+                }
+                // Not an error while other roots are given: a minimal
+                // container has no OS store, and its other roots still work.
+                Err(error) => {
+                    tracing::warn!(%error, "native_roots: no roots from the OS trust store");
+                    tried.push(error.to_string());
+                }
             }
         }
         #[cfg(feature = "tls-webpki-roots")]
@@ -931,9 +946,15 @@ impl ClientTlsConfig {
             roots.extend(roots::default_roots()?.roots.iter().cloned());
         }
         if roots.is_empty() {
-            return Err(tls_error(
-                "a client needs a CA certificate (default roots are off)",
-            ));
+            if !given {
+                tried.push("default roots are off".to_owned());
+            } else if tried.is_empty() {
+                tried.push("the given roots have no usable certificate".to_owned());
+            }
+            return Err(tls_error(format!(
+                "no trust roots: {}; a client needs a CA certificate",
+                tried.join("; ")
+            )));
         }
         let builder = ClientConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()

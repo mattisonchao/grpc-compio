@@ -1006,3 +1006,56 @@ fn environment_child() {
     });
     let _ = std::fs::remove_file(&key_log);
 }
+
+/// An empty OS trust store isn't an error while other roots are given:
+/// only a config left with no roots at all fails, naming what it tried.
+#[test]
+fn native_roots_with_an_empty_os_store_use_the_other_roots() {
+    let pki = Pki::new();
+    let ca = temp_file("empty-store-ca.pem");
+    std::fs::write(&ca, &pki.ca).unwrap();
+    let empty_file = temp_file("empty-store.pem");
+    std::fs::write(&empty_file, "").unwrap();
+    let empty_dir = temp_file("empty-store-dir");
+    std::fs::create_dir_all(&empty_dir).unwrap();
+    run_child(
+        "empty_os_store_child",
+        &[
+            ("SSL_CERT_FILE", &empty_file),
+            ("SSL_CERT_DIR", &empty_dir),
+            (SERVER_CERT, &ca),
+        ],
+    );
+    let _ = std::fs::remove_file(&ca);
+    let _ = std::fs::remove_file(&empty_file);
+    let _ = std::fs::remove_dir(&empty_dir);
+}
+
+#[test]
+fn empty_os_store_child() {
+    if std::env::var_os(CHILD).is_none() {
+        return;
+    }
+    let ca = std::fs::read_to_string(std::env::var_os(SERVER_CERT).unwrap()).unwrap();
+    let with_ca = Endpoint::from_static("https://localhost:1").tls_config(
+        ClientTlsConfig::new()
+            .native_roots(true)
+            .ca_certificate(Certificate::from_pem(ca)),
+    );
+    assert!(with_ca.is_ok(), "{:?}", with_ca.err());
+    #[cfg(feature = "tls-webpki-roots")]
+    {
+        let with_webpki = Endpoint::from_static("https://localhost:1").tls_config(
+            ClientTlsConfig::new()
+                .native_roots(true)
+                .with_webpki_roots(),
+        );
+        assert!(with_webpki.is_ok(), "{:?}", with_webpki.err());
+    }
+    let err = Endpoint::from_static("https://localhost:1")
+        .tls_config(ClientTlsConfig::new().native_roots(true))
+        .unwrap_err();
+    let err = err.to_string();
+    assert!(err.contains("no trust roots"), "{err}");
+    assert!(err.contains("OS trust store"), "{err}");
+}
