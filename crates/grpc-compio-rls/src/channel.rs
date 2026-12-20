@@ -131,7 +131,7 @@ impl RlsChannel<Channel> {
     /// (`http://...`) is used as it is, others (`host:port`) get
     /// `http://`.
     pub fn new(config: RouteLookup, host: impl Into<String>) -> Self {
-        RlsChannel::with_connect(config, host, |target: &str| {
+        RlsChannel::from_connector(config, host, |target: &str| {
             let uri = if target.contains("://") {
                 target.to_owned()
             } else {
@@ -149,7 +149,7 @@ impl<C: GrpcService> RlsChannel<C> {
     /// for; it is the `host` extra key), with `connect` making the channel
     /// of each target and of the lookup service. Starts the cache's owner
     /// task on this core.
-    pub fn with_connect(
+    pub fn from_connector(
         config: RouteLookup,
         host: impl Into<String>,
         connect: impl Fn(&str) -> Result<C, Status> + 'static,

@@ -237,7 +237,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_rls::pb::RouteLookupRespo
 impl prost::message::Message for grpc_compio_rls::pb::RouteLookupResponse
 pub fn grpc_compio_rls::pb::RouteLookupResponse::clear(&mut self)
 pub fn grpc_compio_rls::pb::RouteLookupResponse::encoded_len(&self) -> usize
-pub enum grpc_compio_rls::ConfigError
+#[non_exhaustive] pub enum grpc_compio_rls::ConfigError
 pub grpc_compio_rls::ConfigError::Invalid(alloc::string::String)
 impl core::clone::Clone for grpc_compio_rls::ConfigError
 pub fn grpc_compio_rls::ConfigError::clone(&self) -> Self
@@ -269,14 +269,14 @@ pub struct grpc_compio_rls::RlsChannel<C>
 impl grpc_compio_rls::RlsChannel<grpc_compio::client::handle::Channel>
 pub fn grpc_compio_rls::RlsChannel<grpc_compio::client::handle::Channel>::new(grpc_compio_rls::RouteLookup, impl core::convert::Into<alloc::string::String>) -> Self
 impl<C: grpc_compio::client::GrpcService> grpc_compio_rls::RlsChannel<C>
-pub fn grpc_compio_rls::RlsChannel<C>::with_connect(grpc_compio_rls::RouteLookup, impl core::convert::Into<alloc::string::String>, impl core::ops::function::Fn(&str) -> core::result::Result<C, grpc_compio::status::Status> + 'static) -> Self
+pub fn grpc_compio_rls::RlsChannel<C>::from_connector(grpc_compio_rls::RouteLookup, impl core::convert::Into<alloc::string::String>, impl core::ops::function::Fn(&str) -> core::result::Result<C, grpc_compio::status::Status> + 'static) -> Self
 impl<C: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio_rls::RlsChannel<C>
 pub async fn grpc_compio_rls::RlsChannel<C>::call(&self, &str, grpc_compio::request::Request<()>, usize) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
 impl<C> core::clone::Clone for grpc_compio_rls::RlsChannel<C>
 pub fn grpc_compio_rls::RlsChannel<C>::clone(&self) -> Self
 impl<C> core::fmt::Debug for grpc_compio_rls::RlsChannel<C>
 pub fn grpc_compio_rls::RlsChannel<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct grpc_compio_rls::RlsConfig
+#[non_exhaustive] pub struct grpc_compio_rls::RlsConfig
 pub grpc_compio_rls::RlsConfig::child_policy: alloc::vec::Vec<serde_json::value::Value>
 pub grpc_compio_rls::RlsConfig::child_policy_config_target_field_name: alloc::string::String
 pub grpc_compio_rls::RlsConfig::route_lookup: grpc_compio_rls::RouteLookup
@@ -300,7 +300,7 @@ pub fn grpc_compio_rls::RlsPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> 
 impl grpc_compio::client::balance::policies::registry::PolicyBuilder for grpc_compio_rls::RlsPolicy
 pub fn grpc_compio_rls::RlsPolicy::name(&self) -> &'static str
 pub fn grpc_compio_rls::RlsPolicy::parse_config(&self, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>, &str, &grpc_compio::client::balance::policies::registry::Registry, &mut grpc_compio::client::service_config::json::Errors) -> core::option::Option<alloc::rcs::rc::Rc<dyn grpc_compio::client::balance::policies::registry::LbConfig>>
-pub struct grpc_compio_rls::RouteLookup
+#[non_exhaustive] pub struct grpc_compio_rls::RouteLookup
 pub grpc_compio_rls::RouteLookup::cache_size_bytes: usize
 pub grpc_compio_rls::RouteLookup::default_target: core::option::Option<alloc::string::String>
 pub grpc_compio_rls::RouteLookup::key_builders: grpc_compio_rls::KeyBuilders

@@ -21,6 +21,7 @@ pub const MAX_CACHE_SIZE_BYTES: usize = 5 << 20;
 
 /// A validated `RouteLookupConfig`.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct RouteLookup {
     /// How lookup requests are keyed, by method.
     pub key_builders: KeyBuilders,
@@ -42,6 +43,7 @@ pub struct RouteLookup {
 /// The configuration of the RLS policy: the lookup, and the policy of the
 /// child channels (kept as JSON; see [`RlsChannel`](crate::RlsChannel)).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct RlsConfig {
     /// The lookup.
     pub route_lookup: RouteLookup,
@@ -53,6 +55,8 @@ pub struct RlsConfig {
 
 /// Why an RLS configuration is not valid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+#[must_use]
 pub enum ConfigError {
     /// The configuration breaks a rule of gRFC A36.
     #[error("invalid RLS configuration: {0}")]
