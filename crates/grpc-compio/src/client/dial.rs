@@ -21,6 +21,7 @@ use super::owner::happy_eyeballs::{CONNECTION_ATTEMPT_DELAY, Family, Next, Race,
 use super::proxy::{self, Proxy};
 use super::transport::{ClientTransport, Peer};
 use crate::channelz::Security;
+use crate::transport::BoxedIo;
 use crate::{Status, rt};
 
 fn unavailable(message: String) -> Status {
@@ -77,6 +78,13 @@ async fn dial_in(
 ) -> Result<Dialed, Status> {
     if let Target::Custom(source) = endpoint.target() {
         return through_connector(endpoint, source, addresses).await;
+    }
+    #[cfg(feature = "http3")]
+    if endpoint.is_http3() && endpoint.handshaker().is_some() {
+        return Err(unavailable(format!(
+            "dial {}: HTTP/3 doesn't run over a handshaker",
+            endpoint.uri()
+        )));
     }
     #[cfg(feature = "http3")]
     if endpoint.is_http3() {
@@ -291,7 +299,7 @@ where
 }
 
 /// Starts HTTP/2 on `io` (connected to `remote`, when it has an address),
-/// through TLS when the endpoint has it.
+/// through TLS or the handshaker when the endpoint has one.
 async fn secure<I>(
     io: I,
     endpoint: &Endpoint,
@@ -300,6 +308,26 @@ async fn secure<I>(
 where
     I: AsyncRead + AsyncWrite + Unpin + 'static,
 {
+    if let Some(handshaker) = endpoint.handshaker() {
+        let target = DialTarget::new(endpoint.uri().clone(), remote.into_iter().collect(), false);
+        let (io, _) = handshaker
+            .get()
+            .handshake_boxed(BoxedIo::new(io), &target)
+            .await
+            .map_err(|e| {
+                tracing::debug!(error = %e, "handshake failed");
+                unavailable(format!("authentication handshake failed: {e}"))
+            })?
+            .into_parts();
+        tracing::debug!("handshake done");
+        // A handshaker leaves `addr` the only field, as plaintext does.
+        #[allow(clippy::needless_update)]
+        let peer = Peer {
+            addr: remote,
+            ..Peer::default()
+        };
+        return Ok((Http2::handshake(io, endpoint, peer).await?, None));
+    }
     #[cfg(feature = "tls")]
     if let Some(tls) = endpoint.tls() {
         let (io, certs) = tls.connect(io).await.map_err(|e| {

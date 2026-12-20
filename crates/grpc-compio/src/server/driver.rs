@@ -19,7 +19,6 @@ use tracing::Instrument;
 use super::builder::{CallSource, Config, PeerCerts, Routes, prepare, refuse_call, start_call};
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
-#[cfg(feature = "tls")]
 use super::gate::TlsChoice;
 use super::gate::{Admission, CallFilter, DrainInner, IncomingConnection};
 use super::http2::H2ServerStream;
@@ -41,6 +40,7 @@ use crate::request::ConnectInfo;
 use crate::routing::{Core, CoreId};
 use crate::server::redirect::{Arrival, HandedOff, Hinted, Moving, Parcel, Placed, Routed};
 use crate::service::OverloadEvent;
+use crate::transport::BoxedIo;
 use crate::transport::Error;
 use crate::transport::bdp::Bdp;
 use crate::transport::io::TrackedIo;
@@ -431,6 +431,8 @@ async fn connection_task(
         drain: admission.drain,
         steered,
     };
+    // The handshaker secures what the gate leaves to the server.
+    let handshake = matches!(admission.tls, TlsChoice::Server);
     #[cfg(feature = "tls")]
     let tls = match admission.tls {
         TlsChoice::Server => config.tls.clone(),
@@ -464,9 +466,72 @@ async fn connection_task(
             }
         };
         let security = Some(io.security());
-        return run_connection(io, info, certs, security, conn, routes, config, goaway).await;
+        return run_connection(
+            io,
+            info,
+            Secured {
+                certs,
+                extensions: None,
+            },
+            security,
+            conn,
+            routes,
+            config,
+            goaway,
+        )
+        .await;
     }
-    run_connection(stream, info, None, None, conn, routes, config, goaway).await;
+    if let Some(handshaker) = config.handshaker.as_ref().filter(|_| handshake) {
+        info.auth = handshaker.auth_info();
+        let handshaker = handshaker.get();
+        let peer = IncomingConnection::of(&info);
+        let handshake = rt::timeout(
+            config.handshake_timeout,
+            handshaker.handshake_boxed(BoxedIo::new(stream), &peer),
+        );
+        let (io, extensions) = match goaway.until(handshake).await {
+            None => {
+                tracing::debug!(reason = "the server is shutting down", "connection closed");
+                return;
+            }
+            Some(Ok(Ok(secured))) => {
+                tracing::debug!("handshake done");
+                secured.into_parts()
+            }
+            Some(Ok(Err(error))) => {
+                tracing::debug!(%error, "handshake failed");
+                return;
+            }
+            Some(Err(_)) => {
+                tracing::debug!("no handshake in time");
+                return;
+            }
+        };
+        let secured = Secured {
+            certs: None,
+            extensions: (!extensions.is_empty()).then_some(extensions),
+        };
+        return run_connection(io, info, secured, None, conn, routes, config, goaway).await;
+    }
+    run_connection(
+        stream,
+        info,
+        Secured::default(),
+        None,
+        conn,
+        routes,
+        config,
+        goaway,
+    )
+    .await;
+}
+
+/// What secured a connection, beyond its [`ConnectInfo`]: the client's
+/// TLS certificates, or what a handshaker added for its requests.
+#[derive(Default)]
+struct Secured {
+    certs: Option<PeerCerts>,
+    extensions: Option<http::Extensions>,
 }
 
 /// Tells a connection one of its calls ended.
@@ -534,7 +599,7 @@ where
 async fn run_connection<I>(
     io: I,
     info: ConnectInfo,
-    peer_certs: Option<PeerCerts>,
+    secured: Secured,
     security: Option<Security>,
     conn: PerConnection,
     routes: Rc<Routes>,
@@ -544,7 +609,7 @@ async fn run_connection<I>(
     I: AsyncRead + AsyncWrite + Unpin + 'static,
 {
     let (io, closing) = linger::Shared::new(io);
-    run_h2(io, info, peer_certs, security, conn, routes, config, goaway).await;
+    run_h2(io, info, secured, security, conn, routes, config, goaway).await;
     linger::close(closing).await;
 }
 
@@ -554,7 +619,7 @@ async fn run_connection<I>(
 async fn run_h2<I>(
     io: I,
     info: ConnectInfo,
-    peer_certs: Option<PeerCerts>,
+    secured: Secured,
     security: Option<Security>,
     conn: PerConnection,
     routes: Rc<Routes>,
@@ -641,7 +706,8 @@ async fn run_h2<I>(
     }
     let peer = Peer {
         info,
-        certs: peer_certs.as_ref(),
+        certs: secured.certs.as_ref(),
+        extensions: secured.extensions.as_ref(),
         socket: socket.as_ref(),
         filter: conn.filter.as_deref(),
         header_limit: &client_header_limit,
@@ -937,6 +1003,8 @@ async fn run_h2<I>(
 struct Peer<'a> {
     info: ConnectInfo,
     certs: Option<&'a PeerCerts>,
+    /// What the handshaker added for every request on the connection.
+    extensions: Option<&'a http::Extensions>,
     /// The connection in channelz, when the server reports to it.
     socket: Option<&'a SocketNode>,
     /// The connection's call filter, from its gate.
@@ -979,7 +1047,14 @@ fn check_request(
     let mut stream = H2ServerStream::new(body, respond)
         .advertise(config.alt_svc.clone())
         .with_peer_header_limit(peer.header_limit.get());
-    let (head, content_type, deadline) = prepare(head, &mut stream, peer.info, peer.certs, config)?;
+    let (head, content_type, deadline) = prepare(
+        head,
+        &mut stream,
+        peer.info,
+        peer.certs,
+        peer.extensions,
+        config,
+    )?;
     // The call filters decide before the call goes anywhere.
     if let Err(status) = routes.filter(peer.filter, &head) {
         refuse_call(head, stream, content_type, status, routes);

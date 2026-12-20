@@ -14,6 +14,7 @@ pub enum SecurityLevel {
 
 /// What secured a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum AuthType {
     /// Nothing: plaintext.
     #[default]
@@ -22,6 +23,9 @@ pub enum AuthType {
     Tls,
     /// Local credentials: the peer is on the same machine.
     Local,
+    /// ALTS (Application Layer Transport Security), Google Cloud's
+    /// transport security between workloads.
+    Alts,
 }
 
 /// How a connection was secured, and how well.
@@ -43,6 +47,23 @@ impl AuthInfo {
         auth_type: AuthType::Tls,
         security_level: SecurityLevel::PrivacyAndIntegrity,
     };
+
+    /// An ALTS connection: privacy and integrity.
+    pub const ALTS: AuthInfo = AuthInfo {
+        auth_type: AuthType::Alts,
+        security_level: SecurityLevel::PrivacyAndIntegrity,
+    };
+
+    /// How a connection secured by `auth_type` is protected: for a
+    /// [`ClientHandshaker`](crate::transport::ClientHandshaker) or
+    /// [`ServerHandshaker`](crate::transport::ServerHandshaker) to say what
+    /// its connections get.
+    pub const fn new(auth_type: AuthType, security_level: SecurityLevel) -> AuthInfo {
+        AuthInfo {
+            auth_type,
+            security_level,
+        }
+    }
 
     /// A local connection. Unix sockets and in-process transports can't be
     /// seen from outside the machine, so they get privacy and integrity;

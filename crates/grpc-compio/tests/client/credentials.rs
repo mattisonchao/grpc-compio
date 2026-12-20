@@ -40,6 +40,8 @@ fn describe(auth: Option<grpc_compio::credentials::AuthInfo>) -> String {
         AuthType::Insecure => "insecure",
         AuthType::Tls => "tls",
         AuthType::Local => "local",
+        AuthType::Alts => "alts",
+        other => panic!("unexpected auth type: {other:?}"),
     };
     let level = match auth.security_level() {
         SecurityLevel::NoSecurity => "none",

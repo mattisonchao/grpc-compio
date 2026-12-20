@@ -1215,6 +1215,7 @@ pub fn grpc_compio::client::Endpoint::connector_with<C, F>(self, F) -> Self wher
 pub fn grpc_compio::client::Endpoint::credentials(self, grpc_compio::credentials::ChannelCredentials) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::from_shared(impl core::convert::Into<bytes::bytes::Bytes>) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::from_static(&'static str) -> Self
+pub fn grpc_compio::client::Endpoint::handshaker_with<H, F>(self, F) -> core::result::Result<Self, grpc_compio::transport::Error> where H: grpc_compio::transport::ClientHandshaker, F: core::ops::function::Fn() -> H + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::client::Endpoint::health_check_service<'a>(self, impl core::convert::Into<core::option::Option<&'a str>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -1596,7 +1597,8 @@ pub fn grpc_compio::codec::decode_message<D>(&mut D, bytes::bytes::Bytes) -> cor
 pub fn grpc_compio::codec::encode_message<E>(&mut E, <E as grpc_compio::codec::Encoder>::Item, usize) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status> where E: grpc_compio::codec::Encoder<Error = grpc_compio::Status>
 pub fn grpc_compio::codec::message_prefix(usize) -> core::result::Result<[u8; 5], grpc_compio::Status>
 pub mod grpc_compio::credentials
-pub enum grpc_compio::credentials::AuthType
+#[non_exhaustive] pub enum grpc_compio::credentials::AuthType
+pub grpc_compio::credentials::AuthType::Alts
 pub grpc_compio::credentials::AuthType::Insecure
 pub grpc_compio::credentials::AuthType::Local
 pub grpc_compio::credentials::AuthType::Tls
@@ -1650,9 +1652,11 @@ impl core::marker::Copy for grpc_compio::credentials::TokenError
 impl core::marker::StructuralPartialEq for grpc_compio::credentials::TokenError
 pub struct grpc_compio::credentials::AuthInfo
 impl grpc_compio::credentials::AuthInfo
+pub const grpc_compio::credentials::AuthInfo::ALTS: grpc_compio::credentials::AuthInfo
 pub const grpc_compio::credentials::AuthInfo::INSECURE: grpc_compio::credentials::AuthInfo
 pub const grpc_compio::credentials::AuthInfo::TLS: grpc_compio::credentials::AuthInfo
 pub fn grpc_compio::credentials::AuthInfo::auth_type(&self) -> grpc_compio::credentials::AuthType
+pub const fn grpc_compio::credentials::AuthInfo::new(grpc_compio::credentials::AuthType, grpc_compio::credentials::SecurityLevel) -> grpc_compio::credentials::AuthInfo
 pub fn grpc_compio::credentials::AuthInfo::security_level(&self) -> grpc_compio::credentials::SecurityLevel
 impl core::clone::Clone for grpc_compio::credentials::AuthInfo
 pub fn grpc_compio::credentials::AuthInfo::clone(&self) -> Self
@@ -2491,6 +2495,7 @@ pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::serv
 pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::handshaker_with<H, F>(self, F) -> core::result::Result<Self, grpc_compio::transport::Error> where H: grpc_compio::transport::ServerHandshaker, F: core::ops::function::Fn() -> H + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
 pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -2937,6 +2942,7 @@ pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::serv
 pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::handshaker_with<H, F>(self, F) -> core::result::Result<Self, grpc_compio::transport::Error> where H: grpc_compio::transport::ServerHandshaker, F: core::ops::function::Fn() -> H + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
 pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -3020,6 +3026,17 @@ impl core::fmt::Debug for grpc_compio::transport::Error
 pub fn grpc_compio::transport::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for grpc_compio::transport::Error
 pub fn grpc_compio::transport::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::BoxedIo(_)
+impl grpc_compio::transport::BoxedIo
+pub fn grpc_compio::transport::BoxedIo::new(impl tokio::io::async_read::AsyncRead + tokio::io::async_write::AsyncWrite + core::marker::Unpin + 'static) -> Self
+impl core::fmt::Debug for grpc_compio::transport::BoxedIo
+pub fn grpc_compio::transport::BoxedIo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl tokio::io::async_read::AsyncRead for grpc_compio::transport::BoxedIo
+pub fn grpc_compio::transport::BoxedIo::poll_read(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>, &mut tokio::io::read_buf::ReadBuf<'_>) -> core::task::poll::Poll<core::io::error::Result<()>>
+impl tokio::io::async_write::AsyncWrite for grpc_compio::transport::BoxedIo
+pub fn grpc_compio::transport::BoxedIo::poll_flush(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::io::error::Result<()>>
+pub fn grpc_compio::transport::BoxedIo::poll_shutdown(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::io::error::Result<()>>
+pub fn grpc_compio::transport::BoxedIo::poll_write(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>, &[u8]) -> core::task::poll::Poll<core::io::error::Result<usize>>
 pub struct grpc_compio::transport::Certificate
 impl grpc_compio::transport::Certificate
 pub fn grpc_compio::transport::Certificate::from_pem(impl core::convert::AsRef<[u8]>) -> Self
@@ -3113,6 +3130,7 @@ pub fn grpc_compio::client::Endpoint::connector_with<C, F>(self, F) -> Self wher
 pub fn grpc_compio::client::Endpoint::credentials(self, grpc_compio::credentials::ChannelCredentials) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::from_shared(impl core::convert::Into<bytes::bytes::Bytes>) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Endpoint::from_static(&'static str) -> Self
+pub fn grpc_compio::client::Endpoint::handshaker_with<H, F>(self, F) -> core::result::Result<Self, grpc_compio::transport::Error> where H: grpc_compio::transport::ClientHandshaker, F: core::ops::function::Fn() -> H + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::client::Endpoint::health_check_service<'a>(self, impl core::convert::Into<core::option::Option<&'a str>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -3156,6 +3174,12 @@ pub type grpc_compio::client::Endpoint::Error = grpc_compio::transport::Error
 pub fn grpc_compio::client::Endpoint::try_from(http::uri::Uri) -> core::result::Result<Self, grpc_compio::transport::Error>
 impl core::fmt::Debug for grpc_compio::client::Endpoint
 pub fn grpc_compio::client::Endpoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::Handshaken
+impl grpc_compio::transport::Handshaken
+pub fn grpc_compio::transport::Handshaken::new(impl tokio::io::async_read::AsyncRead + tokio::io::async_write::AsyncWrite + core::marker::Unpin + 'static) -> Self
+pub fn grpc_compio::transport::Handshaken::with_extension<T: core::clone::Clone + core::marker::Send + core::marker::Sync + 'static>(self, T) -> Self
+impl core::fmt::Debug for grpc_compio::transport::Handshaken
+pub fn grpc_compio::transport::Handshaken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::Identity
 impl grpc_compio::transport::Identity
 pub fn grpc_compio::transport::Identity::from_pem(impl core::convert::AsRef<[u8]>, impl core::convert::AsRef<[u8]>) -> Self
@@ -3223,6 +3247,7 @@ pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::serv
 pub fn grpc_compio::server::Server::fallback(&mut self, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::handler_panics(self, grpc_compio::server::HandlerPanics) -> Self
 pub fn grpc_compio::server::Server::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::handshaker_with<H, F>(self, F) -> core::result::Result<Self, grpc_compio::transport::Error> where H: grpc_compio::transport::ServerHandshaker, F: core::ops::function::Fn() -> H + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::server::Server::http2_adaptive_window(self, impl core::convert::Into<core::option::Option<bool>>) -> Self
 pub fn grpc_compio::server::Server::http2_encoder_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -3314,6 +3339,12 @@ impl grpc_compio::transport::CertificateProvider for grpc_compio::transport::Cer
 pub fn grpc_compio::transport::CertificateStore::material(&self) -> alloc::rcs::arc::Arc<grpc_compio::transport::KeyMaterial>
 impl grpc_compio::transport::CertificateProvider for grpc_compio::transport::PemFileWatcher
 pub fn grpc_compio::transport::PemFileWatcher::material(&self) -> alloc::rcs::arc::Arc<grpc_compio::transport::KeyMaterial>
+pub trait grpc_compio::transport::ClientHandshaker: 'static
+pub const grpc_compio::transport::ClientHandshaker::AUTH_INFO: grpc_compio::credentials::AuthInfo
+pub fn grpc_compio::transport::ClientHandshaker::handshake(&self, grpc_compio::transport::BoxedIo, &grpc_compio::client::DialTarget) -> impl core::future::future::Future<Output = core::io::error::Result<grpc_compio::transport::Handshaken>>
+pub trait grpc_compio::transport::ServerHandshaker: 'static
+pub const grpc_compio::transport::ServerHandshaker::AUTH_INFO: grpc_compio::credentials::AuthInfo
+pub fn grpc_compio::transport::ServerHandshaker::handshake(&self, grpc_compio::transport::BoxedIo, &grpc_compio::server::IncomingConnection) -> impl core::future::future::Future<Output = core::io::error::Result<grpc_compio::transport::Handshaken>>
 pub trait grpc_compio::transport::ServerNameCheck: core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::transport::ServerNameCheck::check(&self, &grpc_compio::transport::SubjectAltNames) -> bool
 impl grpc_compio::transport::ServerNameCheck for grpc_compio::transport::SanMatchers

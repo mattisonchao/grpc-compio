@@ -569,6 +569,7 @@ async fn start_request(
         &mut stream,
         shared.info,
         shared.peer_certs.as_ref(),
+        None,
         &shared.config,
     ) else {
         return;
