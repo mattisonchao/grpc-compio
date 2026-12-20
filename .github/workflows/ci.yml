@@ -16,9 +16,13 @@ on:
 # so only the newest commit on main runs the full matrix. A release still
 # finds a passing push run on its tagged commit: the release commit is the
 # last one pushed before the tag, so nothing newer cancels its run.
+# One run per ref. On pull requests a new push cancels the run in progress.
+# On main and release branches a run in progress always finishes, and only
+# the newest waiting push runs after it, so main gets a full result even
+# while pushes keep coming.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
 
 env:
   CARGO_TERM_COLOR: always
