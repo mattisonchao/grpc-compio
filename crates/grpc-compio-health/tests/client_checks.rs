@@ -126,10 +126,9 @@ async fn start_bare() -> Running {
 
 /// The endpoint, checking `CHECKED` as a service config asks.
 fn checked(server: &Running) -> Endpoint {
-    let config = ServiceConfig::parse(&format!(
-        r#"{{"healthCheckConfig": {{"serviceName": "{CHECKED}"}}}}"#
-    ))
-    .unwrap();
+    let config = format!(r#"{{"healthCheckConfig": {{"serviceName": "{CHECKED}"}}}}"#)
+        .parse::<ServiceConfig>()
+        .unwrap();
     server
         .endpoint()
         .health_check_service(config.health_check_service_name())

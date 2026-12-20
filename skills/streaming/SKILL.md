@@ -100,8 +100,8 @@ A stream item can carry `WriteOptions`, as gRPC C++'s `Write(msg, options)` and 
 
 | Option | Effect |
 |---|---|
-| `with_no_compression()` | The message goes uncompressed (flag off) in a call that compresses |
-| `with_last_message()` | Nothing after it is read. On a client the request ends with it, END_STREAM on its DATA frame; on a server the call ends with OK, the message going out with the trailers |
+| `compression(false)` | The message goes uncompressed (flag off) in a call that compresses |
+| `last_message(true)` | Nothing after it is read. On a client the request ends with it, END_STREAM on its DATA frame; on a server the call ends with OK, the message going out with the trailers |
 
 ```rust
 use futures_util::StreamExt;
@@ -109,7 +109,7 @@ use grpc_compio::codec::{Outgoing, WriteOptions};
 use grpc_compio::codegen::BoxStream;
 
 // Client: the stream stays open, the last message still ends the request.
-let last = WriteOptions::new().with_last_message();
+let last = WriteOptions::new().last_message(true);
 let notes = futures_util::stream::iter([Outgoing::from(first), Outgoing::new(bye, last)])
     .chain(futures_util::stream::pending());
 let mut replies = client.route_chat(notes).await?.into_inner();

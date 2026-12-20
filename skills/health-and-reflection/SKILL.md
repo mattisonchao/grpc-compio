@@ -55,7 +55,7 @@ A balanced channel can watch each server's health and send calls only to servers
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::client::service_config::ServiceConfig;
 
-let config = ServiceConfig::parse(r#"{"healthCheckConfig": {"serviceName": "echo.Echo"}}"#)?;
+let config = r#"{"healthCheckConfig": {"serviceName": "echo.Echo"}}"#.parse::<ServiceConfig>()?;
 let endpoint = |addr: &str| {
     Endpoint::from_shared(addr.to_owned())
         .unwrap()

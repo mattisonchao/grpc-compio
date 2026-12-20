@@ -78,7 +78,7 @@ impl Requests {
     /// compressed flag set, before it was decompressed. For servers that
     /// must check how a client sent a message, as gRPC's compression
     /// interop cases do.
-    pub fn last_message_compressed(&self) -> bool {
+    pub fn is_last_message_compressed(&self) -> bool {
         self.call.last_compressed()
     }
 }

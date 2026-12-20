@@ -183,7 +183,7 @@ pub(crate) async fn run(a: &BTreeMap<String, String>) -> Result<(), Box<dyn std:
         // As the other implementations' clients: the admin services (channelz
         // and CSDS) on the stats port too.
         AdminServices::new(&Channelz::new())
-            .with(CsdsServer::new([client.clone()]))
+            .add_service(CsdsServer::new([client.clone()]))
             .add_to(Server::builder())
             .add_service(LoadBalancerStatsServiceServer::new(StatsService(
                 stats.clone(),

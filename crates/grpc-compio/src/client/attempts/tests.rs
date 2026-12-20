@@ -19,7 +19,7 @@ fn config(policy: &str, throttling: Option<&str>) -> ServiceConfig {
     let json = format!(
         r#"{{"methodConfig": [{{"name": [{{"service": "test.Svc"}}], {policy}}}]{throttling}}}"#
     );
-    ServiceConfig::parse(&json).unwrap()
+    json.parse::<ServiceConfig>().unwrap()
 }
 
 fn retry(max_attempts: u32) -> Policy {

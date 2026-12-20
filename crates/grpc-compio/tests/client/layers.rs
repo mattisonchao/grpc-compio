@@ -553,7 +553,7 @@ impl Service for Flags {
         loop {
             match call.requests.next().await {
                 Ok(Some(m)) => {
-                    let flag = u8::from(call.requests.last_message_compressed());
+                    let flag = u8::from(call.requests.is_last_message_compressed());
                     seen.push(format!("{}:{flag}", Msg::decode(m).unwrap().text));
                 }
                 Ok(None) => break,
@@ -584,9 +584,9 @@ fn hooks_see_messages_with_write_options() {
         let c = Client::new(channel(server.addr).layer(Tagging(log.clone())))
             .send_compressed(CompressionEncoding::Gzip);
         let requests = stream::iter([
-            Outgoing::new(msg("a"), WriteOptions::new().with_no_compression()),
+            Outgoing::new(msg("a"), WriteOptions::new().compression(false)),
             Outgoing::from(msg("b")),
-            Outgoing::new(msg("c"), WriteOptions::new().with_last_message()),
+            Outgoing::new(msg("c"), WriteOptions::new().last_message(true)),
             Outgoing::from(msg("never")),
         ]);
         let reply = c

@@ -32,6 +32,7 @@ pub fn grpc_compio_build::Builder::disable_comments<I, S>(self, I) -> Self where
 pub fn grpc_compio_build::Builder::emit_package(self, bool) -> Self
 pub fn grpc_compio_build::Builder::emit_rerun_if_changed(self, bool) -> Self
 pub fn grpc_compio_build::Builder::enum_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
+pub fn grpc_compio_build::Builder::extended_rust_types(self, bool) -> Self
 pub fn grpc_compio_build::Builder::extern_path(self, impl core::convert::AsRef<str>, impl core::convert::AsRef<str>) -> Self
 pub fn grpc_compio_build::Builder::field_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
 pub fn grpc_compio_build::Builder::file_descriptor_set_path(self, impl core::convert::AsRef<std::path::Path>) -> Self
@@ -48,7 +49,6 @@ pub fn grpc_compio_build::Builder::skip_debug<I, S>(self, I) -> Self where I: co
 pub fn grpc_compio_build::Builder::skip_protoc_run(self) -> Self
 pub fn grpc_compio_build::Builder::trait_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
 pub fn grpc_compio_build::Builder::type_attribute<P: core::convert::AsRef<str>, A: core::convert::AsRef<str>>(self, P, A) -> Self
-pub fn grpc_compio_build::Builder::with_extended_rust_types(self, bool) -> Self
 impl core::clone::Clone for grpc_compio_build::Builder
 pub fn grpc_compio_build::Builder::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_build::Builder

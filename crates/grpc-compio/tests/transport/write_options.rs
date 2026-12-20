@@ -40,8 +40,8 @@ const GZIP: CompressionEncoding = CompressionEncoding::Gzip;
 /// How long a call that should end may take.
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-const PLAIN: WriteOptions = WriteOptions::new().with_no_compression();
-const LAST: WriteOptions = WriteOptions::new().with_last_message();
+const PLAIN: WriteOptions = WriteOptions::new().compression(false);
+const LAST: WriteOptions = WriteOptions::new().last_message(true);
 
 /// Counts request messages; streams responses with options by the request:
 /// the first plain, the second compressed, the third the last, and then
@@ -87,7 +87,7 @@ impl Service for Svc {
                     // Each answer plain; the third the last.
                     let answers = s.take(3).enumerate().map(|(i, m)| {
                         let options = if i == 2 {
-                            PLAIN.with_last_message()
+                            PLAIN.last_message(true)
                         } else {
                             PLAIN
                         };
@@ -228,7 +228,7 @@ fn bidi_messages_follow_their_options_both_ways() {
         let requests = stream::iter([
             Outgoing::new(msg(1), PLAIN),
             Outgoing::new(msg(2), WriteOptions::new()),
-            Outgoing::new(msg(3), PLAIN.with_last_message()),
+            Outgoing::new(msg(3), PLAIN.last_message(true)),
         ])
         .chain(stream::pending());
         let reply = c

@@ -13,7 +13,7 @@ A **service config** is the JSON a service owner publishes to tell clients how t
 use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{Channel, Endpoint};
 
-let config = ServiceConfig::parse(r#"{
+let config = r#"{
   "methodConfig": [{
     "name": [{"service": "echo.Echo"}],
     "timeout": "2s",
@@ -26,13 +26,13 @@ let config = ServiceConfig::parse(r#"{
     }
   }],
   "retryThrottling": {"maxTokens": 10, "tokenRatio": 0.1}
-}"#)?;
+}"#.parse::<ServiceConfig>()?;
 let channel = Channel::from_endpoint(
     Endpoint::from_static("http://127.0.0.1:50051").service_config(config),
 );
 ```
 
-`ServiceConfig::parse` (or `from_json`, or `str::parse`) checks the whole config. Its error lists every invalid field, and `field_errors()` returns them as `(path, message)` pairs.
+`json.parse::<ServiceConfig>()` (or `ServiceConfig::from_json`) checks the whole config. Its error lists every invalid field, and `field_errors()` returns them as `(path, message)` pairs.
 
 | Field | Meaning |
 |---|---|

@@ -92,15 +92,14 @@ fn service_config_sets_timeout_and_size_limits() {
     rt::test(|| async {
         let seen = Seen::default();
         let server = serve(&seen).await;
-        let config = ServiceConfig::parse(
-            r#"{"methodConfig": [
+        let config = r#"{"methodConfig": [
                 {"name": [{"service": "e2e.Core", "method": "Sleep"}], "timeout": "0.1s"},
                 {"name": [{"service": "e2e.Core", "method": "Big"}],
                  "maxResponseMessageBytes": 100},
                 {"name": [{"service": "e2e.Core", "method": "Small"}],
                  "maxRequestMessageBytes": 10}
-            ]}"#,
-        )
+            ]}"#
+        .parse::<ServiceConfig>()
         .unwrap();
         let channel = Channel::from_endpoint(endpoint(server.addr).service_config(config));
 

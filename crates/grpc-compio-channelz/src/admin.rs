@@ -2,7 +2,7 @@
 //! server in one call.
 //!
 //! Channelz is always there. Other admin services join through
-//! [`AdminServices::with`] without this crate depending on them: CSDS (the
+//! [`AdminServices::add_service`] without this crate depending on them: CSDS (the
 //! xDS configuration dump) from `grpc-compio-xds`, for one.
 
 use std::fmt;
@@ -16,7 +16,7 @@ use crate::{ChannelzServer, ChannelzService};
 type AddService = Box<dyn FnOnce(Router) -> Router>;
 
 /// The admin services to add to a server: channelz, and any others given
-/// with [`with`](Self::with). Build one per core, as the services it holds
+/// with [`add_service`](Self::add_service). Build one per core, as the services it holds
 /// belong to the core that serves them.
 ///
 /// ```no_run
@@ -30,7 +30,7 @@ type AddService = Box<dyn FnOnce(Router) -> Router>;
 ///
 /// # async fn serve_one_core(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {
 /// AdminServices::new(&channelz)
-///     .with(Csds)
+///     .add_service(Csds)
 ///     .add_to(Server::builder())
 ///     .serve("[::1]:50051".parse().unwrap())
 ///     .await
@@ -63,7 +63,7 @@ impl AdminServices {
     }
 
     /// Adds `service` to the admin services.
-    pub fn with<S: NamedService + Service>(mut self, service: S) -> Self {
+    pub fn add_service<S: NamedService + Service>(mut self, service: S) -> Self {
         let add: AddService = Box::new(move |router: Router| router.add_service(service));
         self.extra.push((S::NAME, add));
         self

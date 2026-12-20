@@ -23,15 +23,6 @@ pub struct ServiceConfig {
 }
 
 impl ServiceConfig {
-    /// Parses and validates a service config in JSON.
-    ///
-    /// Unknown fields are ignored. Every invalid field is reported in the
-    /// error, not only the first.
-    pub fn parse(json: &str) -> Result<Self, ServiceConfigError> {
-        let value: Value = serde_json::from_str(json).map_err(ServiceConfigError::json)?;
-        Self::from_json(&value)
-    }
-
     /// Validates a service config already parsed as JSON.
     pub fn from_json(value: &Value) -> Result<Self, ServiceConfigError> {
         let mut errors = Errors::default();
@@ -178,10 +169,15 @@ impl ServiceConfig {
     }
 }
 
+/// Parses and validates a service config in JSON (`json.parse::<ServiceConfig>()`).
+///
+/// Unknown fields are ignored. Every invalid field is reported in the
+/// error, not only the first.
 impl std::str::FromStr for ServiceConfig {
     type Err = ServiceConfigError;
 
     fn from_str(json: &str) -> Result<Self, Self::Err> {
-        Self::parse(json)
+        let value: Value = serde_json::from_str(json).map_err(ServiceConfigError::json)?;
+        Self::from_json(&value)
     }
 }

@@ -27,7 +27,7 @@ struct Case {
 
 fn run(cases: Vec<Case>) {
     for case in cases {
-        let got = ServiceConfig::parse(case.json);
+        let got = case.json.parse::<ServiceConfig>();
         match (&case.want, got) {
             (Want::Ok(lookups), Ok(config)) => {
                 for (path, want) in lookups {
@@ -467,8 +467,9 @@ fn go_duration_test() {
 
 #[test]
 fn durations_must_be_strings() {
-    let err =
-        ServiceConfig::parse(r#"{"methodConfig": [{"name": [{}], "timeout": 123}]}"#).unwrap_err();
+    let err = r#"{"methodConfig": [{"name": [{}], "timeout": 123}]}"#
+        .parse::<ServiceConfig>()
+        .unwrap_err();
     assert_eq!(
         err.to_string(),
         "errors validating service config: [field:methodConfig[0].timeout error:is not a string]"
@@ -477,7 +478,8 @@ fn durations_must_be_strings() {
 
 #[test]
 fn negative_timeout_is_rejected() {
-    let err = ServiceConfig::parse(r#"{"methodConfig": [{"name": [{}], "timeout": "-1s"}]}"#)
+    let err = r#"{"methodConfig": [{"name": [{}], "timeout": "-1s"}]}"#
+        .parse::<ServiceConfig>()
         .unwrap_err();
     assert_eq!(
         err.field_errors().collect::<Vec<_>>(),
@@ -487,13 +489,11 @@ fn negative_timeout_is_rejected() {
 
 #[test]
 fn lookup_prefers_method_then_service_then_default() {
-    let config = ServiceConfig::parse(
-        r#"{"methodConfig": [
+    let config = r#"{"methodConfig": [
             {"name": [{}], "timeout": "1s"},
             {"name": [{"service": "s"}], "timeout": "2s"},
             {"name": [{"service": "s", "method": "M"}, {"service": "t", "method": "M"}], "timeout": "3s"}
-        ]}"#,
-    )
+        ]}"#.parse::<ServiceConfig>()
     .unwrap();
     let lookup = |path| config.method_config(path).and_then(MethodConfig::timeout);
     let secs = |n| Some(Duration::from_secs(n));
@@ -509,8 +509,7 @@ fn lookup_prefers_method_then_service_then_default() {
 
 #[test]
 fn every_error_is_reported() {
-    let err = ServiceConfig::parse(
-        r#"{
+    let err = r#"{
             "loadBalancingConfig": {},
             "methodConfig": [{
                 "name": [{"service": "s"}, 7],
@@ -519,8 +518,8 @@ fn every_error_is_reported() {
                 "maxRequestMessageBytes": -1,
                 "maxResponseMessageBytes": []
             }]
-        }"#,
-    )
+        }"#
+    .parse::<ServiceConfig>()
     .unwrap_err();
     assert_eq!(
         err.field_errors().collect::<Vec<_>>(),
@@ -540,7 +539,8 @@ fn every_error_is_reported() {
 
 #[test]
 fn load_balancing_config_is_kept_as_json() {
-    let config = ServiceConfig::parse(r#"{"loadBalancingConfig": [{"round_robin": {}}]}"#).unwrap();
+    let config =
+        r#"{"loadBalancingConfig": [{"round_robin": {}}]}"#.parse::<ServiceConfig>().unwrap();
     assert_eq!(
         config.load_balancing_config(),
         Some(&serde_json::json!([{"round_robin": {}}]))
@@ -550,7 +550,7 @@ fn load_balancing_config_is_kept_as_json() {
 
 #[test]
 fn top_level_must_be_an_object() {
-    let err = ServiceConfig::parse("[]").unwrap_err();
+    let err = "[]".parse::<ServiceConfig>().unwrap_err();
     assert_eq!(
         err.to_string(),
         "errors validating service config: [field: error:is not an object]"
@@ -909,10 +909,11 @@ fn go_parse_retry_policy() {
 
 #[test]
 fn max_attempts_above_the_limit_reads_as_the_limit() {
-    let config = ServiceConfig::parse(retry_config!(
+    let config = retry_config!(
         r#"{"maxAttempts": 9, "initialBackoff": "1s", "maxBackoff": "1s",
             "backoffMultiplier": 1, "retryableStatusCodes": ["UNAVAILABLE"]}"#
-    ))
+    )
+    .parse::<ServiceConfig>()
     .unwrap();
     let policy = config
         .method_config("/TestServ/TestMethod")
@@ -925,10 +926,11 @@ fn max_attempts_above_the_limit_reads_as_the_limit() {
 /// gRFC A6: codes are integers or case-insensitive names.
 #[test]
 fn status_codes_by_name_or_number() {
-    let config = ServiceConfig::parse(retry_config!(
+    let config = retry_config!(
         r#"{"maxAttempts": 2, "initialBackoff": "1s", "maxBackoff": "1s",
             "backoffMultiplier": 1, "retryableStatusCodes": [14, "unavailable", "Aborted", 0]}"#
-    ))
+    )
+    .parse::<ServiceConfig>()
     .unwrap();
     let policy = config
         .method_config("/TestServ/TestMethod")
@@ -939,10 +941,11 @@ fn status_codes_by_name_or_number() {
         policy.retryable_status_codes().collect::<Vec<_>>(),
         [Code::Ok, Code::Aborted, Code::Unavailable]
     );
-    let err = ServiceConfig::parse(retry_config!(
+    let err = retry_config!(
         r#"{"maxAttempts": 2, "initialBackoff": "1s", "maxBackoff": "1s",
             "backoffMultiplier": 1, "retryableStatusCodes": [17, -1, 1.5, "UNAVAILABLE"]}"#
-    ))
+    )
+    .parse::<ServiceConfig>()
     .unwrap_err();
     assert_eq!(
         err.field_errors().map(|(f, _)| f).collect::<Vec<_>>(),
@@ -956,13 +959,11 @@ fn status_codes_by_name_or_number() {
 
 #[test]
 fn hedging_policy() {
-    let config = ServiceConfig::parse(
-        r#"{"methodConfig": [
+    let config = r#"{"methodConfig": [
             {"name": [{"service": "a"}], "hedgingPolicy": {
                 "maxAttempts": 4, "hedgingDelay": "0.5s", "nonFatalStatusCodes": ["UNAVAILABLE", 10]}},
             {"name": [{"service": "b"}], "hedgingPolicy": {"maxAttempts": 3}}
-        ]}"#,
-    )
+        ]}"#.parse::<ServiceConfig>()
     .unwrap();
     let a = config
         .method_config("/a/M")
@@ -993,11 +994,10 @@ fn hedging_policy() {
 
 #[test]
 fn invalid_hedging_policy() {
-    let err = ServiceConfig::parse(
-        r#"{"methodConfig": [{"name": [{}], "hedgingPolicy": {
-            "maxAttempts": 1, "hedgingDelay": "1", "nonFatalStatusCodes": "UNAVAILABLE"}}]}"#,
-    )
-    .unwrap_err();
+    let err = r#"{"methodConfig": [{"name": [{}], "hedgingPolicy": {
+            "maxAttempts": 1, "hedgingDelay": "1", "nonFatalStatusCodes": "UNAVAILABLE"}}]}"#
+        .parse::<ServiceConfig>()
+        .unwrap_err();
     assert_eq!(
         err.field_errors().collect::<Vec<_>>(),
         [
@@ -1019,13 +1019,12 @@ fn invalid_hedging_policy() {
 
 #[test]
 fn retry_and_hedging_are_mutually_exclusive() {
-    let err = ServiceConfig::parse(
-        r#"{"methodConfig": [{"name": [{}],
+    let err = r#"{"methodConfig": [{"name": [{}],
             "retryPolicy": {"maxAttempts": 2, "initialBackoff": "1s", "maxBackoff": "1s",
                             "backoffMultiplier": 1, "retryableStatusCodes": [14]},
-            "hedgingPolicy": {"maxAttempts": 2}}]}"#,
-    )
-    .unwrap_err();
+            "hedgingPolicy": {"maxAttempts": 2}}]}"#
+        .parse::<ServiceConfig>()
+        .unwrap_err();
     assert_eq!(
         err.field_errors().collect::<Vec<_>>(),
         [(
@@ -1039,10 +1038,9 @@ fn retry_and_hedging_are_mutually_exclusive() {
 #[test]
 fn retry_throttling_limits() {
     let parse = |max: &str, ratio: &str| {
-        ServiceConfig::parse(&format!(
-            r#"{{"retryThrottling": {{"maxTokens": {max}, "tokenRatio": {ratio}}}}}"#
-        ))
-        .map(|c| *c.retry_throttling().unwrap())
+        format!(r#"{{"retryThrottling": {{"maxTokens": {max}, "tokenRatio": {ratio}}}}}"#)
+            .parse::<ServiceConfig>()
+            .map(|c| *c.retry_throttling().unwrap())
     };
     let t = parse("1000", "0.5466").unwrap();
     assert_eq!((t.max_milli_tokens, t.milli_token_ratio), (1_000_000, 546));
@@ -1058,14 +1056,12 @@ fn retry_throttling_limits() {
 
 #[test]
 fn retryable_and_non_fatal_codes() {
-    let config = ServiceConfig::parse(
-        r#"{"methodConfig": [
+    let config = r#"{"methodConfig": [
             {"name": [{"service": "r"}], "retryPolicy": {"maxAttempts": 2, "initialBackoff": "1s",
                 "maxBackoff": "1s", "backoffMultiplier": 1, "retryableStatusCodes": ["UNAVAILABLE"]}},
             {"name": [{"service": "h"}], "hedgingPolicy": {"maxAttempts": 2,
                 "nonFatalStatusCodes": ["ABORTED"]}}
-        ]}"#,
-    )
+        ]}"#.parse::<ServiceConfig>()
     .unwrap();
     let retry = config
         .method_config("/r/M")
@@ -1087,7 +1083,8 @@ fn retryable_and_non_fatal_codes() {
 #[test]
 fn health_check_config() {
     let name = |json: &str| {
-        ServiceConfig::parse(json).map(|c| c.health_check_service_name().map(str::to_owned))
+        json.parse::<ServiceConfig>()
+            .map(|c| c.health_check_service_name().map(str::to_owned))
     };
     assert_eq!(name("{}").unwrap(), None);
     assert_eq!(name(r#"{"healthCheckConfig": {}}"#).unwrap(), None);

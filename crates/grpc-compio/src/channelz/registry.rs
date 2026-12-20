@@ -361,25 +361,25 @@ impl Channelz {
     }
 
     /// The server with this id.
-    pub async fn get_server(&self, id: u64) -> Option<ServerInfo> {
+    pub async fn server_info(&self, id: u64) -> Option<ServerInfo> {
         let (plan, stats) = self.one(id).await?;
         plan.server(stats)
     }
 
     /// The channel with this id.
-    pub async fn get_channel(&self, id: u64) -> Option<ChannelInfo> {
+    pub async fn channel_info(&self, id: u64) -> Option<ChannelInfo> {
         let (plan, stats) = self.one(id).await?;
         plan.channel(Kind::Channel, stats)
     }
 
     /// The subchannel with this id.
-    pub async fn get_subchannel(&self, id: u64) -> Option<ChannelInfo> {
+    pub async fn subchannel_info(&self, id: u64) -> Option<ChannelInfo> {
         let (plan, stats) = self.one(id).await?;
         plan.channel(Kind::Subchannel, stats)
     }
 
     /// The socket with this id: a connection or a listening socket.
-    pub async fn get_socket(&self, id: u64) -> Option<SocketInfo> {
+    pub async fn socket_info(&self, id: u64) -> Option<SocketInfo> {
         let (plan, stats) = self.one(id).await?;
         plan.socket(stats)
     }

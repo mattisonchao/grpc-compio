@@ -205,11 +205,11 @@ impl CertificateProvider for Combined {
             return combined.clone();
         }
         let mut material = KeyMaterial::new();
-        if let Some(id) = identity.as_ref().and_then(|i| i.identity_ref()) {
-            material = material.identity(id.clone());
+        if let Some(id) = identity.as_ref().and_then(|i| i.identity()) {
+            material = material.with_identity(id.clone());
         }
-        if let Some(ca) = roots.as_ref().and_then(|r| r.roots_ref()) {
-            material = material.roots(ca.clone());
+        if let Some(ca) = roots.as_ref().and_then(|r| r.roots()) {
+            material = material.with_roots(ca.clone());
         }
         let combined = Arc::new(material);
         *last = Some((identity, roots, combined.clone()));

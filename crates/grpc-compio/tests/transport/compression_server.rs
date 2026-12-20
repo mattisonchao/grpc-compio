@@ -162,7 +162,7 @@ impl Service for Zip {
                 let mut flags = String::new();
                 loop {
                     match call.requests.next().await {
-                        Ok(Some(_)) => flags.push(if call.requests.last_message_compressed() {
+                        Ok(Some(_)) => flags.push(if call.requests.is_last_message_compressed() {
                             '1'
                         } else {
                             '0'

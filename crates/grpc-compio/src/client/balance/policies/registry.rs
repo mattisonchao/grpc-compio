@@ -250,22 +250,23 @@ mod tests {
     #[test]
     fn service_config_selects_a_policy() {
         let registry = Registry::default();
-        let sc =
-            ServiceConfig::parse(r#"{"loadBalancingConfig": [{"ring_hash_experimental": {}}]}"#)
-                .unwrap();
+        let sc = r#"{"loadBalancingConfig": [{"ring_hash_experimental": {}}]}"#
+            .parse::<ServiceConfig>()
+            .unwrap();
         assert_eq!(
             registry.select(&sc).unwrap().unwrap().name(),
             "ring_hash_experimental"
         );
-        let sc = ServiceConfig::parse(r#"{"loadBalancingPolicy": "ROUND_ROBIN"}"#).unwrap();
+        let sc = r#"{"loadBalancingPolicy": "ROUND_ROBIN"}"#.parse::<ServiceConfig>().unwrap();
         assert_eq!(registry.select(&sc).unwrap().unwrap().name(), "round_robin");
-        let sc = ServiceConfig::parse(r#"{"loadBalancingPolicy": "nope"}"#).unwrap();
+        let sc = r#"{"loadBalancingPolicy": "nope"}"#.parse::<ServiceConfig>().unwrap();
         assert!(registry.select(&sc).is_err());
         // priority needs a config, so it can't be named alone.
-        let sc =
-            ServiceConfig::parse(r#"{"loadBalancingPolicy": "priority_experimental"}"#).unwrap();
+        let sc = r#"{"loadBalancingPolicy": "priority_experimental"}"#
+            .parse::<ServiceConfig>()
+            .unwrap();
         assert!(registry.select(&sc).is_err());
-        let sc = ServiceConfig::parse("{}").unwrap();
+        let sc = "{}".parse::<ServiceConfig>().unwrap();
         assert!(registry.select(&sc).unwrap().is_none());
     }
 

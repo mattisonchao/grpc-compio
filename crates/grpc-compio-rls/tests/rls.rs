@@ -412,8 +412,7 @@ impl World {
             lookup[k] = v.clone();
         }
         let mut registry = Registry::default();
-        registry
-            .register(RlsPolicy::new("service.example.com").with_subscriber(subscriptions.clone()));
+        registry.register(RlsPolicy::new("service.example.com").subscriber(subscriptions.clone()));
         let config = json!([{"rls_experimental": {
             "routeLookupConfig": lookup,
             "childPolicy": [{"pick_first": {}}],

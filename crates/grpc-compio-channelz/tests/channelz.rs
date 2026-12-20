@@ -656,11 +656,11 @@ fn a_failed_call_counts_on_channel_subchannel_and_socket() {
         let channel = &top.items[0];
         assert_eq!((channel.calls.started, channel.calls.failed), (1, 1));
         let sub = channelz
-            .get_subchannel(channel.subchannels[0].id)
+            .subchannel_info(channel.subchannels[0].id)
             .await
             .unwrap();
         assert_eq!((sub.calls.started, sub.calls.failed), (1, 1));
-        let socket = channelz.get_socket(sub.sockets[0].id).await.unwrap();
+        let socket = channelz.socket_info(sub.sockets[0].id).await.unwrap();
         assert_eq!(socket.stats.streams_failed, 1);
         server.shutdown().await;
     });
@@ -687,7 +687,7 @@ fn a_dead_address_traces_the_failure() {
         let channel_info = &top.items[0];
         assert_eq!(channel_info.state, ConnectivityState::TransientFailure);
         let sub = channelz
-            .get_subchannel(channel_info.subchannels[0].id)
+            .subchannel_info(channel_info.subchannels[0].id)
             .await
             .unwrap();
         assert_eq!(sub.state, ConnectivityState::TransientFailure);
@@ -724,7 +724,7 @@ fn a_server_counts_the_keepalives_it_sends() {
         let sockets = channelz
             .server_sockets(u64::try_from(server_id).unwrap(), 0, 0)
             .unwrap();
-        let socket = channelz.get_socket(sockets.items[0].id).await.unwrap();
+        let socket = channelz.socket_info(sockets.items[0].id).await.unwrap();
         assert!(socket.stats.keepalives_sent >= 1, "{:?}", socket.stats);
         server.shutdown().await;
     });
@@ -759,7 +759,7 @@ fn admin_services_take_extra_services() {
 
     rt::test(|| async {
         let channelz = Channelz::new();
-        let admin = AdminServices::new(&channelz).with(Extra);
+        let admin = AdminServices::new(&channelz).add_service(Extra);
         assert_eq!(admin.names(), ["grpc.channelz.v1.Channelz", "test.Extra"]);
         let server = start(admin.add_to(Server::builder())).await;
         let channel = Endpoint::from_shared(server.target())

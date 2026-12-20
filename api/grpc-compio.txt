@@ -223,14 +223,14 @@ impl core::marker::StructuralPartialEq for grpc_compio::channelz::ChannelTrace
 pub struct grpc_compio::channelz::Channelz
 impl grpc_compio::channelz::Channelz
 pub fn grpc_compio::channelz::Channelz::channel(&self, impl core::convert::Into<alloc::string::String>) -> grpc_compio::channelz::ChannelNode
-pub async fn grpc_compio::channelz::Channelz::get_channel(&self, u64) -> core::option::Option<grpc_compio::channelz::ChannelInfo>
-pub async fn grpc_compio::channelz::Channelz::get_server(&self, u64) -> core::option::Option<grpc_compio::channelz::ServerInfo>
-pub async fn grpc_compio::channelz::Channelz::get_socket(&self, u64) -> core::option::Option<grpc_compio::channelz::SocketInfo>
-pub async fn grpc_compio::channelz::Channelz::get_subchannel(&self, u64) -> core::option::Option<grpc_compio::channelz::ChannelInfo>
+pub async fn grpc_compio::channelz::Channelz::channel_info(&self, u64) -> core::option::Option<grpc_compio::channelz::ChannelInfo>
 pub fn grpc_compio::channelz::Channelz::new() -> Self
 pub fn grpc_compio::channelz::Channelz::server(&self, impl core::convert::Into<alloc::string::String>) -> grpc_compio::channelz::ServerNode
+pub async fn grpc_compio::channelz::Channelz::server_info(&self, u64) -> core::option::Option<grpc_compio::channelz::ServerInfo>
 pub fn grpc_compio::channelz::Channelz::server_sockets(&self, u64, u64, usize) -> core::option::Option<grpc_compio::channelz::Page<grpc_compio::channelz::EntityRef>>
 pub async fn grpc_compio::channelz::Channelz::servers(&self, u64, usize) -> grpc_compio::channelz::Page<grpc_compio::channelz::ServerInfo>
+pub async fn grpc_compio::channelz::Channelz::socket_info(&self, u64) -> core::option::Option<grpc_compio::channelz::SocketInfo>
+pub async fn grpc_compio::channelz::Channelz::subchannel_info(&self, u64) -> core::option::Option<grpc_compio::channelz::ChannelInfo>
 pub async fn grpc_compio::channelz::Channelz::top_channels(&self, u64, usize) -> grpc_compio::channelz::Page<grpc_compio::channelz::ChannelInfo>
 pub fn grpc_compio::channelz::Channelz::track(&self, impl core::convert::Into<alloc::string::String>, grpc_compio::client::Channel) -> grpc_compio::channelz::TrackedChannel<grpc_compio::client::Channel>
 impl core::clone::Clone for grpc_compio::channelz::Channelz
@@ -1022,7 +1022,6 @@ pub fn grpc_compio::client::service_config::ServiceConfig::health_check_service_
 pub fn grpc_compio::client::service_config::ServiceConfig::load_balancing_config(&self) -> core::option::Option<&serde_json::value::Value>
 pub fn grpc_compio::client::service_config::ServiceConfig::load_balancing_policy(&self) -> core::option::Option<&str>
 pub fn grpc_compio::client::service_config::ServiceConfig::method_config(&self, &str) -> core::option::Option<&grpc_compio::client::service_config::MethodConfig>
-pub fn grpc_compio::client::service_config::ServiceConfig::parse(&str) -> core::result::Result<Self, grpc_compio::client::service_config::ServiceConfigError>
 pub fn grpc_compio::client::service_config::ServiceConfig::retry_throttling(&self) -> core::option::Option<&grpc_compio::client::service_config::RetryThrottling>
 impl core::clone::Clone for grpc_compio::client::service_config::ServiceConfig
 pub fn grpc_compio::client::service_config::ServiceConfig::clone(&self) -> Self
@@ -1432,7 +1431,7 @@ pub fn grpc_compio::codec::EncodeBuf<'a>::fmt(&self, &mut core::fmt::Formatter<'
 pub struct grpc_compio::codec::MessageDeframer
 impl grpc_compio::codec::MessageDeframer
 pub fn grpc_compio::codec::MessageDeframer::buffered(&self) -> usize
-pub fn grpc_compio::codec::MessageDeframer::last_was_compressed(&self) -> bool
+pub fn grpc_compio::codec::MessageDeframer::is_last_compressed(&self) -> bool
 pub fn grpc_compio::codec::MessageDeframer::new(usize) -> Self
 pub fn grpc_compio::codec::MessageDeframer::next_len(&self) -> core::option::Option<usize>
 pub fn grpc_compio::codec::MessageDeframer::push(&mut self, bytes::bytes::Bytes)
@@ -1517,11 +1516,11 @@ pub type grpc_compio::codec::Streaming<T>::Item = core::result::Result<T, grpc_c
 pub fn grpc_compio::codec::Streaming<T>::poll_next(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::option::Option<Self::Item>>
 #[non_exhaustive] pub struct grpc_compio::codec::WriteOptions
 impl grpc_compio::codec::WriteOptions
-pub const fn grpc_compio::codec::WriteOptions::last_message(&self) -> bool
+pub const fn grpc_compio::codec::WriteOptions::compression(self, bool) -> Self
+pub const fn grpc_compio::codec::WriteOptions::is_compression_enabled(&self) -> bool
+pub const fn grpc_compio::codec::WriteOptions::is_last_message(&self) -> bool
+pub const fn grpc_compio::codec::WriteOptions::last_message(self, bool) -> Self
 pub const fn grpc_compio::codec::WriteOptions::new() -> Self
-pub const fn grpc_compio::codec::WriteOptions::no_compression(&self) -> bool
-pub const fn grpc_compio::codec::WriteOptions::with_last_message(self) -> Self
-pub const fn grpc_compio::codec::WriteOptions::with_no_compression(self) -> Self
 impl core::clone::Clone for grpc_compio::codec::WriteOptions
 pub fn grpc_compio::codec::WriteOptions::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio::codec::WriteOptions
@@ -1647,11 +1646,11 @@ pub async fn grpc_compio::credentials::BearerToken::metadata(&self, &grpc_compio
 pub fn grpc_compio::credentials::BearerToken::requires_transport_security(&self) -> bool
 pub struct grpc_compio::credentials::ChannelCredentials
 impl grpc_compio::credentials::ChannelCredentials
+pub fn grpc_compio::credentials::ChannelCredentials::call_credentials<C>(self, C) -> Self where C: grpc_compio::credentials::CallCredentials + core::clone::Clone + core::marker::Send + core::marker::Sync
+pub fn grpc_compio::credentials::ChannelCredentials::call_credentials_with<C, F>(self, F) -> Self where C: grpc_compio::credentials::CallCredentials, F: core::ops::function::Fn() -> C + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::credentials::ChannelCredentials::insecure() -> Self
 pub fn grpc_compio::credentials::ChannelCredentials::local() -> Self
 pub fn grpc_compio::credentials::ChannelCredentials::tls(grpc_compio::transport::ClientTlsConfig) -> Self
-pub fn grpc_compio::credentials::ChannelCredentials::with_call_credentials<C>(self, C) -> Self where C: grpc_compio::credentials::CallCredentials + core::clone::Clone + core::marker::Send + core::marker::Sync
-pub fn grpc_compio::credentials::ChannelCredentials::with_call_credentials_from<C, F>(self, F) -> Self where C: grpc_compio::credentials::CallCredentials, F: core::ops::function::Fn() -> C + core::marker::Send + core::marker::Sync + 'static
 impl core::clone::Clone for grpc_compio::credentials::ChannelCredentials
 pub fn grpc_compio::credentials::ChannelCredentials::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::credentials::ChannelCredentials
@@ -2486,7 +2485,7 @@ pub struct grpc_compio::server::Requests
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
 impl grpc_compio::server::Requests
-pub fn grpc_compio::server::Requests::last_message_compressed(&self) -> bool
+pub fn grpc_compio::server::Requests::is_last_message_compressed(&self) -> bool
 pub async fn grpc_compio::server::Requests::next(&mut self) -> core::result::Result<core::option::Option<bytes::bytes::Bytes>, grpc_compio::Status>
 pub fn grpc_compio::server::Requests::set_encoding(&mut self, core::option::Option<grpc_compio::codec::CompressionEncoding>)
 pub fn grpc_compio::server::Requests::set_max_message_size(&mut self, usize)
@@ -2908,7 +2907,7 @@ pub struct grpc_compio::transport::server::Requests
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
 impl grpc_compio::server::Requests
-pub fn grpc_compio::server::Requests::last_message_compressed(&self) -> bool
+pub fn grpc_compio::server::Requests::is_last_message_compressed(&self) -> bool
 pub async fn grpc_compio::server::Requests::next(&mut self) -> core::result::Result<core::option::Option<bytes::bytes::Bytes>, grpc_compio::Status>
 pub fn grpc_compio::server::Requests::set_encoding(&mut self, core::option::Option<grpc_compio::codec::CompressionEncoding>)
 pub fn grpc_compio::server::Requests::set_max_message_size(&mut self, usize)
@@ -3173,11 +3172,11 @@ pub fn grpc_compio::transport::Identity::fmt(&self, &mut core::fmt::Formatter<'_
 pub struct grpc_compio::transport::KeyMaterial
 impl grpc_compio::transport::KeyMaterial
 pub fn grpc_compio::transport::KeyMaterial::check(&self) -> core::result::Result<(), grpc_compio::transport::Error>
-pub fn grpc_compio::transport::KeyMaterial::identity(self, grpc_compio::transport::Identity) -> Self
-pub fn grpc_compio::transport::KeyMaterial::identity_ref(&self) -> core::option::Option<&grpc_compio::transport::Identity>
+pub fn grpc_compio::transport::KeyMaterial::identity(&self) -> core::option::Option<&grpc_compio::transport::Identity>
 pub fn grpc_compio::transport::KeyMaterial::new() -> Self
-pub fn grpc_compio::transport::KeyMaterial::roots(self, grpc_compio::transport::Certificate) -> Self
-pub fn grpc_compio::transport::KeyMaterial::roots_ref(&self) -> core::option::Option<&grpc_compio::transport::Certificate>
+pub fn grpc_compio::transport::KeyMaterial::roots(&self) -> core::option::Option<&grpc_compio::transport::Certificate>
+pub fn grpc_compio::transport::KeyMaterial::with_identity(self, grpc_compio::transport::Identity) -> Self
+pub fn grpc_compio::transport::KeyMaterial::with_roots(self, grpc_compio::transport::Certificate) -> Self
 impl core::clone::Clone for grpc_compio::transport::KeyMaterial
 pub fn grpc_compio::transport::KeyMaterial::clone(&self) -> Self
 impl core::default::Default for grpc_compio::transport::KeyMaterial

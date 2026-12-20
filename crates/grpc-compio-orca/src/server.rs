@@ -155,7 +155,7 @@ struct Shared {
 ///
 /// They are what [`OrcaService`](crate::OrcaService) streams out of band,
 /// and, for a [`BackendMetrics`] given them with
-/// [`with_server_metrics`](BackendMetrics::with_server_metrics), they fill
+/// [`server_metrics`](BackendMetrics::server_metrics), they fill
 /// in what a call didn't record itself.
 ///
 /// The recorder is `Send + Sync` and cheap to clone, so whatever samples
@@ -337,7 +337,7 @@ impl LocalMetrics {
 /// # impl Service for Greeter { async fn call(&self, _: Call) -> Status { Status::ok("") } }
 ///
 /// let server_metrics = ServerMetricRecorder::new();
-/// let service = BackendMetrics::new(Greeter).with_server_metrics(&server_metrics);
+/// let service = BackendMetrics::new(Greeter).server_metrics(&server_metrics);
 /// # fn is_service(_: impl Service + NamedService) {}
 /// # is_service(service);
 /// ```
@@ -359,7 +359,7 @@ impl<S> BackendMetrics<S> {
     /// metrics: a value the call recorded wins. Every call then carries a
     /// report once the server has any metric set.
     #[must_use]
-    pub fn with_server_metrics(mut self, recorder: &ServerMetricRecorder) -> Self {
+    pub fn server_metrics(mut self, recorder: &ServerMetricRecorder) -> Self {
         self.server = Some(recorder.local());
         self
     }

@@ -14,14 +14,14 @@ use crate::Status;
 /// ```
 /// use grpc_compio::codec::WriteOptions;
 ///
-/// let options = WriteOptions::new().with_no_compression().with_last_message();
-/// assert!(options.no_compression() && options.last_message());
+/// let options = WriteOptions::new().compression(false).last_message(true);
+/// assert!(!options.is_compression_enabled() && options.is_last_message());
 /// assert_eq!(WriteOptions::default(), WriteOptions::new());
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WriteOptions {
-    no_compression: bool,
+    compression: bool,
     last_message: bool,
 }
 
@@ -30,17 +30,18 @@ impl WriteOptions {
     /// and more may follow.
     pub const fn new() -> Self {
         WriteOptions {
-            no_compression: false,
+            compression: true,
             last_message: false,
         }
     }
 
-    /// Sends the message uncompressed, with the compressed flag off, even
+    /// Whether the message may be compressed (the default: `true`). With
+    /// `false` it goes uncompressed, with the compressed flag off, even
     /// when the call compresses its messages: for data that doesn't
     /// compress, or must not be (as C++'s `set_no_compression`).
     #[must_use]
-    pub const fn with_no_compression(mut self) -> Self {
-        self.no_compression = true;
+    pub const fn compression(mut self, enabled: bool) -> Self {
+        self.compression = enabled;
         self
     }
 
@@ -48,21 +49,27 @@ impl WriteOptions {
     /// the stream. A client's request ends with it, the end of the stream
     /// riding on the message's last DATA frame; a server's call ends after
     /// it with OK, the message going out with the trailers. As C++'s
-    /// `WriteLast` and `set_last_message`.
+    /// `WriteLast` and `set_last_message`. Off by default.
     #[must_use]
-    pub const fn with_last_message(mut self) -> Self {
-        self.last_message = true;
+    pub const fn last_message(mut self, last: bool) -> Self {
+        self.last_message = last;
         self
     }
 
-    /// Whether the message goes uncompressed.
-    pub const fn no_compression(&self) -> bool {
-        self.no_compression
+    /// Whether the message may be compressed (when the call compresses).
+    pub const fn is_compression_enabled(&self) -> bool {
+        self.compression
     }
 
     /// Whether the message is the stream's last.
-    pub const fn last_message(&self) -> bool {
+    pub const fn is_last_message(&self) -> bool {
         self.last_message
+    }
+}
+
+impl Default for WriteOptions {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -80,14 +87,14 @@ impl WriteOptions {
 /// // A client's request stream: the first message plain, the second the
 /// // last.
 /// let requests = stream::iter([
-///     Outgoing::new("raw bytes", WriteOptions::new().with_no_compression()),
-///     Outgoing::new("bye", WriteOptions::new().with_last_message()),
+///     Outgoing::new("raw bytes", WriteOptions::new().compression(false)),
+///     Outgoing::new("bye", WriteOptions::new().last_message(true)),
 /// ]);
 ///
 /// // A server's response stream.
 /// let responses = stream::iter([Ok::<_, grpc_compio::Status>(Outgoing::new(
 ///     "done",
-///     WriteOptions::new().with_last_message(),
+///     WriteOptions::new().last_message(true),
 /// ))]);
 ///
 /// let plain: Outgoing<&str> = "hello".into();
@@ -161,7 +168,7 @@ mod tests {
 
     #[test]
     fn response_items_carry_their_options() {
-        let last = WriteOptions::new().with_last_message();
+        let last = WriteOptions::new().last_message(true);
         let with: Result<Outgoing<u32>, Status> = Ok(Outgoing::new(1, last));
         assert_eq!(with.into_outgoing().unwrap().into_parts(), (1, last));
         let plain: Result<u32, Status> = Ok(2);

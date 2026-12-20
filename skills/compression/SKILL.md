@@ -90,7 +90,7 @@ In a stream, each message can go plain on its own, as gRPC C++'s `WriteOptions::
 ```rust
 use grpc_compio::codec::{Outgoing, WriteOptions};
 
-let plain = WriteOptions::new().with_no_compression();
+let plain = WriteOptions::new().compression(false);
 let replies = futures_util::stream::iter([
     Ok(Outgoing::new(already_compressed_blob, plain)),
     Ok(Outgoing::from(summary)),

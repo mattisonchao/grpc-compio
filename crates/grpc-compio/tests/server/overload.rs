@@ -416,10 +416,10 @@ struct Blob {
 
 /// A channel to `server` with `policy` for `e2e.Core`.
 fn channel_with(server: &common::Running, policy: &str) -> Channel {
-    let config = ServiceConfig::parse(&format!(
-        r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {policy}}}]}}"#
-    ))
-    .unwrap();
+    let config =
+        format!(r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {policy}}}]}}"#)
+            .parse::<ServiceConfig>()
+            .unwrap();
     let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
         .unwrap()
         .service_config(config);

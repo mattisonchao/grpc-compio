@@ -24,5 +24,5 @@ impl TargetSubscriber for Subscriber {
 ///
 /// [`XdsResolver::dynamic_clusters`]: crate::resolver::XdsResolver::dynamic_clusters
 pub fn rls_policy(dynamic: DynamicClusters, host: &str) -> RlsPolicy {
-    RlsPolicy::new(host).with_subscriber(Subscriber(dynamic))
+    RlsPolicy::new(host).subscriber(Subscriber(dynamic))
 }

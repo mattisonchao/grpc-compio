@@ -371,9 +371,9 @@ fn retrying_client(
     addr: SocketAddr,
     policy: &str,
 ) -> Client<OtelChannel<Channel>> {
-    let config = grpc_compio::client::service_config::ServiceConfig::parse(&format!(
+    let config = format!(
         r#"{{"methodConfig": [{{"name": [{{"service": "test.Svc", "method": "Fail"}}], {policy}}}]}}"#
-    ))
+    ).parse::<grpc_compio::client::service_config::ServiceConfig>()
     .unwrap();
     let endpoint = Endpoint::from_shared(format!("http://{addr}"))
         .unwrap()

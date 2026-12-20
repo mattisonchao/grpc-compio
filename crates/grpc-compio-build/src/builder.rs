@@ -285,7 +285,7 @@ impl Builder {
     /// Accepts the Rust primitives `bool`, `i32`, `i64`, `u32`, `u64`, `f32`
     /// and `f64` as request and response types, for services that take or
     /// return the wrapper well-known types. Off by default.
-    pub fn with_extended_rust_types(mut self, enable: bool) -> Self {
+    pub fn extended_rust_types(mut self, enable: bool) -> Self {
         self.with_extended_rust_types = enable;
         self
     }

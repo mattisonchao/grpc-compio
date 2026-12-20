@@ -145,9 +145,10 @@ fn with_config_and(
     tune: impl FnOnce(Endpoint) -> Endpoint,
 ) -> Channel {
     let throttling = throttling.map_or(String::new(), |t| format!(r#", "retryThrottling": {t}"#));
-    let config = ServiceConfig::parse(&format!(
+    let config = format!(
         r#"{{"methodConfig": [{{"name": [{{"service": "e2e.Core"}}], {policy}}}]{throttling}}}"#
-    ))
+    )
+    .parse::<ServiceConfig>()
     .unwrap();
     let endpoint = Endpoint::from_shared(format!("http://{}", running.addr))
         .unwrap()

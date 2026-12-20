@@ -376,8 +376,8 @@ impl ServerTlsConfig {
                     provider.clone(),
                     move |material| {
                         settings.rustls(
-                            material.identity_ref().or(settings.identity.as_ref()),
-                            material.roots_ref().or(settings.client_ca_root.as_ref()),
+                            material.identity().or(settings.identity.as_ref()),
+                            material.roots().or(settings.client_ca_root.as_ref()),
                             key_log.as_ref(),
                         )
                     },
@@ -889,8 +889,8 @@ impl ClientTlsConfig {
                     provider.clone(),
                     move |material| {
                         settings.rustls(
-                            material.roots_ref(),
-                            material.identity_ref().or(settings.identity.as_ref()),
+                            material.roots(),
+                            material.identity().or(settings.identity.as_ref()),
                             key_log.as_ref(),
                         )
                     },

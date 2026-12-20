@@ -28,7 +28,7 @@ let server_metrics = ServerMetricRecorder::new(); // Send + Sync: share it with 
 
 // On each core:
 Server::builder()
-    .add_service(BackendMetrics::new(GreeterServer::new(greeter)).with_server_metrics(&server_metrics))
+    .add_service(BackendMetrics::new(GreeterServer::new(greeter)).server_metrics(&server_metrics))
     .add_service(OrcaService::new(&server_metrics).into_server())
     .serve(addr)
     .await?;

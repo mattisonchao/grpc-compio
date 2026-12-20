@@ -289,7 +289,7 @@ fn local_credentials_over_loopback_tcp_do_not_carry_secure_tokens() {
         let (listener, endpoint) = loopback().await;
         let server = serve(listener, Server::builder().local_credentials());
         let credentials =
-            ChannelCredentials::local().with_call_credentials(BearerToken::new("secret").unwrap());
+            ChannelCredentials::local().call_credentials(BearerToken::new("secret").unwrap());
         let endpoint = endpoint.credentials(credentials).unwrap();
         let err = whoami(endpoint.connect_lazy()).await.unwrap_err();
         assert_eq!(err.code(), Code::Unauthenticated, "{err:?}");
@@ -307,8 +307,8 @@ fn local_credentials_over_a_unix_socket_carry_secure_tokens() {
             Server::builder().local_credentials(),
         );
         let credentials = ChannelCredentials::local()
-            .with_call_credentials(BearerToken::new("secret").unwrap())
-            .with_call_credentials(Describe);
+            .call_credentials(BearerToken::new("secret").unwrap())
+            .call_credentials(Describe);
         let endpoint = Endpoint::from_shared(format!("unix:{}", path.display()))
             .unwrap()
             .credentials(credentials)
@@ -404,7 +404,7 @@ fn stuck_credentials_end_at_the_deadline() {
         let (listener, endpoint) = Listener::in_process();
         let server = serve(listener, Server::builder());
         let channel = endpoint
-            .credentials(ChannelCredentials::local().with_call_credentials(Stuck))
+            .credentials(ChannelCredentials::local().call_credentials(Stuck))
             .unwrap()
             .connect_lazy();
         let mut request = Request::new(Empty {});

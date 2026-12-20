@@ -449,8 +449,8 @@ pub fn grpc_compio_xds::csds::CsdsEntry::fmt(&self, &mut core::fmt::Formatter<'_
 impl core::marker::StructuralPartialEq for grpc_compio_xds::csds::CsdsEntry
 pub struct grpc_compio_xds::csds::CsdsServer
 impl grpc_compio_xds::csds::CsdsServer
+pub fn grpc_compio_xds::csds::CsdsServer::from_scopes(impl core::iter::traits::collect::IntoIterator<Item = (alloc::string::String, grpc_compio_xds::client::XdsClient)>) -> Self
 pub fn grpc_compio_xds::csds::CsdsServer::new(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio_xds::client::XdsClient>) -> Self
-pub fn grpc_compio_xds::csds::CsdsServer::with_scopes(impl core::iter::traits::collect::IntoIterator<Item = (alloc::string::String, grpc_compio_xds::client::XdsClient)>) -> Self
 impl core::fmt::Debug for grpc_compio_xds::csds::CsdsServer
 pub fn grpc_compio_xds::csds::CsdsServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl grpc_compio::server::NamedService for grpc_compio_xds::csds::CsdsServer

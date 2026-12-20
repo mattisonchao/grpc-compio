@@ -682,7 +682,7 @@ async fn raw_unary(mut call: Call, rpc_behavior: &RpcBehavior) -> Status {
         .await?;
         let accepts_gzip = start_raw(&mut call)?;
         let bytes = call.requests.single().await?;
-        let compressed = call.requests.last_message_compressed();
+        let compressed = call.requests.is_last_message_compressed();
         let req: SimpleRequest = decode(bytes)?;
         if let (Some(report), Some(metrics)) = (
             &req.orca_per_query_report,
@@ -714,7 +714,7 @@ async fn raw_streaming_input(mut call: Call) -> Status {
         let metadata = MetadataMap::from_headers(call.headers().clone());
         let mut size = 0;
         while let Some(bytes) = call.requests.next().await? {
-            let compressed = call.requests.last_message_compressed();
+            let compressed = call.requests.is_last_message_compressed();
             let req: StreamingInputCallRequest = decode(bytes)?;
             check_compressed(req.expect_compressed.as_ref(), compressed)?;
             size += req.payload.map_or(0, |p| p.body.len()) as i32;

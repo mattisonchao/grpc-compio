@@ -134,7 +134,7 @@ let channel = Endpoint::from_static("http://[::1]:50051").channelz(&channelz).co
   - one subchannel per address;
   - each socket's addresses, TLS session and certificates, streams, messages, keep-alives and GOAWAY.
 - **Paging.** Lists come in pages of `max_results`, 100 by default. An unknown id returns `NOT_FOUND`.
-- **More admin services.** `AdminServices::with(service)` adds services such as CSDS; `names()` lists what is served. Read it with `grpcdebug` or any channelz client.
+- **More admin services.** `AdminServices::add_service(service)` adds services such as CSDS; `names()` lists what is served. Read it with `grpcdebug` or any channelz client.
 
 ## Binary logs and call logs
 
@@ -195,7 +195,7 @@ use grpc_compio_orca::{BackendMetrics, CallMetricRecorder, OrcaService, ServerMe
 
 // Server, per core. One ServerMetricRecorder (Send + Sync) can feed every core.
 Server::builder()
-    .add_service(BackendMetrics::new(GreeterServer::new(greeter)).with_server_metrics(&server_metrics))
+    .add_service(BackendMetrics::new(GreeterServer::new(greeter)).server_metrics(&server_metrics))
     .add_service(OrcaService::new(&server_metrics).min_report_interval(Duration::from_secs(10)).into_server())
     .serve(addr)
     .await?;

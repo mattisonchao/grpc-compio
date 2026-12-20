@@ -427,12 +427,11 @@ mod built_in_code {
         assert_eq!(p.backoff_multiplier(), 2.0);
         assert!(p.is_retryable(Code::Aborted) && !p.is_retryable(Code::Internal));
         // The same policy as its JSON.
-        let json = ServiceConfig::parse(
-            r#"{"methodConfig": [{"name": [{}], "retryPolicy": {"maxAttempts": 9,
+        let json = r#"{"methodConfig": [{"name": [{}], "retryPolicy": {"maxAttempts": 9,
                 "initialBackoff": "0.1s", "maxBackoff": "1s", "backoffMultiplier": 2,
-                "retryableStatusCodes": ["UNAVAILABLE", "ABORTED"]}}]}"#,
-        )
-        .unwrap();
+                "retryableStatusCodes": ["UNAVAILABLE", "ABORTED"]}}]}"#
+            .parse::<ServiceConfig>()
+            .unwrap();
         assert_eq!(
             json.method_config("/a.B/C").unwrap().retry_policy(),
             Some(&p)

@@ -60,7 +60,7 @@ fn reports_the_tls_session_on_both_ends() {
             let sockets = channelz
                 .server_sockets(servers.items[0].id.id, 0, 0)
                 .unwrap();
-            let server_side = channelz.get_socket(sockets.items[0].id).await.unwrap();
+            let server_side = channelz.socket_info(sockets.items[0].id).await.unwrap();
             let security = server_side.security.unwrap();
             assert!(security.cipher_suite.starts_with("TLS"), "{security:?}");
             assert_eq!(
@@ -71,7 +71,7 @@ fn reports_the_tls_session_on_both_ends() {
             // The client's side, over the wire: the server's certificate.
             let channel = &channelz.top_channels(0, 0).await.items[0];
             let sub = channelz
-                .get_subchannel(channel.subchannels[0].id)
+                .subchannel_info(channel.subchannels[0].id)
                 .await
                 .unwrap();
             let socket = client

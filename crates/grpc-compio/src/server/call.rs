@@ -307,7 +307,7 @@ impl<S: ServerStream> CallState<S> {
 
     /// The last request message taken arrived compressed.
     pub(crate) fn last_compressed(&self) -> bool {
-        self.inbound.deframer.last_was_compressed()
+        self.inbound.deframer.is_last_compressed()
     }
 
     /// The request ended and every message of it was taken.

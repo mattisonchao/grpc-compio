@@ -21,7 +21,7 @@ use super::call::{CallCredentials, CallCredentialsList};
 /// # fn f(ca: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 /// let tls = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(ca));
 /// let credentials = ChannelCredentials::tls(tls)
-///     .with_call_credentials(BearerToken::new("secret")?);
+///     .call_credentials(BearerToken::new("secret")?);
 /// let endpoint = Endpoint::from_static("https://example.com").credentials(credentials)?;
 /// # Ok(()) }
 /// # }
@@ -82,7 +82,7 @@ impl ChannelCredentials {
     /// Adds call credentials that every call on the channel carries. Call
     /// again to add more; they are asked in the order they were added.
     /// Each channel gets its own clone.
-    pub fn with_call_credentials<C>(mut self, credentials: C) -> Self
+    pub fn call_credentials<C>(mut self, credentials: C) -> Self
     where
         C: CallCredentials + Clone + Send + Sync,
     {
@@ -93,7 +93,7 @@ impl ChannelCredentials {
     /// Adds call credentials that `make` makes for each channel, on its
     /// core: see
     /// [`Endpoint::call_credentials_with`](crate::client::Endpoint::call_credentials_with).
-    pub fn with_call_credentials_from<C, F>(mut self, make: F) -> Self
+    pub fn call_credentials_with<C, F>(mut self, make: F) -> Self
     where
         C: CallCredentials,
         F: Fn() -> C + Send + Sync + 'static,

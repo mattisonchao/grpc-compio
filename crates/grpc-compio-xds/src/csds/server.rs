@@ -35,12 +35,12 @@ impl std::fmt::Debug for CsdsServer {
 impl CsdsServer {
     /// CSDS for `clients`, each reported with an empty client scope.
     pub fn new(clients: impl IntoIterator<Item = XdsClient>) -> Self {
-        Self::with_scopes(clients.into_iter().map(|c| (String::new(), c)))
+        Self::from_scopes(clients.into_iter().map(|c| (String::new(), c)))
     }
 
     /// CSDS for clients named by scope (the channel target, for clients
     /// that are one per target).
-    pub fn with_scopes(clients: impl IntoIterator<Item = (String, XdsClient)>) -> Self {
+    pub fn from_scopes(clients: impl IntoIterator<Item = (String, XdsClient)>) -> Self {
         CsdsServer {
             inner: ClientStatusDiscoveryServiceServer::new(Csds {
                 clients: Rc::new(clients.into_iter().collect()),

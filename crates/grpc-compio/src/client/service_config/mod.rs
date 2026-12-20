@@ -1,7 +1,7 @@
 //! gRPC [service config]: per-method call settings a client applies, given
 //! as JSON by the service owner (for example in DNS) or by the application.
 //!
-//! [`ServiceConfig::parse`] reads and validates the JSON as gRPC C++ and
+//! [`str::parse`] into a [`ServiceConfig`] reads and validates the JSON as gRPC C++ and
 //! grpc-go do, and [`ServiceConfig::method_config`] finds the settings for a
 //! call by its path.
 //!
@@ -9,12 +9,12 @@
 //! use std::time::Duration;
 //! use grpc_compio::client::service_config::ServiceConfig;
 //!
-//! let config = ServiceConfig::parse(r#"{
+//! let config = r#"{
 //!     "methodConfig": [
 //!         { "name": [{ "service": "echo.Echo" }], "timeout": "1.5s" },
 //!         { "name": [{}], "waitForReady": true }
 //!     ]
-//! }"#)?;
+//! }"#.parse::<ServiceConfig>()?;
 //!
 //! let echo = config.method_config("/echo.Echo/Say").unwrap();
 //! assert_eq!(echo.timeout(), Some(Duration::from_millis(1500)));

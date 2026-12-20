@@ -300,14 +300,14 @@ impl<C: Codec> Grpc<C> {
                 Some(Err(status)) => return status,
                 Some(Ok(outgoing)) => outgoing.into_parts(),
             };
-            let compress = encoding.filter(|_| !options.no_compression());
+            let compress = encoding.filter(|_| options.is_compression_enabled());
             if let Err(status) = self
                 .send(call, &mut encoder, message, compress, &mut buf)
                 .await
             {
                 return status;
             }
-            if options.last_message() {
+            if options.is_last_message() {
                 // Nothing more is read: the message goes out with the
                 // trailers.
                 return ok_with(trailers);

@@ -223,7 +223,7 @@ pub struct grpc_compio_orca::BackendMetrics<S>
 impl<S> grpc_compio_orca::BackendMetrics<S>
 pub fn grpc_compio_orca::BackendMetrics<S>::inner(&self) -> &S
 pub fn grpc_compio_orca::BackendMetrics<S>::new(S) -> Self
-pub fn grpc_compio_orca::BackendMetrics<S>::with_server_metrics(self, &grpc_compio_orca::ServerMetricRecorder) -> Self
+pub fn grpc_compio_orca::BackendMetrics<S>::server_metrics(self, &grpc_compio_orca::ServerMetricRecorder) -> Self
 impl<S: core::clone::Clone> core::clone::Clone for grpc_compio_orca::BackendMetrics<S>
 pub fn grpc_compio_orca::BackendMetrics<S>::clone(&self) -> Self
 impl<S: core::fmt::Debug> core::fmt::Debug for grpc_compio_orca::BackendMetrics<S>

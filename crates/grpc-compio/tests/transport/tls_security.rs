@@ -195,8 +195,8 @@ fn tls_with_a_bearer_token() {
             .await;
             let tls = ClientTlsConfig::new().ca_certificate(pki.ca());
             let credentials = ChannelCredentials::tls(tls)
-                .with_call_credentials(BearerToken::new("t0ken").unwrap())
-                .with_call_credentials(BearerToken::new("second").unwrap());
+                .call_credentials(BearerToken::new("t0ken").unwrap())
+                .call_credentials(BearerToken::new("second").unwrap());
             let channel = endpoint(server.addr)
                 .credentials(credentials)
                 .unwrap()
@@ -227,8 +227,7 @@ fn insecure_credentials_replace_tls() {
                 .tls_config(ClientTlsConfig::new().ca_certificate(pki.ca()))
                 .unwrap()
                 .credentials(
-                    ChannelCredentials::insecure()
-                        .with_call_credentials(BearerToken::new("t").unwrap()),
+                    ChannelCredentials::insecure().call_credentials(BearerToken::new("t").unwrap()),
                 )
                 .unwrap()
                 .connect_lazy();
@@ -338,7 +337,8 @@ fn a_rotated_server_certificate_is_used_by_new_connections_only() {
         let (old, new) = (old.clone(), new.clone());
         async move {
             let store = Arc::new(
-                CertificateStore::new(KeyMaterial::new().identity(old.server.identity())).unwrap(),
+                CertificateStore::new(KeyMaterial::new().with_identity(old.server.identity()))
+                    .unwrap(),
             );
             let tls = ServerTlsConfig::new().certificate_provider(store.clone());
             let server = start(Whoami, Server::builder().tls_config(tls).unwrap()).await;
@@ -362,7 +362,7 @@ fn a_rotated_server_certificate_is_used_by_new_connections_only() {
             rt::sleep(Duration::from_millis(20)).await;
 
             store
-                .update(KeyMaterial::new().identity(new.server.identity()))
+                .update(KeyMaterial::new().with_identity(new.server.identity()))
                 .unwrap();
             let before = done.get();
             rt::sleep(Duration::from_millis(20)).await;
@@ -398,8 +398,8 @@ fn a_rotated_client_ca_applies_to_new_handshakes() {
             let store = Arc::new(
                 CertificateStore::new(
                     KeyMaterial::new()
-                        .identity(old.server.identity())
-                        .roots(old.ca()),
+                        .with_identity(old.server.identity())
+                        .with_roots(old.ca()),
                 )
                 .unwrap(),
             );
@@ -424,8 +424,8 @@ fn a_rotated_client_ca_applies_to_new_handshakes() {
             store
                 .update(
                     KeyMaterial::new()
-                        .identity(old.server.identity())
-                        .roots(new.ca()),
+                        .with_identity(old.server.identity())
+                        .with_roots(new.ca()),
                 )
                 .unwrap();
             assert_eq!(
@@ -462,8 +462,8 @@ fn a_rotated_client_identity_is_presented_by_new_connections() {
             let store = Arc::new(
                 CertificateStore::new(
                     KeyMaterial::new()
-                        .identity(pki.user.identity())
-                        .roots(pki.ca()),
+                        .with_identity(pki.user.identity())
+                        .with_roots(pki.ca()),
                 )
                 .unwrap(),
             );
@@ -478,8 +478,8 @@ fn a_rotated_client_identity_is_presented_by_new_connections() {
             store
                 .update(
                     KeyMaterial::new()
-                        .identity(pki.admin.identity())
-                        .roots(pki.ca()),
+                        .with_identity(pki.admin.identity())
+                        .with_roots(pki.ca()),
                 )
                 .unwrap();
             assert_eq!(
@@ -666,8 +666,8 @@ fn transport_security_is_shared_by_endpoints() {
             let store = Arc::new(
                 CertificateStore::new(
                     KeyMaterial::new()
-                        .roots(pki.ca())
-                        .identity(pki.user.identity()),
+                        .with_roots(pki.ca())
+                        .with_identity(pki.user.identity()),
                 )
                 .unwrap(),
             );
@@ -692,8 +692,8 @@ fn transport_security_is_shared_by_endpoints() {
             store
                 .update(
                     KeyMaterial::new()
-                        .roots(pki.ca())
-                        .identity(pki.admin.identity()),
+                        .with_roots(pki.ca())
+                        .with_identity(pki.admin.identity()),
                 )
                 .unwrap();
             for server in [&a, &b] {
@@ -822,8 +822,8 @@ fn rustls_configs_from_elsewhere_with_a_cert_resolver_and_mtls() {
 
             // Mutual TLS: each side sees the other's certificate, and the
             // channel is private enough for a bearer token.
-            let credentials = ChannelCredentials::tls(tls())
-                .with_call_credentials(BearerToken::new("t0ken").unwrap());
+            let credentials =
+                ChannelCredentials::tls(tls()).call_credentials(BearerToken::new("t0ken").unwrap());
             let channel = endpoint(server.addr)
                 .credentials(credentials)
                 .unwrap()

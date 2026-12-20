@@ -261,9 +261,7 @@ fn server_metrics_fill_in() {
         server_metrics.set_named_utilization("disk", 0.2);
         let recorder = server_metrics.clone();
         let server = start(&calls, move |mut s| {
-            s.add_service(
-                BackendMetrics::new(EchoServer::new(Recording)).with_server_metrics(&recorder),
-            )
+            s.add_service(BackendMetrics::new(EchoServer::new(Recording)).server_metrics(&recorder))
         })
         .await;
         let client = EchoClient::new(server.channel());

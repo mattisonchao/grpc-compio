@@ -306,12 +306,12 @@ impl Endpoint {
     /// # use grpc_compio::client::Endpoint;
     /// use grpc_compio::client::service_config::ServiceConfig;
     ///
-    /// let config = ServiceConfig::parse(r#"{"methodConfig": [{
+    /// let config = r#"{"methodConfig": [{
     ///     "name": [{"service": "echo.Echo"}],
     ///     "retryPolicy": {"maxAttempts": 3, "initialBackoff": "0.1s",
     ///         "maxBackoff": "1s", "backoffMultiplier": 2,
     ///         "retryableStatusCodes": ["UNAVAILABLE"]}
-    /// }]}"#)?;
+    /// }]}"#.parse::<ServiceConfig>()?;
     /// let endpoint = Endpoint::from_static("http://127.0.0.1:50051").service_config(config);
     /// # Ok::<(), grpc_compio::client::service_config::ServiceConfigError>(())
     /// ```
@@ -414,9 +414,8 @@ impl Endpoint {
     /// ```
     /// # use grpc_compio::client::Endpoint;
     /// # use grpc_compio::client::service_config::ServiceConfig;
-    /// let config = ServiceConfig::parse(
-    ///     r#"{"healthCheckConfig": {"serviceName": "echo.Echo"}}"#,
-    /// )?;
+    /// let config = r#"{"healthCheckConfig": {"serviceName": "echo.Echo"}}"#
+    ///     .parse::<ServiceConfig>()?;
     /// let endpoint = Endpoint::from_static("http://127.0.0.1:50051")
     ///     .health_check_service(config.health_check_service_name());
     /// # Ok::<(), grpc_compio::client::service_config::ServiceConfigError>(())

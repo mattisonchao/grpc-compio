@@ -128,8 +128,8 @@ impl Service for Svc {
             // the last (the fourth is never sent).
             "/test.Svc/Opts" => {
                 grpc.server_streaming(call, |_req: Request<Msg>| async move {
-                    let plain = WriteOptions::new().with_no_compression();
-                    let last = WriteOptions::new().with_last_message();
+                    let plain = WriteOptions::new().compression(false);
+                    let last = WriteOptions::new().last_message(true);
                     Ok(Response::new(stream::iter([
                         Ok(Outgoing::new(msg("a"), plain)),
                         Ok(Outgoing::from(msg("b"))),

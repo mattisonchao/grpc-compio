@@ -85,8 +85,8 @@ use grpc_compio::{Request, Response, Status};
 
 use codegen_tests::pb::math_server::Math;
 
-const PLAIN: WriteOptions = WriteOptions::new().with_no_compression();
-const LAST: WriteOptions = WriteOptions::new().with_last_message();
+const PLAIN: WriteOptions = WriteOptions::new().compression(false);
+const LAST: WriteOptions = WriteOptions::new().last_message(true);
 
 /// The options of message `i` of a stream whose last is `last`: the first
 /// plain, the last the last.
@@ -137,7 +137,7 @@ impl Math for Optioned {
     ) -> Result<Response<Self::EchoStream>, Status> {
         let answers = request.into_inner().take(3).enumerate().map(|(i, n)| {
             let options = if i == 2 {
-                PLAIN.with_last_message()
+                PLAIN.last_message(true)
             } else {
                 PLAIN
             };

@@ -31,13 +31,13 @@ use grpc_compio::credentials::{BearerToken, ChannelCredentials};
 use grpc_compio::transport::{Certificate, ClientTlsConfig};
 
 let tls = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(ca_pem));
-let credentials = ChannelCredentials::tls(tls).with_call_credentials(BearerToken::new(token)?);
+let credentials = ChannelCredentials::tls(tls).call_credentials(BearerToken::new(token)?);
 let channel = Endpoint::from_static("https://api.example.com")
     .credentials(credentials)?
     .connect_lazy();
 ```
 
-- `ChannelCredentials::tls(config)`, `::local()` or `::insecure()`, then `.with_call_credentials(c)` as many times as needed (composite credentials). `Endpoint::credentials` **replaces** any earlier TLS setting and **adds** the call credentials.
+- `ChannelCredentials::tls(config)`, `::local()` or `::insecure()`, then `.call_credentials(c)` as many times as needed (composite credentials). `Endpoint::credentials` **replaces** any earlier TLS setting and **adds** the call credentials.
 - `Endpoint::call_credentials(c)` adds call credentials alone. `call_credentials_with(|| make())` builds them on the channel's core, so they need not be `Send`.
 - **`BearerToken::new(token)`** sends `authorization: Bearer <token>`, marked sensitive. It fails with `InvalidToken` if the token is empty or not visible ASCII.
 - **Your own credentials.** Implement `CallCredentials`. Its `metadata(&RequestInfo)` is async and returns the metadata to add. `RequestInfo` gives `service_url()` (`https://host/pkg.Service`), `method_name()` (the bare `Method`) and `security_level()`.

@@ -20,7 +20,7 @@ fn ids_are_stable_and_increasing() {
         drop(a);
         let c = channelz.channel("c");
         assert!(c.id() > b.id(), "ids are never reused");
-        assert!(channelz.get_channel(id).await.is_none());
+        assert!(channelz.channel_info(id).await.is_none());
     });
 }
 
@@ -43,7 +43,7 @@ fn reads_counters_through_the_owning_core() {
         socket.counters().local_stream_started();
         socket.counters().message_sent();
 
-        let info = channelz.get_channel(channel.id()).await.unwrap();
+        let info = channelz.channel_info(channel.id()).await.unwrap();
         assert_eq!(info.target, "dns:///example");
         assert_eq!(info.state, ConnectivityState::Ready);
         assert_eq!((info.calls.started, info.calls.succeeded), (2, 1));
@@ -51,14 +51,14 @@ fn reads_counters_through_the_owning_core() {
         assert_eq!(info.subchannels[0].id, sub.id());
         assert!(info.sockets.is_empty());
 
-        let sub_info = channelz.get_subchannel(sub.id()).await.unwrap();
+        let sub_info = channelz.subchannel_info(sub.id()).await.unwrap();
         assert_eq!(sub_info.calls.failed, 1);
         assert_eq!(sub_info.sockets[0].id, socket.id());
         // A subchannel is not a channel, and the other way round.
-        assert!(channelz.get_channel(sub.id()).await.is_none());
-        assert!(channelz.get_subchannel(channel.id()).await.is_none());
+        assert!(channelz.channel_info(sub.id()).await.is_none());
+        assert!(channelz.subchannel_info(channel.id()).await.is_none());
 
-        let socket_info = channelz.get_socket(socket.id()).await.unwrap();
+        let socket_info = channelz.socket_info(socket.id()).await.unwrap();
         assert_eq!(socket_info.stats.streams_started, 1);
         assert_eq!(socket_info.stats.messages_sent, 1);
         assert_eq!(socket_info.remote, Some("10.0.0.1:443".parse().unwrap()));
@@ -99,7 +99,7 @@ fn server_sockets_page_and_skip_listeners() {
         let sockets: Vec<_> = (0..3).map(|_| server.socket(None, None)).collect();
         server.calls().call_started();
 
-        let info = channelz.get_server(server.id()).await.unwrap();
+        let info = channelz.server_info(server.id()).await.unwrap();
         assert_eq!(info.calls.started, 1);
         assert_eq!(info.listen_sockets.len(), 1);
         assert_eq!(info.listen_sockets[0].id, listen.id());
@@ -121,7 +121,7 @@ fn server_sockets_page_and_skip_listeners() {
         drop(sockets);
         let page = channelz.server_sockets(server.id(), 0, 0).unwrap();
         assert!(page.items.is_empty() && page.end);
-        assert!(channelz.get_socket(listen.id()).await.is_some());
+        assert!(channelz.socket_info(listen.id()).await.is_some());
     });
 }
 
@@ -132,7 +132,7 @@ fn a_dropped_scope_answers_with_nothing() {
         let server = channelz.server("gone");
         let id = server.id();
         drop(server);
-        assert!(channelz.get_server(id).await.is_none());
+        assert!(channelz.server_info(id).await.is_none());
         assert!(channelz.servers(0, 0).await.items.is_empty());
     });
 }
@@ -160,13 +160,13 @@ fn answers_from_another_thread() {
         };
         let id = ids_rx.recv().unwrap();
         rt::block_on(async {
-            let info = channelz.get_server(id).await.unwrap();
+            let info = channelz.server_info(id).await.unwrap();
             assert_eq!(info.calls.started, 1);
         });
         stop_tx.send(()).unwrap();
         owner.join().unwrap();
         rt::block_on(async {
-            assert!(channelz.get_server(id).await.is_none());
+            assert!(channelz.server_info(id).await.is_none());
         });
     }
 }
@@ -184,7 +184,7 @@ fn traces_creation_state_changes_and_children() {
         drop(sub);
         channel.trace(Severity::Error, "resolver failed");
 
-        let info = channelz.get_channel(channel.id()).await.unwrap();
+        let info = channelz.channel_info(channel.id()).await.unwrap();
         let events: Vec<_> = info
             .trace
             .events
@@ -213,7 +213,7 @@ fn traces_creation_state_changes_and_children() {
 
         let server = channelz.server("s");
         server.trace(Severity::Info, "serving");
-        let info = channelz.get_server(server.id()).await.unwrap();
+        let info = channelz.server_info(server.id()).await.unwrap();
         assert_eq!(info.trace.events.len(), 2);
         assert_eq!(info.trace.events[0].description, "Server created");
     });
@@ -232,7 +232,7 @@ fn sockets_report_security_and_peer_limits() {
         ));
         socket.counters().set_peer_max_concurrent_streams(Some(100));
         socket.counters().goaway_received(0);
-        let info = channelz.get_socket(socket.id()).await.unwrap();
+        let info = channelz.socket_info(socket.id()).await.unwrap();
         let security = info.security.unwrap();
         assert_eq!(security.cipher_suite, "TLS13_AES_128_GCM_SHA256");
         assert_eq!(security.remote_certificate, Some(vec![1, 2, 3]));

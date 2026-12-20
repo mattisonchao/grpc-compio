@@ -82,7 +82,7 @@ impl ChannelzApi for ChannelzService {
     ) -> Result<Response<pb::GetServerResponse>, Status> {
         let id = request.get_ref().server_id;
         let found = match u64::try_from(id) {
-            Ok(id) => self.channelz.get_server(id).await,
+            Ok(id) => self.channelz.server_info(id).await,
             Err(_) => None,
         };
         let found = found.ok_or_else(|| not_found("server", id))?;
@@ -116,7 +116,7 @@ impl ChannelzApi for ChannelzService {
     ) -> Result<Response<pb::GetChannelResponse>, Status> {
         let id = request.get_ref().channel_id;
         let found = match u64::try_from(id) {
-            Ok(id) => self.channelz.get_channel(id).await,
+            Ok(id) => self.channelz.channel_info(id).await,
             Err(_) => None,
         };
         let found = found.ok_or_else(|| not_found("channel", id))?;
@@ -131,7 +131,7 @@ impl ChannelzApi for ChannelzService {
     ) -> Result<Response<pb::GetSubchannelResponse>, Status> {
         let id = request.get_ref().subchannel_id;
         let found = match u64::try_from(id) {
-            Ok(id) => self.channelz.get_subchannel(id).await,
+            Ok(id) => self.channelz.subchannel_info(id).await,
             Err(_) => None,
         };
         let found = found.ok_or_else(|| not_found("subchannel", id))?;
@@ -146,7 +146,7 @@ impl ChannelzApi for ChannelzService {
     ) -> Result<Response<pb::GetSocketResponse>, Status> {
         let id = request.get_ref().socket_id;
         let found = match u64::try_from(id) {
-            Ok(id) => self.channelz.get_socket(id).await,
+            Ok(id) => self.channelz.socket_info(id).await,
             Err(_) => None,
         };
         let found = found.ok_or_else(|| not_found("socket", id))?;

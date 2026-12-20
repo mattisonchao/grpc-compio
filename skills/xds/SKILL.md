@@ -139,7 +139,7 @@ use grpc_compio_xds::csds::CsdsServer;
 
 # async fn admin(client: grpc_compio_xds::client::XdsClient) -> Result<(), Box<dyn std::error::Error>> {
 AdminServices::new(&Channelz::new())
-    .with(CsdsServer::new([client]))
+    .add_service(CsdsServer::new([client]))
     .add_to(Server::builder())
     .serve("[::1]:50052".parse()?)
     .await?;

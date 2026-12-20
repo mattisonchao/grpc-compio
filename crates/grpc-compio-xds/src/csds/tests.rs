@@ -54,7 +54,7 @@ fn reports_each_resource() {
         };
         let serving = rt::spawn(
             Server::builder()
-                .add_service(CsdsServer::with_scopes([(
+                .add_service(CsdsServer::from_scopes([(
                     "xds:///svc".to_owned(),
                     client.clone(),
                 )]))
@@ -167,7 +167,7 @@ fn csds_is_an_admin_service() {
         rt::timeout(WAIT, good.next()).await.unwrap().unwrap();
 
         let channelz = Channelz::new();
-        let admin = AdminServices::new(&channelz).with(CsdsServer::new([client.clone()]));
+        let admin = AdminServices::new(&channelz).add_service(CsdsServer::new([client.clone()]));
         assert_eq!(
             admin.names(),
             [

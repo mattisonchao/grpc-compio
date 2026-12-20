@@ -431,7 +431,9 @@ impl ChannelOwner {
             self.resolver_config = Some(None);
             return Ok(());
         };
-        let selected = ServiceConfig::parse(json).and_then(|sc| self.registry.select(&sc));
+        let selected = json
+            .parse::<ServiceConfig>()
+            .and_then(|sc| self.registry.select(&sc));
         match selected {
             Ok(config) => {
                 self.resolver_config = Some(config);

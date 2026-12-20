@@ -88,7 +88,7 @@ impl RlsPolicy {
     }
 
     /// Has `subscriber` keep each target while the cache names it.
-    pub fn with_subscriber(mut self, subscriber: impl TargetSubscriber) -> Self {
+    pub fn subscriber(mut self, subscriber: impl TargetSubscriber) -> Self {
         self.subscriber = Some(Rc::new(subscriber));
         self
     }

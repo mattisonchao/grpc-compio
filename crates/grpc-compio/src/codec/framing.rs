@@ -226,7 +226,7 @@ impl MessageDeframer {
     }
 
     /// Whether the last message taken arrived compressed (its flag was 1).
-    pub fn last_was_compressed(&self) -> bool {
+    pub fn is_last_compressed(&self) -> bool {
         self.last_compressed
     }
 

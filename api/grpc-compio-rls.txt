@@ -292,7 +292,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_rls::RlsConfig
 pub struct grpc_compio_rls::RlsPolicy
 impl grpc_compio_rls::RlsPolicy
 pub fn grpc_compio_rls::RlsPolicy::new(impl core::convert::Into<alloc::rcs::rc::Rc<str>>) -> Self
-pub fn grpc_compio_rls::RlsPolicy::with_subscriber(self, impl grpc_compio_rls::TargetSubscriber) -> Self
+pub fn grpc_compio_rls::RlsPolicy::subscriber(self, impl grpc_compio_rls::TargetSubscriber) -> Self
 impl core::clone::Clone for grpc_compio_rls::RlsPolicy
 pub fn grpc_compio_rls::RlsPolicy::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_rls::RlsPolicy

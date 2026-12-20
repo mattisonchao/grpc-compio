@@ -16,7 +16,7 @@ fn pem(name: &str) -> (String, String) {
 }
 
 fn identity(pair: &(String, String)) -> KeyMaterial {
-    KeyMaterial::new().identity(Identity::from_pem(&pair.0, &pair.1))
+    KeyMaterial::new().with_identity(Identity::from_pem(&pair.0, &pair.1))
 }
 
 #[test]
@@ -25,15 +25,15 @@ fn material_checks_that_the_key_is_the_certificates() {
     let b = pem("b");
     identity(&a).check().unwrap();
     KeyMaterial::new()
-        .roots(Certificate::from_pem(&a.0))
+        .with_roots(Certificate::from_pem(&a.0))
         .check()
         .unwrap();
     KeyMaterial::new().check().unwrap();
-    let mixed = KeyMaterial::new().identity(Identity::from_pem(&a.0, &b.1));
+    let mixed = KeyMaterial::new().with_identity(Identity::from_pem(&a.0, &b.1));
     assert!(mixed.check().is_err());
-    let garbage = KeyMaterial::new().identity(Identity::from_pem("x", &a.1));
+    let garbage = KeyMaterial::new().with_identity(Identity::from_pem("x", &a.1));
     assert!(garbage.check().is_err());
-    let no_roots = KeyMaterial::new().roots(Certificate::from_pem("nothing"));
+    let no_roots = KeyMaterial::new().with_roots(Certificate::from_pem("nothing"));
     assert!(no_roots.check().is_err());
 }
 
@@ -47,7 +47,7 @@ fn the_store_hands_out_what_it_was_given_and_refuses_bad_material() {
         Arc::ptr_eq(&first, &store.material()),
         "unchanged: same Arc"
     );
-    let bad = KeyMaterial::new().identity(Identity::from_pem(&b.0, &a.1));
+    let bad = KeyMaterial::new().with_identity(Identity::from_pem(&b.0, &a.1));
     assert!(store.update(bad).is_err());
     assert!(
         Arc::ptr_eq(&first, &store.material()),
@@ -56,12 +56,10 @@ fn the_store_hands_out_what_it_was_given_and_refuses_bad_material() {
     store.update(identity(&b)).unwrap();
     let second = store.material();
     assert!(!Arc::ptr_eq(&first, &second));
-    assert_eq!(
-        second.identity_ref().unwrap().cert.get_ref(),
-        b.0.as_bytes()
-    );
+    assert_eq!(second.identity().unwrap().cert.get_ref(), b.0.as_bytes());
     assert!(
-        CertificateStore::new(KeyMaterial::new().identity(Identity::from_pem(&a.0, &b.1))).is_err()
+        CertificateStore::new(KeyMaterial::new().with_identity(Identity::from_pem(&a.0, &b.1)))
+            .is_err()
     );
 }
 
@@ -81,7 +79,7 @@ fn a_config_is_rebuilt_only_when_the_material_changes() {
     let counted = builds.clone();
     // The config is the build's number; material with roots fails to build.
     let reloading = Reloading::new(fake.clone(), move |material: &KeyMaterial| {
-        if material.roots_ref().is_some() {
+        if material.roots().is_some() {
             return Err(tls_error("no"));
         }
         Ok(counted.fetch_add(1, Ordering::SeqCst))
@@ -95,7 +93,7 @@ fn a_config_is_rebuilt_only_when_the_material_changes() {
     assert_eq!(*reloading.current(), 1);
     // Material that doesn't build: the last config stays, and the build
     // isn't tried again until the material changes.
-    *fake.0.lock().unwrap() = Arc::new(KeyMaterial::new().roots(Certificate::from_pem("x")));
+    *fake.0.lock().unwrap() = Arc::new(KeyMaterial::new().with_roots(Certificate::from_pem("x")));
     assert_eq!(*reloading.current(), 1);
     assert_eq!(*reloading.current(), 1);
     assert_eq!(builds.load(Ordering::SeqCst), 2);
@@ -167,11 +165,8 @@ fn the_watcher_picks_up_a_whole_rotation_only() {
     std::fs::write(&key, &b.1).unwrap();
     assert!(watcher.refresh().unwrap());
     let second = watcher.state.lock().unwrap().current.clone();
-    assert_eq!(
-        second.identity_ref().unwrap().cert.get_ref(),
-        b.0.as_bytes()
-    );
-    assert_eq!(second.roots_ref().unwrap().get_ref(), a.0.as_bytes());
+    assert_eq!(second.identity().unwrap().cert.get_ref(), b.0.as_bytes());
+    assert_eq!(second.roots().unwrap().get_ref(), a.0.as_bytes());
     // A file that goes away keeps the material in use.
     std::fs::remove_file(&ca).unwrap();
     assert!(watcher.refresh().is_err());

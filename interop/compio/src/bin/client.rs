@@ -637,7 +637,8 @@ async fn lb_case(flags: &Flags, case: &str) -> CaseResult {
         "lb_pick_first" => Policy::PickFirst,
         "lb_round_robin" => Policy::RoundRobin,
         _ => {
-            let config = ServiceConfig::parse(r#"{"loadBalancingConfig": [{"round_robin": {}}]}"#)
+            let config = r#"{"loadBalancingConfig": [{"round_robin": {}}]}"#
+                .parse::<ServiceConfig>()
                 .map_err(|e| e.to_string())?;
             Policy::from_service_config(&config).map_err(|e| e.to_string())?
         }
@@ -705,7 +706,8 @@ fn lb_policy_client(
     addrs: &[SocketAddr],
     config: &str,
 ) -> Result<TestServiceClient<Channel>, String> {
-    let config = ServiceConfig::parse(&format!(r#"{{"loadBalancingConfig": {config}}}"#))
+    let config = format!(r#"{{"loadBalancingConfig": {config}}}"#)
+        .parse::<ServiceConfig>()
         .map_err(|e| e.to_string())?;
     let policy = Policy::from_service_config(&config).map_err(|e| e.to_string())?;
     Ok(TestServiceClient::new(Channel::balance_with(
@@ -970,7 +972,7 @@ async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
     // official clients apply them. Configs used only for their other parts
     // (the connection scaling and ORCA ones) may not parse here.
     let service_config = flags.str("service_config_json", "");
-    let endpoint = match ServiceConfig::parse(service_config) {
+    let endpoint = match service_config.parse::<ServiceConfig>() {
         Ok(config) if service_config.contains("methodConfig") => endpoint.service_config(config),
         Err(e) if service_config.contains("methodConfig") => {
             return Err(format!("bad --service_config_json: {e}"));

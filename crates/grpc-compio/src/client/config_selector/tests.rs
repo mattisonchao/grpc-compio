@@ -10,8 +10,7 @@ fn ms(n: u64) -> Duration {
 
 #[test]
 fn service_config_selects_the_method_config() {
-    let config = ServiceConfig::parse(
-        r#"{"methodConfig": [
+    let config = r#"{"methodConfig": [
             {"name": [{"service": "a.Svc", "method": "Get"}], "timeout": "1.5s",
              "waitForReady": true, "maxRequestMessageBytes": 1024,
              "maxResponseMessageBytes": 2048,
@@ -20,8 +19,8 @@ fn service_config_selects_the_method_config() {
                  "retryableStatusCodes": ["UNAVAILABLE"]}},
             {"name": [{"service": "b.Svc"}],
              "hedgingPolicy": {"maxAttempts": 2, "hedgingDelay": "0.5s"}}
-        ]}"#,
-    )
+        ]}"#
+    .parse::<ServiceConfig>()
     .unwrap();
     let md = MetadataMap::new();
 

@@ -186,7 +186,7 @@ fn channel_with(endpoints: Vec<ResolvedEndpoint>, template: Endpoint) -> Channel
     lb.register(Rewriting);
     let update = ResolverUpdate::new(endpoints);
     let policy = Policy::from_json_with(&lb, r#"[{"rewriting": {}}]"#).unwrap();
-    let template = template.service_config(ServiceConfig::parse(RETRY).unwrap());
+    let template = template.service_config(RETRY.parse::<ServiceConfig>().unwrap());
     Channel::balanced(template, StaticResolver(Some(update)))
         .policy(policy)
         .registry(lb)

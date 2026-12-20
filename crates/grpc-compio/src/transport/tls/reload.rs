@@ -29,25 +29,25 @@ impl KeyMaterial {
         Self::default()
     }
 
-    /// With `identity`.
-    pub fn identity(mut self, identity: Identity) -> Self {
+    /// This material with `identity`.
+    pub fn with_identity(mut self, identity: Identity) -> Self {
         self.identity = Some(identity);
         self
     }
 
-    /// With `roots`, the CA certificates to trust.
-    pub fn roots(mut self, roots: Certificate) -> Self {
+    /// This material with `roots`, the CA certificates to trust.
+    pub fn with_roots(mut self, roots: Certificate) -> Self {
         self.roots = Some(roots);
         self
     }
 
     /// The identity, if any.
-    pub fn identity_ref(&self) -> Option<&Identity> {
+    pub fn identity(&self) -> Option<&Identity> {
         self.identity.as_ref()
     }
 
     /// The CA certificates, if any.
-    pub fn roots_ref(&self) -> Option<&Certificate> {
+    pub fn roots(&self) -> Option<&Certificate> {
         self.roots.as_ref()
     }
 
@@ -100,11 +100,11 @@ pub trait CertificateProvider: Send + Sync + 'static {
 /// # fn f(cert: &[u8], key: &[u8], new_cert: &[u8], new_key: &[u8])
 /// #     -> Result<(), grpc_compio::transport::Error> {
 /// let store = Arc::new(CertificateStore::new(
-///     KeyMaterial::new().identity(Identity::from_pem(cert, key)),
+///     KeyMaterial::new().with_identity(Identity::from_pem(cert, key)),
 /// )?);
 /// let tls = ServerTlsConfig::new().certificate_provider(store.clone());
 /// // Later, from any thread: new connections get the new certificate.
-/// store.update(KeyMaterial::new().identity(Identity::from_pem(new_cert, new_key)))?;
+/// store.update(KeyMaterial::new().with_identity(Identity::from_pem(new_cert, new_key)))?;
 /// # Ok(()) }
 /// # }
 /// ```

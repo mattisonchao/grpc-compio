@@ -438,7 +438,7 @@ fn random_subsetting_uses_a_subset() {
 fn service_config_chooses_the_policy() {
     rt::test(|| async {
         let servers = backends(2).await;
-        let config = ServiceConfig::parse(r#"{"loadBalancingPolicy": "round_robin"}"#).unwrap();
+        let config = r#"{"loadBalancingPolicy": "round_robin"}"#.parse::<ServiceConfig>().unwrap();
         let policy = Policy::from_service_config(&config).unwrap();
         let channel = Channel::balance_with(
             Endpoint::from_static("http://backends:50051"),

@@ -342,7 +342,7 @@ impl Sender {
             )));
         }
         Ok(match self.encoding {
-            Some(encoding) if !options.no_compression() => ToSend::Compress(bytes, encoding),
+            Some(encoding) if options.is_compression_enabled() => ToSend::Compress(bytes, encoding),
             _ => ToSend::Plain(bytes),
         })
     }
@@ -416,7 +416,7 @@ where
         let Ok(bytes) = sender.encode(&mut encoder, message, options, &mut buf) else {
             break;
         };
-        if sender.send(stream, bytes).await.is_err() || options.last_message() {
+        if sender.send(stream, bytes).await.is_err() || options.is_last_message() {
             break;
         }
     }
