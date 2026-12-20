@@ -423,7 +423,14 @@ impl TcpStream {
 
     /// Opens a connection to `addr` with `options`.
     pub(crate) async fn connect_with(addr: SocketAddr, options: &TcpOptions) -> io::Result<Self> {
-        let socket = compio::net::TcpStream::connect(addr).await?;
+        let socket = match options.bind_address(addr) {
+            None => compio::net::TcpStream::connect(addr).await?,
+            Some(local) => {
+                let socket = SocketOptions::default().socket_for(addr).await?;
+                socket.bind(local).await?;
+                socket.connect(addr).await?
+            }
+        };
         TcpStream::wrap(socket, options)
     }
 

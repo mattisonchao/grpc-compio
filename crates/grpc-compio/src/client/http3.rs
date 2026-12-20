@@ -111,7 +111,14 @@ pub(crate) async fn connect(
     }
     let mut last = format!("dial {uri}: no addresses");
     for addr in addrs {
-        match dial(addr, &server_name, config.clone()).await {
+        match dial(
+            addr,
+            endpoint.tcp_options().bind_address(addr),
+            &server_name,
+            config.clone(),
+        )
+        .await
+        {
             Ok((quic, connection)) => {
                 let window = endpoint.stream_window() as usize;
                 let header_limit = endpoint.header_limits().hard();
@@ -126,13 +133,14 @@ pub(crate) async fn connect(
 
 async fn dial(
     addr: SocketAddr,
+    bind: Option<SocketAddr>,
     server_name: &str,
     config: ClientConfig,
 ) -> Result<(compio::quic::Endpoint, compio::quic::Connection), String> {
-    let local: SocketAddr = match addr {
+    let local: SocketAddr = bind.unwrap_or_else(|| match addr {
         SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
         SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
-    };
+    });
     let quic = compio::quic::Endpoint::client(local)
         .await
         .map_err(|e| e.to_string())?;

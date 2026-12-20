@@ -167,6 +167,15 @@ impl TcpConnector {
         self
     }
 
+    /// The local (source) address of each connection, as
+    /// [`Endpoint::local_address`](super::Endpoint::local_address): the
+    /// socket binds to it before it connects, for addresses of its family.
+    /// `None` (the default) lets the system choose.
+    pub fn local_address(mut self, address: impl Into<Option<std::net::IpAddr>>) -> Self {
+        self.tcp.local_address = address.into();
+        self
+    }
+
     /// Dials `target` over TCP.
     pub async fn dial(&self, target: &DialTarget) -> io::Result<rt::TcpStream> {
         let addresses = match target.addresses() {

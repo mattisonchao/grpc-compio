@@ -662,6 +662,32 @@ impl Endpoint {
         self
     }
 
+    /// The local (source) address of each connection: the socket binds to
+    /// `address`, with a port the system picks, before it connects. `None`
+    /// (the default) lets the system choose. As tonic's
+    /// `Endpoint::local_address`.
+    ///
+    /// The address applies to the target's addresses of its family only:
+    /// with an IPv4 local address, IPv6 addresses are dialed from the
+    /// system's choice of source, and the other way round. It binds the UDP
+    /// socket of an HTTP/3 connection too. A
+    /// [`connector`](Self::connector) dials as it likes, so it doesn't
+    /// apply there.
+    ///
+    /// ```
+    /// use std::net::{IpAddr, Ipv4Addr};
+    ///
+    /// use grpc_compio::client::Endpoint;
+    ///
+    /// let endpoint = Endpoint::from_static("http://10.0.0.7:50051")
+    ///     .local_address(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)));
+    /// # drop(endpoint);
+    /// ```
+    pub fn local_address(mut self, address: impl Into<Option<IpAddr>>) -> Self {
+        self.tcp.local_address = address.into();
+        self
+    }
+
     /// The TCP options set on each connection.
     pub(crate) fn tcp_options(&self) -> &TcpOptions {
         &self.tcp

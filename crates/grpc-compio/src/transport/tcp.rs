@@ -2,6 +2,7 @@
 //! (`ListenerOptions`, `Server`) and those a client dials (`Endpoint`,
 //! `TcpConnector`).
 
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 /// TCP keep-alive (`SO_KEEPALIVE`) on a connection: after `idle` without
@@ -32,6 +33,9 @@ pub(crate) struct TcpOptions {
     /// Writes of at least this many bytes go zero-copy (io_uring `SEND_ZC`);
     /// `None`, the default, sends every write the ordinary way.
     pub(crate) tx_zerocopy: Option<usize>,
+    /// The client's source address: a dialing socket binds to it (any
+    /// port) before it connects. Unused on a server.
+    pub(crate) local_address: Option<IpAddr>,
 }
 
 impl Default for TcpOptions {
@@ -42,6 +46,7 @@ impl Default for TcpOptions {
             keepalive_interval: None,
             keepalive_retries: None,
             tx_zerocopy: None,
+            local_address: None,
         }
     }
 }
@@ -72,6 +77,15 @@ impl TcpOptions {
         if let Some(keepalive) = &mut self.keepalive {
             keepalive.retries = retries;
         }
+    }
+
+    /// Where a socket dialing `peer` binds before it connects: the local
+    /// address, with any port, when it is of `peer`'s family. One of the
+    /// other family isn't used for `peer` (as tonic), so a dual-stack
+    /// target still reaches its addresses of the other family.
+    pub(crate) fn bind_address(&self, peer: SocketAddr) -> Option<SocketAddr> {
+        let local = self.local_address?;
+        (local.is_ipv4() == peer.is_ipv4()).then_some(SocketAddr::new(local, 0))
     }
 
     /// Sets the options on `socket`.
