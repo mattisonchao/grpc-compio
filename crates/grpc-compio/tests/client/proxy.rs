@@ -325,7 +325,7 @@ fn no_proxy_connects_directly() {
         let endpoint = Endpoint::from_shared(format!("http://{}", server.addr))
             .unwrap()
             .proxy(Proxy::new(&proxy.url()).unwrap())
-            .no_proxy();
+            .proxy(None);
         let client = Client::new(endpoint.connect_lazy());
         assert_eq!(add_one(&client, 1).await.unwrap(), 2);
         assert!(proxy.connects().is_empty());

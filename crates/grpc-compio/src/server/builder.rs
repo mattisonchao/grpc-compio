@@ -40,6 +40,7 @@ use crate::{Status, rt};
 /// How long a client has to start HTTP/2 on a new connection: grpc-go's
 /// `connectionTimeout`.
 const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
+const DEFAULT_KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How long a connection goes without reading anything before the server
 /// pings it, by default.
@@ -129,7 +130,7 @@ impl Default for Config {
             // As gRPC C++ and grpc-go: a ping after 2 h without reading, so a
             // client that vanished doesn't hold its connection forever.
             keepalive_interval: Some(DEFAULT_KEEPALIVE_INTERVAL),
-            keepalive_timeout: Duration::from_secs(20),
+            keepalive_timeout: DEFAULT_KEEPALIVE_TIMEOUT,
             tcp: TcpOptions::default(),
             keepalive_min_time: Some(DEFAULT_KEEPALIVE_MIN_TIME),
             keepalive_permit_without_stream: false,
@@ -286,24 +287,29 @@ impl Server {
     }
 
     /// A cap on every call's deadline, applied whether or not the client
-    /// sent one.
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.config.timeout = Some(timeout);
+    /// sent one. Default (and `None`): no cap.
+    pub fn timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.config.timeout = timeout.into();
         self
     }
 
     /// Pings a client after `interval` without reading anything from it,
     /// and closes the connection if the client doesn't answer within
     /// `http2_keepalive_timeout`. Default 2 hours, as gRPC C++ and grpc-go;
-    /// `None` turns the pings off.
+    /// `None` turns the pings off. The client's setting is
+    /// [`Endpoint::http2_keep_alive_interval`](crate::client::Endpoint::http2_keep_alive_interval).
+    #[doc(alias = "http2_keep_alive_interval")]
     pub fn http2_keepalive_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
         self.config.keepalive_interval = interval.into();
         self
     }
 
-    /// How long to wait for a keep-alive PING's answer. Default 20 s.
-    pub fn http2_keepalive_timeout(mut self, timeout: Duration) -> Self {
-        self.config.keepalive_timeout = timeout;
+    /// How long to wait for a keep-alive PING's answer. Default (and
+    /// `None`) 20 s. The client's setting is
+    /// [`Endpoint::keep_alive_timeout`](crate::client::Endpoint::keep_alive_timeout).
+    #[doc(alias = "keep_alive_timeout")]
+    pub fn http2_keepalive_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.config.keepalive_timeout = timeout.into().unwrap_or(DEFAULT_KEEPALIVE_TIMEOUT);
         self
     }
 
@@ -374,10 +380,12 @@ impl Server {
         self
     }
 
-    /// How long a new connection has to complete the HTTP/2 handshake.
-    /// Default 120 s, as grpc-go.
-    pub fn handshake_timeout(mut self, timeout: Duration) -> Self {
-        self.config.handshake_timeout = timeout;
+    /// How long a new connection has to complete the HTTP/2 handshake,
+    /// after TLS (which [`ServerTlsConfig::handshake_timeout`](crate::transport::ServerTlsConfig::handshake_timeout)
+    /// bounds).
+    /// Default (and `None`) 120 s, as grpc-go.
+    pub fn handshake_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.config.handshake_timeout = timeout.into().unwrap_or(DEFAULT_HANDSHAKE_TIMEOUT);
         self
     }
 
@@ -494,8 +502,10 @@ impl Server {
     /// no security on loopback TCP, as gRPC rates them. With
     /// [`tls_config`](Self::tls_config) as well, connections still use TLS
     /// and report it.
-    pub fn local_credentials(mut self) -> Self {
-        self.config.local_only = true;
+    ///
+    /// Off by default.
+    pub fn local_credentials(mut self, enabled: bool) -> Self {
+        self.config.local_only = enabled;
         self
     }
 

@@ -146,7 +146,7 @@ fn plaintext_is_reported_insecure() {
 fn local_credentials_over_loopback_tcp_have_no_security() {
     rt::test(|| async {
         let (listener, endpoint) = loopback().await;
-        let server = serve(listener, Server::builder().local_credentials());
+        let server = serve(listener, Server::builder().local_credentials(true));
         let reply = whoami(endpoint.connect_lazy()).await.unwrap();
         assert_eq!(reply.auth, "local/none");
         server.shutdown().await;
@@ -160,7 +160,7 @@ fn local_credentials_over_a_unix_socket_are_private() {
         let path = socket_path();
         let server = serve(
             Listener::bind_unix(&path).await.unwrap(),
-            Server::builder().local_credentials(),
+            Server::builder().local_credentials(true),
         );
         let endpoint = Endpoint::from_shared(format!("unix:{}", path.display())).unwrap();
         let reply = whoami(endpoint.connect_lazy()).await.unwrap();
@@ -173,7 +173,7 @@ fn local_credentials_over_a_unix_socket_are_private() {
 fn local_credentials_in_process_are_private() {
     rt::test(|| async {
         let (listener, endpoint) = Listener::in_process();
-        let server = serve(listener, Server::builder().local_credentials());
+        let server = serve(listener, Server::builder().local_credentials(true));
         let reply = whoami(endpoint.connect_lazy()).await.unwrap();
         assert_eq!(reply.auth, "local/privacy");
         server.shutdown().await;
@@ -194,7 +194,7 @@ fn local_credentials_refuse_a_remote_peer() {
         let addr = SocketAddr::new(SERVER, 50051);
         sim::spawn_on_host(SERVER, async move {
             let listener = Listener::bind(addr, ListenerOptions::new()).await.unwrap();
-            let mut server = Server::builder().local_credentials();
+            let mut server = Server::builder().local_credentials(true);
             let _ = server
                 .add_service(Whoami)
                 .serve_with_listener(listener, std::future::pending())
@@ -287,7 +287,7 @@ fn bearer_tokens_go_over_plaintext_when_allowed() {
 fn local_credentials_over_loopback_tcp_do_not_carry_secure_tokens() {
     rt::test(|| async {
         let (listener, endpoint) = loopback().await;
-        let server = serve(listener, Server::builder().local_credentials());
+        let server = serve(listener, Server::builder().local_credentials(true));
         let credentials =
             ChannelCredentials::local().call_credentials(BearerToken::new("secret").unwrap());
         let endpoint = endpoint.credentials(credentials).unwrap();
@@ -304,7 +304,7 @@ fn local_credentials_over_a_unix_socket_carry_secure_tokens() {
         let path = socket_path();
         let server = serve(
             Listener::bind_unix(&path).await.unwrap(),
-            Server::builder().local_credentials(),
+            Server::builder().local_credentials(true),
         );
         let credentials = ChannelCredentials::local()
             .call_credentials(BearerToken::new("secret").unwrap())

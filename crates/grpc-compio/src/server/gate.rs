@@ -236,7 +236,8 @@ impl Drain {
 
     /// Drains every connection admitted with it, now and any admitted
     /// later. Only the first call counts.
-    pub fn fire(&self, grace: Option<Duration>) {
+    pub fn fire(&self, grace: impl Into<Option<Duration>>) {
+        let grace = grace.into();
         if self.0.fired.get().is_some() {
             return;
         }

@@ -417,7 +417,7 @@ fn local_credentials_need_a_loopback_peer_on_custom_streams() {
         let (listener, acceptor) = Listener::external();
         let server = serve(
             listener,
-            Server::builder().local_credentials(),
+            Server::builder().local_credentials(true),
             Svc::default(),
         );
         let dial_as = |peer: Option<SocketAddr>| {

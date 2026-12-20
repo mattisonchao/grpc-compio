@@ -18,6 +18,8 @@ use crate::transport::header_limits::HeaderLimits;
 use crate::transport::tcp::TcpOptions;
 use crate::transport::{Error, TcpKeepalive};
 
+const DEFAULT_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// HTTP/2 keep-alive settings (gRFC A8).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct KeepAlive {
@@ -145,7 +147,7 @@ impl Endpoint {
             connect_timeout: None,
             timeout: None,
             keep_alive_interval: None,
-            keep_alive_timeout: Duration::from_secs(20),
+            keep_alive_timeout: DEFAULT_KEEP_ALIVE_TIMEOUT,
             keep_alive_while_idle: false,
             stream_window: 1024 * 1024,
             connection_window: 16 * 1024 * 1024,
@@ -397,8 +399,8 @@ impl Endpoint {
     ///     .health_check_service(config.health_check_service_name());
     /// # Ok::<(), grpc_compio::client::service_config::ServiceConfigError>(())
     /// ```
-    pub fn health_check_service<S: AsRef<str>>(mut self, service: Option<S>) -> Self {
-        self.health_check_service = service.map(|s| s.as_ref().into());
+    pub fn health_check_service<'a>(mut self, service: impl Into<Option<&'a str>>) -> Self {
+        self.health_check_service = service.into().map(Into::into);
         self
     }
 
@@ -414,34 +416,38 @@ impl Endpoint {
 
     /// How long each dial may take, whatever the backoff.
     ///
-    /// Unset (the default), as gRPC's connection backoff: each dial may
+    /// Unset (the default, or `None`), as gRPC's connection backoff: each dial may
     /// take the longer of 20 s and the wait the next failure would back off
     /// for ([`connect_backoff`](Self::connect_backoff)), so dials get longer
     /// as the backoff grows, up to its `max_delay` (120 s by default). Over
     /// TCP, one dial covers the Happy Eyeballs race of all the addresses.
-    pub fn connect_timeout(mut self, timeout: Duration) -> Self {
-        self.connect_timeout = Some(timeout);
+    pub fn connect_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.connect_timeout = timeout.into();
         self
     }
 
     /// A default deadline for every call, as tonic's. A shorter
-    /// `Request::set_timeout` wins.
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = Some(timeout);
+    /// `Request::set_timeout` wins. Default (and `None`): no deadline.
+    pub fn timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.timeout = timeout.into();
         self
     }
 
     /// Sends an HTTP/2 PING after `interval` without reading anything.
-    /// Default off.
-    pub fn http2_keep_alive_interval(mut self, interval: Duration) -> Self {
-        self.keep_alive_interval = Some(interval);
+    /// Default (and `None`): off. The server's setting is
+    /// [`Server::http2_keepalive_interval`](crate::server::Server::http2_keepalive_interval).
+    #[doc(alias = "http2_keepalive_interval")]
+    pub fn http2_keep_alive_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
+        self.keep_alive_interval = interval.into();
         self
     }
 
     /// How long to wait for a PING's answer before closing the connection.
-    /// Default 20 s.
-    pub fn keep_alive_timeout(mut self, timeout: Duration) -> Self {
-        self.keep_alive_timeout = timeout;
+    /// Default (and `None`) 20 s. The server's setting is
+    /// [`Server::http2_keepalive_timeout`](crate::server::Server::http2_keepalive_timeout).
+    #[doc(alias = "http2_keepalive_timeout")]
+    pub fn keep_alive_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.keep_alive_timeout = timeout.into().unwrap_or(DEFAULT_KEEP_ALIVE_TIMEOUT);
         self
     }
 
@@ -454,7 +460,7 @@ impl Endpoint {
     /// How many HTTP/2 connections a channel may open to one address when
     /// the server limits the streams of each, as `maxConnectionsPerSubchannel`
     /// does in gRPC's connection scaling (gRFC A105). Default 1; at most
-    /// [`MAX_CONNECTIONS_PER_ADDRESS`](Self::MAX_CONNECTIONS_PER_ADDRESS), and 0 counts as 1.
+    /// [`MAX_CONNECTIONS_PER_ADDRESS`](Self::MAX_CONNECTIONS_PER_ADDRESS); 0 and `None` count as 1.
     ///
     /// A call goes on the first connection with a stream to spare under the
     /// server's `SETTINGS_MAX_CONCURRENT_STREAMS`. When every one is at its
@@ -463,8 +469,11 @@ impl Endpoint {
     /// stream to end. Extra connections live on the channel's core, like the
     /// first one, and close when the channel does. In a balanced channel the
     /// limit applies to each address.
-    pub fn max_connections_per_address(mut self, max: usize) -> Self {
-        self.max_connections = max.clamp(1, Self::MAX_CONNECTIONS_PER_ADDRESS);
+    pub fn max_connections_per_address(mut self, max: impl Into<Option<usize>>) -> Self {
+        self.max_connections = max
+            .into()
+            .unwrap_or(1)
+            .clamp(1, Self::MAX_CONNECTIONS_PER_ADDRESS);
         self
     }
 
@@ -974,15 +983,14 @@ impl Endpoint {
     /// endpoint has it, and HTTP/2 through the tunnel. A channel whose
     /// resolver found the address asks for that address instead. HTTP/3,
     /// Unix socket and in-process endpoints never use a proxy.
-    pub fn proxy(mut self, proxy: super::Proxy) -> Self {
-        self.proxy = super::proxy::ProxySetting::Explicit(proxy);
-        self
-    }
-
-    /// Connects directly, never through a proxy, whatever the environment
-    /// says.
-    pub fn no_proxy(mut self) -> Self {
-        self.proxy = super::proxy::ProxySetting::Off;
+    ///
+    /// `None` connects directly, never through a proxy, whatever the
+    /// environment says.
+    pub fn proxy(mut self, proxy: impl Into<Option<super::Proxy>>) -> Self {
+        self.proxy = match proxy.into() {
+            Some(proxy) => super::proxy::ProxySetting::Explicit(proxy),
+            None => super::proxy::ProxySetting::Off,
+        };
         self
     }
 

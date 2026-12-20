@@ -378,7 +378,7 @@ fn a_client_that_sends_nothing_is_dropped_after_the_handshake_timeout() {
         let pki = pki.clone();
         async move {
             let timeout = Duration::from_millis(300);
-            let server = start_tls(tls_server(&pki).timeout(timeout)).await;
+            let server = start_tls(tls_server(&pki).handshake_timeout(timeout)).await;
             let started = rt::now();
             let mut tcp = rt::TcpStream::connect(server.addr).await.unwrap();
             let mut buf = [0u8; 16];
@@ -420,7 +420,8 @@ fn a_tls_server_refuses_plain_h2c() {
     rt::test(|| {
         let pki = pki.clone();
         async move {
-            let server = start_tls(tls_server(&pki).timeout(Duration::from_millis(300))).await;
+            let server =
+                start_tls(tls_server(&pki).handshake_timeout(Duration::from_millis(300))).await;
             let mut tcp = rt::TcpStream::connect(server.addr).await.unwrap();
             tcp.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
                 .await

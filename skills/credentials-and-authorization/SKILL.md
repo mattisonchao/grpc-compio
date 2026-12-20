@@ -65,7 +65,7 @@ Credentials run in the order added, and their metadata is merged.
 | `AuthType::Local`, `NoSecurity` | loopback TCP |
 | `AuthType::Insecure`, `NoSecurity` | plaintext |
 
-`Server::builder().local_credentials()` closes every connection that isn't local as soon as it is accepted.
+`Server::builder().local_credentials(true)` closes every connection that isn't local as soon as it is accepted.
 
 ## Reloading certificates
 

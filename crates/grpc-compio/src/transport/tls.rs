@@ -232,7 +232,7 @@ impl ServerTlsConfig {
     /// handshake must still settle on gRPC's protocol, or the connection is
     /// refused. Peer certificates and the connection's security level are
     /// reported as with the other settings, and
-    /// [`timeout`](Self::timeout) still applies.
+    /// [`handshake_timeout`](Self::handshake_timeout) still applies.
     ///
     /// It replaces [`identity`](Self::identity),
     /// [`client_ca_root`](Self::client_ca_root),
@@ -287,9 +287,12 @@ impl ServerTlsConfig {
         self
     }
 
-    /// How long a client has to finish the TLS handshake. Default 10 s.
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = Some(timeout);
+    /// How long a client has to finish the TLS handshake. Default (and
+    /// `None`) 10 s. It runs first; the HTTP/2 handshake that follows has
+    /// its own limit,
+    /// [`Server::handshake_timeout`](crate::server::Server::handshake_timeout).
+    pub fn handshake_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
+        self.timeout = timeout.into();
         self
     }
 
