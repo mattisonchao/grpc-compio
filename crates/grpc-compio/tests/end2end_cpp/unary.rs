@@ -102,20 +102,20 @@ fn one_message_then(seen: &Seen, response: Option<Bytes>, status: Status, max: u
         let response = response.clone();
         let status = status.clone();
         async move {
-            call.requests.set_max_message_size(max);
-            let message = match call.requests.next().await {
+            call.requests.set_max_decoding_message_size(max);
+            let message = match call.requests.message().await {
                 Ok(Some(m)) => m,
                 Ok(None) => return guard.finish(Status::internal("no message")),
                 Err(status) => return guard.finish(status),
             };
             seen.push(message);
-            match call.requests.next().await {
+            match call.requests.message().await {
                 Ok(None) => {}
                 Ok(Some(_)) => return guard.finish(Status::internal("two messages")),
                 Err(status) => return guard.finish(status),
             }
             if let Some(response) = response
-                && let Err(status) = call.responses.send(response).await
+                && let Err(status) = call.responses.send_message(response).await
             {
                 return guard.finish(status);
             }

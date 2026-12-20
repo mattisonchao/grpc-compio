@@ -731,16 +731,19 @@ impl Service for Interop {
                 if accepts_gzip {
                     headers.insert("grpc-encoding", http::HeaderValue::from_static("gzip"));
                 }
-                call.responses.set_metadata(headers);
+                call.responses
+                    .set_metadata(grpc_compio::metadata::MetadataMap::from_headers(headers));
                 for p in req.response_parameters {
                     let m = StreamingOutputCallResponse {
                         payload: payload(p.size as usize),
                     }
                     .encode_to_vec();
                     let sent = if accepts_gzip && p.compressed.is_some_and(|c| c.value) {
-                        call.responses.send_compressed(gzip(&m).into()).await
+                        call.responses
+                            .send_compressed_message(gzip(&m).into())
+                            .await
                     } else {
-                        call.responses.send(m.into()).await
+                        call.responses.send_message(m.into()).await
                     };
                     if let Err(status) = sent {
                         return status;

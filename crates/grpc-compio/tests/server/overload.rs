@@ -27,9 +27,9 @@ use grpc_compio::{Code, Request, Status, rt};
 /// Echoes the request.
 fn echo() -> common::script::Script {
     script(|mut call: Call| async move {
-        match call.requests.next().await {
+        match call.requests.message().await {
             Ok(Some(message)) => {
-                let _ = call.responses.send(message).await;
+                let _ = call.responses.send_message(message).await;
                 Status::ok("")
             }
             Ok(None) => Status::ok(""),
@@ -131,9 +131,9 @@ fn counted_echo() -> (common::script::Script, Rc<Cell<usize>>) {
     let service = script(move |mut call: Call| {
         count.set(count.get() + 1);
         async move {
-            match call.requests.next().await {
+            match call.requests.message().await {
                 Ok(Some(message)) => {
-                    let _ = call.responses.send(message).await;
+                    let _ = call.responses.send_message(message).await;
                     Status::ok("")
                 }
                 Ok(None) => Status::ok(""),
@@ -591,9 +591,9 @@ fn slow_echo() -> common::script::Script {
         if call.path().ends_with("/Slow") {
             rt::sleep(200 * MS).await;
         }
-        match call.requests.next().await {
+        match call.requests.message().await {
             Ok(Some(message)) => {
-                let _ = call.responses.send(message).await;
+                let _ = call.responses.send_message(message).await;
                 Status::ok("")
             }
             Ok(None) => Status::ok(""),

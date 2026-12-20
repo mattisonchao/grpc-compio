@@ -665,9 +665,9 @@ async fn send(
 ) -> Result<(), Status> {
     let bytes = message.encode_to_vec();
     if compressed {
-        call.responses.send_compressed(gzip(&bytes)).await
+        call.responses.send_compressed_message(gzip(&bytes)).await
     } else {
-        call.responses.send(bytes.into()).await
+        call.responses.send_message(bytes.into()).await
     }
 }
 
@@ -696,7 +696,9 @@ async fn raw_unary(mut call: Call, rpc_behavior: &RpcBehavior) -> Status {
         }
         let compress = accepts_gzip && req.response_compressed.is_some_and(|c| c.value);
         call.responses
-            .set_metadata(response_headers(&metadata, compress));
+            .set_metadata(grpc_compio::metadata::MetadataMap::from_headers(
+                response_headers(&metadata, compress),
+            ));
         let response = SimpleResponse {
             payload: Some(payload(req.response_size)),
             ..Default::default()
@@ -713,14 +715,16 @@ async fn raw_streaming_input(mut call: Call) -> Status {
         start_raw(&mut call)?;
         let metadata = MetadataMap::from_headers(call.headers().clone());
         let mut size = 0;
-        while let Some(bytes) = call.requests.next().await? {
+        while let Some(bytes) = call.requests.message().await? {
             let compressed = call.requests.is_last_message_compressed();
             let req: StreamingInputCallRequest = decode(bytes)?;
             check_compressed(req.expect_compressed.as_ref(), compressed)?;
             size += req.payload.map_or(0, |p| p.body.len()) as i32;
         }
         call.responses
-            .set_metadata(response_headers(&metadata, false));
+            .set_metadata(grpc_compio::metadata::MetadataMap::from_headers(
+                response_headers(&metadata, false),
+            ));
         let response = StreamingInputCallResponse {
             aggregated_payload_size: size,
         };
@@ -744,7 +748,9 @@ async fn raw_streaming_output(mut call: Call) -> Status {
                 .iter()
                 .any(|p| p.compressed.as_ref().is_some_and(|c| c.value));
         call.responses
-            .set_metadata(response_headers(&metadata, compressing));
+            .set_metadata(grpc_compio::metadata::MetadataMap::from_headers(
+                response_headers(&metadata, compressing),
+            ));
         for params in &req.response_parameters {
             pause(params).await;
             let compress = compressing && params.compressed.as_ref().is_some_and(|c| c.value);

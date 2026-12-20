@@ -551,7 +551,7 @@ impl Service for Flags {
         call.requests.set_encoding(Some(CompressionEncoding::Gzip));
         let mut seen = Vec::new();
         loop {
-            match call.requests.next().await {
+            match call.requests.message().await {
                 Ok(Some(m)) => {
                     let flag = u8::from(call.requests.is_last_message_compressed());
                     seen.push(format!("{}:{flag}", Msg::decode(m).unwrap().text));
@@ -562,7 +562,7 @@ impl Service for Flags {
         }
         match call
             .responses
-            .send(msg(&seen.join(",")).encode_to_vec().into())
+            .send_message(msg(&seen.join(",")).encode_to_vec().into())
             .await
         {
             Ok(()) => Status::ok(""),

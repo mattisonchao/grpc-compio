@@ -128,12 +128,12 @@ fn read_send_hold(seen: &Seen) -> Script {
         let guard = seen.start(&call);
         let seen = seen.clone();
         async move {
-            match call.requests.next().await {
+            match call.requests.message().await {
                 Ok(Some(message)) => seen.push(message),
                 Ok(None) => return guard.finish(Status::internal("no message")),
                 Err(status) => return guard.finish(status),
             }
-            if let Err(status) = call.responses.send(random(1024, 11)).await {
+            if let Err(status) = call.responses.send_message(random(1024, 11)).await {
                 return guard.finish(status);
             }
             forever().await;
@@ -275,8 +275,12 @@ fn cpp_max_message_length_on_client_on_request() {
 fn cpp_max_message_length_on_client_on_response() {
     rt::test(|| async {
         let service = script(|mut call| async move {
-            let _ = call.requests.next().await;
-            match call.responses.send(Bytes::from(vec![b'a'; MAX + 1])).await {
+            let _ = call.requests.message().await;
+            match call
+                .responses
+                .send_message(Bytes::from(vec![b'a'; MAX + 1]))
+                .await
+            {
                 Ok(()) => Status::ok("xyz"),
                 Err(status) => status,
             }
@@ -418,13 +422,13 @@ fn response_messages_larger_than_the_window() {
     rt::test(|| async {
         const LEN: usize = 300 * 1024;
         let service = script(|mut call| async move {
-            let _ = call.requests.next().await;
+            let _ = call.requests.message().await;
             for i in 0..3u8 {
                 let blob = Blob {
                     data: Bytes::from(vec![i; LEN]),
                 };
                 let encoded = Bytes::from(prost::Message::encode_to_vec(&blob));
-                if let Err(status) = call.responses.send(encoded).await {
+                if let Err(status) = call.responses.send_message(encoded).await {
                     return status;
                 }
             }

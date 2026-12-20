@@ -24,5 +24,6 @@ mod redirect;
 mod restart;
 mod server_streaming;
 mod server_unary;
+mod stream_verbs;
 mod tap;
 mod trailers;

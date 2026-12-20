@@ -72,9 +72,9 @@ fn echo(counts: &Counts) -> common::script::Script {
         let handled = handled.clone();
         async move {
             handled.fetch_add(1, Ordering::SeqCst);
-            match call.requests.next().await {
+            match call.requests.message().await {
                 Ok(Some(message)) => {
-                    let _ = call.responses.send(message).await;
+                    let _ = call.responses.send_message(message).await;
                     Status::ok("")
                 }
                 Ok(None) => Status::ok(""),

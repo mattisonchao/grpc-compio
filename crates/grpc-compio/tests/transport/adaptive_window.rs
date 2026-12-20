@@ -25,7 +25,7 @@ fn reads_all(seen: &Seen) -> Script {
         let guard = seen.start(&call);
         async move {
             loop {
-                match call.requests.next().await {
+                match call.requests.message().await {
                     Ok(Some(_)) => {}
                     Ok(None) => return guard.finish(Status::ok("")),
                     Err(status) => return guard.finish(status),

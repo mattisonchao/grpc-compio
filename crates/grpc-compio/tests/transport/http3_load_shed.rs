@@ -35,9 +35,9 @@ fn counted_echo() -> (Script, Rc<Cell<usize>>) {
     let service = script(move |mut call: Call| {
         count.set(count.get() + 1);
         async move {
-            match call.requests.next().await {
+            match call.requests.message().await {
                 Ok(Some(message)) => {
-                    let _ = call.responses.send(message).await;
+                    let _ = call.responses.send_message(message).await;
                     Status::ok("")
                 }
                 Ok(None) => Status::ok(""),

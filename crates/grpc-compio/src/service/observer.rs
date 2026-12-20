@@ -173,7 +173,7 @@ pub trait CallSpan: 'static {
     /// serialized bytes, before compression, without the gRPC prefix.
     /// Called right before [`on_message_sent`](CallSpan::on_message_sent),
     /// except for a message the handler compressed itself
-    /// ([`Responses::send_compressed`](crate::server::Responses::send_compressed)),
+    /// ([`Responses::send_compressed_message`](crate::server::Responses::send_compressed_message)),
     /// whose plain bytes the server never sees.
     fn on_response_message(&self, message: &[u8]) {
         let _ = message;

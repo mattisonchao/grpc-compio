@@ -26,7 +26,7 @@ impl Requests {
     /// limit, a compressed one that the call has no encoding for (see
     /// [`set_encoding`](Requests::set_encoding)) or that doesn't
     /// decompress, or one cut short by the end of the request.
-    pub async fn next(&mut self) -> Result<Option<Bytes>, Status> {
+    pub async fn message(&mut self) -> Result<Option<Bytes>, Status> {
         poll_fn(|cx| self.call.poll_next(cx)).await
     }
 
@@ -45,13 +45,13 @@ impl Requests {
         &mut self,
         decode: impl FnOnce(Bytes) -> Result<T, Status>,
     ) -> Result<T, Status> {
-        let Some(message) = self.next().await? else {
+        let Some(message) = self.message().await? else {
             return Err(self.call.fail(Status::internal(
                 "no request message, where the method takes one",
             )));
         };
         let message = decode(message).map_err(|status| self.call.fail(status))?;
-        match self.next().await? {
+        match self.message().await? {
             None => Ok(message),
             Some(_) => Err(self.call.fail(Status::internal(
                 "more than one request message, where the method takes one",
@@ -61,7 +61,7 @@ impl Requests {
 
     /// Sets the largest request message accepted, before the first read. A
     /// compressed message is held to it once decompressed too.
-    pub fn set_max_message_size(&mut self, len: usize) {
+    pub fn set_max_decoding_message_size(&mut self, len: usize) {
         self.call.set_max_message_len(len);
     }
 
@@ -73,7 +73,7 @@ impl Requests {
         self.call.set_encoding(encoding);
     }
 
-    /// Whether the last message [`next`](Requests::next) (or
+    /// Whether the last message [`message`](Requests::message) (or
     /// [`single`](Requests::single)) gave arrived compressed, with the
     /// compressed flag set, before it was decompressed. For servers that
     /// must check how a client sent a message, as gRPC's compression

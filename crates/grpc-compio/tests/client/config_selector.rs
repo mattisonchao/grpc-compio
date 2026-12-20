@@ -60,10 +60,11 @@ async fn serve(seen: &Seen) -> Running {
                 };
                 let mut headers = http::HeaderMap::new();
                 headers.insert("x-reply", "yes".parse().unwrap());
-                call.responses.set_metadata(headers);
-                let _ = call.requests.next().await;
+                call.responses
+                    .set_metadata(grpc_compio::metadata::MetadataMap::from_headers(headers));
+                let _ = call.requests.message().await;
                 let reply = framed_msg(&Blob { data: vec![1; len] });
-                let _ = call.responses.send(reply.slice(5..)).await;
+                let _ = call.responses.send_message(reply.slice(5..)).await;
                 Status::ok("")
             }
         }),

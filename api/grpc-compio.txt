@@ -2458,18 +2458,19 @@ impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::is_last_message_compressed(&self) -> bool
-pub async fn grpc_compio::server::Requests::next(&mut self) -> core::result::Result<core::option::Option<bytes::bytes::Bytes>, grpc_compio::Status>
+pub async fn grpc_compio::server::Requests::message(&mut self) -> core::result::Result<core::option::Option<bytes::bytes::Bytes>, grpc_compio::Status>
 pub fn grpc_compio::server::Requests::set_encoding(&mut self, core::option::Option<grpc_compio::codec::CompressionEncoding>)
-pub fn grpc_compio::server::Requests::set_max_message_size(&mut self, usize)
+pub fn grpc_compio::server::Requests::set_max_decoding_message_size(&mut self, usize)
 pub async fn grpc_compio::server::Requests::single(&mut self) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status>
 impl core::fmt::Debug for grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Responses
 impl grpc_compio::server::Responses
-pub async fn grpc_compio::server::Responses::send(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
-pub async fn grpc_compio::server::Responses::send_compressed(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
+pub async fn grpc_compio::server::Responses::send_compressed_message(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
 pub fn grpc_compio::server::Responses::send_headers(&mut self)
-pub fn grpc_compio::server::Responses::set_metadata(&mut self, http::header::map::HeaderMap)
+pub async fn grpc_compio::server::Responses::send_last_message(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
+pub async fn grpc_compio::server::Responses::send_message(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
+pub fn grpc_compio::server::Responses::set_metadata(&mut self, grpc_compio::metadata::MetadataMap)
 impl core::fmt::Debug for grpc_compio::server::Responses
 pub fn grpc_compio::server::Responses::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Router
@@ -2889,18 +2890,19 @@ impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::is_last_message_compressed(&self) -> bool
-pub async fn grpc_compio::server::Requests::next(&mut self) -> core::result::Result<core::option::Option<bytes::bytes::Bytes>, grpc_compio::Status>
+pub async fn grpc_compio::server::Requests::message(&mut self) -> core::result::Result<core::option::Option<bytes::bytes::Bytes>, grpc_compio::Status>
 pub fn grpc_compio::server::Requests::set_encoding(&mut self, core::option::Option<grpc_compio::codec::CompressionEncoding>)
-pub fn grpc_compio::server::Requests::set_max_message_size(&mut self, usize)
+pub fn grpc_compio::server::Requests::set_max_decoding_message_size(&mut self, usize)
 pub async fn grpc_compio::server::Requests::single(&mut self) -> core::result::Result<bytes::bytes::Bytes, grpc_compio::Status>
 impl core::fmt::Debug for grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Responses
 impl grpc_compio::server::Responses
-pub async fn grpc_compio::server::Responses::send(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
-pub async fn grpc_compio::server::Responses::send_compressed(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
+pub async fn grpc_compio::server::Responses::send_compressed_message(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
 pub fn grpc_compio::server::Responses::send_headers(&mut self)
-pub fn grpc_compio::server::Responses::set_metadata(&mut self, http::header::map::HeaderMap)
+pub async fn grpc_compio::server::Responses::send_last_message(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
+pub async fn grpc_compio::server::Responses::send_message(&mut self, bytes::bytes::Bytes) -> core::result::Result<(), grpc_compio::Status>
+pub fn grpc_compio::server::Responses::set_metadata(&mut self, grpc_compio::metadata::MetadataMap)
 impl core::fmt::Debug for grpc_compio::server::Responses
 pub fn grpc_compio::server::Responses::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Router

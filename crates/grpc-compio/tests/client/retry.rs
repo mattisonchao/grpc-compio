@@ -103,7 +103,7 @@ async fn handle(
         attempts.borrow_mut()[n].finished = true;
         return Status::unavailable("after the headers");
     }
-    while let Ok(Some(message)) = call.requests.next().await {
+    while let Ok(Some(message)) = call.requests.message().await {
         attempts.borrow_mut()[n].messages.push(message);
     }
     attempts.borrow_mut()[n].finished = true;
@@ -112,7 +112,7 @@ async fn handle(
             let reply = framed_msg(&Blob {
                 data: vec![n as u8],
             });
-            let _ = call.responses.send(reply.slice(5..)).await;
+            let _ = call.responses.send_message(reply.slice(5..)).await;
             Status::ok("")
         }
         Answer::Fail(code) => Status::new(code, format!("attempt {n}")),

@@ -37,7 +37,7 @@ pub(crate) const HANDLER_PANICKED: &str = "Unexpected error in RPC handling";
 /// is logged and never reaches the connection or the core.
 ///
 /// Messages a caller compressed itself
-/// ([`Responses::send_compressed`](crate::server::Responses::send_compressed),
+/// ([`Responses::send_compressed_message`](crate::server::Responses::send_compressed_message),
 /// [`ClientStream::send_compressed_message`](crate::client::ClientStream::send_compressed_message))
 /// don't pass `on_response` or `on_request`: their plain bytes are never
 /// known.

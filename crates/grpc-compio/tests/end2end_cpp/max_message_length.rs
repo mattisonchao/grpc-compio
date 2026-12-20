@@ -29,9 +29,9 @@ fn limited(seen: &Seen) -> Script {
         let guard = seen.start(&call);
         let seen = seen.clone();
         async move {
-            call.requests.set_max_message_size(MAX);
+            call.requests.set_max_decoding_message_size(MAX);
             loop {
-                match call.requests.next().await {
+                match call.requests.message().await {
                     Ok(Some(message)) => seen.push(message),
                     Ok(None) => return guard.finish(Status::ok("")),
                     Err(status) => return guard.finish(status),

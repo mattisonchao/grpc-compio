@@ -23,7 +23,7 @@ fn reads_all(seen: &Seen) -> Script {
         let seen = seen.clone();
         async move {
             loop {
-                match call.requests.next().await {
+                match call.requests.message().await {
                     Ok(Some(message)) => seen.push(message),
                     Ok(None) => return guard.finish(Status::ok("")),
                     Err(status) => return guard.finish(status),

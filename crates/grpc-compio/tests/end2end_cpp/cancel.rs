@@ -68,17 +68,17 @@ fn read_send_hold(seen: &Seen, go: Option<Trigger>) -> Script {
         let seen = seen.clone();
         let go = go.clone();
         async move {
-            match call.requests.next().await {
+            match call.requests.message().await {
                 Ok(Some(message)) => seen.push(message),
                 Ok(None) => return guard.finish(Status::internal("no message")),
                 Err(status) => return guard.finish(status),
             }
-            if let Err(status) = call.responses.send(random(1024, 11)).await {
+            if let Err(status) = call.responses.send_message(random(1024, 11)).await {
                 return guard.finish(status);
             }
             if let Some(go) = go {
                 go.wait().await;
-                if let Err(status) = call.responses.send(random(1024, 12)).await {
+                if let Err(status) = call.responses.send_message(random(1024, 12)).await {
                     return guard.finish(status);
                 }
             }
@@ -208,7 +208,7 @@ fn never_answers(seen: &Seen) -> Script {
         let seen = seen.clone();
         async move {
             loop {
-                match call.requests.next().await {
+                match call.requests.message().await {
                     Ok(Some(message)) => seen.push(message),
                     Ok(None) => break,
                     Err(status) => return guard.finish(status),

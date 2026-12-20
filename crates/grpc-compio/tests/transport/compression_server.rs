@@ -161,7 +161,7 @@ impl Service for Zip {
                 call.requests.set_encoding(encoding);
                 let mut flags = String::new();
                 loop {
-                    match call.requests.next().await {
+                    match call.requests.message().await {
                         Ok(Some(_)) => flags.push(if call.requests.is_last_message_compressed() {
                             '1'
                         } else {
@@ -173,7 +173,7 @@ impl Service for Zip {
                 }
                 match call
                     .responses
-                    .send(msg(&flags).encode_to_vec().into())
+                    .send_message(msg(&flags).encode_to_vec().into())
                     .await
                 {
                     Ok(()) => Status::ok(""),

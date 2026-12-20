@@ -44,7 +44,10 @@ impl Call {
             requests: Requests {
                 call: state.clone(),
             },
-            responses: Responses { call: state },
+            responses: Responses {
+                call: state,
+                ended: false,
+            },
         }
     }
 

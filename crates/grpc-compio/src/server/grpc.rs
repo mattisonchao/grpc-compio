@@ -196,7 +196,7 @@ impl<C: Codec> Grpc<C> {
             self.accept_compression_encodings,
         )?;
         call.requests
-            .set_max_message_size(self.max_decoding_message_size);
+            .set_max_decoding_message_size(self.max_decoding_message_size);
         call.requests.set_encoding(request_encoding);
         Ok(CompressionEncoding::from_accept_encoding_header(
             call.headers(),
@@ -254,8 +254,9 @@ impl<C: Codec> Grpc<C> {
     ) -> Status {
         let (metadata, message, mut extensions) = response.into_parts();
         let trailers = take_trailers(&mut extensions);
-        call.responses
-            .set_metadata(self.response_headers(metadata, encoding));
+        call.responses.set_metadata(MetadataMap::from_headers(
+            self.response_headers(metadata, encoding),
+        ));
         let compress = encoding.filter(|_| !compression_disabled(&extensions));
         let mut encoder = self.codec.encoder();
         if let Err(status) = self
@@ -284,8 +285,9 @@ impl<C: Codec> Grpc<C> {
     {
         let (metadata, stream, mut extensions) = response.into_parts();
         let trailers = take_trailers(&mut extensions);
-        call.responses
-            .set_metadata(self.response_headers(metadata, encoding));
+        call.responses.set_metadata(MetadataMap::from_headers(
+            self.response_headers(metadata, encoding),
+        ));
         // Headers go out now, as tonic does: a client may wait for them
         // before it sends its first message.
         call.responses.send_headers();
@@ -328,7 +330,7 @@ impl<C: Codec> Grpc<C> {
     ) -> Result<(), Status> {
         let bytes = encode_message_in(encoder, message, self.max_encoding_message_size, buf)?;
         match compress_with {
-            None => call.responses.send(bytes).await,
+            None => call.responses.send_message(bytes).await,
             Some(encoding) => call.responses.send_compressing(bytes, encoding).await,
         }
     }

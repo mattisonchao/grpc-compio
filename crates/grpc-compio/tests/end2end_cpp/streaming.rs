@@ -33,7 +33,7 @@ async fn client_streaming(messages: usize) {
             let seen = seen.clone();
             async move {
                 for _ in 0..messages {
-                    match call.requests.next().await {
+                    match call.requests.message().await {
                         Ok(Some(message)) => seen.push(message),
                         Ok(None) => return guard.finish(Status::internal("too few")),
                         Err(status) => return guard.finish(status),
@@ -101,7 +101,9 @@ async fn server_streaming(messages: usize) {
             let guard = seen.start(&call);
             async move {
                 for _ in 0..messages {
-                    if let Err(status) = call.responses.send(Bytes::from_static(HELLO)).await {
+                    if let Err(status) =
+                        call.responses.send_message(Bytes::from_static(HELLO)).await
+                    {
                         return guard.finish(status);
                     }
                 }
@@ -160,12 +162,12 @@ async fn ping_pong(messages: usize) {
             let response_slice = response_slice.clone();
             async move {
                 loop {
-                    match call.requests.next().await {
+                    match call.requests.message().await {
                         Ok(Some(message)) => seen.push(message),
                         Ok(None) => return guard.finish(Status::unimplemented("xyz")),
                         Err(status) => return guard.finish(status),
                     }
-                    if let Err(status) = call.responses.send(response_slice.clone()).await {
+                    if let Err(status) = call.responses.send_message(response_slice.clone()).await {
                         return guard.finish(status);
                     }
                 }
@@ -233,7 +235,11 @@ async fn streaming_error_response(read: usize) {
             let guard = seen.start(&call);
             async move {
                 for message in [&b"hello"[..], b"world"] {
-                    if let Err(status) = call.responses.send(Bytes::from_static(message)).await {
+                    if let Err(status) = call
+                        .responses
+                        .send_message(Bytes::from_static(message))
+                        .await
+                    {
                         return guard.finish(status);
                     }
                 }

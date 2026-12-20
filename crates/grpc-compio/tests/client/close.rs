@@ -31,7 +31,10 @@ async fn holding(seen: &Seen) -> Running {
         async move {
             if call.path() == path("Head") {
                 call.responses.send_headers();
-                let _ = call.responses.send(Bytes::from_static(b"first")).await;
+                let _ = call
+                    .responses
+                    .send_message(Bytes::from_static(b"first"))
+                    .await;
             }
             forever().await;
             guard.finish(Status::internal("unreachable"))

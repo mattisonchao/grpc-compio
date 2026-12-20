@@ -37,8 +37,8 @@ fn replying(seen: &Seen, reply: Reply) -> Script {
                 Ok(message) => seen.push(message),
                 Err(status) => return guard.finish(status),
             }
-            call.responses.set_metadata(reply.initial.into_headers());
-            if let Err(status) = call.responses.send(reply.message).await {
+            call.responses.set_metadata(reply.initial);
+            if let Err(status) = call.responses.send_message(reply.message).await {
                 return guard.finish(status);
             }
             guard.finish(reply.status)
@@ -197,8 +197,9 @@ fn large_initial_metadata(size: usize) -> Script {
         async move {
             let mut headers = HeaderMap::new();
             headers.insert("key", value.parse().unwrap());
-            call.responses.set_metadata(headers);
-            match call.requests.next().await {
+            call.responses
+                .set_metadata(grpc_compio::metadata::MetadataMap::from_headers(headers));
+            match call.requests.message().await {
                 Ok(None) => Status::ok(""),
                 Ok(Some(_)) => Status::internal("a message"),
                 Err(status) => status,
