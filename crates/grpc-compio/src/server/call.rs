@@ -201,6 +201,8 @@ pub(crate) struct CallState<S: ServerStream> {
     hooks: Hooks,
     /// The response-header hooks ran.
     headers_hooked: bool,
+    /// The status the call ended with, for a hook attached after.
+    ended: Option<Status>,
 }
 
 impl<S: ServerStream> CallState<S> {
@@ -228,6 +230,7 @@ impl<S: ServerStream> CallState<S> {
             trace: None,
             hooks: Hooks::default(),
             headers_hooked: false,
+            ended: None,
         }
     }
 
@@ -247,7 +250,16 @@ impl<S: ServerStream> CallState<S> {
     }
 
     /// Has `hook` see the call from now on, after the hooks attached before.
+    /// On a call that has ended, only its `on_end` runs, at once, with the
+    /// call's status.
     pub(crate) fn add_hook(&mut self, hook: Box<dyn crate::service::CallHook>) {
+        if let Some(status) = &self.ended {
+            let mut late = Hooks::default();
+            late.push(hook);
+            // Nothing more goes out: a change made here has no effect.
+            late.end(&mut status.clone());
+            return;
+        }
         self.hooks.push(hook);
     }
 
@@ -534,11 +546,46 @@ impl<S: ServerStream> CallState<S> {
         }
     }
 
-    /// The call ends with `status` before its status could go out (the
-    /// client is gone): its hooks and span end with it.
-    fn end_early(&mut self, mut status: Status) {
-        self.hooks.end(&mut status);
+    /// The call ends `status`, CANCELLED, with nothing more going out (the
+    /// client is gone): its hooks, span and observer end with it.
+    fn end_unsent(&mut self, status: Status) {
+        // A change a hook makes here has no effect.
+        self.hooks.end(&mut status.clone());
         self.end_trace(&status);
+        if let Some(observed) = self.observed.take() {
+            observed.end_cancelled(&status);
+        }
+        self.ended = Some(status);
+    }
+
+    /// The client is gone before the status could go out, though no reset
+    /// was seen yet.
+    fn end_early(&mut self) {
+        self.end_unsent(Status::cancelled("the client is gone"));
+    }
+
+    /// `status`, or the one that goes out instead when the header block
+    /// carrying it would be too big for the client.
+    fn fit(&self, status: Status) -> Status {
+        let limit = self.stream.peer_header_limit();
+        if limit.is_none() {
+            return status;
+        }
+        let mut block = HeaderMap::new();
+        put_status(&status, &mut block);
+        let (size, what) = if self.outbound.head == Head::Sent {
+            (header_limits::headers_size(&block), "response trailers")
+        } else {
+            let content_type = self.outbound.content_type.as_bytes();
+            let size = header_limits::response_size(&self.outbound.metadata)
+                + header_limits::field_size(CONTENT_TYPE.as_str(), content_type)
+                + header_limits::headers_size(&block);
+            (size, "response metadata")
+        };
+        match header_limits::check_peer_limit(size, limit, what) {
+            Ok(()) => status,
+            Err(too_big) => too_big,
+        }
     }
 
     /// Ends the call: what is queued goes out, then the status, in trailers
@@ -559,16 +606,7 @@ impl<S: ServerStream> CallState<S> {
                 Status::deadline_exceeded("deadline exceeded")
             }
             Outcome::Gone => {
-                let status = Status::cancelled("the client reset the call");
-                // Nothing more goes out: a change made here has no effect.
-                self.hooks.end(&mut status.clone());
-                if let Some(trace) = &mut self.trace {
-                    trace.end(&status);
-                }
-                if let Some(observed) = self.observed.take() {
-                    observed.end_cancelled(&status);
-                }
-                return;
+                return self.end_unsent(Status::cancelled("the client reset the call"));
             }
         };
         let needs_head = match self.outbound.head {
@@ -586,17 +624,20 @@ impl<S: ServerStream> CallState<S> {
                 // The headers are too big for the client: the call ends
                 // Trailers-Only, with why.
                 (Head::Refused, Some(failed)) => status = failed.clone(),
-                _ => return self.end_early(status),
+                _ => return self.end_early(),
             }
         }
         // h2 holds data beyond the window until it opens: at most the
         // outbox's limit plus one message.
         while let Some(piece) = self.outbound.outbox.pop() {
             if self.stream.send_data(piece).is_err() {
-                return self.end_early(status);
+                return self.end_early();
             }
         }
-        // The hooks have the last word on the status that goes out.
+        // The hooks see the status that goes out, and have the last word on
+        // it: one too big for the client is replaced first, and again if a
+        // hook made it too big.
+        status = self.fit(status);
         self.hooks.end(&mut status);
         let limit = self.stream.peer_header_limit();
         let (end, status) = if self.outbound.head == Head::Sent {
@@ -637,6 +678,7 @@ impl<S: ServerStream> CallState<S> {
         // A client gone by now has nothing more to hear.
         let _ = end;
         self.end_trace(&status);
+        self.ended = Some(status.clone());
         if let Some(observed) = self.observed.take() {
             observed.end(&status);
         }
@@ -735,3 +777,6 @@ fn wake_other(slot: &mut Option<Waker>, cx: &Context<'_>) {
         waker.wake();
     }
 }
+
+#[cfg(test)]
+mod tests;

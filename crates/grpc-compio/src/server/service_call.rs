@@ -103,7 +103,9 @@ impl Call {
 
     /// Has `hook` see this call's messages, response headers and end from
     /// now on, after the hooks attached before it: see
-    /// [`CallHook`](crate::service::CallHook).
+    /// [`CallHook`](crate::service::CallHook). On a call that has ended
+    /// already, only [`on_end`](crate::service::CallHook::on_end) runs, at
+    /// once, with the call's status (a change has no effect then).
     pub fn hook(&mut self, hook: impl crate::service::CallHook) {
         self.requests.call.add_hook(Box::new(hook));
     }
