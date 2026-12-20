@@ -44,7 +44,7 @@ body:
     id: repro
     attributes:
       label: How to reproduce
-      description: The smallest code or steps that show it. A failing simulator seed (`GRPC_COMPIO_SIM_SEED=<n>`) helps a lot. If the peer is another gRPC implementation, name it and its version.
+      description: The smallest code or steps that show it. A failing compio-sim seed (`COMPIO_SIM_SEED=<n>`) helps a lot. If the peer is another gRPC implementation, name it and its version.
       render: rust
     validations:
       required: true
