@@ -14,7 +14,6 @@ use std::time::Duration;
 use grpc_compio::client::Endpoint;
 use grpc_compio::server::{Call, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
-use grpc_compio::transport::TcpKeepalive;
 use grpc_compio::{Status, rt};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -162,12 +161,6 @@ fn client_local_addr(server: SocketAddr) -> Option<SocketAddr> {
     None
 }
 
-fn keepalive() -> TcpKeepalive {
-    TcpKeepalive::new(Duration::from_secs(21))
-        .interval(Duration::from_secs(7))
-        .retries(5)
-}
-
 #[test]
 fn accepted_connections_have_nodelay_and_no_keepalive_by_default() {
     rt::test(|| async {
@@ -185,7 +178,14 @@ fn accepted_connections_have_nodelay_and_no_keepalive_by_default() {
 #[test]
 fn accepted_connections_take_the_listener_options() {
     rt::test(|| async {
-        let options = accepted_with(ListenerOptions::new().tcp_keepalive(Some(keepalive()))).await;
+        // tonic's three setters, in any order.
+        let options = accepted_with(
+            ListenerOptions::new()
+                .tcp_keepalive_interval(Duration::from_secs(7))
+                .tcp_keepalive_retries(5)
+                .tcp_keepalive(Duration::from_secs(21)),
+        )
+        .await;
         assert_eq!(
             options,
             Options {

@@ -2422,7 +2422,9 @@ impl grpc_compio::server::ListenerOptions
 pub fn grpc_compio::server::ListenerOptions::configure(self, impl core::ops::function::FnOnce(&socket2::socket::Socket) -> core::io::error::Result<()> + 'static) -> Self
 pub fn grpc_compio::server::ListenerOptions::new() -> Self
 pub fn grpc_compio::server::ListenerOptions::reuse_port(self, bool) -> Self
-pub fn grpc_compio::server::ListenerOptions::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::server::ListenerOptions::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::ListenerOptions::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::ListenerOptions::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::ListenerOptions::tcp_nodelay(self, bool) -> Self
 impl core::default::Default for grpc_compio::server::ListenerOptions
 pub fn grpc_compio::server::ListenerOptions::default() -> Self
@@ -2856,7 +2858,9 @@ impl grpc_compio::server::ListenerOptions
 pub fn grpc_compio::server::ListenerOptions::configure(self, impl core::ops::function::FnOnce(&socket2::socket::Socket) -> core::io::error::Result<()> + 'static) -> Self
 pub fn grpc_compio::server::ListenerOptions::new() -> Self
 pub fn grpc_compio::server::ListenerOptions::reuse_port(self, bool) -> Self
-pub fn grpc_compio::server::ListenerOptions::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::server::ListenerOptions::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::ListenerOptions::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::ListenerOptions::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::ListenerOptions::tcp_nodelay(self, bool) -> Self
 impl core::default::Default for grpc_compio::server::ListenerOptions
 pub fn grpc_compio::server::ListenerOptions::default() -> Self
@@ -3302,20 +3306,6 @@ pub fn grpc_compio::transport::SubjectAltNames::default() -> Self
 impl core::fmt::Debug for grpc_compio::transport::SubjectAltNames
 pub fn grpc_compio::transport::SubjectAltNames::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio::transport::SubjectAltNames
-pub struct grpc_compio::transport::TcpKeepalive
-impl grpc_compio::transport::TcpKeepalive
-pub fn grpc_compio::transport::TcpKeepalive::interval(self, core::time::Duration) -> Self
-pub fn grpc_compio::transport::TcpKeepalive::new(core::time::Duration) -> Self
-pub fn grpc_compio::transport::TcpKeepalive::retries(self, u32) -> Self
-impl core::clone::Clone for grpc_compio::transport::TcpKeepalive
-pub fn grpc_compio::transport::TcpKeepalive::clone(&self) -> Self
-impl core::cmp::Eq for grpc_compio::transport::TcpKeepalive
-impl core::cmp::PartialEq for grpc_compio::transport::TcpKeepalive
-pub fn grpc_compio::transport::TcpKeepalive::eq(&self, &Self) -> bool
-impl core::fmt::Debug for grpc_compio::transport::TcpKeepalive
-pub fn grpc_compio::transport::TcpKeepalive::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for grpc_compio::transport::TcpKeepalive
-impl core::marker::StructuralPartialEq for grpc_compio::transport::TcpKeepalive
 pub struct grpc_compio::transport::TransportSecurity
 impl grpc_compio::transport::TransportSecurity
 pub fn grpc_compio::transport::TransportSecurity::new(grpc_compio::transport::ClientTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>

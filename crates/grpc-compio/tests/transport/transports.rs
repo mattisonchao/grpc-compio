@@ -15,7 +15,7 @@ use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
-use grpc_compio::transport::{Error, TcpKeepalive};
+use grpc_compio::transport::Error;
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -374,12 +374,11 @@ fn unix_idle_connection_is_closed() {
 #[test]
 fn tcp_options_on_both_ends_change_no_call() {
     rt::test(|| async {
-        let keepalive = TcpKeepalive::new(Duration::from_secs(15))
-            .interval(Duration::from_secs(15))
-            .retries(9);
         let options = ListenerOptions::new()
             .tcp_nodelay(false)
-            .tcp_keepalive(Some(keepalive));
+            .tcp_keepalive(Duration::from_secs(15))
+            .tcp_keepalive_interval(Duration::from_secs(15))
+            .tcp_keepalive_retries(9);
         let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), options)
             .await
             .unwrap();

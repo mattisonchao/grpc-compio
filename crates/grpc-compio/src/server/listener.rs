@@ -7,6 +7,7 @@ use std::io;
 use std::net::SocketAddr;
 #[cfg(unix)]
 use std::path::Path;
+use std::time::Duration;
 
 use futures_core::Stream;
 
@@ -16,7 +17,6 @@ use super::incoming::{Accepted, BoxIncoming, ExternalAcceptor};
 use crate::client::Endpoint;
 use crate::request::ConnectInfo;
 use crate::rt;
-use crate::transport::TcpKeepalive;
 use crate::transport::tcp::TcpOptions;
 
 /// The backlog of a listening socket: large, as Go's is, so bursts of
@@ -67,23 +67,46 @@ impl ListenerOptions {
         self
     }
 
-    /// Sets TCP keep-alive on each accepted connection (off by default), so
-    /// the server finds clients that vanished without a word, a killed node
-    /// or a network partition, even on idle connections. See
-    /// [`TcpKeepalive`].
+    /// Sets TCP keep-alive on each accepted connection (off by default, as
+    /// in tonic and gRPC C++), so the server finds clients that vanished
+    /// without a word, a killed node or a network partition, even on idle
+    /// connections and without HTTP/2 PINGs.
+    ///
+    /// `idle` is the time without traffic before the first probe
+    /// (`TCP_KEEPIDLE`; whole seconds on most systems); `None` turns
+    /// keep-alive off. The interval and retry count, set with
+    /// [`tcp_keepalive_interval`](Self::tcp_keepalive_interval) and
+    /// [`tcp_keepalive_retries`](Self::tcp_keepalive_retries), keep the
+    /// operating system's values when unset.
     ///
     /// ```
     /// # use std::time::Duration;
     /// # use grpc_compio::server::ListenerOptions;
-    /// # use grpc_compio::transport::TcpKeepalive;
-    /// let options = ListenerOptions::new().tcp_keepalive(Some(
-    ///     TcpKeepalive::new(Duration::from_secs(15))
-    ///         .interval(Duration::from_secs(15))
-    ///         .retries(9),
-    /// ));
+    /// // Probe after 15 s idle, every 15 s, and give up after 9 probes, as
+    /// // grpc-go's server does.
+    /// let options = ListenerOptions::new()
+    ///     .tcp_keepalive(Duration::from_secs(15))
+    ///     .tcp_keepalive_interval(Duration::from_secs(15))
+    ///     .tcp_keepalive_retries(9);
     /// ```
-    pub fn tcp_keepalive(mut self, keepalive: Option<TcpKeepalive>) -> Self {
-        self.tcp.keepalive = keepalive;
+    pub fn tcp_keepalive(mut self, idle: impl Into<Option<Duration>>) -> Self {
+        self.tcp.set_keepalive_time(idle.into());
+        self
+    }
+
+    /// The time between TCP keep-alive probes (`TCP_KEEPINTVL`), once
+    /// [`tcp_keepalive`](Self::tcp_keepalive) turns it on. `None` keeps the
+    /// operating system's value.
+    pub fn tcp_keepalive_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
+        self.tcp.set_keepalive_interval(interval.into());
+        self
+    }
+
+    /// How many unanswered TCP keep-alive probes drop the connection
+    /// (`TCP_KEEPCNT`), once [`tcp_keepalive`](Self::tcp_keepalive) turns it
+    /// on. `None` keeps the operating system's value.
+    pub fn tcp_keepalive_retries(mut self, retries: impl Into<Option<u32>>) -> Self {
+        self.tcp.set_keepalive_retries(retries.into());
         self
     }
 

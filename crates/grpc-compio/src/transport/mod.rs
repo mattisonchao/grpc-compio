@@ -33,7 +33,6 @@ pub use rustls;
 /// returns them.
 #[cfg(feature = "tls")]
 pub use rustls::pki_types::CertificateDer;
-pub use tcp::TcpKeepalive;
 #[cfg(feature = "tls")]
 pub use tls::{
     Certificate, CertificateProvider, CertificateStore, Identity, KeyMaterial, PemFileWatcher,
