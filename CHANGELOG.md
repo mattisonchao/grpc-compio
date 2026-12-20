@@ -2,17 +2,230 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
-## [0.9.0] - Unreleased
+## [0.9.0] - 2026-12-21
 
 ### Highlights
 
-<!-- Hand-written: what this release is about. -->
+grpc-compio 0.9 closes the gaps with gRPC C++ and tonic: new companion crates, the C++ settings tonic users and C++ users reach for, and observability that follows the gRFCs. Bug fixes for 0.9.x come as patch releases from the `release/0.9` branch, while `main` moves on to 0.10.
+
+- **New crates:** grpc-compio-types (typed rich error details, as tonic-types), grpc-compio-web (grpc-web and HTTP/1.1 for browsers, without a proxy), grpc-compio-google (Google credentials: application default, service account, Compute Engine, STS and external account with workload and workforce identity federation, and regional access boundaries), grpc-compio-alts (ALTS) and grpc-compio-grpclb (grpclb with balancers from DNS SRV records).
+- **Security:** the aws-lc-rs TLS provider (`tls-aws-lc`) with post-quantum key exchange (gRFC A120), certificate revocation lists and SPIFFE bundle maps (A69, A87), per-call credentials, xDS control planes over TLS (A65), SNI and SAN validation for xDS (A101), authorization audit logging (A59), and transport handshakers other than TLS.
+- **Observability:** OpenTelemetry tracing (A72) with propagation and a cross-language interop test; call and binary logs as `tracing` events; subchannel, outlier detection, TLS and TCP metrics (A94, A91, A118, A80); non-per-call metrics (A79), custom labels (A108) and labels from the pick (A66).
+- **Client and server settings from gRPC C++ and tonic:** graceful shutdown with a deadline, deadline and cancellation propagation, client source address, Happy Eyeballs delay, client concurrency and rate limits, per-call compression and levels, TCP user timeout (A18), HTTP/2 rapid-reset limits, keep-alive PING limits, user agent suffix, `:scheme` override, host-scoped services, Unix peer credentials, abstract Unix sockets and vsock, and DNS names looked up as gRPC C++ does on c-ares (search list, `ndots`, the hosts file).
+- **xDS:** data error handling (A88), HTTP CONNECT (A86), the composite filter (A103), the GCP authentication filter (A83), weighted shuffling for pick_first (A113), WRR utilization from named metrics (A114), ORCA metrics in load reports as each cluster asks (A85), GrpcService validation (A102) and admin services with CSDS.
+- **HTTP/3 and io_uring:** 0-RTT for safe calls, connection migration, QUIC idle timeout and congestion control; zero-copy sends and less memory per idle connection.
+- **For tonic users:** a [migration guide](skills/migrating-from-tonic/SKILL.md) with complete examples, `server::Routes`, and `use_rc_self` for `use_arc_self`.
+- **Simulation:** a gRPC simulation layer over compio-sim (clusters of nodes, RPC and transport fault sites, virtual-time checks, linearizability histories and stress workloads) for simulated tests.
+- **Project:** cargo-semver-checks, cargo-deny and cargo-audit, and a docs.rs build run in CI; every library crate is held to 100% line and 97% region coverage in CI; end-to-end scenarios and chaos workloads run on compio-sim; h2spec --strict runs in CI; this changelog is drafted from the milestone; and [STABILITY.md](STABILITY.md) sets out the road to 1.0.
 
 ### Upgrading
 
-<!-- Hand-written: what users change, with before and after. -->
+Most code builds unchanged. The changes that need edits:
+
+- **xDS watchers** (#79): `WatchUpdate::DoesNotExist` is gone. A missing resource is `WatchUpdate::Error` with `Code::NotFound`, and `WatchUpdate::AmbientError` reports an error while the resource stays in use.
+- **Call logs and binary logs** (#117): `CallLog::new(config)` and `BinaryLog::new(filter)` take no sink. Entries are `tracing` events: install a subscriber (`tracing_subscriber::fmt().json()`, `tracing-appender`, or `opentelemetry-appender-tracing`) instead of a `Sink`.
+- **Load balancing** (#87, #43): `lb::Update` is `#[non_exhaustive]`, so build it with `Update::new(endpoints, config)`. `DnsResolver` is a `NameResolver`. `LoadReport` is `Clone`, no longer `Copy`.
+- **Metrics** (#43): `metrics::registry()` returns a `Vec`; the xDS client gauges are callback gauges; `grpc.lb.wrr.*` metrics have a second optional label.
+- **New enum variants** (#69, #89): `Resolution` (`UnixAbstract`, `Vsock`) and `AuthType` (`Alts`) are `#[non_exhaustive]`, so a `match` on them needs a wildcard arm.
+- **TLS and a handshaker together** (#89): setting both on one endpoint or server is now `Error::Config`.
+- **compio-sim 0.4:** crates that test under `--cfg compio_sim` move to compio-sim 0.4 (compio-dst `=0.19.2-dst.3`). A pinned seed may replay differently from 0.3. The compio-sim-only test helpers (`rt::TcpListener::bind_reusable` and the hidden compio-socket serve methods) are gone: bind a std or socket2 socket and use `Listener::bind` (#41).
+- **xDS load stats** (#130): `LocalityStats` and `ClusterStats` gain the ORCA metric fields and are no longer `Eq`.
+- **Behavior that follows gRPC C++ now:** servers set `TCP_USER_TIMEOUT` while keep-alive is on (#34), client keep-alive stops after two PINGs without data (#90), channelz traces are capped at 4096 bytes (#94), HTTP/2 errors without a mapping of their own are `INTERNAL` (#145), malformed requests are answered after a random pause of 100 ms to 1 s (#148), `dns://<server>/host` targets use the system's search list, `ndots` and hosts file (#128), and HTTP/3 calls see the client's current address after a migration (#105). With xDS: no SNI when the cluster gives none (#81), `tls` listed before `insecure` in a bootstrap now wins (#44), `stdout_logger` audit loggers run (#38), and load reports carry only the ORCA metrics a cluster names in `lrs_report_endpoint_metrics` (#130; `GRPC_EXPERIMENTAL_XDS_ORCA_LRS_PROPAGATION=false` restores the old behavior). Two servers on one `Core` fail with `Error::Config` (#25).
+
+The [v0.9.0 release](https://github.com/mattisonchao/grpc-compio/releases/tag/v0.9.0) gives each change in full, with before and after.
+
+<!-- PLACEHOLDER: Fixed lines for #188, #189, #190 and #194 (HTTP/3 on port 0 retries when the UDP twin is taken). Rerun `just release-notes 0.9.0` once they close; it lists them. -->
 
 <!-- BEGIN GENERATED by scripts/release/notes.sh 0.9.0; edits between the markers are overwritten -->
+
+### Fixed
+
+- Channel ignores methodConfig from a resolver's service config (#131; 3884e4cd)
+- rls: in-flight lookups are evicted from a full cache, so concurrent lookups thrash (#140; 2c6b59b2)
+- Client maps :status when a non-200 HEADERS that isn't end-of-stream carries grpc-status (#144; 0ea23294)
+- From<h2::Error> maps unlisted reasons to INTERNAL, as in gRPC C++ (#145; 1cebe84a)
+- h2spec --strict: 5 stream-error cases fail against the server (#148; cefdc25e)
+- client: HTTP/3 to a name whose first address is unreachable never tries the next one (#154; 64e72130)
+- HTTP/3 server: a RESET_STREAM queued behind unread data may go unseen while the handler is stalled (#165; 62b65190)
+- Channel: a resolver update that changes only the service config or config selector never reaches calls (#168; 5dd0aa58)
+- sim-e2e: chaos KV scenarios fall below the progress floor on seeds 239 and 985 (#172; bd15313e)
+- HTTP/3 0-RTT with tls-aws-lc: a reconnect from the same client address stalls the server's h3 setup (#175; bd703619)
+- Client: CoreAwareChannel::shutdown closes steered channels in HashMap order (nondeterministic) (#176; c14f729f)
+- fix: a failed reconnect leaves a draining connection's calls running (d0970967)
+- fix: the socket and tx_zerocopy accessors exist on compio-sim too (428c3ea1)
+- fix: a burst of small messages no longer closes the h2 connection (7599d97c)
+- fix: a graceful stop no longer waits on connections that never handshook (f5112b7f)
+- fix: HTTP/1 sniffing no longer lingers on a connection it never served (1b762da5)
+- fix: a client that sent only the preface no longer holds a graceful stop (cff600b3)
+
+### Added and improved
+
+- Client observers and binary logs: the peer address after the pick (#23; 1361f7de)
+- Steered calls: no metadata clone for the fallback (#24; d8c82b56)
+- Two servers sharing one Core: fail with Config or support it (#25; c3ca0df5)
+- Interop: grpc-go, grpc-java and grpc-js clients against a steered server (#26; ef472b4b)
+- compio-sim: test HTTP/3 steering once the reuseport program is simulated (#27; d09c70d9, b7a3e3b7)
+- File-size budget for source files (pending decision) (#29; 954bc71b, a440c024, 667d1996, 9e313fd4, 0a4a3be4, 2d74c05f, 5b7ef656, 0853525a, 4d44bde6, c4205e53, 6d6f8369, 1cd664f6, 5e06061a, 9be283a9, a6c7867a, 26b97fb4, 5f31cc60, 351a0c3e, 50e9b68f, 45679037, d018f446, 0827b38b, 8decf458, de53db5e, 459b86d6, 27d81c0c, 1496f5c1, 991a623b, b8c78656, 5fab6758, 8f4d4851, 7155b61c, 7904cdb8, 78b5f88a, 2d113f5c, 1edb665c, 86a739de, 49d4105f, 48fbdabc, e6cbfeb1, 06f71617, f657186e, 1294bb5a, 36073829)
+- Graceful shutdown with a deadline: cancel calls still running (#30; 14a0718b)
+- Typed rich error details (google.rpc.Status) (#31; 559e6faa, 7b914dc8)
+- TLS: an aws-lc-rs provider (FIPS, post-quantum key exchange) (#32; bbf56f74)
+- Propagate the deadline and cancellation from a server call to child calls (#33; 94c128b7)
+- TCP user timeout (gRFC A18) (#34; fe253bf1, 17cc43ee, abdf85e3)
+- Endpoint::local_address: choose the client's source address (#35; 68b18c06)
+- Per-call credentials (#36; 1e8f102e)
+- HTTP/2 rapid-reset limits on server and client (#37; d8cc2886)
+- Authorization audit logging (gRFC A59) (#38; 702eea10, 349f37d4, f675f8cc)
+- Distributed tracing: A72 spans in tracing, propagation and OTel bridge in grpc-compio-otel (#42; b3f1e35c, f47afbf5)
+- Remaining metrics: A94, A91, A89, A114, A108, A79 callback gauges (#43; 3c126875, d80eca0b, d6a18844, 706eb0d6, 40848039)
+- xDS bootstrap: TLS channel credentials (gRFC A65) (#44; 3be10c8a)
+- TLS: CRLs (gRFC A69) and SPIFFE bundle verification (gRFC A87) (#45; 0e05c0fb)
+- cargo-semver-checks in CI and releases (#56; a40439a0, e3b3d86d)
+- Per-call compression algorithm and compression levels (#64; 6817c608)
+- Happy Eyeballs: a configurable connection-attempt delay (#65; 1cae065c)
+- Client concurrency_limit and rate_limit (#66; 034e1691)
+- Client: assume_http2, a TLS handshake timeout, Endpoint getters (#67; bb0071d2)
+- Unix sockets: the peer's credentials (peer_cred) (#68; e79589e6)
+- unix-abstract: and vsock: targets (#69; 9cbeff32)
+- tonic porting helpers: Routes and use_arc_self (#70; ef7197c8)
+- Release automation: changelog and notes from issues (#71; 672105e9)
+- Google credentials as a companion crate (#76; 03beda13, 58e6a31f, 23914012, 4b3e2088)
+- xDS: GCP authentication filter (gRFC A83) (#77; 175ab41e, ad465b6e)
+- xDS: HTTP CONNECT through a proxy (gRFC A86) (#78; 3e9f56b6, c5618066)
+- xDS: data error handling (gRFC A88) (#79; f9cb84e4)
+- xDS: SNI and server name verification (gRFC A101) (#81; 4815d749)
+- xDS: GrpcService config (gRFC A102) (#82; be739a04)
+- xDS: composite filter (gRFC A103) (#83; 279d3891, 7c785680)
+- xDS: weighted shuffle of endpoints (gRFC A113) (#84; 07da6261)
+- grpc-web and HTTP/1.1 as a companion crate (#85; 3e83fc8e, 75d6994a, d4f11b1e, 4e0ff693, 4b9116cb)
+- SRV records and grpclb (gRFCs A5, A26) (#87; efee1d7d, b456d323, d4125988, bd6a7214, c9970b5e, 885d4bd3, 7603391f, 53665337)
+- ALTS credentials (#89; 232fecdf, f2fba7e7, 516381a1, fac28525, 41734ec5, dbfcdc4a, cf46db13, dbc3b694, 815bbcbf)
+- Client max_pings_without_data (#90; f2014268)
+- User-agent: custom suffix and suppression (#91; 121e46e7)
+- :scheme override (#92; a722e6a6)
+- Channelz: configurable trace size (#94; dc66e2cd)
+- Host-scoped service registration (#95; 6b488803)
+- TLS telemetry (gRFC A118) (#97; aaf7e10a)
+- TCP telemetry (gRFC A80) (#99; d8e663a4, d9cd213d)
+- HTTP/3: 0-RTT resumption, safe methods only (#104; f6ab78fd)
+- HTTP/3: QUIC connection migration (#105; 334feb0b)
+- HTTP/3: QUIC tuning settings (#106; 3730d8a1)
+- io_uring: zero-copy send (SEND_ZC) (#108; b104fbc7)
+- io_uring: provided buffer pools for reads (#110; 4edd753b)
+- Admin services: one call that includes CSDS (#111; ef90e97b)
+- Logs via tracing: call logs and binary-log data as tracing events, with backend recipes (#117; c78402a5, cfdb3d93)
+- Sim layer: simulated cluster harness (#120; 65414485, fb8159ce)
+- Sim layer: deterministic RPC-level fault injection (#121; 22a281f8)
+- Sim layer: virtual-time test helpers (#122; 33ffd775)
+- Sim layer: RPC history recorder for linearizability checks (#123; 2e57964f)
+- Sim layer: streaming stress workloads (#124; 452693d7)
+- Sim layer: fake resolver and xDS control plane that change endpoints mid-run (#125; 55bba454)
+- DNS client: resolv.conf search domains, ndots and the hosts file for A/AAAA (as c-ares) (#128; 7162e3ab)
+- xDS: LRS custom metrics changes (gRFC A85) (#130; 4c66640a)
+- Google credentials: external_account (workload identity federation) (#132; 4cbfb9b9)
+
+### Documentation
+
+- Track every gRFC and its implementations, with a scheduled check (#53; 917a2c8d)
+- tonic migration guide and complete examples, run in CI (#61; d5d49f3a, caa26587)
+- Roadmap to 1.0: the criteria (#62)
+- SECURITY.md: supported versions and the advisory process (#73)
+- Issue templates: replay command and versions for simulator failures (#74)
+- CONTRIBUTING: the 0.9 processes (coverage, file size, fuzzing, semver) (#75; 3bc27e0f, cf1e79c4, 8f583d0e, fb850d0d, f928dcfb)
+- Performance tuning guide (#102; 9df0f826)
+- Check the claimed platforms against CI (#103; cbf34fbd, 94903733)
+- docs: a malformed grpc-status is INTERNAL, as in gRPC C++ (cite the source) (#141)
+- docs: RST_STREAM FLOW_CONTROL_ERROR is INTERNAL, as in gRPC C++ and the spec (#142)
+- docs: how a client reads a non-200 :status (compatibility notes) (#143)
+- docs: an endpoint id can repeat in a policy update, once per path (000d9787)
+
+### Testing
+
+- 100% code test coverage (tracking) (#46; c1496c54, d87562b9, 90c0d90f, e5d57e59, dee8881b, f4134c20, 331bd4fa, 33ed3a19, c282416a, b08c906e, b9698355, d52fd3b3, 5137a46b, 84098e2d, 996d5a72, 1f78ee32, 39b25e8a, bdabcb8a, 1850cda4, a134cc11, b122f940, 5927c4f6, 447d9366, 31951a8f, 0d7d44f1, 7bfc2d35, 30db3970, 1c2f0789, d8b14eec, f2ca1e6a, 4f86b83c, db8863d4, 91b4704f, 47c1ac99, 1a512b2d, b1bf93df, d3b06179, 4f5bd233, f3f3a708, bc1cd7be, 0bd8d4a8, a5138ae5, bc573b91, 199c5e73, 817fe81c, 12cc690e, 1c8f1f69, 2e4e0377, 4cf9bcdf, 1b7e41da, 2df358cd, 916fc886, 8d59778b, 05412ceb, 3d4e594e, 232fc926, 1cc840b2, c9206d74, 51fb938b, 23b2c9b2, 6f640b72, 8a1b64a9, 35f21515, 376232aa, 17359d3d, 8589d174, 55c4da8e, d6e494b8, 7cf6bf8c, 8a09715a, a94fb792, 9097b85d, d905e97d, 0cafba79, 48963795, b2e18363, a18cd41d, ca8cf4e0, 98609ddf, 2a346d24, 0376459c, ef376315, ff054bc8, 54e16b95, 6d2e751d, f566cd10, 5ebf02b7, ab74d66f, 97c0e12c, d0a08a49, 354a7f1d, 7baea409, 96b7160c, 8461cd31, 9444231d, da1edf3d, f82b123f, a1e55ce1, ff68b5fe, 86e22dc5, 81743540, 5aa4af90, 82cca0e6, e3abe01d, 0b08702f, aee305d5, 481d82da, 600a756b, 1d2dc26e, 80d09347, 8ce612e6, 44c4fb82)
+- Mature end-to-end testing (tracking) (#47)
+- E2E: multi-process tests with real binaries over real sockets (#48; 7e6a9401)
+- E2E: run interop automatically on main (or nightly) (#49; dbb5d17f)
+- E2E: fault and chaos scenarios on compio-sim (#50; 37bd799b, ad4f5b18)
+- E2E: nightly soak job (#51; cb8f3115)
+- E2E: build and run every example in CI (#52; 9512304d)
+- Fuzzing: parsers of untrusted input, run nightly (#54; db5a30a6, 3a5e5c01, 52d94091, 8a87ffba)
+- Miri and sanitizers (ASan, TSan) (#55; 9dfda757, 947afe5b)
+- Benchmarks with regression tracking (vs tonic and gRPC C++) (#58; 91c5d786)
+- Downstream canary: build and test a downstream project nightly against main (#59; d2c4026f)
+- CI: build the docs as docs.rs does (#72; c59f5f2d)
+- HTTP/3: interop against more implementations (#107; 6c4dce6d, 657428b7)
+- Simulate enough (tracking) (#112)
+- Sim e2e scenarios crate; unit and integration tests run on real compio only (#113; 57c1f49f, 23acfce6, bc010403, d6923977, 52d7bda1, 401986ec)
+- Simulation: buggify sites on failure paths (#115; 04c0472d, f8f42926)
+- Simulation: a report in CI (#116; 4210b02e)
+- Interop: cross-language trace propagation test (Go, Java, C++) (#118; 9cce9fe8)
+- Flaky test: xds client::tests::reconnects_back_off_until_a_response (real-clock upper bound) (#137; 2f847f58)
+- Flaky test: balance::connectivity_of_a_channel_to_one_endpoint (freed port re-bound by another test) (#138; 47927fd1)
+- Flaky test: otel queued_calls_the_client_cancels_are_counted (#139)
+- Flaky tests: server overload tests rely on timed windows under load (#147; f69dac16)
+- Flaky test: redirect::layers_run_once_on_the_core_a_call_is_handed_to (#153; ad4ca238)
+- Sim e2e scenarios crate: grpc-compio-sim-e2e (#159; f806050b)
+- CI: sim runs only the sim e2e crate; one workspace sim build check (#160; c430e398)
+- Tests: unit and integration tests run on real compio only (#161; bf3c8164, d810adf8, faf07886)
+- Audit: library behavior must not fork under compio_sim (#162; 13870f33, 7162a69b, ab692bc2, 12c42010, e21bde48, 8ed53b6e)
+- CI: parallel seeds with COMPIO_SIM_JOBS once compio-sim#31 is fixed (#163; e9c2e859)
+- Flaky tests under load: dns_records::tcp_failures_are_errors, http3_discovery::udp_blocked_falls_back_to_h2_and_backs_off (#167; a37cb430)
+- Flaky tests under load: draining silent HTTP/3 client, failed_dials_back_off, closing_the_channel_cancels_its_calls, steering_idle first-per-core (#174; 87e2ac4f)
+- flaky: waiting_calls_still_run_during_a_graceful_shutdown (overload tests) (#177; 3003a339)
+- flaky: rt::detached_task_keeps_running under load (#179; 7655446a)
+- flaky: grpc-compio log-capture tests see no events (tracing-core interest race) (#182; d2221997)
+- check: fail on .rs files no module declaration reaches (#186; b1bd9edc)
+- tests: overload tests wait on the server, not on timed windows (594c3503)
+- tests: steering_limit names a connection by its core and port, not the port alone (25df3300)
+- tests: outlier detection sweeps every 1 s and the tests wait up to 60 s (c853b800)
+- tests: the per-core HTTP/3 port-0 test runs only where the probe does (523f9502)
+- tests: the keep-alive timing test lifts the pings limit; the scheme TLS test needs tls (c2a1f5d4)
+- tests: the TCP metrics test runs only where TCP_INFO exists (8e133b6b)
+- tests: the TCP metrics helper is gated with its test (bbb99335)
+- tests: ignore the stress partition scenario until it ends its streams (d3701271)
+- tests: the local-address tests use 127.0.0.1 where loopback has no other address (c705433d)
+- tests: a burst of small response messages keeps the client connection (b9e63142)
+- tests: cover the xDS code that landed for 0.9 (4e47d44a)
+- tests: build cleanly in every CI config (a8f07198)
+- tests: the disabled-span tests hide any global subscriber (dbe9fd9a)
+- tests: the polling and single-side feature builds compile cleanly (b0e092c3)
+- tests: the polling and server-only builds compile cleanly (884bcad4)
+- tests: the trace tests' Everything subscriber only with the client feature (cb2b5027)
+- tests: xDS channels to TLS servers with odd configs (e15a5a58)
+- tests: tests that stop and start a server keep their port (91251337)
+
+### Dependencies
+
+- cargo-deny and cargo-audit in CI (#57; 61844e3c, 8d14b407)
+- deps: compio-sim 0.3.2 (2822a033)
+- deps: compio-sim 0.4 on compio-dst 0.19.2-dst.3 (f6a5ed97)
+
+### Other
+
+- Google credentials: regional access boundary (x-allowed-locations), as gRPC C++ (#149; fcc6242d)
+- Keep downstream project names out of the repository (#150; da017728)
+- TCP_INFO metrics under compio-sim; un-gate the A80 test (#166; 52499a5d)
+- build: workspace declares grpc-compio-google as a dependency nothing uses (#180; 440ab002)
+- ci: api-snapshot finds the pinned nightly without rustup and never truncates api/ (61e7b3da)
+- build: compio-sim 0.3.1 (3963cd27)
+- build: version 0.9.0 on main (7e03f4e9)
+- test(transport): h2_limits servers outlast connections that end early (d05c42b1)
+- refactor: drop the sim-only socket paths compio-sim 0.3 makes unneeded (18d1b256)
+- xds: cluster drops fail wait-for-ready calls too (e94c632f)
+- xds: one parser for C++ experiment guards (7933de77)
+- ci: just ci-lite, every configuration CI builds, before every push (16935d3c)
+- logging: tests recompute callsite interest under the capture (a1a30638)
+- logging: tests keep a second dispatcher alive (bb247189)
+- alts: is_running_on_google_cloud is public (aa85d5c8)
+- build: fmt and fmt-check use the stable toolchain's rustfmt (444b356e)
+- rt: split TCP out of real.rs (#29) (cfdc46e4)
+- server: split per_core.rs (#29) (24c1ba70)
+- transport: split tls.rs (#29) (3304279e)
+- Revert "client: Endpoint::get_tcp_user_timeout reads back the TCP user timeout" (9a7b7030)
+- Revert "transport: TCP_USER_TIMEOUT (gRFC A18) on Endpoint, Server, ListenerOptions and TcpConnector" (ae4144d4)
+- sim-e2e: the debug-only steering ignore names its tracking issue (bf1ac86c)
+- build: no target directory is tracked or packaged (4fd5ff51)
+- build: published crates carry their LICENSE, and no test key material (5a22b914)
+
 <!-- END GENERATED -->
 
 ## [0.8.1] - 2026-12-20
