@@ -78,6 +78,8 @@ jobs:
           tool: just@1.40.0
       - uses: Swatinem/rust-cache@v2
       - run: just fmt-check
+      - run: just module-files
+        if: runner.os == 'Linux'
       - run: just lint-default
       - run: just doc
       - run: just test-default

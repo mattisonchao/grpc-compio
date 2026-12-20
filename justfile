@@ -45,6 +45,10 @@ style:
         cargo +nightly fmt --all --check -- --config-path style/rustfmt.toml; \
     else echo "style: install a nightly toolchain to check the nightly-only rustfmt options"; fi
 
+# Check that lib.rs and mod.rs hold declarations only (style/api.md); no build.
+module-files:
+    scripts/dev/module-files.sh
+
 # Lint with the default features only.
 lint-default:
     cargo clippy --workspace --all-targets -- -D warnings
@@ -127,7 +131,7 @@ api-check: api-snapshot
     fi
 
 # Everything a change must pass before it lands.
-check: fmt-check lint test features-check sim-lint sim-test doc
+check: fmt-check module-files lint test features-check sim-lint sim-test doc
 
 # Build grpc-compio's interop client and server.
 interop-build:
