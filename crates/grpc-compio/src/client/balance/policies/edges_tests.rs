@@ -424,6 +424,9 @@ fn ring_hash_resolver_errors_unknown_endpoints_and_exit_idle() {
     h.update(endpoints([1, 2])).unwrap();
     h.set(9, SubchannelState::Ready);
     assert_eq!(h.state(), S::Idle);
+    // A resolver error keeps the endpoints.
+    h.update_with(Err(dns_error())).unwrap();
+    assert_eq!(h.state(), S::Idle);
     h.ready([1, 2]);
     h.connects();
     h.exit_idle();
@@ -622,6 +625,12 @@ fn endpoint_sharding_passes_reports_and_timers_to_children() {
     h.exit_idle();
     assert_eq!(h.state(), S::Connecting);
     h.report(2, report());
+    // A report of no child's endpoint, and a timer with nothing due,
+    // change nothing.
+    h.report(9, report());
+    let mut out = Output::default();
+    h.lb.timer(h.now, &mut out);
+    assert!(out.state.is_none());
     assert_eq!(h.picked(), 2);
     h.advance(TICK);
     assert_eq!(h.spread(4).keys().copied().collect::<Vec<_>>(), [TICKED]);
@@ -821,6 +830,9 @@ fn weighted_target_passes_reports_and_timers_to_targets() {
     h.report(1, report());
     assert_eq!(h.picked(), 1);
     h.advance(TICK);
+    assert_eq!(h.picked(), TICKED);
+    // A report of no target's endpoint changes nothing.
+    h.report(9, report());
     assert_eq!(h.picked(), TICKED);
 }
 
