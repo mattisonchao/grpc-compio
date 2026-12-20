@@ -560,3 +560,101 @@ fn health_reporter_pairs_a_reporter_with_a_server() {
         running.shutdown().await;
     });
 }
+
+/// `wait_until_serving` fails with UNAVAILABLE when the server ends the
+/// watch with OK before reporting the service serving.
+#[test]
+fn wait_until_serving_fails_when_the_watch_ends() {
+    use futures_util::stream;
+    use grpc_compio::{Request, Response};
+    use grpc_compio_health::pb::HealthListResponse;
+    use grpc_compio_health::{Health, HealthServer};
+
+    /// Answers one NOT_SERVING update, then ends the watch.
+    struct EndsWatch;
+
+    impl Health for EndsWatch {
+        async fn check(
+            &self,
+            _request: Request<HealthCheckRequest>,
+        ) -> Result<Response<HealthCheckResponse>, Status> {
+            Err(Status::unimplemented("check"))
+        }
+
+        async fn list(
+            &self,
+            _request: Request<HealthListRequest>,
+        ) -> Result<Response<HealthListResponse>, Status> {
+            Err(Status::unimplemented("list"))
+        }
+
+        type WatchStream = stream::Iter<std::vec::IntoIter<Result<HealthCheckResponse, Status>>>;
+
+        async fn watch(
+            &self,
+            _request: Request<HealthCheckRequest>,
+        ) -> Result<Response<Self::WatchStream>, Status> {
+            Ok(Response::new(stream::iter(vec![Ok(HealthCheckResponse {
+                status: Wire::NotServing as i32,
+            })])))
+        }
+    }
+
+    rt::test(|| async {
+        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Trigger::default();
+        let serving = rt::spawn(
+            Server::builder()
+                .add_service(HealthServer::new(EndsWatch))
+                .serve_with_listener(listener, stop.clone().wait()),
+        );
+        let server = Running {
+            addr,
+            stop,
+            serving,
+        };
+        let err = client::wait_until_serving(&server.client(), "svc")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable);
+        assert_eq!(err.message(), "health watch ended");
+        server.shutdown().await;
+    });
+}
+
+/// Edits that change nothing, the statuses' names, and the services'
+/// `Debug` output.
+#[test]
+fn no_op_edits_names_and_formatting() {
+    use grpc_compio::Request;
+    use grpc_compio_health::{Health, HealthService};
+
+    rt::test(|| async {
+        let reporter = HealthReporter::new();
+        reporter.set_service_status("svc", ServingStatus::Serving);
+        // Clearing a service that isn't there, and marking every service
+        // with the status they all have, change nothing.
+        reporter.clear_service_status("missing");
+        reporter.resume();
+        reporter.shutdown();
+        reporter.shutdown();
+        assert_eq!(
+            reporter.service_status("svc"),
+            Some(ServingStatus::NotServing)
+        );
+
+        assert_eq!(ServingStatus::Unknown.to_string(), "Unknown");
+        assert_eq!(ServingStatus::Serving.to_string(), "Serving");
+        assert_eq!(ServingStatus::NotServing.to_string(), "NotServing");
+
+        let service = HealthService::from_health_reporter(reporter.clone());
+        assert!(format!("{service:?}").starts_with("HealthService"));
+        let watch = service.watch(Request::new(req("svc"))).await.unwrap();
+        let debug = format!("{:?}", watch.get_ref());
+        assert!(debug.starts_with("WatchStream"), "{debug}");
+        assert!(debug.contains("\"svc\""), "{debug}");
+    });
+}
