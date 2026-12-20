@@ -1,7 +1,6 @@
 //! A server restarts on the port it just served while that port still has
 //! connections on it (established, or in TIME_WAIT), as Go and C++ servers
-//! can: listeners set `SO_REUSEADDR`. On compio and on compio-sim; the
-//! built-in simulator has no socket options.
+//! can: listeners set `SO_REUSEADDR`. On compio and on compio-sim.
 
 use bytes::Bytes;
 use grpc_compio::server::{Call, NamedService, Service};

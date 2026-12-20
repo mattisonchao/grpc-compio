@@ -130,7 +130,6 @@ fn join_error_is_an_error(e: JoinError) -> Box<dyn std::error::Error> {
     Box::new(e)
 }
 
-// The built-in simulator has no socket options.
 #[test]
 fn tiny_socket_buffers_still_carry_everything() {
     use grpc_compio::rt::SocketOptions;

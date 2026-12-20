@@ -1,6 +1,6 @@
 //! Serving on several cores. `serve_per_core` starts real threads (compio
 //! only); `PerCoreServer::start` runs on compio, and on compio-sim on the
-//! cores of one simulated process. Not under the built-in simulator.
+//! cores of one simulated process.
 
 #[cfg(compio_sim)]
 use crate::common;
