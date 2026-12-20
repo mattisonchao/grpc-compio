@@ -3020,6 +3020,41 @@ impl core::fmt::Debug for grpc_compio::transport::Error
 pub fn grpc_compio::transport::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for grpc_compio::transport::Error
 pub fn grpc_compio::transport::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum grpc_compio::transport::PrivateKeySignerError
+pub grpc_compio::transport::PrivateKeySignerError::Failed(alloc::string::String)
+impl core::clone::Clone for grpc_compio::transport::PrivateKeySignerError
+pub fn grpc_compio::transport::PrivateKeySignerError::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::transport::PrivateKeySignerError
+impl core::cmp::PartialEq for grpc_compio::transport::PrivateKeySignerError
+pub fn grpc_compio::transport::PrivateKeySignerError::eq(&self, &Self) -> bool
+impl core::error::Error for grpc_compio::transport::PrivateKeySignerError
+impl core::fmt::Debug for grpc_compio::transport::PrivateKeySignerError
+pub fn grpc_compio::transport::PrivateKeySignerError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio::transport::PrivateKeySignerError
+pub fn grpc_compio::transport::PrivateKeySignerError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::transport::PrivateKeySignerError
+#[non_exhaustive] pub enum grpc_compio::transport::SignatureAlgorithm
+pub grpc_compio::transport::SignatureAlgorithm::EcdsaSecp256r1Sha256
+pub grpc_compio::transport::SignatureAlgorithm::EcdsaSecp384r1Sha384
+pub grpc_compio::transport::SignatureAlgorithm::EcdsaSecp521r1Sha512
+pub grpc_compio::transport::SignatureAlgorithm::Ed25519
+pub grpc_compio::transport::SignatureAlgorithm::RsaPkcs1Sha256
+pub grpc_compio::transport::SignatureAlgorithm::RsaPkcs1Sha384
+pub grpc_compio::transport::SignatureAlgorithm::RsaPkcs1Sha512
+pub grpc_compio::transport::SignatureAlgorithm::RsaPssRsaeSha256
+pub grpc_compio::transport::SignatureAlgorithm::RsaPssRsaeSha384
+pub grpc_compio::transport::SignatureAlgorithm::RsaPssRsaeSha512
+impl core::clone::Clone for grpc_compio::transport::SignatureAlgorithm
+pub fn grpc_compio::transport::SignatureAlgorithm::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::transport::SignatureAlgorithm
+impl core::cmp::PartialEq for grpc_compio::transport::SignatureAlgorithm
+pub fn grpc_compio::transport::SignatureAlgorithm::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::transport::SignatureAlgorithm
+pub fn grpc_compio::transport::SignatureAlgorithm::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio::transport::SignatureAlgorithm
+pub fn grpc_compio::transport::SignatureAlgorithm::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio::transport::SignatureAlgorithm
+impl core::marker::StructuralPartialEq for grpc_compio::transport::SignatureAlgorithm
 pub struct grpc_compio::transport::Certificate
 impl grpc_compio::transport::Certificate
 pub fn grpc_compio::transport::Certificate::from_pem(impl core::convert::AsRef<[u8]>) -> Self
@@ -3159,6 +3194,7 @@ pub fn grpc_compio::client::Endpoint::fmt(&self, &mut core::fmt::Formatter<'_>) 
 pub struct grpc_compio::transport::Identity
 impl grpc_compio::transport::Identity
 pub fn grpc_compio::transport::Identity::from_pem(impl core::convert::AsRef<[u8]>, impl core::convert::AsRef<[u8]>) -> Self
+pub fn grpc_compio::transport::Identity::from_signer(impl core::convert::AsRef<[u8]>, alloc::rcs::arc::Arc<dyn grpc_compio::transport::PrivateKeySigner>) -> Self
 impl core::clone::Clone for grpc_compio::transport::Identity
 pub fn grpc_compio::transport::Identity::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::transport::Identity
@@ -3314,6 +3350,9 @@ impl grpc_compio::transport::CertificateProvider for grpc_compio::transport::Cer
 pub fn grpc_compio::transport::CertificateStore::material(&self) -> alloc::rcs::arc::Arc<grpc_compio::transport::KeyMaterial>
 impl grpc_compio::transport::CertificateProvider for grpc_compio::transport::PemFileWatcher
 pub fn grpc_compio::transport::PemFileWatcher::material(&self) -> alloc::rcs::arc::Arc<grpc_compio::transport::KeyMaterial>
+pub trait grpc_compio::transport::PrivateKeySigner: core::marker::Send + core::marker::Sync + core::fmt::Debug + 'static
+pub fn grpc_compio::transport::PrivateKeySigner::algorithms(&self) -> &[grpc_compio::transport::SignatureAlgorithm]
+pub fn grpc_compio::transport::PrivateKeySigner::sign(&self, &[u8], grpc_compio::transport::SignatureAlgorithm) -> core::result::Result<alloc::vec::Vec<u8>, grpc_compio::transport::PrivateKeySignerError>
 pub trait grpc_compio::transport::ServerNameCheck: core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::transport::ServerNameCheck::check(&self, &grpc_compio::transport::SubjectAltNames) -> bool
 impl grpc_compio::transport::ServerNameCheck for grpc_compio::transport::SanMatchers

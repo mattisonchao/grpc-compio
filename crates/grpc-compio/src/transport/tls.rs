@@ -25,6 +25,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 #[cfg(feature = "server")]
 use rustls::server::WebPkiClientVerifier;
+use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::Error;
@@ -33,6 +34,7 @@ mod key_log;
 mod reload;
 #[cfg(feature = "client")]
 mod roots;
+mod signer;
 #[cfg(feature = "client")]
 mod verify;
 
@@ -41,6 +43,8 @@ use reload::Reloading;
 pub use reload::{
     CertificateProvider, CertificateStore, KeyMaterial, PemFileWatcher, PemFileWatcherBuilder,
 };
+use signer::OffloadedKey;
+pub use signer::{PrivateKeySigner, PrivateKeySignerError, SignatureAlgorithm};
 #[cfg(feature = "client")]
 pub use verify::{SanMatchers, ServerNameCheck, SubjectAltNames};
 
@@ -160,19 +164,31 @@ impl Certificate {
     }
 }
 
-/// A certificate chain and its private key, in PEM: what a server presents,
-/// or a client for mutual TLS.
+/// A certificate chain and its private key: what a server presents, or a
+/// client for mutual TLS. The key is PEM ([`from_pem`](Identity::from_pem)),
+/// or held elsewhere and used through a [`PrivateKeySigner`]
+/// ([`from_signer`](Identity::from_signer), gRFC A107).
 #[derive(Clone)]
 pub struct Identity {
     cert: Certificate,
-    key: Vec<u8>,
+    key: PrivateKey,
+}
+
+/// Where an identity's private key is.
+#[derive(Clone)]
+enum PrivateKey {
+    Pem(Vec<u8>),
+    Signer(Arc<dyn PrivateKeySigner>),
 }
 
 impl fmt::Debug for Identity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Identity")
-            .field("cert", &self.cert)
-            .finish_non_exhaustive()
+        let mut debug = f.debug_struct("Identity");
+        debug.field("cert", &self.cert);
+        if let PrivateKey::Signer(signer) = &self.key {
+            debug.field("signer", signer);
+        }
+        debug.finish_non_exhaustive()
     }
 }
 
@@ -182,15 +198,53 @@ impl Identity {
     pub fn from_pem(cert: impl AsRef<[u8]>, key: impl AsRef<[u8]>) -> Self {
         Identity {
             cert: Certificate::from_pem(cert),
-            key: key.as_ref().to_vec(),
+            key: PrivateKey::Pem(key.as_ref().to_vec()),
         }
     }
 
-    fn parse(&self) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), Error> {
+    /// An identity whose private key stays outside the process (an HSM, a
+    /// key service): a PEM certificate chain (leaf first), and `signer`,
+    /// which signs each handshake with the leaf's key (gRFC A107; gRPC C++'s
+    /// `PrivateKeySigner`).
+    ///
+    /// The signer runs synchronously on the core that owns the connection
+    /// and blocks that core while it signs; see [`PrivateKeySigner`]. Unlike
+    /// a PEM key, the signer's key can't be checked against the certificate
+    /// up front: a mismatch fails the handshake at the peer.
+    ///
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use grpc_compio::transport::{Identity, PrivateKeySigner, ServerTlsConfig};
+    /// # fn f(cert: &[u8], hsm: Arc<dyn PrivateKeySigner>) {
+    /// let tls = ServerTlsConfig::new().identity(Identity::from_signer(cert, hsm));
+    /// # }
+    /// ```
+    pub fn from_signer(cert_pem: impl AsRef<[u8]>, signer: Arc<dyn PrivateKeySigner>) -> Self {
+        Identity {
+            cert: Certificate::from_pem(cert_pem),
+            key: PrivateKey::Signer(signer),
+        }
+    }
+
+    /// The chain with its signing key. A PEM key is checked against the
+    /// leaf certificate.
+    fn certified_key(&self) -> Result<Arc<CertifiedKey>, Error> {
         let certs = self.cert.parse()?;
-        let key = PrivateKeyDer::from_pem_slice(&self.key)
-            .map_err(|e| tls_error(format!("invalid private key PEM: {e}")))?;
-        Ok((certs, key))
+        match &self.key {
+            PrivateKey::Pem(pem) => {
+                let key = PrivateKeyDer::from_pem_slice(pem)
+                    .map_err(|e| tls_error(format!("invalid private key PEM: {e}")))?;
+                CertifiedKey::from_der(certs, key, &provider())
+                    .map(Arc::new)
+                    .map_err(|e| tls_error(format!("invalid identity: {e}")))
+            }
+            PrivateKey::Signer(signer) => {
+                let key = OffloadedKey::new(signer.clone()).ok_or_else(|| {
+                    tls_error("the private key signer names no signature algorithm")
+                })?;
+                Ok(Arc::new(CertifiedKey::new(certs, Arc::new(key))))
+            }
+        }
     }
 }
 
@@ -403,7 +457,7 @@ impl ServerTlsConfig {
         key_log: Option<&Arc<dyn KeyLog>>,
     ) -> Result<ServerConfig, Error> {
         let identity = identity.ok_or_else(|| tls_error("a server needs an identity"))?;
-        let (certs, key) = identity.parse()?;
+        let key = identity.certified_key()?;
         let provider = provider();
         let builder = ServerConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
@@ -421,7 +475,7 @@ impl ServerTlsConfig {
                 builder.with_client_cert_verifier(verifier.build().map_err(tls_error)?)
             }
         };
-        let mut config = builder.with_single_cert(certs, key).map_err(tls_error)?;
+        let mut config = builder.with_cert_resolver(Arc::new(SingleCertAndKey::from(key)));
         config.alpn_protocols = vec![ALPN_H2.to_vec()];
         if let Some(key_log) = key_log {
             config.key_log = key_log.clone();
@@ -995,12 +1049,9 @@ impl ClientTlsConfig {
         };
         let mut config = match identity {
             None => builder.with_no_client_auth(),
-            Some(identity) => {
-                let (certs, key) = identity.parse()?;
-                builder
-                    .with_client_auth_cert(certs, key)
-                    .map_err(tls_error)?
-            }
+            Some(identity) => builder.with_client_cert_resolver(Arc::new(SingleCertAndKey::from(
+                identity.certified_key()?,
+            ))),
         };
         config.alpn_protocols = vec![ALPN_H2.to_vec()];
         if let Some(key_log) = key_log {

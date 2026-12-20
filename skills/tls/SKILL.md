@@ -150,6 +150,34 @@ let tls = ClientTlsConfig::new()
 
 Before 0.7, a client given no roots failed to build ("a client needs a CA certificate"). It now trusts the default roots; `default_roots(false)` keeps the old behavior.
 
+## A key outside the process (HSM)
+
+When the private key can't leave an HSM or a key service, give the identity a `PrivateKeySigner` instead of a PEM key (gRFC A107; gRPC C++'s `PrivateKeySigner`). It works wherever a PEM identity does: `ServerTlsConfig::identity`, `ClientTlsConfig::identity` and `KeyMaterial`.
+
+```rust
+use std::sync::Arc;
+use grpc_compio::transport::{Identity, PrivateKeySigner, PrivateKeySignerError, SignatureAlgorithm};
+
+#[derive(Debug)]
+struct Hsm { /* a handle to the key */ }
+
+impl PrivateKeySigner for Hsm {
+    fn sign(&self, data: &[u8], algorithm: SignatureAlgorithm) -> Result<Vec<u8>, PrivateKeySignerError> {
+        // Sign `data` (the handshake transcript, not a digest) with `algorithm`.
+        todo!()
+    }
+    fn algorithms(&self) -> &[SignatureAlgorithm] {
+        &[SignatureAlgorithm::EcdsaSecp256r1Sha256] // preferred first, never empty
+    }
+}
+
+let identity = Identity::from_signer(std::fs::read("server.pem")?, Arc::new(Hsm { /* ... */ }));
+```
+
+- The handshake uses the first of `algorithms()` that the peer offers; nothing in common fails it. An empty list or a bad certificate fails `tls_config` up front.
+- **`sign` blocks the core.** rustls asks for the signature synchronously, so it runs on the thread of the core that owns the connection (C++'s signer is asynchronous). Keep it fast.
+- The key can't be checked against the certificate up front, as a PEM key is: a mismatch fails the handshake at the peer. A `sign` error fails the handshake, and the call sees `Unavailable`.
+
 ## Key logging for debugging
 
 To read gRPC traffic in Wireshark, log the TLS session secrets in the NSS key log format and point Wireshark's TLS "(Pre)-Master-Secret log filename" setting at the file:
