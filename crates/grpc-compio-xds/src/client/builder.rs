@@ -77,6 +77,7 @@ impl XdsClientBuilder {
                         .cloned()
                         .collect(),
                     trusted_xds_server: false,
+                    ignore_sni: !crate::env::enabled(crate::env::XDS_SNI, true),
                 },
                 bootstrap: self.bootstrap,
                 does_not_exist_timeout: self.does_not_exist_timeout,

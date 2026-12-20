@@ -36,8 +36,12 @@ pub use selector::XdsConfigSelector;
 /// Resolved LOGICAL_DNS clusters, by cluster.
 type DnsAnswers = BTreeMap<String, Vec<SocketAddr>>;
 
-/// The TLS of a tree's priorities, by priority name.
-type Tls = BTreeMap<String, TransportSecurity>;
+/// The TLS of a tree's endpoints, by priority name and then by endpoint
+/// hostname (which can set the SNI, gRFC A101).
+type Tls = BTreeMap<String, BTreeMap<String, TransportSecurity>>;
+
+/// A leaf cluster and the SNI its endpoints send.
+type TlsKey = (String, Option<String>);
 
 #[cfg(test)]
 mod tests;

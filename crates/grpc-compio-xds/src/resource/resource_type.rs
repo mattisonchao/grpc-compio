@@ -22,6 +22,10 @@ pub(crate) struct DecodeContext {
     /// `trusted_xds_server` feature): only then do routes keep
     /// `auto_host_rewrite` (gRFC A81).
     pub(crate) trusted_xds_server: bool,
+    /// Whether `UpstreamTlsContext`'s SNI fields are ignored: when
+    /// `GRPC_EXPERIMENTAL_XDS_SNI` is set to false (on by default, as in
+    /// gRPC C++; gRFC A101).
+    pub(crate) ignore_sni: bool,
 }
 
 /// The kinds of resource this client understands.

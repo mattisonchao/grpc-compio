@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::rc::{Rc, Weak};
@@ -12,7 +12,7 @@ use grpc_compio::transport::TransportSecurity;
 use serde_json::{Value, json};
 
 use super::selector::XdsConfigSelector;
-use super::{DnsAnswers, TargetError, Tls, rls};
+use super::{DnsAnswers, TargetError, Tls, TlsKey, rls};
 use crate::client::XdsClient;
 use crate::cluster_tree::PriorityNamer;
 use crate::config::{ClusterChildren, ConfigWatcher, XdsConfig};
@@ -29,9 +29,11 @@ pub struct XdsResolver {
     providers: crate::certs::Providers,
     /// Whether clusters' TLS secures their endpoints (gRFC A29).
     xds_credentials: bool,
-    /// The TLS of each leaf cluster, kept while its config is the same so
-    /// its subchannels are too.
-    tls: BTreeMap<String, (UpstreamTls, TransportSecurity)>,
+    /// The TLS of each leaf cluster and SNI (gRFC A101), kept while its
+    /// config is the same so its subchannels are too.
+    tls: BTreeMap<TlsKey, (UpstreamTls, TransportSecurity)>,
+    /// Last update's `tls`: entries this update doesn't use are dropped.
+    stale_tls: BTreeMap<TlsKey, (UpstreamTls, TransportSecurity)>,
     /// The routes of the last update.
     pub(crate) routes: Option<RouteTable>,
     /// The config and DNS answers of the last update.
@@ -127,6 +129,7 @@ impl XdsResolver {
             providers: crate::certs::Providers::new(client.bootstrap().clone()),
             xds_credentials: false,
             tls: BTreeMap::new(),
+            stale_tls: BTreeMap::new(),
             routes: None,
             last: None,
             cache: BTreeMap::new(),
@@ -148,23 +151,33 @@ impl XdsResolver {
         self
     }
 
-    /// The TLS of the leaf cluster `cluster`, built once per config.
+    /// The TLS of the leaf cluster `cluster` for endpoints sending `sni`,
+    /// built once per config.
     fn cluster_tls(
         &mut self,
         cluster: &str,
         tls: &UpstreamTls,
+        sni: Option<&str>,
     ) -> Result<TransportSecurity, String> {
-        if let Some((config, built)) = self.tls.get(cluster)
+        let key = (cluster.to_owned(), sni.map(str::to_owned));
+        if let Some((config, built)) = self.tls.get(&key)
             && config == tls
         {
             return Ok(built.clone());
         }
+        if let Some((config, built)) = self.stale_tls.remove(&key)
+            && config == *tls
+        {
+            self.tls.insert(key, (config, built.clone()));
+            return Ok(built);
+        }
+        let channel_authority_sni =
+            crate::env::enabled(crate::env::USE_CHANNEL_AUTHORITY_IF_NO_SNI, false);
         let built = self
             .providers
-            .client_tls(tls)
+            .client_tls(tls, sni, channel_authority_sni)
             .map_err(|e| format!("cluster {cluster:?}: {e}"))?;
-        self.tls
-            .insert(cluster.to_owned(), (tls.clone(), built.clone()));
+        self.tls.insert(key, (tls.clone(), built.clone()));
         Ok(built)
     }
 
@@ -184,9 +197,24 @@ impl XdsResolver {
         let mut tls = Tls::new();
         if self.xds_credentials {
             for p in &tree.priorities {
-                if let Some(upstream) = &p.upstream_tls {
-                    tls.insert(p.name.clone(), self.cluster_tls(&p.cluster, upstream)?);
+                let Some(upstream) = &p.upstream_tls else {
+                    continue;
+                };
+                let hostnames: BTreeSet<&str> = tree
+                    .endpoints
+                    .iter()
+                    .filter(|e| e.path.first().is_some_and(|n| **n == *p.name))
+                    .map(|e| e.hostname.as_str())
+                    .collect();
+                let mut by_hostname = BTreeMap::new();
+                for hostname in hostnames {
+                    let sni = crate::certs::sni_for(upstream, hostname);
+                    by_hostname.insert(
+                        hostname.to_owned(),
+                        self.cluster_tls(&p.cluster, upstream, sni)?,
+                    );
                 }
+                tls.insert(p.name.clone(), by_hostname);
             }
         }
         Ok((tree, tls))
@@ -201,6 +229,8 @@ impl XdsResolver {
         dns: &BTreeMap<String, Vec<SocketAddr>>,
     ) -> ResolverUpdate {
         self.last = Some((config.clone(), dns.clone()));
+        // TLS this update doesn't build again goes at its end.
+        self.stale_tls = std::mem::take(&mut self.tls);
         let routes = RouteTable::new(config.clone());
         let current = routes.children();
         for child in &current {
@@ -246,6 +276,7 @@ impl XdsResolver {
         }
         self.tracked = tracked;
         self.cache.retain(|c, _| self.tracked.contains_key(c));
+        self.stale_tls.clear();
         let mut clusters: Vec<String> = self
             .tracked
             .keys()
@@ -342,7 +373,12 @@ fn endpoints_of(
             } else {
                 endpoint.with_attribute(Hostname(Rc::from(e.hostname.as_str())))
             };
-            match e.path.first().and_then(|p| tls.get(&**p)) {
+            match e
+                .path
+                .first()
+                .and_then(|p| tls.get(&**p))
+                .and_then(|by_hostname| by_hostname.get(&e.hostname))
+            {
                 Some(tls) => endpoint.with_attribute(tls.clone()),
                 None => endpoint,
             }

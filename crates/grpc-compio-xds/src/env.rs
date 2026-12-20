@@ -12,6 +12,13 @@ pub(crate) const XDS_DATA_ERROR_HANDLING: &str = "GRPC_EXPERIMENTAL_XDS_DATA_ERR
 /// shuffling (off by default, as in C++).
 pub(crate) const PF_WEIGHTED_SHUFFLING: &str = "GRPC_EXPERIMENTAL_PF_WEIGHTED_SHUFFLING";
 
+/// Turns off gRFC A101's SNI fields when false (on by default, as in C++).
+pub(crate) const XDS_SNI: &str = "GRPC_EXPERIMENTAL_XDS_SNI";
+/// Sends the channel's host as SNI when no SNI applies, as before gRFC A101
+/// (off by default, as in C++).
+pub(crate) const USE_CHANNEL_AUTHORITY_IF_NO_SNI: &str =
+    "GRPC_USE_CHANNEL_AUTHORITY_IF_NO_SNI_APPLICABLE";
+
 /// Whether the experiment `name` is on.
 pub(crate) fn enabled(name: &str, default: bool) -> bool {
     parse(std::env::var_os(name).as_deref(), default)

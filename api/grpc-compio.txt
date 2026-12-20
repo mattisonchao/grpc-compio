@@ -3073,6 +3073,7 @@ pub fn grpc_compio::transport::ClientTlsConfig::from_rustls(alloc::rcs::arc::Arc
 pub fn grpc_compio::transport::ClientTlsConfig::identity(self, grpc_compio::transport::Identity) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::key_log_path(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::new() -> Self
+pub fn grpc_compio::transport::ClientTlsConfig::send_sni(self, bool) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::server_name_check(self, impl grpc_compio::transport::ServerNameCheck) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::use_key_log(self) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::with_enabled_roots(self) -> Self

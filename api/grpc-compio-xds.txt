@@ -728,9 +728,12 @@ impl core::fmt::Debug for grpc_compio_xds::resource::cluster::SuccessRateEjectio
 pub fn grpc_compio_xds::resource::cluster::SuccessRateEjection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::cluster::SuccessRateEjection
 #[non_exhaustive] pub struct grpc_compio_xds::resource::cluster::UpstreamTls
+pub grpc_compio_xds::resource::cluster::UpstreamTls::auto_host_sni: bool
+pub grpc_compio_xds::resource::cluster::UpstreamTls::auto_sni_san_validation: bool
 pub grpc_compio_xds::resource::cluster::UpstreamTls::identity: core::option::Option<grpc_compio_xds::resource::cluster::CertificateProviderInstance>
 pub grpc_compio_xds::resource::cluster::UpstreamTls::roots: grpc_compio_xds::resource::cluster::RootCerts
 pub grpc_compio_xds::resource::cluster::UpstreamTls::san_matchers: alloc::vec::Vec<grpc_compio_xds::resource::matcher::StringMatcher>
+pub grpc_compio_xds::resource::cluster::UpstreamTls::sni: alloc::string::String
 impl core::clone::Clone for grpc_compio_xds::resource::cluster::UpstreamTls
 pub fn grpc_compio_xds::resource::cluster::UpstreamTls::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_xds::resource::cluster::UpstreamTls
