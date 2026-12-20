@@ -55,7 +55,7 @@ The gRFCs grpc-compio implements. The [README](../../README.md#features) groups 
 | [A57](https://github.com/grpc/proposal/blob/master/A57-xds-client-failure-mode-behavior.md) | XdsClient failure modes | grpc-compio-xds | Errors with the reason, data kept, does-not-exist timer only once the stream reaches the server; channels and xDS servers keep working while the management server is unreachable |
 | [A58](https://github.com/grpc/proposal/blob/master/A58-client-side-weighted-round-robin-lb-policy.md) | Weighted round robin | grpc-compio |  |
 | [A60](https://github.com/grpc/proposal/blob/master/A60-xds-stateful-session-affinity-weighted-clusters.md) | Stateful session affinity for weighted clusters | grpc-compio-xds |  |
-| [A61](https://github.com/grpc/proposal/blob/master/A61-IPv4-IPv6-dualstack-backends.md) | IPv4/IPv6 dual-stack backends | grpc-compio | Partial: endpoints with several addresses; no Happy Eyeballs racing |
+| [A61](https://github.com/grpc/proposal/blob/master/A61-IPv4-IPv6-dualstack-backends.md) | IPv4/IPv6 dual-stack backends | grpc-compio | Partial: Happy Eyeballs (250 ms) within an endpoint and across pick_first's endpoints, IPv4/IPv6 interleaving, xDS `additional_addresses`; pick_first leaves other endpoints' in-flight connections open, and the attempt delay isn't configurable |
 | [A62](https://github.com/grpc/proposal/blob/master/A62-pick-first.md) | pick_first (shuffle, sticky TRANSIENT_FAILURE) | grpc-compio |  |
 | [A63](https://github.com/grpc/proposal/blob/master/A63-xds-string-matcher-in-header-matching.md) | xDS string matchers in header matching | grpc-compio-xds |  |
 | [A64](https://github.com/grpc/proposal/blob/master/A64-lrs-custom-metrics.md) | LRS custom metrics | grpc-compio-xds |  |
