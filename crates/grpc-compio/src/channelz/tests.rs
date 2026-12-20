@@ -340,7 +340,9 @@ fn a_scope_whose_runtime_ended_answers_with_nothing() {
     let channelz = Channelz::new();
     let channel = rt::block_on(async {
         let channel = channelz.channel("orphan");
-        // Asked, but the runtime ends before the scope's pump answers.
+        // The scope's pump waits for asks.
+        rt::yield_now().await;
+        // Asked, but the runtime ends before the pump answers.
         let mut info = std::pin::pin!(channelz.channel_info(channel.id()));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(info.as_mut().poll(&mut cx).is_pending());
@@ -348,4 +350,31 @@ fn a_scope_whose_runtime_ended_answers_with_nothing() {
     });
     let info = rt::block_on(channelz.channel_info(channel.id()));
     assert!(info.is_none());
+}
+
+/// A core too busy to answer is given up on after the answer timeout: the
+/// entity reads as gone. Takes the timeout (5 s) of real time.
+#[cfg(not(compio_sim))]
+#[test]
+fn a_core_that_never_answers_is_given_up_on() {
+    let channelz = Channelz::new();
+    let (ids_tx, ids_rx) = std::sync::mpsc::channel();
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    let owner = {
+        let channelz = channelz.clone();
+        std::thread::spawn(move || {
+            rt::block_on(async move {
+                let server = channelz.server("stuck core");
+                ids_tx.send(server.id()).unwrap();
+                // Blocks the core: its pump never runs.
+                stop_rx.recv().unwrap();
+            });
+        })
+    };
+    let id = ids_rx.recv().unwrap();
+    rt::block_on(async {
+        assert!(channelz.server_info(id).await.is_none());
+    });
+    stop_tx.send(()).unwrap();
+    owner.join().unwrap();
 }
