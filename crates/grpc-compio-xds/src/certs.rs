@@ -3,8 +3,10 @@
 //! built from them.
 //!
 //! The `file_watcher` plugin watches `certificate_file` and
-//! `private_key_file` (an identity) and `ca_certificate_file` (roots),
-//! looking again every `refresh_interval` (default 10 minutes).
+//! `private_key_file` (an identity), `ca_certificate_file` (roots) and
+//! `spiffe_trust_bundle_map_file` (a SPIFFE bundle map, gRFC A87, which
+//! replaces the roots), looking again every `refresh_interval` (default 10
+//! minutes).
 //!
 //! [gRFC A29]: https://github.com/grpc/proposal/blob/master/A29-xds-tls-security.md
 
@@ -151,6 +153,9 @@ fn file_watcher(config: &serde_json::Value) -> Result<PemFileWatcher, String> {
     if let Some(ca) = file("ca_certificate_file") {
         builder = builder.roots(ca);
     }
+    if let Some(map) = file("spiffe_trust_bundle_map_file") {
+        builder = builder.spiffe_bundle_map(map);
+    }
     let interval = match config.get("refresh_interval") {
         None => DEFAULT_REFRESH,
         Some(v) => v
@@ -165,7 +170,7 @@ fn file_watcher(config: &serde_json::Value) -> Result<PemFileWatcher, String> {
 }
 
 /// A JSON protobuf duration such as `600s` or `1.5s`.
-fn parse_duration(s: &str) -> Option<Duration> {
+pub(crate) fn parse_duration(s: &str) -> Option<Duration> {
     let secs: f64 = s.strip_suffix('s')?.parse().ok()?;
     (secs.is_finite() && secs >= 0.0).then(|| Duration::from_secs_f64(secs))
 }
@@ -238,7 +243,8 @@ mod tests {
                 "certificate_providers": {
                     "other": {"plugin_name": "meshca", "config": {}},
                     "half": {"plugin_name": "file_watcher", "config": {"certificate_file": "/c"}},
-                    "missing": {"plugin_name": "file_watcher", "config": {"ca_certificate_file": "/no/such/file"}}
+                    "missing": {"plugin_name": "file_watcher", "config": {"ca_certificate_file": "/no/such/file"}},
+                    "spiffe": {"plugin_name": "file_watcher", "config": {"spiffe_trust_bundle_map_file": "/no/such/bundle.json"}}
                 }
             }"#,
         )
@@ -249,5 +255,6 @@ mod tests {
         assert!(err("other").contains("not supported"));
         assert!(err("half").contains("both"));
         assert!(err("missing").contains("/no/such/file"));
+        assert!(err("spiffe").contains("/no/such/bundle.json"));
     }
 }

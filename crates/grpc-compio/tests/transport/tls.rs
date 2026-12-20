@@ -32,13 +32,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// A certificate and its key, in PEM.
 #[derive(Clone)]
-struct Pem {
-    cert: String,
-    key: String,
+pub(super) struct Pem {
+    pub(super) cert: String,
+    pub(super) key: String,
 }
 
 impl Pem {
-    fn identity(&self) -> Identity {
+    pub(super) fn identity(&self) -> Identity {
         Identity::from_pem(&self.cert, &self.key)
     }
 
@@ -59,11 +59,11 @@ struct Pki {
     client: Pem,
 }
 
-fn key() -> KeyPair {
+pub(super) fn key() -> KeyPair {
     KeyPair::generate_for(&PKCS_ED25519).unwrap()
 }
 
-fn ca(name: &str) -> CertifiedIssuer<'static, KeyPair> {
+pub(super) fn ca(name: &str) -> CertifiedIssuer<'static, KeyPair> {
     let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     params.distinguished_name.push(DnType::CommonName, name);
@@ -101,15 +101,15 @@ impl Pki {
 // --- The service ------------------------------------------------------------
 
 #[derive(Clone, PartialEq, prost::Message)]
-struct Num {
+pub(super) struct Num {
     #[prost(int64, tag = "1")]
-    value: i64,
+    pub(super) value: i64,
 }
 
 /// Echoes, and answers with the number of the client's certificates (-1 for
 /// none), its leaf certificate in `x-peer-cert-bin` and the call's authority
 /// in `x-authority`.
-struct Svc;
+pub(super) struct Svc;
 
 impl NamedService for Svc {
     const NAME: &'static str = "test.Svc";
@@ -145,7 +145,7 @@ fn mtls_server(pki: &Pki) -> ServerTlsConfig {
     tls_server(pki).client_ca_root(Certificate::from_pem(&pki.ca))
 }
 
-async fn start_tls(config: ServerTlsConfig) -> Running {
+pub(super) async fn start_tls(config: ServerTlsConfig) -> Running {
     start(Svc, Server::builder().tls_config(config).unwrap()).await
 }
 
@@ -160,7 +160,7 @@ fn roots(ca: &str) -> rustls::RootCertStore {
 }
 
 #[allow(deprecated)]
-fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+pub(super) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
@@ -472,13 +472,13 @@ fn base64_decode(s: &str) -> Vec<u8> {
 
 // --- grpc-compio's client ---------------------------------------------------
 
-type Client = grpc_compio::client::Grpc<Channel>;
+pub(super) type Client = grpc_compio::client::Grpc<Channel>;
 
 fn client_tls(pki: &Pki) -> ClientTlsConfig {
     ClientTlsConfig::new().ca_certificate(Certificate::from_pem(&pki.ca))
 }
 
-fn client(addr: SocketAddr, tls: ClientTlsConfig) -> Client {
+pub(super) fn client(addr: SocketAddr, tls: ClientTlsConfig) -> Client {
     let endpoint = Endpoint::from_shared(format!("https://{addr}"))
         .unwrap()
         .tls_config(tls)
@@ -486,7 +486,7 @@ fn client(addr: SocketAddr, tls: ClientTlsConfig) -> Client {
     Client::new(endpoint.connect_lazy())
 }
 
-async fn echo(client: &Client) -> Result<Response<Num>, Status> {
+pub(super) async fn echo(client: &Client) -> Result<Response<Num>, Status> {
     client
         .unary(
             Request::new(Num { value: 1 }),

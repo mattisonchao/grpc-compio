@@ -78,12 +78,17 @@ fn a_config_is_rebuilt_only_when_the_material_changes() {
     let builds = Arc::new(AtomicUsize::new(0));
     let counted = builds.clone();
     // The config is the build's number; material with roots fails to build.
-    let reloading = Reloading::new(fake.clone(), move |material: &KeyMaterial| {
-        if material.roots().is_some() {
-            return Err(tls_error("no"));
-        }
-        Ok(counted.fetch_add(1, Ordering::SeqCst))
-    })
+    let certs: Arc<dyn CertificateProvider> = fake.clone();
+    let reloading = Reloading::new(
+        Some(certs),
+        None,
+        move |material: &KeyMaterial, _: &[Crl]| {
+            if material.roots().is_some() {
+                return Err(tls_error("no"));
+            }
+            Ok(counted.fetch_add(1, Ordering::SeqCst))
+        },
+    )
     .unwrap();
     assert_eq!(*reloading.current(), 0);
     assert_eq!(*reloading.current(), 0);
@@ -104,7 +109,9 @@ fn a_config_is_rebuilt_only_when_the_material_changes() {
 #[test]
 fn the_first_build_must_succeed() {
     let fake = Arc::new(Fake(Mutex::new(Arc::new(KeyMaterial::new()))));
-    let failed = Reloading::<()>::new(fake, |_: &KeyMaterial| Err(tls_error("no")));
+    let failed = Reloading::<()>::new(Some(fake), None, |_: &KeyMaterial, _: &[Crl]| {
+        Err(tls_error("no"))
+    });
     assert!(failed.is_err());
 }
 
@@ -172,4 +179,31 @@ fn the_watcher_picks_up_a_whole_rotation_only() {
     assert!(watcher.refresh().is_err());
     assert!(Arc::ptr_eq(&second, &watcher.state.lock().unwrap().current));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// CRLs a test replaces.
+struct FakeCrls(Mutex<Arc<[Crl]>>);
+
+impl CrlProvider for FakeCrls {
+    fn crls(&self) -> Arc<[Crl]> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[test]
+fn a_config_is_rebuilt_when_the_crls_change() {
+    let fake = Arc::new(FakeCrls(Mutex::new(Arc::from([]))));
+    let crls: Arc<dyn CrlProvider> = fake.clone();
+    // The config is the number of CRLs it was built with.
+    let reloading = Reloading::new(None, Some(crls), |_: &KeyMaterial, crls: &[Crl]| {
+        Ok(crls.len())
+    })
+    .unwrap();
+    assert_eq!(*reloading.current(), 0);
+    let crl = super::super::crl::tests::crl_pem();
+    *fake.0.lock().unwrap() = Crl::from_pem(&crl).unwrap().into();
+    assert_eq!(*reloading.current(), 1);
+    // The same Arc again: no rebuild, the same config.
+    let first = reloading.current();
+    assert!(Arc::ptr_eq(&first, &reloading.current()));
 }

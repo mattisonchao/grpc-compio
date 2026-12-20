@@ -35,6 +35,8 @@ tls = [
     "dep:rustls-native-certs",
     "dep:tokio-rustls",
     "dep:x509-parser",
+    # SPIFFE trust bundle maps are JSON.
+    "dep:serde_json",
 ]
 # Mozilla's root certificates, bundled (webpki-roots), as tonic's feature of
 # the same name: ClientTlsConfig::with_webpki_roots, and the last fallback

@@ -80,6 +80,8 @@ A minimal bootstrap:
 
 Federation (gRFC A47) adds `authorities`: `xds://authority/service` targets and `xdstp://` resource names go to that authority's servers.
 
+A `file_watcher` certificate provider can also name a SPIFFE trust bundle map (`spiffe_trust_bundle_map_file`, gRFC A87): it replaces `ca_certificate_file`, and peers are verified against the bundle of their SPIFFE ID's trust domain.
+
 ## What the control plane can configure
 
 | xDS | What happens |

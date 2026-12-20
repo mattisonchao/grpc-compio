@@ -152,6 +152,50 @@ let tls = ClientTlsConfig::new()
 
 Before 0.7, a client given no roots failed to build ("a client needs a CA certificate"). It now trusts the default roots; `default_roots(false)` keeps the old behavior.
 
+## Revocation (CRLs)
+
+Both sides can check the peer's chain against certificate revocation lists (gRFC A69), through a `CrlProvider`, as gRPC C++'s `set_crl_provider`:
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use grpc_compio::transport::{DirectoryCrlProvider, StaticCrlProvider, ServerTlsConfig};
+
+// Fixed CRLs, read once (PEM, several per file, or DER).
+let fixed = StaticCrlProvider::from_files(["/etc/tls/ca.crl"])?;
+// Every file in a directory, reread at most once a minute (the default).
+let reloading = DirectoryCrlProvider::builder("/etc/tls/crls")
+    .refresh_interval(Duration::from_secs(60))
+    .on_reload_error(|e| eprintln!("CRL reload: {e}"))
+    .build()?;                        // the first read must succeed
+let tls = ServerTlsConfig::new()
+    .identity(identity)
+    .client_ca_root(ca)
+    .crl_provider(Arc::new(reloading));
+```
+
+- The whole chain is checked, not only the leaf. A revoked certificate fails the handshake (`UNAVAILABLE` on the client).
+- **Fail open:** a certificate whose issuer has no CRL passes, as A69 and gRPC C++ do. There is no option to fail closed. A CRL past its next update is still used.
+- A directory keeps one CRL per issuer. A reread with errors (a half-written file) reports each to `on_reload_error` (a log warning by default), updates the issuers it could read and keeps the others, as C++ does. The directory is reread on the handshake path: no thread.
+- New connections use new CRLs; open connections aren't checked again.
+- `ClientTlsConfig::crl_provider` checks the server the same way.
+
+## SPIFFE bundle maps
+
+`spiffe_bundle_map(map)` verifies the peer by its SPIFFE ID (gRFC A87): the peer's leaf must carry exactly one URI SAN, a `spiffe://` ID, and its chain is verified against the bundle of that ID's trust domain only. The map replaces every other root (`client_ca_root`, `ca_certificate`, the default roots).
+
+```rust
+use grpc_compio::transport::{SpiffeBundleMap, ServerTlsConfig};
+
+let map = SpiffeBundleMap::from_file("/run/spire/bundle.json")?; // {"trust_domains": {td: JWK set}}
+let tls = ServerTlsConfig::new().identity(identity).spiffe_bundle_map(map);
+```
+
+- A peer of a trust domain the map doesn't have, or with zero or several URI SANs, is refused. Only `"use": "x509-svid"` keys are read.
+- On the client, the host name is still checked, as in C++. An SVID usually carries only its SPIFFE ID: add a `server_name_check(SanMatchers::new([StringMatch::exact("spiffe://td/service")]))`.
+- To reload it, put it in the provider's material: `PemFileWatcher::builder().spiffe_bundle_map(path)`, or `KeyMaterial::with_spiffe_bundle_map` in a `CertificateStore`. A provider's map replaces the config's.
+- CRLs apply on top of a bundle map.
+
 ## A key outside the process (HSM)
 
 When the private key can't leave an HSM or a key service, give the identity a `PrivateKeySigner` instead of a PEM key (gRFC A107; gRPC C++'s `PrivateKeySigner`). It works wherever a PEM identity does: `ServerTlsConfig::identity`, `ClientTlsConfig::identity` and `KeyMaterial`.
@@ -239,7 +283,7 @@ let tls = ClientTlsConfig::from_rustls(Arc::new(client)).domain_name("example.co
 
 - grpc-compio uses a copy of the config with only its ALPN list changed: `h2` (`h3` for HTTP/3) first, then the protocols the config already had. Everything else (versions, suites, resolver, verifiers, session settings) is yours. The handshake must still settle on `h2`/`h3`, or the peer is refused.
 - `peer_certs()` on both sides, `auth_info()` (TLS, privacy and integrity) and call credentials that need a secure channel work as with the other settings.
-- On the server, `handshake_timeout` still applies. `from_rustls` replaces `identity`, `client_ca_root`, `client_auth_optional` and `certificate_provider`; on the client, `ca_certificate`, `with_native_roots`, `with_enabled_roots`, `with_webpki_roots`, `default_roots`, `identity`, `certificate_provider` and `server_name_check`. Setting both kinds makes `tls_config` fail. Key logging still applies on both sides. `domain_name` is still the SNI and the name your verifier checks.
+- On the server, `handshake_timeout` still applies. `from_rustls` replaces `identity`, `client_ca_root`, `client_auth_optional`, `certificate_provider`, `crl_provider` and `spiffe_bundle_map`; on the client, `ca_certificate`, `with_native_roots`, `with_enabled_roots`, `with_webpki_roots`, `default_roots`, `identity`, `certificate_provider`, `server_name_check`, `crl_provider` and `spiffe_bundle_map`. Setting both kinds makes `tls_config` fail. Key logging still applies on both sides. `domain_name` is still the SNI and the name your verifier checks.
 - A resolver is called on every handshake, so it can re-read the key pair from disk each time: new connections pick up rotated certificates, and open ones keep theirs.
 
 ## Testing

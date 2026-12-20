@@ -3127,6 +3127,7 @@ impl grpc_compio::transport::ClientTlsConfig
 pub fn grpc_compio::transport::ClientTlsConfig::assume_http2(self, bool) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::ca_certificate(self, grpc_compio::transport::Certificate) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::certificate_provider(self, alloc::rcs::arc::Arc<dyn grpc_compio::transport::CertificateProvider>) -> Self
+pub fn grpc_compio::transport::ClientTlsConfig::crl_provider(self, alloc::rcs::arc::Arc<dyn grpc_compio::transport::CrlProvider>) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::default_roots(self, bool) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::domain_name(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::from_rustls(alloc::rcs::arc::Arc<rustls::client::client_conn::ClientConfig>) -> Self
@@ -3134,6 +3135,7 @@ pub fn grpc_compio::transport::ClientTlsConfig::identity(self, grpc_compio::tran
 pub fn grpc_compio::transport::ClientTlsConfig::key_log_path(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::new() -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::server_name_check(self, impl grpc_compio::transport::ServerNameCheck) -> Self
+pub fn grpc_compio::transport::ClientTlsConfig::spiffe_bundle_map(self, grpc_compio::transport::SpiffeBundleMap) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::use_key_log(self) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::with_enabled_roots(self) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::with_native_roots(self) -> Self
@@ -3155,6 +3157,35 @@ impl<S> tokio::io::async_write::AsyncWrite for grpc_compio::transport::CompioIo<
 pub fn grpc_compio::transport::CompioIo<S>::poll_flush(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::io::error::Result<()>>
 pub fn grpc_compio::transport::CompioIo<S>::poll_shutdown(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>) -> core::task::poll::Poll<core::io::error::Result<()>>
 pub fn grpc_compio::transport::CompioIo<S>::poll_write(core::pin::Pin<&mut Self>, &mut core::task::wake::Context<'_>, &[u8]) -> core::task::poll::Poll<core::io::error::Result<usize>>
+pub struct grpc_compio::transport::Crl
+impl grpc_compio::transport::Crl
+pub fn grpc_compio::transport::Crl::from_der(impl core::convert::Into<alloc::vec::Vec<u8>>) -> core::result::Result<grpc_compio::transport::Crl, grpc_compio::transport::Error>
+pub fn grpc_compio::transport::Crl::from_pem(impl core::convert::AsRef<[u8]>) -> core::result::Result<alloc::vec::Vec<grpc_compio::transport::Crl>, grpc_compio::transport::Error>
+pub fn grpc_compio::transport::Crl::issuer(&self) -> &[u8]
+impl core::clone::Clone for grpc_compio::transport::Crl
+pub fn grpc_compio::transport::Crl::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::transport::Crl
+impl core::cmp::PartialEq for grpc_compio::transport::Crl
+pub fn grpc_compio::transport::Crl::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::transport::Crl
+pub fn grpc_compio::transport::Crl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::transport::Crl
+pub struct grpc_compio::transport::DirectoryCrlProvider
+impl grpc_compio::transport::DirectoryCrlProvider
+pub const grpc_compio::transport::DirectoryCrlProvider::DEFAULT_REFRESH_INTERVAL: core::time::Duration
+pub fn grpc_compio::transport::DirectoryCrlProvider::builder(impl core::convert::Into<std::path::PathBuf>) -> grpc_compio::transport::DirectoryCrlProviderBuilder
+pub fn grpc_compio::transport::DirectoryCrlProvider::refresh(&self) -> core::result::Result<bool, grpc_compio::transport::Error>
+impl core::fmt::Debug for grpc_compio::transport::DirectoryCrlProvider
+pub fn grpc_compio::transport::DirectoryCrlProvider::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::transport::CrlProvider for grpc_compio::transport::DirectoryCrlProvider
+pub fn grpc_compio::transport::DirectoryCrlProvider::crls(&self) -> alloc::rcs::arc::Arc<[grpc_compio::transport::Crl]>
+pub struct grpc_compio::transport::DirectoryCrlProviderBuilder
+impl grpc_compio::transport::DirectoryCrlProviderBuilder
+pub fn grpc_compio::transport::DirectoryCrlProviderBuilder::build(self) -> core::result::Result<grpc_compio::transport::DirectoryCrlProvider, grpc_compio::transport::Error>
+pub fn grpc_compio::transport::DirectoryCrlProviderBuilder::on_reload_error(self, impl core::ops::function::Fn(&grpc_compio::transport::Error) + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn grpc_compio::transport::DirectoryCrlProviderBuilder::refresh_interval(self, core::time::Duration) -> Self
+impl core::fmt::Debug for grpc_compio::transport::DirectoryCrlProviderBuilder
+pub fn grpc_compio::transport::DirectoryCrlProviderBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::Endpoint
 impl grpc_compio::client::Endpoint
 pub const grpc_compio::client::Endpoint::MAX_CONNECTIONS_PER_ADDRESS: usize
@@ -3244,8 +3275,10 @@ pub fn grpc_compio::transport::KeyMaterial::check(&self) -> core::result::Result
 pub fn grpc_compio::transport::KeyMaterial::identity(&self) -> core::option::Option<&grpc_compio::transport::Identity>
 pub fn grpc_compio::transport::KeyMaterial::new() -> Self
 pub fn grpc_compio::transport::KeyMaterial::roots(&self) -> core::option::Option<&grpc_compio::transport::Certificate>
+pub fn grpc_compio::transport::KeyMaterial::spiffe_bundle_map(&self) -> core::option::Option<&grpc_compio::transport::SpiffeBundleMap>
 pub fn grpc_compio::transport::KeyMaterial::with_identity(self, grpc_compio::transport::Identity) -> Self
 pub fn grpc_compio::transport::KeyMaterial::with_roots(self, grpc_compio::transport::Certificate) -> Self
+pub fn grpc_compio::transport::KeyMaterial::with_spiffe_bundle_map(self, grpc_compio::transport::SpiffeBundleMap) -> Self
 impl core::clone::Clone for grpc_compio::transport::KeyMaterial
 pub fn grpc_compio::transport::KeyMaterial::clone(&self) -> Self
 impl core::default::Default for grpc_compio::transport::KeyMaterial
@@ -3268,6 +3301,7 @@ pub fn grpc_compio::transport::PemFileWatcherBuilder::build(self) -> core::resul
 pub fn grpc_compio::transport::PemFileWatcherBuilder::identity(self, impl core::convert::AsRef<std::path::Path>, impl core::convert::AsRef<std::path::Path>) -> Self
 pub fn grpc_compio::transport::PemFileWatcherBuilder::refresh_interval(self, core::time::Duration) -> Self
 pub fn grpc_compio::transport::PemFileWatcherBuilder::roots(self, impl core::convert::AsRef<std::path::Path>) -> Self
+pub fn grpc_compio::transport::PemFileWatcherBuilder::spiffe_bundle_map(self, impl core::convert::AsRef<std::path::Path>) -> Self
 impl core::clone::Clone for grpc_compio::transport::PemFileWatcherBuilder
 pub fn grpc_compio::transport::PemFileWatcherBuilder::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::transport::PemFileWatcherBuilder
@@ -3342,11 +3376,13 @@ impl grpc_compio::transport::ServerTlsConfig
 pub fn grpc_compio::transport::ServerTlsConfig::certificate_provider(self, alloc::rcs::arc::Arc<dyn grpc_compio::transport::CertificateProvider>) -> Self
 pub fn grpc_compio::transport::ServerTlsConfig::client_auth_optional(self, bool) -> Self
 pub fn grpc_compio::transport::ServerTlsConfig::client_ca_root(self, grpc_compio::transport::Certificate) -> Self
+pub fn grpc_compio::transport::ServerTlsConfig::crl_provider(self, alloc::rcs::arc::Arc<dyn grpc_compio::transport::CrlProvider>) -> Self
 pub fn grpc_compio::transport::ServerTlsConfig::from_rustls(alloc::rcs::arc::Arc<rustls::server::server_conn::ServerConfig>) -> Self
 pub fn grpc_compio::transport::ServerTlsConfig::handshake_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::transport::ServerTlsConfig::identity(self, grpc_compio::transport::Identity) -> Self
 pub fn grpc_compio::transport::ServerTlsConfig::key_log_path(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn grpc_compio::transport::ServerTlsConfig::new() -> Self
+pub fn grpc_compio::transport::ServerTlsConfig::spiffe_bundle_map(self, grpc_compio::transport::SpiffeBundleMap) -> Self
 pub fn grpc_compio::transport::ServerTlsConfig::use_key_log(self) -> Self
 impl core::clone::Clone for grpc_compio::transport::ServerTlsConfig
 pub fn grpc_compio::transport::ServerTlsConfig::clone(&self) -> Self
@@ -3361,6 +3397,29 @@ impl core::clone::Clone for grpc_compio::transport::ServerTransportSecurity
 pub fn grpc_compio::transport::ServerTransportSecurity::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::transport::ServerTransportSecurity
 pub fn grpc_compio::transport::ServerTransportSecurity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::SpiffeBundleMap
+impl grpc_compio::transport::SpiffeBundleMap
+pub fn grpc_compio::transport::SpiffeBundleMap::from_file(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::transport::SpiffeBundleMap::from_json(impl core::convert::AsRef<[u8]>) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::transport::SpiffeBundleMap::trust_domains(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
+impl core::clone::Clone for grpc_compio::transport::SpiffeBundleMap
+pub fn grpc_compio::transport::SpiffeBundleMap::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::transport::SpiffeBundleMap
+impl core::cmp::PartialEq for grpc_compio::transport::SpiffeBundleMap
+pub fn grpc_compio::transport::SpiffeBundleMap::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::transport::SpiffeBundleMap
+pub fn grpc_compio::transport::SpiffeBundleMap::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio::transport::SpiffeBundleMap
+pub struct grpc_compio::transport::StaticCrlProvider
+impl grpc_compio::transport::StaticCrlProvider
+pub fn grpc_compio::transport::StaticCrlProvider::from_files(impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::AsRef<std::path::Path>>) -> core::result::Result<Self, grpc_compio::transport::Error>
+pub fn grpc_compio::transport::StaticCrlProvider::new(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::transport::Crl>) -> Self
+impl core::clone::Clone for grpc_compio::transport::StaticCrlProvider
+pub fn grpc_compio::transport::StaticCrlProvider::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::transport::StaticCrlProvider
+pub fn grpc_compio::transport::StaticCrlProvider::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::transport::CrlProvider for grpc_compio::transport::StaticCrlProvider
+pub fn grpc_compio::transport::StaticCrlProvider::crls(&self) -> alloc::rcs::arc::Arc<[grpc_compio::transport::Crl]>
 pub struct grpc_compio::transport::SubjectAltNames
 impl grpc_compio::transport::SubjectAltNames
 pub fn grpc_compio::transport::SubjectAltNames::dns_names(&self) -> &[alloc::string::String]
@@ -3393,6 +3452,12 @@ pub fn grpc_compio::transport::PemFileWatcher::material(&self) -> alloc::rcs::ar
 pub trait grpc_compio::transport::ClientHandshaker: 'static
 pub const grpc_compio::transport::ClientHandshaker::AUTH_INFO: grpc_compio::credentials::AuthInfo
 pub fn grpc_compio::transport::ClientHandshaker::handshake(&self, grpc_compio::transport::BoxedIo, &grpc_compio::client::DialTarget) -> impl core::future::future::Future<Output = core::io::error::Result<grpc_compio::transport::Handshaken>>
+pub trait grpc_compio::transport::CrlProvider: core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::transport::CrlProvider::crls(&self) -> alloc::rcs::arc::Arc<[grpc_compio::transport::Crl]>
+impl grpc_compio::transport::CrlProvider for grpc_compio::transport::DirectoryCrlProvider
+pub fn grpc_compio::transport::DirectoryCrlProvider::crls(&self) -> alloc::rcs::arc::Arc<[grpc_compio::transport::Crl]>
+impl grpc_compio::transport::CrlProvider for grpc_compio::transport::StaticCrlProvider
+pub fn grpc_compio::transport::StaticCrlProvider::crls(&self) -> alloc::rcs::arc::Arc<[grpc_compio::transport::Crl]>
 pub trait grpc_compio::transport::PrivateKeySigner: core::marker::Send + core::marker::Sync + core::fmt::Debug + 'static
 pub fn grpc_compio::transport::PrivateKeySigner::algorithms(&self) -> &[grpc_compio::transport::SignatureAlgorithm]
 pub fn grpc_compio::transport::PrivateKeySigner::sign(&self, &[u8], grpc_compio::transport::SignatureAlgorithm) -> core::result::Result<alloc::vec::Vec<u8>, grpc_compio::transport::PrivateKeySignerError>

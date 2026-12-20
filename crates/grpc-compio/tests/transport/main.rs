@@ -39,6 +39,8 @@ mod tcp_options;
 mod tls;
 #[cfg(feature = "tls")]
 mod tls_security;
+#[cfg(feature = "tls")]
+mod tls_trust;
 mod transports;
 #[path = "../common/wire.rs"]
 mod wire;
