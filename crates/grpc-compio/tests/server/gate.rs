@@ -1,6 +1,5 @@
-//! The connection gate: deciding per connection whether and how to serve
-//! it, filtering its calls, and draining it. Runs on compio and on
-//! compio-sim.
+//! The connection gate: deciding per connection whether and how to serve it,
+//! filtering its calls, and draining it.
 
 use crate::common;
 
@@ -70,7 +69,7 @@ fn channel(addr: std::net::SocketAddr) -> Channel {
 
 /// Waits until `channel` has seen its connection close.
 async fn disconnected(channel: &Channel) {
-    // Slack for a loaded machine; virtual time on compio-sim.
+    // Slack for a loaded machine.
     let until = rt::now() + Duration::from_secs(30);
     while channel.is_connected() && rt::now() < until {
         rt::sleep(Duration::from_millis(10)).await;

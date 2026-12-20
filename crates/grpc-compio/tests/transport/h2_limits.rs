@@ -1,6 +1,6 @@
 //! HTTP/2 limits on both sides: the metadata (header list) limits, the
 //! HPACK table sizes and the frame size, what each side announces and what
-//! happens over each. Runs on compio and on compio-sim.
+//! happens over each.
 
 use crate::common;
 

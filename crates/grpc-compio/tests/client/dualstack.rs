@@ -63,7 +63,6 @@ enum Family {
 }
 
 /// Any free loopback port of `family` on compio.
-#[cfg(not(compio_sim))]
 fn addr(family: Family) -> SocketAddr {
     match family {
         Family::V4 => "127.0.0.1:0",
@@ -73,38 +72,15 @@ fn addr(family: Family) -> SocketAddr {
     .unwrap()
 }
 
-/// The unspecified address of `family`, port 50051 (compio-sim).
-#[cfg(compio_sim)]
-fn any(family: Family) -> SocketAddr {
-    match family {
-        Family::V4 => SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, 50051)),
-        Family::V6 => SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 50051)),
-    }
-}
-
-/// `machine`'s address of `family`, port 50051 (compio-sim).
-#[cfg(compio_sim)]
-fn machine_addr(machine: compio_sim::machine::Machine, family: Family) -> SocketAddr {
-    match family {
-        Family::V4 => SocketAddr::new(machine.ip(), 50051),
-        Family::V6 => SocketAddr::new(machine.ip6().into(), 50051),
-    }
-}
-
 /// A listener that never speaks: dials to it connect but never get the
 /// server's HTTP/2 preface.
 struct Silent {
     addr: SocketAddr,
-    #[cfg(not(compio_sim))]
     listener: rt::TcpListener,
-    /// How many connections it has taken; it holds them open.
-    #[cfg(compio_sim)]
-    taken: Rc<std::cell::Cell<usize>>,
 }
 
 /// Silent listener `n` of `family` on any free loopback port; `None` when
 /// the family isn't available here.
-#[cfg(not(compio_sim))]
 async fn silent(_n: u8, family: Family) -> Option<Silent> {
     let listener = rt::TcpListener::bind(addr(family)).await.ok()?;
     Some(Silent {
@@ -113,35 +89,8 @@ async fn silent(_n: u8, family: Family) -> Option<Silent> {
     })
 }
 
-/// Silent listener `n` on a machine of its own, at its address of
-/// `family`. It takes every connection and holds it, so the dial stays
-/// connected and silent.
-#[cfg(compio_sim)]
-async fn silent(n: u8, family: Family) -> Option<Silent> {
-    let taken = Rc::new(std::cell::Cell::new(0));
-    let listening = Trigger::default();
-    let host = common::on_host(&format!("silent-{n}"), {
-        let (taken, listening) = (taken.clone(), listening.clone());
-        async move {
-            let listener = rt::TcpListener::bind(any(family)).await.unwrap();
-            listening.fire();
-            let mut held = Vec::new();
-            while let Ok((stream, _)) = listener.accept().await {
-                held.push(stream);
-                taken.set(held.len());
-            }
-        }
-    });
-    listening.wait().await;
-    Some(Silent {
-        addr: machine_addr(host.machine(), family),
-        taken,
-    })
-}
-
 impl Silent {
     /// How many connections it has received.
-    #[cfg(not(compio_sim))]
     async fn dialed(&self) -> usize {
         let mut n = 0;
         while rt::timeout(Duration::from_millis(50), self.listener.accept())
@@ -151,14 +100,6 @@ impl Silent {
             n += 1;
         }
         n
-    }
-
-    /// How many connections it has received.
-    #[cfg(compio_sim)]
-    async fn dialed(&self) -> usize {
-        // As on compio, a dial still in flight has 50 ms to arrive.
-        rt::sleep(Duration::from_millis(50)).await;
-        self.taken.get()
     }
 }
 
@@ -170,7 +111,6 @@ struct TestServer {
 
 /// Backend `n` of `family` on any free loopback port; `None` when the
 /// family isn't available here.
-#[cfg(not(compio_sim))]
 async fn backend(n: u8, family: Family) -> Option<TestServer> {
     let listener = Listener::bind(addr(family), ListenerOptions::new())
         .await
@@ -187,33 +127,6 @@ async fn backend(n: u8, family: Family) -> Option<TestServer> {
         addr,
         stop,
         serving: Box::pin(async move { serving.await.unwrap() }),
-    })
-}
-
-/// Backend `n` on a machine of its own, at its address of `family`.
-#[cfg(compio_sim)]
-async fn backend(n: u8, family: Family) -> Option<TestServer> {
-    let stop = Trigger::default();
-    let listening = Trigger::default();
-    let host = common::on_host(&format!("backend-{n}"), {
-        let (stop, listening) = (stop.clone(), listening.clone());
-        async move {
-            let listener = Listener::bind(any(family), ListenerOptions::new())
-                .await
-                .unwrap();
-            listening.fire();
-            let mut server = Server::builder();
-            server
-                .add_service(Who(n.into()))
-                .serve_with_listener(listener, stop.wait())
-                .await
-        }
-    });
-    listening.wait().await;
-    Some(TestServer {
-        addr: machine_addr(host.machine(), family),
-        stop,
-        serving: Box::pin(host.join()),
     })
 }
 
@@ -434,26 +347,6 @@ fn every_address_failing_reports_the_last_failure() {
             "{err:?}"
         );
         channel.close();
-    });
-}
-
-/// A host name with an IPv4 and an IPv6 address, as DNS returns them, on a
-/// channel made from the endpoint alone.
-#[cfg(compio_sim)]
-#[test]
-fn a_dual_stack_host_name_connects_on_the_working_family() {
-    rt::test(|| async {
-        let quiet = silent(10, Family::V4).await.unwrap();
-        let server = backend(10, Family::V6).await.unwrap();
-        // IPv4 first, as DNS would order them: the IPv4 address is silent.
-        compio_sim::net::add_host("dual.example", quiet.addr.ip());
-        compio_sim::net::add_host("dual.example", server.addr.ip());
-        let channel = Endpoint::from_static("http://dual.example:50051").connect_lazy();
-        let (id, took) = timed_call(&channel).await;
-        assert_eq!(id, 10);
-        assert!(took >= DELAY && took < SOON, "{took:?}");
-        channel.close();
-        server.shutdown().await;
     });
 }
 

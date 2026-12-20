@@ -1,8 +1,7 @@
-//! A client-streaming call whose client sends many small messages back to
-//! back, one DATA frame each, while its handler reads slowly or not yet:
-//! h2 must not take the burst for abuse and close the connection (#152),
-//! and flow control still holds the client back. Raw h2 client; on compio
-//! and on compio-sim.
+//! A client-streaming call whose client sends many small messages back to back,
+//! one DATA frame each, while its handler reads slowly or not yet: h2 must not
+//! take the burst for abuse and close the connection (#152), and flow control
+//! still holds the client back. Raw h2 client;.
 
 use crate::common;
 

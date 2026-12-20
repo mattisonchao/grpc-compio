@@ -1,9 +1,8 @@
-//! A graceful shutdown with connections that never finished their
-//! handshake: no HTTP/2 preface, part of one, or no TLS. They have no
-//! calls to drain, so the server closes them at once and returns at once,
-//! rather than lingering a second on each for a client that never closes
-//! (#155), as gRPC C++ shuts down the handshake of a connection still
-//! handshaking and grpc-go closes it. On compio and on compio-sim.
+//! A graceful shutdown with connections that never finished their handshake: no
+//! HTTP/2 preface, part of one, or no TLS. They have no calls to drain, so the
+//! server closes them at once and returns at once, rather than lingering a
+//! second on each for a client that never closes (#155), as gRPC C++ shuts down
+//! the handshake of a connection still handshaking and grpc-go closes it.
 
 use crate::common;
 

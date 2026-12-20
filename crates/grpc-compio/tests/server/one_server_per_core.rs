@@ -153,20 +153,13 @@ fn per_core_servers_on_a_served_core_fail_with_config_error() {
             stop.fire();
             first.await.unwrap().unwrap();
         };
-        #[cfg(not(compio_sim))]
         body.await;
-        #[cfg(compio_sim)]
-        {
-            let process = compio_sim::process::Builder::new("server").cores(2);
-            crate::common::on_process(process, body).join().await;
-        }
     });
 }
 
 /// HTTP/3 checks first too: before binding UDP, and before the missing TLS
-/// config would fail it with `Error::Tls`. compio only: compio-sim
-/// simulates no `std` UDP socket.
-#[cfg(all(feature = "http3", not(compio_sim)))]
+/// config would fail it with `Error::Tls`.
+#[cfg(feature = "http3")]
 #[test]
 fn http3_on_a_served_core_fails_with_config_error() {
     rt::test(|| async {

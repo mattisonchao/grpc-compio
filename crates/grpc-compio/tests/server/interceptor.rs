@@ -1,6 +1,5 @@
-//! Interceptors on the server and the client: rejecting calls, adding
-//! metadata and extensions, and async work. Runs on compio and on
-//! compio-sim.
+//! Interceptors on the server and the client: rejecting calls, adding metadata
+//! and extensions, and async work.
 
 use crate::common;
 

@@ -1,7 +1,7 @@
 //! A connection draining after the server's GOAWAY keeps its open calls
 //! until they finish, whatever becomes of the channel's next connection:
 //! a reconnect that fails (the listener is gone) or one that succeeds.
-//! As gRPC C++ and grpc-go (issue #146). Runs on compio and on compio-sim.
+//! As gRPC C++ and grpc-go (issue #146).
 
 use std::time::Duration;
 

@@ -1,7 +1,7 @@
 //! Client-side health checking (gRFC A17) against grpc-compio-health
 //! servers: a balanced channel sends calls only to servers that report the
 //! configured service `SERVING`, and its connectivity state follows their
-//! health. Runs on compio and on compio-sim.
+//! health.
 //!
 //! Each test server's reporter also knows a service named after the server
 //! (`server-0`, `server-1`), so `Check("server-0")` succeeds only on server

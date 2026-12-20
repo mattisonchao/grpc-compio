@@ -1,9 +1,8 @@
-//! HTTP/2 keep-alive PINGs end to end: the client's and the server's
-//! intervals and timeouts, a peer that stops answering, and a server's
-//! GOAWAY for too many pings (gRFC A8). A proxy between client and server
-//! records every PING frame and can stop forwarding one direction of a
-//! connection, so a peer goes quiet without a partition. Runs on compio and
-//! on compio-sim.
+//! HTTP/2 keep-alive PINGs end to end: the client's and the server's intervals
+//! and timeouts, a peer that stops answering, and a server's GOAWAY for too
+//! many pings (gRFC A8). A proxy between client and server records every PING
+//! frame and can stop forwarding one direction of a connection, so a peer goes
+//! quiet without a partition.
 
 use std::cell::RefCell;
 use std::collections::HashSet;

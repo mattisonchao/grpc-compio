@@ -1,8 +1,7 @@
 //! The built-in DNS resolver's grpclb SRV lookups (gRFC A5), end to end: a
-//! channel to `dns://<fake DNS server>/svc` hands the policy the balancers
-//! as a `GrpclbBalancers` attribute when SRV queries are on, and addresses
-//! only when they are off, fail or find nothing. Runs on compio and on
-//! compio-sim.
+//! channel to `dns://<fake DNS server>/svc` hands the policy the balancers as a
+//! `GrpclbBalancers` attribute when SRV queries are on, and addresses only when
+//! they are off, fail or find nothing.
 
 use std::any::Any;
 use std::cell::RefCell;

@@ -1,6 +1,6 @@
 //! The server's call observer: what it sees at the start and end of each
 //! call, message counts, and exactly one end for every call, including
-//! deadlines and resets. Runs on compio and on compio-sim.
+//! deadlines and resets.
 
 use crate::common;
 
@@ -327,9 +327,8 @@ fn deadline_ends_with_deadline_exceeded() {
 
 /// The observed duration counts from when the request head arrived, as the
 /// deadline does: a slow route key (run between the two) can't make a call
-/// that ran to its deadline look shorter than its timeout. On compio the
-/// key blocks the core for 20 ms; under the simulators it costs
-/// no virtual time, so the check holds there trivially.
+/// that ran to its deadline look shorter than its timeout. The key blocks
+/// the core for 20 ms.
 #[test]
 fn deadline_duration_counts_from_the_request_head() {
     use crate::common::placements::HashPlacement;
@@ -343,8 +342,7 @@ fn deadline_duration_counts_from_the_request_head() {
             .route_by(
                 HashPlacement::new(1),
                 |_path: &str, _metadata: &MetadataMap| {
-                    // A wall-clock delay; simulated time does not see it.
-                    #[cfg(not(compio_sim))]
+                    // A wall-clock delay.
                     std::thread::sleep(Duration::from_millis(20));
                     Route::Key(RouteKey::from(0))
                 },
@@ -674,10 +672,7 @@ fn handed_off_calls_are_reported_on_their_owner_core() {
                     .await
                     .unwrap();
             };
-            #[cfg(not(compio_sim))]
             runners.push(std::thread::spawn(move || rt::block_on(serve())));
-            #[cfg(compio_sim)]
-            runners.push(rt::spawn(serve()));
             loop {
                 if let Some(addr) = *slot.lock().unwrap() {
                     addrs.push(addr);
@@ -702,15 +697,12 @@ fn handed_off_calls_are_reported_on_their_owner_core() {
         c.inner().close();
         stop.store(true, Ordering::Release);
         for runner in runners {
-            #[cfg(not(compio_sim))]
             {
                 while !runner.is_finished() {
                     rt::sleep(Duration::from_millis(1)).await;
                 }
                 runner.join().unwrap();
             }
-            #[cfg(compio_sim)]
-            runner.await.unwrap();
         }
     });
 }

@@ -19,7 +19,7 @@
 //! (bidirectional streams answering their first message at once), so the
 //! tests know exactly how many streams each connection carries.
 //!
-//! Runs on compio and on compio-sim.
+//!
 
 use crate::common;
 

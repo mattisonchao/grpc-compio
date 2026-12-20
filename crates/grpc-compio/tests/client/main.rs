@@ -1,8 +1,8 @@
-//! Clients: channels, balancing, resolvers, keep-alive, and what a call reports when it ends.
+//! Clients: channels, balancing, resolvers, keep-alive, and what a call reports
+//! when it ends.
 //!
-//! One test binary per area: fewer binaries build and link faster. Each
-//! module was a test file of its own; they run on compio and on compio-sim
-//! unless they say otherwise.
+//! One test binary per area: fewer binaries build and link faster. Each module
+//! was a test file of its own.
 
 mod authority;
 mod balance;

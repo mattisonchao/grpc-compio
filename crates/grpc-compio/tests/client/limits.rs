@@ -1,6 +1,6 @@
 //! A channel's own limits, `Endpoint::concurrency_limit` and
 //! `Endpoint::rate_limit`: calls past them wait their turn, or until their
-//! deadline. Runs on compio and on compio-sim.
+//! deadline.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

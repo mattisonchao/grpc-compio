@@ -1,6 +1,6 @@
 //! Server layers and call hooks: their order, short-circuits, metadata,
 //! messages of every call kind (with compression too), and the end of the
-//! call on every path, exactly once. Runs on compio and on compio-sim.
+//! call on every path, exactly once.
 
 use crate::common;
 

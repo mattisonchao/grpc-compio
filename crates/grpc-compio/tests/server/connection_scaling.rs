@@ -1,8 +1,8 @@
-//! Connection scaling (gRFC A105, the `max_concurrent_streams_connection_scaling`
-//! interop case): when every connection to an address is at the server's
+//! Connection scaling (gRFC A105, the
+//! `max_concurrent_streams_connection_scaling` interop case): when every
+//! connection to an address is at the server's
 //! `SETTINGS_MAX_CONCURRENT_STREAMS`, a channel opens another, up to
-//! `Endpoint::max_connections`; past that, calls wait for a stream. Runs on
-//! compio and on compio-sim.
+//! `Endpoint::max_connections`; past that, calls wait for a stream.
 
 use crate::common;
 

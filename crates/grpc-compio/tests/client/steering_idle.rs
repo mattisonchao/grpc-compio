@@ -11,7 +11,7 @@
 //! core `k % cores`; a backend names the owner in `compio-owner-core` when a
 //! call for another core's key reaches it.
 //!
-//! Runs on compio and on compio-sim.
+//!
 
 use crate::common;
 

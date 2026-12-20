@@ -1,7 +1,6 @@
-//! Services by a name given at runtime (`add_service_named`), a catch-all
-//! for every call no service takes (`fallback`), as a proxy needs, and
-//! `Routes` built apart and added with `add_routes`. Runs on compio and on
-//! compio-sim.
+//! Services by a name given at runtime (`add_service_named`), a catch-all for
+//! every call no service takes (`fallback`), as a proxy needs, and `Routes`
+//! built apart and added with `add_routes`.
 
 use crate::common;
 

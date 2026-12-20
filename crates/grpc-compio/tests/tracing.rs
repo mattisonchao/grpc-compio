@@ -1,10 +1,9 @@
-//! `tracing` spans and events: one span per call on each side, with its
-//! fields and final code, connection spans with their events, and handler
-//! events nested under the call's span, also across a core hand-off. Runs
-//! on compio, on compio-sim and on compio-sim.
+//! `tracing` spans and events: one span per call on each side, with its fields
+//! and final code, connection spans with their events, and handler events
+//! nested under the call's span, also across a core hand-off.
 //!
-//! A subscriber of the test's own captures everything. It is the global
-//! default (core threads need it too), so the tests take turns.
+//! A subscriber of the test's own captures everything. It is the global default
+//! (core threads need it too), so the tests take turns.
 
 mod common;
 
@@ -217,8 +216,7 @@ fn capture() -> (Capture, MutexGuard<'static, ()>) {
 }
 
 impl Capture {
-    /// Forgets everything captured so far (each simulated run starts
-    /// afresh).
+    /// Forgets everything captured so far.
     fn clear(&self) {
         let mut state = self.state();
         state.spans.clear();
@@ -875,16 +873,9 @@ async fn serve_core(
     addr: Arc<Mutex<Option<SocketAddr>>>,
     stop: Arc<Mutex<bool>>,
 ) {
-    // On compio-sim the server is a machine of its own, which the test
-    // reaches at its address.
-    #[cfg(not(compio_sim))]
     let any = "127.0.0.1:0".parse().unwrap();
-    #[cfg(compio_sim)]
-    let any = "0.0.0.0:0".parse().unwrap();
     let listener = Listener::bind(any, ListenerOptions::new()).await.unwrap();
     let local = listener.local_addr().unwrap();
-    #[cfg(compio_sim)]
-    let local = SocketAddr::new(compio_sim::machine::current().unwrap().ip(), local.port());
     *addr.lock().unwrap() = Some(local);
     let stopped = async move {
         while !*stop.lock().unwrap() {
@@ -927,30 +918,8 @@ fn handed_call_nests(placement: AllOnOne) {
                     let stop = stop.clone();
                     move || serve_core(core, placement, addr, stop)
                 };
-                #[cfg(not(compio_sim))]
                 runners.push(std::thread::spawn(move || rt::block_on(make())));
-                #[cfg(compio_sim)]
-                runners.push(make);
             }
-            // On compio-sim, one process whose core `i` serves core `i`.
-            #[cfg(compio_sim)]
-            let runners = {
-                let finished = Arc::new(Mutex::new(false));
-                let done = finished.clone();
-                let process = compio_sim::process::Builder::new("server").cores(2);
-                common::on_process(process, async move {
-                    let serving: Vec<_> = runners
-                        .into_iter()
-                        .enumerate()
-                        .map(|(core, make)| compio_sim::process::spawn_on_core(core, make()))
-                        .collect();
-                    for core in serving {
-                        core.await.unwrap();
-                    }
-                    *done.lock().unwrap() = true;
-                });
-                [finished]
-            };
             let mut ready = Vec::new();
             for addr in addrs {
                 loop {
@@ -980,17 +949,12 @@ fn handed_call_nests(placement: AllOnOne) {
             c.inner().close();
             *stop.lock().unwrap() = true;
             for runner in runners {
-                #[cfg(not(compio_sim))]
                 {
                     // Joined off this thread: its runtime must keep going.
                     while !runner.is_finished() {
                         rt::sleep(Duration::from_millis(1)).await;
                     }
                     runner.join().unwrap();
-                }
-                #[cfg(compio_sim)]
-                while !*runner.lock().unwrap() {
-                    rt::sleep(Duration::from_millis(1)).await;
                 }
             }
         }
@@ -1175,7 +1139,7 @@ struct Propagated {
 
 /// A propagator that writes `test-trace: attempt-N` (N counting its
 /// injections; not the span ID, whose digits would change the header's
-/// encoded size from run to run and so a simulated run's course), and
+/// encoded size from run to run), and
 /// records each attempt span and what the server read into which span.
 #[derive(Clone, Default)]
 struct Recorder(Arc<Mutex<Propagated>>);

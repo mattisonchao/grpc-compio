@@ -1,8 +1,8 @@
 //! The grpclb policy end to end, against a fake balancer written as a
-//! grpc-compio server: picks follow the server list (with tokens and
-//! drops), client load reports, fallback (timeout, balancer down, the
-//! balancer's say-so, failing backends), balancer failover and the balancer
-//! call starting again. Runs on compio and on compio-sim.
+//! grpc-compio server: picks follow the server list (with tokens and drops),
+//! client load reports, fallback (timeout, balancer down, the balancer's
+//! say-so, failing backends), balancer failover and the balancer call starting
+//! again.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

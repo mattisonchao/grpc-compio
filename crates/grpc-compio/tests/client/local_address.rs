@@ -74,11 +74,11 @@ fn endpoint(addr: SocketAddr) -> Endpoint {
 }
 
 /// A source address on this host other than the one the system would
-/// choose: another loopback address on compio (Linux routes all of
-/// 127/8 to loopback); on compio-sim and on systems that give loopback
-/// only 127.0.0.1 (macOS), the host's own address.
+/// choose: another loopback address on Linux (it routes all of 127/8 to
+/// loopback); on systems that give loopback only 127.0.0.1 (macOS), the
+/// host's own address.
 async fn other_v4_source(server: SocketAddr) -> IpAddr {
-    if cfg!(any(compio_sim, not(target_os = "linux"))) {
+    if cfg!(not(target_os = "linux")) {
         source(endpoint(server)).await.unwrap().ip()
     } else {
         IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2))
@@ -134,8 +134,6 @@ fn a_source_of_the_other_family_is_not_used() {
     });
 }
 
-// compio-sim lets a socket bind any address, so only the kernel refuses one.
-#[cfg(not(compio_sim))]
 #[test]
 fn a_source_the_host_does_not_have_fails_the_dial() {
     rt::test(|| async {

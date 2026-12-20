@@ -1,8 +1,8 @@
 //! `Request::propagate_from`: a client call a handler makes from its own
-//! request ends by the parent call's deadline, and is cancelled when the
-//! parent call is (reset by its client, or past its deadline), as gRPC C++
+//! request ends by the parent call's deadline, and is cancelled when the parent
+//! call is (reset by its client, or past its deadline), as gRPC C++
 //! `ClientContext::FromServerContext`. A parent that ends normally cancels
-//! nothing. Runs on compio and on compio-sim.
+//! nothing.
 
 use std::cell::RefCell;
 use std::rc::Rc;

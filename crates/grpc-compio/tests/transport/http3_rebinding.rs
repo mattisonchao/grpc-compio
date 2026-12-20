@@ -1,10 +1,9 @@
 //! NAT rebinding over HTTP/3 on a per-core server: every core serves its own
-//! UDP socket on one port (`SO_REUSEPORT`). When a client's NAT gives it a
-//! new source port, the kernel would hash the new address to any core's
-//! socket; the steering program sends the datagrams to the core named in
-//! their connection ID instead, so the connection keeps working. Linux only
-//! (the program is Linux's). Under compio-sim, which runs the program too,
-//! `serve_per_core_http3` serves on the cores of a simulated process.
+//! UDP socket on one port (`SO_REUSEPORT`). When a client's NAT gives it a new
+//! source port, the kernel would hash the new address to any core's socket; the
+//! steering program sends the datagrams to the core named in their connection
+//! ID instead, so the connection keeps working. Linux only (the program is
+//! Linux's).
 
 #![cfg(target_os = "linux")]
 
@@ -14,7 +13,6 @@ use crate::common;
 use std::cell::{Cell, RefCell};
 use std::net::SocketAddr;
 use std::rc::Rc;
-#[cfg(not(compio_sim))]
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -24,7 +22,6 @@ use std::time::Duration;
 use compio::net::UdpSocket;
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-#[cfg(not(compio_sim))]
 use grpc_compio::routing::Core;
 use grpc_compio::rt;
 use grpc_compio::server::{self, Server};
@@ -63,14 +60,12 @@ impl Service for Where {
 
 /// `n` cores serving HTTP/3 on one UDP port, one `SO_REUSEPORT` socket each,
 /// each on its own thread.
-#[cfg(not(compio_sim))]
 struct PerCore {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
-#[cfg(not(compio_sim))]
 impl PerCore {
     fn start(n: u32, pki: &certs::Pki) -> PerCore {
         let sockets =
@@ -128,8 +123,7 @@ impl PerCore {
 /// port), dropping the old mapping, as a NAT whose mapping expired does.
 ///
 /// Its tasks end on their own, each woken by a datagram once its socket is
-/// retired, rather than being cancelled mid-receive: a socket dropped with a
-/// receive in flight trips compio-sim#31.
+/// retired, rather than being cancelled mid-receive.
 struct Nat {
     /// Where the client sends.
     inside: SocketAddr,
@@ -283,7 +277,6 @@ async fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
 /// client behind a NAT keeps its connection across 16 rebindings, and its
 /// calls keep running on the core that accepted the connection. compio
 /// only: `PerCore` starts threads.
-#[cfg(not(compio_sim))]
 #[test]
 fn http3_survives_nat_rebinding_on_a_per_core_server() {
     rt::test(|| async {

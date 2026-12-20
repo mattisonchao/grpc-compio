@@ -2,10 +2,9 @@
 //! key, whichever core accepted it, and its response names that core in
 //! `compio-owner-core`.
 //!
-//! On compio every core is a thread with its own runtime and listener; under
-//! compio-sim every core is a core of one simulated process with its own
-//! runtime and listener. Each core listens on its own address, so a test
-//! picks the accepting core by the address it connects to.
+//! Every core is a thread with its own runtime and listener. Each core listens
+//! on its own address, so a test picks the accepting core by the address it
+//! connects to.
 
 use crate::common;
 
@@ -59,17 +58,9 @@ impl NamedService for Shard {
     const NAME: &'static str = "test.Shard";
 }
 
-/// The answering core and where it ran: its thread on compio, its core of
-/// the cluster's process (as `core-K`) on compio-sim, whose cores share one
-/// thread.
+/// The answering core and the thread it ran on.
 fn who(core: u32) -> String {
-    #[cfg(not(compio_sim))]
     let ran_on = std::thread::current().name().unwrap_or("?").to_owned();
-    #[cfg(compio_sim)]
-    let ran_on = match compio_sim::process::core_index() {
-        Some(index) => format!("core-{index}"),
-        None => "?".to_owned(),
-    };
     format!("{core}/{ran_on}")
 }
 
@@ -246,11 +237,7 @@ enum Routing {
     Views(Arc<Stale>),
 }
 
-#[cfg(not(compio_sim))]
 type Runner = std::thread::JoinHandle<()>;
-/// Set once the core's server has stopped.
-#[cfg(compio_sim)]
-type Runner = std::rc::Rc<std::cell::Cell<bool>>;
 
 /// `n` cores, each serving on its own address with its own placement.
 pub(super) struct Cluster {
@@ -270,8 +257,6 @@ impl Cluster {
         let mut stops = Vec::new();
         let mut runners = Vec::new();
         let mut given = Vec::new();
-        #[cfg(compio_sim)]
-        let mut cores = Vec::new();
         for core in Core::group(n) {
             given.push(core.clone());
             let slot = Arc::new(Mutex::new(None));
@@ -280,30 +265,14 @@ impl Cluster {
             let (slot2, stop2) = (slot.clone(), stop.clone());
             let index = core.id().get();
             let make = move || serve_core(core, routing, configure, log, slot2, stop2);
-            #[cfg(not(compio_sim))]
             let runner = std::thread::Builder::new()
                 .name(format!("core-{index}"))
                 .spawn(move || rt::block_on(make()))
                 .unwrap();
-            #[cfg(compio_sim)]
-            let runner = {
-                let finished = Runner::default();
-                let done = finished.clone();
-                let _ = index;
-                cores.push(async move {
-                    make().await;
-                    done.set(true);
-                });
-                finished
-            };
             slots.push(slot);
             stops.push(stop);
             runners.push(Some(runner));
         }
-        // On compio-sim, core K of the cluster is core K of one process with
-        // `n` cores, on a machine of its own.
-        #[cfg(compio_sim)]
-        common::on_cores("cluster", cores);
         let mut addrs = Vec::new();
         for slot in slots {
             loop {
@@ -370,17 +339,12 @@ impl Cluster {
     pub(super) async fn stop_core(&mut self, core: u32) {
         self.stops[core as usize].fire();
         let runner = self.runners[core as usize].take().unwrap();
-        #[cfg(not(compio_sim))]
         {
             // Join off this core, so its runtime keeps going meanwhile.
             while !runner.is_finished() {
                 rt::sleep(Duration::from_millis(1)).await;
             }
             runner.join().unwrap();
-        }
-        #[cfg(compio_sim)]
-        while !runner.get() {
-            rt::sleep(Duration::from_millis(1)).await;
         }
     }
 
@@ -401,15 +365,7 @@ async fn serve_core(
     slot: Arc<Mutex<Option<SocketAddr>>>,
     stop: Arc<Stop>,
 ) {
-    // Loopback on compio; on compio-sim, any port of the cluster's machine,
-    // which the test reaches at the machine's address.
-    #[cfg(not(compio_sim))]
     let (bind, ip) = ("127.0.0.1:0", None);
-    #[cfg(compio_sim)]
-    let (bind, ip) = (
-        "0.0.0.0:0",
-        compio_sim::process::current().map(|p| p.machine().ip()),
-    );
     let listener = Listener::bind(bind.parse().unwrap(), ListenerOptions::new())
         .await
         .unwrap();
@@ -449,8 +405,7 @@ pub(super) fn keyed<T>(message: T, key: u64) -> Request<T> {
     req
 }
 
-/// Checks a `core/thread` answer came from `core`, on its own thread (on
-/// compio) or its own core of the process (on compio-sim).
+/// Checks a `core/thread` answer came from `core`, on its own thread.
 pub(super) fn assert_from(text: &str, core: u32) {
     let (answered, ran_on) = text.split_once('/').unwrap();
     assert_eq!(answered, core.to_string(), "answered by {text}");
@@ -1125,11 +1080,9 @@ fn a_core_aware_channel_learns_the_owner_cores() {
     });
 }
 
-/// With every core on one shared port, the kernel (or compio-sim's
-/// `SO_REUSEPORT` steering) picks the accepting core; every call still runs
-/// on its owner. On compio through `serve_per_core` and its threads; on
-/// compio-sim through `PerCoreServer::start` on the cores of one process,
-/// as compio-sim runs no threads.
+/// With every core on one shared port, the kernel picks the accepting core;
+/// every call still runs on its owner, through `serve_per_core` and its
+/// threads.
 #[test]
 fn serve_per_core_routes_to_the_owner() {
     const N: u32 = 4;
@@ -1154,19 +1107,13 @@ fn serve_per_core_routes_to_the_owner() {
                 let (core, ran_on) = text.split_once('/').unwrap();
                 let owner = placement.owner(key).get();
                 assert_eq!(core, owner.to_string());
-                let expected = if cfg!(compio_sim) {
-                    format!("core-{owner}")
-                } else {
-                    format!("grpc-compio-core-{owner}")
-                };
-                assert_eq!(ran_on, expected);
+                assert_eq!(ran_on, format!("grpc-compio-core-{owner}"));
                 assert_eq!(hinted, Some(owner));
             }
             c.inner().close();
         }
     }
 
-    #[cfg(not(compio_sim))]
     {
         let server = grpc_compio::server::serve_per_core(
             N as usize,
@@ -1179,23 +1126,6 @@ fn serve_per_core_routes_to_the_owner() {
         server.shutdown();
         server.join().unwrap();
     }
-    #[cfg(compio_sim)]
-    rt::test(|| {
-        let process = compio_sim::process::Builder::new("server").cores(N as usize);
-        common::on_process(process, async {
-            let server = grpc_compio::server::PerCoreServer::start(
-                N as usize,
-                "127.0.0.1:0".parse().unwrap(),
-                per_core,
-            )
-            .await
-            .unwrap();
-            calls_run_on_their_owner(server.local_addr().unwrap()).await;
-            server.shutdown();
-            server.wait().await.unwrap();
-        })
-        .join()
-    });
 }
 
 /// What the layered cluster's hooks saw, on every core.

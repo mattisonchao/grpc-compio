@@ -1,8 +1,8 @@
-//! Transports and what rides on them: TCP, Unix sockets, in-process, TLS, compression and HTTP/3.
+//! Transports and what rides on them: TCP, Unix sockets, in-process, TLS,
+//! compression and HTTP/3.
 //!
-//! One test binary per area: fewer binaries build and link faster. Each
-//! module was a test file of its own; they run on compio and on compio-sim
-//! unless they say otherwise.
+//! One test binary per area: fewer binaries build and link faster. Each module
+//! was a test file of its own.
 
 mod adaptive_window;
 #[cfg(feature = "tls")]

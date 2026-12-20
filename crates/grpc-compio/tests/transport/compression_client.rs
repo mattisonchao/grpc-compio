@@ -1,8 +1,7 @@
-//! The client's compression: against grpc-compio's server in each encoding
-//! and call kind, and against a raw h2 server that checks or sends each
-//! message's compressed flag. Includes the semantics of the four gRPC
-//! interop compression cases. Runs on compio and, with
-//! `--cfg compio_sim`, on compio-sim.
+//! The client's compression: against grpc-compio's server in each encoding and
+//! call kind, and against a raw h2 server that checks or sends each message's
+//! compressed flag. Includes the semantics of the four gRPC interop compression
+//! cases.
 
 #![cfg(all(feature = "gzip", feature = "deflate", feature = "zstd"))]
 

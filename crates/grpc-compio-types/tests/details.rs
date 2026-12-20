@@ -1,7 +1,7 @@
 //! Rich error details: each standard type round-trips through a status and
 //! through the `grpc-status-details-bin` trailer, unknown details pass
 //! through, corrupt ones fail the `check_` readers, and a real call carries
-//! them from a server to a client (on compio and on compio-sim).
+//! them from a server to a client.
 
 use std::time::Duration;
 

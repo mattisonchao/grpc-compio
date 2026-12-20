@@ -1,7 +1,5 @@
-//! Custom transports: client connectors, servers fed by a stream of
-//! connections or by an external acceptor, TLS over them, and their
-//! shutdown. Runs on compio and on compio-sim, except
-//! where a test says otherwise.
+//! Custom transports: client connectors, servers fed by a stream of connections
+//! or by an external acceptor, TLS over them, and their shutdown.
 
 use crate::common;
 
@@ -495,8 +493,7 @@ fn http3_does_not_run_over_a_connector() {
 }
 
 /// A connector made per core by `connector_with` serves channels on any
-/// thread; one given to `connector` stays on its own. Under compio-sim,
-/// whose cores share one thread, the other core is another simulated core.
+/// thread; one given to `connector` stays on its own.
 #[test]
 fn connectors_made_per_core_work_on_any_thread() {
     rt::test(|| {
@@ -535,10 +532,7 @@ fn connectors_made_per_core_work_on_any_thread() {
 
 /// A socket accepted outside grpc-compio is handed over with
 /// `Accepted::from_std`; the client dials with compio's own TCP stream
-/// through `CompioIo`. compio-only: the blocking connect and accept would
-/// wait for each other on compio-sim's one thread, which it refuses as an
-/// escape.
-#[cfg(not(compio_sim))]
+/// through `CompioIo`.
 #[test]
 fn std_sockets_and_compio_streams_carry_calls() {
     use grpc_compio::transport::CompioIo;
@@ -580,15 +574,9 @@ fn serve_per_core_with_serves_each_cores_listener() {
     use grpc_compio::server::serve_per_core_with;
     rt::test(|| {
         common::with_cores(2, async {
-            // compio-sim's sockets live on the simulated disk, fresh each run.
-            let dir = if cfg!(compio_sim) {
-                std::path::PathBuf::from("/tmp")
-            } else {
-                let dir = std::env::temp_dir()
-                    .join(format!("grpc-compio-per-core-{}", std::process::id()));
-                std::fs::create_dir_all(&dir).unwrap();
-                dir
-            };
+            let dir =
+                std::env::temp_dir().join(format!("grpc-compio-per-core-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
             let base = dir.clone();
             let server = serve_per_core_with(2, move |core| {
                 let router = Server::builder().add_service(Svc::default());
@@ -618,9 +606,7 @@ fn serve_per_core_with_serves_each_cores_listener() {
             }
             server.shutdown();
             server.wait().await.unwrap();
-            if !cfg!(compio_sim) {
-                let _ = std::fs::remove_dir_all(&dir);
-            }
+            let _ = std::fs::remove_dir_all(&dir);
         })
     });
 }

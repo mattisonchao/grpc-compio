@@ -1,7 +1,7 @@
 //! A client `CallObserver` (`Channel::observer`) sees each message's
 //! size on the wire and the end of each attempt but the last, as gRFC A66's
 //! per-attempt metrics need, then what the call's attempts came to, as
-//! gRFC A45's retry stats need. Runs on compio and on compio-sim.
+//! gRFC A45's retry stats need.
 
 use crate::common;
 

@@ -1,7 +1,7 @@
 //! Services added for one host ([`Router::add_service_for_host`]), as gRPC
 //! C++'s `RegisterService(host, service)`: a call goes to its
 //! `:authority`'s service, else the host-less one, else the fallback, else
-//! fails `Unimplemented`. Runs on compio and on compio-sim.
+//! fails `Unimplemented`.
 
 use crate::common;
 

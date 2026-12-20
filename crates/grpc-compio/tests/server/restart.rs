@@ -1,6 +1,6 @@
 //! A server restarts on the port it just served while that port still has
 //! connections on it (established, or in TIME_WAIT), as Go and C++ servers
-//! can: listeners set `SO_REUSEADDR`. On compio and on compio-sim.
+//! can: listeners set `SO_REUSEADDR`.
 
 use bytes::Bytes;
 use grpc_compio::server::{Call, NamedService, Service};
@@ -72,15 +72,14 @@ fn a_server_binds_a_port_that_still_has_connections() {
 }
 
 /// The control for the test above: without `SO_REUSEADDR` the same bind
-/// fails, as on Linux (compio-sim follows it from 0.3), so the listener's
-/// option is what makes it work.
+/// fails on Linux, so the listener's option is what makes it work.
 #[test]
 fn a_port_that_still_has_connections_needs_reuseaddr() {
     rt::test(|| async {
         let (addr, _connection) = port_with_a_live_connection().await;
         let socket = compio::net::TcpSocket::new_v4().await.unwrap();
         let bound = socket.bind(addr).await;
-        if cfg!(any(target_os = "linux", compio_sim)) {
+        if cfg!(target_os = "linux") {
             let err = bound.expect_err("bound without SO_REUSEADDR");
             assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse, "{err:?}");
         }
@@ -101,7 +100,6 @@ fn a_server_restarts_on_its_port_right_after_serving() {
 }
 
 /// `serve_per_core` starts threads, so compio only.
-#[cfg(not(compio_sim))]
 #[test]
 fn serving_per_core_binds_a_port_that_still_has_connections() {
     use grpc_compio::server::serve_per_core;
@@ -126,13 +124,6 @@ fn per_core_servers_start_on_a_port_that_still_has_connections() {
             server.shutdown();
             server.wait().await.unwrap();
         };
-        #[cfg(not(compio_sim))]
         started.await;
-        // On compio-sim the cores are the cores of a simulated process.
-        #[cfg(compio_sim)]
-        {
-            let process = compio_sim::process::Builder::new("server").cores(2);
-            crate::common::on_process(process, started).join().await;
-        }
     });
 }

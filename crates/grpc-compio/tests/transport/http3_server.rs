@@ -1,4 +1,4 @@
-//! The server over HTTP/3, with a raw h3 client. On compio and on compio-sim.
+//! The server over HTTP/3, with a raw h3 client.
 
 use crate::certs;
 use crate::common;

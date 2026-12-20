@@ -179,7 +179,6 @@ fn reports_connection_errors() {
     });
 }
 
-#[cfg(not(compio_sim))]
 #[test]
 fn reports_resolution_errors() {
     rt::test(|| async {

@@ -1,8 +1,7 @@
-//! Core routing over HTTP/3: a call that arrives on a core that doesn't own
-//! its route key runs on the owner core. Its QUIC connection stays on the
-//! accepting core, which relays the stream, and the response names the owner
-//! core. Each core is a thread on compio, and a core of one simulated
-//! process on compio-sim.
+//! Core routing over HTTP/3: a call that arrives on a core that doesn't own its
+//! route key runs on the owner core. Its QUIC connection stays on the accepting
+//! core, which relays the stream, and the response names the owner core. Each
+//! core is a thread.
 
 use crate::certs;
 use crate::common::placements::{HashPlacement, shard_router};
@@ -36,7 +35,7 @@ struct Msg {
 
 type Codec = ProstCodec<Msg, Msg>;
 
-/// Answers name the core and the thread (or simulated core) that ran them.
+/// Answers name the core and the thread that ran them.
 struct Shard {
     core: u32,
 }
@@ -46,14 +45,7 @@ impl NamedService for Shard {
 }
 
 fn who(core: u32) -> String {
-    #[cfg(not(compio_sim))]
     let ran_on = std::thread::current().name().unwrap_or("?").to_owned();
-    // The cores of a simulated process share one thread: name the core.
-    #[cfg(compio_sim)]
-    let ran_on = match compio_sim::process::core_index() {
-        Some(index) => format!("core-{index}"),
-        None => "?".to_owned(),
-    };
     format!("{core}/{ran_on}")
 }
 
@@ -132,8 +124,7 @@ impl CallObserver for Starts {
     }
 }
 
-/// `n` cores, each serving HTTP/3 on its own UDP port: threads on compio,
-/// the cores of one process on compio-sim.
+/// `n` cores, each serving HTTP/3 on its own UDP port, each a thread.
 struct Cluster {
     addrs: Vec<SocketAddr>,
     client_tls: ClientTlsConfig,
@@ -141,10 +132,7 @@ struct Cluster {
     /// handed off.
     started: Log,
     stop: Arc<AtomicBool>,
-    #[cfg(not(compio_sim))]
     threads: Vec<std::thread::JoinHandle<()>>,
-    #[cfg(compio_sim)]
-    process: crate::common::Host<()>,
 }
 
 /// Core `routed` of a cluster of `n`: binds its socket, queues `early`
@@ -172,13 +160,7 @@ async fn serve_core(
         }
     };
     let server = server.add_service(Shard { core });
-    // On compio-sim, bound to every address of the process's machine: the
-    // test's client reaches it at the machine's address.
-    let any = if cfg!(compio_sim) {
-        "0.0.0.0:0"
-    } else {
-        "127.0.0.1:0"
-    };
+    let any = "127.0.0.1:0";
     let socket = std::net::UdpSocket::bind(any).unwrap();
     let sender = std::net::UdpSocket::bind(any).unwrap();
     let port = socket.local_addr().unwrap().port();
@@ -186,10 +168,7 @@ async fn serve_core(
         let to = SocketAddr::from(([127, 0, 0, 1], port));
         sender.send_to(&[i as u8; 1200], to).unwrap();
     }
-    #[cfg(not(compio_sim))]
     let ip = std::net::IpAddr::from([127, 0, 0, 1]);
-    #[cfg(compio_sim)]
-    let ip = compio_sim::process::current().unwrap().machine().ip();
     bound.send((core, SocketAddr::new(ip, port))).unwrap();
     server
         .serve_http3_with_socket(socket, stopped)
@@ -209,7 +188,6 @@ impl Cluster {
         let started = Log::default();
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
-        #[cfg(not(compio_sim))]
         let threads = Core::group(n)
             .map(|routed| {
                 let (server_tls, started, stop, tx) =
@@ -222,17 +200,6 @@ impl Cluster {
                     .unwrap()
             })
             .collect();
-        #[cfg(compio_sim)]
-        let process = crate::common::on_cores(
-            "cluster",
-            Core::group(n)
-                .map(|routed| {
-                    let (server_tls, started, stop, tx) =
-                        (pki.server(), started.clone(), stop.clone(), tx.clone());
-                    serve_core(routed, n, early, server_tls, started, stop, tx)
-                })
-                .collect(),
-        );
         let mut addrs = vec![None; n as usize];
         let mut reported = 0;
         while reported < n {
@@ -246,15 +213,10 @@ impl Cluster {
         }
         Cluster {
             addrs: addrs.into_iter().map(Option::unwrap).collect(),
-            // On compio-sim the client dials the machine's address, which
-            // the certificate doesn't name.
             client_tls: pki.client().domain_name("localhost"),
             started,
             stop,
-            #[cfg(not(compio_sim))]
             threads,
-            #[cfg(compio_sim)]
-            process,
         }
     }
 
@@ -269,7 +231,6 @@ impl Cluster {
 
     async fn stop(self) {
         self.stop.store(true, Ordering::Relaxed);
-        #[cfg(not(compio_sim))]
         for thread in self.threads {
             // Join off the test's runtime, which the client may still use.
             while !thread.is_finished() {
@@ -277,8 +238,6 @@ impl Cluster {
             }
             thread.join().unwrap();
         }
-        #[cfg(compio_sim)]
-        self.process.join().await;
     }
 }
 
@@ -369,8 +328,8 @@ fn http3_streams_cross_the_hop_both_ways() {
 /// Datagrams that reach a core's socket before it serves (a client retrying
 /// a restarting server) don't take the core down. On macOS and FreeBSD such
 /// datagrams carry no control messages, and compio-io panics reading them
-/// unless the server drops them first. Linux (and compio-sim, which follows
-/// it) attaches control messages on read, so this passes there either way.
+/// unless the server drops them first. Linux attaches control messages on
+/// read, so this passes there either way.
 #[test]
 fn http3_serves_after_datagrams_queued_before_start() {
     rt::test(|| async {

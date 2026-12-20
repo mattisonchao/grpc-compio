@@ -9,8 +9,6 @@
 //! core 1. On compio only: the deterministic runtime has no UDP (the relay's
 //! own tests, in `src/server/relay/tests.rs`, run under both).
 
-#![cfg(not(compio_sim))]
-
 use crate::certs;
 use crate::common::placements::{HashPlacement, shard_router};
 

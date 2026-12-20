@@ -1,7 +1,6 @@
 //! Security over TLS: composite credentials (TLS with call credentials),
-//! authorization by principal, and certificates replaced at runtime under
-//! load. Runs on compio and on compio-sim, with
-//! certificates made at test time.
+//! authorization by principal, and certificates replaced at runtime under load.
+//! Certificates are made at test time.
 
 use crate::common;
 

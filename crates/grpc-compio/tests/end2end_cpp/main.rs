@@ -1,8 +1,7 @@
 //! gRPC C++'s end-to-end scenarios, rewritten for grpc-compio.
 //!
-//! One test binary per area: fewer binaries build and link faster. Each
-//! module was a test file of its own; they run on compio and on compio-sim
-//! unless they say otherwise.
+//! One test binary per area: fewer binaries build and link faster. Each module
+//! was a test file of its own.
 
 mod cancel;
 mod client;

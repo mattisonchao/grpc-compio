@@ -1,6 +1,5 @@
 //! Channel idleness: a channel with no calls for its idle timeout lets its
-//! connection go and goes idle; the next call connects again. Runs on
-//! compio and on compio-sim.
+//! connection go and goes idle; the next call connects again.
 
 use crate::common;
 

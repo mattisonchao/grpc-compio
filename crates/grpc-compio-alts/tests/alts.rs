@@ -1,6 +1,6 @@
 //! ALTS end to end: a channel and a server secured by `AltsClient` and
 //! `AltsServer`, both handshaking through the fake handshaker service, with
-//! calls over the record protocol. Runs on coOk(Response::new(req.into_inner()))pio and on compio-sim.
+//! calls over the record protocol.
 
 use std::net::SocketAddr;
 use std::time::Duration;

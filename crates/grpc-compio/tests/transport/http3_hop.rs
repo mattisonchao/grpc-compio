@@ -1,8 +1,7 @@
-//! Core routing over HTTP/3 on one port (`serve_per_core_http3`): calls hop
-//! to the core that owns their key wherever the kernel put the connection,
-//! and the owner core is named in the response, also when the response is
-//! Trailers-Only (an error before any message). Runs on compio-sim too, on
-//! the cores of a simulated process.
+//! Core routing over HTTP/3 on one port (`serve_per_core_http3`): calls hop to
+//! the core that owns their key wherever the kernel put the connection, and the
+//! owner core is named in the response, also when the response is Trailers-Only
+//! (an error before any message).
 
 use crate::certs;
 use crate::common;

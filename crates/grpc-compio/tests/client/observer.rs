@@ -3,7 +3,7 @@
 //! plain bytes and as sizes on the wire, the half-close, the response
 //! headers and trailers, what its attempts came to), then its end, with the
 //! status the caller gets: also for a call that never reached a server, or
-//! that was dropped. Runs on compio and on compio-sim.
+//! that was dropped.
 
 use crate::common;
 

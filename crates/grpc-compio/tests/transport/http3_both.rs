@@ -1,6 +1,6 @@
 //! One router serving h2 (TCP) and HTTP/3 (UDP) together on one port: the
 //! same service instances, `alt-svc` on h2 responses, and one shutdown that
-//! drains both. On compio and compio-sim.
+//! drains both.
 
 use crate::certs;
 use crate::common;
@@ -410,8 +410,7 @@ fn the_shutdown_grace_cancels_calls_on_both_transports() {
 }
 
 /// `serve_per_core_http3`'s cores serve both transports; a shutdown with a
-/// grace cancels the calls still running on each (threads: compio only).
-#[cfg(not(compio_sim))]
+/// grace cancels the calls still running on each.
 #[test]
 fn shutdown_with_grace_cancels_calls_on_per_core_http3() {
     use grpc_compio::server::serve_per_core_http3;

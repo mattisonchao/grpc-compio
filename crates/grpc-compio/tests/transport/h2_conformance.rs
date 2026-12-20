@@ -1,7 +1,6 @@
 //! HTTP/2 stream errors that h2spec checks, sent over raw frames: on a live
 //! gRPC call, and on h2spec's own requests, which aren't gRPC (the server
 //! refuses those only after a pause, so their bad frames arrive first).
-//! Runs on compio and on compio-sim.
 
 use crate::common;
 

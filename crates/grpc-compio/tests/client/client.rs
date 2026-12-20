@@ -1,6 +1,5 @@
 //! grpc-compio's client against its server: every call kind, metadata,
-//! deadlines, cancellation, wait-for-ready and reconnects. Runs on compio
-//! and on compio-sim.
+//! deadlines, cancellation, wait-for-ready and reconnects.
 
 use crate::common;
 

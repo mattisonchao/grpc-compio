@@ -334,9 +334,7 @@ mod tls {
     use crate::certs::Pki;
     use crate::redirect::{Codec, keyed};
 
-    /// This run's certificates, read on every core's thread. Each run
-    /// makes its own, so that on compio-sim every run of a seed draws the
-    /// same entropy.
+    /// This run's certificates, read on every core's thread.
     static PKI: Mutex<Option<Arc<Pki>>> = Mutex::new(None);
 
     /// Makes this run's certificates.
@@ -408,8 +406,7 @@ mod tls {
         }
     }
 
-    /// The cluster at `addr`, as `localhost` for TLS: on compio-sim `addr` is
-    /// the cluster machine's, which the certificate doesn't name.
+    /// The cluster at `addr`, as `localhost` for TLS.
     fn endpoint(addr: SocketAddr) -> Endpoint {
         Endpoint::from_shared(format!("https://{addr}"))
             .unwrap()

@@ -1,8 +1,9 @@
-//! Servers: unary and streaming handlers, trailers, connection scaling, serving per core, core-routing redirects and CONNECT steering, observers and interceptors.
+//! Servers: unary and streaming handlers, trailers, connection scaling, serving
+//! per core, core-routing redirects and CONNECT steering, observers and
+//! interceptors.
 //!
-//! One test binary per area: fewer binaries build and link faster. Each
-//! module was a test file of its own; they run on compio and on compio-sim
-//! unless they say otherwise.
+//! One test binary per area: fewer binaries build and link faster. Each module
+//! was a test file of its own.
 
 mod authz;
 mod call_filter;
@@ -35,7 +36,6 @@ mod shutdown_grace;
 mod shutdown_handshaking;
 mod slow_reader;
 mod steering;
-#[cfg(not(compio_sim))]
 mod steering_edge;
 mod stream_verbs;
 mod trailers;

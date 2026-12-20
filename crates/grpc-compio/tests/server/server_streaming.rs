@@ -1,5 +1,5 @@
 //! Streaming calls and per-stream flow control on the server, with a raw h2
-//! client. Runs on compio and on compio-sim.
+//! client.
 
 use crate::common;
 

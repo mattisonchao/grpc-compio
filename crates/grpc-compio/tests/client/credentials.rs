@@ -1,6 +1,5 @@
 //! Credentials end to end: the security level servers report, local
-//! credentials, and call credentials. Runs on compio and on
-//! compio-sim.
+//! credentials, and call credentials.
 
 use crate::common;
 
@@ -179,36 +178,6 @@ fn local_credentials_in_process_are_private() {
         let reply = whoami(endpoint.connect_lazy()).await.unwrap();
         assert_eq!(reply.auth, "local/privacy");
         server.shutdown().await;
-    });
-}
-
-/// A server with local credentials closes connections from other machines
-/// (compio-sim: the server and the client each on a machine of its own).
-#[cfg(compio_sim)]
-#[test]
-fn local_credentials_refuse_a_remote_peer() {
-    use std::net::{Ipv4Addr, SocketAddr};
-    use std::time::Duration;
-
-    rt::test(|| async {
-        let any = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 50051);
-        let server = crate::common::on_host("server", async move {
-            let listener = Listener::bind(any, ListenerOptions::new()).await.unwrap();
-            let mut server = Server::builder().local_credentials(true);
-            let _ = server
-                .add_service(Whoami)
-                .serve_with_listener(listener, std::future::pending())
-                .await;
-        });
-        rt::sleep(Duration::from_millis(1)).await;
-        let addr = SocketAddr::new(server.ip(), 50051);
-        let refused = crate::common::on_host("client", async move {
-            let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
-            whoami(endpoint.connect_lazy()).await.unwrap_err()
-        })
-        .join()
-        .await;
-        assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
     });
 }
 

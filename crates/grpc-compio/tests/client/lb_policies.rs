@@ -1,7 +1,6 @@
 //! The load-balancing policies from service config, end to end: ring_hash,
-//! least_request, weighted_round_robin fed by ORCA trailers,
-//! outlier_detection and random_subsetting, against several servers. Runs on
-//! compio and on compio-sim (servers on 127.0.0.1 ports).
+//! least_request, weighted_round_robin fed by ORCA trailers, outlier_detection
+//! and random_subsetting, against several servers.
 
 use crate::common;
 

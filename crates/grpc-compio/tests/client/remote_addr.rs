@@ -1,7 +1,6 @@
 //! `CallSpan::on_remote_addr`: a client observer hears the server of each
-//! attempt when its stream opens, before its response headers; again for
-//! a retry; and not at all on a connection without an IP address. Runs on
-//! compio and on compio-sim.
+//! attempt when its stream opens, before its response headers; again for a
+//! retry; and not at all on a connection without an IP address.
 
 use std::cell::{Cell, RefCell};
 use std::net::SocketAddr;

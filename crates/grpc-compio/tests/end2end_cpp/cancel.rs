@@ -1,8 +1,7 @@
 //! gRPC C++'s core end-to-end scenarios for cancellation and deadlines, the
-//! server's side, with a raw h2 client: the client resets the stream
-//! (cancel), or lets its `grpc-timeout` pass (deadline). Each test names the
-//! C++ file it comes from, under grpc/test/core/end2end/tests. Runs on
-//! compio and on compio-sim.
+//! server's side, with a raw h2 client: the client resets the stream (cancel),
+//! or lets its `grpc-timeout` pass (deadline). Each test names the C++ file it
+//! comes from, under grpc/test/core/end2end/tests.
 
 use crate::common;
 

@@ -221,26 +221,13 @@ pub async fn call(
 /// grab.) Other systems, macOS among them, drop a dial to a bound socket that
 /// doesn't listen, so the dial times out; there the port is freed instead.
 /// `sim_ip` is unused (it named a host of the built-in simulator, now gone).
-/// On compio-sim it is a loopback port nothing binds, which refuses a dial.
 pub struct Refusing {
     pub addr: SocketAddr,
-    #[cfg(not(compio_sim))]
     _held: Option<socket2::Socket>,
 }
 
 impl Refusing {
     pub fn new(sim_ip: &str) -> Self {
-        #[cfg(compio_sim)]
-        {
-            let _ = sim_ip;
-            // Below compio-sim's ephemeral ports (32768 on), from the run's
-            // generator, so no socket of the test takes it by chance.
-            let port = 20_000 + compio_sim::rand::below(10_000) as u16;
-            Refusing {
-                addr: SocketAddr::from(([127, 0, 0, 1], port)),
-            }
-        }
-        #[cfg(not(compio_sim))]
         {
             let _ = sim_ip;
             let socket =
@@ -259,96 +246,10 @@ impl Refusing {
     pub fn release(self) {}
 }
 
-/// A future that runs once, in a process of its own on a machine of the
-/// simulated cluster (`--cfg compio_sim` only).
-#[cfg(compio_sim)]
-pub struct Host<T> {
-    pub process: compio_sim::process::Process,
-    output: Rc<RefCell<(Option<T>, Option<Waker>)>>,
-}
-
-/// Starts `future` on a new machine named `name`. A restart of its process
-/// does not run it again.
-#[cfg(compio_sim)]
-pub fn on_host<T: 'static>(name: &str, future: impl Future<Output = T> + 'static) -> Host<T> {
-    on_process(compio_sim::process::Builder::new(name), future)
-}
-
-/// Starts `future` in a new process named `name` on `machine`.
-#[cfg(compio_sim)]
-pub fn on_machine<T: 'static>(
-    machine: compio_sim::machine::Machine,
-    name: &str,
-    future: impl Future<Output = T> + 'static,
-) -> Host<T> {
-    on_process(
-        compio_sim::process::Builder::new(name).machine(machine),
-        future,
-    )
-}
-
-/// Starts `future` on core 0 of the process `process` describes.
-#[cfg(compio_sim)]
-pub fn on_process<T: 'static>(
-    process: compio_sim::process::Builder,
-    future: impl Future<Output = T> + 'static,
-) -> Host<T> {
-    let output = Rc::new(RefCell::new((None, None::<Waker>)));
-    let future = RefCell::new(Some(future));
-    let process = process.spawn({
-        let output = output.clone();
-        move || {
-            let future = future.borrow_mut().take();
-            let output = output.clone();
-            async move {
-                if let Some(future) = future {
-                    let value = future.await;
-                    let mut output = output.borrow_mut();
-                    output.0 = Some(value);
-                    if let Some(waker) = output.1.take() {
-                        waker.wake();
-                    }
-                }
-            }
-        }
-    });
-    Host { process, output }
-}
-
-/// Starts a process named `name` with a core per future in `cores`, and
-/// runs `cores[k]` on core K. Its output is ready once every core's future
-/// has finished.
-#[cfg(compio_sim)]
-pub fn on_cores<F: Future<Output = ()> + 'static>(name: &str, cores: Vec<F>) -> Host<()> {
-    let process = compio_sim::process::Builder::new(name).cores(cores.len());
-    on_process(process, async move {
-        let running: Vec<_> = cores
-            .into_iter()
-            .enumerate()
-            .map(|(core, future)| compio_sim::process::spawn_on_core(core, future))
-            .collect();
-        for core in running {
-            core.await.unwrap();
-        }
-    })
-}
-
-/// Runs `body` where `cores` cores can start: as it is on compio, where
-/// each core is a thread, and on core 0 of a process with `cores` cores
-/// under compio-sim, which `serve_per_core` and friends start theirs on.
-pub async fn with_cores<T: 'static>(cores: usize, body: impl Future<Output = T> + 'static) -> T {
-    #[cfg(not(compio_sim))]
-    {
-        let _ = cores;
-        body.await
-    }
-    #[cfg(compio_sim)]
-    on_process(
-        compio_sim::process::Builder::new("cores").cores(cores),
-        body,
-    )
-    .join()
-    .await
+/// Runs `body` where `cores` cores can start: as it is, since each core is a
+/// thread.
+pub async fn with_cores<T: 'static>(_cores: usize, body: impl Future<Output = T> + 'static) -> T {
+    body.await
 }
 
 /// Runs `body` where [`on_another_core`] has another core (see
@@ -358,96 +259,21 @@ pub async fn with_another_core<T: 'static>(body: impl Future<Output = T> + 'stat
 }
 
 /// Runs the future `make` makes on another core and returns its output,
-/// while this core keeps running: on a new thread with its own runtime, or
-/// under compio-sim on core 1 of this process (see [`with_another_core`]).
+/// while this core keeps running: on a new thread with its own runtime.
 pub async fn on_another_core<T, Fut>(make: impl FnOnce() -> Fut + Send + 'static) -> T
 where
     T: Send + 'static,
     Fut: Future<Output = T> + 'static,
 {
-    #[cfg(not(compio_sim))]
-    {
-        let thread = std::thread::spawn(move || rt::block_on(make()));
-        while !thread.is_finished() {
-            rt::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        thread.join().expect("the other core's thread panicked")
+    let thread = std::thread::spawn(move || rt::block_on(make()));
+    while !thread.is_finished() {
+        rt::sleep(std::time::Duration::from_millis(5)).await;
     }
-    #[cfg(compio_sim)]
-    compio_sim::process::spawn_on_core(1, make())
-        .await
-        .expect("the other core's task ended")
-}
-
-#[cfg(compio_sim)]
-impl<T> Host<T> {
-    /// The machine the future runs on.
-    pub fn machine(&self) -> compio_sim::machine::Machine {
-        self.process.machine()
-    }
-
-    /// The address of that machine.
-    pub fn ip(&self) -> std::net::IpAddr {
-        self.machine().ip()
-    }
-
-    /// Waits for the future's output.
-    pub async fn join(self) -> T {
-        poll_fn(|cx| {
-            let mut output = self.output.borrow_mut();
-            match output.0.take() {
-                Some(value) => Poll::Ready(value),
-                None => {
-                    output.1 = Some(cx.waker().clone());
-                    Poll::Pending
-                }
-            }
-        })
-        .await
-    }
-}
-
-/// A test whose simulation `configure` sets up first (`--cfg compio_sim`
-/// only).
-#[cfg(compio_sim)]
-struct Configured<C, F>(C, F);
-
-#[cfg(compio_sim)]
-impl<C, F, Fut> compio_sim::runner::Test for Configured<C, F>
-where
-    C: Fn(&mut compio_sim::Builder),
-    F: Fn() -> Fut,
-    Fut: Future<Output = ()>,
-{
-    fn configure(&self, builder: &mut compio_sim::Builder) {
-        (self.0)(builder);
-    }
-
-    fn run(&self, sim: &mut compio_sim::Sim) -> Result<(), compio_sim::Error> {
-        sim.block_on(async {
-            // As rt::test does: h3's fastrand follows the run.
-            fastrand::seed(compio_sim::rand::u64());
-            (self.1)().await;
-        })
-    }
-}
-
-/// Runs `body` on every seed, as `rt::test` does, in a simulation that
-/// `configure` sets up (a longer time limit, a connect timeout, short
-/// reads). `name` names the test in the replay hint.
-#[cfg(compio_sim)]
-pub fn test_with<Fut: Future<Output = ()>>(
-    name: &str,
-    configure: impl Fn(&mut compio_sim::Builder) + Sync,
-    body: impl Fn() -> Fut + Sync,
-) {
-    compio_sim::runner::Config::from_env().run_test(name, &Configured(configure, body));
+    thread.join().expect("the other core's thread panicked")
 }
 
 /// `std::fs` on the real machine's disk, for files a test shares with the
-/// library's host-side file I/O (key logs, certificate files): under
-/// compio-sim these run outside the simulation, as the library's do (see
-/// `rt::on_the_real_disk`).
+/// library's host-side file I/O (key logs, certificate files).
 pub mod real_fs {
     use std::io;
     use std::path::Path;

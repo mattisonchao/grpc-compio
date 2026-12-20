@@ -1,5 +1,4 @@
-//! The built-in resolvers: a static list, and DNS. Runs on compio and on
-//! compio-sim.
+//! The built-in resolvers: a static list, and DNS.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -77,81 +76,4 @@ fn dns_reports_unknown_hosts() {
         let mut resolver = DnsResolver::new("no-such-host.invalid", 1);
         assert!(lookup(&mut resolver).await.is_err());
     });
-}
-
-#[cfg(compio_sim)]
-mod sim {
-    use std::net::{IpAddr, Ipv4Addr};
-
-    use super::*;
-
-    /// Points `name` at `ips`, replacing what it named before.
-    #[cfg(compio_sim)]
-    fn register_host(name: &str, ips: Vec<IpAddr>) {
-        compio_sim::net::remove_host(name);
-        for ip in ips {
-            compio_sim::net::add_host(name, ip);
-        }
-    }
-
-    fn ip(last: u8) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::new(10, 0, 0, last))
-    }
-
-    fn addrs(ips: &[u8], port: u16) -> Vec<SocketAddr> {
-        ips.iter().map(|&i| SocketAddr::new(ip(i), port)).collect()
-    }
-
-    #[test]
-    fn dns_does_not_poll_unless_told_to() {
-        rt::test(|| async {
-            register_host("svc", vec![ip(1), ip(2)]);
-            let mut resolver = DnsResolver::new("svc", 7);
-            assert_eq!(lookup(&mut resolver).await.unwrap(), addrs(&[1, 2], 7));
-            register_host("svc", vec![ip(2), ip(3)]);
-            let unasked = rt::timeout(Duration::from_secs(10 * 60), lookup(&mut resolver)).await;
-            assert!(unasked.is_err(), "looked up without being asked");
-            // Opt-in polling picks the change up on the next refresh.
-            let mut resolver = DnsResolver::new("svc", 7).refresh_interval(Duration::from_secs(30));
-            assert_eq!(lookup(&mut resolver).await.unwrap(), addrs(&[2, 3], 7));
-            register_host("svc", vec![ip(4)]);
-            let start = rt::now();
-            assert_eq!(lookup(&mut resolver).await.unwrap(), addrs(&[4], 7));
-            assert_eq!(rt::now() - start, Duration::from_secs(30));
-        });
-    }
-
-    #[test]
-    fn resolve_now_looks_again_30_s_after_the_last_lookup() {
-        rt::test(|| async {
-            register_host("svc", vec![ip(1)]);
-            let mut resolver = DnsResolver::new("svc", 7);
-            lookup(&mut resolver).await.unwrap();
-            let start = rt::now();
-            resolver.resolve_now();
-            lookup(&mut resolver).await.unwrap();
-            // At most one lookup every 30 s, as gRPC C++ and grpc-go.
-            assert_eq!(rt::now() - start, Duration::from_secs(30));
-            rt::sleep(Duration::from_secs(45)).await;
-            let start = rt::now();
-            resolver.resolve_now();
-            lookup(&mut resolver).await.unwrap();
-            assert_eq!(rt::now(), start);
-        });
-    }
-
-    #[test]
-    fn dns_retries_failed_lookups_with_backoff() {
-        rt::test(|| async {
-            let mut resolver = DnsResolver::new("later", 7);
-            assert!(lookup(&mut resolver).await.is_err());
-            let start = rt::now();
-            assert!(lookup(&mut resolver).await.is_err());
-            assert_eq!(rt::now() - start, Duration::from_secs(1));
-            register_host("later", vec![ip(4)]);
-            let start = rt::now();
-            assert_eq!(lookup(&mut resolver).await.unwrap(), addrs(&[4], 7));
-            assert_eq!(rt::now() - start, Duration::from_secs(2));
-        });
-    }
 }

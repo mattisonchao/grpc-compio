@@ -1,6 +1,5 @@
 //! grpc-compio's client against its server over HTTP/3: every call kind,
-//! metadata, errors, deadlines, cancellation and flow control. On compio
-//! and compio-sim.
+//! metadata, errors, deadlines, cancellation and flow control.
 
 use crate::certs;
 use crate::common;
@@ -1099,61 +1098,9 @@ fn http3_needs_a_udp_endpoint() {
     });
 }
 
-/// The test below on compio-sim: the server and the client each on a
-/// machine of its own, and the client's machine loses power once its call
-/// is answered, so it sends nothing more.
-#[cfg(compio_sim)]
-#[test]
-fn shutdown_does_not_wait_for_a_vanished_client() {
-    rt::test(|| async {
-        let pki = certs::Pki::new();
-        let (stop, listening) = (Trigger::default(), Trigger::default());
-        let server = common::on_host("server", {
-            let (stop, listening) = (stop.clone(), listening.clone());
-            let server_tls = pki.server();
-            async move {
-                let socket = std::net::UdpSocket::bind("0.0.0.0:443").unwrap();
-                listening.fire();
-                let mut server = Server::builder().tls_config(server_tls).unwrap();
-                server
-                    .add_service(Svc::default())
-                    .serve_http3_with_socket(socket, stop.wait())
-                    .await
-            }
-        });
-        listening.wait().await;
-        let endpoint = Endpoint::from_shared(format!("https://{}:443", server.ip()))
-            .unwrap()
-            .http3(true)
-            .tls_config(pki.client().domain_name("localhost"))
-            .unwrap();
-        let answered = Trigger::default();
-        let client = common::on_host("client", {
-            let answered = answered.clone();
-            async move {
-                let c = Client::new(endpoint.connect_lazy());
-                c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
-                    .await
-                    .unwrap();
-                answered.fire();
-                std::future::pending::<()>().await;
-            }
-        });
-        answered.wait().await;
-        compio_sim::machine::kill(client.machine());
-        stop.fire();
-        let shutdown = rt::timeout(Duration::from_secs(5), server.join()).await;
-        assert!(
-            shutdown.is_ok(),
-            "the shutdown waited for the vanished client"
-        );
-    });
-}
-
 /// A graceful shutdown finishes once the calls in flight have ended, even
 /// when a client went away without closing its connection: the server
 /// doesn't wait out QUIC's idle timeout for it.
-#[cfg(not(compio_sim))]
 #[test]
 fn shutdown_does_not_wait_for_a_vanished_client() {
     rt::test(|| async {
@@ -1440,63 +1387,6 @@ async fn time_to_stop(server: Running) -> Duration {
     started.elapsed()
 }
 
-/// The test below on compio-sim: the server and the client each on a
-/// machine of its own, and the client's machine loses power once its call
-/// is answered, so it never reads the GOAWAY nor closes the connection.
-#[cfg(compio_sim)]
-#[test]
-fn draining_gives_a_silent_client_a_moment_then_closes() {
-    rt::test(|| async {
-        let pki = certs::Pki::new();
-        let (stop, listening) = (Trigger::default(), Trigger::default());
-        let server = common::on_host("server", {
-            let (stop, listening) = (stop.clone(), listening.clone());
-            let server_tls = pki.server();
-            async move {
-                let socket = std::net::UdpSocket::bind("0.0.0.0:443").unwrap();
-                listening.fire();
-                let mut server = Server::builder().tls_config(server_tls).unwrap();
-                server
-                    .add_service(Svc::default())
-                    .serve_http3_with_socket(socket, stop.wait())
-                    .await
-            }
-        });
-        listening.wait().await;
-        let endpoint = Endpoint::from_shared(format!("https://{}:443", server.ip()))
-            .unwrap()
-            .http3(true)
-            .tls_config(pki.client().domain_name("localhost"))
-            .unwrap();
-        let answered = Trigger::default();
-        let client = common::on_host("client", {
-            let answered = answered.clone();
-            async move {
-                let c = Client::new(endpoint.connect_lazy());
-                let resp = c.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default());
-                assert_eq!(resp.await.unwrap().into_inner().value, 1);
-                answered.fire();
-                std::future::pending::<()>().await;
-            }
-        });
-        answered.wait().await;
-        compio_sim::machine::kill(client.machine());
-        let started = rt::now();
-        stop.fire();
-        server.join().await.unwrap();
-        let took = rt::now() - started;
-        // The connection's last call is done, but the server leaves the
-        // client a moment to close it before closing it: not QUIC's 30 s
-        // idle timeout.
-        assert!(
-            took >= Duration::from_millis(900),
-            "closed at once: {took:?}"
-        );
-        assert!(took < Duration::from_secs(3), "{took:?}");
-    });
-}
-
-#[cfg(not(compio_sim))]
 #[test]
 fn draining_gives_a_silent_client_a_moment_then_closes() {
     rt::test(|| async {

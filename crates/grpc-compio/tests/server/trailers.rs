@@ -1,7 +1,7 @@
 //! Trailing metadata on calls that succeed: a handler sets it on its
 //! `Response`, or ends its response stream with an `Ok` status that carries
 //! it; the client reads it from `Response::trailers` or
-//! `Streaming::trailers`. Runs on compio and on compio-sim.
+//! `Streaming::trailers`.
 
 use crate::common;
 

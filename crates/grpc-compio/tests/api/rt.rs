@@ -1,5 +1,4 @@
-//! The runtime seam, run on compio or (with `--cfg compio_sim`) on
-//! compio-sim.
+//! The runtime seam,.
 
 use std::time::Duration;
 
@@ -91,7 +90,6 @@ fn connect_to_nothing_is_refused() {
     rt::test(|| async {
         // On compio, a port held by a socket that is bound but never listens:
         // no other process can take it, so the dial is refused every time.
-        #[cfg(not(compio_sim))]
         let held = {
             let socket =
                 socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
@@ -105,21 +103,11 @@ fn connect_to_nothing_is_refused() {
                 .unwrap();
             socket
         };
-        #[cfg(not(compio_sim))]
         let addr = held.local_addr().unwrap().as_socket().unwrap();
         // Only Linux refuses a dial to a bound socket that doesn't listen;
         // macOS drops it and the dial times out, so there the port is freed.
-        #[cfg(all(not(compio_sim), not(target_os = "linux")))]
+        #[cfg(not(target_os = "linux"))]
         drop(held);
-        // The simulated networks have no other process: a port a listener
-        // bound and dropped stays free.
-        #[cfg(compio_sim)]
-        let addr = {
-            let l = TcpListener::bind("127.0.0.1:0".parse().unwrap())
-                .await
-                .unwrap();
-            l.local_addr().unwrap()
-        };
         let err = TcpStream::connect(addr).await.unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused);
     });

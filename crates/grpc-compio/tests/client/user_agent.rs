@@ -1,8 +1,7 @@
 //! The `user-agent` a call carries: [`Endpoint::user_agent`] before
 //! grpc-compio's own, [`Endpoint::user_agent_suffix`] after it, and
 //! [`Endpoint::surface_user_agent`] leaving grpc-compio's out, as gRPC C++'s
-//! primary, secondary and surface user agents. Runs on compio and on
-//! compio-sim.
+//! primary, secondary and surface user agents.
 
 use crate::common;
 

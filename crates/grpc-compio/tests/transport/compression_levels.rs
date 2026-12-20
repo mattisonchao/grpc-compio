@@ -2,7 +2,7 @@
 //! call that picks its own algorithm, and levels that pick an algorithm on
 //! the client, as a server default and per response. A relay between client
 //! and server records the messages on the wire, to check the algorithm and
-//! the compressed size. Runs on compio and on compio-sim.
+//! the compressed size.
 
 #![cfg(all(feature = "gzip", feature = "deflate", feature = "zstd"))]
 

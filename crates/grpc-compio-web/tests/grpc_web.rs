@@ -1,8 +1,7 @@
-//! grpc-web end to end: a grpc-web client of our own, over HTTP/1.1 (raw
-//! bytes on a socket) and over HTTP/2 (h2), against a real server with
-//! [`GrpcWebLayer`]. Unary and server-streaming calls, binary and text,
-//! errors, CORS, keep-alive and pipelining. Runs on compio and on
-//! compio-sim.
+//! grpc-web end to end: a grpc-web client of our own, over HTTP/1.1 (raw bytes
+//! on a socket) and over HTTP/2 (h2), against a real server with
+//! [`GrpcWebLayer`]. Unary and server-streaming calls, binary and text, errors,
+//! CORS, keep-alive and pipelining.
 
 use std::cell::RefCell;
 use std::future::poll_fn;

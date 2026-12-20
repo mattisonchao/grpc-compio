@@ -1,7 +1,7 @@
-//! A graceful shutdown with a grace (`Server::shutdown_grace`), as gRPC
-//! C++'s `Server::Shutdown(deadline)`: calls that finish within it end
-//! normally; past it, the calls still running are cancelled and the server
-//! returns. With a raw h2 client, on compio and on compio-sim.
+//! A graceful shutdown with a grace (`Server::shutdown_grace`), as gRPC C++'s
+//! `Server::Shutdown(deadline)`: calls that finish within it end normally; past
+//! it, the calls still running are cancelled and the server returns. With a raw
+//! h2 client.
 
 use crate::common;
 

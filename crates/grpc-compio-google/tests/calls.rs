@@ -1,6 +1,6 @@
 //! Each credential on real calls: an in-process server with local
 //! credentials (private, so tokens are sent), and fake token servers.
-//! Runs on compio and on compio-sim.
+//!
 
 use std::cell::RefCell;
 use std::future::poll_fn;

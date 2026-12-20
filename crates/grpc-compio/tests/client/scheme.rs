@@ -1,6 +1,6 @@
 //! The `:scheme` a call carries: `http`, or `https` over TLS, unless
 //! [`Endpoint::http2_scheme`] names another, as gRPC C++'s
-//! `GRPC_ARG_HTTP2_SCHEME`. Runs on compio and on compio-sim.
+//! `GRPC_ARG_HTTP2_SCHEME`.
 
 #[cfg(feature = "tls")]
 use crate::certs;

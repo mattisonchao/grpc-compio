@@ -1,6 +1,6 @@
-//! Load shedding over HTTP/3: a core past its `LoadShed` limits turns new
-//! calls away with `RESOURCE_EXHAUSTED`, whichever protocol they came on.
-//! With a raw h3 client, on compio and on compio-sim.
+//! Load shedding over HTTP/3: a core past its `LoadShed` limits turns new calls
+//! away with `RESOURCE_EXHAUSTED`, whichever protocol they came on. With a raw
+//! h3 client,.
 //!
 //! `queue_limit` has nothing to count here: calls wait only behind
 //! `concurrency_limit_per_connection`, which is HTTP/2 only, so every HTTP/3

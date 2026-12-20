@@ -1,9 +1,9 @@
-//! A fake DNS server for tests: answers from a table, over UDP and TCP on
-//! the same port, on compio and on compio-sim.
+//! A fake DNS server for tests: answers from a table, over UDP and TCP on the
+//! same port,.
 //!
-//! Included through `#[path]` by grpc-compio's unit tests and the client
-//! test binary, so it names the runtime as `super::rt`: its parent module
-//! brings `rt` into scope.
+//! Included through `#[path]` by grpc-compio's unit tests and the client test
+//! binary, so it names the runtime as `super::rt`: its parent module brings
+//! `rt` into scope.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

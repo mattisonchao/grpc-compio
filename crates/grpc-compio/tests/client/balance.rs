@@ -1,7 +1,5 @@
 //! Balanced channels against several servers: round_robin, pick_first,
-//! resolver updates, failures, deadlines and wait-for-ready. Runs on compio
-//! (servers on 127.0.0.1 ports) and under the simulators (servers on their
-//! own simulated machines).
+//! resolver updates, failures, deadlines and wait-for-ready.
 
 use crate::common;
 
@@ -56,13 +54,8 @@ impl Service for Who {
 struct TestServer {
     addr: SocketAddr,
     stop: Trigger,
-    /// Its serving; dropping it stops the backend under the built-in
-    /// simulator.
+    /// Its serving.
     serving: Pin<Box<dyn Future<Output = Result<(), Error>>>>,
-    /// The process it runs in on compio-sim, when it has a machine of its
-    /// own.
-    #[cfg(compio_sim)]
-    process: Option<compio_sim::process::Process>,
 }
 
 impl TestServer {
@@ -72,63 +65,14 @@ impl TestServer {
     }
 }
 
-/// Where backend `id` listens: its own host under the simulator, any free
-/// port on compio.
-#[cfg(not(compio_sim))]
+/// Where backend `id` listens: any free loopback port.
 fn listen_addr(id: i64) -> SocketAddr {
     let _ = id;
     "127.0.0.1:0".parse().unwrap()
 }
 
-#[cfg(compio_sim)]
-thread_local! {
-    /// The backends' machines in this run. compio-sim runs each run of a
-    /// seed on a thread of its own.
-    static MACHINES: std::cell::RefCell<Vec<compio_sim::machine::Machine>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// On compio-sim, a new machine for backend `id`, where it listens on
-/// port 50051.
-#[cfg(compio_sim)]
-fn listen_addr(id: i64) -> SocketAddr {
-    let machine = compio_sim::process::spawn(format!("backend-{id}"), || async {}).machine();
-    MACHINES.with_borrow_mut(|machines| machines.push(machine));
-    SocketAddr::new(machine.ip(), 50051)
-}
-
 /// Starts backend `id` on `addr`.
 async fn serve(id: i64, addr: SocketAddr) -> TestServer {
-    // On compio-sim, a backend whose address is a backend machine's runs
-    // in a process there; one on loopback runs with the test.
-    #[cfg(compio_sim)]
-    if let Some(machine) =
-        MACHINES.with_borrow(|machines| machines.iter().copied().find(|m| m.ip() == addr.ip()))
-    {
-        let stop = Trigger::default();
-        let listening = Trigger::default();
-        let host = common::on_machine(machine, &format!("backend-{id}"), {
-            let (stop, listening) = (stop.clone(), listening.clone());
-            async move {
-                let any = SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), addr.port());
-                let listener = common::rebind(any).await;
-                listening.fire();
-                let mut server = Server::builder();
-                server
-                    .add_service(Who(id))
-                    .serve_with_listener(listener, stop.wait())
-                    .await
-            }
-        });
-        listening.wait().await;
-        let process = host.process;
-        return TestServer {
-            addr,
-            stop,
-            serving: Box::pin(host.join()),
-            process: Some(process),
-        };
-    }
     serve_on(id, common::rebind(addr).await)
 }
 
@@ -145,8 +89,6 @@ fn serve_on(id: i64, listener: grpc_compio::server::Listener) -> TestServer {
         addr,
         stop,
         serving: Box::pin(async move { serving.await.unwrap() }),
-        #[cfg(compio_sim)]
-        process: None,
     }
 }
 
@@ -161,13 +103,11 @@ async fn backend(id: i64) -> TestServer {
 /// refused and no other test (none of them sets the option on that port)
 /// can bind it. Freeing the port instead let another test take it between
 /// the stop and the start.
-#[cfg(not(compio_sim))]
 struct HeldPort {
     addr: SocketAddr,
     _holder: socket2::Socket,
 }
 
-#[cfg(not(compio_sim))]
 impl HeldPort {
     fn new() -> Self {
         use socket2::{Domain, Socket, Type};
@@ -655,114 +595,6 @@ fn a_custom_picker_chooses_the_backend() {
     });
 }
 
-#[cfg(compio_sim)]
-mod sim {
-    use std::net::IpAddr;
-
-    use grpc_compio::client::resolver::DnsResolver;
-
-    use super::*;
-
-    /// Points `name` at `ips`, replacing what it named before.
-    #[cfg(compio_sim)]
-    fn register_host(name: &str, ips: Vec<IpAddr>) {
-        compio_sim::net::remove_host(name);
-        for ip in ips {
-            compio_sim::net::add_host(name, ip);
-        }
-    }
-
-    fn ips(backends: &[&TestServer]) -> Vec<IpAddr> {
-        backends.iter().map(|b| b.addr.ip()).collect()
-    }
-
-    #[test]
-    fn dns_updates_add_and_remove_backends() {
-        rt::test(|| async {
-            let [b1, b2, b3] = [backend(1).await, backend(2).await, backend(3).await];
-            register_host("backends", ips(&[&b1, &b2]));
-            // Polling is opt-in.
-            let resolver =
-                DnsResolver::new("backends", 50051).refresh_interval(Duration::from_secs(30));
-            let channel = Channel::balance_with(template(), resolver, Policy::RoundRobin);
-            let c = Client::new(channel.clone());
-            until_all_answer(&c, &[1, 2]).await;
-            register_host("backends", ips(&[&b2, &b3]));
-            // Picked up on the next refresh, 30 s on.
-            rt::sleep(Duration::from_secs(31)).await;
-            assert_eq!(spread(&c, 10).await, BTreeMap::from([(2, 5), (3, 5)]));
-            channel.close();
-            for b in [b1, b2, b3] {
-                b.shutdown().await;
-            }
-        });
-    }
-
-    #[test]
-    fn dns_is_not_polled_by_default() {
-        rt::test(|| async {
-            let [b1, b2] = [backend(1).await, backend(2).await];
-            register_host("backends", ips(&[&b1]));
-            let resolver = DnsResolver::new("backends", 50051);
-            let channel = Channel::balance_with(template(), resolver, Policy::RoundRobin);
-            let c = Client::new(channel.clone());
-            assert_eq!(who(&c).await.unwrap(), 1);
-            // The name changes, but nothing fails: no lookup, as gRPC C++
-            // and grpc-go don't poll either.
-            register_host("backends", ips(&[&b2]));
-            rt::sleep(Duration::from_secs(5 * 60)).await;
-            assert_eq!(spread(&c, 4).await, BTreeMap::from([(1, 4)]));
-            channel.close();
-            for b in [b1, b2] {
-                b.shutdown().await;
-            }
-        });
-    }
-
-    #[test]
-    fn dns_looks_again_after_a_connection_fails() {
-        rt::test(|| async {
-            let [b1, b2] = [backend(1).await, backend(2).await];
-            register_host("backends", ips(&[&b1]));
-            let resolver = DnsResolver::new("backends", 50051);
-            let channel = Channel::balance_with(template(), resolver, Policy::PickFirst);
-            let c = Client::new(channel.clone());
-            assert_eq!(who(&c).await.unwrap(), 1);
-            // The server moves: its old address goes down.
-            register_host("backends", ips(&[&b2]));
-            b1.shutdown().await;
-            // The lookup the failure asks for comes 30 s after the first
-            // one, as gRPC C++ and grpc-go space them.
-            rt::sleep(Duration::from_secs(31)).await;
-            assert_eq!(who(&c).await.unwrap(), 2);
-            channel.close();
-            b2.shutdown().await;
-        });
-    }
-
-    #[test]
-    fn a_partitioned_server_leaves_the_rotation() {
-        rt::test(|| async {
-            let [b1, b2] = [backend(1).await, backend(2).await];
-            let channel = Channel::balance_list([b1.addr, b2.addr].map(endpoint));
-            let c = Client::new(channel.clone());
-            until_all_answer(&c, &[1, 2]).await;
-            // The server crashes: its connections reset, and nothing
-            // listens any more.
-            #[cfg(compio_sim)]
-            {
-                let process = b2.process.expect("a backend with a machine of its own");
-                compio_sim::net::reset(process.machine(), compio_sim::net::Group::all());
-                compio_sim::process::kill(process);
-            }
-            rt::sleep(Duration::from_millis(200)).await;
-            assert_eq!(spread(&c, 6).await, BTreeMap::from([(1, 6)]));
-            channel.close();
-            b1.shutdown().await;
-        });
-    }
-}
-
 /// Follows `channel`'s state changes until it is `want`, failing after 10 s.
 /// Returns the states seen on the way, `want` last.
 async fn until_state(channel: &Channel, want: ConnectivityState) -> Vec<ConnectivityState> {
@@ -791,14 +623,9 @@ async fn until_state(channel: &Channel, want: ConnectivityState) -> Vec<Connecti
 fn connectivity_of_a_channel_to_one_endpoint() {
     use ConnectivityState::*;
     rt::test(|| async {
-        // On compio the port stays the test's between the backend's two
-        // runs; on compio-sim the backend has a machine of its own.
-        #[cfg(not(compio_sim))]
+        // The port stays the test's between the backend's two runs.
         let port = HeldPort::new();
-        #[cfg(not(compio_sim))]
         let b1 = port.serve(1).await;
-        #[cfg(compio_sim)]
-        let b1 = backend(1).await;
         let addr = b1.addr;
         let channel = Channel::from_endpoint(endpoint(addr));
         assert_eq!(channel.state(false), Idle);
@@ -826,10 +653,7 @@ fn connectivity_of_a_channel_to_one_endpoint() {
         assert!(!seen.contains(&Ready), "{seen:?}");
         // The server comes back: the channel retries on its own after its
         // backoff, and stays failing until then.
-        #[cfg(not(compio_sim))]
         let b1 = port.serve(1).await;
-        #[cfg(compio_sim)]
-        let b1 = serve(1, addr).await;
         let seen = until_state(&channel, Ready).await;
         assert!(!seen.contains(&Idle), "{seen:?}");
         // Close brings it back to idle at once.

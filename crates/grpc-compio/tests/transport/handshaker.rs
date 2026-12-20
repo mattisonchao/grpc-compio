@@ -1,12 +1,11 @@
 //! Transport security handshakes other than TLS: a client and a server
 //! handshaker secure each connection before HTTP/2, handlers see what the
-//! handshake learned, call credentials go by the handshaker's security
-//! level, and failed, slow or misconfigured handshakes fail as TLS ones do.
-//! Runs on compio and on compio-sim.
+//! handshake learned, call credentials go by the handshaker's security level,
+//! and failed, slow or misconfigured handshakes fail as TLS ones do.
 //!
 //! The handshaker here is a toy: the client names itself on one line, the
-//! server answers with a key byte, and every byte after that is XORed with
-//! the key, so HTTP/2 only works through the stream the handshake returns.
+//! server answers with a key byte, and every byte after that is XORed with the
+//! key, so HTTP/2 only works through the stream the handshake returns.
 
 use crate::common;
 

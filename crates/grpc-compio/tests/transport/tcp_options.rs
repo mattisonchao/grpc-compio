@@ -1,8 +1,7 @@
 //! TCP options on the connections a server accepts and a client dials:
-//! `TCP_NODELAY` (on by default) and keep-alive (off by default, with the
-//! idle time, interval and probe count set when on). The test reads them
-//! back from the live sockets. On compio and on compio-sim, which answers
-//! socket2's option and address calls on its simulated sockets.
+//! `TCP_NODELAY` (on by default) and keep-alive (off by default, with the idle
+//! time, interval and probe count set when on). The test reads them back from
+//! the live sockets.
 // Reading the options means borrowing the process's own socket descriptors.
 #![allow(unsafe_code)]
 
@@ -45,9 +44,6 @@ struct Options {
 }
 
 /// The options of this process's TCP socket from `local` to `peer`.
-///
-/// Under compio-sim, "this process" is the simulated process the scan runs
-/// in: another process's socket fails with `EBADF`, as on a real machine.
 fn options_of(local: SocketAddr, peer: SocketAddr) -> Option<Options> {
     for raw in 0..4096 {
         // SAFETY: the descriptor is only borrowed for the calls below, and
@@ -237,52 +233,6 @@ fn dialed_connections_take_the_endpoint_options() {
     });
 }
 
-/// The test below on compio-sim: `PerCoreServer::start` on the core of a
-/// simulated process, where `serve_per_core` would start a thread.
-#[cfg(compio_sim)]
-#[test]
-fn a_server_binding_its_own_listeners_takes_the_builder_options() {
-    rt::test(|| async {
-        let process = compio_sim::process::Builder::new("server").cores(1);
-        let options = crate::common::on_process(process, async {
-            let server = grpc_compio::server::PerCoreServer::start(
-                1,
-                "127.0.0.1:0".parse().unwrap(),
-                |_| {
-                    Server::builder()
-                        .tcp_keepalive(Some(Duration::from_secs(21)))
-                        .tcp_keepalive_interval(Duration::from_secs(7))
-                        .tcp_keepalive_retries(5)
-                        .tcp_nodelay(false)
-                        .add_service(Okay)
-                },
-            )
-            .await
-            .unwrap();
-            let addr = server.local_addr().expect("start binds a shared address");
-            let mut client = rt::TcpStream::connect(addr).await.unwrap();
-            client.write_all(PREFACE_AND_SETTINGS).await.unwrap();
-            let mut settings = [0; 9];
-            client.read_exact(&mut settings).await.unwrap();
-            let options = wait_options(addr, client.local_addr()).await;
-            drop(client);
-            server.shutdown();
-            server.wait().await.unwrap();
-            options
-        })
-        .join()
-        .await;
-        assert_eq!(
-            options,
-            Options {
-                nodelay: false,
-                keepalive: Some((Duration::from_secs(21), Duration::from_secs(7), 5)),
-            }
-        );
-    });
-}
-
-#[cfg(not(compio_sim))]
 #[test]
 fn a_server_binding_its_own_listeners_takes_the_builder_options() {
     let server = grpc_compio::server::serve_per_core(1, "127.0.0.1:0".parse().unwrap(), |_| {
@@ -314,7 +264,6 @@ fn a_server_binding_its_own_listeners_takes_the_builder_options() {
 }
 
 /// Waits until `recorder`'s `name` sums to at least `at_least`.
-#[cfg(not(compio_sim))]
 async fn summed(recorder: &grpc_compio::metrics::TestRecorder, name: &str, at_least: f64) -> f64 {
     for _ in 0..500 {
         if recorder.sum(name) >= at_least {
@@ -328,10 +277,6 @@ async fn summed(recorder: &grpc_compio::metrics::TestRecorder, name: &str, at_le
 /// gRFC A80: both ends count their TCP connections, and their reads and
 /// writes with sizes, labelled with the connection's addresses; on Linux,
 /// what `TCP_INFO` says once the connection closes.
-///
-/// Not under compio-sim: it doesn't model `TCP_INFO` yet
-/// (mattisonchao/compio-sim#34, compio-sim 0.4.0).
-#[cfg(not(compio_sim))]
 #[test]
 fn tcp_connections_record_their_metrics() {
     use std::sync::Arc;
@@ -398,7 +343,7 @@ fn tcp_connections_record_their_metrics() {
                 rt::sleep(Duration::from_millis(10)).await;
             }
             assert_eq!(recorder.sum("grpc.tcp.connection_count"), 0.0, "{side}");
-            if cfg!(all(target_os = "linux", not(compio_sim))) {
+            if cfg!(target_os = "linux") {
                 assert!(recorder.sum("grpc.tcp.bytes_sent") > 0.0, "{side}");
                 assert!(recorder.sum("grpc.tcp.packets_sent") > 0.0, "{side}");
                 assert_eq!(recorder.of("grpc.tcp.min_rtt").len(), 1, "{side}");

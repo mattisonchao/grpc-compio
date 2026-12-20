@@ -1,5 +1,5 @@
 //! Unit tests. Token endpoints and metadata servers are fakes on
-//! `rt::TcpListener`; they run on compio and under compio-sim.
+//! `rt::TcpListener`; they.
 
 mod aws;
 mod cache;
