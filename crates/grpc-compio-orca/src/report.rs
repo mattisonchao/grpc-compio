@@ -14,6 +14,7 @@ pub const LOAD_REPORT_TRAILER: &str = "endpoint-load-metrics-bin";
 
 /// Why a call's load report trailer couldn't be read.
 #[derive(Debug, thiserror::Error)]
+#[must_use]
 #[non_exhaustive]
 pub enum LoadReportError {
     /// The trailer is not valid base64.
