@@ -26,7 +26,12 @@ pub(crate) struct KeepAlive {
     pub(crate) interval: Duration,
     pub(crate) timeout: Duration,
     pub(crate) while_idle: bool,
+    pub(crate) max_pings_without_data: u32,
 }
+
+/// How many keep-alive PINGs a client sends with no data in between, as
+/// gRPC C++'s `GRPC_ARG_HTTP2_MAX_PINGS_WITHOUT_DATA`.
+const DEFAULT_MAX_PINGS_WITHOUT_DATA: u32 = 2;
 
 /// The user agent calls carry: gRPC's `grpc-<implementation>/<version>`.
 fn default_user_agent() -> HeaderValue {
@@ -85,6 +90,7 @@ pub struct Endpoint {
     keep_alive_interval: Option<Duration>,
     keep_alive_timeout: Duration,
     keep_alive_while_idle: bool,
+    max_pings_without_data: u32,
     stream_window: u32,
     connection_window: u32,
     adaptive_window: bool,
@@ -165,6 +171,7 @@ impl Endpoint {
             keep_alive_interval: None,
             keep_alive_timeout: DEFAULT_KEEP_ALIVE_TIMEOUT,
             keep_alive_while_idle: false,
+            max_pings_without_data: DEFAULT_MAX_PINGS_WITHOUT_DATA,
             stream_window: 1024 * 1024,
             connection_window: 16 * 1024 * 1024,
             adaptive_window: false,
@@ -525,6 +532,20 @@ impl Endpoint {
     /// Also send keep-alive PINGs while no call is open. Default off.
     pub fn keep_alive_while_idle(mut self, enabled: bool) -> Self {
         self.keep_alive_while_idle = enabled;
+        self
+    }
+
+    /// How many keep-alive PINGs a connection sends with no request
+    /// headers or data sent in between. After that it sends none until a
+    /// call sends something, as gRPC C++'s
+    /// `GRPC_ARG_HTTP2_MAX_PINGS_WITHOUT_DATA`. Default 2; `None` and 0 mean
+    /// no limit.
+    ///
+    /// With [`keep_alive_while_idle`](Self::keep_alive_while_idle), the
+    /// default stops an idle connection's PINGs after two (servers that
+    /// enforce gRFC A8 count more as abuse); pass `None` to keep pinging.
+    pub fn http2_max_pings_without_data(mut self, max: impl Into<Option<u32>>) -> Self {
+        self.max_pings_without_data = max.into().unwrap_or(0);
         self
     }
 
@@ -1222,6 +1243,7 @@ impl Endpoint {
             interval,
             timeout: self.keep_alive_timeout,
             while_idle: self.keep_alive_while_idle,
+            max_pings_without_data: self.max_pings_without_data,
         })
     }
 

@@ -1311,6 +1311,7 @@ pub fn grpc_compio::client::Endpoint::http2_encoder_header_table_size(self, impl
 pub fn grpc_compio::client::Endpoint::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_keep_alive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::client::Endpoint::http2_max_pings_without_data(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http3(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -3442,6 +3443,7 @@ pub fn grpc_compio::client::Endpoint::http2_encoder_header_table_size(self, impl
 pub fn grpc_compio::client::Endpoint::http2_header_table_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_keep_alive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::client::Endpoint::http2_max_pings_without_data(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http3(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self

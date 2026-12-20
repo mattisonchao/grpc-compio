@@ -110,6 +110,8 @@ pub(crate) struct Http2 {
     noted: Rc<Noted>,
     last_read: Rc<Cell<Instant>>,
     calls: Cell<usize>,
+    /// Frames with request headers or data sent, for keep-alive.
+    frames_sent: Cell<u64>,
     /// A stream failed because the server is closing the connection.
     going_away: Cell<bool>,
     /// Set by `close_with`: the status of every call still on it.
@@ -133,6 +135,11 @@ pub(crate) struct Http2 {
 }
 
 impl Http2 {
+    /// A call sent request headers or data: keep-alive may ping again.
+    fn note_sent(&self) {
+        self.frames_sent.set(self.frames_sent.get() + 1);
+    }
+
     /// Notes the `alt-svc` of a response: when the server advertises HTTP/3
     /// and no backoff holds it back, this connection makes way for it.
     fn note_alt_svc(&self, headers: &HeaderMap) {
@@ -304,6 +311,7 @@ impl Http2 {
             noted,
             last_read,
             calls: Cell::new(0),
+            frames_sent: Cell::new(0),
             going_away: Cell::new(false),
             closed: RefCell::new(None),
             pings,
@@ -437,6 +445,7 @@ impl ClientTransport for Http2 {
             };
             poll_fn(|cx| send.poll_ready(cx)).await.map_err(failed)?;
             let (response, stream) = send.send_request(head, false).map_err(failed)?;
+            self.note_sent();
             Ok(Box::new(H2Call::new(self, response, stream)) as Box<dyn CallStream>)
         })
     }
@@ -451,6 +460,10 @@ impl ClientTransport for Http2 {
 
     fn last_read(&self) -> Option<Instant> {
         Some(self.last_read.get())
+    }
+
+    fn frames_sent(&self) -> u64 {
+        self.frames_sent.get()
     }
 
     fn send_ping(&self) -> bool {
@@ -639,7 +652,9 @@ impl CallStream for H2Call {
         let Some(send) = &mut self.send else {
             return Err(StreamClosed);
         };
-        send.send_data(chunk, false).map_err(|_| StreamClosed)
+        send.send_data(chunk, false).map_err(|_| StreamClosed)?;
+        self.http2.note_sent();
+        Ok(())
     }
 
     fn send_last_data(&mut self, chunk: Chunk) -> Result<(), StreamClosed> {
@@ -647,7 +662,9 @@ impl CallStream for H2Call {
             return Err(StreamClosed);
         };
         // END_STREAM on the DATA frame that carries the chunk's end.
-        send.send_data(chunk, true).map_err(|_| StreamClosed)
+        send.send_data(chunk, true).map_err(|_| StreamClosed)?;
+        self.http2.note_sent();
+        Ok(())
     }
 
     fn close_send(&mut self) {

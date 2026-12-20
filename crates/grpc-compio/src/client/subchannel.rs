@@ -247,6 +247,7 @@ fn config(endpoint: &Endpoint, floor: Option<Duration>) -> SubchannelConfig {
             interval: floor.map_or(k.interval, |floor| floor.max(k.interval)),
             timeout: k.timeout,
             while_idle: k.while_idle,
+            max_pings_without_data: k.max_pings_without_data,
         }),
         max_connections: endpoint.max_connections_value(),
         backoff: endpoint.backoff_value(),
@@ -277,6 +278,9 @@ struct Open {
     /// ended) before the connection's task learns its reason.
     calmed: bool,
     pinging: bool,
+    /// The transport's count of frames with request headers or data, as
+    /// last told to the state machine.
+    sent: u64,
     load: u32,
     limit: Option<u32>,
     /// The connection in channelz, when reporting.
@@ -339,6 +343,7 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                             going_away: false,
                             calmed: false,
                             pinging: false,
+                            sent: 0,
                             load: 0,
                             limit: None,
                             socket,
@@ -374,9 +379,14 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
             let now = rt::now();
             if timer.as_ref().is_some_and(|(at, _)| *at <= now) {
                 timer = None;
-                for conn in &open {
+                for conn in &mut open {
                     if let Some(at) = conn.transport.last_read() {
                         events.push(Event::Activity { conn: conn.id, at });
+                    }
+                    let sent = conn.transport.frames_sent();
+                    if sent != conn.sent {
+                        conn.sent = sent;
+                        events.push(Event::DataSent { conn: conn.id });
                     }
                 }
                 events.push(Event::Tick);

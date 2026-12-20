@@ -40,6 +40,7 @@ let (a, b) = futures_util::join!(
 | `http2_keep_alive_interval` | off | PING after this long without reading |
 | `keep_alive_timeout` | 20 s | Close if the PING isn't answered in time |
 | `keep_alive_while_idle` | false | Also ping with no call open |
+| `http2_max_pings_without_data` | 2 | Keep-alive PINGs sent with nothing sent in between, then none until a call sends (gRPC C++); `None` for no limit |
 | `tcp_nodelay` | on | `TCP_NODELAY` on each connection |
 | `tcp_tx_zerocopy` | off (`None`) | Writes of at least this many bytes go zero-copy (io_uring `SEND_ZC`; C++ suggests 16 KiB). See [performance](../performance/SKILL.md#zero-copy-sends) |
 | `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries` | off | TCP keep-alive (idle time, probe interval, probe count; tonic's setters): the kernel finds a vanished server even with no call open and no PINGs |

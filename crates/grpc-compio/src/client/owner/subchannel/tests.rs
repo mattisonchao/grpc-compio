@@ -36,6 +36,7 @@ fn keep_alive(while_idle: bool) -> SubchannelConfig {
             interval: 10 * SEC,
             timeout: 5 * SEC,
             while_idle,
+            max_pings_without_data: 0,
         }),
         ..config()
     }
@@ -476,6 +477,32 @@ fn keep_alive_while_idle_pings_with_no_calls() {
     assert_eq!(h.advance(10 * SEC), ["ping 1"]);
     h.ev(Event::PingAcked { conn: 1 });
     assert_eq!(h.advance(10 * SEC), ["ping 1"]);
+}
+
+#[test]
+fn pings_stop_after_the_limit_without_data() {
+    let mut config = keep_alive(true);
+    if let Some(k) = &mut config.keep_alive {
+        k.max_pings_without_data = 2;
+    }
+    let mut h = H::ready(config);
+    assert_eq!(h.advance(10 * SEC), ["ping 1"]);
+    h.ev(Event::PingAcked { conn: 1 });
+    assert_eq!(h.advance(10 * SEC), ["ping 1"]);
+    h.ev(Event::PingAcked { conn: 1 });
+    // Two PINGs without data: no third, but it looks again an interval on.
+    assert!(h.advance(10 * SEC).is_empty());
+    assert_eq!(h.timeout(), Some(40 * SEC));
+    assert!(h.advance(10 * SEC).is_empty());
+    // A call sent something: pinging starts over, up to two again.
+    h.ev(Event::DataSent { conn: 1 });
+    assert_eq!(h.advance(10 * SEC), ["ping 1"]);
+    h.ev(Event::PingAcked { conn: 1 });
+    assert_eq!(h.advance(10 * SEC), ["ping 1"]);
+    h.ev(Event::PingAcked { conn: 1 });
+    assert!(h.advance(10 * SEC).is_empty());
+    // Data sent on a connection that is gone changes nothing.
+    assert!(h.ev(Event::DataSent { conn: 9 }).is_empty());
 }
 
 #[test]

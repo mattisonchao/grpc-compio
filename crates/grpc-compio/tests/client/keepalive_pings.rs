@@ -300,13 +300,40 @@ fn client_pings_at_its_interval() {
             endpoint(addr)
                 .http2_keep_alive_interval(Duration::from_millis(100))
                 .keep_alive_timeout(Duration::from_secs(1))
-                .keep_alive_while_idle(true),
+                .keep_alive_while_idle(true)
+                .http2_max_pings_without_data(None),
         );
         assert_eq!(echo(&c, 1).await.unwrap(), 1);
         let pings = wait_pings(&log, 0, Dir::ToServer, 4).await;
         assert_spaced(&pings, 4, Duration::from_millis(100));
         // The server answers them: the connection lives on.
         assert_eq!(echo(&c, 2).await.unwrap(), 2);
+        assert_eq!(log.connections(), 1);
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// gRPC C++'s default: two PINGs with nothing sent in between, then none
+/// until a call sends something.
+#[test]
+fn client_stops_pinging_after_two_pings_without_data() {
+    rt::test(|| async {
+        let server = start(Svc, Server::builder().http2_keepalive_min_time(None)).await;
+        let (addr, log) = proxy(server.addr).await;
+        let c = client(
+            endpoint(addr)
+                .http2_keep_alive_interval(Duration::from_millis(100))
+                .keep_alive_timeout(Duration::from_secs(1))
+                .keep_alive_while_idle(true),
+        );
+        assert_eq!(echo(&c, 1).await.unwrap(), 1);
+        rt::sleep(Duration::from_millis(650)).await;
+        assert_eq!(log.pings(0, Dir::ToServer).len(), 2);
+        // A call sends data: two more.
+        assert_eq!(echo(&c, 2).await.unwrap(), 2);
+        rt::sleep(Duration::from_millis(650)).await;
+        assert_eq!(log.pings(0, Dir::ToServer).len(), 4);
         assert_eq!(log.connections(), 1);
         c.inner().close();
         server.shutdown().await;
@@ -496,7 +523,8 @@ fn too_many_pings_fails_calls_unavailable_and_doubles_the_interval() {
             endpoint(addr)
                 .http2_keep_alive_interval(Duration::from_millis(100))
                 .keep_alive_timeout(Duration::from_secs(1))
-                .keep_alive_while_idle(true),
+                .keep_alive_while_idle(true)
+                .http2_max_pings_without_data(None),
         );
         assert_eq!(echo(&c, 1).await.unwrap(), 1);
         // Held until the GOAWAY takes the connection down.

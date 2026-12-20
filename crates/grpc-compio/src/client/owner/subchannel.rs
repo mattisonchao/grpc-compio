@@ -39,6 +39,9 @@ pub(crate) struct KeepAliveConfig {
     pub(crate) timeout: Duration,
     /// Also ping while no call is open.
     pub(crate) while_idle: bool,
+    /// PINGs sent with nothing sent in between, before pinging stops until
+    /// a call sends something; 0 for no limit.
+    pub(crate) max_pings_without_data: u32,
 }
 
 /// How a subchannel connects.
@@ -121,6 +124,9 @@ pub(crate) enum Event {
     /// Something was last read on `conn` at `at`: the next keep-alive PING
     /// waits a full interval from then.
     Activity { conn: ConnId, at: Instant },
+    /// A call sent request headers or data on `conn`: the count of PINGs
+    /// without data starts over.
+    DataSent { conn: ConnId },
     /// The answer to the last PING on `conn` came.
     PingAcked { conn: ConnId },
     /// The server sent GOAWAY on `conn`: no new streams there. With
@@ -346,6 +352,8 @@ struct Up {
     /// ends.
     draining: bool,
     ping: Ping,
+    /// Keep-alive PINGs sent since a call last sent something.
+    pings_without_data: u32,
     /// Since when no stream has been open (when `streams` is 0).
     idle_since: Instant,
     /// The first reason it got for ending.
@@ -555,6 +563,11 @@ impl Subchannel {
                     up.ping = Ping::Due(due.max(later(at, interval)));
                 }
             }
+            Event::DataSent { conn } => {
+                if let Some(up) = self.up_mut(conn) {
+                    up.pings_without_data = 0;
+                }
+            }
             Event::PingAcked { conn } => {
                 let interval = self.keep_alive_interval;
                 if let (Some(up), Some(interval)) = (self.up_mut(conn), interval)
@@ -692,6 +705,7 @@ impl Subchannel {
             limit: u32::MAX,
             draining: false,
             ping,
+            pings_without_data: 0,
             idle_since: now,
             disconnect: None,
         });
@@ -809,14 +823,20 @@ impl Subchannel {
                 }
                 Phase::Up(up) => match up.ping {
                     Ping::Due(at) if at <= now => {
-                        if up.streams > 0 || self.config.keep_alive.is_some_and(|k| k.while_idle) {
-                            let wait = self.config.keep_alive.map_or(Duration::ZERO, |k| k.timeout);
+                        let keep_alive = self.config.keep_alive;
+                        let wanted = up.streams > 0 || keep_alive.is_some_and(|k| k.while_idle);
+                        let max = keep_alive.map_or(0, |k| k.max_pings_without_data);
+                        if wanted && (max == 0 || up.pings_without_data < max) {
+                            let wait = keep_alive.map_or(Duration::ZERO, |k| k.timeout);
                             up.ping = Ping::Awaiting(later(now, wait));
+                            up.pings_without_data += 1;
                             out.push(Action::SendPing { conn: id });
                         } else {
-                            // Nothing to keep alive: look again an interval
-                            // later. (A driver can't cheaply see each
-                            // stream open, so there is no waking on one.)
+                            // Nothing to keep alive, or too many PINGs
+                            // without data (C++'s limit): look again an
+                            // interval later. (A driver can't cheaply see
+                            // each stream open or write, so there is no
+                            // waking on one.)
                             let interval = self.keep_alive_interval.unwrap_or_default();
                             up.ping = Ping::Due(later(now, interval));
                         }

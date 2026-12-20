@@ -246,6 +246,12 @@ pub(crate) trait ClientTransport {
         None
     }
 
+    /// How many frames with request headers or data the connection has
+    /// sent, for keep-alive's limit of PINGs without data.
+    fn frames_sent(&self) -> u64 {
+        0
+    }
+
     /// Sends a keep-alive PING. `false` when the transport keeps itself
     /// alive (QUIC) or a PING is already out.
     fn send_ping(&self) -> bool {
