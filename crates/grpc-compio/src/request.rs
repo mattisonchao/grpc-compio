@@ -265,6 +265,31 @@ impl<T> Request<T> {
         self.extensions.insert(CallCompression::Level(level));
     }
 
+    /// Client side: marks the call safe to repeat, as gRPC C++'s
+    /// `ClientContext::set_idempotent`. Over HTTP/3 with
+    /// [`http3_early_data`](crate::client::Endpoint::http3_early_data), only
+    /// such a call may go out in 0-RTT early data, which an attacker can
+    /// replay; any other waits for the handshake. Generated clients mark
+    /// the methods whose proto `idempotency_level` is `NO_SIDE_EFFECTS` or
+    /// `IDEMPOTENT`, unless this was set.
+    pub fn set_idempotent(&mut self, idempotent: bool) {
+        self.extensions.insert(Idempotent(idempotent));
+    }
+
+    /// Whether the call is marked safe to repeat
+    /// ([`set_idempotent`](Request::set_idempotent)). `false` unless set.
+    pub fn idempotent(&self) -> bool {
+        matches!(self.extensions.get(), Some(Idempotent(true)))
+    }
+
+    /// Marks the call idempotent unless the caller already decided: for
+    /// generated clients.
+    pub(crate) fn mark_idempotent_unless_set(&mut self) {
+        if self.extensions.get::<Idempotent>().is_none() {
+            self.set_idempotent(true);
+        }
+    }
+
     /// Client side: sets this call's `:authority`, in place of the
     /// channel's (`Endpoint::authority`, else its target's `host:port`).
     /// As gRPC C++'s `ClientContext::set_authority` and tonic's
@@ -720,6 +745,10 @@ struct Deadline(Instant);
 
 #[derive(Debug, Clone, Copy)]
 struct WaitForReady(bool);
+
+/// Whether a call is safe to repeat (`Request::set_idempotent`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Idempotent(pub(crate) bool);
 
 /// The `:authority` of one client call.
 #[derive(Debug, Clone)]

@@ -13,6 +13,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker, ready};
 use std::time::Duration;
 
@@ -30,6 +31,7 @@ use super::transport::{
     CallStream, ClientTransport, EndSignal, Ended, Head, OpenFuture, Peer, Reset, StreamClosed,
 };
 use crate::codec::Chunk;
+use crate::request::Idempotent;
 use crate::routing::CoreId;
 use crate::transport::http3::cid;
 use crate::{Code, Status, rt};
@@ -93,7 +95,8 @@ pub(crate) async fn connect(
         ))
     })?;
     let server_name = tls.server_name().to_str().into_owned();
-    let tls = tls.rustls_config(crate::transport::http3::ALPN);
+    let mut tls = tls.rustls_config(crate::transport::http3::ALPN);
+    tls.enable_early_data = endpoint.early_data();
     let crypto = QuicClientConfig::try_from(tls)
         .map_err(|e| unavailable(format!("HTTP/3 TLS configuration: {e}")))?;
     let mut transport = TransportConfig::default();
@@ -131,14 +134,16 @@ pub(crate) async fn connect(
             endpoint.tcp_options().bind_address(addr),
             &server_name,
             config.clone(),
+            endpoint.dial_early(),
         )
         .await
         {
-            Ok((quic, connection)) => {
+            Ok((quic, connection, early)) => {
                 let window = endpoint.stream_window() as usize;
                 let header_limit = endpoint.header_limits().hard();
                 let scheme = endpoint.scheme_value().cloned().unwrap_or(Scheme::HTTPS);
-                return handshake(quic, connection, window, header_limit, scheme).await;
+                let early = early.then(|| endpoint.early_turned_down());
+                return handshake(quic, connection, early, window, header_limit, scheme).await;
             }
             Err(error) => last = format!("dial {uri}: {error}"),
         }
@@ -151,7 +156,8 @@ async fn dial(
     bind: Option<SocketAddr>,
     server_name: &str,
     config: ClientConfig,
-) -> Result<(compio::quic::Endpoint, compio::quic::Connection), String> {
+    early_data: bool,
+) -> Result<(compio::quic::Endpoint, compio::quic::Connection, bool), String> {
     // `grpc.client.connect`, as for TCP.
     #[cfg(compio_sim)]
     crate::rt::sim::fault::io_step(crate::rt::sim::fault::Site::ClientConnect)
@@ -164,17 +170,29 @@ async fn dial(
     let quic = compio::quic::Endpoint::client(local)
         .await
         .map_err(|e| e.to_string())?;
-    let connection = quic
+    let connecting = quic
         .connect(addr, server_name, Some(config))
-        .map_err(|e| e.to_string())?
-        .await
         .map_err(|e| e.to_string())?;
-    Ok((quic, connection))
+    // With a resumable session and early data on, the connection takes
+    // calls at once, in 0-RTT; else after the handshake.
+    let connecting = if early_data {
+        match connecting.into_0rtt() {
+            Ok(connection) => return Ok((quic, connection, true)),
+            Err(connecting) => connecting,
+        }
+    } else {
+        connecting
+    };
+    let connection = connecting.await.map_err(|e| e.to_string())?;
+    Ok((quic, connection, false))
 }
 
 async fn handshake(
     quic: compio::quic::Endpoint,
     connection: compio::quic::Connection,
+    // In 0-RTT: where to tell the endpoint if the server turns the early
+    // data down.
+    early: Option<Arc<AtomicBool>>,
     window: usize,
     header_limit: u32,
     scheme: Scheme,
@@ -185,6 +203,30 @@ async fn handshake(
         .await
         .map_err(|e| unavailable(format!("http3 handshake: {e}")))?;
     let ended = Rc::new(EndSignal::default());
+    // In 0-RTT, the handshake goes on: its end tells whether the server
+    // took the early data. If not, everything sent in it is lost, h3's own
+    // streams included, so the connection ends and calls go to a new one.
+    let early = early.map(|turned_down| {
+        let early = Rc::new(Early::default());
+        let (outcome, ended, connection) = (early.clone(), ended.clone(), connection.clone());
+        rt::spawn(async move {
+            // A connection that failed first took nothing either; it has
+            // ended on its own.
+            let outcome_of = connection.accepted_0rtt().await;
+            let accepted = outcome_of.as_ref().is_ok_and(|accepted| *accepted);
+            outcome.accepted.set(accepted);
+            if outcome_of.is_ok() && !accepted {
+                tracing::debug!("the server turned down HTTP/3 0-RTT early data");
+                // The next dial doesn't try a session this server may not
+                // resume either.
+                turned_down.store(true, Ordering::Relaxed);
+                ended.set();
+            }
+            outcome.done.set();
+        })
+        .detach();
+        early
+    });
     let calls = Rc::new(Calls::default());
     let guard = Ended(ended.clone());
     let draining = send_request.clone();
@@ -248,6 +290,7 @@ async fn handshake(
         ended,
         calls,
         driver: RefCell::new(Some(driver)),
+        early,
         window,
         scheme,
         #[cfg(compio_sim)]
@@ -288,6 +331,16 @@ impl Calls {
     }
 }
 
+/// The outcome of a connection's 0-RTT early data, known once its
+/// handshake completes.
+#[derive(Default)]
+struct Early {
+    /// Set when the handshake has completed, or the connection failed.
+    done: EndSignal,
+    /// The server took the early data.
+    accepted: Cell<bool>,
+}
+
 /// An HTTP/3 connection to the server, and the task that drives it.
 pub(crate) struct Http3 {
     send_request: SendRequest<OpenStreams, Chunk>,
@@ -297,6 +350,9 @@ pub(crate) struct Http3 {
     ended: Rc<EndSignal>,
     calls: Rc<Calls>,
     driver: RefCell<Option<rt::JoinHandle<()>>>,
+    /// In 0-RTT, while the handshake runs: whether the server takes the
+    /// early data.
+    early: Option<Rc<Early>>,
     /// The most response bytes a call reads ahead of its handler.
     window: usize,
     /// The `:scheme` calls send: `https` unless the endpoint sets one
@@ -386,6 +442,24 @@ impl ClientTransport for Http3 {
             if let Some(closed) = self.closed() {
                 return Err(closed);
             }
+            // During a 0-RTT handshake, only a call safe to repeat goes out
+            // now; any other waits for the handshake to complete.
+            let mut sent_early = false;
+            if let Some(early) = &self.early {
+                let safe = matches!(head.extensions().get(), Some(Idempotent(true)));
+                if safe && !early.done.is_set() {
+                    sent_early = true;
+                } else {
+                    poll_fn(|cx| early.done.poll_set(cx)).await;
+                    if !early.accepted.get() {
+                        // The connection has ended: the call goes to
+                        // another, never having left.
+                        return Err(unavailable(
+                            "the server turned down the 0-RTT early data".to_owned(),
+                        ));
+                    }
+                }
+            }
             let head = with_scheme(head, self.scheme.clone());
             #[cfg(compio_sim)]
             let fault = crate::rt::sim::fault::hit(
@@ -398,8 +472,8 @@ impl ClientTransport for Http3 {
                 .await
                 .map_err(|e| self.status_of(&e, false))?;
             let (send, recv) = stream.split();
-            #[cfg_attr(not(compio_sim), allow(unused_mut))]
             let mut call = H3Call::new(self, send, recv);
+            call.sent_early = sent_early;
             #[cfg(compio_sim)]
             {
                 call.fault = fault;
@@ -447,6 +521,9 @@ enum Receiving {
     Head(HeadOp),
     Body(Box<RecvHalf>),
     Gone,
+    /// A call sent in early data failed: its status, until the handshake
+    /// tells whether the server turned the early data down.
+    EarlyFailed(Status),
 }
 
 /// Tells an operation in flight on one side of a call's stream (a send, or
@@ -514,6 +591,11 @@ struct H3Call {
     held: usize,
     /// The task waiting for room under the window.
     reader: Option<Waker>,
+    /// The call went out in 0-RTT early data.
+    sent_early: bool,
+    /// The server turned the early data down, so never saw the call: it
+    /// may be retried (as a refused stream).
+    refused: bool,
     /// The task reading the response, which also drives the sends: a send
     /// queued from another task (the request body's) wakes it.
     receiver: Option<Waker>,
@@ -557,6 +639,8 @@ impl H3Call {
             receiver: None,
             #[cfg(compio_sim)]
             fault: None,
+            sent_early: false,
+            refused: false,
         }
     }
 
@@ -717,6 +801,10 @@ impl CallStream for H3Call {
         self.http3.closed()
     }
 
+    fn refused(&self) -> bool {
+        self.refused
+    }
+
     fn peer(&self) -> Peer {
         peer_of(&self.http3.connection)
     }
@@ -777,7 +865,7 @@ impl CallStream for H3Call {
                 self.stop_head.set(code);
                 rt::spawn(op).detach();
             }
-            Receiving::Gone => {}
+            Receiving::Gone | Receiving::EarlyFailed(_) => {}
         }
         if reset == Reset::NoError && self.send_finished {
             return;
@@ -797,6 +885,18 @@ impl CallStream for H3Call {
             return Poll::Ready(Err(closed));
         }
         self.drive_as_receiver(cx);
+        if let Receiving::EarlyFailed(status) = &self.receiving {
+            // A call sent in early data failed: once the handshake's outcome
+            // is known, the failure, retryable if the server turned the
+            // early data down.
+            if let Some(early) = &self.http3.early {
+                ready!(early.done.poll_set(cx));
+                self.refused = !early.accepted.get();
+            }
+            let status = status.clone();
+            self.receiving = Receiving::Gone;
+            return Poll::Ready(Err(status));
+        }
         let Receiving::Head(op) = &mut self.receiving else {
             return Poll::Ready(Err(Status::cancelled("the call has ended")));
         };
@@ -824,7 +924,14 @@ impl CallStream for H3Call {
             }
             Some(Err(error)) => {
                 self.receiving = Receiving::Gone;
-                Poll::Ready(Err(self.http3.status_of(&error, expired)))
+                let status = self.http3.status_of(&error, expired);
+                if self.sent_early {
+                    // It may have failed because the server turned the early
+                    // data down: the handshake's outcome tells.
+                    self.receiving = Receiving::EarlyFailed(status);
+                    return self.poll_head(cx, expired);
+                }
+                Poll::Ready(Err(status))
             }
         }
     }

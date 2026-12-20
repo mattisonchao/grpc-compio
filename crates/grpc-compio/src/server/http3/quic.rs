@@ -9,7 +9,7 @@
 //! whose handler is still working would run until its deadline.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::marker::PhantomData;
 use std::net::SocketAddr;
@@ -33,6 +33,9 @@ type Unclaimed = Rc<RefCell<HashMap<u64, Weak<RefCell<SendStream>>>>>;
 pub(super) struct H3Quic {
     connection: Connection,
     unclaimed: Unclaimed,
+    /// Request streams that came in 0-RTT early data, until their call
+    /// asks ([`take_early`](Self::take_early)).
+    early: Rc<RefCell<HashSet<u64>>>,
 }
 
 impl H3Quic {
@@ -40,6 +43,7 @@ impl H3Quic {
         H3Quic {
             connection,
             unclaimed: Rc::default(),
+            early: Rc::default(),
         }
     }
 
@@ -55,8 +59,17 @@ impl H3Quic {
         Some(Stopped(stopped))
     }
 
+    /// Whether request stream `id` came in 0-RTT early data, which an
+    /// attacker may have replayed; once.
+    pub(super) fn take_early(&self, id: StreamId) -> bool {
+        self.early.borrow_mut().remove(&id.into_inner())
+    }
+
     fn bidi<B>(&self, send: SendStream, recv: RecvStream) -> H3Bidi<B> {
         let id = u64::from(send.id());
+        if recv.is_0rtt() {
+            self.early.borrow_mut().insert(id);
+        }
         let stream = Rc::new(RefCell::new(send));
         self.unclaimed
             .borrow_mut()

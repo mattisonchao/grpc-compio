@@ -60,3 +60,7 @@ required-features = ["client", "server"]
 [[test]]
 name = "layers"
 required-features = ["client", "server"]
+
+[[test]]
+name = "idempotent"
+required-features = ["client", "server"]

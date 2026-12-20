@@ -124,6 +124,14 @@ pub trait Method {
     fn deprecated(&self) -> bool {
         false
     }
+    /// Whether the RPC is safe to repeat: the generated client marks its
+    /// calls idempotent (`Request::set_idempotent`), so they may go out in
+    /// HTTP/3 0-RTT early data, and the generated server answers
+    /// `Service::is_idempotent` for it. For protos, an `idempotency_level`
+    /// of `NO_SIDE_EFFECTS` or `IDEMPOTENT`.
+    fn idempotent(&self) -> bool {
+        false
+    }
     /// The Rust types of the request and response messages.
     ///
     /// `proto_path` is where generated messages live as seen from the

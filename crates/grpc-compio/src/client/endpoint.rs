@@ -157,6 +157,14 @@ pub struct Endpoint {
     /// The QUIC idle timeout and congestion controller.
     #[cfg(feature = "http3")]
     http3_quic: crate::transport::http3::QuicTuning,
+    /// Whether HTTP/3 sends safe calls in 0-RTT early data.
+    #[cfg(feature = "http3")]
+    http3_early_data: bool,
+    /// The server turned this endpoint's early data down: the next dial
+    /// waits for its handshake, so it doesn't spend a stale session on
+    /// early data again.
+    #[cfg(feature = "http3")]
+    early_turned_down: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Local credentials: dial only peers on this machine.
     local: bool,
     /// Metadata every call carries.
@@ -238,6 +246,10 @@ impl Endpoint {
             handshaker: None,
             #[cfg(feature = "http3")]
             http3_quic: Default::default(),
+            #[cfg(feature = "http3")]
+            http3_early_data: false,
+            #[cfg(feature = "http3")]
+            early_turned_down: Default::default(),
             local: false,
             call_credentials: Default::default(),
             steer: None,
@@ -1242,6 +1254,45 @@ impl Endpoint {
     ) -> Self {
         self.http3_quic.congestion = control;
         self
+    }
+
+    /// Sends calls safe to repeat in HTTP/3 0-RTT early data when the
+    /// client resumes a TLS session with the server (from an earlier
+    /// connection of this endpoint), saving the handshake's round trip.
+    /// Off by default; the server must take early data too
+    /// ([`Server::http3_early_data`](crate::server::Server::http3_early_data)).
+    ///
+    /// An attacker can replay early data, so only a call marked
+    /// [idempotent](crate::Request::set_idempotent) goes out before the
+    /// handshake completes: generated clients mark the methods whose proto
+    /// `idempotency_level` is `NO_SIDE_EFFECTS` or `IDEMPOTENT`. Every
+    /// other call waits for the handshake. If the server turns the early
+    /// data down, the calls sent in it are retried once after the
+    /// handshake, as a refused stream is.
+    #[cfg(feature = "http3")]
+    pub fn http3_early_data(mut self, enabled: bool) -> Self {
+        self.http3_early_data = enabled;
+        self
+    }
+
+    /// Whether HTTP/3 sends safe calls in 0-RTT early data.
+    #[cfg(feature = "http3")]
+    pub(crate) fn early_data(&self) -> bool {
+        self.http3_early_data
+    }
+
+    /// Whether this dial may send early data: not the one right after the
+    /// server turned it down.
+    #[cfg(feature = "http3")]
+    pub(crate) fn dial_early(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        self.http3_early_data && !self.early_turned_down.swap(false, Ordering::Relaxed)
+    }
+
+    /// Tells the next dial the server turned the early data down.
+    #[cfg(feature = "http3")]
+    pub(crate) fn early_turned_down(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.early_turned_down.clone()
     }
 
     /// The QUIC settings of this endpoint's HTTP/3 connections.

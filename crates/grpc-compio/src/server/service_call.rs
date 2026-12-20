@@ -169,4 +169,9 @@ impl<S: Service> DynService for S {
     fn call_type(&self, method: &str) -> Option<CallType> {
         Service::call_type(self, method)
     }
+
+    #[cfg(feature = "http3")]
+    fn is_idempotent(&self, method: &str) -> bool {
+        Service::is_idempotent(self, method)
+    }
 }

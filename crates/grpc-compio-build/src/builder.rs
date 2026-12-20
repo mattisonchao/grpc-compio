@@ -710,6 +710,14 @@ impl crate::Method for ProstMethod {
         self.inner.options.deprecated()
     }
 
+    fn idempotent(&self) -> bool {
+        use prost_types::method_options::IdempotencyLevel;
+        matches!(
+            self.inner.options.idempotency_level(),
+            IdempotencyLevel::NoSideEffects | IdempotencyLevel::Idempotent
+        )
+    }
+
     fn request_response_name(
         &self,
         proto_path: &str,

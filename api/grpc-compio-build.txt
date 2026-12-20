@@ -76,6 +76,7 @@ pub fn grpc_compio_build::Method::client_streaming(&self) -> bool
 pub fn grpc_compio_build::Method::codec_path(&self) -> &str
 pub fn grpc_compio_build::Method::comment(&self) -> &[Self::Comment]
 pub fn grpc_compio_build::Method::deprecated(&self) -> bool
+pub fn grpc_compio_build::Method::idempotent(&self) -> bool
 pub fn grpc_compio_build::Method::identifier(&self) -> &str
 pub fn grpc_compio_build::Method::name(&self) -> &str
 pub fn grpc_compio_build::Method::request_response_name(&self, &str, bool) -> (proc_macro2::TokenStream, proc_macro2::TokenStream)

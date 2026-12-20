@@ -12,7 +12,7 @@ mod udp;
 
 use std::future::{Future, poll_fn};
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::net::SocketAddr;
 use std::pin::pin;
 use std::rc::Rc;
@@ -397,7 +397,11 @@ fn quic_config(config: &Config) -> Result<ServerConfig, Error> {
         .tls
         .as_ref()
         .ok_or_else(|| Error::Tls("HTTP/3 needs a TLS config (Server::tls_config)".to_owned()))?;
-    let crypto = QuicServerConfig::try_from(tls.rustls_config(crate::transport::http3::ALPN))
+    let mut rustls = tls.rustls_config(crate::transport::http3::ALPN);
+    // QUIC takes early data unbounded (flow control bounds it) or not at
+    // all.
+    rustls.max_early_data_size = if config.http3_early_data { u32::MAX } else { 0 };
+    let crypto = QuicServerConfig::try_from(rustls)
         .map_err(|e| Error::Tls(format!("HTTP/3 needs TLS 1.3: {e}")))?;
     let mut transport = TransportConfig::default();
     transport
@@ -434,7 +438,18 @@ async fn serve_connection(
     let remote = incoming.remote_address();
     let steered = steered_to(cid_core(&config, &routes), &incoming.orig_dst_cid());
     let handshake = async {
-        let connection = incoming.await.map_err(|e| e.to_string())?;
+        let connection = if config.http3_early_data {
+            // Serves the connection before its handshake completes, so the
+            // client's 0-RTT requests can run (`start_request` holds those
+            // that aren't safe to repeat).
+            let connecting = incoming.accept().map_err(|e| e.to_string())?;
+            match connecting.into_0rtt() {
+                Ok(connection) => connection,
+                Err(connecting) => connecting.await.map_err(|e| e.to_string())?,
+            }
+        } else {
+            incoming.await.map_err(|e| e.to_string())?
+        };
         let quic = H3Quic::new(connection.clone());
         let h3 = compio::quic::h3::server::builder()
             .max_field_section_size(u64::from(config.header_limits.hard()))
@@ -458,10 +473,7 @@ async fn serve_connection(
             return;
         }
     };
-    // The client's certificates, when the TLS configuration asks for them.
-    let peer_certs = connection
-        .peer_identity()
-        .map(|certs| std::sync::Arc::new(*certs));
+    let early_data = config.http3_early_data;
     let shared = Rc::new(Shared {
         steered,
         socket: routes.observer.open_socket(Some(local), Some(remote)),
@@ -470,11 +482,26 @@ async fn serve_connection(
             remote: Some(remote),
             auth: crate::credentials::AuthInfo::TLS,
         },
-        peer_certs,
+        peer_certs: RefCell::new(None),
+        handshaken: Shutdown::default(),
         quic,
         routes,
         config,
     });
+    if early_data {
+        // The handshake may still be running: its end releases the calls
+        // held for it, and brings the client's certificates.
+        let shared = shared.clone();
+        let connection = connection.clone();
+        rt::spawn(async move {
+            if connection.accepted_0rtt().await.is_ok() {
+                shared.handshake_completed(&connection);
+            }
+        })
+        .detach();
+    } else {
+        shared.handshake_completed(&connection);
+    }
     // Ends the calls of the connection once it has gone.
     let gone = Shutdown::default();
     let in_flight = Rc::new(InFlight::default());
@@ -580,13 +607,40 @@ struct Shared {
     /// This core, when the client steered the connection here: its
     /// Initial named this core in our connection-ID layout.
     steered: Option<CoreId>,
-    peer_certs: Option<PeerCerts>,
+    /// The client's certificates, when the TLS configuration asks for
+    /// them: known once the handshake has completed.
+    peer_certs: RefCell<Option<PeerCerts>>,
+    /// Fires when the TLS handshake has completed: at once without early
+    /// data. A replay of a client's 0-RTT data never completes it.
+    handshaken: Shutdown,
     /// The connection in channelz, when the server reports to it.
     socket: Option<SocketNode>,
     /// Hands each call the watch on its response stream.
     quic: H3Quic,
     routes: Rc<CoreRoutes>,
     config: Rc<Config>,
+}
+
+impl Shared {
+    fn handshake_completed(&self, connection: &compio::quic::Connection) {
+        *self.peer_certs.borrow_mut() = connection
+            .peer_identity()
+            .map(|certs| std::sync::Arc::new(*certs));
+        self.handshaken.fire();
+    }
+
+    /// Ready once the handshake has completed, or with `false` once the
+    /// connection has gone (`gone`) first.
+    async fn handshake(&self, gone: &Watch) -> bool {
+        let handshaken = self.handshaken.watch();
+        poll_fn(|cx| {
+            if handshaken.poll_fired(cx).is_ready() {
+                return Poll::Ready(true);
+            }
+            gone.poll_fired(cx).map(|()| false)
+        })
+        .await
+    }
 }
 
 /// Reads the head of a request and starts its call.
@@ -603,6 +657,18 @@ async fn start_request(
             return;
         }
     };
+    // A request in 0-RTT early data may be an attacker's replay: only a
+    // method safe to repeat runs before the handshake completes, which a
+    // replay never does. Any other call waits for it (at once, unless the
+    // server takes early data), and then has the client's certificates.
+    let runs_early = shared.quic.take_early(stream.id())
+        && shared.routes.is_idempotent(
+            request.uri().authority().map(|a| a.as_str()),
+            request.uri().path(),
+        );
+    if !runs_early && !shared.handshake(&gone).await {
+        return;
+    }
     let stopped = shared.quic.claim(stream.id());
     let (send, recv) = stream.split();
     let window = shared.config.initial_stream_window_size as usize;
@@ -624,7 +690,7 @@ async fn start_request(
         stream,
         Malformed::AtOnce,
         info,
-        shared.peer_certs.as_ref(),
+        shared.peer_certs.borrow().as_ref(),
         None,
         &shared.config,
     ) else {

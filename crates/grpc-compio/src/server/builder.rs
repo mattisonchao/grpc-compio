@@ -116,6 +116,9 @@ pub(super) struct Config {
     /// The QUIC idle timeout and congestion controller.
     #[cfg(feature = "http3")]
     pub(super) http3_quic: crate::transport::http3::QuicTuning,
+    /// Whether HTTP/3 takes 0-RTT early data.
+    #[cfg(feature = "http3")]
+    pub(super) http3_early_data: bool,
     /// Decides per connection how to serve it.
     pub(super) gate: Option<Gate>,
     /// Looks at each request before it is checked as gRPC.
@@ -233,6 +236,8 @@ impl Default for Config {
             accept_http1: false,
             #[cfg(feature = "http3")]
             http3_quic: Default::default(),
+            #[cfg(feature = "http3")]
+            http3_early_data: false,
             routing: RoutingSettings::default(),
             metrics_recorder: None,
             metrics: crate::metrics::MetricsScope::disabled(),
@@ -356,6 +361,25 @@ impl Server {
         control: crate::transport::CongestionControl,
     ) -> Self {
         self.config.http3_quic.congestion = control;
+        self
+    }
+
+    /// Takes HTTP/3 calls in 0-RTT early data from clients resuming a
+    /// session ([`Endpoint::http3_early_data`](crate::client::Endpoint::http3_early_data)),
+    /// saving them a round trip. Off by default.
+    ///
+    /// Early data can be replayed by an attacker, so only a method the
+    /// service says is safe to repeat
+    /// ([`Service::is_idempotent`](super::Service::is_idempotent):
+    /// generated services follow the proto's `idempotency_level`) runs
+    /// before the handshake completes. A call to any other method waits for
+    /// the handshake, which a replay never completes, so it never runs
+    /// twice. An early call has no client certificates yet
+    /// ([`Request::peer_certs`](crate::Request::peer_certs) is `None`):
+    /// TLS sends them at the end of the handshake.
+    #[cfg(feature = "http3")]
+    pub fn http3_early_data(mut self, enabled: bool) -> Self {
+        self.config.http3_early_data = enabled;
         self
     }
 
@@ -1178,6 +1202,15 @@ impl CoreRoutes {
         for_host()
             .or_else(|| self.services.get(name?))
             .or(self.fallback.as_ref())
+    }
+
+    /// Whether the service of `path` (on `authority`) says the method is safe
+    /// to repeat
+    /// ([`Service::is_idempotent`](super::Service::is_idempotent)).
+    #[cfg(feature = "http3")]
+    pub(super) fn is_idempotent(&self, authority: Option<&str>, path: &str) -> bool {
+        self.route(authority, path)
+            .is_some_and(|service| service.is_idempotent(path))
     }
 }
 

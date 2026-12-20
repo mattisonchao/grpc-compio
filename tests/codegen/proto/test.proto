@@ -9,11 +9,15 @@ message Num {
 // Arithmetic over streams of numbers.
 service Math {
   // Returns the value doubled.
-  rpc Double(Num) returns (Num);
+  rpc Double(Num) returns (Num) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Sums the values.
   rpc Sum(stream Num) returns (Num);
   // Counts from 0 up to the value.
-  rpc Count(Num) returns (stream Num);
+  rpc Count(Num) returns (stream Num) {
+    option idempotency_level = IDEMPOTENT;
+  }
   // Echoes each value, doubled.
   rpc Echo(stream Num) returns (stream Num);
 }

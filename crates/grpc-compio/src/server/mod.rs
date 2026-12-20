@@ -105,6 +105,17 @@ pub trait Service: 'static {
         let _ = method;
         None
     }
+
+    /// Whether `method` (`/package.Service/Method`) is safe to repeat: a
+    /// call to it that arrives in HTTP/3 0-RTT early data, which an
+    /// attacker can replay, runs at once. A call to any other method waits
+    /// for the handshake to complete, which a replay never does. Generated
+    /// services answer from the proto's `idempotency_level`
+    /// (`NO_SIDE_EFFECTS` or `IDEMPOTENT`); `false` by default.
+    fn is_idempotent(&self, method: &str) -> bool {
+        let _ = method;
+        false
+    }
 }
 
 /// The calls a handle can make on a running call: object-safe, so `Call`
@@ -135,4 +146,6 @@ pub(crate) trait CallHandle {
 pub(crate) trait DynService {
     fn call<'a>(&'a self, call: Call) -> std::pin::Pin<Box<dyn Future<Output = Status> + 'a>>;
     fn call_type(&self, method: &str) -> Option<CallType>;
+    #[cfg(feature = "http3")]
+    fn is_idempotent(&self, method: &str) -> bool;
 }

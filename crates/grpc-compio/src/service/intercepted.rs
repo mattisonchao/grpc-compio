@@ -110,6 +110,10 @@ impl<S: Service, I: Interceptor> Service for InterceptedService<S, I> {
         self.inner.call_type(method)
     }
 
+    fn is_idempotent(&self, method: &str) -> bool {
+        self.inner.is_idempotent(method)
+    }
+
     async fn call(&self, mut call: Call) -> Status {
         match intercept(&*self.interceptor, &mut call).await {
             Ok(()) => self.inner.call(call).await,

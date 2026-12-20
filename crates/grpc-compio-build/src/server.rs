@@ -21,6 +21,21 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
         let kind = Shape::of(m).call_type();
         quote!(#path => Some(grpc_compio::service::CallType::#kind),)
     });
+    let idempotent_paths: Vec<_> = service
+        .methods()
+        .iter()
+        .filter(|m| m.idempotent())
+        .map(|m| names.path(m))
+        .collect();
+    let is_idempotent = if idempotent_paths.is_empty() {
+        TokenStream::new()
+    } else {
+        quote! {
+            fn is_idempotent(&self, method: &str) -> bool {
+                matches!(method, #(#idempotent_paths)|*)
+            }
+        }
+    };
     let dispatch = service
         .methods()
         .iter()
@@ -141,6 +156,8 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
                         _ => None,
                     }
                 }
+
+                #is_idempotent
 
                 async fn call(&self, call: grpc_compio::server::Call) -> grpc_compio::Status {
                     match call.path() {

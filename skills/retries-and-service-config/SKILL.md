@@ -80,7 +80,7 @@ sequenceDiagram
 - **Any other code** fails the call and cancels the rest.
 - **Stopping.** Throttling, or pushback that says "do not retry", stops new hedges.
 
-Hedge only idempotent methods: the server may run the call several times.
+Hedge only idempotent methods: the server may run the call several times. Mark them in the proto with `option idempotency_level = IDEMPOTENT;` (or `NO_SIDE_EFFECTS`): generated clients then mark their calls with `Request::set_idempotent`, which also lets them go out in HTTP/3 0-RTT early data (see [transports](../transports/SKILL.md)).
 
 ## Throttling
 

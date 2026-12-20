@@ -174,6 +174,11 @@ mod server {
         fn call_type(&self, _: &str) -> Option<CallType> {
             None
         }
+
+        #[cfg(feature = "http3")]
+        fn is_idempotent(&self, _: &str) -> bool {
+            false
+        }
     }
 
     /// Passes every call on.

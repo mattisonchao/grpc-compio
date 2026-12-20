@@ -84,3 +84,10 @@ where
 {
     codec
 }
+
+/// Marks a generated client's call to an idempotent method (proto
+/// `idempotency_level` `NO_SIDE_EFFECTS` or `IDEMPOTENT`), unless the
+/// caller already set [`Request::set_idempotent`](crate::Request::set_idempotent).
+pub fn mark_idempotent<T>(request: &mut crate::Request<T>) {
+    request.mark_idempotent_unless_set();
+}

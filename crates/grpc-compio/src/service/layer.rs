@@ -208,6 +208,10 @@ impl<S: Service, L: Layer> Service for Layered<S, L> {
         self.inner.call_type(method)
     }
 
+    fn is_idempotent(&self, method: &str) -> bool {
+        self.inner.is_idempotent(method)
+    }
+
     fn call<'a>(&'a self, call: Call) -> impl Future<Output = Status> + 'a {
         self.layer.call(call, Next::new(&[], &self.inner))
     }

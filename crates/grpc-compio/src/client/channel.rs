@@ -50,7 +50,7 @@ use crate::channelz::{CallCounters, ChannelNode, Severity, SocketCounters};
 use crate::connectivity::ConnectivityState;
 use crate::credentials::{Binding, PerCallCredentials};
 use crate::metadata::MetadataMap;
-use crate::request::{CallAuthority, CancellationHandle};
+use crate::request::{CallAuthority, CancellationHandle, Idempotent};
 use crate::service::Propagator;
 use crate::transport::header_limits::HeaderLimits;
 use crate::{Code, Request as GrpcRequest, Status, rt};
@@ -720,6 +720,10 @@ impl ChannelShared {
                 Err(status) => return Err(failed(status, headers)),
             };
             let mut head = request_head(attempt, headers.clone());
+            // Whether the call may go out in HTTP/3 0-RTT early data.
+            if let Some(&idempotent) = target.extensions.get::<Idempotent>() {
+                head.extensions_mut().insert(idempotent);
+            }
             if let Err(status) = send_time_left(head.headers_mut(), deadline) {
                 return Err(failed(status, headers));
             }

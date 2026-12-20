@@ -159,6 +159,11 @@ fn rpc_method<M: Method>(method: &M, settings: &Settings<'_>, names: &WireNames)
     let service_name = &names.service;
     let method_name = method.identifier();
     let runner = shape.runner();
+    let idempotent = if method.idempotent() {
+        quote!(grpc_compio::codegen::mark_idempotent(&mut request);)
+    } else {
+        TokenStream::new()
+    };
 
     quote! {
         #docs
@@ -171,6 +176,7 @@ fn rpc_method<M: Method>(method: &M, settings: &Settings<'_>, names: &WireNames)
             request
                 .extensions_mut()
                 .insert(grpc_compio::GrpcMethod::new(#service_name, #method_name));
+            #idempotent
             self.inner.#runner(request, #path, #codec::default()).await
         }
     }

@@ -1377,6 +1377,7 @@ pub fn grpc_compio::client::Endpoint::http2_scheme(self, impl core::convert::Int
 pub fn grpc_compio::client::Endpoint::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http3(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
+pub fn grpc_compio::client::Endpoint::http3_early_data(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::http3_idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -2842,6 +2843,7 @@ pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::con
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
+pub fn grpc_compio::server::Server::http3_early_data(self, bool) -> Self
 pub fn grpc_compio::server::Server::http3_idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
 pub fn grpc_compio::server::Server::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
@@ -2902,12 +2904,15 @@ pub const grpc_compio::service::Layered<S, L>::NAME: &'static str
 pub trait grpc_compio::server::Service: 'static
 pub fn grpc_compio::server::Service::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::server::Service::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::server::Service::is_idempotent(&self, &str) -> bool
 impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc_compio::server::Service for grpc_compio::service::InterceptedService<S, I>
 pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, grpc_compio::server::Call) -> grpc_compio::Status
 pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::service::InterceptedService<S, I>::is_idempotent(&self, &str) -> bool
 impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
 pub fn grpc_compio::server::bind_http3_per_core(core::net::socket_addr::SocketAddr, usize) -> core::result::Result<alloc::vec::Vec<std::net::udp::UdpSocket>, grpc_compio::transport::Error>
 pub fn grpc_compio::server::serve_per_core<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::server::serve_per_core_http3<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
@@ -3000,6 +3005,7 @@ pub const grpc_compio::service::InterceptedService<S, I>::NAME: &'static str
 impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc_compio::server::Service for grpc_compio::service::InterceptedService<S, I>
 pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, grpc_compio::server::Call) -> grpc_compio::Status
 pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::service::InterceptedService<S, I>::is_idempotent(&self, &str) -> bool
 pub struct grpc_compio::service::Layered<S, L>
 impl<S, L> grpc_compio::service::Layered<S, L>
 pub fn grpc_compio::service::Layered<S, L>::inner(&self) -> &S
@@ -3012,6 +3018,7 @@ pub const grpc_compio::service::Layered<S, L>::NAME: &'static str
 impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
 pub struct grpc_compio::service::Next<'a>
 impl<'a> grpc_compio::service::Next<'a>
 pub async fn grpc_compio::service::Next<'a>::run(self, grpc_compio::server::Call) -> grpc_compio::Status
@@ -3351,6 +3358,7 @@ pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::con
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
+pub fn grpc_compio::server::Server::http3_early_data(self, bool) -> Self
 pub fn grpc_compio::server::Server::http3_idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
 pub fn grpc_compio::server::Server::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
@@ -3411,12 +3419,15 @@ pub const grpc_compio::service::Layered<S, L>::NAME: &'static str
 pub trait grpc_compio::transport::server::Service: 'static
 pub fn grpc_compio::transport::server::Service::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::transport::server::Service::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::transport::server::Service::is_idempotent(&self, &str) -> bool
 impl<S: grpc_compio::server::Service, I: grpc_compio::service::Interceptor> grpc_compio::server::Service for grpc_compio::service::InterceptedService<S, I>
 pub async fn grpc_compio::service::InterceptedService<S, I>::call(&self, grpc_compio::server::Call) -> grpc_compio::Status
 pub fn grpc_compio::service::InterceptedService<S, I>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::service::InterceptedService<S, I>::is_idempotent(&self, &str) -> bool
 impl<S: grpc_compio::server::Service, L: grpc_compio::service::Layer> grpc_compio::server::Service for grpc_compio::service::Layered<S, L>
 pub fn grpc_compio::service::Layered<S, L>::call<'a>(&'a self, grpc_compio::server::Call) -> impl core::future::future::Future<Output = grpc_compio::Status> + 'a
 pub fn grpc_compio::service::Layered<S, L>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::CallType>
+pub fn grpc_compio::service::Layered<S, L>::is_idempotent(&self, &str) -> bool
 pub fn grpc_compio::transport::server::bind_http3_per_core(core::net::socket_addr::SocketAddr, usize) -> core::result::Result<alloc::vec::Vec<std::net::udp::UdpSocket>, grpc_compio::transport::Error>
 pub fn grpc_compio::transport::server::serve_per_core<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
 pub fn grpc_compio::transport::server::serve_per_core_http3<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<grpc_compio::server::PerCoreServer, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
@@ -3614,6 +3625,7 @@ pub fn grpc_compio::client::Endpoint::http2_scheme(self, impl core::convert::Int
 pub fn grpc_compio::client::Endpoint::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::http3(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
+pub fn grpc_compio::client::Endpoint::http3_early_data(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::http3_idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::initial_connection_window_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -3748,6 +3760,7 @@ pub fn grpc_compio::server::Server::http2_keepalive_timeout(self, impl core::con
 pub fn grpc_compio::server::Server::http2_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http2_soft_max_header_list_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::http3_congestion_control(self, grpc_compio::transport::CongestionControl) -> Self
+pub fn grpc_compio::server::Server::http3_early_data(self, bool) -> Self
 pub fn grpc_compio::server::Server::http3_idle_timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::http3_steering(self, bool) -> Self
 pub fn grpc_compio::server::Server::http_adapter(self, impl grpc_compio::server::HttpAdapter) -> Self
@@ -3992,6 +4005,7 @@ pub fn grpc_compio::Request<T>::from_http(http::request::Request<T>) -> Self
 pub fn grpc_compio::Request<T>::from_parts(grpc_compio::metadata::MetadataMap, http::extensions::Extensions, T) -> Self
 pub fn grpc_compio::Request<T>::get_mut(&mut self) -> &mut T
 pub fn grpc_compio::Request<T>::get_ref(&self) -> &T
+pub fn grpc_compio::Request<T>::idempotent(&self) -> bool
 pub fn grpc_compio::Request<T>::into_inner(self) -> T
 pub fn grpc_compio::Request<T>::into_parts(self) -> (grpc_compio::metadata::MetadataMap, http::extensions::Extensions, T)
 pub fn grpc_compio::Request<T>::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
@@ -4005,6 +4019,7 @@ pub fn grpc_compio::Request<T>::remote_addr(&self) -> core::option::Option<core:
 pub fn grpc_compio::Request<T>::set_authority(&mut self, http::uri::authority::Authority)
 pub fn grpc_compio::Request<T>::set_call_credentials<C>(&mut self, C) where C: grpc_compio::credentials::CallCredentials + core::marker::Send + core::marker::Sync
 pub fn grpc_compio::Request<T>::set_compression_level(&mut self, grpc_compio::codec::CompressionLevel)
+pub fn grpc_compio::Request<T>::set_idempotent(&mut self, bool)
 pub fn grpc_compio::Request<T>::set_send_compressed(&mut self, impl core::convert::Into<core::option::Option<grpc_compio::codec::CompressionEncoding>>)
 pub fn grpc_compio::Request<T>::set_timeout(&mut self, core::time::Duration)
 pub fn grpc_compio::Request<T>::set_wait_for_ready(&mut self, bool)
