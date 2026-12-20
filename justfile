@@ -98,14 +98,15 @@ sim-lint:
 # `just sim-test 1000` runs 1000 seeds.
 sim-test seeds="64" *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=1 \
+        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
         cargo test --workspace --features {{sim_features}} {{args}}
 
-# Run `seeds` compio-sim seeds per test starting at seed `first`, each twice;
+# Run `seeds` compio-sim seeds per test starting at seed `first`, each twice
+# (COMPIO_SIM_CHECK_DETERMINISM=0 runs each once);
 # CI shards its deep run this way, e.g. `just sim-shard 384 128`.
 sim-shard first seeds *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        COMPIO_SIM_FIRST_SEED={{first}} COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=1 \
+        COMPIO_SIM_FIRST_SEED={{first}} COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
         cargo test --workspace --features {{sim_features}} {{args}}
 
 # Replay one compio-sim seed, e.g. `just sim-replay 10 keepalive`.

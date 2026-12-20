@@ -107,7 +107,7 @@ flowchart LR
 ```
 
 - A failing seed prints its test and seed. `just sim-replay <seed> <filter>` reruns exactly that run; add `-- --nocapture` and log with `rt::now()` to see what happened when.
-- `just sim-test` and `just sim-shard` set `COMPIO_SIM_CHECK_DETERMINISM=1`: each seed runs twice, and a difference fails the test as a replay mismatch. A mismatch means something outside the seed decided the run (an escape, a thread, the wall clock).
+- `just sim-test` and `just sim-shard` set `COMPIO_SIM_CHECK_DETERMINISM=1` unless it is already set (`=0` runs each seed once, as CI's per-push deep shards do; the 64-seed CI run and the nightly keep the check): each seed runs twice, and a difference fails the test as a replay mismatch. A mismatch means something outside the seed decided the run (an escape, a thread, the wall clock).
 - `just sim-shard <first> <seeds>` runs seeds `first..first+seeds`. CI's deep run on main is 1024 seeds in shards; locally, add `--release` for many seeds, such as `just sim-shard 0 200 --release`.
 - The recipe names (`sim-test`, `sim-shard`, `sim-replay`, `sim-lint`) are kept across the move to compio-sim.
 

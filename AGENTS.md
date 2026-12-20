@@ -11,7 +11,7 @@ All tasks run through [`just`](https://github.com/casey/just); `just` lists them
 | `just check` | Everything a change must pass before it lands: fmt, clippy, tests and docs on compio, and clippy and tests on compio-sim (the simulator) |
 | `just test` / `just sim-test [seeds]` | Tests on compio / on compio-sim (64 seeds by default, each run twice to check it replays) |
 | `just sim-replay <seed> [filter]` | Replay one failing simulator seed exactly |
-| `just sim-shard <first> <seeds> [args]` | Seeds `first..first+seeds` on compio-sim, each run twice; CI's deep run, sharded (add `--release` for many seeds) |
+| `just sim-shard <first> <seeds> [args]` | Seeds `first..first+seeds` on compio-sim, each run twice (`COMPIO_SIM_CHECK_DETERMINISM=0`: once); CI's deep run, sharded, runs each seed once (add `--release` for many seeds) |
 | `just lint`, `just sim-lint`, `just doc`, `just fmt` | The individual checks |
 | `just interop` | The interop matrix against gRPC C++, grpc-go, tonic and grpc-rust |
 | `just bench` | Benchmarks against tonic; performance changes report numbers before and after |
