@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::task::Poll;
 use std::time::Duration;
 
+use grpc_compio::Code;
 use grpc_compio::rt;
 use grpc_compio::server::{
     Admission, CallFilter, Drain, IncomingConnection, Listener, Router, Server,
@@ -311,26 +312,25 @@ async fn watch(client: XdsClient, inner: Rc<Inner>, name: String, local: SocketA
             while let Poll::Ready(Some(update)) = listener.poll_update(cx) {
                 events.push(match update {
                     WatchUpdate::Resource(l) => Event::Listener(l),
-                    WatchUpdate::DoesNotExist => Event::ListenerMissing,
-                    WatchUpdate::Error(e) => Event::ListenerError(e.message().to_owned()),
+                    WatchUpdate::Error(e) if e.code() == Code::NotFound => {
+                        Event::ListenerGone("the listener does not exist".into())
+                    }
+                    WatchUpdate::Error(e) => Event::ListenerGone(e.message().to_owned()),
+                    // A listener in use stays in use (gRFC A88).
+                    WatchUpdate::AmbientError(e) => Event::ListenerError(e.message().to_owned()),
                 });
             }
             for (rds_name, watch) in routes.iter_mut() {
                 while let Poll::Ready(Some(update)) = watch.poll_update(cx) {
                     let rds = match update {
                         WatchUpdate::Resource(rc) => Some(Rds::Ready(rc)),
-                        WatchUpdate::DoesNotExist => {
+                        WatchUpdate::Error(e) if e.code() == Code::NotFound => {
                             Some(Rds::Unavailable("it does not exist".into()))
                         }
-                        // An error keeps routes received earlier.
-                        WatchUpdate::Error(e) => {
-                            let cell = inner.rds_cell(rds_name);
-                            let mut cell = cell.borrow_mut();
-                            if !matches!(*cell, Rds::Ready(_)) {
-                                *cell = Rds::Unavailable(e.message().into());
-                            }
-                            None
-                        }
+                        WatchUpdate::Error(e) => Some(Rds::Unavailable(e.message().into())),
+                        // An ambient error keeps the routes received earlier
+                        // (gRFC A88).
+                        _ => None,
                     };
                     if let Some(rds) = rds {
                         *inner.rds_cell(rds_name).borrow_mut() = rds;

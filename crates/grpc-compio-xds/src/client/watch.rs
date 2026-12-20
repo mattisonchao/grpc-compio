@@ -8,25 +8,35 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use futures_core::Stream;
+use grpc_compio::Code;
 
 use super::state::{Event, WatcherId};
 use super::{Command, Shared, XdsError};
 use crate::resource::XdsResource;
 
-/// What a watch receives.
+/// What a watch receives: gRFC A88's two watcher callbacks.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum WatchUpdate<T> {
-    /// A new or changed resource.
+    /// A new or changed resource (`OnResourceChanged` with a resource). It
+    /// clears an earlier ambient error.
     Resource(Rc<T>),
-    /// The resource does not exist: the server never sent it in time, or
-    /// deleted it.
-    DoesNotExist,
-    /// The server sent an invalid version, or the management server could
-    /// not be reached (the stream failed before any response, with the
-    /// reason). A resource received earlier stays valid. A stream that ends
-    /// after a response is not an error: the client reconnects quietly.
+    /// The resource can't be had (`OnResourceChanged` with an error): stop
+    /// using any resource received earlier. It does not exist
+    /// ([`Code::NotFound`](grpc_compio::Code::NotFound)), it was rejected,
+    /// the management server reported an error for it, or the server can't
+    /// be reached and nothing was received yet.
     Error(XdsError),
+    /// Something went wrong that doesn't change the resource received
+    /// earlier, which stays in use (`OnAmbientError`): the management server
+    /// is unreachable or sent an invalid version. With
+    /// `GRPC_EXPERIMENTAL_XDS_DATA_ERROR_HANDLING` on and without the
+    /// `fail_on_data_errors` server feature, also when it deleted the
+    /// resource or reported an error for it; with the variable off (the
+    /// default), a deleted listener or cluster is an
+    /// [`Error`](WatchUpdate::Error) unless the server has the
+    /// `ignore_resource_deletion` feature. Useful as context in other errors.
+    AmbientError(XdsError),
 }
 
 /// A watch on one resource. Dropping it unsubscribes, once no other watch
@@ -61,16 +71,19 @@ impl<T: XdsResource> ResourceWatch<T> {
                     Ok(r) => WatchUpdate::Resource(r),
                     // One resource type, two kinds: a server-side listener
                     // watched as a client one, or the other way round.
-                    Err(_) => WatchUpdate::Error(XdsError(Rc::from(format!(
-                        "the resource is not a {}",
-                        std::any::type_name::<T>()
-                            .rsplit("::")
-                            .next()
-                            .unwrap_or("resource")
-                    )))),
+                    Err(_) => WatchUpdate::Error(XdsError::new(
+                        Code::InvalidArgument,
+                        format!(
+                            "the resource is not a {}",
+                            std::any::type_name::<T>()
+                                .rsplit("::")
+                                .next()
+                                .unwrap_or("resource")
+                        ),
+                    )),
                 },
-                Event::DoesNotExist => WatchUpdate::DoesNotExist,
-                Event::Error(m) => WatchUpdate::Error(XdsError(m)),
+                Event::Error(e) => WatchUpdate::Error(e),
+                Event::Ambient(e) => WatchUpdate::AmbientError(e),
             })),
             None => {
                 q.waker = Some(cx.waker().clone());

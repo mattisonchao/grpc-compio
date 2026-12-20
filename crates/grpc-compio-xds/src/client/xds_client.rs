@@ -7,15 +7,18 @@ use std::rc::Rc;
 use std::task::Poll;
 use std::time::Duration;
 
+use grpc_compio::Code;
 use grpc_compio::client::{Channel, Endpoint};
 use grpc_compio::metrics::MetricsScope;
 use grpc_compio::rt;
 
+use super::XdsError;
 use super::metrics::DriverMetrics;
 use super::state::ResourceDump;
-use super::state::{AdsState, BackoffConfig, Config, Event, WatcherId};
+use super::state::{AdsState, BackoffConfig, Config, DataErrorPolicy, Event, WatcherId};
 use super::{Command, DumpReply, ResourceWatch, Shared, WatchSlot, XdsClientBuilder, run_driver};
 use crate::bootstrap::{Bootstrap, ChannelCreds, Node, ServerConfig};
+use crate::env;
 use crate::pb::envoy::config::core::v3 as core_pb;
 use crate::resource::{DecodeContext, XdsResource};
 
@@ -137,7 +140,7 @@ impl XdsClient {
                 Some(shared)
             }
             Err(msg) => {
-                slot.push(Event::Error(Rc::from(msg.as_str())));
+                slot.push(Event::Error(XdsError::new(Code::Unavailable, msg)));
                 None
             }
         };
@@ -170,11 +173,12 @@ impl XdsClient {
             return Ok(s.shared.clone());
         }
         let shared = Rc::new(Shared::default());
+        let a88 = env::enabled(env::XDS_DATA_ERROR_HANDLING, false);
         let config = Config {
             node: self.inner.node.clone(),
-            ignore_resource_deletion: servers
+            data_errors: servers
                 .iter()
-                .map(ServerConfig::is_resource_deletion_ignored)
+                .map(|s| DataErrorPolicy::new(s, a88))
                 .collect(),
             trusted_xds_server: servers
                 .iter()

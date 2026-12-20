@@ -37,7 +37,7 @@ fn reports_each_resource() {
         // "missing" needs the does-not-exist timer.
         assert!(matches!(
             rt::timeout(WAIT, missing.next()).await.unwrap(),
-            Some(WatchUpdate::DoesNotExist)
+            Some(WatchUpdate::Error(e)) if e.code() == grpc_compio::Code::NotFound
         ));
 
         let listener_sock =

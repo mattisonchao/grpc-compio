@@ -31,7 +31,9 @@ pub enum ServingStatus {
 #[derive(Debug, Clone)]
 pub(crate) enum Event {
     Listener(Rc<ServerListener>),
-    ListenerMissing,
+    /// The listener can't be used: stop using it (gRFC A88).
+    ListenerGone(String),
+    /// An ambient error: a listener in use stays in use.
     ListenerError(String),
     /// An RDS resource answered: routes, missing or invalid.
     RdsAnswered(String),
@@ -103,7 +105,7 @@ impl ServingState {
                 self.rewatch(out);
                 self.try_activate(out);
             }
-            Event::ListenerMissing => self.stop("the listener does not exist".into(), out),
+            Event::ListenerGone(why) => self.stop(why, out),
             Event::ListenerError(why) => {
                 if self.current.is_none() && self.pending.is_none() {
                     self.set_status(ServingStatus::NotServing(why), out);
@@ -278,7 +280,10 @@ mod tests {
         run(&mut s, Event::Listener(listener(443, &["a"])));
         run(&mut s, Event::RdsAnswered("a".into()));
         assert_eq!(
-            run(&mut s, Event::ListenerMissing),
+            run(
+                &mut s,
+                Event::ListenerGone("the listener does not exist".into())
+            ),
             [
                 Action::Publish(None),
                 Action::UnwatchRds("a".into()),

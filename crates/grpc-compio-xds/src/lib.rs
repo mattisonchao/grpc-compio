@@ -27,6 +27,7 @@ pub mod config;
 #[cfg(any(test, feature = "control-plane"))]
 pub mod control_plane;
 pub mod csds;
+mod env;
 pub mod lb;
 pub mod lrs;
 pub mod resolver;

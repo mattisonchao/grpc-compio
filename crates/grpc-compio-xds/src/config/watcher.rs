@@ -4,6 +4,7 @@ use std::future::poll_fn;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
+use grpc_compio::Code;
 use grpc_compio::rt;
 
 use super::dependencies::XdsConfig;
@@ -97,22 +98,13 @@ enum AnyAnswer {
 }
 
 /// An answer, or `None` for an error that leaves cached data in place.
-pub(super) fn answer<T: crate::resource::XdsResource>(
-    u: WatchUpdate<T>,
-    had_data: &mut bool,
-) -> Option<Answer<T>> {
+pub(super) fn answer<T: crate::resource::XdsResource>(u: WatchUpdate<T>) -> Option<Answer<T>> {
     match u {
-        WatchUpdate::Resource(r) => {
-            *had_data = true;
-            Some(Answer::Data(r))
-        }
-        WatchUpdate::DoesNotExist => {
-            *had_data = false;
-            Some(Answer::DoesNotExist)
-        }
-        WatchUpdate::Error(e) if !*had_data => Some(Answer::Error(e.message().to_owned())),
-        // An error after good data: keep using the data.
-        WatchUpdate::Error(_) => None,
+        WatchUpdate::Resource(r) => Some(Answer::Data(r)),
+        WatchUpdate::Error(e) if e.code() == Code::NotFound => Some(Answer::DoesNotExist),
+        WatchUpdate::Error(e) => Some(Answer::Error(e.message().to_owned())),
+        // An ambient error: keep using the data (gRFC A88).
+        _ => None,
     }
 }
 
@@ -126,7 +118,7 @@ impl AnyWatch {
         }
     }
 
-    fn poll(&mut self, cx: &mut Context<'_>, had_data: &mut bool) -> Poll<AnyAnswer> {
+    fn poll(&mut self, cx: &mut Context<'_>) -> Poll<AnyAnswer> {
         fn ready<T>(p: Poll<Option<T>>) -> Poll<T> {
             match p {
                 Poll::Ready(Some(u)) => Poll::Ready(u),
@@ -136,16 +128,12 @@ impl AnyWatch {
         }
         match self {
             AnyWatch::Listener(w) => {
-                ready(w.poll_update(cx)).map(|u| AnyAnswer::Listener(answer(u, had_data)))
+                ready(w.poll_update(cx)).map(|u| AnyAnswer::Listener(answer(u)))
             }
-            AnyWatch::Route(w) => {
-                ready(w.poll_update(cx)).map(|u| AnyAnswer::Route(answer(u, had_data)))
-            }
-            AnyWatch::Cluster(w) => {
-                ready(w.poll_update(cx)).map(|u| AnyAnswer::Cluster(answer(u, had_data)))
-            }
+            AnyWatch::Route(w) => ready(w.poll_update(cx)).map(|u| AnyAnswer::Route(answer(u))),
+            AnyWatch::Cluster(w) => ready(w.poll_update(cx)).map(|u| AnyAnswer::Cluster(answer(u))),
             AnyWatch::Endpoints(w) => {
-                ready(w.poll_update(cx)).map(|u| AnyAnswer::Endpoints(answer(u, had_data)))
+                ready(w.poll_update(cx)).map(|u| AnyAnswer::Endpoints(answer(u)))
             }
         }
     }
@@ -163,7 +151,7 @@ async fn run(
     latest: Rc<Latest>,
     dynamic: Rc<DynamicShared>,
 ) {
-    let mut watches: BTreeMap<WatchKey, (AnyWatch, bool)> = BTreeMap::new();
+    let mut watches: BTreeMap<WatchKey, AnyWatch> = BTreeMap::new();
     let mut changes = deps.start();
     loop {
         for k in changes.unwatch.drain(..) {
@@ -171,7 +159,7 @@ async fn run(
         }
         for k in changes.watch.drain(..) {
             let w = AnyWatch::new(&client, &k);
-            watches.insert(k, (w, false));
+            watches.insert(k, w);
         }
         if let Some(config) = changes.config.take() {
             *latest.value.borrow_mut() = Some(config.map_err(ConfigError));
@@ -186,8 +174,8 @@ async fn run(
                 return Poll::Ready(Woken::Dynamic);
             }
             *dynamic.waker.borrow_mut() = Some(cx.waker().clone());
-            for (key, (w, had_data)) in watches.iter_mut() {
-                if let Poll::Ready(a) = w.poll(cx, had_data) {
+            for (key, w) in watches.iter_mut() {
+                if let Poll::Ready(a) = w.poll(cx) {
                     return Poll::Ready(Woken::Answer(key.clone(), a));
                 }
             }

@@ -24,13 +24,28 @@
 //! higher-priority server makes it the one in use again, and the streams to
 //! the lower ones close.
 //!
+//! Data errors follow [gRFC A88] when `GRPC_EXPERIMENTAL_XDS_DATA_ERROR_HANDLING`
+//! is on: a rejected version, the deletion of a listener or cluster, and an
+//! error the server reports for a resource (xRFC TP3) leave a cached resource
+//! in place and reach its watchers as ambient errors, unless the server has
+//! the `fail_on_data_errors` feature: then the cached resource is dropped and
+//! its watchers stop using it. Without the variable (the default, as in C++)
+//! they follow [`DataErrorPolicy`]'s pre-A88 rules.
+//!
 //! [gRFC A57]: https://github.com/grpc/proposal/blob/master/A57-xds-client-failure-mode-behavior.md
 //! [gRFC A71]: https://github.com/grpc/proposal/blob/master/A71-xds-fallback.md
+//! [gRFC A88]: https://github.com/grpc/proposal/blob/master/A88-xds-data-error-handling.md
 
 use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use grpc_compio::Code;
+
+use super::XdsError;
+use crate::bootstrap::{
+    FEATURE_FAIL_ON_DATA_ERRORS, FEATURE_IGNORE_RESOURCE_DELETION,
+    FEATURE_RESOURCE_TIMER_IS_TRANSIENT_ERROR, ServerConfig,
+};
 use crate::pb::envoy::config::core::v3 as core_pb;
 use crate::pb::envoy::service::discovery::v3::{DiscoveryRequest, DiscoveryResponse};
 use crate::pb::google::rpc::Status as RpcStatus;
@@ -42,16 +57,15 @@ pub(crate) type WatcherId = u64;
 /// A server of the list, by its index (0 is the highest priority).
 pub(crate) type ServerIndex = usize;
 
-/// What a watcher is told.
+/// What a watcher is told (gRFC A88's two callbacks).
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
     /// A new or changed resource.
     Resource(AnyResource),
-    /// The resource does not exist (timer, or deleted by the server).
-    DoesNotExist,
-    /// The server sent an invalid version of the resource, or the stream
-    /// failed before any response. A cached resource stays in use.
-    Error(Rc<str>),
+    /// No resource to use: stop using any earlier one.
+    Error(XdsError),
+    /// An error that leaves the cached resource in use.
+    Ambient(XdsError),
 }
 
 /// What the driver must do, in order.
@@ -95,9 +109,9 @@ pub(crate) enum Action {
 pub(crate) struct Config {
     /// The node sent in the first request on each stream.
     pub(crate) node: core_pb::Node,
-    /// Per server, in priority order: keep resources it stops sending
-    /// (gRFC A53). Its length is the number of servers.
-    pub(crate) ignore_resource_deletion: Vec<bool>,
+    /// Per server, in priority order: how it handles data errors. Its
+    /// length is the number of servers.
+    pub(crate) data_errors: Vec<DataErrorPolicy>,
     /// Per server, in the same order: whether it is trusted (the
     /// `trusted_xds_server` feature, gRFC A81), which lets its routes rewrite
     /// authorities.
@@ -109,6 +123,47 @@ pub(crate) struct Config {
     pub(crate) decode: DecodeContext,
     /// Reconnect backoff.
     pub(crate) backoff: BackoffConfig,
+}
+
+/// How one server's data errors are handled. gRFC A88 is behind
+/// `GRPC_EXPERIMENTAL_XDS_DATA_ERROR_HANDLING`, off by default as in C++;
+/// without it the client behaves as before A88: a rejected version keeps the
+/// cached resource, a deleted listener or cluster is dropped unless the server
+/// has the `ignore_resource_deletion` feature (gRFC A53), errors the server
+/// reports for resources are ignored, and the timer means the resource does
+/// not exist.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DataErrorPolicy {
+    /// Whether errors the server reports for resources (xRFC TP3) are read.
+    pub(crate) resource_errors: bool,
+    /// Whether a rejected version or a `NOT_FOUND` or `PERMISSION_DENIED`
+    /// error from the server drops the cached resource (the
+    /// `fail_on_data_errors` feature).
+    pub(crate) drop_on_data_error: bool,
+    /// Whether the deletion of a listener or cluster drops it.
+    pub(crate) drop_on_deletion: bool,
+    /// Whether the resource timer only catches a slow server (the
+    /// `resource_timer_is_transient_error` feature): it runs twice as long
+    /// and reports `UNAVAILABLE`.
+    pub(crate) resource_timer_is_transient: bool,
+}
+
+impl DataErrorPolicy {
+    /// The policy for `server`, with gRFC A88 on or off.
+    pub(crate) fn new(server: &ServerConfig, a88: bool) -> Self {
+        let fail = server.has_feature(FEATURE_FAIL_ON_DATA_ERRORS);
+        DataErrorPolicy {
+            resource_errors: a88,
+            drop_on_data_error: a88 && fail,
+            drop_on_deletion: if a88 {
+                fail
+            } else {
+                !server.has_feature(FEATURE_IGNORE_RESOURCE_DELETION)
+            },
+            resource_timer_is_transient: a88
+                && server.has_feature(FEATURE_RESOURCE_TIMER_IS_TRANSIENT_ERROR),
+        }
+    }
 }
 
 /// Exponential reconnect backoff with jitter.
@@ -160,7 +215,7 @@ struct Server {
     backoff_next: Duration,
     /// Why its last stream failed before any response; cleared by a
     /// response. Watchers that subscribe meanwhile are told at once.
-    last_error: Option<Rc<str>>,
+    last_error: Option<XdsError>,
     /// Per type: the last version accepted from this server, and the last
     /// nonce on the current stream.
     versions: BTreeMap<ResourceType, (String, String)>,
@@ -193,15 +248,85 @@ struct Entry {
     watchers: Vec<WatcherId>,
     /// The cached resource and the bytes it came from.
     cached: Option<(AnyResource, Vec<u8>)>,
-    /// The server said (or the timer decided) it does not exist.
-    does_not_exist: bool,
+    /// The last data error, cleared when a valid version arrives.
+    error: Option<EntryError>,
     /// When it is reported as not existing, if still unanswered.
     dne_deadline: Option<Instant>,
     /// The version of the response the cached resource came in.
     version: String,
-    /// The last rejection of this resource: (details, version), cleared
-    /// when a valid version arrives.
-    nack: Option<(String, String)>,
+}
+
+/// A data error on a resource: where gRFC A88's cache entry stands.
+#[derive(Debug, Clone)]
+struct EntryError {
+    state: ErrorState,
+    error: XdsError,
+    /// The version of the response that brought it; empty for the timer.
+    version: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ErrorState {
+    /// The timer fired, or the server deleted it.
+    DoesNotExist,
+    /// Its last version was rejected.
+    Nacked,
+    /// The server reported an error for it (xRFC TP3).
+    ReceivedError,
+    /// The timer fired, and the server reports missing resources itself.
+    Timeout,
+}
+
+impl Entry {
+    /// Whether the server answered for it with something other than data (the
+    /// timer counts as an answer), so no timer needs to run for it.
+    fn answered(&self) -> bool {
+        self.error
+            .as_ref()
+            .is_some_and(|e| e.state != ErrorState::Nacked)
+    }
+
+    /// Whether it still waits for its first answer.
+    fn waiting(&self) -> bool {
+        self.cached.is_none() && !self.answered()
+    }
+
+    fn notify(&self, event: &Event, actions: &mut Vec<Action>) {
+        for w in &self.watchers {
+            actions.push(Action::Notify {
+                watcher: *w,
+                event: event.clone(),
+            });
+        }
+    }
+
+    /// Records a data error and tells the watchers (gRFC A88): with
+    /// `drop_cached` the cached resource goes and the watchers stop using
+    /// it; otherwise watchers with data hear an ambient error.
+    fn data_error(
+        &mut self,
+        state: ErrorState,
+        error: XdsError,
+        version: String,
+        drop_cached: bool,
+        actions: &mut Vec<Action>,
+    ) {
+        self.dne_deadline = None;
+        if drop_cached {
+            self.cached = None;
+        }
+        let event = if self.cached.is_some() {
+            Event::Ambient(error.clone())
+        } else {
+            Event::Error(error.clone())
+        };
+        self.error = Some(EntryError {
+            state,
+            error,
+            version,
+        });
+        self.notify(&event, actions);
+    }
 }
 
 /// The client's view of one subscribed resource, for CSDS.
@@ -218,22 +343,32 @@ pub struct ResourceDump {
     pub status: ResourceStatus,
     /// The accepted resource as serialized on the wire, if any.
     pub raw: Option<Vec<u8>>,
-    /// The last rejection: details and the version that was rejected.
+    /// The last error: its details, and the version of the response that
+    /// brought it (the rejected version, for a NACK). Set in every status
+    /// but [`Requested`](ResourceStatus::Requested) and
+    /// [`Acked`](ResourceStatus::Acked).
     pub nack: Option<(String, String)>,
 }
 
-/// Where a subscribed resource stands.
+/// Where a subscribed resource stands (gRFC A88's cache entry states).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ResourceStatus {
     /// Asked for, no answer yet.
     Requested,
-    /// The server does not have it.
+    /// The server does not have it: the timer fired, or the server deleted
+    /// it. A deleted resource may still be in use (gRFC A88).
     DoesNotExist,
     /// Accepted.
     Acked,
-    /// The last version was rejected.
+    /// The last version was rejected; an earlier one may still be in use.
     Nacked,
+    /// The server reported an error for it (xRFC TP3); an earlier version
+    /// may still be in use.
+    ReceivedError,
+    /// It did not arrive in time, and the server has the
+    /// `resource_timer_is_transient_error` feature (gRFC A88).
+    Timeout,
 }
 
 #[derive(Debug, Default)]
@@ -255,7 +390,7 @@ pub(crate) struct AdsState {
 
 impl AdsState {
     pub(crate) fn new(config: Config) -> Self {
-        let servers = (0..config.ignore_resource_deletion.len().max(1))
+        let servers = (0..config.data_errors.len().max(1))
             .map(|i| Server {
                 stream: StreamState::Idle,
                 node_sent: false,
@@ -327,19 +462,27 @@ impl AdsState {
         let new_name = !state.resources.contains_key(name);
         let entry = state.resources.entry(name.to_owned()).or_default();
         entry.watchers.push(id);
+        // A new watcher hears what the others heard: the resource, then
+        // any ambient error (gRFC A88); or the error that stands in for it.
+        // An unreachable server is said rather than leaving the watcher
+        // waiting (gRFC A57).
+        let error = entry
+            .error
+            .as_ref()
+            .map(|e| &e.error)
+            .or(self.servers[self.active].last_error.as_ref());
         if let Some((res, _)) = &entry.cached {
             self.actions.push(Action::Notify {
                 watcher: id,
                 event: Event::Resource(res.clone()),
             });
-        } else if entry.does_not_exist {
-            self.actions.push(Action::Notify {
-                watcher: id,
-                event: Event::DoesNotExist,
-            });
-        } else if let Some(error) = &self.servers[self.active].last_error {
-            // The server in use is unreachable: say why rather than leave
-            // the watcher waiting (gRFC A57).
+            if let Some(error) = error {
+                self.actions.push(Action::Notify {
+                    watcher: id,
+                    event: Event::Ambient(error.clone()),
+                });
+            }
+        } else if let Some(error) = error {
             self.actions.push(Action::Notify {
                 watcher: id,
                 event: Event::Error(error.clone()),
@@ -413,13 +556,13 @@ impl AdsState {
     /// Starts the does-not-exist timers of resources that have neither data
     /// nor an answer, and no timer yet.
     fn start_timers(&mut self, now: Instant) {
-        let timeout = self.config.does_not_exist_timeout;
+        let timeout = self.resource_timeout();
         for entry in self
             .types
             .values_mut()
             .flat_map(|t| t.resources.values_mut())
         {
-            if entry.cached.is_none() && !entry.does_not_exist && entry.dne_deadline.is_none() {
+            if entry.waiting() && entry.dne_deadline.is_none() {
                 entry.dne_deadline = Some(now + timeout);
             }
         }
@@ -469,7 +612,7 @@ impl AdsState {
             return;
         };
 
-        let ignore_deletion = self.config.ignore_resource_deletion[server];
+        let policy = self.policy(server);
         let state = self.types.entry(ty).or_default();
         let (_, nonce) = self.servers[server].versions.entry(ty).or_default();
         *nonce = resp.nonce.clone();
@@ -503,39 +646,80 @@ impl AdsState {
             match result {
                 Ok(res) => {
                     entry.dne_deadline = None;
-                    entry.does_not_exist = false;
-                    entry.nack = None;
+                    // A valid version clears an error; watchers that heard
+                    // one hear the resource again even if it is unchanged.
+                    let had_error = entry.error.take().is_some();
                     entry.version = resp.version_info.clone();
                     let unchanged = entry
                         .cached
                         .as_ref()
                         .is_some_and(|(_, bytes)| *bytes == any.value);
-                    if !unchanged {
+                    if !unchanged || had_error {
                         entry.cached = Some((res.clone(), any.value.clone()));
-                        for w in &entry.watchers {
-                            self.actions.push(Action::Notify {
-                                watcher: *w,
-                                event: Event::Resource(res.clone()),
-                            });
-                        }
+                        entry.notify(&Event::Resource(res), &mut self.actions);
                     }
                 }
                 Err(e) => {
                     let msg = format!("{ty} resource {name:?}: {e}");
-                    // A rejected resource does not exist as far as the
-                    // timer is concerned: the server did answer.
-                    entry.dne_deadline = None;
-                    entry.nack = Some((msg.clone(), resp.version_info.clone()));
-                    let event = Event::Error(Rc::from(msg.as_str()));
-                    for w in &entry.watchers {
-                        self.actions.push(Action::Notify {
-                            watcher: *w,
-                            event: event.clone(),
-                        });
-                    }
+                    // The server did answer, so no timer runs for it.
+                    entry.data_error(
+                        ErrorState::Nacked,
+                        XdsError::new(Code::InvalidArgument, msg.as_str()),
+                        resp.version_info.clone(),
+                        policy.drop_on_data_error,
+                        &mut self.actions,
+                    );
                     errors.push(msg);
                 }
             }
+        }
+        // Errors the server reports for resources it can't send (xRFC TP3).
+        // As in C++: a malformed one is NACKed; one for a subscribed
+        // resource counts as an invalid resource and as seen (so it is not
+        // also deleted).
+        let resource_errors = if policy.resource_errors {
+            &resp.resource_errors[..]
+        } else {
+            &[]
+        };
+        for (i, resource_error) in resource_errors.iter().enumerate() {
+            let name = resource_error
+                .resource_name
+                .as_ref()
+                .map_or("", |n| n.name.as_str());
+            let status = resource_error
+                .error_detail
+                .as_ref()
+                .filter(|s| s.code != Code::Ok as i32);
+            if name.is_empty() {
+                invalid += 1;
+                errors.push(format!("resource_errors {i}: resource_name unset"));
+                continue;
+            }
+            let Some(status) = status else {
+                invalid += 1;
+                errors.push(format!(
+                    "resource_errors {i}: {name}: error_detail must be non-OK"
+                ));
+                continue;
+            };
+            let Some(entry) = state.resources.get_mut(name) else {
+                continue;
+            };
+            invalid += 1;
+            seen.insert(name.to_owned());
+            let (code, detail) = (Code::from_i32(status.code), status.message.as_str());
+            let data_error = matches!(code, Code::NotFound | Code::PermissionDenied);
+            entry.data_error(
+                ErrorState::ReceivedError,
+                XdsError::new(
+                    code,
+                    format!("{ty} resource {name:?}: the xDS server reported {code}: {detail}"),
+                ),
+                resp.version_info.clone(),
+                data_error && policy.drop_on_data_error,
+                &mut self.actions,
+            );
         }
         if valid + invalid > 0 {
             self.actions.push(Action::ResourceUpdates {
@@ -546,19 +730,29 @@ impl AdsState {
             });
         }
 
-        if ty.is_all_resources_required_in_sotw() && !ignore_deletion {
+        // A listener or cluster missing from a response was deleted: a data
+        // error, said once (gRFC A88).
+        if ty.is_all_resources_required_in_sotw() {
             for (name, entry) in state.resources.iter_mut() {
-                if seen.contains(name) || entry.cached.is_none() {
+                if seen.contains(name)
+                    || entry.cached.is_none()
+                    || entry
+                        .error
+                        .as_ref()
+                        .is_some_and(|e| e.state == ErrorState::DoesNotExist)
+                {
                     continue;
                 }
-                entry.cached = None;
-                entry.does_not_exist = true;
-                for w in &entry.watchers {
-                    self.actions.push(Action::Notify {
-                        watcher: *w,
-                        event: Event::DoesNotExist,
-                    });
-                }
+                entry.data_error(
+                    ErrorState::DoesNotExist,
+                    XdsError::new(
+                        Code::NotFound,
+                        format!("{ty} resource {name:?} was deleted by the xDS server"),
+                    ),
+                    resp.version_info.clone(),
+                    policy.drop_on_deletion,
+                    &mut self.actions,
+                );
             }
         }
 
@@ -579,14 +773,15 @@ impl AdsState {
         let mut out = Vec::new();
         for (ty, state) in &self.types {
             for (name, e) in &state.resources {
-                let status = if e.nack.is_some() {
-                    ResourceStatus::Nacked
-                } else if e.cached.is_some() {
-                    ResourceStatus::Acked
-                } else if e.does_not_exist {
-                    ResourceStatus::DoesNotExist
-                } else {
-                    ResourceStatus::Requested
+                let status = match (&e.error, &e.cached) {
+                    (Some(error), _) => match error.state {
+                        ErrorState::DoesNotExist => ResourceStatus::DoesNotExist,
+                        ErrorState::Nacked => ResourceStatus::Nacked,
+                        ErrorState::ReceivedError => ResourceStatus::ReceivedError,
+                        ErrorState::Timeout => ResourceStatus::Timeout,
+                    },
+                    (None, Some(_)) => ResourceStatus::Acked,
+                    (None, None) => ResourceStatus::Requested,
                 };
                 out.push(ResourceDump {
                     resource_type: *ty,
@@ -594,7 +789,10 @@ impl AdsState {
                     version: e.version.clone(),
                     status,
                     raw: e.cached.as_ref().map(|(_, b)| b.clone()),
-                    nack: e.nack.clone(),
+                    nack: e
+                        .error
+                        .as_ref()
+                        .map(|error| (error.error.message().to_owned(), error.version.clone())),
                 });
             }
         }
@@ -612,12 +810,17 @@ impl AdsState {
                     Some(rest) => rest.split('/').next().unwrap_or_default(),
                     None => "#old",
                 };
-                let cache_state = match (&e.nack, &e.cached) {
-                    (Some(_), Some(_)) => "nacked_but_cached",
-                    (Some(_), None) => "nacked",
-                    (None, Some(_)) => "acked",
-                    (None, None) if e.does_not_exist => "does_not_exist",
-                    (None, None) => "requested",
+                let cached = e.cached.is_some();
+                let cache_state = match (e.error.as_ref().map(|e| e.state), cached) {
+                    (Some(ErrorState::Nacked), true) => "nacked_but_cached",
+                    (Some(ErrorState::Nacked), false) => "nacked",
+                    (Some(ErrorState::DoesNotExist), true) => "does_not_exist_but_cached",
+                    (Some(ErrorState::DoesNotExist), false) => "does_not_exist",
+                    (Some(ErrorState::ReceivedError), true) => "received_error_but_cached",
+                    (Some(ErrorState::ReceivedError), false) => "received_error",
+                    (Some(ErrorState::Timeout), _) => "timeout",
+                    (None, true) => "acked",
+                    (None, false) => "requested",
                 };
                 *out.entry((authority.to_owned(), cache_state, *ty))
                     .or_default() += 1;
@@ -643,7 +846,13 @@ impl AdsState {
         self.types
             .values()
             .flat_map(|t| t.resources.values())
-            .any(|e| e.cached.is_none() && !e.does_not_exist)
+            .any(|e| {
+                e.cached.is_none()
+                    && !e
+                        .error
+                        .as_ref()
+                        .is_some_and(|e| e.state == ErrorState::DoesNotExist)
+            })
     }
 
     /// The stream of `generation` ended, with `reason`. `random` (any
@@ -687,18 +896,21 @@ impl AdsState {
             self.start_stream(server, now);
             return;
         }
-        // It never answered: a connectivity error, which every watcher
-        // hears. Those with data keep using it.
-        let msg: Rc<str> = Rc::from(format!("xDS stream failed: {reason}").as_str());
-        self.servers[server].last_error = Some(msg.clone());
+        // It never answered: a transient error, which every watcher hears:
+        // an ambient one for those with data, which keep using it (gRFC
+        // A88).
+        let error = XdsError::new(Code::Unavailable, format!("xDS stream failed: {reason}"));
+        self.servers[server].last_error = Some(error.clone());
         if server == self.active {
+            let ambient = Event::Ambient(error.clone());
+            let failed = Event::Error(error);
             for entry in self.types.values().flat_map(|t| t.resources.values()) {
-                for w in &entry.watchers {
-                    self.actions.push(Action::Notify {
-                        watcher: *w,
-                        event: Event::Error(msg.clone()),
-                    });
-                }
+                let event = if entry.cached.is_some() {
+                    &ambient
+                } else {
+                    &failed
+                };
+                entry.notify(event, &mut self.actions);
             }
         }
         self.set_healthy(server, false);
@@ -726,20 +938,51 @@ impl AdsState {
         if !self.servers[self.active].is_connected() {
             return;
         }
-        for state in self.types.values_mut() {
-            for entry in state.resources.values_mut() {
+        // The timer fires only for resources with no data, so watchers hear
+        // an error either way; what it means depends on the server (gRFC
+        // A88).
+        let (state, code, what) = if self.policy(self.active).resource_timer_is_transient {
+            (
+                ErrorState::Timeout,
+                Code::Unavailable,
+                "did not arrive in time",
+            )
+        } else {
+            (ErrorState::DoesNotExist, Code::NotFound, "does not exist")
+        };
+        for (ty, resources) in self.types.iter_mut() {
+            for (name, entry) in resources.resources.iter_mut() {
                 if entry.dne_deadline.is_some_and(|d| d <= now) {
-                    entry.dne_deadline = None;
-                    entry.does_not_exist = true;
-                    for w in &entry.watchers {
-                        self.actions.push(Action::Notify {
-                            watcher: *w,
-                            event: Event::DoesNotExist,
-                        });
-                    }
+                    entry.data_error(
+                        state,
+                        XdsError::new(code, format!("{ty} resource {name:?} {what}")),
+                        String::new(),
+                        false,
+                        &mut self.actions,
+                    );
                 }
             }
         }
+    }
+
+    /// How long a subscribed resource may stay unanswered: twice as long
+    /// when the server reports missing resources itself (gRFC A88).
+    fn resource_timeout(&self) -> Duration {
+        let timeout = self.config.does_not_exist_timeout;
+        if self.policy(self.active).resource_timer_is_transient {
+            timeout * 2
+        } else {
+            timeout
+        }
+    }
+
+    /// How `server` handles data errors.
+    fn policy(&self, server: ServerIndex) -> DataErrorPolicy {
+        self.config
+            .data_errors
+            .get(server)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub(crate) fn next_backoff(&mut self, server: ServerIndex, random: u64) -> Duration {
@@ -783,12 +1026,12 @@ impl AdsState {
     /// use, if its stream reached the server, starts the timers of names
     /// that have no answer yet. (Otherwise they start once it does.)
     fn send_request(&mut self, server: ServerIndex, ty: ResourceType, now: Instant) {
-        let timeout = self.config.does_not_exist_timeout;
+        let timeout = self.resource_timeout();
         let connected = self.servers[server].is_connected();
         let state = self.types.entry(ty).or_default();
         if server == self.active && connected {
             for entry in state.resources.values_mut() {
-                if entry.cached.is_none() && !entry.does_not_exist && entry.dne_deadline.is_none() {
+                if entry.waiting() && entry.dne_deadline.is_none() {
                     entry.dne_deadline = Some(now + timeout);
                 }
             }
@@ -845,6 +1088,7 @@ fn nack_status(message: &str) -> RpcStatus {
 mod tests {
     use super::*;
     use crate::pb::envoy::config::listener::v3 as listener_pb;
+    use crate::pb::envoy::service::discovery::v3::{ResourceError, ResourceName};
     use crate::resource::cluster::tests::eds_cluster;
     use crate::resource::listener::tests::{hcm_rds, listener_pb};
     use crate::resource::testutil::any;
@@ -858,7 +1102,10 @@ mod tests {
                 id: "node".into(),
                 ..Default::default()
             },
-            ignore_resource_deletion: vec![ignore_resource_deletion],
+            data_errors: vec![DataErrorPolicy {
+                drop_on_deletion: !ignore_resource_deletion,
+                ..DataErrorPolicy::default()
+            }],
             trusted_xds_server: vec![false],
             does_not_exist_timeout: DNE,
             decode: DecodeContext::default(),
@@ -1057,7 +1304,9 @@ mod tests {
         );
         // l1's watcher hears the error; l2's valid update is still applied.
         assert_eq!(o.events.len(), 2);
-        assert!(matches!(&o.events[0], (1, Event::Error(m)) if m.contains("no api_listener")));
+        assert!(
+            matches!(&o.events[0], (1, Event::Ambient(m)) if m.message().contains("no api_listener"))
+        );
         assert_eq!(o.events[1].0, 2);
         assert!(matches!(
             &listener_of(&o.events[1].1).http_connection_manager.route_config,
@@ -1078,8 +1327,9 @@ mod tests {
         let o = out(&mut s);
         assert_eq!(o.sent[0].version_info, "v3");
         assert!(o.sent[0].error_detail.is_none());
-        // l1 is unchanged from the cache, so no event.
-        assert!(o.events.is_empty());
+        // l1 is unchanged from the cache, but its watcher heard an error:
+        // the resource again clears it.
+        assert!(matches!(&o.events[..], [(1, Event::Resource(_))]));
     }
 
     #[test]
@@ -1148,14 +1398,14 @@ mod tests {
         assert!(out(&mut s).events.is_empty());
         s.on_timer(t0 + DNE);
         let o = out(&mut s);
-        assert!(matches!(o.events.as_slice(), [(1, Event::DoesNotExist)]));
+        assert!(matches!(o.events.as_slice(), [(1, e)] if not_found(e)));
         assert_eq!(s.poll_timeout(), None);
 
         // A new watcher hears it at once.
         s.watch(LDS, "missing", 2, t0 + DNE);
         assert!(matches!(
             out(&mut s).events.as_slice(),
-            [(2, Event::DoesNotExist)]
+            [(2, e)] if not_found(e)
         ));
 
         // If it shows up later, it is delivered.
@@ -1198,6 +1448,10 @@ mod tests {
         assert_eq!(s.poll_timeout(), None);
     }
 
+    fn not_found(e: &Event) -> bool {
+        matches!(e, Event::Error(e) if e.code() == Code::NotFound)
+    }
+
     impl Event {
         fn is_resource<T: 'static>(&self) -> bool {
             matches!(self, Event::Resource(r) if r.downcast_ref::<T>().is_some())
@@ -1226,9 +1480,13 @@ mod tests {
             s.on_response(1, response(LDS, "v2", "n2", vec![listener("l2", "r")]), t0);
             let o = out(&mut s);
             if ignore {
-                assert!(o.events.is_empty());
+                // Kept, and its watcher hears why (as C++ does).
+                assert!(matches!(
+                    o.events.as_slice(),
+                    [(1, Event::Ambient(e))] if e.code() == Code::NotFound
+                ));
             } else {
-                assert!(matches!(o.events.as_slice(), [(1, Event::DoesNotExist)]));
+                assert!(matches!(o.events.as_slice(), [(1, e)] if not_found(e)));
             }
             assert!(o.sent[0].error_detail.is_none());
         }
@@ -1311,7 +1569,7 @@ mod tests {
         let mut dne: Vec<_> = o
             .events
             .iter()
-            .filter(|(_, e)| matches!(e, Event::DoesNotExist))
+            .filter(|(_, e)| not_found(e))
             .map(|(w, _)| *w)
             .collect();
         dne.sort();
@@ -1374,11 +1632,7 @@ mod tests {
         s.on_timer(t5 + DNE);
         let o = out(&mut s);
         assert_eq!(o.events.len(), 2);
-        assert!(
-            o.events
-                .iter()
-                .all(|(_, e)| matches!(e, Event::DoesNotExist))
-        );
+        assert!(o.events.iter().all(|(_, e)| not_found(e)));
 
         // A late "connected" of an old stream is ignored.
         s.on_stream_connected(1, t5);
@@ -1412,8 +1666,11 @@ mod tests {
             .events
             .iter()
             .map(|(w, e)| match e {
-                Event::Error(m) => {
-                    assert!(m.contains("connection refused"), "{m}");
+                Event::Error(m) | Event::Ambient(m) => {
+                    assert!(m.message().contains("connection refused"), "{m}");
+                    assert_eq!(m.code(), Code::Unavailable);
+                    // The watcher with data keeps it.
+                    assert_eq!(matches!(e, Event::Ambient(_)), *w == 1);
                     *w
                 }
                 other => panic!("{other:?}"),
@@ -1429,10 +1686,13 @@ mod tests {
         // data.
         s.watch(LDS, "l3", 3, t0);
         let o = out(&mut s);
-        assert!(matches!(&o.events[..], [(3, Event::Error(m))] if m.contains("refused")));
+        assert!(matches!(&o.events[..], [(3, Event::Error(m))] if m.message().contains("refused")));
         s.watch(LDS, "l1", 4, t0);
         let o = out(&mut s);
-        assert!(matches!(&o.events[..], [(4, Event::Resource(_))]));
+        assert!(matches!(
+            &o.events[..],
+            [(4, Event::Resource(_)), (4, Event::Ambient(_))]
+        ));
 
         // Reconnected, and still unanswered: the error stands.
         s.on_timer(t0 + Duration::from_secs(1));
@@ -1547,7 +1807,7 @@ mod tests {
 
     fn servers(n: usize) -> AdsState {
         let mut c = config(false);
-        c.ignore_resource_deletion = vec![false; n];
+        c.data_errors = vec![c.data_errors[0]; n];
         AdsState::new(c)
     }
 
@@ -1694,7 +1954,7 @@ mod tests {
         let rds = ResourceType::RouteConfiguration;
         let two = || {
             let mut c = config(false);
-            c.ignore_resource_deletion = vec![false; 2];
+            c.data_errors = vec![c.data_errors[0]; 2];
             c.trusted_xds_server = vec![false, true];
             AdsState::new(c)
         };
@@ -1856,6 +2116,259 @@ mod tests {
         assert_eq!(
             s.resource_counts().into_iter().collect::<Vec<_>>(),
             [(("auth".into(), "does_not_exist", LDS), 1)]
+        );
+    }
+
+    fn server(features: &[&str]) -> ServerConfig {
+        let mut s = ServerConfig::insecure("xds:1");
+        s.server_features = features.iter().map(|f| f.to_string()).collect();
+        s
+    }
+
+    #[test]
+    fn data_error_policy_follows_the_guard_and_the_server_features() {
+        // gRFC A88 off (the default, as in C++): the A53 feature decides
+        // deletions, and the A88 features are not read.
+        let all = server(&[
+            FEATURE_FAIL_ON_DATA_ERRORS,
+            FEATURE_RESOURCE_TIMER_IS_TRANSIENT_ERROR,
+        ]);
+        assert_eq!(
+            DataErrorPolicy::new(&all, false),
+            DataErrorPolicy {
+                drop_on_deletion: true,
+                ..DataErrorPolicy::default()
+            }
+        );
+        assert_eq!(
+            DataErrorPolicy::new(&server(&[FEATURE_IGNORE_RESOURCE_DELETION]), false),
+            DataErrorPolicy::default()
+        );
+        // gRFC A88 on: resources are kept unless the server says otherwise,
+        // and the A53 feature is ignored.
+        assert_eq!(
+            DataErrorPolicy::new(&server(&[FEATURE_IGNORE_RESOURCE_DELETION]), true),
+            DataErrorPolicy {
+                resource_errors: true,
+                ..DataErrorPolicy::default()
+            }
+        );
+        assert_eq!(
+            DataErrorPolicy::new(&all, true),
+            DataErrorPolicy {
+                resource_errors: true,
+                drop_on_data_error: true,
+                drop_on_deletion: true,
+                resource_timer_is_transient: true,
+            }
+        );
+    }
+
+    fn a88(fail_on_data_errors: bool, transient_timer: bool) -> AdsState {
+        let mut c = config(false);
+        c.data_errors = vec![DataErrorPolicy {
+            resource_errors: true,
+            drop_on_data_error: fail_on_data_errors,
+            drop_on_deletion: fail_on_data_errors,
+            resource_timer_is_transient: transient_timer,
+        }];
+        AdsState::new(c)
+    }
+
+    fn resource_error(name: &str, code: Code) -> ResourceError {
+        ResourceError {
+            resource_name: Some(ResourceName {
+                name: name.into(),
+                ..Default::default()
+            }),
+            error_detail: Some(RpcStatus {
+                code: code as i32,
+                message: "nope".into(),
+                details: vec![],
+            }),
+        }
+    }
+
+    /// An ACKed listener "l1" with watcher 1.
+    fn with_l1(s: &mut AdsState, t0: Instant) {
+        s.watch(LDS, "l1", 1, t0);
+        s.on_response(1, response(LDS, "v1", "n1", vec![listener("l1", "r")]), t0);
+        out(s);
+    }
+
+    #[test]
+    fn a88_data_errors_keep_the_resource_by_default() {
+        let t0 = Instant::now();
+        let mut s = a88(false, false);
+        with_l1(&mut s, t0);
+        // A NACK.
+        s.on_response(1, response(LDS, "v2", "n2", vec![bad_listener("l1")]), t0);
+        let o = out(&mut s);
+        assert!(
+            matches!(&o.events[..], [(1, Event::Ambient(e))] if e.code() == Code::InvalidArgument)
+        );
+        // A deletion: kept.
+        s.on_response(1, response(LDS, "v3", "n3", vec![]), t0);
+        let o = out(&mut s);
+        assert!(matches!(&o.events[..], [(1, Event::Ambient(e))] if e.code() == Code::NotFound));
+        assert_eq!(s.dump()[0].status, ResourceStatus::DoesNotExist);
+        assert_eq!(
+            s.resource_counts()
+                .into_keys()
+                .map(|k| k.1)
+                .collect::<Vec<_>>(),
+            ["does_not_exist_but_cached"]
+        );
+        // Said once.
+        s.on_response(1, response(LDS, "v4", "n4", vec![]), t0);
+        assert!(out(&mut s).events.is_empty());
+        // An error the server reports (xRFC TP3), not NACKed.
+        let mut r = response(LDS, "v5", "n5", vec![]);
+        r.resource_errors = vec![
+            resource_error("l1", Code::PermissionDenied),
+            resource_error("unknown", Code::NotFound),
+            ResourceError::default(),
+        ];
+        s.on_response(1, r, t0);
+        let o = out(&mut s);
+        assert!(matches!(
+            &o.events[..],
+            [(1, Event::Ambient(e))] if e.code() == Code::PermissionDenied && e.message().contains("nope")
+        ));
+        // Only the malformed one is NACKed.
+        let nack = o.sent[0].error_detail.as_ref().unwrap();
+        assert_eq!(nack.message, "resource_errors 2: resource_name unset");
+        let d = &s.dump()[0];
+        assert_eq!(d.status, ResourceStatus::ReceivedError);
+        assert!(d.raw.is_some());
+        assert_eq!(
+            s.resource_counts()
+                .into_keys()
+                .map(|k| k.1)
+                .collect::<Vec<_>>(),
+            ["received_error_but_cached"]
+        );
+        // A new watcher hears the resource, then the error.
+        s.watch(LDS, "l1", 2, t0);
+        let o = out(&mut s);
+        assert!(matches!(
+            &o.events[..],
+            [(2, Event::Resource(_)), (2, Event::Ambient(_))]
+        ));
+    }
+
+    #[test]
+    fn a88_fail_on_data_errors_drops_the_resource() {
+        let t0 = Instant::now();
+        // A NACK.
+        let mut s = a88(true, false);
+        with_l1(&mut s, t0);
+        s.on_response(1, response(LDS, "v2", "n2", vec![bad_listener("l1")]), t0);
+        let o = out(&mut s);
+        assert!(
+            matches!(&o.events[..], [(1, Event::Error(e))] if e.code() == Code::InvalidArgument)
+        );
+        let d = &s.dump()[0];
+        assert_eq!((d.status, d.raw.is_none()), (ResourceStatus::Nacked, true));
+        assert_eq!(
+            s.resource_counts()
+                .into_keys()
+                .map(|k| k.1)
+                .collect::<Vec<_>>(),
+            ["nacked"]
+        );
+        // An error the server reports: NOT_FOUND and PERMISSION_DENIED drop
+        // the resource, other codes don't.
+        for (code, dropped) in [
+            (Code::NotFound, true),
+            (Code::PermissionDenied, true),
+            (Code::Internal, false),
+        ] {
+            let mut s = a88(true, false);
+            with_l1(&mut s, t0);
+            let mut r = response(LDS, "v2", "n2", vec![listener("l1", "r")]);
+            r.resource_errors = vec![resource_error("l1", code)];
+            // The resource and an error for it in one response: the error
+            // comes last and wins.
+            s.on_response(1, r, t0);
+            let o = out(&mut s);
+            let last = &o.events.last().unwrap().1;
+            assert_eq!(matches!(last, Event::Error(_)), dropped, "{code:?}");
+            assert_eq!(matches!(last, Event::Ambient(_)), !dropped, "{code:?}");
+            assert_eq!(
+                s.resource_counts()
+                    .into_keys()
+                    .map(|k| k.1)
+                    .collect::<Vec<_>>(),
+                [if dropped {
+                    "received_error"
+                } else {
+                    "received_error_but_cached"
+                }]
+            );
+        }
+        // An error without a non-OK status is NACKed, and changes nothing.
+        let mut s = a88(true, false);
+        s.watch(LDS, "l1", 1, t0);
+        out(&mut s);
+        let mut r = response(LDS, "v1", "n1", vec![]);
+        r.resource_errors = vec![
+            ResourceError {
+                error_detail: None,
+                ..resource_error("l1", Code::Ok)
+            },
+            resource_error("l1", Code::Ok),
+        ];
+        s.on_response(1, r, t0);
+        let o = out(&mut s);
+        assert!(o.events.is_empty());
+        assert_eq!(
+            o.sent[0].error_detail.as_ref().unwrap().message,
+            "resource_errors 0: l1: error_detail must be non-OK; \
+             resource_errors 1: l1: error_detail must be non-OK"
+        );
+        assert_eq!(o.updates, [(LDS, 0, 2)]);
+        assert_eq!(s.dump()[0].status, ResourceStatus::Requested);
+        // A deletion.
+        let mut s = a88(true, false);
+        with_l1(&mut s, t0);
+        s.on_response(1, response(LDS, "v2", "n2", vec![]), t0);
+        assert!(matches!(&out(&mut s).events[..], [(1, e)] if not_found(e)));
+    }
+
+    #[test]
+    fn without_a88_errors_the_server_reports_are_ignored() {
+        let t0 = Instant::now();
+        let mut s = AdsState::new(config(false));
+        with_l1(&mut s, t0);
+        let mut r = response(LDS, "v2", "n2", vec![listener("l1", "r")]);
+        r.resource_errors = vec![resource_error("l1", Code::NotFound)];
+        s.on_response(1, r, t0);
+        assert!(out(&mut s).events.is_empty());
+        assert_eq!(s.dump()[0].status, ResourceStatus::Acked);
+    }
+
+    #[test]
+    fn a88_transient_resource_timer() {
+        let t0 = Instant::now();
+        let mut s = a88(false, true);
+        s.watch(LDS, "slow", 1, t0);
+        s.on_stream_connected(1, t0);
+        out(&mut s);
+        // Twice as long.
+        assert_eq!(s.poll_timeout(), Some(t0 + 2 * DNE));
+        s.on_timer(t0 + DNE);
+        assert!(out(&mut s).events.is_empty());
+        s.on_timer(t0 + 2 * DNE);
+        let o = out(&mut s);
+        assert!(matches!(&o.events[..], [(1, Event::Error(e))] if e.code() == Code::Unavailable));
+        assert_eq!(s.dump()[0].status, ResourceStatus::Timeout);
+        assert_eq!(
+            s.resource_counts()
+                .into_keys()
+                .map(|k| k.1)
+                .collect::<Vec<_>>(),
+            ["timeout"]
         );
     }
 }
