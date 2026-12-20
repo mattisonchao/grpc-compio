@@ -206,6 +206,14 @@ fn calls_survive_rebinding(addr: SocketAddr, pki: &certs::Pki) {
         };
         let first = call().await.unwrap();
         for rebinding in 1..=16 {
+            // Lets the server validate the path the last call moved it to
+            // before the next rebind. A validation that times out (3 PTOs,
+            // a few ms on loopback, easy to miss on a loaded machine) trips
+            // a debug assertion in quinn-proto 0.11.19: it restores the old
+            // path without re-arming its loss-detection timer
+            // (quinn-rs/quinn#2658, fixed on quinn's main by #2660).
+            // TODO: remove once a quinn-proto release has #2660.
+            rt::sleep(Duration::from_millis(100)).await;
             nat.rebind();
             let core = call()
                 .await
