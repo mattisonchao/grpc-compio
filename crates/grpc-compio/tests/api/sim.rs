@@ -69,11 +69,18 @@ fn waiting_forever_is_reported() {
     );
 }
 
-/// Reads the simulated clock when dropped.
+/// Reads the simulated clock when dropped, which needs the simulation to be
+/// current.
 struct ReadsTheClockOnDrop;
 
 impl Drop for ReadsTheClockOnDrop {
     fn drop(&mut self) {
+        // Outside the simulation this panics during the unwind, which
+        // aborts the test binary.
+        assert!(
+            compio_sim::is_simulation(),
+            "a task was dropped outside the simulation"
+        );
         let _ = rt::now();
     }
 }
@@ -82,11 +89,11 @@ impl Drop for ReadsTheClockOnDrop {
 /// panic: the leftover task is dropped inside the simulation, so its
 /// destructor can still use the runtime. Before, it was dropped after the
 /// simulation was gone, panicked again during the unwind and aborted the
-/// whole test binary.
+/// whole test binary. On compio-sim, the simulation drops them.
 #[test]
 #[should_panic(expected = "the test failed")]
 fn a_failing_test_drops_its_tasks_inside_the_simulation() {
-    sim::run(1, Config::default(), async {
+    rt::test(|| async {
         // Owned by the task from the start, polled or not.
         let guard = ReadsTheClockOnDrop;
         rt::spawn(async move {
