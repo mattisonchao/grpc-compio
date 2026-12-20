@@ -858,3 +858,125 @@ fn admin_services_take_extra_services() {
         server.shutdown().await;
     });
 }
+
+/// Negative ids are never found; states, severities, nested channels and
+/// IPv6 addresses that the live tests don't produce map onto the wire.
+#[test]
+fn hand_registered_nodes_map_onto_the_wire() {
+    use grpc_compio::channelz::Severity;
+    use pb::channel_connectivity_state::State;
+    use pb::channel_trace_event::Severity as Wire;
+
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let server = start_admin(&channelz).await;
+        let client = server.client(&channelz);
+
+        let err = client
+            .get_channel(GetChannelRequest { channel_id: -1 })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+        let err = client
+            .get_subchannel(GetSubchannelRequest { subchannel_id: -1 })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+        let err = client
+            .get_socket(GetSocketRequest {
+                socket_id: -1,
+                summary: false,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+
+        let parent = channelz.channel("dns:///parent");
+        parent.set_state(ConnectivityState::Idle);
+        parent.trace(Severity::Error, "resolver failed");
+        let nested = parent.channel("dns:///nested");
+        nested.set_state(ConnectivityState::Shutdown);
+        let local: SocketAddr = "[::1]:4000".parse().unwrap();
+        let remote: SocketAddr = "[::1]:5000".parse().unwrap();
+        let socket = parent.socket(Some(local), Some(remote));
+
+        let channel_id = i64::try_from(parent.id()).unwrap();
+        let found = client
+            .get_channel(GetChannelRequest { channel_id })
+            .await
+            .unwrap()
+            .into_inner()
+            .channel
+            .unwrap();
+        let data = found.data.unwrap();
+        assert_eq!(data.state.unwrap().state(), State::Idle);
+        let events = data.trace.unwrap().events;
+        assert!(
+            events
+                .iter()
+                .any(|e| e.description == "resolver failed" && e.severity() == Wire::CtError),
+            "{events:?}"
+        );
+        let nested_id = i64::try_from(nested.id()).unwrap();
+        assert!(
+            events.iter().any(|e| matches!(
+                &e.child_ref,
+                Some(pb::channel_trace_event::ChildRef::ChannelRef(r)) if r.channel_id == nested_id
+            )),
+            "{events:?}"
+        );
+        assert_eq!(found.channel_ref.len(), 1);
+
+        let found = client
+            .get_channel(GetChannelRequest {
+                channel_id: nested_id,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .channel
+            .unwrap();
+        assert_eq!(found.data.unwrap().state.unwrap().state(), State::Shutdown);
+
+        let found = client
+            .get_socket(GetSocketRequest {
+                socket_id: i64::try_from(socket.id()).unwrap(),
+                summary: false,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .socket
+            .unwrap();
+        assert_eq!(address(found.local.as_ref()), Some(local));
+        assert_eq!(address(found.remote.as_ref()), Some(remote));
+
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn admin_services_format_their_names() {
+    use grpc_compio::server::{Call, NamedService, Service};
+    use grpc_compio_channelz::admin::AdminServices;
+
+    struct Extra;
+
+    impl NamedService for Extra {
+        const NAME: &'static str = "test.Extra";
+    }
+
+    impl Service for Extra {
+        async fn call(&self, _call: Call) -> grpc_compio::Status {
+            grpc_compio::Status::ok("")
+        }
+    }
+
+    rt::test(|| async {
+        let channelz = Channelz::new();
+        let admin = AdminServices::new(&channelz).add_service(Extra);
+        let debug = format!("{admin:?}");
+        assert!(debug.starts_with("AdminServices"), "{debug}");
+        assert!(debug.contains("\"test.Extra\""), "{debug}");
+    });
+}
