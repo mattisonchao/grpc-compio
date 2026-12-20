@@ -1400,4 +1400,43 @@ mod tests {
             "a metric named grpc.lb.wrr.rr_fallback is registered already"
         );
     }
+
+    /// A disabled scope drops histograms and gauges too, and has an empty target.
+    #[test]
+    fn a_disabled_scope_records_nothing() {
+        let off = MetricsScope::disabled();
+        off.record_histogram(&WRR_ENDPOINT_WEIGHTS, 1.0, &[], &[""]);
+        off.record_gauge(&XDS_CLIENT_CONNECTED, 1, &[""], &[]);
+        assert_eq!(off.target(), "");
+        assert_eq!(
+            format!("{off:?}"),
+            "MetricsScope { enabled: false, target: \"\" }"
+        );
+    }
+
+    /// A scope with a recorder names its target.
+    #[test]
+    fn a_scope_names_its_target() {
+        let scope = MetricsScope::new(Arc::new(TestRecorder::default()), "dns:///a:1");
+        assert_eq!(scope.target(), "dns:///a:1");
+        assert!(format!("{scope:?}").contains("enabled: true"));
+    }
+
+    /// An experimental descriptor is off by default and keeps what it was given.
+    #[test]
+    fn experimental_descriptors_are_off() {
+        let d = experimental(
+            "x.y",
+            "EXPERIMENTAL. z",
+            "{z}",
+            InstrumentKind::Gauge,
+            &["a"],
+            &[],
+        );
+        assert_eq!(
+            (d.name, d.unit, d.kind),
+            ("x.y", "{z}", InstrumentKind::Gauge)
+        );
+        assert!(!d.enabled_by_default);
+    }
 }

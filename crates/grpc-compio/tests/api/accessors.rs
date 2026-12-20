@@ -214,3 +214,13 @@ fn runtime_errors_display() {
     assert_eq!(JoinError::Panicked.to_string(), "task panicked");
     assert_eq!(Elapsed.to_string(), "deadline has elapsed");
 }
+
+/// A core names its id and the size of its group.
+#[cfg(feature = "server")]
+#[test]
+fn a_core_debugs_its_id_and_count() {
+    let cores: Vec<_> = grpc_compio::routing::Core::group(2).collect();
+    let debug = format!("{:?}", cores[1]);
+    assert!(debug.starts_with("Core { id: "), "{debug}");
+    assert!(debug.ends_with("count: 2 }"), "{debug}");
+}

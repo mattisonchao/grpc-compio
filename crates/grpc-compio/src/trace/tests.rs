@@ -72,3 +72,37 @@ fn disabled_client_spans_make_no_attempts() {
     trace.connected(None, None);
     trace.end(&Status::ok(""));
 }
+
+/// A subscriber that wants every span, so spans are enabled.
+struct Everything;
+
+impl tracing::Subscriber for Everything {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, _: &tracing::Event<'_>) {}
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// An enabled client span records no target or peer it wasn't given,
+/// and its `Debug` shows the span.
+#[cfg(feature = "client")]
+#[test]
+fn an_enabled_span_records_only_what_it_is_given() {
+    // On a runtime: the clock is read when the span is enabled.
+    rt::test(|| async {
+        tracing::subscriber::with_default(Everything, || {
+            let mut trace = CallTrace::client("/pkg.Echo/Say", CallType::Unary);
+            assert!(trace.started.is_some());
+            trace.connected(None, None);
+            assert!(format!("{trace:?}").starts_with("CallTrace { span: "));
+            trace.end(&Status::ok(""));
+        });
+    });
+}

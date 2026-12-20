@@ -422,4 +422,57 @@ mod tests {
     fn out_of_range_panics() {
         CoreGroup::new(2).handle(CoreId::new(2));
     }
+
+    /// The group, a handle and an inbox describe themselves by size and core.
+    #[test]
+    fn debug_names_sizes_and_cores() {
+        let group = CoreGroup::new(2);
+        assert_eq!(format!("{group:?}"), "CoreGroup { cores: 2 }");
+        let handle = group.handle(CoreId::new(1));
+        let inbox = group.take_inbox(CoreId::new(1)).unwrap();
+        assert_eq!(
+            format!("{handle:?}"),
+            format!("CoreHandle({:?})", CoreId::new(1))
+        );
+        assert_eq!(format!("{inbox:?}"), format!("Inbox({:?})", CoreId::new(1)));
+    }
+
+    /// An inbox waited on twice keeps the latest waker, and wakes it on a send.
+    #[test]
+    fn a_waiting_inbox_keeps_the_latest_waker() {
+        use std::task::{Context, Wake};
+
+        struct Flag(AtomicBool);
+        impl Wake for Flag {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let group = CoreGroup::new(1);
+        let mut inbox = group.take_inbox(CoreId::new(0)).unwrap();
+        let mut recv = std::pin::pin!(inbox.recv());
+        let first = Arc::new(Flag(AtomicBool::new(false)));
+        let second = Arc::new(Flag(AtomicBool::new(false)));
+        let waker = Waker::from(first.clone());
+        assert!(
+            recv.as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        let waker = Waker::from(second.clone());
+        assert!(
+            recv.as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        assert!(group.handle(CoreId::new(0)).send(|| {}).is_ok());
+        assert!(second.0.load(Ordering::SeqCst));
+        assert!(!first.0.load(Ordering::SeqCst));
+        assert!(
+            recv.as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_ready()
+        );
+    }
 }

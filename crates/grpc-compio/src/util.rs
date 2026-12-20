@@ -39,6 +39,13 @@ pub(crate) mod base64 {
                 assert!(engine.decode("Y$I").is_err());
             }
         }
+
+        /// The engines are made at compile time; made at run time, they agree.
+        #[test]
+        fn engines_made_at_run_time_agree() {
+            assert_eq!(engine(true).encode(b"ab"), STANDARD.encode(b"ab"));
+            assert_eq!(engine(false).encode(b"ab"), STANDARD_NO_PAD.encode(b"ab"));
+        }
     }
 }
 
