@@ -233,6 +233,10 @@ impl<I: AsyncRead + AsyncWrite + Unpin> Pump<'_, I> {
     }
 
     fn poll(&mut self, cx: &mut Context<'_>) -> Poll<Option<bool>> {
+        // A reset call ends the connection, as a broken one does.
+        if self.exchange.aborted() {
+            return Poll::Ready(None);
+        }
         if !self.closing && self.goaway.poll_fired(cx).is_ready() {
             self.closing = true;
             self.exchange.close_after();

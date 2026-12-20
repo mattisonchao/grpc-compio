@@ -81,6 +81,10 @@ impl ServerStream for Fake {
     fn peer_header_limit(&self) -> Option<u32> {
         self.0.borrow().limit
     }
+
+    fn reset(&mut self, _code: u32) {
+        self.0.borrow_mut().gone = true;
+    }
 }
 
 /// A hook that keeps the statuses its `on_end` saw.

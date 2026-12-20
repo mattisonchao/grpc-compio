@@ -321,7 +321,6 @@ impl<S: ServerStream> ServerStream for AdaptedStream<S> {
         self.inner.peer_header_limit()
     }
 
-    #[cfg(compio_sim)]
     fn reset(&mut self, code: u32) {
         self.done = true;
         self.inner.reset(code);

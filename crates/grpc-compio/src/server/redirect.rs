@@ -609,7 +609,6 @@ impl<S: ServerStream> ServerStream for Hinted<S> {
         self.inner.peer_header_limit()
     }
 
-    #[cfg(compio_sim)]
     fn reset(&mut self, code: u32) {
         self.inner.reset(code);
     }
@@ -652,7 +651,6 @@ impl ServerStream for Box<dyn ServerStream + Send> {
         (**self).peer_header_limit()
     }
 
-    #[cfg(compio_sim)]
     fn reset(&mut self, code: u32) {
         (**self).reset(code);
     }

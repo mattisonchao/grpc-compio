@@ -82,6 +82,7 @@ enum Seen {
     Data(usize),
     Trailers,
     Released(usize),
+    Reset(u32),
 }
 
 /// A real stream in memory: request pieces to read, and a log of what was
@@ -117,7 +118,7 @@ impl Fake {
         }
     }
 
-    fn reset(&self) {
+    fn peer_reset(&self) {
         let mut s = self.0.borrow_mut();
         s.reset = true;
         if let Some(w) = s.waker.take() {
@@ -207,6 +208,10 @@ impl ServerStream for Fake {
         self.0.borrow_mut().seen.push(Seen::Trailers);
         Ok(())
     }
+
+    fn reset(&mut self, code: u32) {
+        self.0.borrow_mut().seen.push(Seen::Reset(code));
+    }
 }
 
 async fn data(stream: &mut RelayedStream) -> Option<Result<Bytes, StreamGone>> {
@@ -252,7 +257,7 @@ fn a_reset_reaches_the_owner() {
         let fake = Fake::default();
         let (mut owner, end) = pair();
         let relaying = rt::spawn(run(end, fake.clone()));
-        fake.reset();
+        fake.peer_reset();
         poll_fn(|cx| owner.poll_reset(cx)).await;
         assert!(owner.send_trailers(HeaderMap::new()).is_err());
         assert!(data(&mut owner).await.unwrap().is_err());
@@ -262,6 +267,26 @@ fn a_reset_reaches_the_owner() {
             .expect("the relay ends")
             .unwrap();
         assert!(!fake.seen().contains(&Seen::Trailers));
+    });
+}
+
+/// The owner core's reset reaches the real stream on the accepting core,
+/// with its code, and nothing goes out after it.
+#[test]
+fn the_owners_reset_reaches_the_stream() {
+    rt::test(|| async {
+        let fake = Fake::default();
+        let (mut owner, end) = pair();
+        let relaying = rt::spawn(run(end, fake.clone()));
+        owner.send_headers(Response::new(()), false).unwrap();
+        owner.reset(8);
+        assert!(owner.send_trailers(HeaderMap::new()).is_err());
+        drop(owner);
+        rt::timeout(Duration::from_secs(5), relaying)
+            .await
+            .expect("the relay ends")
+            .unwrap();
+        assert_eq!(fake.seen(), [Seen::Headers(false), Seen::Reset(8)]);
     });
 }
 
@@ -356,7 +381,7 @@ fn a_reset_wakes_an_owner_waiting_for_room() {
         )
         .await;
         assert!(waiting.is_err(), "no room while the stream has no window");
-        fake.reset();
+        fake.peer_reset();
         let room = rt::timeout(
             Duration::from_secs(5),
             poll_fn(|cx| owner.poll_capacity(cx, 10)),
@@ -385,7 +410,7 @@ fn a_reset_wakes_an_owner_waiting_for_request_data() {
             let fake = fake.clone();
             rt::spawn(async move {
                 rt::sleep(Duration::from_millis(20)).await;
-                fake.reset();
+                fake.peer_reset();
             })
         };
         let next = rt::timeout(Duration::from_secs(5), data(&mut owner))

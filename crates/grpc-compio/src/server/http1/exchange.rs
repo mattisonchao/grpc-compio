@@ -43,6 +43,9 @@ struct State {
     finished: bool,
     /// The connection closes after this response.
     close: bool,
+    /// The call reset its stream: HTTP/1.1 has no stream resets, so the
+    /// connection closes now, the response unfinished.
+    aborted: bool,
     /// The connection task, waiting for response bytes or given-back room.
     connection: Option<Waker>,
 }
@@ -104,6 +107,12 @@ impl Exchange {
         let mut state = self.0.borrow_mut();
         state.body_ended = true;
         state.wake_call();
+    }
+
+    /// Whether the call reset its stream, so the connection must close
+    /// without finishing the response.
+    pub(crate) fn aborted(&self) -> bool {
+        self.0.borrow().aborted
     }
 
     /// The connection is gone: the call sees a reset.
@@ -262,6 +271,13 @@ impl ServerStream for H1ServerStream {
 
     fn finish_body(&mut self) -> Result<(), StreamGone> {
         self.finish(None)
+    }
+
+    fn reset(&mut self, _code: u32) {
+        let mut state = self.state.borrow_mut();
+        state.aborted = true;
+        state.gone = true;
+        state.wake_connection();
     }
 }
 

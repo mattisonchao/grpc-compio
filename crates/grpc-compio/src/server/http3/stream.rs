@@ -304,6 +304,26 @@ impl ServerStream for H3ServerStream {
         })
     }
 
+    fn reset(&mut self, code: u32) {
+        let code = h3_code(code);
+        if !self.recv_ended
+            && let Some(mut recv) = self.recv.take()
+        {
+            recv.stop_sending(code);
+        }
+        // No response goes out after it: what is being sent is stopped too.
+        match std::mem::replace(&mut self.sending, Sending::Done) {
+            Sending::Idle(mut send) => send.stop_stream(code),
+            Sending::Busy(op) => rt::spawn(async move {
+                let (mut send, _) = op.await;
+                send.stop_stream(code);
+            })
+            .detach(),
+            Sending::Done => {}
+        }
+        self.ended = true;
+    }
+
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
         self.finish_with(|mut send| async move {
             let sent = match send.send_trailers(trailers).await {
@@ -347,6 +367,18 @@ fn refusal(content_type: Option<HeaderValue>, error: &StreamError) -> Response<(
     let status = too_big(error).unwrap_or_else(|| Status::internal(error.to_string()));
     let content_type = content_type.unwrap_or_else(|| HeaderValue::from_static("application/grpc"));
     trailers_only(StatusCode::OK, content_type, &mut HeaderMap::new(), &status)
+}
+
+/// The HTTP/3 error for an HTTP/2 reset `code` (RFC 9114 A.4): CANCEL is
+/// H3_REQUEST_CANCELLED, REFUSED_STREAM is H3_REQUEST_REJECTED, NO_ERROR is
+/// H3_NO_ERROR; anything else is H3_INTERNAL_ERROR.
+fn h3_code(code: u32) -> Code {
+    match h2::Reason::from(code) {
+        h2::Reason::NO_ERROR => Code::H3_NO_ERROR,
+        h2::Reason::CANCEL => Code::H3_REQUEST_CANCELLED,
+        h2::Reason::REFUSED_STREAM => Code::H3_REQUEST_REJECTED,
+        _ => Code::H3_INTERNAL_ERROR,
+    }
 }
 
 impl Drop for H3ServerStream {

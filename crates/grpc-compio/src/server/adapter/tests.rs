@@ -107,7 +107,6 @@ impl ServerStream for Fake {
         Some(7)
     }
 
-    #[cfg(compio_sim)]
     fn reset(&mut self, code: u32) {
         self.push(Sent::Reset(code));
     }
@@ -496,9 +495,8 @@ fn debug_names_the_decision() {
     assert_eq!(format!("{:?}", Adapter(Rc::new(ByPath))), "HttpAdapter");
 }
 
-/// A reset (compio-sim's fault injection) reaches the transport with its
-/// code, translated or not, and ends the response.
-#[cfg(compio_sim)]
+/// A reset reaches the transport with its code, translated or not, and
+/// ends the response.
 #[test]
 fn a_reset_goes_through_with_its_code() {
     for path in ["/x", "/translate"] {

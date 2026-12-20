@@ -53,7 +53,6 @@ impl ServerStream for H2ServerStream {
         self.peer_header_limit
     }
 
-    #[cfg(compio_sim)]
     fn reset(&mut self, code: u32) {
         let reason = h2::Reason::from(code);
         match (&mut self.sending, &mut self.respond) {

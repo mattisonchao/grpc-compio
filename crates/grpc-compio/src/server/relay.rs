@@ -33,6 +33,8 @@ pub(crate) enum Out {
     Headers(Response<()>, bool),
     Data(Chunk),
     Trailers(HeaderMap),
+    /// Reset the stream with this HTTP/2 error code.
+    Reset(u32),
 }
 
 impl Out {
@@ -65,6 +67,8 @@ pub(crate) struct Relay {
     gone: bool,
     /// The owner core dropped its end: the call is over there.
     owner_done: bool,
+    /// The owner reset the stream: nothing more goes out.
+    reset: bool,
 }
 
 impl Relay {
@@ -93,9 +97,18 @@ impl Relay {
         self.gone
     }
 
+    /// Queues a reset of the stream; later sends fail. Nothing to do once
+    /// the stream is gone or reset.
+    pub(crate) fn reset(&mut self, code: u32) {
+        if !self.gone && !self.reset {
+            self.outbound.push_back(Out::Reset(code));
+            self.reset = true;
+        }
+    }
+
     /// Queues a response operation; fails once the stream is gone.
     pub(crate) fn send(&mut self, out: Out) -> Result<(), StreamGone> {
-        if self.gone {
+        if self.gone || self.reset {
             return Err(StreamGone);
         }
         self.outbound_bytes += out.len();
@@ -255,6 +268,12 @@ impl ServerStream for RelayedStream {
     fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
         self.change(|relay| relay.send(Out::Trailers(trailers)))
     }
+
+    fn reset(&mut self, code: u32) {
+        // The accepting core resets the real stream; a stream already gone
+        // needs no reset.
+        self.change(|relay| relay.reset(code));
+    }
 }
 
 impl Drop for RelayedStream {
@@ -329,6 +348,11 @@ fn step<S: ServerStream>(
             Some(Out::Headers(head, end)) => stream.send_headers(head, end),
             Some(Out::Data(chunk)) => stream.send_data(chunk),
             Some(Out::Trailers(trailers)) => stream.send_trailers(trailers),
+            Some(Out::Reset(code)) => {
+                stream.reset(code);
+                // Nothing more goes out on a reset stream.
+                Err(StreamGone)
+            }
             None => Ok(()),
         };
         *wake_owner = true;

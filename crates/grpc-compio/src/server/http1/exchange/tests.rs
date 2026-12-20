@@ -63,6 +63,22 @@ fn carries_the_request_body_and_its_window() {
     assert_eq!(stream.poll_data(&mut cx), Poll::Ready(None));
 }
 
+/// HTTP/1.1 has no stream resets: a reset aborts the exchange, so the
+/// connection closes, and the call can send nothing more.
+#[test]
+fn a_reset_aborts_the_exchange() {
+    let (exchange, mut stream) = pair(Version::HTTP_11, false);
+    let (count, connection) = waker();
+    let mut cx = Context::from_waker(&connection);
+    assert!(!exchange.aborted());
+    assert!(exchange.poll_room(&mut cx, 0).is_pending());
+    stream.send_headers(Response::new(()), false).unwrap();
+    stream.reset(8);
+    assert!(exchange.aborted());
+    assert!(wakes(&count) >= 1);
+    assert_eq!(stream.finish_body(), Err(StreamGone));
+}
+
 #[test]
 fn a_lost_connection_resets_the_call() {
     let (exchange, mut stream) = pair(Version::HTTP_11, false);

@@ -56,11 +56,18 @@ pub(crate) trait ServerStream: 'static {
         None
     }
 
-    /// Resets the stream with the HTTP/2 error `code`. compio-sim only, for
-    /// `rt::sim::fault`; a transport without stream resets closes the stream
-    /// as it is dropped instead.
-    #[cfg(compio_sim)]
-    fn reset(&mut self, code: u32) {
-        let _ = code;
-    }
+    /// Resets the stream: the response ends here, abruptly, with the
+    /// HTTP/2 error `code` (`RST_STREAM`). HTTP/3 sends the matching H3
+    /// error; HTTP/1.1, which has no stream resets, closes the connection.
+    ///
+    /// Every transport and wrapper implements it: there is no default, so a
+    /// new wrapper can't forget to forward it.
+    #[cfg_attr(
+        not(compio_sim),
+        allow(
+            dead_code,
+            reason = "only compio-sim's fault hooks reset a stream today"
+        )
+    )]
+    fn reset(&mut self, code: u32);
 }
