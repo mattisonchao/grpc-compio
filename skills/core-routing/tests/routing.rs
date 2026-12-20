@@ -227,8 +227,7 @@ fn the_table_is_shared_across_threads() {
 }
 
 /// A call for core 1's key, sent to core 0, hops once and names its owner;
-/// the channel then steers the key's calls to core 1, and they stop hopping
-/// (on compio; compio-sim moves no socket between cores yet).
+/// the channel then steers the key's calls to core 1, and they stop hopping.
 #[test]
 fn steered_calls_stop_hopping() {
     rt::test(|| async {
@@ -257,17 +256,6 @@ fn steered_calls_stop_hopping() {
         assert_eq!(first.into_inner().core, 1);
         assert_eq!(hops.0.get(), 1, "the first call hopped");
 
-        if cfg!(compio_sim) {
-            // compio-sim moves no socket between cores yet: a steered
-            // connection is served where it lands, and calls keep working
-            // by the hop.
-            for _ in 0..5 {
-                assert_eq!(ask().await.unwrap().into_inner().core, 1);
-            }
-            channel.shutdown();
-            cores.stop().await;
-            return;
-        }
         // The steered connection opens in the background; until it is up,
         // calls take the ordinary connection and hop.
         rt::timeout(Duration::from_secs(10), async {

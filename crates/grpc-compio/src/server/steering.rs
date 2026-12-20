@@ -14,9 +14,8 @@
 //! Only TCP connections are steered: Unix sockets, in-process connections,
 //! the application's own streams and HTTP/3 are served where they arrive.
 //!
-//! On compio-sim (`compio_sim`) sockets don't move between cores yet: a
-//! CONNECT is answered `200` naming the accepting core, and the
-//! connection's calls hop to their owner as on any other connection.
+//! The same hand-over runs on compio-sim, which moves a simulated socket
+//! between the cores of its process as compio moves a real one.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -33,10 +32,6 @@ use super::shutdown::Watch;
 use crate::routing::steer::{Decision, READ_DEADLINE, Steering, accepted_reply};
 use crate::routing::{Core, CoreId};
 use crate::rt;
-
-/// Whether sockets move to the core a CONNECT names. Not yet on compio-sim,
-/// which serves every connection where it arrives.
-const MOVES_SOCKETS: bool = cfg!(not(compio_sim));
 
 /// Where a steered connection is served.
 pub(super) enum Steered {
@@ -80,8 +75,7 @@ pub(super) async fn steer(mut stream: rt::TcpStream, core: &Core, goaway: &Watch
         }
         Decision::Steer { core: wanted, rest } => {
             let to = CoreId::new(wanted);
-            let movable = wanted < core.count() && (to == me || MOVES_SOCKETS);
-            let serving = if movable { to } else { me };
+            let serving = if wanted < core.count() { to } else { me };
             if let Err(error) = reply(&mut stream, serving).await {
                 tracing::debug!(%error, "connection closed while answering CONNECT");
                 return Steered::Gone;
@@ -152,7 +146,6 @@ async fn reply(stream: &mut rt::TcpStream, serving: CoreId) -> io::Result<()> {
 /// Sends `stream`, answered and with nothing in flight, to core `to`, with
 /// `rest`, what the client sent after the CONNECT head. If `to` takes no
 /// more work, the socket is closed.
-#[cfg(not(compio_sim))]
 async fn hand_over(stream: rt::TcpStream, rest: Bytes, core: &Core, to: CoreId) {
     let socket = match stream.into_std().await {
         Ok(socket) => socket,
@@ -174,17 +167,8 @@ async fn hand_over(stream: rt::TcpStream, rest: Bytes, core: &Core, to: CoreId) 
     }
 }
 
-/// compio-sim moves no socket ([`MOVES_SOCKETS`]), so `steer` never
-/// gets here; if it did, the connection would be closed.
-#[cfg(compio_sim)]
-async fn hand_over(stream: rt::TcpStream, _rest: Bytes, _core: &Core, to: CoreId) {
-    tracing::debug!(core = %to, "connection closed: compio-sim moves no sockets");
-    drop(stream);
-}
-
 /// A connection on its way to another core, out of the runtime so that it
 /// can cross threads.
-#[cfg(not(compio_sim))]
 struct Moving {
     socket: std::net::TcpStream,
     rest: Bytes,
@@ -201,7 +185,6 @@ thread_local! {
 }
 
 /// Runs on core `core`: gives the connection to the server there.
-#[cfg(not(compio_sim))]
 fn arrive(group: usize, core: CoreId, moving: Moving) {
     let Some(receiver) = RECEIVERS.with(|r| r.borrow().get(&(group, core)).cloned()) else {
         tracing::debug!(%core, "steered connection closed: no server serves the core");

@@ -21,21 +21,6 @@ use super::redirect::{Cluster, Msg, assert_from, msg, plain};
 const REFUSED: &[u8] =
     b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
-/// Whether the server moves a steered socket to the core it names. The
-/// compio-sim moves none yet: it answers with the accepting core, and the
-/// connection's calls hop.
-const MOVES_SOCKETS: bool = cfg!(not(compio_sim));
-
-/// The core that serves a connection accepted on `accepting` and steered to
-/// `k`, on a server with `n` cores.
-fn serving(accepting: u32, k: u32, n: u32) -> u32 {
-    if k < n && (MOVES_SOCKETS || k == accepting) {
-        k
-    } else {
-        accepting
-    }
-}
-
 fn accepted(core: u32) -> Vec<u8> {
     format!("HTTP/1.1 200 OK\r\nX-Core-Id: {core}\r\n\r\n").into_bytes()
 }
@@ -120,23 +105,12 @@ fn connect_core_k_is_served_on_core_k() {
         for accepting in 0..n {
             for k in 0..n {
                 let (stream, reply) = steer(cluster.addrs[accepting as usize], k).await;
-                let serving = serving(accepting, k, n);
-                assert_eq!(
-                    reply,
-                    accepted(serving),
-                    "{}",
-                    String::from_utf8_lossy(&reply)
-                );
+                assert_eq!(reply, accepted(k), "{}", String::from_utf8_lossy(&reply));
                 let mut send = h2_on(stream).await;
-                // Steered to its owner: runs there, with no hint. Served
-                // elsewhere (compio-sim), it hops and names its owner.
+                // Steered to its owner: runs there, with no hint.
                 let (text, hint) = where_is(&mut send, placement.key_on(k)).await;
                 assert_from(&text, k);
-                let expected = (serving != k).then_some(k);
-                assert_eq!(
-                    hint, expected,
-                    "a call steered to its owner carries no hint"
-                );
+                assert_eq!(hint, None, "a call steered to its owner carries no hint");
                 // Another core's key on the same connection: hops, and the
                 // response names its owner.
                 let other = (k + 1) % n;
@@ -234,7 +208,7 @@ fn the_wire_specs_go_dialer_works() {
         let mut send = h2_on(stream).await;
         let (text, hint) = where_is(&mut send, HashPlacement::new(n).key_on(k)).await;
         assert_from(&text, k);
-        assert_eq!(hint, (serving(0, k, n) != k).then_some(k));
+        assert_eq!(hint, None);
         cluster.stop().await;
     });
 }
@@ -256,7 +230,6 @@ fn a_server_without_routing_does_not_steer() {
 /// core answers, then finds the core's inbox closed and closes the socket,
 /// which never reaches HTTP/2.
 #[test]
-#[cfg(not(compio_sim))]
 fn steering_to_a_stopped_core_closes_the_connection() {
     rt::test(|| async {
         let mut cluster = Cluster::hashed(3, plain).await;
@@ -475,10 +448,7 @@ mod tls {
                 )
                 .await
                 .unwrap();
-            // Served on core 1, it needs no hint; compio-sim serves it on
-            // core 0, and the call hops.
-            let hinted = reply.metadata().get("compio-owner-core").is_some();
-            assert_eq!(hinted, !super::MOVES_SOCKETS);
+            assert!(reply.metadata().get("compio-owner-core").is_none());
             assert_from(&reply.into_inner().text, k);
             // An ordinary TLS client to the same core: unaffected.
             let plain = Client::new(endpoint(addr).connect_lazy());

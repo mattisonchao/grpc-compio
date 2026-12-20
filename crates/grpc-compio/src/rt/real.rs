@@ -417,7 +417,7 @@ impl TcpStream {
     /// [`SharedFd::take`](compio::driver::SharedFd::take) then waits until
     /// no submitted operation holds the descriptor, so nothing compio
     /// started can touch the socket once it is out.
-    #[cfg(all(feature = "server", not(compio_sim)))]
+    #[cfg(feature = "server")]
     pub(crate) async fn into_std(self) -> io::Result<std::net::TcpStream> {
         use compio::driver::ToSharedFd;
         if !self.replay.is_empty() {
