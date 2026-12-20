@@ -50,8 +50,8 @@ impl fmt::Display for CoreId {
 ///
 /// The cores of one server know each other, so a call that arrived on one
 /// can run on another (see [`Server::route_by`](crate::server::Server::route_by)).
-/// To run the cores yourself (your own threads, or tasks under the
-/// deterministic runtime), make them with [`Core::group`] and give each
+/// To run the cores yourself (your own threads, or tasks on compio-sim),
+/// make them with [`Core::group`] and give each
 /// core's server one.
 ///
 /// Cheap to clone, and `Send + Sync`.

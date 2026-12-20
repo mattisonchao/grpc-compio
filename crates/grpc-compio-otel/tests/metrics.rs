@@ -2,7 +2,7 @@
 //! load-balancing policies and the xDS client with their names, units and
 //! labels, only those enabled, with optional labels only when asked for; and
 //! `OtelChannel` puts the locality a pick names on the attempt metrics.
-//! Runs on compio and under the deterministic runtime.
+//! Runs on compio and on compio-sim.
 
 mod common;
 

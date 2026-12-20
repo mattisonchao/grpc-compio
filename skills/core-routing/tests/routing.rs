@@ -1,7 +1,7 @@
 //! The placement examples end to end: two cores route calls by a `tenant`
 //! header, every call runs on its tenant's core whichever core accepted it,
-//! and the response names that core. Runs on compio and under the
-//! deterministic runtime; the two cores share one thread here, which works
+//! and the response names that core. Runs on compio and on compio-sim;
+//! the two cores share one thread here, which works
 //! the same as one thread each.
 
 use std::cell::RefCell;

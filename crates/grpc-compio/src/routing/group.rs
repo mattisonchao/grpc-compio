@@ -320,7 +320,7 @@ mod tests {
         job();
     }
 
-    #[cfg(not(grpc_compio_sim))]
+    #[cfg(not(compio_sim))]
     #[test]
     fn jobs_run_on_the_thread_draining_the_inbox() {
         let group = CoreGroup::new(2);
