@@ -1,4 +1,4 @@
-//! xDS authority rewriting (gRFC A81), end to end: a route's
+//! xDS         assert_eq!(answering.seen(), ["answering.example"; 20]);uthority rewriting (gRFC A81), end to end: a route's
 //! `auto_host_rewrite` from a trusted server makes each call name the
 //! hostname EDS gives the endpoint it goes to, as the backend sees it.
 //! Runs on compio and under the deterministic runtime.
@@ -209,7 +209,9 @@ fn a_retry_names_the_hostname_of_its_own_endpoint() {
     rt::test(|| async {
         // Round robin over a backend that fails every call and one that
         // answers: each call that tries the failing one first is retried
-        // on the other, and the retry names the other's hostname.
+        // on the other, and the retry names the other's hostname. Round
+        // robin picks only ready endpoints, and the failing one may connect
+        // after the first calls, so make enough calls to reach it.
         let failing = Backend::start(true).await;
         let answering = Backend::start(false).await;
         let s = scenario(
@@ -219,11 +221,12 @@ fn a_retry_names_the_hostname_of_its_own_endpoint() {
                 (answering.addr, "answering.example"),
             ],
         );
-        assert_eq!(answers(&s, true, 4).await, ["answering.example"; 4]);
+        assert_eq!(answers(&s, true, 20).await, ["answering.example"; 20]);
         let tried = failing.seen();
         assert!(!tried.is_empty(), "round robin tried the failing backend");
         assert!(tried.iter().all(|a| a == "failing.example"), "{tried:?}");
-        assert_eq!(answering.seen(), ["answering.example"; 4]);
+        assert!(answering.seen().iter().all(|a| a == "answering.example"));
+        assert!(answering.seen().len() >= 20);
         failing.shutdown().await;
         answering.shutdown().await;
     });
