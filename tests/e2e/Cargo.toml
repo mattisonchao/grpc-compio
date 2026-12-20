@@ -1,0 +1,49 @@
+[package]
+name = "grpc-compio-e2e"
+description = "Multi-process end-to-end tests: real server and client binaries over real sockets (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "e2e-server"
+path = "src/bin/server.rs"
+
+[[bin]]
+name = "e2e-client"
+path = "src/bin/client.rs"
+
+[[bin]]
+name = "e2e-control-plane"
+path = "src/bin/control_plane.rs"
+
+[[test]]
+name = "scenarios"
+path = "tests/scenarios/main.rs"
+
+[dependencies]
+futures-channel.workspace = true
+futures-util.workspace = true
+grpc-compio = { workspace = true, features = ["default", "tls", "http3"] }
+grpc-compio-xds = { workspace = true, features = ["control-plane"] }
+prost.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+grpc-compio-build.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+
+[lints]
+workspace = true
+
+# compio, or the same release with compio-sim's hooks under `--cfg compio_sim`.
+[target.'cfg(not(compio_sim))'.dependencies]
+compio = { workspace = true, features = ["macros"] }
+
+[target.'cfg(compio_sim)'.dependencies]
+compio-dst = { workspace = true, features = ["macros"] }

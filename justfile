@@ -87,6 +87,12 @@ test-default *args:
 test-polling:
     cargo test -p grpc-compio --no-default-features --features client,server,prost,polling
 
+# The multi-process end-to-end scenarios (tests/e2e): real e2e-server,
+# e2e-client and e2e-control-plane processes over real sockets. Linux only;
+# `just test` runs them too.
+e2e *args:
+    cargo test -p grpc-compio-e2e {{args}}
+
 # Build, lint and test with only the client, then with only the server (the
 # test binaries that need both sides are skipped; so are doctests, which
 # often show both).

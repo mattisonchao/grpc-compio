@@ -1,0 +1,47 @@
+// The service the end-to-end scenarios call: one method per call shape, and
+// the server's own counters.
+syntax = "proto3";
+
+package e2e;
+
+service Echo {
+  // Echoes the body.
+  rpc Unary(Msg) returns (Msg);
+  // Sends `count` messages, `interval_ms` apart.
+  rpc ServerStream(StreamRequest) returns (stream Msg);
+  // Counts the messages and their bytes.
+  rpc ClientStream(stream Msg) returns (Summary);
+  // Echoes each message as it comes.
+  rpc Bidi(stream Msg) returns (stream Msg);
+  // The server's counters, summed over its cores.
+  rpc Stats(StatsRequest) returns (StatsReply);
+}
+
+// A message, and where the server ran the call.
+message Msg {
+  bytes body = 1;
+  // The core that ran the handler (the owner core when the call hopped).
+  uint32 core = 2;
+  // The server's --name.
+  string server = 3;
+}
+
+message StreamRequest {
+  uint32 count = 1;
+  uint32 interval_ms = 2;
+  uint32 size = 3;
+}
+
+message Summary {
+  uint32 messages = 1;
+  uint64 bytes = 2;
+}
+
+message StatsRequest {}
+
+message StatsReply {
+  // Calls the server ran.
+  uint64 calls = 1;
+  // Calls an owner core ran for another core (core routing's hop).
+  uint64 hops = 2;
+}
