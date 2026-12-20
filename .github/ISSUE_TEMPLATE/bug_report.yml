@@ -11,7 +11,7 @@ body:
     attributes:
       label: grpc-compio version
       description: The version from Cargo.lock (or the git commit), and the companion crates involved (grpc-compio-xds, -health, ...).
-      placeholder: grpc-compio 0.8.1
+      placeholder: grpc-compio 0.8.2
     validations:
       required: true
   - type: input
