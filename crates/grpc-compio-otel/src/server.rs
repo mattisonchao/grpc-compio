@@ -45,9 +45,11 @@ use crate::attributes::{self, Methods};
 /// | `grpc_compio.server.connection.refused` | counter | `{connection}` |
 /// | `grpc_compio.server.call.queued` | counter | `{call}` |
 /// | `grpc_compio.server.call.shed` | counter | `{call}` |
+/// | `grpc_compio.server.call.over_memory_budget` | counter | `{call}` |
 ///
-/// A shed call is a call like any other in the A66 instruments, with
-/// `grpc.status` `RESOURCE_EXHAUSTED`.
+/// A shed call, and one that failed past the memory budget, is a call like
+/// any other in the A66 instruments, with `grpc.status`
+/// `RESOURCE_EXHAUSTED`.
 ///
 /// Build one per core (it is `!Send`), from a [`Meter`] shared by all
 /// cores:
@@ -77,6 +79,7 @@ struct Instruments {
     refused: Counter<u64>,
     queued: Counter<u64>,
     shed: Counter<u64>,
+    over_budget: Counter<u64>,
     methods: Methods,
 }
 
@@ -133,6 +136,13 @@ impl OtelObserver {
                     .with_description("Calls shed with RESOURCE_EXHAUSTED by overload protection.")
                     .with_unit("{call}")
                     .build(),
+                over_budget: meter
+                    .u64_counter("grpc_compio.server.call.over_memory_budget")
+                    .with_description(
+                        "Calls shed or failed with RESOURCE_EXHAUSTED past their core's memory budget for request messages.",
+                    )
+                    .with_unit("{call}")
+                    .build(),
                 methods: Methods::default(),
             }),
             all_methods: false,
@@ -171,6 +181,7 @@ impl CallObserver for OtelObserver {
             OverloadEvent::ConnectionRefused { .. } => &self.inner.refused,
             OverloadEvent::CallQueued { .. } => &self.inner.queued,
             OverloadEvent::CallShed { .. } => &self.inner.shed,
+            OverloadEvent::CallOverMemoryBudget { .. } => &self.inner.over_budget,
             _ => return,
         };
         counter.add(1, &[]);

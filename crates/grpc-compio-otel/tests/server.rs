@@ -10,7 +10,7 @@ use std::time::Duration;
 use common::*;
 use futures_util::StreamExt;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
-use grpc_compio::server::Server;
+use grpc_compio::server::{LoadShed, Server};
 use grpc_compio::{Code, Request, rt};
 use grpc_compio_otel::OtelObserver;
 
@@ -328,6 +328,28 @@ fn overload_protection_is_counted() {
         assert_eq!(metrics.settle(DURATION, &attrs, 1).await.0, 1);
         c.inner().close();
         other.inner().close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn calls_past_the_memory_budget_are_counted() {
+    rt::test(|| async {
+        let metrics = Metrics::new();
+        // A budget of nothing sheds every call.
+        let shed = LoadShed::new().max_buffered_bytes(0);
+        let server = serve(&metrics, Server::builder().load_shed(shed)).await;
+        let c = client(server.addr);
+        let shed = c
+            .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(shed.code(), Code::ResourceExhausted);
+        let budget = "grpc_compio.server.call.over_memory_budget";
+        assert_eq!(metrics.counter(budget, &[]), 1);
+        assert_eq!(metrics.unit(budget), "{call}");
+        assert_eq!(metrics.counter("grpc_compio.server.call.shed", &[]), 0);
+        c.inner().close();
         server.shutdown().await;
     });
 }
