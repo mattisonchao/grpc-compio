@@ -306,10 +306,18 @@ examples *args:
 # The nightly toolchain fuzzing, Miri and the sanitizers build with.
 nightly_toolchain := api_nightly
 
+# The fuzz targets build for the host: a cargo-fuzz built for musl (as CI's
+# prebuilt one is) would pick musl, where AddressSanitizer can't link.
+fuzz_host := "$(rustc -vV | sed -n 's/^host: //p')"
+
 # Fuzz `target` for `seconds` (needs cargo-fuzz): `just fuzz framing 300`.
 # Crashes land in fuzz/artifacts/<target>/; `just fuzz-list` names the targets.
 fuzz target seconds="60":
-    scripts/dev/with-toolchain.sh "{{nightly_toolchain}}" cargo fuzz run {{target}} -- -max_total_time={{seconds}} -max_len=8192 -rss_limit_mb=2048
+    scripts/dev/with-toolchain.sh "{{nightly_toolchain}}" cargo fuzz run --target "{{fuzz_host}}" {{target}} -- -max_total_time={{seconds}} -max_len=8192 -rss_limit_mb=2048
+
+# Shrink `target`'s corpus to the inputs that each reach new code.
+fuzz-cmin target:
+    scripts/dev/with-toolchain.sh "{{nightly_toolchain}}" cargo fuzz cmin --target "{{fuzz_host}}" {{target}} fuzz/corpus/{{target}}
 
 # List the fuzz targets.
 fuzz-list:
@@ -322,7 +330,7 @@ fuzz-seeds:
     GRPC_COMPIO_FUZZ_SEEDS="$PWD/target/fuzz-seeds" cargo test -p grpc-compio -p grpc-compio-xds --all-features --lib
     for dir in target/fuzz-seeds/*/; do \
         t=$(basename "$dir"); mkdir -p "fuzz/corpus/$t"; \
-        scripts/dev/with-toolchain.sh "{{nightly_toolchain}}" cargo fuzz run "$t" "fuzz/corpus/$t" "$dir" -- -merge=1; \
+        scripts/dev/with-toolchain.sh "{{nightly_toolchain}}" cargo fuzz run --target "{{fuzz_host}}" "$t" "fuzz/corpus/$t" "$dir" -- -merge=1; \
     done
 
 # Miri over the tests of the code that uses `unsafe`: metadata (casts

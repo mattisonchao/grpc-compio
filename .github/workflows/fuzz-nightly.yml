@@ -50,7 +50,7 @@ jobs:
       - run: just fuzz ${{ matrix.target }} ${{ inputs.seconds || '1200' }}
       - name: Minimize the corpus
         if: success()
-        run: cargo +nightly-2026-12-01 fuzz cmin ${{ matrix.target }} fuzz/corpus/${{ matrix.target }}
+        run: just fuzz-cmin ${{ matrix.target }}
       - name: Save the corpus
         if: success()
         uses: actions/cache/save@v6
