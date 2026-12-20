@@ -321,8 +321,9 @@ impl ServerTlsConfig {
 
     /// Logs each connection's TLS secrets to `path`, in the NSS key log
     /// format, as [`use_key_log`](Self::use_key_log) does with
-    /// `SSLKEYLOGFILE`. The file is appended to, and created readable by its
-    /// owner only. Building the config fails with [`Error::Tls`] if it can't
+    /// `SSLKEYLOGFILE`. The file is appended to and kept readable by its
+    /// owner only (on Unix, an existing file open to others is made so).
+    /// Building the config fails with [`Error::Tls`] if it can't
     /// be opened.
     ///
     /// **Security:** anyone who can read the file can decrypt every
@@ -804,8 +805,9 @@ impl ClientTlsConfig {
 
     /// Logs each connection's TLS secrets to `path`, in the NSS key log
     /// format, as [`use_key_log`](Self::use_key_log) does with
-    /// `SSLKEYLOGFILE`. The file is appended to, and created readable by its
-    /// owner only. Building the config fails with [`Error::Tls`] if it can't
+    /// `SSLKEYLOGFILE`. The file is appended to and kept readable by its
+    /// owner only (on Unix, an existing file open to others is made so).
+    /// Building the config fails with [`Error::Tls`] if it can't
     /// be opened.
     ///
     /// **Security:** anyone who can read the file can decrypt every

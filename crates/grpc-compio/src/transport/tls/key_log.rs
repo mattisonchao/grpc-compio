@@ -81,8 +81,10 @@ impl fmt::Debug for KeyLogFile {
 }
 
 impl KeyLogFile {
-    /// Opens `path` for appending, creating it readable by its owner only
-    /// (on Unix): it holds secrets.
+    /// Opens `path` for appending, readable by its owner only (on Unix): it
+    /// holds secrets. A new file is created so; an existing one that group
+    /// or others can read or write (left by curl or a browser, say) is
+    /// made owner-only, and fails to open when that isn't allowed.
     fn open(path: &Path) -> io::Result<KeyLogFile> {
         let mut options = OpenOptions::new();
         options.append(true).create(true);
@@ -91,8 +93,27 @@ impl KeyLogFile {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
+        let file = options.open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = file.metadata()?.permissions().mode();
+            if mode & 0o077 != 0 {
+                file.set_permissions(std::fs::Permissions::from_mode(mode & 0o700))
+                    .map_err(|error| {
+                        io::Error::new(
+                            error.kind(),
+                            format!(
+                                "the file is open to group or others (mode {:o}) and can't \
+                                 be made owner-only: {error}",
+                                mode & 0o777
+                            ),
+                        )
+                    })?;
+            }
+        }
         Ok(KeyLogFile {
-            file: options.open(path)?,
+            file,
             path: path.to_owned(),
         })
     }
@@ -175,6 +196,29 @@ mod tests {
                 "the key log is readable by others: {mode:o}"
             );
         }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A file left readable by others (by curl or a browser, say) is made
+    /// owner-only before secrets go into it.
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_file_readable_by_others_is_made_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!(
+            "grpc-compio-key-log-existing-{}",
+            std::process::id()
+        ));
+        std::fs::write(&path, "OLD 00 00\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let log = KeyLogTo::Path(path.clone()).open().unwrap().unwrap();
+        log.log("A", &[1], &[2]);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "mode {mode:o}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "OLD 00 00\nA 01 02\n"
+        );
         let _ = std::fs::remove_file(&path);
     }
 }
