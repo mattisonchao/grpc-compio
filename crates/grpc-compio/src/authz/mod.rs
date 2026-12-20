@@ -24,6 +24,8 @@
 
 mod audit;
 mod check;
+#[cfg(test)]
+mod check_tests;
 #[cfg(feature = "tls")]
 pub(crate) mod names;
 mod policy;

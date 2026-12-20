@@ -279,4 +279,44 @@ mod tests {
         assert!(out.starts_with("#0c81c8616161"), "{out}");
         assert_eq!(out.len(), 1 + 2 * (3 + 200));
     }
+
+    /// Every attribute type with an RFC 2253 short name is written by it.
+    #[test]
+    fn every_short_name_is_used() {
+        let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.distinguished_name = rcgen::DistinguishedName::new();
+        let dn = &mut params.distinguished_name;
+        dn.push(DnType::CountryName, "US");
+        dn.push(DnType::StateOrProvinceName, "CA");
+        dn.push(DnType::LocalityName, "SF");
+        dn.push(DnType::OrganizationalUnitName, "eng");
+        for (oid, value) in [
+            (vec![2, 5, 4, 9], "main st"),
+            (vec![0, 9, 2342, 19200300, 100, 1, 25], "example"),
+            (vec![0, 9, 2342, 19200300, 100, 1, 1], "u1"),
+        ] {
+            dn.push(
+                DnType::CustomDnType(oid),
+                DnValue::Utf8String(value.to_owned()),
+            );
+        }
+        assert_eq!(
+            of(&der(params)).unwrap(),
+            ["UID=u1,DC=example,STREET=main st,OU=eng,L=SF,ST=CA,C=US"]
+        );
+    }
+
+    /// The values of a multi-valued RDN are joined with `+`.
+    #[test]
+    fn multi_valued_rdns_join_with_plus() {
+        // Name ::= SEQUENCE { SET { CN=a, O=b } }, built by hand: rcgen
+        // writes one value per RDN.
+        let cn = [0x30, 0x08, 0x06, 0x03, 0x55, 0x04, 0x03, 0x0c, 0x01, b'a'];
+        let o = [0x30, 0x08, 0x06, 0x03, 0x55, 0x04, 0x0a, 0x0c, 0x01, b'b'];
+        let mut der = vec![0x30, 0x16, 0x31, 0x14];
+        der.extend_from_slice(&cn);
+        der.extend_from_slice(&o);
+        let (_, name) = X509Name::from_der(&der).unwrap();
+        assert_eq!(rfc2253(&name), "CN=a+O=b");
+    }
 }

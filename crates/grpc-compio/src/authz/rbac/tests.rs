@@ -355,3 +355,37 @@ fn only_named_authenticated_principals_need_the_certificate() {
         .needs_principals()
     );
 }
+
+/// Each matcher kind describes itself, with the case rule when it has one.
+#[test]
+fn string_matchers_debug() {
+    let cases = [
+        (StringMatch::exact("a"), "exact \"a\""),
+        (
+            StringMatch::prefix("a").ignore_case(true),
+            "prefix \"a\" (any case)",
+        ),
+        (StringMatch::suffix("a"), "suffix \"a\""),
+        (StringMatch::contains("a"), "contains \"a\""),
+        (StringMatch::present(), "present"),
+        (StringMatch::custom(|_| true), "custom"),
+    ];
+    for (matcher, debug) in cases {
+        assert_eq!(format!("{matcher:?}"), debug);
+    }
+}
+
+/// A rule keeps its name.
+#[test]
+fn rule_names() {
+    assert_eq!(Rule::new("allow-get").name(), "allow-get");
+}
+
+/// Without an authority in the URI, `:authority` is read from `host`.
+#[test]
+fn authority_falls_back_to_the_host_header() {
+    let mut call = Call::new().header("host", "fallback.example.com");
+    call.authority = None;
+    let matcher = HeaderMatch::value(":authority", StringMatch::exact("fallback.example.com"));
+    assert!(matcher.matches(&call.facts()));
+}

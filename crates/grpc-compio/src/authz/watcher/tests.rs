@@ -223,3 +223,31 @@ fn a_core_checking_a_call_takes_over_from_a_stopped_task() {
         remove(&path);
     });
 }
+
+/// `Debug` names the file and the refresh interval.
+#[test]
+fn debug_names_the_file_and_interval() {
+    let path = file("debug", &policy("v1"));
+    let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
+    let debug = format!("{watcher:?}");
+    assert!(debug.contains("PolicyFileWatcher"), "{debug}");
+    assert!(debug.contains("refresh_interval: 400ms"), "{debug}");
+    remove(&path);
+}
+
+/// A logged reload takes a new policy and keeps the last good one when the
+/// file breaks, with the log enabled.
+#[test]
+fn logged_reloads_take_good_policies_and_keep_the_last_one() {
+    let path = file("logged", &policy("v1"));
+    let watcher = PolicyFileWatcher::new(&path, INTERVAL).unwrap();
+    tracing::subscriber::with_default(crate::authz::check_tests::Everything, || {
+        write(&path, policy("v2"));
+        watcher.shared.reload_and_log();
+        assert_eq!(watcher.policy().name(), "v2");
+        write(&path, "{ not json");
+        watcher.shared.reload_and_log();
+        assert_eq!(watcher.policy().name(), "v2");
+    });
+    remove(&path);
+}
