@@ -90,10 +90,10 @@ impl ClusterManager {
         let (mut ready, mut connecting, mut idle) = (false, false, false);
         for name in self.children.names() {
             if !self.children.is_active(name) {
-                continue;
+                continue; // coverage: unreachable (the cluster manager removes children, never deactivates them)
             }
             let Some(s) = self.children.state(name) else {
-                continue;
+                continue; // coverage: unreachable (every listed child has a state)
             };
             match s.state {
                 SubchannelState::Ready => ready = true,

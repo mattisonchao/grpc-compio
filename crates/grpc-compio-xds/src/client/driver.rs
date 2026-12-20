@@ -153,7 +153,7 @@ pub(super) async fn run_driver(
                     *reply.value.borrow_mut() = Some(state.dump());
                     if let Some(w) = reply.waker.borrow_mut().take() {
                         w.wake();
-                    }
+                    } // coverage: unreachable (the dump caller has polled, so parked its waker, before the driver runs the dump)
                 }
             }
         }
@@ -177,7 +177,7 @@ pub(super) async fn run_driver(
                 Action::Send { server, request } => {
                     if let Some((q, _)) = &streams[server] {
                         q.push(*request);
-                    }
+                    } // coverage: unreachable (a Send always follows the StartStream of its server)
                 }
                 Action::Notify { watcher, event } => {
                     let slot = shared.watchers.borrow().get(&watcher).cloned();

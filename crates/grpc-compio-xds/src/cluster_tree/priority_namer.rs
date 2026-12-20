@@ -33,7 +33,7 @@ impl PriorityNamer {
                 *n += 1;
                 if !used.contains(&name) && !self.previous.contains_key(&name) {
                     break name;
-                }
+                } // coverage: unreachable (names come from a counter that only goes up, so the first is free)
             },
         };
         used.insert(name.clone());

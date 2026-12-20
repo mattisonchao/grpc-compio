@@ -86,6 +86,6 @@ impl Drop for ClusterSubscription {
                 counts.remove(&self.cluster);
                 self.shared.mark_changed();
             }
-        }
+        } // coverage: unreachable (a live subscription always holds a count)
     }
 }

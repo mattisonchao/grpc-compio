@@ -93,7 +93,7 @@ impl ConfigSelector for XdsConfigSelector {
         config.retry_policy = route.retry_policy.as_ref().and_then(retry);
         if let Some(cluster) = route.cluster_ref {
             config.filters.push(Rc::new(HoldCluster(cluster)));
-        }
+        } // coverage: unreachable (the route table makes a token for every child)
         for (name, filter) in route.filters {
             if let HttpFilterConfig::StatefulSession(Some(cookie)) = &filter
                 && let Some(cluster) = route.child.strip_prefix(CLUSTER_PREFIX)

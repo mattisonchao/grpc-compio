@@ -117,7 +117,7 @@ async fn run(mut state: LrsState, channel: Channel, loads: Rc<LoadStore>) {
                 Action::Send(r) => {
                     if let Some(q) = &requests {
                         q.push(*r);
-                    }
+                    } // coverage: unreachable (the StartStream that sets the queue comes before any Send)
                 }
                 Action::ResetLoads => {
                     loads.take();

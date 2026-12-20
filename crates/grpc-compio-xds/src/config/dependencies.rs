@@ -191,7 +191,7 @@ impl Dependencies {
                 ResourceType::ClusterLoadAssignment => {
                     self.endpoints.remove(&k.name);
                 }
-                _ => {}
+                _ => {} // coverage: unreachable (the listener is always wanted, so never unwatched)
             }
         }
         self.watching = want;

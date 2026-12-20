@@ -366,10 +366,10 @@ impl AdsState {
             return;
         };
         let Some(state) = self.types.get_mut(&ty) else {
-            return;
+            return; // coverage: unreachable (a watcher's type entry is never removed)
         };
         let Some(entry) = state.resources.get_mut(&name) else {
-            return;
+            return; // coverage: unreachable (a resource goes only with its last watcher, whose id is already gone)
         };
         entry.watchers.retain(|w| *w != id);
         if entry.watchers.is_empty() {
@@ -404,7 +404,7 @@ impl AdsState {
                 return;
             }
             *connected = true;
-        }
+        } // coverage: unreachable (mark_connected runs only for a server with an open stream)
         if server == self.active {
             self.start_timers(now);
         }
@@ -434,7 +434,7 @@ impl AdsState {
         self.mark_connected(server, now);
         if let StreamState::Open { got_response, .. } = &mut self.servers[server].stream {
             *got_response = true;
-        }
+        } // coverage: unreachable (responses come only on an open stream)
         self.servers[server].backoff_next = self.config.backoff.initial;
         self.servers[server].last_error = None;
         self.set_healthy(server, true);
@@ -710,7 +710,7 @@ impl AdsState {
             self.active = server + 1;
             if matches!(self.servers[self.active].stream, StreamState::Idle) {
                 self.start_stream(self.active, now);
-            }
+            } // coverage: unreachable (servers after the active one are always idle)
         }
     }
 

@@ -223,7 +223,7 @@ impl XdsResolver {
                     None => continue,
                 }
             } else {
-                continue;
+                continue; // coverage: unreachable (every child name has the cluster or the plugin prefix)
             };
             self.cache.insert(child.clone(), entry);
         }
