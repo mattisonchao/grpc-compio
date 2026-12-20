@@ -209,6 +209,7 @@ fn ctx() -> DecodeContext {
         trusted_xds_server: false,
         experiments: crate::resource::experiments::Experiments::all(),
         ignore_sni: false,
+        allowed_grpc_services: Default::default(),
     }
 }
 

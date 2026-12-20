@@ -20,6 +20,7 @@ pub mod endpoint;
 mod error;
 pub(crate) mod experiments;
 pub mod filter;
+pub(crate) mod grpc_service;
 pub mod listener;
 mod macros;
 pub mod matcher;
