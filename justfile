@@ -4,7 +4,9 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # Simulated runs: compio-sim simulates compio itself, with a seeded
-# scheduler, virtual time, and simulated machines, networks and disks.
+# scheduler, virtual time, and simulated machines, networks and disks. Under
+# `--cfg compio_sim`, compio is the compio-dst crates: the same release with
+# the hooks compio-sim needs.
 sim_flags := "--cfg compio_sim"
 # Simulated runs build every optional feature.
 sim_features := "grpc-compio/tls,grpc-compio/tls-webpki-roots,grpc-compio/gzip,grpc-compio/deflate,grpc-compio/zstd,grpc-compio/http3"

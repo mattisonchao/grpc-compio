@@ -18,7 +18,7 @@ All tasks run through [`just`](https://github.com/casey/just); `just` lists them
 | `just module-files` | Checks that `lib.rs` and `mod.rs` files hold declarations only (part of `just check`; see [Style](#style)) |
 | `just release-check` | A release, locally: the full check, interop and packaging. CI runs the deep simulator run (1024 seeds, `just sim-shard`) on every push to main or a release branch, and a release publishes only a commit whose CI passed |
 
-Use the recipes rather than raw cargo commands: the simulator needs both `RUSTFLAGS` and `RUSTDOCFLAGS` set, which the recipes do.
+Use the recipes rather than raw cargo commands: the simulator needs `RUSTFLAGS` and `RUSTDOCFLAGS` set to `--cfg compio_sim`, which the recipes do. Under that cfg the manifests take compio from the `compio-dst` crates (compio with the hooks compio-sim needs) instead of `compio`; the code is the same.
 
 ## Code
 

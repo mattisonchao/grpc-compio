@@ -39,7 +39,7 @@ just sim-test 1000             # 1000 seeds
 just sim-replay 10 keepalive   # seed 10, tests matching "keepalive"
 ```
 
-The recipes set `RUSTFLAGS` and `RUSTDOCFLAGS` to `--cfg compio_sim` and build into `target/sim`, so simulated builds don't evict normal ones.
+The recipes set `RUSTFLAGS` and `RUSTDOCFLAGS` to `--cfg compio_sim` and build into `target/sim`, so simulated builds don't evict normal ones. Under that cfg each manifest takes compio from the `compio-dst` crates: compio 0.19.2 with the hooks compio-sim needs, under the same library names (`compio`, `compio_io`), so the code doesn't change. Normal builds use compio itself.
 
 ## Testing your own service
 
@@ -67,7 +67,7 @@ fn says_hello() {
 }
 ```
 
-Run it with `RUSTFLAGS="--cfg compio_sim" cargo test`. Your crate must use the compio that compio-sim pins (grpc-compio's workspace does), and should declare the cfg with `[lints.rust] unexpected_cfgs = { level = "warn", check-cfg = ["cfg(compio_sim)"] }`. Tips:
+Run it with `RUSTFLAGS="--cfg compio_sim" cargo test`. Your crate must build on the compio that compio-sim runs: take `compio` under `[target.'cfg(not(compio_sim))'.dependencies]` and `compio-dst` (same version, `-dst.1`) under `[target.'cfg(compio_sim)'.dependencies]`, as grpc-compio's manifests do, with `compio-sim` as a dev-dependency there. It should declare the cfg with `[lints.rust] unexpected_cfgs = { level = "warn", check-cfg = ["cfg(compio_sim)"] }`. Tips:
 
 - Make sockets and files through compio or `grpc_compio::rt`. `std::net`, `socket2` and `std::fs` reach the real machine; under the cfg, `Listener::bind` skips `ListenerOptions::configure`, and an HTTP/3 server takes a compio socket through `serve_http3_with_compio_socket` (or binds its own with `serve_http3_with_shutdown`) rather than a std one through `serve_http3_with_socket`. Files that belong to the host (certificates, bootstrap files, key and binary logs) go through `rt::on_the_real_disk`, which runs them outside the simulation.
 - compio-sim runs no OS threads. Run per-core work on the cores of a simulated process (`compio_sim::process::Builder::new(name).cores(n)` and `process::spawn_on_core`). Run a thread that must stay through `compio_sim::outside_simulation`, and join it there. For per-core servers, call `PerCoreServer::start` (not `serve_per_core`) inside such a process, and `wait` (not `join`).

@@ -31,7 +31,7 @@ Keep `prost` while generated code uses the default `ProstCodec` (`grpc-compio-bu
 
 ### The simulator
 
-`--cfg compio_sim` is a compiler flag, not a cargo feature: set it with `RUSTFLAGS` (and `RUSTDOCFLAGS`) to run on compio-sim. See [testing](../testing/SKILL.md).
+`--cfg compio_sim` is a compiler flag, not a cargo feature: set it with `RUSTFLAGS` (and `RUSTDOCFLAGS`) to run on compio-sim. It also switches compio to the `compio-dst` crates. See [testing](../testing/SKILL.md).
 
 ## Other crates
 
