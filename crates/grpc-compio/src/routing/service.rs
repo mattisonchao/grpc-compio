@@ -21,20 +21,14 @@ use std::sync::Arc;
 #[cfg(feature = "server")]
 use std::task::{Context, Poll};
 
-#[cfg(feature = "client")]
-use bytes::Buf;
 use bytes::Bytes;
 #[cfg(feature = "server")]
 use bytes::{BufMut, BytesMut};
 #[cfg(feature = "server")]
 use http::{HeaderMap, HeaderValue, Response};
 
-#[cfg(feature = "client")]
-use super::bucket::BucketTable;
 #[cfg(feature = "server")]
 use super::group::CoreGroup;
-#[cfg(feature = "client")]
-use super::placement::HashPlacement;
 #[cfg(feature = "server")]
 use super::placement::Placement;
 use super::placement::{CoreId, PlacementSpec};
@@ -101,68 +95,6 @@ impl Report {
         put_field(&mut out, 5, self.version);
         out.freeze()
     }
-
-    /// Decodes and checks a report.
-    #[cfg(feature = "client")]
-    pub(crate) fn decode(mut buf: Bytes) -> Result<Report, String> {
-        let (mut cores, mut core, mut kind, mut version) = (0u64, 0u64, 0u64, 0u64);
-        let mut ports = Vec::new();
-        let mut owners = Vec::new();
-        while buf.has_remaining() {
-            let key = get_varint(&mut buf)?;
-            let (field, wire) = (key >> 3, key & 7);
-            match (field, wire) {
-                (1, 0) => cores = get_varint(&mut buf)?,
-                (2, 0) => core = get_varint(&mut buf)?,
-                (4, 0) => kind = get_varint(&mut buf)?,
-                (5, 0) => version = get_varint(&mut buf)?,
-                (3, 0) => ports.push(get_varint(&mut buf)?),
-                (6, 0) => owners.push(get_varint(&mut buf)?),
-                (3, 2) => get_packed(&mut buf, &mut ports)?,
-                (6, 2) => get_packed(&mut buf, &mut owners)?,
-                (_, wire) => skip(&mut buf, wire)?,
-            }
-        }
-        let cores = u32::try_from(cores).map_err(|_| "too many cores")?;
-        if cores == 0 {
-            return Err("the placement has no cores".into());
-        }
-        let core = u32::try_from(core).ok().filter(|&c| c < cores);
-        let core = core.ok_or("the answering core is out of range")?;
-        let ports = ports
-            .into_iter()
-            .take(cores as usize)
-            .map(|p| u16::try_from(p).ok().filter(|&p| p != 0))
-            .collect();
-        let spec = match kind {
-            KIND_HASH => Some(PlacementSpec::Hash(HashPlacement::new(cores))),
-            KIND_BUCKETS => {
-                let owners: Vec<CoreId> = owners
-                    .into_iter()
-                    .map(|c| {
-                        u32::try_from(c)
-                            .ok()
-                            .filter(|&c| c < cores)
-                            .map(CoreId::new)
-                            .ok_or("a bucket's core is out of range")
-                    })
-                    .collect::<Result<_, _>>()?;
-                if owners.len() < cores as usize || u32::try_from(owners.len()).is_err() {
-                    return Err("too few or too many buckets".into());
-                }
-                let table = BucketTable::from_owners(cores, version, owners);
-                Some(PlacementSpec::Buckets(Arc::new(table)))
-            }
-            _ => None,
-        };
-        Ok(Report {
-            core: CoreId::new(core),
-            ports,
-            spec,
-            cores,
-            version,
-        })
-    }
 }
 
 #[cfg(feature = "server")]
@@ -195,68 +127,10 @@ fn put_packed(out: &mut BytesMut, field: u64, values: impl Iterator<Item = u64> 
     }
 }
 
-#[cfg(feature = "client")]
-fn get_varint(buf: &mut Bytes) -> Result<u64, String> {
-    let mut v = 0u64;
-    for shift in (0..64).step_by(7) {
-        if !buf.has_remaining() {
-            return Err("a varint is cut short".into());
-        }
-        let b = buf.get_u8();
-        v |= u64::from(b & 0x7f) << shift;
-        if b & 0x80 == 0 {
-            return Ok(v);
-        }
-    }
-    Err("a varint is too long".into())
-}
-
-#[cfg(feature = "client")]
-fn get_len(buf: &mut Bytes) -> Result<Bytes, String> {
-    let len = usize::try_from(get_varint(buf)?).map_err(|_| "a field is too long")?;
-    if len > buf.remaining() {
-        return Err("a field is cut short".into());
-    }
-    Ok(buf.split_to(len))
-}
-
-#[cfg(feature = "client")]
-fn get_packed(buf: &mut Bytes, out: &mut Vec<u64>) -> Result<(), String> {
-    let mut body = get_len(buf)?;
-    while body.has_remaining() {
-        out.push(get_varint(&mut body)?);
-    }
-    Ok(())
-}
-
-#[cfg(feature = "client")]
-fn skip(buf: &mut Bytes, wire: u64) -> Result<(), String> {
-    let n = match wire {
-        0 => return get_varint(buf).map(drop),
-        1 => 8,
-        2 => return get_len(buf).map(drop),
-        5 => 4,
-        _ => return Err(format!("unknown wire type {wire}")),
-    };
-    if buf.remaining() < n {
-        return Err("a field is cut short".into());
-    }
-    buf.advance(n);
-    Ok(())
-}
-
 /// The stamp of a placement: `<cores>.<version>`.
 #[cfg(feature = "server")]
 pub(crate) fn stamp(cores: u32, version: u64) -> HeaderValue {
     HeaderValue::try_from(format!("{cores}.{version}")).expect("digits and a dot")
-}
-
-/// Reads a stamp.
-#[cfg(feature = "client")]
-pub(crate) fn parse_stamp(value: &[u8]) -> Option<(u32, u64)> {
-    let text = std::str::from_utf8(value).ok()?;
-    let (cores, version) = text.split_once('.')?;
-    Some((cores.parse().ok()?, version.parse().ok()?))
 }
 
 /// Answers `grpc_compio.v1.Placement/Get` for one core of a group.
@@ -348,88 +222,5 @@ impl<S: ServerStream> ServerStream for Stamped<S> {
     fn send_trailers(&mut self, mut trailers: HeaderMap) -> Result<(), StreamGone> {
         trailers.insert(STAMP, self.stamp.clone());
         self.inner.send_trailers(trailers)
-    }
-}
-
-#[cfg(all(test, feature = "client", feature = "server"))]
-mod tests {
-    use super::*;
-    use crate::routing::BucketPlacement;
-
-    #[test]
-    fn hash_report_round_trips() {
-        let report = Report {
-            core: CoreId::new(2),
-            ports: vec![Some(7000), None, Some(7002), Some(65535)],
-            spec: Some(PlacementSpec::Hash(HashPlacement::new(4))),
-            cores: 4,
-            version: 0,
-        };
-        assert_eq!(Report::decode(report.encode()).unwrap(), report);
-    }
-
-    #[test]
-    fn bucket_report_round_trips() {
-        let placement = BucketPlacement::new(3, 64);
-        placement.reassign([(5, CoreId::new(2)), (6, CoreId::new(0))]);
-        let report = Report {
-            core: CoreId::new(0),
-            ports: vec![None, None, None],
-            spec: placement.spec(),
-            cores: 3,
-            version: 1,
-        };
-        let decoded = Report::decode(report.encode()).unwrap();
-        assert_eq!(decoded, report);
-        let spec = decoded.spec.unwrap();
-        for key in 0..1000 {
-            assert_eq!(spec.core(key), placement.core(key));
-        }
-    }
-
-    #[test]
-    fn custom_placement_has_no_spec() {
-        let report = Report {
-            core: CoreId::new(0),
-            ports: vec![Some(1)],
-            spec: None,
-            cores: 1,
-            version: 9,
-        };
-        assert_eq!(Report::decode(report.encode()).unwrap(), report);
-    }
-
-    #[test]
-    fn bad_reports_are_refused() {
-        // No cores.
-        assert!(Report::decode(Bytes::new()).is_err());
-        // The answering core out of range: cores = 2, core = 5.
-        assert!(Report::decode(Bytes::from_static(&[0x08, 2, 0x10, 5])).is_err());
-        // A bucket owner out of range: cores = 1, kind = buckets, owners [3].
-        let bad = Bytes::from_static(&[0x08, 1, 0x20, 2, 0x32, 1, 3]);
-        assert!(Report::decode(bad).is_err());
-        // Cut short.
-        assert!(Report::decode(Bytes::from_static(&[0x08])).is_err());
-        assert!(Report::decode(Bytes::from_static(&[0x1a, 9, 1])).is_err());
-    }
-
-    #[test]
-    fn unknown_fields_are_skipped() {
-        // cores = 1, then field 15 (varint), field 16 (bytes), field 17 (fixed32).
-        let buf = Bytes::from_static(&[
-            0x08, 1, 0x78, 0x7f, 0x82, 0x01, 2, 0xaa, 0xbb, 0x8d, 0x01, 1, 2, 3, 4,
-        ]);
-        let report = Report::decode(buf).unwrap();
-        assert_eq!(report.cores, 1);
-        assert_eq!(report.ports, Vec::<Option<u16>>::new());
-    }
-
-    #[test]
-    fn stamps_round_trip() {
-        let s = stamp(16, 42);
-        assert_eq!(s, "16.42");
-        assert_eq!(parse_stamp(s.as_bytes()), Some((16, 42)));
-        assert_eq!(parse_stamp(b"16"), None);
-        assert_eq!(parse_stamp(b"x.1"), None);
     }
 }

@@ -140,26 +140,6 @@ impl Endpoint {
         Ok(Self::with_target(uri, Target::Tcp))
     }
 
-    /// This endpoint on another port of the same host, with the same
-    /// settings. `None` for an endpoint that isn't dialed over TCP.
-    pub(crate) fn with_port(&self, port: u16) -> Option<Endpoint> {
-        if !matches!(self.target, Target::Tcp) {
-            return None;
-        }
-        // `host` keeps the brackets of an IPv6 address.
-        let host = self.uri.host()?;
-        let mut parts = self.uri.clone().into_parts();
-        // Calls keep naming the server as before: the port is where they
-        // go, not who they are for.
-        let authority = self.authority.clone().or_else(|| parts.authority.clone());
-        parts.authority = Some(format!("{host}:{port}").parse().ok()?);
-        Some(Endpoint {
-            uri: Uri::from_parts(parts).ok()?,
-            authority,
-            ..self.clone()
-        })
-    }
-
     fn with_target(uri: Uri, target: Target) -> Self {
         Endpoint {
             uri,
@@ -1042,7 +1022,9 @@ impl Endpoint {
 
     /// Runs each subchannel's connections as a group (least loaded first,
     /// growing when busy, extras closing when idle): for a core-aware
-    /// channel's core ports.
+    /// channel's connections steered to one core.
+    // Unused until steered connections land.
+    #[allow(dead_code)]
     pub(crate) fn connection_group(mut self, on: bool) -> Self {
         self.connection_group = on;
         self

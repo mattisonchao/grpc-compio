@@ -407,13 +407,8 @@ impl ClientStream {
         call.poll_message(cx)
     }
 
-    /// The one message of a response that isn't a stream: a response with
-    /// none, or more than one, fails `Internal`.
-    pub(crate) async fn single_message(&self) -> Result<Bytes, Status> {
-        self.single_message_with(Ok).await
-    }
-
-    /// As [`single_message`](Self::single_message), with `decode` run on the
+    /// The one message of a response that isn't a stream (a response with
+    /// none, or more than one, fails `Internal`), with `decode` run on the
     /// message as soon as it arrives: one that fails to decode fails the
     /// call at once and resets the stream (RST_STREAM with CANCEL), as
     /// grpc-go's and tonic's clients do, without waiting for the end of

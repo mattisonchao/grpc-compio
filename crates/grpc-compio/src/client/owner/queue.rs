@@ -39,6 +39,15 @@ impl<C> Queue<C> {
         out.extend(items.drain(..));
         Poll::Ready(())
     }
+
+    /// Hands every queued command to `take`, in order, without waiting.
+    /// `take` must not push to this queue.
+    pub(crate) fn drain_with(&self, mut take: impl FnMut(C)) {
+        let mut items = self.items.borrow_mut();
+        for command in items.drain(..) {
+            take(command);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -71,5 +80,19 @@ mod tests {
         assert!(queue.poll_drain(&mut cx, &mut out).is_ready());
         assert_eq!(out, [1, 2]);
         assert!(queue.poll_drain(&mut cx, &mut out).is_pending());
+    }
+
+    #[test]
+    fn drains_without_waiting() {
+        let queue = Queue::default();
+        let mut out = Vec::new();
+        queue.drain_with(|c| out.push(c));
+        assert!(out.is_empty());
+        queue.push(1);
+        queue.push(2);
+        queue.drain_with(|c| out.push(c));
+        assert_eq!(out, [1, 2]);
+        queue.drain_with(|c| out.push(c));
+        assert_eq!(out, [1, 2]);
     }
 }

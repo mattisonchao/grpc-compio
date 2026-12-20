@@ -17,12 +17,12 @@ mod channel;
 mod config_selector;
 mod connector;
 mod core_aware;
-mod core_map;
 mod dial;
 mod endpoint;
 mod grpc;
 mod handle;
 mod health_check;
+mod hints;
 mod http2;
 #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
 mod http3;

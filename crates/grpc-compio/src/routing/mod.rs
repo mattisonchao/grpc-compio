@@ -22,6 +22,7 @@ mod bucket;
 mod group;
 mod placement;
 mod route;
+#[cfg(feature = "server")]
 pub(crate) mod service;
 mod steer;
 
