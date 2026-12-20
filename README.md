@@ -69,6 +69,7 @@ Linux only:
 | ✅ | xDS, fault injection, RLS | [A27], [A28], [A36], [A57], [A81], [A33] | grpc-compio-xds, grpc-compio-fault, grpc-compio-rls |
 | ✅ | grpclb, with balancers from DNS SRV records | [A26], [A5] | grpc-compio-grpclb, grpc-compio |
 | ✅ | HTTP/3 over QUIC | [G2] | grpc-compio |
+| ✅ | grpc-web for browsers, over HTTP/1.1 and HTTP/2, with CORS | — | grpc-compio-web |
 | ✅ | Interceptors, overload protection, custom transports | — | grpc-compio |
 | ⭐ | Core routing (server and client) | — | grpc-compio |
 
@@ -119,7 +120,7 @@ prost = "0.14"
 grpc-compio-build = "0.8"
 ```
 
-Optional features of `grpc-compio`: `tls` (rustls), `tls-webpki-roots` (bundled Mozilla roots; implies `tls`), `gzip`, `deflate` and `zstd` (compression), and `http3` (HTTP/3 over QUIC; implies `tls`). Each is off by default, so builds compile only what you use. `client` and `server` are on by default; to build one side only, set `default-features = false` and list `client` or `server` with `prost`, `io-uring` and `polling`. See [cargo features](skills/reference/cargo-features.md).
+Optional features of `grpc-compio`: `tls` (rustls), `tls-webpki-roots` (bundled Mozilla roots; implies `tls`), `gzip`, `deflate` and `zstd` (compression), `http3` (HTTP/3 over QUIC; implies `tls`), and `http1` (HTTP/1.1 for requests an `HttpAdapter` translates, such as grpc-web). Each is off by default, so builds compile only what you use. `client` and `server` are on by default; to build one side only, set `default-features = false` and list `client` or `server` with `prost`, `io-uring` and `polling`. See [cargo features](skills/reference/cargo-features.md).
 
 Next: [getting started](skills/getting-started/SKILL.md) builds a server and a client, and every [skill](skills/README.md) comes with runnable code.
 

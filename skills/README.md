@@ -27,6 +27,7 @@ Each skill is a folder with a `SKILL.md`: a short guide for one task, readable h
 | [credentials-and-authorization](credentials-and-authorization/SKILL.md) | Send call and channel credentials, reload certificates, check server names, and authorize calls with RBAC policies |
 | [compression](compression/SKILL.md) | Compress messages with gzip, deflate or zstd |
 | [transports](transports/SKILL.md) | Use TCP, Unix domain sockets, the in-process transport, your own byte streams (connectors, incoming streams, handed-over sockets) or HTTP/3 (the custom-transport example) |
+| [grpc-web](grpc-web/SKILL.md) | Serve browsers with grpc-web over HTTP/1.1 or HTTP/2, with CORS (grpc-compio-web) |
 | [tracing](tracing/SKILL.md) | Follow calls and connections in `tracing` spans |
 | [observability](observability/SKILL.md) | Export OpenTelemetry metrics, inspect live state with channelz, log calls (binary and structured logs), and report backend load with ORCA |
 | [client-metrics](client-metrics/SKILL.md) | Record per-call client metrics by wrapping a channel (go-grpc-prometheus's grpc_client_* names in the example) |
