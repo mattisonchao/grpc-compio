@@ -1175,3 +1175,73 @@ fn disconnect_labels() {
     );
     assert_eq!(Disconnect::of_io(ErrorKind::BrokenPipe), Disconnect::Socket);
 }
+
+/// Reports about connections that aren't up (still dialing, already up,
+/// or unknown) change nothing.
+#[test]
+fn reports_about_connections_that_arent_up_are_ignored() {
+    let mut h = H::new(config());
+    assert_eq!(h.ev(Event::Connect), ["dial 1", "state connecting"]);
+    assert_eq!(h.sc.load(1), None, "still dialing");
+    assert!(h.limit(1, 5).is_empty());
+    assert!(h.fail(9, "stray").is_empty());
+    assert!(
+        h.ev(Event::Load {
+            conn: 9,
+            streams: 1
+        })
+        .is_empty()
+    );
+    assert_eq!(h.done(1), ["publish", "state ready"]);
+    assert!(h.done(1).is_empty(), "already up");
+    assert_eq!(h.sc.load(1), Some((0, u32::MAX)));
+}
+
+/// A call that wants a stream on an idle subchannel connects it.
+#[test]
+fn a_wanted_stream_connects_an_idle_subchannel() {
+    let mut h = H::new(scaling(2));
+    assert_eq!(h.ev(Event::StreamWanted), ["dial 1", "state connecting"]);
+}
+
+/// A connection already draining when the channel closes or drops the
+/// subchannel closes like the others, and changes no snapshot again.
+#[test]
+fn closing_or_draining_a_draining_connection() {
+    for last in [
+        Event::CloseAll {
+            status: Status::cancelled("closed"),
+        },
+        Event::Drain,
+    ] {
+        let mut h = H::ready(config());
+        h.open(1);
+        h.ev(Event::GoAway {
+            conn: 1,
+            too_many_pings: false,
+        });
+        let closing = matches!(last, Event::CloseAll { .. });
+        let out = h.ev(last);
+        if closing {
+            assert_eq!(out, ["close 1: Cancelled closed"]);
+        } else {
+            assert!(!out.iter().any(|a| a == "publish"), "{out:?}");
+        }
+    }
+}
+
+/// A dial that fails while the only other connection drains leaves the
+/// subchannel idle, not failed: the next call dials again.
+#[test]
+fn a_failed_dial_beside_a_draining_connection() {
+    let mut h = H::ready(scaling(2));
+    h.open(1);
+    h.ev(Event::GoAway {
+        conn: 1,
+        too_many_pings: false,
+    });
+    let out = h.ev(Event::StreamWanted);
+    assert_eq!(out, ["dial 2", "state connecting"]);
+    assert_eq!(h.fail(2, "refused"), ["state idle"]);
+    assert_eq!(h.sc.load(1), Some((1, u32::MAX)));
+}

@@ -748,4 +748,115 @@ mod tests {
         assert_eq!(h.header("other"), Some(&b"1"[..]));
         assert_eq!(h.header("missing"), None);
     }
+
+    /// Why `address` is refused.
+    fn refused(address: &str) -> &'static str {
+        match Proxy::new(address) {
+            Err(ProxyError::Invalid { why, .. }) => why,
+            Ok(proxy) => panic!("{address}: accepted as {proxy:?}"),
+        }
+    }
+
+    #[test]
+    fn refuses_bad_proxy_addresses() {
+        let cases = [
+            ("http://%ff:pw@proxy:1", "the user or password is not UTF-8"),
+            (
+                "http://user:%fe@proxy:1",
+                "the user or password is not UTF-8",
+            ),
+            ("http://[::1:3128", "bad IPv6 address"),
+            ("http://[not-v6]:3128", "bad IPv6 address"),
+            ("http://pro xy:3128", "bad host"),
+            ("http://:3128", "bad host"),
+        ];
+        for (address, want) in cases {
+            assert_eq!(refused(address), want, "{address}");
+        }
+    }
+
+    #[test]
+    fn exclusions_that_cant_match() {
+        // A range whose prefix isn't a number, or whose family isn't the
+        // host's.
+        assert!(!excluded("10.0.0.0/eight", "10.0.0.1", 80));
+        assert!(!excluded("::/0", "10.0.0.1", 80));
+        // An unclosed bracket, or a port that isn't a number: the entry as
+        // a whole, which names no host.
+        assert!(!excluded("[::1", "::1", 80));
+        assert!(!excluded("example.com:http", "example.com", 80));
+    }
+
+    /// A connection that fails as its mode says.
+    enum Broken {
+        /// Writes take nothing.
+        WritesNothing,
+        /// Writes fail.
+        WriteFails,
+        /// Reads fail.
+        ReadFails,
+        /// Reads end at once.
+        Closes,
+    }
+
+    impl AsyncWrite for Broken {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(match *self {
+                Broken::WritesNothing => Ok(0),
+                Broken::WriteFails => Err(io::ErrorKind::BrokenPipe.into()),
+                _ => Ok(buf.len()),
+            })
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncRead for Broken {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Ready(match *self {
+                Broken::ReadFails => Err(io::ErrorKind::ConnectionReset.into()),
+                _ => Ok(()),
+            })
+        }
+    }
+
+    #[test]
+    fn a_broken_connection_fails_the_tunnel() {
+        crate::rt::test(|| async {
+            let proxy = Proxy::new("proxy:1").unwrap();
+            let cases = [
+                (Broken::WritesNothing, "sending CONNECT: "),
+                (Broken::WriteFails, "sending CONNECT: "),
+                (Broken::ReadFails, "reading the proxy's answer: "),
+                (
+                    Broken::Closes,
+                    "the proxy closed the connection before answering",
+                ),
+            ];
+            for (mut io, want) in cases {
+                let why = tunnel(&mut io, &proxy, "server", 443).await.unwrap_err();
+                assert!(why.starts_with(want), "{want}: {why}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_prefixed_connection_writes_as_its_connection() {
+        let prefixed = Prefixed::new(Bytes::new(), Broken::Closes);
+        assert!(!prefixed.is_write_vectored());
+    }
 }

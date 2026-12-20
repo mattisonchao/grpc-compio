@@ -925,3 +925,70 @@ fn the_resolvers_service_config_and_selector_are_kept_as_cpp_keeps_them() {
     assert!(snapshot.service_config().is_some());
     assert!(snapshot.config_selector().is_none());
 }
+/// The owner and its snapshots show their state.
+#[test]
+fn owners_and_snapshots_debug() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1, 2]);
+    let owner = format!("{:?}", h.owner);
+    assert!(owner.starts_with("ChannelOwner { policy: "), "{owner}");
+    assert!(owner.contains("subchannels: 2"), "{owner}");
+    let snapshot = format!("{:?}", ready_snapshot(&[10, 20]));
+    assert_eq!(snapshot, "Snapshot { state: Ready, subchannels: 2, .. }");
+}
+
+/// A load report for a subchannel the owner doesn't have changes nothing.
+#[test]
+fn a_load_report_for_an_unknown_subchannel_is_ignored() {
+    let mut h = H::new(Policy::RoundRobin);
+    h.ev(Event::ExitIdle);
+    h.resolved(&[1]);
+    h.sub(1, SubchannelState::Ready);
+    let report = LoadReport::default();
+    assert!(h.ev(Event::LoadReport { id: 9, report }).is_empty());
+}
+
+/// A pick of a subchannel the snapshot has no handle for (gone since)
+/// waits for the owner's next snapshot.
+#[test]
+fn a_pick_of_a_subchannel_gone_since_queues() {
+    let md = MetadataMap::new();
+    let ready = ready_snapshot(&[10]);
+    let mut owner = owner(Policy::RoundRobin);
+    let now = Instant::now();
+    let mut out = Vec::new();
+    owner.handle(Event::ExitIdle, now, &mut out);
+    owner.handle(Event::Resolved(Ok(update(&[1]))), now, &mut out);
+    let state = SubchannelState::Ready;
+    owner.handle(Event::Subchannel { id: 1, state }, now, &mut out);
+    let without: Snapshot<u8> =
+        Snapshot::new(owner.view(), BTreeMap::new(), Box::new([]), Box::new([]));
+    assert!(ready.is_ready() && without.is_ready());
+    assert!(matches!(
+        without.pick(&args(&md), false, None),
+        Pick::Queue {
+            exit_idle: false,
+            connect: None
+        }
+    ));
+}
+
+/// Endpoints' transport security is the same when it is one build of it.
+#[cfg(feature = "tls")]
+#[test]
+fn dial_security_compares_by_build() {
+    use crate::transport::{Certificate, ClientTlsConfig, TransportSecurity};
+
+    let rcgen::CertifiedKey { cert, .. } =
+        rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let config = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(cert.pem()));
+    let one = TransportSecurity::new(config.clone()).unwrap();
+    let other = TransportSecurity::new(config).unwrap();
+    let of = |security: &TransportSecurity| {
+        let endpoint = ResolvedEndpoint::new([addr(1)]).with_attribute(security.clone());
+        dial_security(&endpoint.attributes).unwrap()
+    };
+    assert_eq!(of(&one), of(&one));
+    assert_ne!(of(&one), of(&other));
+}

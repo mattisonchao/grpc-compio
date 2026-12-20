@@ -191,3 +191,46 @@ fn a_dns_authority_is_an_ip_and_maybe_a_port() {
     assert!(registry.build("dns://8.8.8.8/example.com").is_ok());
     assert!(registry.build("dns://[::1]:5353/example.com:80").is_ok());
 }
+
+/// A resolution shows what it is, without the resolver it holds.
+#[test]
+fn resolutions_and_boxed_resolvers_debug() {
+    crate::rt::test(|| async {
+        let registry = ResolverRegistry::default();
+        let (_, unix) = registry.build("unix:rel/a.sock").unwrap();
+        assert_eq!(format!("{unix:?}"), r#"Unix("unix:rel/a.sock")"#);
+        let (_, resolver) = registry.build("ipv4:10.0.0.1:80").unwrap();
+        assert_eq!(format!("{resolver:?}"), "Resolver(..)");
+        let Resolution::Resolver(boxed) = resolver else {
+            panic!("not a resolver");
+        };
+        assert_eq!(format!("{boxed:?}"), "BoxResolver(..)");
+    });
+}
+
+/// Asking a boxed resolver to resolve again asks the one inside.
+#[test]
+fn a_boxed_resolver_passes_resolve_now_on() {
+    crate::rt::test(|| async {
+        let manual = super::super::resolver::ManualResolver::new();
+        let mut boxed = BoxResolver::new(manual.clone());
+        boxed.resolve_now();
+        boxed.resolve_now();
+        assert_eq!(manual.resolve_now_count(), 2);
+    });
+}
+
+/// A target whose first address isn't `host[:port]` is its own authority.
+#[test]
+fn the_authority_of_a_target_without_a_host_port_is_its_first_address() {
+    let cases = [
+        ("dns:///example.com:8080,other:1", "example.com:8080"),
+        ("ipv6:[::1]:50051", "[::1]:50051"),
+        ("dns:///host:notaport", "host:notaport"),
+        ("dns:///[::1]x,10.0.0.1", "[::1]x"),
+    ];
+    for (target, want) in cases {
+        let parsed = TargetUri::parse(target).unwrap();
+        assert_eq!(authority_of(&parsed), want, "{target}");
+    }
+}
