@@ -30,5 +30,7 @@ mod route_by_config;
 mod server_streaming;
 mod server_unary;
 mod steering;
+#[cfg(not(compio_sim))]
+mod steering_edge;
 mod stream_verbs;
 mod trailers;
