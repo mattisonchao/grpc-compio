@@ -157,6 +157,7 @@ mod clusters {
         let ctx = DecodeContext {
             certificate_providers: ["roots".to_owned(), "id".to_owned()].into(),
             trusted_xds_server: false,
+            ..Default::default()
         };
         decode(&c.encode_to_vec(), &ctx).unwrap().1
     }
@@ -718,7 +719,7 @@ mod filters {
     }
 
     fn one_override(any: prost_types::Any) -> super::super::VResult<FilterOverrides> {
-        overrides(&HashMap::from([("f".to_owned(), any)]))
+        overrides(&HashMap::from([("f".to_owned(), any)]), &Default::default())
     }
 
     fn typed_struct(type_name: &str) -> prost_types::Any {

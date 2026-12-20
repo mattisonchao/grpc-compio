@@ -258,11 +258,14 @@ fn validate_hcm(
     };
     Ok(ServerHttpConnectionManager {
         routes,
-        http_filters: validate_filters(&hcm.http_filters)?,
+        http_filters: validate_filters(&hcm.http_filters, ctx)?,
     })
 }
 
-fn validate_filters(filters: &[hcm_pb::HttpFilter]) -> VResult<Vec<ServerHttpFilter>> {
+fn validate_filters(
+    filters: &[hcm_pb::HttpFilter],
+    ctx: &DecodeContext,
+) -> VResult<Vec<ServerHttpFilter>> {
     use hcm_pb::http_filter::ConfigType;
     let mut names = HashSet::new();
     let mut out = Vec::new();
@@ -287,9 +290,9 @@ fn validate_filters(filters: &[hcm_pb::HttpFilter]) -> VResult<Vec<ServerHttpFil
         let (type_name, bytes) = extension_type(any).map_err(at)?;
         let config = match (type_name.as_str(), bytes) {
             (ROUTER_TYPE, _) => ServerFilterConfig::Router,
-            (RBAC_TYPE, Some(bytes)) => {
-                ServerFilterConfig::Rbac(validate_filter(bytes, &f.name).map_err(at)?)
-            }
+            (RBAC_TYPE, Some(bytes)) => ServerFilterConfig::Rbac(
+                validate_filter(bytes, &f.name, &ctx.experiments).map_err(at)?,
+            ),
             _ if f.is_optional => continue,
             (other, _) => {
                 return Err(at(ValidationError::new(format!(

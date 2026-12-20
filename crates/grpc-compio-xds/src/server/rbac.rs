@@ -24,6 +24,7 @@ use crate::pb::envoy::config::rbac::v3 as rbac_pb;
 use crate::pb::envoy::extensions::filters::http::rbac::v3 as filter_pb;
 use crate::pb::udpa::r#type::v1 as udpa_type;
 use crate::pb::xds::r#type::v3 as xds_type;
+use crate::resource::experiments::Experiments;
 use crate::resource::matcher::{self, HeaderMatcher, StringMatcher};
 use crate::resource::{VResult, ValidationError, bail, decode_msg, struct_json, type_name};
 
@@ -52,30 +53,42 @@ impl PartialEq for RbacConfig {
 impl Eq for RbacConfig {}
 
 /// Validates the filter's config.
-pub(crate) fn validate_filter(bytes: &[u8], filter_name: &str) -> VResult<RbacConfig> {
+pub(crate) fn validate_filter(
+    bytes: &[u8],
+    filter_name: &str,
+    experiments: &Experiments,
+) -> VResult<RbacConfig> {
     let config = filter_pb::Rbac::decode(bytes)
         .map_err(|e| ValidationError::new(format!("cannot decode RBAC: {e}")))?;
     Ok(RbacConfig {
         source: bytes.to_vec(),
-        ..validate_config(&config, filter_name)?
+        ..validate_config(&config, filter_name, experiments)?
     })
 }
 
 /// Validates a per-route override of the filter `filter_name`.
-pub(crate) fn validate_per_route(bytes: &[u8], filter_name: &str) -> VResult<RbacConfig> {
+pub(crate) fn validate_per_route(
+    bytes: &[u8],
+    filter_name: &str,
+    experiments: &Experiments,
+) -> VResult<RbacConfig> {
     let per_route = filter_pb::RbacPerRoute::decode(bytes)
         .map_err(|e| ValidationError::new(format!("cannot decode RBACPerRoute: {e}")))?;
     match &per_route.rbac {
         Some(config) => Ok(RbacConfig {
             source: bytes.to_vec(),
-            ..validate_config(config, filter_name)?
+            ..validate_config(config, filter_name, experiments)?
         }),
         // No config: the filter does nothing on this route.
         None => Ok(RbacConfig::default()),
     }
 }
 
-fn validate_config(config: &filter_pb::Rbac, filter_name: &str) -> VResult<RbacConfig> {
+fn validate_config(
+    config: &filter_pb::Rbac,
+    filter_name: &str,
+    experiments: &Experiments,
+) -> VResult<RbacConfig> {
     if config.matcher.is_some() {
         bail!("RBAC matcher is not supported");
     }
@@ -92,7 +105,12 @@ fn validate_config(config: &filter_pb::Rbac, filter_name: &str) -> VResult<RbacC
         translated.push(policy_rule(name, policy).map_err(|e| e.at(format!("policy {name:?}")))?);
     }
     let mut policy = AuthorizationPolicy::new(filter_name);
-    if let Some(options) = &rules.audit_logging_options {
+    // Behind GRPC_EXPERIMENTAL_XDS_RBAC_AUDIT_LOGGING, as in C++.
+    if let Some(options) = rules
+        .audit_logging_options
+        .as_ref()
+        .filter(|_| experiments.rbac_audit_logging)
+    {
         policy = audit_logging(options, policy).map_err(|e| e.at("audit_logging_options"))?;
     }
     let policy = match action {
@@ -348,6 +366,16 @@ fn cidr(c: &core_pb::CidrRange) -> VResult<Cidr> {
 #[allow(deprecated)]
 mod tests {
     use super::*;
+
+    /// The filter as a client with every experiment guard on parses it.
+    fn validate_filter(bytes: &[u8], name: &str) -> VResult<RbacConfig> {
+        super::validate_filter(bytes, name, &Experiments::all())
+    }
+
+    fn validate_per_route(bytes: &[u8], name: &str) -> VResult<RbacConfig> {
+        super::validate_per_route(bytes, name, &Experiments::all())
+    }
+
     use crate::pb::envoy::config::route::v3 as route_pb;
     use crate::pb::envoy::r#type::matcher::v3 as matcher_pb;
     use grpc_compio::server::IncomingCall;
@@ -1246,6 +1274,15 @@ mod tests {
         condition: i32,
         loggers: Vec<rbac_pb::rbac::audit_logging_options::AuditLoggerConfig>,
     ) -> VResult<RbacConfig> {
+        audited_with(action, condition, loggers, &Experiments::all())
+    }
+
+    fn audited_with(
+        action: rbac_pb::rbac::Action,
+        condition: i32,
+        loggers: Vec<rbac_pb::rbac::audit_logging_options::AuditLoggerConfig>,
+        experiments: &Experiments,
+    ) -> VResult<RbacConfig> {
         let bytes = filter_pb::Rbac {
             rules: Some(rbac_pb::Rbac {
                 action: action as i32,
@@ -1262,7 +1299,7 @@ mod tests {
             ..Default::default()
         }
         .encode_to_vec();
-        validate_filter(&bytes, "authz")
+        super::validate_filter(&bytes, "authz", experiments)
     }
 
     const ON_DENY_AND_ALLOW: i32 = 3;
@@ -1349,6 +1386,32 @@ mod tests {
             take(),
             [("/a.S/Miss".to_owned(), None, false, "d".to_owned())]
         );
+    }
+
+    /// Without GRPC_EXPERIMENTAL_XDS_RBAC_AUDIT_LOGGING the options are
+    /// ignored, as in C++: nothing logs, and loggers that would be refused
+    /// aren't even looked at.
+    #[test]
+    fn audit_logging_needs_its_guard() {
+        use rbac_pb::rbac::Action;
+        let seen = Seen::default();
+        register_audit_logger_factory(TaggedFactory(seen.clone(), "xds_rbac_tests.Guarded"));
+        let off = Experiments::default();
+        let config = audited_with(
+            Action::Allow,
+            ON_DENY_AND_ALLOW,
+            vec![logger(
+                xds_struct("xds_rbac_tests.Guarded", Some("g")),
+                false,
+            )],
+            &off,
+        )
+        .unwrap();
+        assert!(allowed(&config, "/a.S/Hit", &[]));
+        assert!(!allowed(&config, "/a.S/Miss", &[]));
+        assert!(seen.lock().unwrap().is_empty());
+        let unknown = logger(xds_struct("xds_rbac_tests.Nowhere", None), false);
+        assert!(audited_with(Action::Allow, 9, vec![unknown], &off).is_ok());
     }
 
     /// Unsupported loggers: skipped when optional, refused otherwise. A
@@ -1453,6 +1516,6 @@ pub(crate) mod tests_support {
             ..Default::default()
         }
         .encode_to_vec();
-        validate_filter(&bytes, "authz").unwrap()
+        validate_filter(&bytes, "authz", &Experiments::default()).unwrap()
     }
 }

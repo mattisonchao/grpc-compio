@@ -712,6 +712,7 @@ pub(crate) mod tests {
         DecodeContext {
             certificate_providers: ["roots".to_owned(), "id".to_owned()].into(),
             trusted_xds_server: false,
+            ..Default::default()
         }
     }
 

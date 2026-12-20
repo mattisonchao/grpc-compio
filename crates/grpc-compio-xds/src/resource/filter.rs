@@ -248,6 +248,7 @@ fn session_override(bytes: Option<&[u8]>) -> VResult<FilterOverride> {
 /// errors unless marked optional.
 pub(crate) fn overrides(
     map: &std::collections::HashMap<String, prost_types::Any>,
+    experiments: &super::experiments::Experiments,
 ) -> VResult<FilterOverrides> {
     let mut out = FilterOverrides::new();
     for (name, any) in map {
@@ -280,7 +281,8 @@ pub(crate) fn overrides(
                     )));
                 };
                 Some(FilterOverride::Config(HttpFilterConfig::Rbac(
-                    crate::server::rbac::validate_per_route(bytes, name).map_err(at)?,
+                    crate::server::rbac::validate_per_route(bytes, name, experiments)
+                        .map_err(at)?,
                 )))
             }
             _ => None,
@@ -463,7 +465,7 @@ pub(crate) mod tests {
                 },
             ),
         );
-        let o = overrides(&m).unwrap();
+        let o = overrides(&m, &Default::default()).unwrap();
         assert_eq!(o.len(), 2);
         assert!(matches!(
             o["fault"],
@@ -477,7 +479,7 @@ pub(crate) mod tests {
             any("some.Unknown", &fault_pb::HttpFault::default()),
         );
         assert!(
-            overrides(&m)
+            overrides(&m, &Default::default())
                 .unwrap_err()
                 .message()
                 .contains("unsupported override")
@@ -569,7 +571,7 @@ mod session_tests {
                 },
             ),
         );
-        let o = overrides(&m).unwrap();
+        let o = overrides(&m, &Default::default()).unwrap();
         assert_eq!(o["off"], FilterOverride::Disabled);
         match &o["other"] {
             FilterOverride::Config(HttpFilterConfig::StatefulSession(Some(c))) => {

@@ -22,6 +22,8 @@ pub(crate) struct DecodeContext {
     /// `trusted_xds_server` feature): only then do routes keep
     /// `auto_host_rewrite` (gRFC A81).
     pub(crate) trusted_xds_server: bool,
+    /// The C++ experiment guards in force.
+    pub(crate) experiments: super::experiments::Experiments,
 }
 
 /// The kinds of resource this client understands.

@@ -985,6 +985,7 @@ mod server_tests {
         let ctx = DecodeContext {
             certificate_providers: ["certs".to_owned()].into(),
             trusted_xds_server: false,
+            ..Default::default()
         };
         let mut servers = Vec::new();
         for (ty, name, any) in &s.resources {

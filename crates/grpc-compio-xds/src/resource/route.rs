@@ -396,10 +396,8 @@ pub(crate) fn validate(
     let mut virtual_hosts = Vec::with_capacity(rc.virtual_hosts.len());
     for (i, vh) in rc.virtual_hosts.into_iter().enumerate() {
         let at = format!("virtual_hosts[{i}] {:?}", vh.name);
-        virtual_hosts.push(
-            validate_vhost(vh, &plugins, &ignored_plugins, ctx.trusted_xds_server)
-                .map_err(|e| e.at(at))?,
-        );
+        virtual_hosts
+            .push(validate_vhost(vh, &plugins, &ignored_plugins, ctx).map_err(|e| e.at(at))?);
     }
     Ok(RouteConfiguration {
         name: rc.name,
@@ -412,12 +410,12 @@ fn validate_vhost(
     vh: route_pb::VirtualHost,
     plugins: &BTreeMap<String, ClusterSpecifierPlugin>,
     ignored_plugins: &BTreeSet<String>,
-    trusted: bool,
+    ctx: &DecodeContext,
 ) -> VResult<VirtualHost> {
     for d in &vh.domains {
         validate_domain(d)?;
     }
-    let filter_overrides = super::filter::overrides(&vh.typed_per_filter_config)?;
+    let filter_overrides = super::filter::overrides(&vh.typed_per_filter_config, &ctx.experiments)?;
     let retry_policy = vh
         .retry_policy
         .as_ref()
@@ -426,7 +424,7 @@ fn validate_vhost(
         .map_err(|e| e.at("retry_policy"))?;
     let mut routes = Vec::with_capacity(vh.routes.len());
     for (i, r) in vh.routes.iter().enumerate() {
-        let route = validate_route(r, retry_policy.as_ref(), plugins, ignored_plugins, trusted)
+        let route = validate_route(r, retry_policy.as_ref(), plugins, ignored_plugins, ctx)
             .map_err(|e| e.at(format!("routes[{i}]")))?;
         routes.extend(route);
     }
@@ -446,7 +444,7 @@ fn validate_route(
     vhost_retry: Option<&RetryPolicy>,
     plugins: &BTreeMap<String, ClusterSpecifierPlugin>,
     ignored_plugins: &BTreeSet<String>,
-    trusted: bool,
+    ctx: &DecodeContext,
 ) -> VResult<Option<Route>> {
     use route_pb::route::Action;
     use route_pb::route_match::PathSpecifier;
@@ -483,20 +481,22 @@ fn validate_route(
         headers,
         fraction_per_million,
     };
-    let filter_overrides = super::filter::overrides(&r.typed_per_filter_config)?;
+    let filter_overrides = super::filter::overrides(&r.typed_per_filter_config, &ctx.experiments)?;
     let non_forwarding_action = matches!(r.action, Some(Action::NonForwardingAction(_)));
 
     let action = match &r.action {
-        Some(Action::Route(a)) => match validate_action(a, vhost_retry, plugins, ignored_plugins)
-            .map_err(|e| e.at("route"))?
-        {
-            Some(mut a) => {
-                a.filter_overrides = filter_overrides.clone();
-                a.auto_host_rewrite = trusted && auto_host_rewrite(r);
-                RouteAction::Forward(a)
+        Some(Action::Route(a)) => {
+            match validate_action(a, vhost_retry, plugins, ignored_plugins, ctx)
+                .map_err(|e| e.at("route"))?
+            {
+                Some(mut a) => {
+                    a.filter_overrides = filter_overrides.clone();
+                    a.auto_host_rewrite = ctx.trusted_xds_server && auto_host_rewrite(r);
+                    RouteAction::Forward(a)
+                }
+                None => return Ok(None),
             }
-            None => return Ok(None),
-        },
+        }
         Some(_) => RouteAction::NonForwarding,
         None => bail!("no action"),
     };
@@ -513,6 +513,7 @@ fn validate_action(
     vhost_retry: Option<&RetryPolicy>,
     plugins: &BTreeMap<String, ClusterSpecifierPlugin>,
     ignored_plugins: &BTreeSet<String>,
+    ctx: &DecodeContext,
 ) -> VResult<Option<ForwardAction>> {
     use route_pb::route_action::ClusterSpecifier;
     let mut cluster_overrides = BTreeMap::new();
@@ -530,7 +531,7 @@ fn validate_action(
                 if c.name.is_empty() {
                     bail!("weighted_clusters[{i}]: empty cluster name");
                 }
-                let o = super::filter::overrides(&c.typed_per_filter_config)
+                let o = super::filter::overrides(&c.typed_per_filter_config, &ctx.experiments)
                     .map_err(|e| e.at(format!("weighted_clusters[{i}]")))?;
                 if !o.is_empty() {
                     cluster_overrides.insert(c.name.clone(), o);

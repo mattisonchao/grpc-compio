@@ -77,6 +77,7 @@ impl XdsClientBuilder {
                         .cloned()
                         .collect(),
                     trusted_xds_server: false,
+                    experiments: crate::resource::experiments::Experiments::from_env(),
                 },
                 bootstrap: self.bootstrap,
                 does_not_exist_timeout: self.does_not_exist_timeout,
