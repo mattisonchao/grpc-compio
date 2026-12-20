@@ -653,12 +653,17 @@ async fn run_connection<I>(
         linger::close(closing).await;
         return;
     }
-    run_h2(io, info, peer_certs, security, conn, routes, config, goaway).await;
-    linger::close(closing).await;
+    // Only a connection that got past the HTTP/2 handshake lingers (#155).
+    if run_h2(io, info, peer_certs, security, conn, routes, config, goaway).await {
+        linger::close(closing).await;
+    }
 }
 
 /// Runs one connection's owner: the HTTP/2 handshake, then its calls,
 /// until the client closes it, it fails, or its state machine closes it.
+/// False when it was closed before the client's preface: such a connection
+/// is closed at once rather than lingered on, as gRPC C++ shuts down a
+/// connection still handshaking and grpc-go closes it.
 #[allow(clippy::too_many_arguments)]
 async fn run_h2<I>(
     io: I,
@@ -669,7 +674,8 @@ async fn run_h2<I>(
     routes: Rc<CoreRoutes>,
     config: Rc<Config>,
     goaway: Watch,
-) where
+) -> bool
+where
     I: AsyncRead + AsyncWrite + Unpin + 'static,
 {
     let limits = limits(&config);
@@ -737,11 +743,14 @@ async fn run_h2<I>(
         .await
     };
     let mut connection = match handshake {
-        None => return,
+        // Closed before the client's preface (the shutdown, a drain, the
+        // handshake timeout): nothing was exchanged worth lingering for.
+        None => return false,
         Some(Ok(connection)) => connection,
         Some(Err(error)) => {
             tracing::debug!(%error, "HTTP/2 handshake failed");
-            return;
+            // h2 may have answered with a GOAWAY: linger so it arrives.
+            return true;
         }
     };
     tracing::debug!("HTTP/2 handshake done");
@@ -1051,6 +1060,7 @@ async fn run_h2<I>(
         }
     })
     .await;
+    true
 }
 
 /// What a connection knows of the client, for each of its calls.
