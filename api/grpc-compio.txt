@@ -2451,6 +2451,8 @@ impl grpc_compio::server::PerCoreServer
 pub fn grpc_compio::server::PerCoreServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
 pub fn grpc_compio::server::PerCoreServer::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::server::PerCoreServer::shutdown(&self)
+pub async fn grpc_compio::server::PerCoreServer::start<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<Self, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub async fn grpc_compio::server::PerCoreServer::wait(self) -> core::result::Result<(), grpc_compio::transport::Error>
 impl core::fmt::Debug for grpc_compio::server::PerCoreServer
 pub fn grpc_compio::server::PerCoreServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Requests
@@ -2883,6 +2885,8 @@ impl grpc_compio::server::PerCoreServer
 pub fn grpc_compio::server::PerCoreServer::join(self) -> core::result::Result<(), grpc_compio::transport::Error>
 pub fn grpc_compio::server::PerCoreServer::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::server::PerCoreServer::shutdown(&self)
+pub async fn grpc_compio::server::PerCoreServer::start<F>(usize, core::net::socket_addr::SocketAddr, F) -> core::result::Result<Self, grpc_compio::transport::Error> where F: core::ops::function::Fn(grpc_compio::routing::Core) -> grpc_compio::server::Router + core::marker::Send + core::marker::Sync + 'static
+pub async fn grpc_compio::server::PerCoreServer::wait(self) -> core::result::Result<(), grpc_compio::transport::Error>
 impl core::fmt::Debug for grpc_compio::server::PerCoreServer
 pub fn grpc_compio::server::PerCoreServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Requests
