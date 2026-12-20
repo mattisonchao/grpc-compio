@@ -179,6 +179,12 @@ _coverage-report out *check:
     py=$(scripts/find-python.sh) && "$py" scripts/coverage-check.py {{out}}/lcov.info --json {{out}}/summary.json \
         --output {{out}}/report.txt {{check}}
 
+# List new or changed gRFCs and new gRPC C++/Go/Java and tonic releases since
+# the compatibility table's baseline (the weekly gRFC watch runs the same);
+# `just grfc-watch update` moves the baseline once the table is updated.
+grfc-watch mode="check":
+    scripts/grfc-watch/check.sh {{mode}}
+
 # Build the API docs, warnings as errors.
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features

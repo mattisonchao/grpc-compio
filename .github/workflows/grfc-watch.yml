@@ -1,0 +1,58 @@
+name: gRFC watch
+
+# Weekly: flags new or changed gRFCs (github.com/grpc/proposal) and new
+# releases of gRPC C++, grpc-go, grpc-java and tonic since the baseline that
+# skills/reference/compatibility.md was last checked against. It keeps one
+# open issue, labelled grfc-watch, up to date with the list; closing it
+# means "checked": update the table, run `scripts/grfc-watch/check.sh
+# update`, and commit both.
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare with the baseline
+        run: scripts/grfc-watch/check.sh > report.md
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! -s report.md ]]; then
+            echo "Nothing changed since the baseline."
+            exit 0
+          fi
+          {
+            echo "Changes since the baseline in \`scripts/grfc-watch/baseline.txt\` (found by the [gRFC watch](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) on $(date -u +%F))."
+            echo
+            cat report.md
+            echo "### To do"
+            echo
+            echo "- [ ] Read each new or changed gRFC and each release's notes; update the rows in \`skills/reference/compatibility.md\`."
+            echo "- [ ] Open an issue for each new gap that meets the project rule (both gRPC C++ and tonic have it, or gRPC C++ has it and users need it)."
+            echo "- [ ] Run \`scripts/grfc-watch/check.sh update\` and commit the baseline with the table; then close this issue."
+          } > body.md
+          gh label create grfc-watch --color c5def5 \
+            --description "gRFC and peer release changes to review" --force
+          number="$(gh issue list --label grfc-watch --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [[ -z "$number" ]]; then
+            gh issue create --title "gRFC watch: new gRFCs or releases to review" \
+              --label grfc-watch --body-file body.md
+          elif ! diff -q <(gh issue view "$number" --json body --jq .body | tr -d '\r' | awk '/^### To do/{exit} NR > 2') <(awk '/^### To do/{exit} NR > 2' body.md) >/dev/null; then
+            gh issue edit "$number" --body-file body.md
+            gh issue comment "$number" --body "The list changed; see the updated description."
+          else
+            echo "Issue #$number is up to date."
+          fi

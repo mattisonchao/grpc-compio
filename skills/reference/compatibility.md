@@ -27,7 +27,7 @@ grpc-go differs on several of these: it reads a non-200 `:status` with a gRPC co
 
 Every gRFC in [grpc/proposal](https://github.com/grpc/proposal) has a row below: whether gRPC C++, grpc-go, grpc-java and tonic implement it, and grpc-compio's status. The [README](../../README.md#features) groups what grpc-compio supports by feature.
 
-Last checked on 2026-12-20, against grpc/proposal at `c4878b1` and gRPC C++ 1.86.1, grpc-go 1.86.0, grpc-java 1.86.0 and tonic 0.14.11.
+Last checked on 2026-12-20, against grpc/proposal at `c4878b1` and gRPC C++ 1.86.1, grpc-go 1.86.0, grpc-java 1.86.0 and tonic 0.14.11. A weekly job (`.github/workflows/grfc-watch.yml`) compares the proposals and these releases with that baseline (`scripts/grfc-watch/baseline.txt`). When something changed, it opens or updates one issue labelled `grfc-watch`. To run the same check locally, use `just grfc-watch`.
 
 How to read the tables:
 
