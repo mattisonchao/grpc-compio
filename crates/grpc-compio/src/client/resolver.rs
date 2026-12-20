@@ -355,7 +355,11 @@ impl Resolver for ManualResolver {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ResolvedEndpoint {
-    /// Its addresses: its subchannel dials them in turn, one per attempt.
+    /// Its addresses: one connection to the endpoint, at whichever answers
+    /// first. Its subchannel races them with Happy Eyeballs (gRFC A61):
+    /// families interleaved, the next attempt 250 ms after the last. The
+    /// set identifies the endpoint: the same addresses in a new order keep
+    /// its connection.
     pub addresses: Vec<SocketAddr>,
     /// Its weight (xDS: locality weight times endpoint weight).
     pub weight: u32,
