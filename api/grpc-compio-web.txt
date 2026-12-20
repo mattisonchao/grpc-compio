@@ -1,0 +1,31 @@
+pub mod grpc_compio_web
+pub struct grpc_compio_web::Cors
+impl grpc_compio_web::Cors
+pub fn grpc_compio_web::Cors::allow_credentials(self, bool) -> Self
+pub fn grpc_compio_web::Cors::allow_headers<I>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = http::header::name::HeaderName>
+pub fn grpc_compio_web::Cors::allow_origins<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
+pub fn grpc_compio_web::Cors::expose_headers<I>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = http::header::name::HeaderName>
+pub fn grpc_compio_web::Cors::max_age(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio_web::Cors::new() -> Self
+impl core::clone::Clone for grpc_compio_web::Cors
+pub fn grpc_compio_web::Cors::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_web::Cors
+impl core::cmp::PartialEq for grpc_compio_web::Cors
+pub fn grpc_compio_web::Cors::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_web::Cors
+pub fn grpc_compio_web::Cors::default() -> Self
+impl core::fmt::Debug for grpc_compio_web::Cors
+pub fn grpc_compio_web::Cors::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_web::Cors
+pub struct grpc_compio_web::GrpcWebLayer
+impl grpc_compio_web::GrpcWebLayer
+pub fn grpc_compio_web::GrpcWebLayer::cors(self, impl core::convert::Into<core::option::Option<grpc_compio_web::Cors>>) -> Self
+pub fn grpc_compio_web::GrpcWebLayer::new() -> Self
+impl core::clone::Clone for grpc_compio_web::GrpcWebLayer
+pub fn grpc_compio_web::GrpcWebLayer::clone(&self) -> Self
+impl core::default::Default for grpc_compio_web::GrpcWebLayer
+pub fn grpc_compio_web::GrpcWebLayer::default() -> Self
+impl core::fmt::Debug for grpc_compio_web::GrpcWebLayer
+pub fn grpc_compio_web::GrpcWebLayer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::server::adapter::HttpAdapter for grpc_compio_web::GrpcWebLayer
+pub fn grpc_compio_web::GrpcWebLayer::adapt(&self, &mut http::request::Parts) -> grpc_compio::server::adapter::Adapt

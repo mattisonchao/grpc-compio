@@ -17,7 +17,7 @@ sim_features := "grpc-compio/tls,grpc-compio/tls-webpki-roots,grpc-compio/gzip,g
 sim_profile := "sim"
 
 # The crates published to crates.io, in dependency order.
-published := "grpc-compio-build grpc-compio grpc-compio-types grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-xds grpc-compio-grpclb"
+published := "grpc-compio-build grpc-compio grpc-compio-types grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-xds grpc-compio-grpclb grpc-compio-web"
 
 # List the recipes.
 default:

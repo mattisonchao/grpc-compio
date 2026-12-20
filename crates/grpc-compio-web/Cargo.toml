@@ -1,0 +1,44 @@
+[package]
+name = "grpc-compio-web"
+description = "grpc-web for grpc-compio servers: browser clients over HTTP/1.1 and HTTP/2, with CORS"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["grpc", "grpc-web", "browser", "cors", "compio"]
+categories.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["http1"]
+# Serve grpc-web over HTTP/1.1 too (Server::accept_http1), as browsers
+# mostly send it. Without it, grpc-web is served over HTTP/2 only.
+http1 = ["grpc-compio/http1"]
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+grpc-compio = { workspace = true, features = ["server"] }
+http.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
+grpc-compio = { workspace = true, features = ["default", "tls"] }
+h2.workspace = true
+prost.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+
+[[test]]
+name = "grpc_web"
+required-features = ["http1"]
+
+[lints]
+workspace = true
