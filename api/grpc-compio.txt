@@ -2301,15 +2301,19 @@ pub const grpc_compio::metrics::OUTLIER_DETECTION_METHOD: &str
 pub const grpc_compio::metrics::OUTLIER_UNENFORCED_REASON: &str
 pub const grpc_compio::metrics::SECURITY_LEVEL: &str
 pub const grpc_compio::metrics::TARGET: &str
+pub const grpc_compio::metrics::TLS_HANDSHAKE_RESULT: &str
+pub const grpc_compio::metrics::TLS_HANDSHAKE_RESUMED: &str
 pub const grpc_compio::metrics::XDS_AUTHORITY: &str
 pub const grpc_compio::metrics::XDS_CACHE_STATE: &str
 pub const grpc_compio::metrics::XDS_RESOURCE_TYPE: &str
 pub const grpc_compio::metrics::XDS_SERVER: &str
+pub static grpc_compio::metrics::CLIENT_TLS_HANDSHAKES: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::OUTLIER_DETECTION_EJECTIONS_ENFORCED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::OUTLIER_DETECTION_EJECTIONS_UNENFORCED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::PICK_FIRST_CONNECTION_ATTEMPTS_FAILED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::PICK_FIRST_CONNECTION_ATTEMPTS_SUCCEEDED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::PICK_FIRST_DISCONNECTIONS: grpc_compio::metrics::MetricDescriptor
+pub static grpc_compio::metrics::SERVER_TLS_HANDSHAKES: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED: grpc_compio::metrics::MetricDescriptor
 pub static grpc_compio::metrics::SUBCHANNEL_DISCONNECTIONS: grpc_compio::metrics::MetricDescriptor
@@ -2719,6 +2723,7 @@ pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::co
 pub fn grpc_compio::server::Server::max_connection_idle(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::metrics_recorder(self, alloc::rcs::arc::Arc<dyn grpc_compio::metrics::MetricsRecorder>) -> Self
 pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
 pub fn grpc_compio::server::Server::queue_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -3214,6 +3219,7 @@ pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::co
 pub fn grpc_compio::server::Server::max_connection_idle(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::metrics_recorder(self, alloc::rcs::arc::Arc<dyn grpc_compio::metrics::MetricsRecorder>) -> Self
 pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
 pub fn grpc_compio::server::Server::queue_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
@@ -3514,6 +3520,7 @@ pub fn grpc_compio::server::Server::max_connection_age_grace(self, impl core::co
 pub fn grpc_compio::server::Server::max_connection_idle(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
+pub fn grpc_compio::server::Server::metrics_recorder(self, alloc::rcs::arc::Arc<dyn grpc_compio::metrics::MetricsRecorder>) -> Self
 pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
 pub fn grpc_compio::server::Server::queue_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self

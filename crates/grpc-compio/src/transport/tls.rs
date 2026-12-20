@@ -33,6 +33,7 @@ mod key_log;
 mod reload;
 #[cfg(feature = "client")]
 mod roots;
+pub(crate) mod telemetry;
 #[cfg(feature = "client")]
 mod verify;
 
@@ -1151,6 +1152,11 @@ impl<I> TlsIo<tokio_rustls::server::TlsStream<I>> {
     pub(crate) fn security(&self) -> crate::channelz::Security {
         security_of(self.inner.get_ref().1)
     }
+
+    /// Whether the handshake resumed a session (gRFC A118).
+    pub(crate) fn resumption(&self) -> &'static str {
+        telemetry::resumption(self.inner.get_ref().1.handshake_kind())
+    }
 }
 
 #[cfg(feature = "client")]
@@ -1158,6 +1164,11 @@ impl<I> TlsIo<tokio_rustls::client::TlsStream<I>> {
     /// The session, for channelz.
     pub(crate) fn security(&self) -> crate::channelz::Security {
         security_of(self.inner.get_ref().1)
+    }
+
+    /// Whether the handshake resumed a session (gRFC A118).
+    pub(crate) fn resumption(&self) -> &'static str {
+        telemetry::resumption(self.inner.get_ref().1.handshake_kind())
     }
 }
 

@@ -73,6 +73,15 @@ pub const DISCONNECT_ERROR: &str = "grpc.disconnect_error";
 /// (`grpc.security_level`, gRFC A94): `none`, `integrity_only` or
 /// `privacy_and_integrity`.
 pub const SECURITY_LEVEL: &str = "grpc.security_level";
+/// The label naming how a TLS handshake ended
+/// (`grpc.tls.handshake.result`, gRFC A118): `SUCCESS`, or why it failed,
+/// as `CERTIFICATE_EXPIRED` or `HANDSHAKE_TIMEOUT` (`UNKNOWN_FAILURE` when
+/// it can't tell).
+pub const TLS_HANDSHAKE_RESULT: &str = "grpc.tls.handshake.result";
+/// The optional label telling whether a TLS handshake resumed a session
+/// (`grpc.tls.handshake.resumed`, gRFC A118): `FULL_HANDSHAKE` or
+/// `RESUMED_HANDSHAKE`.
+pub const TLS_HANDSHAKE_RESUMED: &str = "grpc.tls.handshake.resumed";
 
 /// What kind of instrument a metric is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,7 +381,33 @@ pub static OUTLIER_DETECTION_EJECTIONS_UNENFORCED: MetricDescriptor = experiment
     &[BACKEND_SERVICE],
 );
 
-static REGISTRY: [&MetricDescriptor; 18] = [
+/// `grpc.client.tls.handshakes`: TLS handshakes a channel's connections
+/// made, by result ([gRFC A118]).
+///
+/// [gRFC A118]: https://github.com/grpc/proposal/blob/master/A118-tls-telemetry.md
+pub static CLIENT_TLS_HANDSHAKES: MetricDescriptor = experimental(
+    "grpc.client.tls.handshakes",
+    "EXPERIMENTAL: The number of handshakes performed on the client side. The primary useful information comes from the the labels, in particular the result label contains information on why a handshake failed if it did not succeed.",
+    "{handshake}",
+    InstrumentKind::Counter,
+    &[TARGET, TLS_HANDSHAKE_RESULT],
+    &[TLS_HANDSHAKE_RESUMED, LOCALITY, BACKEND_SERVICE],
+);
+
+/// `grpc.server.tls.handshakes`: TLS handshakes a server's connections
+/// made, by result ([gRFC A118]). It has no `grpc.target`.
+///
+/// [gRFC A118]: https://github.com/grpc/proposal/blob/master/A118-tls-telemetry.md
+pub static SERVER_TLS_HANDSHAKES: MetricDescriptor = experimental(
+    "grpc.server.tls.handshakes",
+    "EXPERIMENTAL: The number of handshakes performed on the server side. The primary useful information comes from the the labels, in particular the result label contains information on why a handshake failed if it did not succeed.",
+    "{handshake}",
+    InstrumentKind::Counter,
+    &[TLS_HANDSHAKE_RESULT],
+    &[TLS_HANDSHAKE_RESUMED],
+);
+
+static REGISTRY: [&MetricDescriptor; 20] = [
     &WRR_RR_FALLBACK,
     &WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE,
     &WRR_ENDPOINT_WEIGHT_STALE,
@@ -391,6 +426,8 @@ static REGISTRY: [&MetricDescriptor; 18] = [
     &XDS_CLIENT_RESOURCES,
     &OUTLIER_DETECTION_EJECTIONS_ENFORCED,
     &OUTLIER_DETECTION_EJECTIONS_UNENFORCED,
+    &CLIENT_TLS_HANDSHAKES,
+    &SERVER_TLS_HANDSHAKES,
 ];
 
 /// Descriptors other crates registered ([`register_metric`]).
@@ -467,7 +504,7 @@ pub fn register_recorder(recorder: Arc<dyn MetricsRecorder>) {
 }
 
 /// The registered recorders that `accepts`.
-#[cfg(feature = "client")]
+#[cfg(any(feature = "client", feature = "server"))]
 fn global_recorders(
     accepts: impl Fn(&dyn MetricsRecorder) -> bool,
 ) -> Vec<Arc<dyn MetricsRecorder>> {
@@ -681,6 +718,8 @@ impl CallbackReporter for Targeted<'_> {
 pub struct MetricsScope {
     recorders: Rc<[Arc<dyn MetricsRecorder>]>,
     target: Rc<str>,
+    /// Whether recordings start with `target`: not a server's.
+    targeted: bool,
 }
 
 impl Default for MetricsScope {
@@ -688,6 +727,7 @@ impl Default for MetricsScope {
         MetricsScope {
             recorders: Rc::new([]),
             target: Rc::from(""),
+            targeted: true,
         }
     }
 }
@@ -698,6 +738,7 @@ impl MetricsScope {
         MetricsScope {
             recorders: Rc::new([recorder]),
             target: Rc::from(target),
+            targeted: true,
         }
     }
 
@@ -714,6 +755,20 @@ impl MetricsScope {
         MetricsScope {
             recorders: recorders.into(),
             target: Rc::from(target),
+            targeted: true,
+        }
+    }
+
+    /// A server's scope: its own recorder, if any, and the global ones
+    /// enabled for servers. Its recordings have no `grpc.target`.
+    #[cfg(feature = "server")]
+    pub(crate) fn for_server(own: Option<Arc<dyn MetricsRecorder>>) -> Self {
+        let mut recorders = global_recorders(|r| r.is_enabled_for_server());
+        recorders.extend(own);
+        MetricsScope {
+            recorders: recorders.into(),
+            target: Rc::from(""),
+            targeted: false,
         }
     }
 
@@ -814,14 +869,12 @@ impl MetricsScope {
     ) -> CallbackRegistration {
         let id = CallbackId::next();
         if self.is_enabled() {
-            let target: Arc<str> = Arc::from(&*self.target);
+            let target: Option<Arc<str>> = self.targeted.then(|| Arc::from(&*self.target));
             let callback = Arc::new(MetricsCallback {
                 metrics: metrics.to_vec(),
-                f: Box::new(move |inner: &mut dyn CallbackReporter| {
-                    f(&mut Targeted {
-                        target: &target,
-                        inner,
-                    })
+                f: Box::new(move |inner: &mut dyn CallbackReporter| match &target {
+                    Some(target) => f(&mut Targeted { target, inner }),
+                    None => f(inner),
                 }),
             });
             for recorder in self.recorders.iter() {
@@ -836,7 +889,9 @@ impl MetricsScope {
 
     fn with_target<'a>(&'a self, labels: &[&'a str]) -> Vec<&'a str> {
         let mut all = Vec::with_capacity(labels.len() + 1);
-        all.push(&*self.target);
+        if self.targeted {
+            all.push(&*self.target);
+        }
         all.extend_from_slice(labels);
         all
     }
@@ -1018,8 +1073,11 @@ mod tests {
         assert_eq!(names.len(), registry().len(), "duplicate metric names");
         for d in registry() {
             assert!(!d.enabled_by_default, "{} is experimental", d.name);
-            assert_eq!(d.labels[0], TARGET, "{} starts with the target", d.name);
-            assert!(d.description.starts_with("EXPERIMENTAL."));
+            // Server metrics have no target.
+            if !d.name.starts_with("grpc.server.") {
+                assert_eq!(d.labels[0], TARGET, "{} starts with the target", d.name);
+            }
+            assert!(d.description.starts_with("EXPERIMENTAL"));
         }
     }
 

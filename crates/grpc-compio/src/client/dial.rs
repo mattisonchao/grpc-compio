@@ -1,6 +1,7 @@
 //! Dialing: from an endpoint (and maybe a resolved address) to a
 //! connection calls can be opened on.
 
+use std::cell::RefCell;
 use std::future::{Future, poll_fn};
 use std::net::SocketAddr;
 use std::pin::{Pin, pin};
@@ -21,10 +22,30 @@ use super::owner::happy_eyeballs::{CONNECTION_ATTEMPT_DELAY, Family, Next, Race,
 use super::proxy::{self, Proxy};
 use super::transport::{ClientTransport, Peer};
 use crate::channelz::Security;
+#[cfg(feature = "tls")]
+use crate::transport::tls::telemetry;
 use crate::{Status, rt};
 
 fn unavailable(message: String) -> Status {
     Status::unavailable(format!("connection error: desc = \"transport: {message}\""))
+}
+
+/// The TLS handshakes a dial made, each as its result and whether it was
+/// resumed: what the subchannel counts (gRFC A118). A dial makes several
+/// when its Happy Eyeballs attempts race.
+#[derive(Debug, Default)]
+pub(crate) struct Handshakes(RefCell<Vec<(&'static str, &'static str)>>);
+
+impl Handshakes {
+    #[cfg_attr(not(feature = "tls"), allow(dead_code))]
+    fn push(&self, result: &'static str, resumed: &'static str) {
+        self.0.borrow_mut().push((result, resumed));
+    }
+
+    /// The handshakes since the last call.
+    pub(crate) fn take(&self) -> Vec<(&'static str, &'static str)> {
+        std::mem::take(&mut self.0.borrow_mut())
+    }
 }
 
 /// A new connection, and what channelz reports about it.
@@ -55,13 +76,17 @@ impl Dialed {
 /// asks for it) on the connection, in a connection span of its own. Over
 /// TCP the addresses race with Happy Eyeballs ([`race`]), their families
 /// interleaved.
-pub(crate) async fn dial(endpoint: &Endpoint, addresses: &[SocketAddr]) -> Result<Dialed, Status> {
+pub(crate) async fn dial(
+    endpoint: &Endpoint,
+    addresses: &[SocketAddr],
+    log: &Handshakes,
+) -> Result<Dialed, Status> {
     let span = tracing::debug_span!(
         "grpc.client.connection",
         target = %endpoint.uri(),
         peer = Empty,
     );
-    let dialed = dial_in(endpoint, addresses, &span)
+    let dialed = dial_in(endpoint, addresses, &span, log)
         .instrument(span.clone())
         .await;
     if let Err(status) = &dialed {
@@ -74,9 +99,10 @@ async fn dial_in(
     endpoint: &Endpoint,
     addresses: &[SocketAddr],
     span: &Span,
+    log: &Handshakes,
 ) -> Result<Dialed, Status> {
     if let Target::Custom(source) = endpoint.target() {
-        return through_connector(endpoint, source, addresses).await;
+        return through_connector(endpoint, source, addresses, log).await;
     }
     #[cfg(feature = "http3")]
     if endpoint.is_http3() {
@@ -112,7 +138,7 @@ async fn dial_in(
             let bare = host.trim_start_matches('[').trim_end_matches(']');
             if let Some(proxy) = endpoint.proxy_setting().for_target(bare, port) {
                 let first = addresses.first().copied();
-                return through_proxy(endpoint, &proxy, first, host, port, span).await;
+                return through_proxy(endpoint, &proxy, first, host, port, span, log).await;
             }
             let addresses = match addresses {
                 [] => endpoint
@@ -134,7 +160,7 @@ async fn dial_in(
             }
             let addresses = interleave_by(usable, Family::of);
             let dialed = race(&addresses, CONNECTION_ATTEMPT_DELAY, |address| {
-                connect_tcp(endpoint, address)
+                connect_tcp(endpoint, address, log)
             })
             .await
             .map_err(|failed| failed.unwrap_or(last))?;
@@ -146,13 +172,13 @@ async fn dial_in(
             let stream = rt::UnixStream::connect(path)
                 .await
                 .map_err(|e| unavailable(format!("dial unix:{}: {e}", path.display())))?;
-            Dialed::new(secure(stream, endpoint, None).await?, None, None)
+            Dialed::new(secure(stream, endpoint, None, log).await?, None, None)
         }
         #[cfg(feature = "server")]
         Target::InProcess(id) => {
             let stream = crate::transport::in_process::connect(*id)
                 .map_err(|e| unavailable(format!("dial in-process listener {id}: {e}")))?;
-            Dialed::new(secure(stream, endpoint, None).await?, None, None)
+            Dialed::new(secure(stream, endpoint, None, log).await?, None, None)
         }
         #[cfg(feature = "tls")]
         Target::Unusable(reason) => return Err(unavailable(format!("cannot dial: {reason}"))),
@@ -167,6 +193,7 @@ async fn through_connector(
     endpoint: &Endpoint,
     source: &ConnectorSource,
     addresses: &[SocketAddr],
+    log: &Handshakes,
 ) -> Result<Dialed, Status> {
     let uri = endpoint.uri();
     #[cfg(feature = "http3")]
@@ -189,7 +216,7 @@ async fn through_connector(
     // peer the connector was asked for.
     let remote = addresses.first().copied();
     Ok(Dialed::new(
-        secure(io, endpoint, remote).await?,
+        secure(io, endpoint, remote, log).await?,
         None,
         remote,
     ))
@@ -205,6 +232,7 @@ async fn through_proxy(
     host: String,
     port: u16,
     span: &Span,
+    log: &Handshakes,
 ) -> Result<Dialed, Status> {
     let proxied = format!("proxy {}:{}", proxy.host(), proxy.port());
     let proxies = rt::lookup_host(proxy.bare_host(), proxy.port())
@@ -246,9 +274,9 @@ async fn through_proxy(
         Some(_) => {
             let mut tunnel = tunnel;
             let rest = steer(&mut tunnel, endpoint, port).await?;
-            secure(proxy::Prefixed::new(rest, tunnel), endpoint, address).await?
+            secure(proxy::Prefixed::new(rest, tunnel), endpoint, address, log).await?
         }
-        None => secure(tunnel, endpoint, address).await?,
+        None => secure(tunnel, endpoint, address, log).await?,
     };
     Ok(Dialed::new(secured, Some(local), Some(remote)))
 }
@@ -296,6 +324,7 @@ async fn secure<I>(
     io: I,
     endpoint: &Endpoint,
     remote: Option<SocketAddr>,
+    log: &Handshakes,
 ) -> Result<(Rc<dyn ClientTransport>, Option<Security>), Status>
 where
     I: AsyncRead + AsyncWrite + Unpin + 'static,
@@ -304,9 +333,11 @@ where
     if let Some(tls) = endpoint.tls() {
         let (io, certs) = tls.connect(io).await.map_err(|e| {
             tracing::debug!(error = %e, "TLS handshake failed");
+            log.push(telemetry::result_of(&e), telemetry::resumption(None));
             unavailable(format!("authentication handshake failed: {e}"))
         })?;
         tracing::debug!("TLS handshake done");
+        log.push(telemetry::SUCCESS, io.resumption());
         let security = io.security();
         let peer = Peer {
             addr: remote,
@@ -314,6 +345,8 @@ where
         };
         return Ok((Http2::handshake(io, endpoint, peer).await?, Some(security)));
     }
+    #[cfg(not(feature = "tls"))]
+    let _ = log;
     if endpoint.is_tls() {
         return Err(unavailable(format!(
             "{}: an https endpoint needs a TLS config (Endpoint::tls_config)",
@@ -371,7 +404,11 @@ async fn try_http3(
 
 /// Connects to `address` over TCP and starts TLS and HTTP/2 on it: one
 /// attempt of a [`race`].
-async fn connect_tcp(endpoint: &Endpoint, address: SocketAddr) -> Result<Dialed, Status> {
+async fn connect_tcp(
+    endpoint: &Endpoint,
+    address: SocketAddr,
+    log: &Handshakes,
+) -> Result<Dialed, Status> {
     let mut stream = rt::TcpStream::connect_with(address, endpoint.tcp_options())
         .await
         .map_err(|e| unavailable(format!("dial tcp {address}: {e}")))?;
@@ -381,9 +418,9 @@ async fn connect_tcp(endpoint: &Endpoint, address: SocketAddr) -> Result<Dialed,
         Some(_) => {
             let rest = steer(&mut stream, endpoint, address.port()).await?;
             let stream = proxy::Prefixed::new(rest, stream);
-            secure(stream, endpoint, Some(address)).await?
+            secure(stream, endpoint, Some(address), log).await?
         }
-        None => secure(stream, endpoint, Some(address)).await?,
+        None => secure(stream, endpoint, Some(address), log).await?,
     };
     Ok(Dialed::new(secured, Some(local), Some(address)))
 }

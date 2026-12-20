@@ -115,7 +115,9 @@ impl Router {
                 }
             })
         };
-        run(socket, quic, signal, routes, Rc::new(self.config)).await
+        let mut config = self.config;
+        config.start_metrics();
+        run(socket, quic, signal, routes, Rc::new(config)).await
     }
 
     /// Serves h2 on TCP and HTTP/3 on UDP, both on `addr`'s port, with the

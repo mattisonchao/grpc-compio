@@ -105,6 +105,21 @@ pub(super) struct Config {
     pub(super) accept_http1: bool,
     /// Which core-routing settings were given, checked before serving.
     pub(super) routing: RoutingSettings,
+    /// The recorder [`Server::metrics_recorder`] names.
+    pub(super) metrics_recorder: Option<Recorder>,
+    /// Where connections record their metrics (gRFC A118): set when the
+    /// server starts serving.
+    pub(super) metrics: crate::metrics::MetricsScope,
+}
+
+/// A metrics recorder, in a config that is `Debug`.
+#[derive(Clone)]
+pub(super) struct Recorder(pub(super) std::sync::Arc<dyn crate::metrics::MetricsRecorder>);
+
+impl fmt::Debug for Recorder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("MetricsRecorder")
+    }
 }
 
 /// Which of [`Server::core`] and [`Server::route_by`] a server was given.
@@ -135,6 +150,13 @@ impl fmt::Debug for Filter {
 }
 
 impl Config {
+    /// Builds the scope connections record into: the server's recorder
+    /// and the globally registered ones that take servers.
+    pub(super) fn start_metrics(&mut self) {
+        let own = self.metrics_recorder.as_ref().map(|r| r.0.clone());
+        self.metrics = crate::metrics::MetricsScope::for_server(own);
+    }
+
     /// Each connection's concurrency limit, if it has one.
     pub(super) fn concurrency_limit(&self) -> Option<ConcurrencyLimit> {
         let running = self.concurrency_limit?;
@@ -187,6 +209,8 @@ impl Default for Config {
             #[cfg(feature = "http1")]
             accept_http1: false,
             routing: RoutingSettings::default(),
+            metrics_recorder: None,
+            metrics: crate::metrics::MetricsScope::disabled(),
         }
     }
 }
@@ -489,6 +513,22 @@ impl Server {
     /// Default (and `None`) 120 s, as grpc-go.
     pub fn handshake_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
         self.config.handshake_timeout = timeout.into().unwrap_or(DEFAULT_HANDSHAKE_TIMEOUT);
+        self
+    }
+
+    /// Where the server records its metrics outside calls ([gRFC A79]):
+    /// gRFC A118's `grpc.server.tls.handshakes`, as a stats plugin such as
+    /// `grpc-compio-otel`'s `OtelMetrics` records them (the same recorder an
+    /// [`Endpoint::metrics_recorder`](crate::client::Endpoint::metrics_recorder)
+    /// takes). Recorders [registered globally](crate::metrics::register_recorder)
+    /// that take servers record too.
+    ///
+    /// [gRFC A79]: https://github.com/grpc/proposal/blob/master/A79-non-per-call-metrics-architecture.md
+    pub fn metrics_recorder(
+        mut self,
+        recorder: std::sync::Arc<dyn crate::metrics::MetricsRecorder>,
+    ) -> Self {
+        self.config.metrics_recorder = Some(Recorder(recorder));
         self
     }
 
@@ -1177,7 +1217,9 @@ impl Router {
         routes.observer.serve(listener.local_addr().ok());
         routes.authz.serve();
         routes.load = Rc::new(CoreLoad::new(self.config.load_shed));
-        (Rc::new(routes), Rc::new(self.config))
+        let mut config = self.config;
+        config.start_metrics();
+        (Rc::new(routes), Rc::new(config))
     }
 }
 

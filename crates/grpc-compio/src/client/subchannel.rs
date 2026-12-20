@@ -11,7 +11,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use super::balance::{SubchannelId, SubchannelState};
-use super::dial::{Dialed, dial};
+use super::dial::{Dialed, Handshakes, dial};
 use super::endpoint::Endpoint;
 use super::health_check::{self, HealthCheck};
 use super::owner::channel::Watch;
@@ -24,8 +24,9 @@ use super::transport::ClientTransport;
 use crate::ConnectivityState;
 use crate::channelz::{ChannelNode, Severity, SocketCounters, SocketNode};
 use crate::metrics::{
-    MetricsScope, SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED, SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED,
-    SUBCHANNEL_DISCONNECTIONS, SUBCHANNEL_OPEN_CONNECTIONS,
+    CLIENT_TLS_HANDSHAKES, MetricsScope, SUBCHANNEL_CONNECTION_ATTEMPTS_FAILED,
+    SUBCHANNEL_CONNECTION_ATTEMPTS_SUCCEEDED, SUBCHANNEL_DISCONNECTIONS,
+    SUBCHANNEL_OPEN_CONNECTIONS,
 };
 use crate::{Status, rt};
 
@@ -82,6 +83,14 @@ pub(crate) struct SubchannelMetrics {
 }
 
 impl SubchannelMetrics {
+    /// Counts a TLS handshake of one of its connections (gRFC A118).
+    fn handshake(&self, result: &str, resumed: &str) {
+        let labels = &self.labels;
+        let optional = [resumed, &*labels.locality, &*labels.backend_service];
+        self.scope
+            .add_counter(&CLIENT_TLS_HANDSHAKES, 1, &[result], &optional);
+    }
+
     /// Adds `by` to its open connections.
     fn open(&self, by: i64) {
         let labels = &self.labels;
@@ -251,7 +260,11 @@ type Timer = Pin<Box<dyn Future<Output = ()>>>;
 /// The health Watch stream in flight.
 type Watching = Pin<Box<dyn Future<Output = ()>>>;
 
-type Dialing = Pin<Box<dyn Future<Output = Result<Dialed, Status>>>>;
+/// A dial in progress: its connection, and the TLS handshakes it made.
+type Dialing = Pin<Box<dyn Future<Output = (Result<Dialed, Status>, Vec<Handshake>)>>>;
+
+/// A TLS handshake's result and resumption (gRFC A118).
+type Handshake = (&'static str, &'static str);
 
 /// An open connection, as the driver tracks it.
 struct Open {
@@ -305,9 +318,12 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
             // current load.
             open.retain_mut(|conn| watch(conn, cx, &mut events));
             dials.retain_mut(|(conn, dialing)| {
-                let Poll::Ready(result) = dialing.as_mut().poll(cx) else {
+                let Poll::Ready((result, handshakes)) = dialing.as_mut().poll(cx) else {
                     return true;
                 };
+                for (outcome, resumed) in handshakes {
+                    handle.metrics.handshake(outcome, resumed);
+                }
                 let conn = *conn;
                 match result {
                     Ok(dialed) => {
@@ -401,7 +417,11 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                     let addresses = addresses.clone();
                     dials.push((
                         conn,
-                        Box::pin(async move { dial(&handle.endpoint, &addresses).await }),
+                        Box::pin(async move {
+                            let log = Handshakes::default();
+                            let dialed = dial(&handle.endpoint, &addresses, &log).await;
+                            (dialed, log.take())
+                        }),
                     ));
                     continue;
                 }

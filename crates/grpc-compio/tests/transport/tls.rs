@@ -1064,3 +1064,87 @@ fn empty_os_store_child() {
     assert!(err.contains("no trust roots"), "{err}");
     assert!(err.contains("OS trust store"), "{err}");
 }
+
+/// Waits until `recorder` has a recording of `name`, and returns them all.
+async fn handshakes(
+    recorder: &grpc_compio::metrics::TestRecorder,
+    name: &str,
+    at_least: usize,
+) -> Vec<grpc_compio::metrics::TestRecord> {
+    for _ in 0..500 {
+        if recorder.of(name).len() >= at_least {
+            break;
+        }
+        rt::sleep(Duration::from_millis(10)).await;
+    }
+    recorder.of(name)
+}
+
+/// gRFC A118: both sides count each TLS handshake with its result, and
+/// whether it resumed a session.
+#[test]
+fn tls_handshakes_are_counted() {
+    use grpc_compio::metrics::TestRecorder;
+
+    let pki = Pki::new();
+    let other = Pki::new();
+    rt::test(|| {
+        let (pki, other) = (pki.clone(), other.clone());
+        async move {
+            let at_server = Arc::new(TestRecorder::default());
+            let builder = Server::builder()
+                .tls_config(tls_server(&pki))
+                .unwrap()
+                .metrics_recorder(at_server.clone());
+            let server = start(Svc, builder).await;
+            let at_client = Arc::new(TestRecorder::default());
+            let endpoint = Endpoint::from_shared(format!("https://{}", server.addr))
+                .unwrap()
+                .tls_config(client_tls(&pki))
+                .unwrap()
+                .metrics_recorder(at_client.clone())
+                .metrics_target("dns:///tls.example");
+            let c = Client::new(endpoint.clone().connect_lazy());
+            echo(&c).await.unwrap();
+            let [ok] = &at_client.of("grpc.client.tls.handshakes")[..] else {
+                panic!("{:?}", at_client.take())
+            };
+            assert_eq!(ok.labels, ["dns:///tls.example", "SUCCESS"]);
+            assert_eq!(ok.optional_labels, ["FULL_HANDSHAKE", "", ""]);
+            let at = handshakes(&at_server, "grpc.server.tls.handshakes", 1).await;
+            assert_eq!(at[0].labels, ["SUCCESS"]);
+            assert_eq!(at[0].optional_labels, ["FULL_HANDSHAKE"]);
+
+            // Another connection with the same TLS config resumes the
+            // session.
+            let again = Client::new(endpoint.connect_lazy());
+            echo(&again).await.unwrap();
+            let resumed = at_client.of("grpc.client.tls.handshakes");
+            assert_eq!(resumed.len(), 2);
+            assert_eq!(resumed[1].optional_labels[0], "RESUMED_HANDSHAKE");
+            let at = handshakes(&at_server, "grpc.server.tls.handshakes", 2).await;
+            assert_eq!(at[1].optional_labels, ["RESUMED_HANDSHAKE"]);
+
+            // A server certificate of an unknown CA: the client says so; the
+            // server sees the client hang up.
+            at_client.take();
+            at_server.take();
+            let wrong = Endpoint::from_shared(format!("https://{}", server.addr))
+                .unwrap()
+                .tls_config(client_tls(&other))
+                .unwrap()
+                .metrics_recorder(at_client.clone());
+            let bad = Client::new(wrong.connect_lazy());
+            assert_eq!(echo(&bad).await.unwrap_err().code(), Code::Unavailable);
+            let failed = at_client.of("grpc.client.tls.handshakes");
+            assert_eq!(failed[0].labels[1], "CERTIFICATE_AUTHORITY_INVALID");
+            assert_eq!(failed[0].optional_labels[0], "FULL_HANDSHAKE");
+            let at = handshakes(&at_server, "grpc.server.tls.handshakes", 1).await;
+            assert_eq!(at[0].labels, ["PEER_CONNECTION_CLOSED"]);
+            for c in [c, again, bad] {
+                c.inner().close();
+            }
+            server.shutdown().await;
+        }
+    });
+}

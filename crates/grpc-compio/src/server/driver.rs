@@ -486,6 +486,16 @@ async fn connection_task(
             Ok::<_, io::Error>((io, certs, None))
         };
         let handshake = rt::timeout(tls.timeout(), accept);
+        use crate::metrics::SERVER_TLS_HANDSHAKES;
+        use crate::transport::tls::telemetry;
+        // Each handshake that ends is counted (gRFC A118); one the server
+        // gave up on as it shut down is not.
+        let count = |result: &str, resumed: &str| {
+            config
+                .metrics
+                .add_counter(&SERVER_TLS_HANDSHAKES, 1, &[result], &[resumed]);
+        };
+        let full = telemetry::resumption(None);
         let (io, certs, alpn_http1) = match goaway.until(handshake).await {
             None => {
                 tracing::debug!(reason = "the server is shutting down", "connection closed");
@@ -493,16 +503,19 @@ async fn connection_task(
             }
             Some(Ok(Ok(accepted))) => {
                 tracing::debug!("TLS handshake done");
+                count(telemetry::SUCCESS, accepted.0.resumption());
                 accepted
             }
             Some(Ok(Err(error))) => {
                 // A scanner or a broken client: not the server's problem,
                 // so not a warning.
                 tracing::debug!(%error, "TLS handshake failed");
+                count(telemetry::result_of(&error), full);
                 return;
             }
             Some(Err(_)) => {
                 tracing::debug!("no TLS handshake in time");
+                count(telemetry::HANDSHAKE_TIMEOUT, full);
                 return;
             }
         };

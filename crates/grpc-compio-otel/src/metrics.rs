@@ -18,8 +18,8 @@ use opentelemetry::metrics::{
 
 /// Records the metrics grpc-compio's load-balancing policies, subchannels
 /// and xDS client record outside calls ([gRFC A79]), into OpenTelemetry
-/// instruments of the names, units and labels [gRFC A78], A91 and A94 give
-/// them, and those other components [registered](grpc_compio::metrics::register_metric):
+/// instruments of the names, units and labels [gRFC A78], A91, A94 and A118
+/// give them, and those other components [registered](grpc_compio::metrics::register_metric):
 ///
 /// | Instrument | Kind | Unit | Labels |
 /// |---|---|---|---|
@@ -36,6 +36,8 @@ use opentelemetry::metrics::{
 /// | `grpc.subchannel.open_connections` | up/down counter | `{connection}` | `grpc.target`, `grpc.security_level`, `grpc.lb.backend_service`, `grpc.lb.locality` (optional) |
 /// | `grpc.lb.outlier_detection.ejections_enforced` | counter | `{ejection}` | `grpc.target`, `grpc.lb.outlier_detection.detection_method`, `grpc.lb.backend_service` (optional) |
 /// | `grpc.lb.outlier_detection.ejections_unenforced` | counter | `{ejection}` | `grpc.target`, `grpc.lb.outlier_detection.detection_method`, `grpc.lb.outlier_detection.unenforced_reason`, `grpc.lb.backend_service` (optional) |
+/// | `grpc.client.tls.handshakes` | counter | `{handshake}` | `grpc.target`, `grpc.tls.handshake.result`, `grpc.tls.handshake.resumed`, `grpc.lb.locality`, `grpc.lb.backend_service` (optional) |
+/// | `grpc.server.tls.handshakes` | counter | `{handshake}` | `grpc.tls.handshake.result`, `grpc.tls.handshake.resumed` (optional) |
 /// | `grpc.xds_client.connected` | callback gauge | `{bool}` | `grpc.target`, `grpc.xds.server` |
 /// | `grpc.xds_client.server_failure` | counter | `{failure}` | `grpc.target`, `grpc.xds.server` |
 /// | `grpc.xds_client.resource_updates_valid` | counter | `{resource}` | `grpc.target`, `grpc.xds.server`, `grpc.xds.resource_type` |
