@@ -12,10 +12,11 @@ use grpc_compio::{Request, Response, Status};
 
 use crate::pb;
 use crate::pb::channelz_server::Channelz as ChannelzApi;
+use crate::pb::channelz_server::ChannelzServer;
 
-/// Serves `grpc.channelz.v1.Channelz` from a [`Channelz`] registry. Wrap it
-/// in a [`ChannelzServer`](crate::ChannelzServer) on each core that serves
-/// it; every core answers for the whole registry.
+/// Serves `grpc.channelz.v1.Channelz` from a [`Channelz`] registry. Turn it
+/// into a [`ChannelzServer`] with [`into_server`](Self::into_server) on each
+/// core that serves it; every core answers for the whole registry.
 #[derive(Debug, Clone)]
 pub struct ChannelzService {
     channelz: Channelz,
@@ -25,6 +26,12 @@ impl ChannelzService {
     /// Serves what `channelz` knows.
     pub fn new(channelz: Channelz) -> Self {
         ChannelzService { channelz }
+    }
+
+    /// Wraps this service in the generated [`ChannelzServer`], ready for
+    /// `Server::add_service`.
+    pub fn into_server(self) -> ChannelzServer<Self> {
+        ChannelzServer::new(self)
     }
 }
 

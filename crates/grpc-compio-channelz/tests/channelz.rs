@@ -19,7 +19,7 @@ use grpc_compio_channelz::pb::{
     self, GetChannelRequest, GetServerRequest, GetServerSocketsRequest, GetServersRequest,
     GetSocketRequest, GetSubchannelRequest, GetTopChannelsRequest,
 };
-use grpc_compio_channelz::{ChannelzClient, ChannelzServer, ChannelzService};
+use grpc_compio_channelz::{ChannelzClient, ChannelzService};
 
 /// A one-shot signal, for shutting a server down.
 #[derive(Clone, Default)]
@@ -483,8 +483,7 @@ fn a_server_without_channelz_reports_nothing() {
         let channelz = Channelz::new();
         let mut builder = Server::builder();
         let plain =
-            start(builder.add_service(ChannelzServer::new(ChannelzService::new(channelz.clone()))))
-                .await;
+            start(builder.add_service(ChannelzService::new(channelz.clone()).into_server())).await;
         let endpoint = Endpoint::from_shared(plain.target()).unwrap();
         let client = ChannelzClient::new(endpoint.connect_lazy());
         let servers = client

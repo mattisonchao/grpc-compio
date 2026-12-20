@@ -9,13 +9,13 @@
 //! ```no_run
 //! use grpc_compio::channelz::Channelz;
 //! use grpc_compio::server::Server;
-//! use grpc_compio_channelz::{ChannelzServer, ChannelzService};
+//! use grpc_compio_channelz::ChannelzService;
 //!
 //! # async fn serve_one_core(channelz: Channelz) -> Result<(), grpc_compio::transport::Error> {
 //! // `channelz` is Send + Sync: make one, and share it with every core.
 //! Server::builder()
 //!     .channelz(&channelz)
-//!     .add_service(ChannelzServer::new(ChannelzService::new(channelz)))
+//!     .add_service(ChannelzService::new(channelz).into_server())
 //!     .serve("[::1]:50051".parse().unwrap())
 //!     .await
 //! # }

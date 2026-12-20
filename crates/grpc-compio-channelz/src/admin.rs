@@ -80,7 +80,7 @@ impl AdminServices {
     /// Has `server` report to channelz and serve every admin service. Add
     /// the application's services to the router it returns.
     pub fn add_to(self, server: Server) -> Router {
-        let service = ChannelzServer::new(ChannelzService::new(self.channelz.clone()));
+        let service = ChannelzService::new(self.channelz.clone()).into_server();
         let router = server.channelz(&self.channelz).add_service(service);
         self.extra
             .into_iter()

@@ -981,6 +981,7 @@ impl<T> grpc_compio::server::NamedService for grpc_compio_channelz::pb::channelz
 pub const grpc_compio_channelz::pb::channelz_server::ChannelzServer<T>::NAME: &'static str
 pub struct grpc_compio_channelz::ChannelzService
 impl grpc_compio_channelz::ChannelzService
+pub fn grpc_compio_channelz::ChannelzService::into_server(self) -> grpc_compio_channelz::pb::channelz_server::ChannelzServer<Self>
 pub fn grpc_compio_channelz::ChannelzService::new(grpc_compio::channelz::registry::Channelz) -> Self
 impl core::clone::Clone for grpc_compio_channelz::ChannelzService
 pub fn grpc_compio_channelz::ChannelzService::clone(&self) -> Self
