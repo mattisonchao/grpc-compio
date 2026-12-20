@@ -435,10 +435,12 @@ mod tls {
         }
     }
 
+    /// The cluster at `addr`, as `localhost` for TLS: on compio-sim `addr` is
+    /// the cluster machine's, which the certificate doesn't name.
     fn endpoint(addr: SocketAddr) -> Endpoint {
-        Endpoint::from_shared(format!("https://localhost:{}", addr.port()))
+        Endpoint::from_shared(format!("https://{addr}"))
             .unwrap()
-            .tls_config(pki().client())
+            .tls_config(pki().client().domain_name("localhost"))
             .unwrap()
     }
 

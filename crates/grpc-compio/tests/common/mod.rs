@@ -315,6 +315,24 @@ pub fn on_process<T: 'static>(
     Host { process, output }
 }
 
+/// Starts a process named `name` with a core per future in `cores`, and
+/// runs `cores[k]` on core K. Its output is ready once every core's future
+/// has finished.
+#[cfg(compio_sim)]
+pub fn on_cores<F: Future<Output = ()> + 'static>(name: &str, cores: Vec<F>) -> Host<()> {
+    let process = compio_sim::process::Builder::new(name).cores(cores.len());
+    on_process(process, async move {
+        let running: Vec<_> = cores
+            .into_iter()
+            .enumerate()
+            .map(|(core, future)| compio_sim::process::spawn_on_core(core, future))
+            .collect();
+        for core in running {
+            core.await.unwrap();
+        }
+    })
+}
+
 #[cfg(compio_sim)]
 impl<T> Host<T> {
     /// The machine the future runs on.
