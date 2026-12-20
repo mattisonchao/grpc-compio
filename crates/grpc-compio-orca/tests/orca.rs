@@ -33,6 +33,7 @@ use pb::{EchoRequest, EchoResponse};
 
 /// Records metrics on each call as its message says, then answers or
 /// fails.
+#[derive(Debug)]
 struct Recording;
 
 /// What `Recording` records for every message but `"none"`.
@@ -693,4 +694,88 @@ fn protoc_encoded_report_reads_back() {
         application_utilization: 2.75,
     };
     assert_eq!(load_report(&trailers).unwrap(), Some(want));
+}
+
+#[test]
+fn out_of_band_reopens_a_stream_the_server_ends() {
+    use grpc_compio_orca::pb::{OpenRcaService, OpenRcaServiceServer, OrcaLoadReportRequest};
+
+    /// Sends one report numbered by the call, then ends the stream with OK.
+    struct Short(Cell<u32>);
+
+    impl OpenRcaService for Short {
+        type StreamCoreMetricsStream =
+            stream::Iter<std::vec::IntoIter<Result<OrcaLoadReport, Status>>>;
+
+        async fn stream_core_metrics(
+            &self,
+            _request: Request<OrcaLoadReportRequest>,
+        ) -> Result<Response<Self::StreamCoreMetricsStream>, Status> {
+            let n = self.0.get() + 1;
+            self.0.set(n);
+            Ok(Response::new(stream::iter(vec![Ok(OrcaLoadReport {
+                rps_fractional: f64::from(n),
+                ..Default::default()
+            })])))
+        }
+    }
+
+    rt::test(|| async {
+        let calls = Calls::default();
+        let server = start(&calls, |mut s| {
+            s.add_service(OpenRcaServiceServer::new(Short(Cell::new(0))))
+        })
+        .await;
+        let watcher = OobWatcher::new(server.channel());
+        let seen = Seen::default();
+        let _listener = watcher.register(10 * MS, seen.listener());
+
+        // A stream that ended cleanly after a report is opened again
+        // without a backoff.
+        seen.wait_for(2).await;
+        assert_eq!(seen.0.borrow()[0].1.rps_fractional, 1.0);
+        assert_eq!(seen.0.borrow()[1].1.rps_fractional, 2.0);
+        let gap = seen.0.borrow()[1].0 - seen.0.borrow()[0].0;
+        assert!(gap < 800 * MS, "{gap:?}");
+
+        drop(watcher);
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn public_types_format_and_clone() {
+    use grpc_compio_orca::client::LoadReportHook;
+    use grpc_compio_orca::pb::{OpenRcaService, OrcaLoadReportRequest};
+
+    rt::test(|| async {
+        let channel = Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
+        let watcher = OobWatcher::new(channel);
+        let listener = watcher.register(Duration::from_secs(1), |_| {});
+        assert!(format!("{listener:?}").starts_with("OobListener"));
+        drop(listener);
+        drop(watcher);
+
+        let hook = LoadReportHook::new(|_| {});
+        assert!(format!("{hook:?}").starts_with("LoadReportHook"));
+        let layer = LoadReportLayer::new(|_| {});
+        assert!(format!("{:?}", layer.clone()).starts_with("LoadReportLayer"));
+
+        let metrics = BackendMetrics::new(EchoServer::new(Recording));
+        let copy = metrics.clone();
+        let _: &EchoServer<Recording> = copy.inner();
+        let debug = format!("{metrics:?}");
+        assert!(debug.contains("BackendMetrics"), "{debug}");
+        assert!(debug.contains("server_metrics: false"), "{debug}");
+
+        let service = OrcaService::new(&ServerMetricRecorder::new());
+        let request = Request::new(OrcaLoadReportRequest {
+            report_interval: Some(Duration::from_secs(2).try_into().unwrap()),
+            request_cost_names: Vec::new(),
+        });
+        let reports = service.stream_core_metrics(request).await.unwrap();
+        let debug = format!("{:?}", reports.get_ref());
+        assert!(debug.starts_with("ReportStream"), "{debug}");
+        assert!(debug.contains("interval"), "{debug}");
+    });
 }
