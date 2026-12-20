@@ -40,11 +40,16 @@ impl LrsClient {
         initial_backoff: Duration,
     ) -> Self {
         let server = &client.bootstrap().servers[0];
-        let channel = crate::client::channel_for(server);
         let state = LrsState::new(client.node_pb().clone(), initial_backoff, rt::now());
-        LrsClient {
-            _driver: rt::spawn(run(state, channel, loads)),
-        }
+        let driver = match crate::client::channel_for(server) {
+            Ok(channel) => rt::spawn(run(state, channel, loads)),
+            // The ADS calls to the same server fail with the same error.
+            Err(error) => {
+                tracing::warn!(%error, "not reporting load");
+                rt::spawn(async {})
+            }
+        };
+        LrsClient { _driver: driver }
     }
 }
 

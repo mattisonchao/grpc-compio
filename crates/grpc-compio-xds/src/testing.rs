@@ -204,15 +204,23 @@ pub(crate) struct Fake {
 impl Fake {
     /// A scripted server: the test reads requests and writes responses.
     pub(crate) async fn start() -> Fake {
-        Self::start_with(None).await
+        Self::start_with(None, None).await
+    }
+
+    /// A scripted server that takes TLS with `tls`.
+    pub(crate) async fn start_tls(tls: grpc_compio::transport::ServerTlsConfig) -> Fake {
+        Self::start_with(None, Some(tls)).await
     }
 
     /// A server that serves `store` by itself.
     pub(crate) async fn serving(store: Rc<Store>) -> Fake {
-        Self::start_with(Some(store)).await
+        Self::start_with(Some(store), None).await
     }
 
-    async fn start_with(store: Option<Rc<Store>>) -> Fake {
+    async fn start_with(
+        store: Option<Rc<Store>>,
+        tls: Option<grpc_compio::transport::ServerTlsConfig>,
+    ) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
             .await
             .unwrap();
@@ -229,7 +237,13 @@ impl Fake {
             }
         };
         let lrs = FakeLrs::default();
-        let router = Server::builder()
+        let mut builder = match tls {
+            None => Server::builder(),
+            Some(tls) => Server::builder()
+                .tls_config(tls)
+                .expect("a valid TLS config"),
+        };
+        let router = builder
             .add_service(AggregatedDiscoveryServiceServer::new(ads.clone()))
             .add_service(LoadReportingServiceServer::new(lrs.clone()));
         let serving = rt::spawn(router.serve_with_listener(listener, signal));

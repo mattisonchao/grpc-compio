@@ -26,6 +26,8 @@
 //! [gRFC A47]: https://github.com/grpc/proposal/blob/master/A47-xds-federation.md
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 
@@ -125,6 +127,18 @@ impl ServerConfig {
         }
     }
 
+    /// A server at `server_uri`, reached with TLS ([gRFC A65]) and with no
+    /// features.
+    ///
+    /// [gRFC A65]: https://github.com/grpc/proposal/blob/master/A65-xds-mtls-creds-in-bootstrap.md
+    pub fn tls(server_uri: impl Into<String>, creds: TlsCreds) -> Self {
+        ServerConfig {
+            server_uri: server_uri.into(),
+            channel_creds: ChannelCreds::Tls(creds),
+            server_features: Vec::new(),
+        }
+    }
+
     /// Whether the bootstrap lists `feature` for this server.
     pub fn has_feature(&self, feature: &str) -> bool {
         self.server_features.iter().any(|f| f == feature)
@@ -152,6 +166,82 @@ impl ServerConfig {
 pub enum ChannelCreds {
     /// Plaintext HTTP/2.
     Insecure,
+    /// TLS, with mutual TLS when the config has an identity ([gRFC A65]):
+    /// `{"type": "tls", "config": {...}}`.
+    ///
+    /// [gRFC A65]: https://github.com/grpc/proposal/blob/master/A65-xds-mtls-creds-in-bootstrap.md
+    Tls(TlsCreds),
+}
+
+/// The config of `tls` channel credentials ([gRFC A65]): the files of a
+/// `file_watcher` certificate provider, watched for rotations.
+///
+/// [gRFC A65]: https://github.com/grpc/proposal/blob/master/A65-xds-mtls-creds-in-bootstrap.md
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub struct TlsCreds {
+    /// The CA certificates that verify the server (PEM). `None`: the
+    /// platform's default roots.
+    pub ca_certificate_file: Option<PathBuf>,
+    /// The client's certificate chain (PEM), for mutual TLS. Set with
+    /// `private_key_file`, or neither.
+    pub certificate_file: Option<PathBuf>,
+    /// The client's private key (PEM), for mutual TLS.
+    pub private_key_file: Option<PathBuf>,
+    /// How often the files are read again. Default 10 minutes.
+    pub refresh_interval: Duration,
+}
+
+impl TlsCreds {
+    /// The default time between reads of the files: 10 minutes.
+    pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(600);
+}
+
+impl Default for TlsCreds {
+    /// TLS with the default roots and no client certificate.
+    fn default() -> Self {
+        TlsCreds {
+            ca_certificate_file: None,
+            certificate_file: None,
+            private_key_file: None,
+            refresh_interval: Self::DEFAULT_REFRESH_INTERVAL,
+        }
+    }
+}
+
+impl TlsCreds {
+    fn parse(config: Option<&Value>) -> Result<Self, BootstrapError> {
+        let mut creds = TlsCreds::default();
+        let Some(config) = config else {
+            return Ok(creds);
+        };
+        let file = |key: &str| -> Result<Option<PathBuf>, BootstrapError> {
+            match config.get(key) {
+                None => Ok(None),
+                Some(Value::String(path)) => Ok(Some(PathBuf::from(path))),
+                Some(_) => Err(invalid(format!(
+                    "tls channel_creds \"{key}\" must be a string"
+                ))),
+            }
+        };
+        creds.ca_certificate_file = file("ca_certificate_file")?;
+        creds.certificate_file = file("certificate_file")?;
+        creds.private_key_file = file("private_key_file")?;
+        if creds.certificate_file.is_some() != creds.private_key_file.is_some() {
+            return Err(invalid(
+                "tls channel_creds need both certificate_file and private_key_file, or neither",
+            ));
+        }
+        if let Some(v) = config.get("refresh_interval") {
+            creds.refresh_interval = v
+                .as_str()
+                .and_then(crate::certs::parse_duration)
+                .ok_or_else(|| {
+                    invalid(format!("invalid tls channel_creds refresh_interval {v}"))
+                })?;
+        }
+        Ok(creds)
+    }
 }
 
 impl ChannelCreds {
@@ -170,6 +260,7 @@ impl ChannelCreds {
         }
         Ok(match kind {
             "insecure" => Some(ChannelCreds::Insecure),
+            "tls" => Some(ChannelCreds::Tls(TlsCreds::parse(obj.get("config"))?)),
             _ => None,
         })
     }
@@ -781,5 +872,68 @@ mod tests {
             Bootstrap::from_sources(Some(path.into()), None),
             Err(BootstrapError::Read { .. })
         ));
+    }
+
+    fn server_with(creds: &str) -> Result<ServerConfig, BootstrapError> {
+        Bootstrap::from_json(&format!(
+            r#"{{"xds_servers": [{{"server_uri": "xds:443", "channel_creds": {creds}}}],
+                "node": {{"id": "n"}}}}"#
+        ))
+        .map(|b| b.servers[0].clone())
+    }
+
+    #[test]
+    fn tls_channel_creds() {
+        // No config: default roots, no identity.
+        let s = server_with(r#"[{"type": "tls"}]"#).unwrap();
+        assert_eq!(s, ServerConfig::tls("xds:443", TlsCreds::default()));
+        assert_eq!(
+            TlsCreds::default().refresh_interval,
+            Duration::from_secs(600)
+        );
+        let s = server_with(
+            r#"[{"type": "tls", "config": {"ca_certificate_file": "/ca.pem",
+                "certificate_file": "/c.pem", "private_key_file": "/k.pem",
+                "refresh_interval": "30s"}}]"#,
+        )
+        .unwrap();
+        let ChannelCreds::Tls(creds) = s.channel_creds else {
+            panic!("{s:?}");
+        };
+        assert_eq!(creds.ca_certificate_file, Some(PathBuf::from("/ca.pem")));
+        assert_eq!(creds.certificate_file, Some(PathBuf::from("/c.pem")));
+        assert_eq!(creds.private_key_file, Some(PathBuf::from("/k.pem")));
+        assert_eq!(creds.refresh_interval, Duration::from_secs(30));
+        // The first supported entry wins: tls now, where insecure used to.
+        let s =
+            server_with(r#"[{"type": "google_default"}, {"type": "tls"}, {"type": "insecure"}]"#)
+                .unwrap();
+        assert!(matches!(s.channel_creds, ChannelCreds::Tls(_)));
+    }
+
+    #[test]
+    fn invalid_tls_channel_creds() {
+        for (creds, want) in [
+            (
+                r#"[{"type": "tls", "config": {"certificate_file": "/c.pem"}}]"#,
+                "both certificate_file and private_key_file",
+            ),
+            (
+                r#"[{"type": "tls", "config": {"private_key_file": "/k.pem"}}]"#,
+                "both certificate_file and private_key_file",
+            ),
+            (
+                r#"[{"type": "tls", "config": {"ca_certificate_file": 1}}]"#,
+                "\"ca_certificate_file\" must be a string",
+            ),
+            (
+                r#"[{"type": "tls", "config": {"refresh_interval": "soon"}}]"#,
+                "invalid tls channel_creds refresh_interval",
+            ),
+            (r#"[{"type": "tls", "config": []}]"#, "must be an object"),
+        ] {
+            let err = server_with(creds).unwrap_err().to_string();
+            assert!(err.contains(want), "{creds}: {err}");
+        }
     }
 }

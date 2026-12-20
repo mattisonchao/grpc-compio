@@ -17,6 +17,7 @@ impl core::fmt::Display for grpc_compio_xds::bootstrap::BootstrapError
 pub fn grpc_compio_xds::bootstrap::BootstrapError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum grpc_compio_xds::bootstrap::ChannelCreds
 pub grpc_compio_xds::bootstrap::ChannelCreds::Insecure
+pub grpc_compio_xds::bootstrap::ChannelCreds::Tls(grpc_compio_xds::bootstrap::TlsCreds)
 impl core::clone::Clone for grpc_compio_xds::bootstrap::ChannelCreds
 pub fn grpc_compio_xds::bootstrap::ChannelCreds::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_xds::bootstrap::ChannelCreds
@@ -122,6 +123,7 @@ pub fn grpc_compio_xds::bootstrap::ServerConfig::has_feature(&self, &str) -> boo
 pub fn grpc_compio_xds::bootstrap::ServerConfig::insecure(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn grpc_compio_xds::bootstrap::ServerConfig::is_resource_deletion_ignored(&self) -> bool
 pub fn grpc_compio_xds::bootstrap::ServerConfig::is_trusted_xds_server(&self) -> bool
+pub fn grpc_compio_xds::bootstrap::ServerConfig::tls(impl core::convert::Into<alloc::string::String>, grpc_compio_xds::bootstrap::TlsCreds) -> Self
 impl core::clone::Clone for grpc_compio_xds::bootstrap::ServerConfig
 pub fn grpc_compio_xds::bootstrap::ServerConfig::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_xds::bootstrap::ServerConfig
@@ -136,6 +138,29 @@ pub fn grpc_compio_xds::bootstrap::ServerConfig::fmt(&self, &mut core::fmt::Form
 impl core::hash::Hash for grpc_compio_xds::bootstrap::ServerConfig
 pub fn grpc_compio_xds::bootstrap::ServerConfig::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::StructuralPartialEq for grpc_compio_xds::bootstrap::ServerConfig
+#[non_exhaustive] pub struct grpc_compio_xds::bootstrap::TlsCreds
+pub grpc_compio_xds::bootstrap::TlsCreds::ca_certificate_file: core::option::Option<std::path::PathBuf>
+pub grpc_compio_xds::bootstrap::TlsCreds::certificate_file: core::option::Option<std::path::PathBuf>
+pub grpc_compio_xds::bootstrap::TlsCreds::private_key_file: core::option::Option<std::path::PathBuf>
+pub grpc_compio_xds::bootstrap::TlsCreds::refresh_interval: core::time::Duration
+impl grpc_compio_xds::bootstrap::TlsCreds
+pub const grpc_compio_xds::bootstrap::TlsCreds::DEFAULT_REFRESH_INTERVAL: core::time::Duration
+impl core::clone::Clone for grpc_compio_xds::bootstrap::TlsCreds
+pub fn grpc_compio_xds::bootstrap::TlsCreds::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_xds::bootstrap::TlsCreds
+impl core::cmp::Ord for grpc_compio_xds::bootstrap::TlsCreds
+pub fn grpc_compio_xds::bootstrap::TlsCreds::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio_xds::bootstrap::TlsCreds
+pub fn grpc_compio_xds::bootstrap::TlsCreds::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio_xds::bootstrap::TlsCreds
+pub fn grpc_compio_xds::bootstrap::TlsCreds::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::default::Default for grpc_compio_xds::bootstrap::TlsCreds
+pub fn grpc_compio_xds::bootstrap::TlsCreds::default() -> Self
+impl core::fmt::Debug for grpc_compio_xds::bootstrap::TlsCreds
+pub fn grpc_compio_xds::bootstrap::TlsCreds::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_xds::bootstrap::TlsCreds
+pub fn grpc_compio_xds::bootstrap::TlsCreds::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_xds::bootstrap::TlsCreds
 pub const grpc_compio_xds::bootstrap::BOOTSTRAP_CONFIG_ENV: &str
 pub const grpc_compio_xds::bootstrap::BOOTSTRAP_FILE_ENV: &str
 pub const grpc_compio_xds::bootstrap::FEATURE_IGNORE_RESOURCE_DELETION: &str
