@@ -5,7 +5,7 @@
 use std::fmt;
 use std::future::poll_fn;
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -137,6 +137,31 @@ impl Proxy {
     /// The host without IPv6 brackets, for resolving.
     pub(crate) fn bare_host(&self) -> &str {
         self.host.trim_start_matches('[').trim_end_matches(']')
+    }
+
+    /// Everything that tells proxies apart, as one string.
+    pub(crate) fn key(&self) -> String {
+        match &self.auth {
+            None => format!("{}:{}", self.host, self.port),
+            Some((user, password)) => {
+                format!("{}:{}:{user:?}:{password:?}", self.host, self.port)
+            }
+        }
+    }
+}
+
+impl From<SocketAddr> for Proxy {
+    /// A proxy at `address`, with no credentials: as xDS gives one per
+    /// endpoint (gRFC A86).
+    fn from(address: SocketAddr) -> Self {
+        Proxy {
+            host: match address.ip() {
+                IpAddr::V4(ip) => ip.to_string(),
+                IpAddr::V6(ip) => format!("[{ip}]"),
+            },
+            port: address.port(),
+            auth: None,
+        }
     }
 }
 
@@ -537,6 +562,24 @@ mod tests {
             shown.contains("me") && !shown.contains("hunter2"),
             "{shown}"
         );
+    }
+
+    /// gRFC A86: xDS gives a proxy as an address.
+    #[test]
+    fn a_proxy_from_an_address() {
+        let v4 = Proxy::from(SocketAddr::from(([10, 0, 0, 1], 3128)));
+        assert_eq!((v4.host(), v4.port()), ("10.0.0.1", 3128));
+        assert_eq!(v4, Proxy::new("10.0.0.1:3128").unwrap());
+        let v6 = Proxy::from("[::1]:8080".parse::<SocketAddr>().unwrap());
+        assert_eq!(
+            (v6.host(), v6.bare_host(), v6.port()),
+            ("[::1]", "::1", 8080)
+        );
+        // Keys tell proxies apart, credentials included.
+        let authed = v4.clone().basic_auth("u", "p");
+        assert_eq!(v4.key(), "10.0.0.1:3128");
+        assert_ne!(authed.key(), v4.key());
+        assert_ne!(authed.key(), v4.clone().basic_auth("u", "q").key());
     }
 
     fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {

@@ -497,7 +497,11 @@ pub struct ResolvedEndpoint {
     /// Its hierarchical path, for `priority` and `weighted_target` (xDS:
     /// the priority and locality it is in).
     pub path: Vec<Rc<str>>,
-    /// What else policies should know of it, by type.
+    /// What else policies should know of it, by type. Two the channel
+    /// reads too: a `transport::TransportSecurity` (`tls`
+    /// feature) secures the endpoint's connections with it, and a
+    /// [`Proxy`](crate::client::Proxy) tunnels them through that proxy with
+    /// `CONNECT` to the endpoint's address (gRFC A86).
     pub attributes: Attributes,
 }
 

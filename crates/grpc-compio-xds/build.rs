@@ -12,6 +12,7 @@ fn main() -> std::io::Result<()> {
         "envoy/extensions/clusters/aggregate/v3/cluster.proto",
         "envoy/extensions/filters/http/router/v3/router.proto",
         "envoy/extensions/transport_sockets/tls/v3/tls.proto",
+        "envoy/extensions/transport_sockets/http_11_proxy/v3/upstream_http_11_connect.proto",
         "envoy/extensions/load_balancing_policies/round_robin/v3/round_robin.proto",
         "envoy/extensions/load_balancing_policies/ring_hash/v3/ring_hash.proto",
         "envoy/extensions/load_balancing_policies/least_request/v3/least_request.proto",

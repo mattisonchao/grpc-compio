@@ -1457,6 +1457,8 @@ pub fn grpc_compio::client::Proxy::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio::client::Proxy
 impl core::cmp::PartialEq for grpc_compio::client::Proxy
 pub fn grpc_compio::client::Proxy::eq(&self, &Self) -> bool
+impl core::convert::From<core::net::socket_addr::SocketAddr> for grpc_compio::client::Proxy
+pub fn grpc_compio::client::Proxy::from(core::net::socket_addr::SocketAddr) -> Self
 impl core::fmt::Debug for grpc_compio::client::Proxy
 pub fn grpc_compio::client::Proxy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio::client::Proxy

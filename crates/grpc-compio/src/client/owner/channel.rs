@@ -94,8 +94,8 @@ pub(crate) enum Action {
     CreateSubchannel {
         id: SubchannelId,
         target: Target,
-        /// TLS the endpoint brings, which its connections use instead of
-        /// the channel's.
+        /// TLS and a proxy the endpoint brings, which its connections use
+        /// instead of the channel's.
         security: Option<DialSecurity>,
         /// The optional labels of its metrics.
         labels: SubchannelLabels,
@@ -137,16 +137,22 @@ const MAX_OWN_ROUNDS: usize = 8;
 /// Marks the endpoints of `Channel::balance_list` by their index.
 struct ListIndex(usize);
 
-/// The transport security an endpoint brings in its attributes (a
-/// [`TransportSecurity`](crate::transport::TransportSecurity), as xDS sets it
-/// per cluster), compared by identity: endpoints at one address with
-/// different security get different subchannels.
+/// How an endpoint's attributes say to dial it: with the
+/// [`TransportSecurity`](crate::transport::TransportSecurity) xDS sets per
+/// cluster, through the [`Proxy`](crate::client::Proxy) xDS sets per
+/// endpoint (gRFC A86), or both. Endpoints at one address that dial
+/// differently get different subchannels.
 #[derive(Clone, Debug)]
 pub(crate) struct DialSecurity {
-    key: usize,
+    key: DialKey,
     #[cfg(feature = "tls")]
-    pub(crate) tls: crate::transport::TransportSecurity,
+    pub(crate) tls: Option<crate::transport::TransportSecurity>,
+    pub(crate) proxy: Option<crate::client::Proxy>,
 }
+
+/// What tells [`DialSecurity`]s apart: the security by identity, the proxy
+/// by value.
+type DialKey = (Option<usize>, Option<String>);
 
 impl PartialEq for DialSecurity {
     fn eq(&self, other: &Self) -> bool {
@@ -176,22 +182,28 @@ fn metric_labels(attributes: &Attributes) -> SubchannelLabels {
 
 fn dial_security(attributes: &crate::client::lb::Attributes) -> Option<DialSecurity> {
     #[cfg(feature = "tls")]
-    return attributes
+    let tls = attributes
         .get::<crate::transport::TransportSecurity>()
-        .map(|tls| DialSecurity {
-            key: tls.key(),
-            tls: tls.clone(),
-        });
+        .cloned();
+    #[cfg(feature = "tls")]
+    let tls_key = tls.as_ref().map(|tls| tls.key());
     #[cfg(not(feature = "tls"))]
-    {
-        let _ = attributes;
-        None
+    let tls_key = None;
+    let proxy = attributes.get::<crate::client::Proxy>().cloned();
+    if tls_key.is_none() && proxy.is_none() {
+        return None;
     }
+    Some(DialSecurity {
+        key: (tls_key, proxy.as_ref().map(crate::client::Proxy::key)),
+        #[cfg(feature = "tls")]
+        tls,
+        proxy,
+    })
 }
 
 struct Sub {
     target: Target,
-    security: Option<usize>,
+    security: Option<DialKey>,
     labels: SubchannelLabels,
     state: SubchannelState,
 }
@@ -224,7 +236,7 @@ pub(crate) struct ChannelOwner {
     waker: PolicyWaker,
     subchannels: BTreeMap<SubchannelId, Sub>,
     /// The subchannels by [`Target::identity`] and security.
-    by_target: HashMap<(Target, Option<usize>, SubchannelLabels), SubchannelId>,
+    by_target: HashMap<(Target, Option<DialKey>, SubchannelLabels), SubchannelId>,
     last_id: SubchannelId,
     /// What the policy last published.
     state: SubchannelState,
@@ -628,9 +640,9 @@ impl ChannelOwner {
             None => Target::Addresses(e.addresses.into()),
         };
         let security = dial_security(&e.attributes);
-        let security_key = security.as_ref().map(|s| s.key);
+        let security_key = security.as_ref().map(|s| s.key.clone());
         let labels = metric_labels(&e.attributes);
-        let identity = (target.identity(), security_key, labels.clone());
+        let identity = (target.identity(), security_key.clone(), labels.clone());
         let id = match self.by_target.get(&identity) {
             Some(id) => {
                 // The same endpoint, maybe with its addresses in a new

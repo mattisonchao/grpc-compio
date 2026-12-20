@@ -100,6 +100,8 @@ Federation (gRFC A47) adds `authorities`: `xds://authority/service` targets and 
 
 Clusters with an `UpstreamTlsContext` get TLS from the bootstrap's `certificate_providers` (gRFC A29) once the resolver is built with `XdsResolver::new(&client, target)?.xds_credentials(true)`. Without it, endpoints use the channel's own TLS or plaintext: the fallback credentials.
 
+A cluster whose transport socket is an `Http11ProxyUpstreamTransport` (gRFC A86) reaches each endpoint that has an `envoy.config.core.v3.Address` under `envoy.http11_proxy_transport_socket.proxy_address` in its EDS metadata (or its locality's) through that HTTP proxy, with `CONNECT` to the endpoint's address. This works with or without xDS credentials; an `UpstreamTlsContext` inside the wrapper is read as above. Endpoints without a proxy address connect directly.
+
 A resource the client can't use is rejected as a whole: the management server gets a NACK naming the field, and the last good version stays in use.
 
 Losing the management server doesn't fail calls (gRFC A57). Channels and xDS servers keep the configuration they have while the client reconnects, with backoff. A stream that fails before any response is an error that watchers see, with the reason. Channels and servers that have no configuration yet fail with that error. A stream that ends after a response is normal, and the client reconnects at once. The 15 s does-not-exist timer starts only once a subscription reaches the server, so a slow connection never makes a resource look missing.

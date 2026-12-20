@@ -14,17 +14,22 @@ use prost::Message;
 
 use super::endpoint::{HealthStatus, host_port};
 use super::matcher::StringMatcher;
+use super::metadata::{self, Metadata};
 use super::{
     DecodeContext, VResult, ValidationError, bail, check_config_source, decode_msg, duration,
-    extension_type,
+    extension_type, type_name,
 };
 use crate::pb::envoy::config::cluster::v3 as cluster_pb;
 use crate::pb::envoy::extensions::load_balancing_policies as lb_pb;
+use crate::pb::envoy::extensions::transport_sockets::http_11_proxy::v3 as http_11_pb;
 use crate::pb::envoy::extensions::transport_sockets::tls::v3 as tls_pb;
 
 const AGGREGATE_CLUSTER_NAME: &str = "envoy.clusters.aggregate";
 const AGGREGATE_CONFIG_TYPE: &str = "envoy.extensions.clusters.aggregate.v3.ClusterConfig";
 const UPSTREAM_TLS_TYPE: &str = "envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext";
+/// The transport socket that tunnels through an HTTP proxy (gRFC A86).
+const HTTP_11_PROXY_TYPE: &str =
+    "envoy.extensions.transport_sockets.http_11_proxy.v3.Http11ProxyUpstreamTransport";
 const DEFAULT_MAX_REQUESTS: u32 = 1024;
 const MAX_RING_SIZE: u64 = 8 * 1024 * 1024;
 const DEFAULT_MIN_RING_SIZE: u64 = 1024;
@@ -47,6 +52,13 @@ pub struct Cluster {
     pub outlier_detection: Option<OutlierDetection>,
     /// TLS to the endpoints, when configured.
     pub upstream_tls: Option<UpstreamTls>,
+    /// Whether endpoints with a proxy address in their metadata are reached
+    /// through that proxy with HTTP CONNECT: the transport socket is an
+    /// `Http11ProxyUpstreamTransport` (gRFC A86). Its nested transport
+    /// socket gives [`upstream_tls`](Self::upstream_tls).
+    pub http_connect: bool,
+    /// The cluster's metadata (gRFC A83).
+    pub metadata: Metadata,
     /// Whether load reports go to the management server this cluster came
     /// from (`lrs_server` set to `self`).
     pub lrs_to_self: bool,
@@ -239,10 +251,11 @@ fn validate(c: cluster_pb::Cluster, ctx: &DecodeContext) -> VResult<Cluster> {
         .transpose()
         .map_err(|e| e.at("outlier_detection"))?;
 
-    let upstream_tls = match &c.transport_socket {
-        Some(ts) => validate_transport_socket(ts, ctx).map_err(|e| e.at("transport_socket"))?,
-        None => None,
+    let (upstream_tls, http_connect) = match &c.transport_socket {
+        Some(ts) => transport_socket(ts, ctx).map_err(|e| e.at("transport_socket"))?,
+        None => (None, false),
     };
+    let metadata = metadata::parse(c.metadata.as_ref()).map_err(|e| e.at("metadata"))?;
 
     let lrs_to_self = match &c.lrs_server {
         None => false,
@@ -263,6 +276,8 @@ fn validate(c: cluster_pb::Cluster, ctx: &DecodeContext) -> VResult<Cluster> {
         max_concurrent_requests,
         outlier_detection,
         upstream_tls,
+        http_connect,
+        metadata,
         lrs_to_self,
         override_host_status,
     })
@@ -580,6 +595,31 @@ fn validate_outlier_detection(o: &cluster_pb::OutlierDetection) -> VResult<Outli
         success_rate,
         failure_percentage,
     })
+}
+
+/// The cluster's transport socket: an `UpstreamTlsContext`, or one in an
+/// `Http11ProxyUpstreamTransport` (gRFC A86), which also turns on HTTP
+/// CONNECT. The wrapper's own transport socket may be unset (plaintext) or
+/// an `UpstreamTlsContext`, nothing else.
+fn transport_socket(
+    ts: &crate::pb::envoy::config::core::v3::TransportSocket,
+    ctx: &DecodeContext,
+) -> VResult<(Option<UpstreamTls>, bool)> {
+    use crate::pb::envoy::config::core::v3::transport_socket::ConfigType;
+    if let Some(ConfigType::TypedConfig(any)) = &ts.config_type
+        && type_name(&any.type_url) == HTTP_11_PROXY_TYPE
+    {
+        let wrapper: http_11_pb::Http11ProxyUpstreamTransport =
+            decode_msg(&any.value, "Http11ProxyUpstreamTransport")?;
+        let tls = match &wrapper.transport_socket {
+            Some(inner) => {
+                validate_transport_socket(inner, ctx).map_err(|e| e.at("transport_socket"))?
+            }
+            None => None,
+        };
+        return Ok((tls, true));
+    }
+    Ok((validate_transport_socket(ts, ctx)?, false))
 }
 
 fn validate_transport_socket(
@@ -1231,6 +1271,85 @@ pub(crate) mod tests {
             ))),
         });
         check_err(c, "unsupported transport socket");
+    }
+
+    /// gRFC A86: `Http11ProxyUpstreamTransport` turns on HTTP CONNECT, and
+    /// its own transport socket is read as the cluster's would be.
+    #[test]
+    fn http_connect_wraps_the_transport_socket() {
+        fn wrapped(inner: Option<core_pb::TransportSocket>) -> cluster_pb::Cluster {
+            let mut c = eds_cluster("c", "");
+            c.transport_socket = Some(core_pb::TransportSocket {
+                name: "envoy.transport_sockets.http_11_proxy".into(),
+                config_type: Some(core_pb::transport_socket::ConfigType::TypedConfig(any(
+                    HTTP_11_PROXY_TYPE,
+                    &http_11_pb::Http11ProxyUpstreamTransport {
+                        transport_socket: inner,
+                        default_proxy_address: None,
+                    },
+                ))),
+            });
+            c
+        }
+        let plain = check(wrapped(None)).unwrap();
+        assert!(plain.http_connect);
+        assert_eq!(plain.upstream_tls, None);
+        let secured = check(wrapped(tls(with_roots("roots")).transport_socket)).unwrap();
+        assert!(secured.http_connect);
+        assert!(secured.upstream_tls.is_some());
+        assert!(!check(tls(with_roots("roots"))).unwrap().http_connect);
+        assert!(!check(eds_cluster("c", "")).unwrap().http_connect);
+        // Only TLS may be wrapped: not another wrapper, nor anything else.
+        check_err(
+            wrapped(wrapped(None).transport_socket),
+            "unsupported transport socket",
+        );
+        let mut bad = wrapped(None);
+        if let Some(core_pb::TransportSocket {
+            config_type: Some(core_pb::transport_socket::ConfigType::TypedConfig(any)),
+            ..
+        }) = &mut bad.transport_socket
+        {
+            any.value = vec![0xff];
+        }
+        check_err(bad, "cannot decode Http11ProxyUpstreamTransport");
+    }
+
+    /// gRFC A83: cluster metadata, typed values first.
+    #[test]
+    fn cluster_metadata() {
+        use crate::resource::MetadataValue;
+        let mut c = eds_cluster("c", "");
+        c.metadata = Some(core_pb::Metadata {
+            filter_metadata: [(
+                "k".to_owned(),
+                prost_types::Struct {
+                    fields: [(
+                        "a".to_owned(),
+                        prost_types::Value {
+                            kind: Some(prost_types::value::Kind::BoolValue(true)),
+                        },
+                    )]
+                    .into(),
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+        let parsed = check(c.clone()).unwrap();
+        assert_eq!(
+            parsed.metadata.get("k"),
+            Some(&MetadataValue::Json(serde_json::json!({"a": true})))
+        );
+        c.metadata = Some(core_pb::Metadata {
+            typed_filter_metadata: [(
+                "bad".to_owned(),
+                any("envoy.config.core.v3.Address", &core_pb::Address::default()),
+            )]
+            .into(),
+            ..Default::default()
+        });
+        check_err(c, "socket_address is not set");
     }
 
     #[test]

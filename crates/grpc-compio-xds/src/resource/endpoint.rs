@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
 
+use super::metadata::{self, Metadata};
 use super::{DecodeContext, VResult, ValidationError, bail, decode_msg, per_million};
 use crate::pb::envoy::config::core::v3 as core_pb;
 use crate::pb::envoy::config::endpoint::v3 as endpoint_pb;
@@ -34,6 +35,8 @@ pub struct LocalityEndpoints {
     pub weight: u32,
     /// Its endpoints.
     pub endpoints: Vec<Endpoint>,
+    /// Its metadata (gRFC A86).
+    pub metadata: Metadata,
 }
 
 /// A locality.
@@ -60,6 +63,8 @@ pub struct Endpoint {
     pub weight: u32,
     /// Its hostname, if the server gave one.
     pub hostname: String,
+    /// Its metadata (gRFC A86).
+    pub metadata: Metadata,
 }
 
 /// An endpoint's health, as the management server reports it.
@@ -152,10 +157,12 @@ fn validate(cla: endpoint_pb::ClusterLoadAssignment) -> VResult<ClusterLoadAssig
                 "duplicate locality {locality:?} in priority {p}"
             ))));
         }
+        let metadata = metadata::parse(l.metadata.as_ref()).map_err(|e| at(e.at("metadata")))?;
         by_priority[p].push(LocalityEndpoints {
             locality,
             weight,
             endpoints,
+            metadata,
         });
     }
     for (p, localities) in by_priority.iter().enumerate() {
@@ -229,6 +236,7 @@ fn validate_endpoint(
         health,
         weight,
         hostname: ep.hostname.clone(),
+        metadata: metadata::parse(e.metadata.as_ref()).map_err(|e| e.at("metadata"))?,
     })
 }
 
@@ -328,6 +336,41 @@ pub(crate) mod tests {
     fn check_err(c: endpoint_pb::ClusterLoadAssignment, want: &str) {
         let err = check(c).unwrap_err();
         assert!(err.message().contains(want), "got {err}, want {want:?}");
+    }
+
+    /// gRFC A86: endpoints and localities carry their metadata.
+    #[test]
+    fn endpoint_and_locality_metadata() {
+        use crate::resource::MetadataValue;
+        let address = |addr: core_pb::Address| core_pb::Metadata {
+            typed_filter_metadata: [(
+                "proxy".to_owned(),
+                crate::resource::testutil::any("envoy.config.core.v3.Address", &addr),
+            )]
+            .into(),
+            ..Default::default()
+        };
+        let mut e = lb_endpoint("10.0.0.1", 1);
+        e.metadata = Some(address(sock("10.9.0.1", 3128)));
+        let mut l = locality("a", 0, 1, vec![e]);
+        l.metadata = Some(address(sock("10.9.0.2", 3128)));
+        let parsed = check(cla("c", vec![l.clone()])).unwrap();
+        let locality = &parsed.priorities[0][0];
+        assert_eq!(
+            locality.metadata.get("proxy"),
+            Some(&MetadataValue::Address("10.9.0.2:3128".parse().unwrap()))
+        );
+        assert_eq!(
+            locality.endpoints[0].metadata.get("proxy"),
+            Some(&MetadataValue::Address("10.9.0.1:3128".parse().unwrap()))
+        );
+        // An invalid value of a registered type is refused, where it is.
+        let mut bad = l.clone();
+        bad.metadata = Some(address(core_pb::Address::default()));
+        check_err(cla("c", vec![bad]), "socket_address is not set");
+        let mut bad = l;
+        bad.lb_endpoints[0].metadata = Some(address(core_pb::Address::default()));
+        check_err(cla("c", vec![bad]), "socket_address is not set");
     }
 
     #[test]

@@ -334,6 +334,50 @@ fn no_proxy_connects_directly() {
     });
 }
 
+/// Answers one resolution, then nothing.
+struct OneUpdate(Option<grpc_compio::client::resolver::ResolverUpdate>);
+
+impl grpc_compio::client::resolver::NameResolver for OneUpdate {
+    async fn next(&mut self) -> Result<grpc_compio::client::resolver::ResolverUpdate, Status> {
+        match self.0.take() {
+            Some(update) => Ok(update),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// gRFC A86: a resolved endpoint with a `Proxy` attribute is tunneled to its
+/// own address through that proxy; the same address without one is a
+/// separate, direct subchannel.
+#[test]
+fn an_endpoint_attribute_tunnels_its_subchannel() {
+    use grpc_compio::client::lb::Policy;
+    use grpc_compio::client::resolver::{ResolvedEndpoint, ResolverUpdate};
+    rt::test(|| async {
+        let server = start(Svc, Server::builder()).await;
+        let proxy = TestProxy::start(Mode::default()).await;
+        let channel = Channel::balance_with(
+            Endpoint::from_static("http://localhost").proxy(None),
+            OneUpdate(Some(ResolverUpdate::new([
+                ResolvedEndpoint::new([server.addr]).with_attribute(Proxy::from(proxy.addr)),
+                ResolvedEndpoint::new([server.addr]),
+            ]))),
+            Policy::RoundRobin,
+        );
+        let client = Client::new(channel);
+        for i in 0..10 {
+            assert_eq!(add_one(&client, i).await.unwrap(), i + 1);
+        }
+        // Round robin used both: one tunnel, to the endpoint's address.
+        assert_eq!(
+            proxy.connects(),
+            [format!("CONNECT {} HTTP/1.1", server.addr)]
+        );
+        client.inner().close();
+        server.shutdown().await;
+    });
+}
+
 // --- TLS through the tunnel -----------------------------------------------------
 
 #[cfg(feature = "tls")]

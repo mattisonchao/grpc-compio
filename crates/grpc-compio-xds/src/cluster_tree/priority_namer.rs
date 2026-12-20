@@ -97,6 +97,10 @@ impl PriorityNamer {
                                                     weight: e.weight,
                                                     health: e.health,
                                                     hostname: e.hostname.clone(),
+                                                    proxy: c
+                                                        .http_connect
+                                                        .then(|| proxy_address(e, l))
+                                                        .flatten(),
                                                 })
                                                 .collect(),
                                         )
@@ -138,6 +142,7 @@ impl PriorityNamer {
                                 weight: 1,
                                 health: HealthStatus::Unknown,
                                 hostname: hostname.clone(),
+                                proxy: None,
                             })
                             .into_iter()
                             .collect();
@@ -169,6 +174,7 @@ impl PriorityNamer {
                             locality: (loc_name.clone(), *weight),
                             health: e.health,
                             hostname: e.hostname.clone(),
+                            proxy: e.proxy,
                         });
                     }
                 }
@@ -197,4 +203,21 @@ impl PriorityNamer {
         }
         Ok(tree)
     }
+}
+
+/// The metadata key of an endpoint's HTTP proxy (gRFC A86).
+const PROXY_ADDRESS_KEY: &str = "envoy.http11_proxy_transport_socket.proxy_address";
+
+/// The proxy address of `endpoint`: under [`PROXY_ADDRESS_KEY`] in its
+/// metadata, else in its locality's. A value of another type is ignored.
+fn proxy_address(
+    endpoint: &crate::resource::endpoint::Endpoint,
+    locality: &crate::resource::endpoint::LocalityEndpoints,
+) -> Option<SocketAddr> {
+    use crate::resource::{Metadata, MetadataValue};
+    let address = |metadata: &Metadata| match metadata.get(PROXY_ADDRESS_KEY) {
+        Some(MetadataValue::Address(address)) => Some(*address),
+        _ => None,
+    };
+    address(&endpoint.metadata).or_else(|| address(&locality.metadata))
 }

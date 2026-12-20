@@ -272,6 +272,7 @@ pub grpc_compio_xds::cluster_tree::TreeEndpoint::health: grpc_compio_xds::resour
 pub grpc_compio_xds::cluster_tree::TreeEndpoint::hostname: alloc::string::String
 pub grpc_compio_xds::cluster_tree::TreeEndpoint::locality: (alloc::rcs::rc::Rc<str>, u32)
 pub grpc_compio_xds::cluster_tree::TreeEndpoint::path: alloc::vec::Vec<alloc::rcs::rc::Rc<str>>
+pub grpc_compio_xds::cluster_tree::TreeEndpoint::proxy: core::option::Option<core::net::socket_addr::SocketAddr>
 pub grpc_compio_xds::cluster_tree::TreeEndpoint::weight: u32
 impl core::clone::Clone for grpc_compio_xds::cluster_tree::TreeEndpoint
 pub fn grpc_compio_xds::cluster_tree::TreeEndpoint::clone(&self) -> Self
@@ -667,10 +668,12 @@ impl core::fmt::Debug for grpc_compio_xds::resource::cluster::CertificateProvide
 pub fn grpc_compio_xds::resource::cluster::CertificateProviderInstance::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::cluster::CertificateProviderInstance
 #[non_exhaustive] pub struct grpc_compio_xds::resource::cluster::Cluster
+pub grpc_compio_xds::resource::cluster::Cluster::http_connect: bool
 pub grpc_compio_xds::resource::cluster::Cluster::kind: grpc_compio_xds::resource::cluster::ClusterKind
 pub grpc_compio_xds::resource::cluster::Cluster::lb_policy: grpc_compio_xds::resource::cluster::LbPolicy
 pub grpc_compio_xds::resource::cluster::Cluster::lrs_to_self: bool
 pub grpc_compio_xds::resource::cluster::Cluster::max_concurrent_requests: u32
+pub grpc_compio_xds::resource::cluster::Cluster::metadata: grpc_compio_xds::resource::metadata::Metadata
 pub grpc_compio_xds::resource::cluster::Cluster::name: alloc::string::String
 pub grpc_compio_xds::resource::cluster::Cluster::outlier_detection: core::option::Option<grpc_compio_xds::resource::cluster::OutlierDetection>
 pub grpc_compio_xds::resource::cluster::Cluster::override_host_status: alloc::vec::Vec<grpc_compio_xds::resource::endpoint::HealthStatus>
@@ -802,6 +805,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::endpoint::
 pub grpc_compio_xds::resource::endpoint::Endpoint::addresses: alloc::vec::Vec<core::net::socket_addr::SocketAddr>
 pub grpc_compio_xds::resource::endpoint::Endpoint::health: grpc_compio_xds::resource::endpoint::HealthStatus
 pub grpc_compio_xds::resource::endpoint::Endpoint::hostname: alloc::string::String
+pub grpc_compio_xds::resource::endpoint::Endpoint::metadata: grpc_compio_xds::resource::metadata::Metadata
 pub grpc_compio_xds::resource::endpoint::Endpoint::weight: u32
 impl core::clone::Clone for grpc_compio_xds::resource::endpoint::Endpoint
 pub fn grpc_compio_xds::resource::endpoint::Endpoint::clone(&self) -> Self
@@ -814,6 +818,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::endpoint::
 #[non_exhaustive] pub struct grpc_compio_xds::resource::endpoint::LocalityEndpoints
 pub grpc_compio_xds::resource::endpoint::LocalityEndpoints::endpoints: alloc::vec::Vec<grpc_compio_xds::resource::endpoint::Endpoint>
 pub grpc_compio_xds::resource::endpoint::LocalityEndpoints::locality: grpc_compio_xds::resource::endpoint::LocalityId
+pub grpc_compio_xds::resource::endpoint::LocalityEndpoints::metadata: grpc_compio_xds::resource::metadata::Metadata
 pub grpc_compio_xds::resource::endpoint::LocalityEndpoints::weight: u32
 impl core::clone::Clone for grpc_compio_xds::resource::endpoint::LocalityEndpoints
 pub fn grpc_compio_xds::resource::endpoint::LocalityEndpoints::clone(&self) -> Self
@@ -1018,6 +1023,19 @@ pub fn grpc_compio_xds::resource::matcher::StringMatcher::eq(&self, &Self) -> bo
 impl core::fmt::Debug for grpc_compio_xds::resource::matcher::StringMatcher
 pub fn grpc_compio_xds::resource::matcher::StringMatcher::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::matcher::StringMatcher
+pub mod grpc_compio_xds::resource::metadata
+#[non_exhaustive] pub enum grpc_compio_xds::resource::metadata::MetadataValue
+pub grpc_compio_xds::resource::metadata::MetadataValue::Address(core::net::socket_addr::SocketAddr)
+pub grpc_compio_xds::resource::metadata::MetadataValue::Json(serde_json::value::Value)
+impl core::clone::Clone for grpc_compio_xds::resource::metadata::MetadataValue
+pub fn grpc_compio_xds::resource::metadata::MetadataValue::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_xds::resource::metadata::MetadataValue
+impl core::cmp::PartialEq for grpc_compio_xds::resource::metadata::MetadataValue
+pub fn grpc_compio_xds::resource::metadata::MetadataValue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_xds::resource::metadata::MetadataValue
+pub fn grpc_compio_xds::resource::metadata::MetadataValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::metadata::MetadataValue
+pub type grpc_compio_xds::resource::metadata::Metadata = alloc::collections::btree::map::BTreeMap<alloc::string::String, grpc_compio_xds::resource::metadata::MetadataValue>
 pub mod grpc_compio_xds::resource::route
 #[non_exhaustive] pub enum grpc_compio_xds::resource::route::ClusterTarget
 pub grpc_compio_xds::resource::route::ClusterTarget::Cluster(alloc::string::String)
@@ -1195,6 +1213,17 @@ impl core::fmt::Debug for grpc_compio_xds::resource::route::WeightedCluster
 pub fn grpc_compio_xds::resource::route::WeightedCluster::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::route::WeightedCluster
 pub const grpc_compio_xds::resource::route::RLS_PLUGIN_TYPE: &str
+#[non_exhaustive] pub enum grpc_compio_xds::resource::MetadataValue
+pub grpc_compio_xds::resource::MetadataValue::Address(core::net::socket_addr::SocketAddr)
+pub grpc_compio_xds::resource::MetadataValue::Json(serde_json::value::Value)
+impl core::clone::Clone for grpc_compio_xds::resource::metadata::MetadataValue
+pub fn grpc_compio_xds::resource::metadata::MetadataValue::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_xds::resource::metadata::MetadataValue
+impl core::cmp::PartialEq for grpc_compio_xds::resource::metadata::MetadataValue
+pub fn grpc_compio_xds::resource::metadata::MetadataValue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_xds::resource::metadata::MetadataValue
+pub fn grpc_compio_xds::resource::metadata::MetadataValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::metadata::MetadataValue
 #[non_exhaustive] pub enum grpc_compio_xds::resource::ResourceType
 pub grpc_compio_xds::resource::ResourceType::Cluster
 pub grpc_compio_xds::resource::ResourceType::ClusterLoadAssignment
@@ -1224,10 +1253,12 @@ pub fn grpc_compio_xds::resource::ResourceType::hash<__H: core::hash::Hasher>(&s
 impl core::marker::Copy for grpc_compio_xds::resource::ResourceType
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::ResourceType
 #[non_exhaustive] pub struct grpc_compio_xds::resource::Cluster
+pub grpc_compio_xds::resource::Cluster::http_connect: bool
 pub grpc_compio_xds::resource::Cluster::kind: grpc_compio_xds::resource::cluster::ClusterKind
 pub grpc_compio_xds::resource::Cluster::lb_policy: grpc_compio_xds::resource::cluster::LbPolicy
 pub grpc_compio_xds::resource::Cluster::lrs_to_self: bool
 pub grpc_compio_xds::resource::Cluster::max_concurrent_requests: u32
+pub grpc_compio_xds::resource::Cluster::metadata: grpc_compio_xds::resource::metadata::Metadata
 pub grpc_compio_xds::resource::Cluster::name: alloc::string::String
 pub grpc_compio_xds::resource::Cluster::outlier_detection: core::option::Option<grpc_compio_xds::resource::cluster::OutlierDetection>
 pub grpc_compio_xds::resource::Cluster::override_host_status: alloc::vec::Vec<grpc_compio_xds::resource::endpoint::HealthStatus>
@@ -1308,6 +1339,7 @@ impl grpc_compio_xds::resource::XdsResource for grpc_compio_xds::resource::route
 pub const grpc_compio_xds::resource::route::RouteConfiguration::TYPE: grpc_compio_xds::resource::ResourceType
 impl grpc_compio_xds::resource::XdsResource for grpc_compio_xds::server::listener::ServerListener
 pub const grpc_compio_xds::server::listener::ServerListener::TYPE: grpc_compio_xds::resource::ResourceType
+pub type grpc_compio_xds::resource::Metadata = alloc::collections::btree::map::BTreeMap<alloc::string::String, grpc_compio_xds::resource::metadata::MetadataValue>
 pub mod grpc_compio_xds::routing
 pub struct grpc_compio_xds::routing::ClusterRef(_)
 impl grpc_compio_xds::routing::ClusterRef

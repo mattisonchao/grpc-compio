@@ -522,6 +522,8 @@ pub(crate) mod tests {
             max_concurrent_requests: 1024,
             outlier_detection: None,
             upstream_tls: None,
+            http_connect: false,
+            metadata: Default::default(),
             lrs_to_self: false,
             override_host_status: vec![
                 crate::resource::endpoint::HealthStatus::Unknown,

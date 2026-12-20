@@ -22,6 +22,7 @@ pub mod filter;
 pub mod listener;
 mod macros;
 pub mod matcher;
+pub mod metadata;
 mod resource_type;
 pub mod route;
 #[cfg(test)]
@@ -32,6 +33,7 @@ pub(crate) mod testutil;
 pub use cluster::Cluster;
 pub use endpoint::ClusterLoadAssignment;
 pub use listener::Listener;
+pub use metadata::{Metadata, MetadataValue};
 pub use route::RouteConfiguration;
 
 pub(crate) type VResult<T> = Result<T, ValidationError>;

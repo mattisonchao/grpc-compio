@@ -28,6 +28,7 @@ fn ep(addr: &str, weight: u32, health: HealthStatus) -> Endpoint {
         health,
         weight,
         hostname: String::new(),
+        metadata: Default::default(),
     }
 }
 
@@ -36,6 +37,7 @@ fn locality(zone: &str, weight: u32, eps: Vec<Endpoint>) -> LocalityEndpoints {
         locality: loc(zone),
         weight,
         endpoints: eps,
+        metadata: Default::default(),
     }
 }
 
@@ -507,4 +509,67 @@ fn no_priorities_without_reasons_is_no_usable_endpoints() {
         namer.build(&cfg, "agg", &BTreeMap::new()).unwrap_err(),
         "cluster \"agg\" has no usable endpoints"
     );
+}
+
+/// gRFC A86: with HTTP CONNECT on, an endpoint's proxy is the Address
+/// under the proxy key in its metadata, else in its locality's; a value of
+/// another type is ignored. Off, no endpoint has a proxy.
+#[test]
+fn proxies_come_from_endpoint_then_locality_metadata() {
+    use crate::resource::{Metadata, MetadataValue};
+    const KEY: &str = "envoy.http11_proxy_transport_socket.proxy_address";
+    let proxy = |addr: &str| {
+        Metadata::from([(
+            KEY.to_owned(),
+            MetadataValue::Address(addr.parse().unwrap()),
+        )])
+    };
+    let with = |mut e: Endpoint, metadata: Metadata| {
+        e.metadata = metadata;
+        e
+    };
+    let mut zone_a = locality(
+        "a",
+        1,
+        vec![
+            with(
+                ep("10.0.0.1:1", 1, HealthStatus::Healthy),
+                proxy("10.9.0.1:3128"),
+            ),
+            ep("10.0.0.2:1", 1, HealthStatus::Healthy),
+            with(
+                ep("10.0.0.3:1", 1, HealthStatus::Healthy),
+                Metadata::from([(KEY.to_owned(), MetadataValue::Json(json!({})))]),
+            ),
+        ],
+    );
+    zone_a.metadata = proxy("10.9.0.2:3128");
+    let zone_b = locality("b", 1, vec![ep("10.0.1.1:1", 1, HealthStatus::Healthy)]);
+    let build = |http_connect: bool| {
+        let (name, mut cc) = eds_config("c", vec![vec![zone_a.clone(), zone_b.clone()]]);
+        if let Ok(cc) = &mut cc {
+            let mut cluster = (*cc.cluster).clone();
+            cluster.http_connect = http_connect;
+            cc.cluster = Rc::new(cluster);
+        }
+        let cfg = config(vec![(name, cc)]);
+        let tree = PriorityNamer::default()
+            .build(&cfg, "c", &BTreeMap::new())
+            .unwrap();
+        tree.endpoints
+            .iter()
+            .map(|e| (e.addresses[0].to_string(), e.proxy.map(|p| p.to_string())))
+            .collect::<Vec<_>>()
+    };
+    let some = |s: &str| Some(s.to_owned());
+    assert_eq!(
+        build(true),
+        [
+            ("10.0.0.1:1".to_owned(), some("10.9.0.1:3128")),
+            ("10.0.0.2:1".to_owned(), some("10.9.0.2:3128")),
+            ("10.0.0.3:1".to_owned(), some("10.9.0.2:3128")),
+            ("10.0.1.1:1".to_owned(), None),
+        ]
+    );
+    assert!(build(false).iter().all(|(_, proxy)| proxy.is_none()));
 }

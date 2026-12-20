@@ -1685,16 +1685,23 @@ impl Drop for CallTally {
     }
 }
 
-/// The endpoint a subchannel dials: the channel's, secured as its resolved
-/// endpoint says. Security that can't be applied fails every dial rather
-/// than falling back to plaintext.
+/// The endpoint a subchannel dials: the channel's, secured and proxied as
+/// its resolved endpoint says. Security that can't be applied fails every
+/// dial rather than falling back to plaintext. A proxy tunnels the
+/// connection with `CONNECT` to the endpoint's address (gRFC A86).
 fn with_security(
-    endpoint: Endpoint,
+    mut endpoint: Endpoint,
     security: Option<super::owner::channel::DialSecurity>,
 ) -> Endpoint {
+    let Some(security) = security else {
+        return endpoint;
+    };
+    if let Some(proxy) = security.proxy {
+        endpoint = endpoint.proxy(proxy);
+    }
     #[cfg(feature = "tls")]
-    if let Some(security) = security {
-        return match endpoint.clone().transport_security(&security.tls) {
+    if let Some(tls) = &security.tls {
+        return match endpoint.clone().transport_security(tls) {
             Ok(secured) => secured,
             Err(error) => {
                 tracing::error!(%error, "cannot apply the endpoint's transport security");
@@ -1702,8 +1709,6 @@ fn with_security(
             }
         };
     }
-    #[cfg(not(feature = "tls"))]
-    let _ = security;
     endpoint
 }
 

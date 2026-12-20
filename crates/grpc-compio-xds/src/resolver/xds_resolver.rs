@@ -371,6 +371,11 @@ fn endpoints_of(
             } else {
                 endpoint.with_attribute(Hostname(Rc::from(e.hostname.as_str())))
             };
+            // Its HTTP proxy, from EDS metadata (gRFC A86).
+            let endpoint = match e.proxy {
+                Some(proxy) => endpoint.with_attribute(grpc_compio::client::Proxy::from(proxy)),
+                None => endpoint,
+            };
             match e.path.first().and_then(|p| tls.get(&**p)) {
                 Some(tls) => endpoint.with_attribute(tls.clone()),
                 None => endpoint,

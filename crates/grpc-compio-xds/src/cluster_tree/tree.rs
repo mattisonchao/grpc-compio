@@ -54,6 +54,9 @@ pub struct TreeEndpoint {
     pub health: HealthStatus,
     /// Its hostname from EDS, if any.
     pub hostname: String,
+    /// The HTTP proxy to reach it through, from its metadata or its
+    /// locality's when its cluster uses HTTP CONNECT (gRFC A86).
+    pub proxy: Option<SocketAddr>,
 }
 
 /// The tree of one cluster.
@@ -77,6 +80,7 @@ pub(super) struct TreeEndpointSrc {
     pub(super) weight: u32,
     pub(super) health: HealthStatus,
     pub(super) hostname: String,
+    pub(super) proxy: Option<SocketAddr>,
 }
 
 impl ClusterTree {
