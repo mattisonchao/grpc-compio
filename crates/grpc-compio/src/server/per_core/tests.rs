@@ -3,7 +3,10 @@ use super::*;
 /// With port 0, `serve_per_core_http3` takes a port no UDP socket holds:
 /// the kernel's TCP pick ignores UDP, and the UDP sockets would join a
 /// reuseport group already on the port.
-#[cfg(unix)]
+///
+/// Not under compio-sim: there `per_core_http3_first_socket` skips the probe
+/// until compio-sim#31 is fixed.
+#[cfg(all(unix, not(compio_sim)))]
 #[test]
 fn a_per_core_http3_port_is_free_for_udp() {
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
