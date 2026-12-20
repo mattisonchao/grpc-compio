@@ -60,6 +60,7 @@ impl SteerTo {
     /// no `X-Core-Id`): steering to the core is tried again, as an HTTP/2
     /// dial does on each `X-Core-Id`, and calls that missed it before
     /// count no more.
+    #[cfg(feature = "http3")]
     pub(crate) fn redialed(&self) {
         self.served.store(NOT_DIALED, Ordering::Relaxed);
         self.missed.store(0, Ordering::Relaxed);
@@ -128,7 +129,16 @@ mod tests {
         assert!(steer.reaches());
         steer.heard(Some(CoreId::new(3)));
         assert!(!steer.reaches(), "three in a row");
-        // A new HTTP/3 dial tries the core again, with a fresh count.
+    }
+
+    #[cfg(feature = "http3")]
+    #[test]
+    fn a_new_http3_dial_tries_the_core_again_with_a_fresh_count() {
+        let steer = SteerTo::new(CoreId::new(3), STEERED_IDLE);
+        for _ in 0..3 {
+            steer.heard(Some(CoreId::new(3)));
+        }
+        assert!(!steer.reaches());
         steer.redialed();
         assert!(steer.reaches());
         steer.heard(Some(CoreId::new(3)));
