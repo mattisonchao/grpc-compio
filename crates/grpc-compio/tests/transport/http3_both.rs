@@ -80,15 +80,36 @@ impl Running {
     }
 }
 
+/// A TCP listener on a free port, and a UDP socket `bind_udp` binds on the
+/// same port. The port the listener got may already be taken for UDP, by
+/// another test's socket, so a clash tries another port.
+async fn one_port<S, Fut>(bind_udp: impl Fn(SocketAddr) -> Fut) -> (Listener, SocketAddr, S)
+where
+    Fut: std::future::Future<Output = std::io::Result<S>>,
+{
+    let mut clashes = 0;
+    loop {
+        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        match bind_udp(addr).await {
+            Ok(socket) => return (listener, addr, socket),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && clashes < 100 => clashes += 1,
+            Err(e) => panic!("binding UDP on the listener's port, {addr}: {e}"),
+        }
+    }
+}
+
+/// A compio UDP socket on `addr`, which compio-sim can simulate.
+async fn compio_udp(addr: SocketAddr) -> std::io::Result<compio::net::UdpSocket> {
+    compio::net::UdpSocket::bind(addr).await
+}
+
 /// Serves `svc` over both transports on one free port.
 async fn start(svc: Svc) -> Running {
     let pki = certs::Pki::new();
-    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-        .await
-        .unwrap();
-    let addr = listener.local_addr().unwrap();
-    // A compio socket, which compio-sim can simulate.
-    let socket = compio::net::UdpSocket::bind(addr).await.unwrap();
+    let (listener, addr, socket) = one_port(compio_udp).await;
     let stop = Trigger::default();
     let mut server = Server::builder().tls_config(pki.server()).unwrap();
     let router = server.add_service(svc);
@@ -195,23 +216,20 @@ fn server_client_again(addr: &SocketAddr, tls: &ClientTlsConfig, http3: bool) ->
 #[test]
 fn http3_needs_tls() {
     rt::test(|| async {
-        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-            .await
-            .unwrap();
-        let addr = listener.local_addr().unwrap();
         let mut server = Server::builder();
         let router = server.add_service(Svc::default());
         // The std form on compio; a simulated compio socket on compio-sim.
         #[cfg(not(compio_sim))]
         let served = {
-            let socket = std::net::UdpSocket::bind(addr).unwrap();
+            let (listener, _, socket) =
+                one_port(|addr| std::future::ready(std::net::UdpSocket::bind(addr))).await;
             router
                 .serve_with_http3_listeners(listener, socket, std::future::ready(()))
                 .await
         };
         #[cfg(compio_sim)]
         let served = {
-            let socket = compio::net::UdpSocket::bind(addr).await.unwrap();
+            let (listener, _, socket) = one_port(compio_udp).await;
             router
                 .serve_with_http3_compio_listeners(listener, socket, std::future::ready(()))
                 .await
@@ -290,12 +308,7 @@ impl grpc_compio::service::ClientLayer for ClientAdds {
 fn layers_and_hooks_work_over_http3() {
     rt::test(|| async {
         let pki = certs::Pki::new();
-        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-            .await
-            .unwrap();
-        let addr = listener.local_addr().unwrap();
-        // A compio socket, which compio-sim can simulate.
-        let socket = compio::net::UdpSocket::bind(addr).await.unwrap();
+        let (listener, addr, socket) = one_port(compio_udp).await;
         let stop = Trigger::default();
         let server_ends = Rc::default();
         let mut server = Server::builder()
