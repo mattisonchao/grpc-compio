@@ -1,38 +1,47 @@
 ---
 name: core-routing
-description: Run each call on the core that owns its route key, with placements (HashPlacement, BucketPlacement, your own), CoreGroup inboxes, and CoreAwareChannel calling the owner core directly. Use when per-core state is sharded and calls must reach the shard's core.
+description: Run each call on the core that owns its key (a shard, a tenant) with Server::route_by and your own Router and Placement, learn the owner from the compio-owner-core hint, and send calls straight to it with CoreAwareChannel. Use when per-core state is split by a header key and calls must reach the key's core.
 ---
 
 # Core routing
 
-A thread-per-core service keeps each piece of state (a shard, a tenant) on one core. Core routing makes every call run on that core, whichever core accepted its connection.
-
-- A **route key** is a `u64` taken from the call's headers (for example a `shard-id` metadata entry). The message body isn't read yet, so the key can't come from it.
-- A **placement** maps the key to its owner: `Placement::core_of(key) -> Option<CoreId>`. `None` runs the call where it arrived.
-- A **`CoreGroup`** gives each core an inbox, so one core can hand work to another.
+A thread-per-core service can keep each piece of state (a shard, a tenant) on one core. Core routing runs every call on the core that owns its key, whichever core accepted its connection.
 
 Everything is in `grpc_compio::routing`.
 
-## Placements
+## When to use it
 
-| Placement | Owner of `key` | Use it when |
-|---|---|---|
-| `HashPlacement::new(n)` | `jump_hash(mix64(key), n)` | Many keys per core. Fixed, documented function: clients in any language can compute it (test vectors in `crates/grpc-compio/tests/data/placement_vectors.txt`). Changing `n` moves only about `1/n` of the keys. |
-| `BucketPlacement::new(n, buckets)` | `table[mix64(key) % buckets]`, table starts as `bucket % n` | Few keys, or you need to move load. `reassign([(bucket, core)])` moves buckets at runtime and bumps the version; clones share the table. `table()` is a snapshot, `replace(table)` takes a newer one. |
-| your type `impl Placement` | whatever your table says | The owner is decided by the application (say, the core with the fewest shards). Clients can't compute it. |
+- **Use it** when state is split by a key that every call carries in its headers, and each part lives on one core in a plain `RefCell`: a store with a shard per core (Oxia keeps each shard on one core this way), a tenant per core, a session cache keyed by user.
+- **Don't** when the service is stateless, or its state is `Send + Sync` and shared by every core: the default already runs each call where it arrives, with no hop ([shared state](#shared-state-without-routing)).
+- **Don't** when the key is only in the message body: the router runs before the body is read. Put the key in a header.
 
-Every core, and the code that places your state, must see the same answer for a key at a given moment.
+## What it is
 
-## A routed service
+Every server has a router. The default one keeps every call on the core that accepted it: no hop, no hint, no steering, as in plain gRPC. Hello world stays `Server::builder().add_service(..).serve(addr)`.
 
-Each core builds its own server, joins the group as its core and routes by the `shard-id` header:
+`route_by(placement, router)` replaces the default with your own pair. You say **where**:
+
+- a **`Router`** finds the key a call is for, from its method path and request headers;
+- a **`Placement`** says which core owns that key.
+
+grpc-compio does **how**. Once `route_by` is set:
+
+- **The hop.** A call that arrives on the wrong core is handed, unread, to its owner core.
+- **The hint.** The response names the owner core in a `compio-owner-core` header.
+- **Steering.** A client that learned the hint can open a connection that is served on the owner core, so later calls need no hop.
+
+Any client works with a routed server: one that ignores the hint still gets every call answered, through the hop. A wrong guess anywhere costs speed, never correctness: the server always checks the owner again.
+
+## A routed server
+
+Each core builds its own server. `serve_per_core` passes each core's closure its `Core`. `.core(&core)` joins the server to the other cores, and `.route_by` routes by the `shard-id` header:
 
 ```rust
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
+use grpc_compio::routing::{Core, CoreId, Lookup, Placement, Route, RouteKey};
 use grpc_compio::server::{serve_per_core, Server};
 use grpc_compio::{Request, Response, Status};
 
@@ -42,7 +51,7 @@ pub mod kv {
 use kv::store_server::{Store, StoreServer};
 use kv::{GetReply, GetRequest};
 
-/// The shards this core owns: plain `RefCell`, only this core touches them.
+/// The shards this core owns: a plain `RefCell`, only this core touches it.
 #[derive(Default)]
 struct Shards(RefCell<HashMap<u64, String>>);
 
@@ -55,17 +64,32 @@ impl Store for Shards {
     }
 }
 
-fn shard_id(_path: &str, metadata: &MetadataMap) -> Option<u64> {
-    metadata.get("shard-id")?.to_str().ok()?.parse().ok()
+/// The router: the key is the `shard-id` header. The client runs it too.
+fn by_shard(_path: &str, metadata: &MetadataMap) -> Route {
+    match metadata.get("shard-id").and_then(|v| v.to_str().ok()) {
+        None => Route::Here, // no key: run where it arrived
+        Some(id) => match id.parse::<u64>() {
+            Ok(id) => Route::Key(RouteKey::from(id)),
+            Err(_) => Route::Reject(Status::invalid_argument("bad shard-id")),
+        },
+    }
+}
+
+/// The placement: shard `k` lives on core `k % cores`.
+#[derive(Clone)]
+struct Modulo(u32);
+
+impl Placement for Modulo {
+    fn lookup(&self, key: RouteKey) -> Lookup {
+        Lookup::Core(CoreId::new((key.get() % u64::from(self.0)) as u32))
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cores = 4;
-    let group = CoreGroup::new(cores);
-    let server = serve_per_core(cores as usize, "[::]:50051".parse()?, move |core: CoreId| {
+    let server = serve_per_core(4, "[::]:50051".parse()?, |core: Core| {
         Server::builder()
-            .core_group(&group, core)
-            .route_by(HashPlacement::new(cores), shard_id)
+            .core(&core)
+            .route_by(Modulo(core.count()), by_shard)
             .add_service(StoreServer::new(Shards::default()))
     })?;
     server.join()?;
@@ -73,20 +97,112 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The client puts the key in the request metadata:
+- `Route::Here` runs the call on the accepting core without asking the placement. `Route::Reject(status)` answers with `status` there, and the handler doesn't run.
+- `RouteKey` is a `u64`: `RouteKey::from(7)`, or `RouteKey::from_bytes(b"tenant-a")` for strings (XXH3-64, seed 0).
+- `route_by` without `.core(&core)` is a setup mistake: every `serve*` method returns `transport::Error::Config` before it binds anything. To run the cores yourself (your own threads, or a compio-sim test), make them with `Core::group(n)`.
+- The example crate in this folder ([`src/lib.rs`](src/lib.rs)) has two placements to copy: `HashPlacement`, a hash of the key over the cores, and `TablePlacement`, which puts each new key on the core with the fewest keys. Its [tests](tests/routing.rs) serve both end to end.
+
+## The `Placement` trait
 
 ```rust
+pub trait Placement: Clone + 'static {
+    fn lookup(&self, key: RouteKey) -> Lookup;
+    fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<CoreId>>>> { /* None */ }
+}
+pub enum Lookup { Core(CoreId), Here, Miss }
+```
+
+- **`lookup` is sync and runs on every routed call**, on the core the call is on. It reads that core's own copy (each core has its own clone, so no `Send` and no locks), and must never wait.
+- **`Lookup::Here`** runs the call where it is: the key has no owner (yet).
+- **`resolve` is async and runs only after `Lookup::Miss`.** It can take a lock, ask a control thread or a remote service, or place the key now. `None` runs the call where it is. The default answers `None` at once, so a placement that never misses (a hash) doesn't write it.
+- **"Missing" covers every case that needs a wait:** a key seen for the first time, and a key that moved or was deleted. The old owner no longer has it, gives the call back, and the accepting core asks again.
+- **Remember what you resolve.** Store the answer in the core's copy, so the next call for the key is a plain `lookup`. `TablePlacement` in the example crate shows how.
+
+Which to pick:
+
+| Placement | Suits | Trade-off |
+|---|---|---|
+| Table (least loaded) | A bounded set of long-lived keys: shards, tenants | Exact balance. One `resolve` per key per core. |
+| Hash | Many keys, or short-lived ones | Never misses, no shared state. Uneven with few keys per core: 8 keys on 8 cores leave about 2.7 cores idle, and the busiest has 2.6 times its share. |
+
+## Shared state without routing
+
+You don't need `route_by` to share state between cores. With the default router, a call runs on the core that accepted its connection, so give every core the same state: create it once, outside the per-core closure, and clone it into each core's service.
+
+```rust
+let shared = Arc::new(RwLock::new(HashMap::new())); // or Mutex, or a concurrent map
+let server = serve_per_core(4, addr, move |_core| {
+    Server::builder().add_service(StoreServer::new(Store { map: shared.clone() }))
+})?;
+```
+
+Use `route_by` when the state is large or hot and splits by a header key, so each core can keep its part in a plain `RefCell`.
+
+## The hint: `compio-owner-core`
+
+```
+compio-owner-core: 3
+```
+
+A routed server tells the client which core owns the call's key: the core the placement named, in decimal. Nothing else (no key, no version, no core count).
+
+- **When:** on every call that has an owner core and didn't arrive on a connection steered to that core. A call that landed right carries nothing.
+- **Where:** in the response headers. When the response is Trailers-Only (an error before any message), it is in that single header block. At most once per response. The handler's own response metadata is untouched.
+- **Timing:** it comes with the response headers: with the reply of a unary call, with the first message of a stream. A quiet stream delivers it late; that's fine, since the hint is for the next call.
+- Old clients ignore it.
+
+## Calling with `CoreAwareChannel`
+
+```rust
+use grpc_compio::client::{CoreAwareChannel, Endpoint};
+
+let channel = CoreAwareChannel::new(Endpoint::from_static("http://10.0.0.1:50051"))
+    .route_by(by_shard)       // the same Router as the server's
+    .hint_capacity(65_536);   // optional: the LRU bound (default 65,536)
+let mut client = StoreClient::new(channel.clone());
+
 let mut request = Request::new(GetRequest { shard: 7 });
-request.metadata_mut().insert("shard-id", "7".parse()?);
+request.metadata_mut().insert("shard-id", "7".parse()?); // the key is written once
 let reply = client.get(request).await?;
 ```
 
-- `route_by` without `core` is a setup mistake: every `serve*` method returns `transport::Error::Config` before it binds anything.
-- While it serves, the server drains its core's inbox itself. If you took it with `CoreGroup::take_inbox` first, drain it yourself on that thread (`rt::spawn(inbox.run())`). You can also send your own work to a core with `group.handle(id).send(job)` or `.spawn(|| async { .. })`.
+- **The same router.** The channel runs your `Router` on each outgoing call's path and headers to find its key. It never sees the server's placement, and the server never trusts the client's choice.
+- **The hint cache.** `RouteKey → core`, an LRU of `hint_capacity` entries, in memory. Written from `compio-owner-core`, keyed by the key the channel found before sending; a newer hint overwrites an older one. `cached_core(key)` shows an entry. A missing or stale entry costs one hop, whose hint corrects it.
+- **Steered connections.** For a key whose core `K` is cached, the call goes on a connection steered to `K`, which the server serves on core `K`: over HTTP/2, a TCP connection to the server's port that starts with `CONNECT core-K` before TLS and HTTP/2 ([wire.md](wire.md)); over HTTP/3, a QUIC connection whose connection ID names `K` ([HTTP/3](#http3)). If none is open yet, the channel opens one in the background and sends this call on the ordinary connection meanwhile.
+- **Idle close.** A steered connection closes after 30 s with no streams, and opens again when a call for its core comes. The ordinary connection keeps the endpoint's `idle_timeout`.
+- **How many.** `Endpoint::max_connections_per_address` applies per address, and per core for steered connections: each server core is its own target, every extra connection to core `K` also sends `CONNECT core-K`, and an extra one opens only when every connection to that core is at the server's stream limit.
+- **Proxies.** Steered connections follow the endpoint's settings, its proxy included: `CONNECT core-K` goes inside the tunnel.
+- **Fallbacks.** These calls go on the ordinary connection, and the server hops them if needed:
+  - the channel has no `route_by`;
+  - the router said `Here` or `Reject`;
+  - no hint is cached for the key yet;
+  - the steered connection is still opening;
+  - its core is backed off: a steered connection that failed backs its core off, as any connection is;
+  - the server answered that it has no such core (`X-Core-Id` names another);
+  - the steered connection broke before the call was sent.
+- **Wait-for-ready.** A call never waits on a steered connection. If its core's connection isn't up, the call goes on the ordinary connection, and there the service config's wait-for-ready applies as usual, as in gRPC C++. So steering never makes a wait-for-ready call fail fast.
+- **One cache per channel.** `CoreAwareChannel` is `!Send`: make one per client core. Each learns on its own, so each takes its own first hop per key; clones share one cache.
 
-## A call on the wrong core
+Worst case, every client core keeps steered connections to every core of every server:
 
-The accepting core reads the headers, computes the key and its owner, and hands the call, unread, to the owner's inbox. The owner runs it through its own observer, interceptors and handler, with the same deadline and flow control as a call it accepted. The connection stays where it was: every frame of the call still passes through the accepting core.
+```
+client cores × servers × server cores × connections per core
+```
+
+For example, 8 client cores, 3 servers of 16 cores and 1 connection per core make 384 steered connections, plus one ordinary connection per client core and server. The idle close keeps the real number to the cores in use.
+
+```mermaid
+flowchart LR
+    c["CoreAwareChannel"] -- "1: call for key 7, ordinary connection" --> s["any core"]
+    s -- "hop" --> k["core 3"]
+    k -- "response, compio-owner-core: 3" --> c
+    c -- "2: CONNECT core-3, then key 7 again" --> k
+    c -. "no key, no hint, core down" .-> s
+```
+
+## What happens on a wrong core
+
+The accepting core runs the router, then the placement, and hands the call, unread, to the owner core. The owner runs it through its own observer, interceptors and handler, with the same deadline and flow control as a call it accepted. The connection stays where it was: the accepting core passes the call's frames on.
 
 ```mermaid
 sequenceDiagram
@@ -94,93 +210,121 @@ sequenceDiagram
     participant A as Core 1 accepts
     participant O as Core 2 owner
     C->>A: HEADERS with shard-id 7
-    A->>A: route_by key = 7, owner = core 2
-    A->>O: call head and stream, via core 2 inbox
-    O->>O: observer, interceptor, handler
+    A->>A: router: key 7, placement: core 2
+    A->>O: hand-off: call head and stream
+    O->>O: lookup again, observer, interceptors, handler
     C->>A: DATA request message
     A-->>O: request frames passed on
-    O-->>A: response headers, messages, trailers
+    O-->>A: headers with compio-owner-core: 2, messages, trailers
     A-->>C: on the same HTTP/2 stream and connection
 ```
 
-## When ownership moves: the bounce
-
-Ownership is checked when a call arrives on a core, not while it runs: a running call stays where it started. With `HashPlacement` the owner never changes while the server runs. With `BucketPlacement` or a custom placement, a core can see a stale owner.
+Ownership is checked when a call arrives on a core, not while it runs. The owner core runs `lookup` again; if the key isn't its own (it moved, or a copy was stale), it bounces the call back:
 
 ```mermaid
 sequenceDiagram
     participant A as Core 0 accepts
     participant S as Core 1 stale owner
     participant N as Core 2 new owner
-    A->>A: core_of(key) says core 1
+    A->>A: lookup(key) says core 1
     A->>S: hand-off 1
-    S->>S: core_of(key) says core 2, not me
-    S->>A: hand the call back, unread
+    S->>S: lookup(key) says core 2, not me
+    S->>A: give the call back, unread
     A->>A: look the owner up again: core 2
     A->>N: hand-off 2
     N->>N: owns the key, runs the call
     Note over A,N: after 4 hand-offs the call fails with Unavailable
 ```
 
-Exactly what happens:
-
-- A core that no longer owns the key gives the call back to the accepting core, never sideways. If the accepting core now owns the key, the call runs there.
-- At most 4 hand-offs per call. Then the accepting core answers `Unavailable` ("the owner of the call's route key kept moving") as a Trailers-Only response. The handler never ran.
-- The owner's server has stopped (its inbox is closed) or no server serves that core: `Unavailable`. An owner whose server hasn't started yet: the call waits in its inbox.
+- A core that doesn't own the key gives the call back to the accepting core, never sideways.
+- At most 4 hand-offs per call. Then the accepting core answers `Unavailable` ("the owner of the call's route key kept moving") as a Trailers-Only response; the handler never ran.
+- The owner core has stopped serving, or no server serves it: `Unavailable`. An owner that hasn't started yet: the call waits for it.
 - A placement naming a core outside the group: `Internal`.
-- The client sees `Unavailable`, which it may retry. A handed-off call that succeeds carries the placement stamp (`grpc-compio-placement`), so a [`CoreAwareChannel`](#calling-the-owner-core-directly-coreawarechannel) learns that ownership moved.
+- `Unavailable` is retryable. A call that still hops on a steered connection (the key moved, the server restarted, the entry was evicted) is expected and fixes itself through the hint.
 
-## Calling the owner core directly: `CoreAwareChannel`
+## Counting calls that still hop
 
-A hand-off costs a trip through the accepting core. A client that knows the placement can skip it: each core also listens on a **core port** of its own, and `CoreAwareChannel` sends each call to the port of the core that owns its key (single-server core routing, also called autosharding). Which server a key lives on stays the application's choice: a `CoreAwareChannel` talks to one server.
+A call that hops costs CPU and latency on two cores. Some hops are expected: a client without `CoreAwareChannel`, a key's first call, a key that moved, a restart, an evicted cache entry. Each corrects itself through the hint. A steady rate of hops means clients that don't steer, or a placement that keeps moving keys.
 
-```mermaid
-flowchart LR
-    c["CoreAwareChannel"] -- "1: Placement/Get on the shared port" --> s["shared port"]
-    s -- "hash or bucket table, version" --> c
-    c -- "2: key 7 -> core 2" --> p2["core 2 port"]
-    p2 --> h["handler on core 2, no hand-off"]
-    c -. "no key, unknown placement, port down" .-> s
-```
-
-On the server, give each core's listener a core port. A server with `core_group` and `route_by` then serves the placement (`grpc_compio.v1.Placement`) itself:
+The server's observer sees whether each call was handed off: `CallInfo::is_handed_off()`, on the owner core.
 
 ```rust
-let listener = Listener::bind(addr, ListenerOptions::new().core_port(0)).await?; // 0: any free port
-Server::builder()
-    .core_group(&group, me)
-    .route_by(HashPlacement::new(cores), shard_id)
-    .add_service(StoreServer::new(Shards::default()))
-    .serve_with_listener(listener, shutdown)
-    .await?;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
+use grpc_compio::Status;
+
+/// Counts the calls this core ran for another core.
+#[derive(Clone, Default)]
+struct Hops(Rc<Cell<u64>>);
+
+struct Untracked;
+
+impl CallSpan for Untracked {
+    fn on_end(self, _status: &Status, _elapsed: Duration) {}
+}
+
+impl CallObserver for Hops {
+    type Span = Untracked;
+
+    fn on_start(&self, call: &CallInfo<'_>) -> Untracked {
+        if call.is_handed_off() {
+            self.0.set(self.0.get() + 1);
+        }
+        Untracked
+    }
+}
+
+// Per core: Server::builder().core(&core).route_by(..).observer(hops.clone())
 ```
 
-On the client, give the channel the same key function as the server's `route_by`:
+## HTTP/3
 
-```rust
-use grpc_compio::client::{CoreAwareChannel, Endpoint};
+The hop and the hint work on HTTP/3 as on HTTP/2: an HTTP/3 call is handed to its owner core, and its response carries `compio-owner-core`.
 
-let channel = CoreAwareChannel::new(Endpoint::from_static("http://10.0.0.1:50051"), shard_id)
-    .connections_per_core(2); // optional: default 1
-channel.ready().await?; // optional: until the placement is known, calls go to the shared port
-let client = StoreClient::new(channel.clone());
-```
+`CONNECT` can't come before QUIC, so HTTP/3 steers by connection ID. The server's connection IDs name their core, and on Linux a classic BPF program on the per-core UDP sockets sends each datagram to the core its ID names (no privileges needed). That also keeps a connection on its core when the client's address changes (NAT rebinding). The format is in [wire.md](wire.md).
 
-- The channel fetches the placement on the first call (or `ready()`), then connects to each core port lazily, on the same host, with the endpoint's settings. TCP endpoints only.
-- **Shared port fallback.** Calls go to the shared port, and are handed off there as usual, in these cases:
-  - their key is `None`;
-  - the placement isn't known yet, or its last fetch failed;
-  - the owner core has no core port;
-  - the placement is your own type (only `HashPlacement` and `BucketPlacement` describe themselves to clients).
-- **Core port down.** A call that fails `Unavailable` on a core port that isn't connected is sent again on the shared port (a call to a core port never waits for it to connect, even with `wait_for_ready`), that core is skipped, with backoff, and the placement is fetched again, since a restarted server may have moved its core ports.
-- **Placement changes.** A handed-off response carries `grpc-compio-placement: <cores>.<version>`. The client fetches the placement again, at most once a second, when the stamp shows a different core count or a newer version (a `BucketPlacement` bucket moved), and whenever a call it sent straight to a core port was handed off: its view is wrong even if the stamp looks the same (a restart moved the core ports, or a bucket table came back at an older version).
-- **Restarts.** Each core port is its own listener on its core, so a reconnect always lands on the same core. What a restart can change (the core count, the ports, the bucket table) is learned by the refetches above.
-- **Several connections per core.** `.connections_per_core(n)` (default 1, at most 10) keeps up to `n` connections to each core port, so one core's calls aren't held to one HTTP/2 connection's stream limit, flow control and TCP stream. A call takes the connection with the fewest open streams (ties in turn); another opens only when every one is busy (3/4 of the server's `max_concurrent_streams`, or 75 streams when it sets none), and an extra one closes after 30 s with no stream. All of them land on the core.
-- **Errors.** A failed fetch shows only in `ready()`; calls keep working through the shared port. `core_of(key)` tells where a key goes right now. `state()` and `wait_for_state_change()` follow the shared port's connection.
-- `CoreAwareChannel` is `!Send`: make one per client core, as with `Channel`.
+- **Server:** `serve_per_core_http3(cores, addr, factory)` serves h2 and HTTP/3 on every core, on one port, with steering on by default (`Server::http3_steering(false)` turns it off). For your own threads, `bind_http3_per_core(addr, cores)` gives the sockets in core order with the program attached. UDP sockets you bind yourself get no steering. Without the program (other systems, a failed attach), datagrams are hashed as usual and calls hop.
+- **Client:** on an endpoint with `.http3(true)`, the channel opens the connection to core `K` with an initial connection ID naming `K` (`0x47`, `K` as a big-endian `u16`, 5 random bytes). The server's handshake then hands out IDs that name `K`.
+- Cores 65,536 and above can't be named in a connection ID; their calls hop.
+- HTTP/3 has no `X-Core-Id` reply. If hints keep naming core `K` on a connection steered to `K` (the server couldn't steer it), the channel stops steering to that core, and its calls hop.
+- Wait-for-ready, the idle close and the connection limit work as on HTTP/2.
+
+## Other languages
+
+Go, Java and Node clients can steer with their stock gRPC libraries, without a fork. [wire.md](wire.md) specifies the hint and `CONNECT core-K`.
+
+Stock gRPC clients (Go, Java, Node): [generic-clients.md](generic-clients.md)
+
+A client that does none of it still works, through the hop.
+
+## Limits
+
+- **Header keys only.** No routing on the message body.
+- **Ownership is checked on arrival.** A running call (a long stream) stays on the core it started on, even if its key moves.
+- **One server per channel.** A `CoreAwareChannel` steers between the cores of the server its endpoint names. Which server holds a key is the application's choice.
+- **Steering needs TCP or UDP:** `CONNECT core-K` on HTTP/2 over TCP, the connection ID on HTTP/3. Unix sockets, in-process listeners and custom connectors get the hop and the hint, not steering.
+- **At most 1,024 server cores** get steered connections from one channel, on either transport; calls for other cores take the ordinary connection. On HTTP/3, cores 65,536 and above can't be steered at all.
+- **Steering is a speed-up, never required.** A steered connection that fails (a refused `CONNECT`, a proxy that refuses the tunnel) sends its calls to the ordinary connection, and one to a core out of range is served where it lands. Either way the calls hop.
+
+## Removed in 0.8
+
+| 0.7 | 0.8 |
+|---|---|
+| Core ports (`ListenerOptions::core_port`) | One port; `CONNECT core-K` picks the core |
+| The `grpc_compio.v1.Placement` service and the `grpc-compio-placement` stamp | The `compio-owner-core` hint |
+| `HashPlacement`, `BucketPlacement` and their test vectors | Your own `Placement`; [`src/lib.rs`](src/lib.rs) has a hash and a table to copy |
+| `Placement::core_of(key) -> Option<CoreId>` | `lookup(key) -> Lookup` and, on a miss, `resolve(key)` |
+| `route_by(placement, fn -> Option<u64>)` | `route_by(placement, router)`, the router answering `Route::Key`, `Here` or `Reject` |
+| `core_group(&group, CoreId)`, the public `CoreGroup` and its inboxes | `.core(&core)` with the `Core` that `serve_per_core` passes (`Core::group(n)` for cores you run yourself) |
+| `CoreAwareChannel::new(endpoint, key_fn)`, `.connections_per_core(n)`, `core_of(key)`, `ready()` fetching the placement | `CoreAwareChannel::new(endpoint).route_by(router)`, `Endpoint::max_connections_per_address` per core, `cached_core(key)` |
 
 ## See also
 
+- [wire.md](wire.md): the hint and `CONNECT core-K` on the wire.
+- [generic-clients.md](generic-clients.md): steering stock Go, Java and Node gRPC clients with `CONNECT core-K`.
 - [architecture](../architecture/SKILL.md): cores, the life of a call, flow control.
 - [interceptors-and-observers](../interceptors-and-observers/SKILL.md): both run on the owner core.
-- API: [`grpc_compio::routing`](https://docs.rs/grpc-compio/latest/grpc_compio/routing/).
+- API: [`grpc_compio::routing`](https://docs.rs/grpc-compio/latest/grpc_compio/routing/), [`CoreAwareChannel`](https://docs.rs/grpc-compio/latest/grpc_compio/client/struct.CoreAwareChannel.html).
