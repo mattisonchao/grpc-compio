@@ -5,6 +5,7 @@
 //! was a test file of its own.
 
 mod codec;
+mod codegen;
 #[cfg(all(feature = "client", feature = "server"))]
 #[path = "../common/mod.rs"]
 mod common;

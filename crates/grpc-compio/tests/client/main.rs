@@ -10,6 +10,7 @@ mod balance;
 #[path = "../certs/mod.rs"]
 mod certs;
 mod channel_config;
+mod channel_api;
 mod client;
 mod client_builders;
 mod client_call_type;
