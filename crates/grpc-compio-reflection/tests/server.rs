@@ -660,3 +660,164 @@ fn less_common_descriptor_shapes_index() {
         .unwrap();
     let _: v1alpha::server_reflection_server::ServerReflectionServer<_> = server;
 }
+
+/// Every kind of nameless declaration, and every way an encoded set can be
+/// malformed, fails the build; a good one builds for v1.
+#[test]
+fn build_rejects_each_nameless_kind_and_malformed_sets() {
+    use prost_types::{EnumDescriptorProto, EnumValueDescriptorProto, OneofDescriptorProto};
+
+    let named_enum = |values: Vec<EnumValueDescriptorProto>| EnumDescriptorProto {
+        name: Some("E".to_owned()),
+        value: values,
+        ..Default::default()
+    };
+    let nameless_field = FieldDescriptorProto::default();
+    let cases: Vec<(&str, FileDescriptorProto)> = vec![
+        ("message", {
+            let mut f = proto("a.proto", "a", &[]);
+            f.message_type.push(DescriptorProto::default());
+            f
+        }),
+        ("field", {
+            let mut f = proto("a.proto", "a", &[]);
+            f.message_type.push(DescriptorProto {
+                field: vec![nameless_field.clone()],
+                ..message("M")
+            });
+            f
+        }),
+        ("oneof", {
+            let mut f = proto("a.proto", "a", &[]);
+            f.message_type.push(DescriptorProto {
+                oneof_decl: vec![OneofDescriptorProto::default()],
+                ..message("M")
+            });
+            f
+        }),
+        ("nested message", {
+            let mut f = proto("a.proto", "a", &[]);
+            f.message_type.push(DescriptorProto {
+                nested_type: vec![DescriptorProto::default()],
+                ..message("M")
+            });
+            f
+        }),
+        ("nested enum", {
+            let mut f = proto("a.proto", "a", &[]);
+            f.message_type.push(DescriptorProto {
+                enum_type: vec![EnumDescriptorProto::default()],
+                ..message("M")
+            });
+            f
+        }),
+        ("nested extension", {
+            let mut f = proto("a.proto", "a", &[]);
+            f.message_type.push(DescriptorProto {
+                extension: vec![nameless_field.clone()],
+                ..message("M")
+            });
+            f
+        }),
+        ("enum", {
+            let mut f = proto("a.proto", "a", &[]);
+            f.enum_type.push(EnumDescriptorProto::default());
+            f
+        }),
+        ("enum value", {
+            let mut f = proto("a.proto", "a", &[]);
+            f.enum_type
+                .push(named_enum(vec![EnumValueDescriptorProto::default()]));
+            f
+        }),
+        ("extension", {
+            let mut f = proto("a.proto", "a", &[]);
+            f.extension.push(nameless_field.clone());
+            f
+        }),
+        ("method", {
+            let mut f = proto("a.proto", "a", &[]);
+            f.service.push(ServiceDescriptorProto {
+                name: Some("S".to_owned()),
+                method: vec![MethodDescriptorProto::default()],
+                ..Default::default()
+            });
+            f
+        }),
+    ];
+    for (kind, file) in cases {
+        let decoded = Builder::configure()
+            .register_file_descriptor_set(FileDescriptorSet {
+                file: vec![file.clone()],
+            })
+            .build();
+        assert!(decoded.is_err(), "decoded nameless {kind}");
+        let encoded = Builder::configure()
+            .register_encoded_file_descriptor_set(&as_encoded_set(&file.encode_to_vec()))
+            .build();
+        assert!(encoded.is_err(), "encoded nameless {kind}");
+    }
+
+    let mut bad_key = Vec::new();
+    encode_varint(0, &mut bad_key); // field number 0
+    let mut bad_varint = Vec::new();
+    encode_key(2, WireType::Varint, &mut bad_varint);
+    bad_varint.push(0x80); // a varint that never ends
+    let mut bad_length = Vec::new();
+    encode_key(1, WireType::LengthDelimited, &mut bad_length);
+    bad_length.push(0x80);
+    let not_a_file = as_encoded_set(&[0xff, 0xff]);
+    for (what, set) in [
+        ("bad key", bad_key),
+        ("bad varint", bad_varint),
+        ("bad length", bad_length),
+        ("not a file", not_a_file),
+    ] {
+        assert!(
+            Builder::configure()
+                .register_encoded_file_descriptor_set(&set)
+                .build()
+                .is_err(),
+            "{what}"
+        );
+    }
+
+    let encoded = shop().encode_to_vec();
+    assert!(
+        Builder::configure()
+            .register_encoded_file_descriptor_set(&encoded)
+            .build_v1()
+            .is_ok()
+    );
+}
+
+/// A request that doesn't decode fails the call with the decode error.
+#[test]
+fn a_malformed_request_fails_the_call() {
+    /// Field 4 (`file_containing_symbol`, a string) as a varint.
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct Malformed {
+        #[prost(int64, tag = "4")]
+        symbol: i64,
+    }
+
+    rt::test(|| async {
+        let reflection = shop_reflection(false);
+        let code = against(&reflection, |channel| async move {
+            let grpc = grpc_compio::client::Grpc::new(channel);
+            let result = grpc
+                .streaming(
+                    Request::new(futures_util::stream::iter([Malformed { symbol: 7 }])),
+                    "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
+                    grpc_compio::codec::ProstCodec::<Malformed, v1::ServerReflectionResponse>::default(),
+                )
+                .await;
+            match result {
+                Ok(response) => response.into_inner().message().await.unwrap_err().code(),
+                Err(status) => status.code(),
+            }
+        })
+        .await;
+        assert_eq!(code, Code::Internal);
+    });
+}
