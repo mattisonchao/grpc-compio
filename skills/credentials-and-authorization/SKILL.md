@@ -1,6 +1,6 @@
 ---
 name: credentials-and-authorization
-description: Attach call credentials (bearer tokens, your own) and channel credentials (TLS, local, insecure) to a client, reload certificates without restarting, check server names by SAN, and authorize calls on the server with static RBAC policies (gRFC A43). Use when a grpc-compio service needs authentication or access control beyond plain TLS.
+description: Attach call credentials (bearer tokens, your own) and channel credentials (TLS, local, insecure) to a client, reload certificates without restarting, check server names by SAN, and authorize calls on the server with RBAC policies, fixed or reloaded from a file (gRFC A43). Use when a grpc-compio service needs authentication or access control beyond plain TLS.
 ---
 
 # Credentials and authorization
@@ -126,7 +126,7 @@ flowchart LR
 - Rejected at parse time:
   - unknown fields and empty `values`;
   - pseudo-headers, `grpc-*`, `host` and hop-by-hop headers;
-  - `audit_logging_options`.
+  - an audit logger in `audit_logging_options` (gRFC A59) without `"is_optional": true`: grpc-compio has no audit loggers. Optional loggers and `audit_condition` are checked, then ignored.
 
 **Principals** match the client certificate: URI SANs, then DNS SANs, then the subject. This needs TLS with `client_ca_root`; without a client certificate no principal matches.
 
@@ -134,6 +134,8 @@ flowchart LR
 - Calls must pass every policy added.
 - The check runs before the method lookup, so a denied call to an unknown method still gets `PermissionDenied` ("unauthorized RPC request rejected").
 - The rule that denied the call is logged at `DEBUG`, never sent to the client.
+
+**Reloading from a file.** `PolicyFileWatcher::new(path, refresh_interval)` reads and parses the file (an invalid file is an error), then `Server::authorization_policy_watcher(watcher.clone())` checks calls against it. While the server serves, the file is read again every interval: new contents that parse decide the calls that start afterwards, on every core; contents that don't parse are logged at `WARN` and the last good policy stays. Clone one watcher into each core's server; one core reads the file for all, and `watcher.reload()` reads it at once (for a signal handler). Reading stops once every clone of the watcher is dropped.
 
 **Building in code.** `AuthorizationPolicy::new(name).deny_rule(rule).allow_rule(rule)` with `Rule::new(name).principal(..).permission(..)` builds the same policies. `Principal` and `Permission` also cover source and destination IPs (`Cidr`), ports, and `And`/`Or`/`Not`. A rule matches when any of its principals and any of its permissions match.
 
