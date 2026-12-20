@@ -810,7 +810,11 @@ impl Call {
         } else {
             None
         };
-        if grpc_status.is_none() {
+        // As gRPC C++'s CheckServerMetadata (grpc/grpc at 9e14164,
+        // src/core/ext/filters/http/client/http_client_filter.cc:59-74): a
+        // `grpc-status` wins over `:status`, in headers that end the stream
+        // or not; only without one does a non-200 `:status` map to a code.
+        if !headers.contains_key(Status::GRPC_STATUS) {
             if http_status != StatusCode::OK {
                 let status = status_of_http(http_status);
                 return Err(self.abort(status, Reset::Cancel));

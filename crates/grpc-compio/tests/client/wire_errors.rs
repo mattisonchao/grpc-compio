@@ -46,7 +46,10 @@ type Codec = ProstCodec<Msg, Msg>;
 /// - `encoding-snappy`: a message and an OK status, in an encoding the
 ///   client didn't accept;
 /// - `no-message`: headers and an OK status, with no message;
-/// - `undecodable`: a message that fails to decode, and an OK status.
+/// - `undecodable`: a message that fails to decode, and an OK status;
+/// - `headers-http-503-grpc-0`: HTTP 503 with `grpc-status: 0` in headers
+///   that don't end the stream, a message, then trailers with
+///   `grpc-status: 5`.
 fn answer(method: &str, respond: &mut h2::server::SendResponse<Bytes>) {
     let head = |status: u16, headers: &[(&str, &str)]| {
         let mut response = http::Response::builder().status(status);
@@ -107,6 +110,14 @@ fn answer(method: &str, respond: &mut h2::server::SendResponse<Bytes>) {
             let mut send = respond.send_response(head(200, &[GRPC]), false).unwrap();
             let _ = send.send_data(common::framed(&[0xff, 0xff]), false);
             let _ = send.send_trailers(ok_trailers());
+        }
+        "headers-http-503-grpc-0" => {
+            let headers = [GRPC, ("grpc-status", "0")];
+            let mut send = respond.send_response(head(503, &headers), false).unwrap();
+            let _ = send.send_data(common::framed(&[]), false);
+            let mut trailers = http::HeaderMap::new();
+            trailers.insert("grpc-status", "5".parse().unwrap());
+            let _ = send.send_trailers(trailers);
         }
         "trailers-only-no-status" => {
             let _ = respond.send_response(head(200, &[GRPC]), true);
@@ -213,7 +224,8 @@ fn an_http_status_without_grpc_status_maps_to_a_code() {
     });
 }
 
-/// A `grpc-status` wins over the HTTP status it comes with.
+/// A `grpc-status` wins over the HTTP status it comes with, Trailers-Only
+/// or not.
 #[test]
 fn grpc_status_wins_over_the_http_status() {
     rt::test(|| async {
@@ -222,6 +234,12 @@ fn grpc_status_wins_over_the_http_status() {
         assert_eq!(status.code(), Code::NotFound, "{status:?}");
         let status = fails(&c, "http-404-grpc-8").await;
         assert_eq!(status.code(), Code::ResourceExhausted, "{status:?}");
+        // Also in headers that don't end the stream, as gRPC C++'s
+        // CheckServerMetadata (http_client_filter.cc:59-74) drops `:status`
+        // whenever `grpc-status` is there: the call goes on, and its
+        // trailers give the status.
+        let status = fails(&c, "headers-http-503-grpc-0").await;
+        assert_eq!(status.code(), Code::NotFound, "{status:?}");
         c.inner().close();
     });
 }
