@@ -301,3 +301,205 @@ fn draining_endpoints_stay_for_sessions() {
         ["childPolicy"][0]["xds_override_host_experimental"];
     assert_eq!(oh["overrideHostStatus"], json!(["HEALTHY", "DRAINING"]));
 }
+
+/// The tree JSON carries the EDS service name, load reporting and outlier
+/// detection (with both ejection kinds) around the cluster_impl config.
+#[test]
+fn tree_json_carries_service_name_and_outlier_detection() {
+    use crate::resource::cluster::{
+        FailurePercentageEjection, OutlierDetection, SuccessRateEjection,
+    };
+    use std::time::Duration;
+    let (name, cc) = eds_config(
+        "c",
+        vec![vec![locality(
+            "a",
+            1,
+            vec![ep("10.0.0.1:1", 1, HealthStatus::Healthy)],
+        )]],
+    );
+    let mut cc = cc.unwrap();
+    let mut cluster = (*cc.cluster).clone();
+    cluster.kind = ClusterKind::Eds {
+        service_name: Some("svc".into()),
+    };
+    cluster.lrs_to_self = true;
+    cluster.lb_policy = LbPolicy::PickFirst {
+        shuffle_address_list: true,
+    };
+    cluster.outlier_detection = Some(OutlierDetection {
+        interval: Duration::from_secs(10),
+        base_ejection_time: Duration::from_secs(30),
+        max_ejection_time: Duration::from_millis(300_500),
+        max_ejection_percent: 10,
+        success_rate: Some(SuccessRateEjection {
+            stdev_factor: 1900,
+            enforcement_percentage: 100,
+            minimum_hosts: 5,
+            request_volume: 100,
+        }),
+        failure_percentage: Some(FailurePercentageEjection {
+            threshold: 85,
+            enforcement_percentage: 0,
+            minimum_hosts: 5,
+            request_volume: 50,
+        }),
+    });
+    cc.cluster = Rc::new(cluster);
+    let cfg = config(vec![(name, Ok(cc))]);
+    let t = PriorityNamer::default()
+        .build(&cfg, "c", &BTreeMap::new())
+        .unwrap();
+    assert_eq!(t.priorities[0].eds_service_name.as_deref(), Some("svc"));
+    let j = t.to_json();
+    let od = &j["priority_experimental"]["children"]["c[child0]"]["config"][0]["outlier_detection_experimental"];
+    assert_eq!(od["interval"], "10s");
+    assert_eq!(od["baseEjectionTime"], "30s");
+    assert_eq!(od["maxEjectionTime"], "300.500000000s");
+    assert_eq!(od["maxEjectionPercent"], 10);
+    assert_eq!(
+        od["successRateEjection"],
+        json!({"stdevFactor": 1900, "enforcementPercentage": 100, "minimumHosts": 5, "requestVolume": 100})
+    );
+    assert_eq!(
+        od["failurePercentageEjection"],
+        json!({"threshold": 85, "enforcementPercentage": 0, "minimumHosts": 5, "requestVolume": 50})
+    );
+    let imp = &od["childPolicy"][0]["xds_cluster_impl_experimental"];
+    assert_eq!(imp["edsServiceName"], "svc");
+    assert_eq!(imp["lrsLoadReportingServer"], json!({}));
+    assert_eq!(
+        imp["childPolicy"][0]["xds_override_host_experimental"]["childPolicy"],
+        json!([{"pick_first": {"shuffleAddressList": true}}])
+    );
+}
+
+/// Outlier detection without either ejection kind leaves both out.
+#[test]
+fn outlier_json_without_ejection_kinds() {
+    use crate::resource::cluster::OutlierDetection;
+    use std::time::Duration;
+    let od = OutlierDetection {
+        interval: Duration::from_secs(1),
+        base_ejection_time: Duration::from_secs(2),
+        max_ejection_time: Duration::from_secs(3),
+        max_ejection_percent: 4,
+        success_rate: None,
+        failure_percentage: None,
+    };
+    assert_eq!(
+        outlier_json(&od, json!({"round_robin": {}})),
+        json!({
+            "interval": "1s",
+            "baseEjectionTime": "2s",
+            "maxEjectionTime": "3s",
+            "maxEjectionPercent": 4,
+            "childPolicy": [{"round_robin": {}}],
+        })
+    );
+}
+
+fn dns_config(name: &str, host: &str) -> (String, Result<ClusterConfig, String>) {
+    (
+        name.to_owned(),
+        Ok(ClusterConfig {
+            cluster: cluster(
+                name,
+                ClusterKind::LogicalDns {
+                    host: host.into(),
+                    port: 443,
+                },
+            ),
+            children: ClusterChildren::Dns {
+                host: host.into(),
+                port: 443,
+            },
+        }),
+    )
+}
+
+fn aggregate_config(name: &str, leaves: &[&str]) -> (String, Result<ClusterConfig, String>) {
+    let leaves: Vec<String> = leaves.iter().map(|l| (*l).to_owned()).collect();
+    (
+        name.to_owned(),
+        Ok(ClusterConfig {
+            cluster: cluster(
+                name,
+                ClusterKind::Aggregate {
+                    clusters: leaves.clone(),
+                },
+            ),
+            children: ClusterChildren::Aggregate(leaves),
+        }),
+    )
+}
+
+/// A LOGICAL_DNS cluster for an IPv6 literal brackets it in the hostname;
+/// an already bracketed one is kept as is.
+#[test]
+fn dns_hostname_brackets_ipv6() {
+    let cfg = config(vec![dns_config("v6", "::1"), dns_config("b6", "[::2]")]);
+    let addrs = |c: &str| BTreeMap::from([(c.to_owned(), vec!["[::1]:443".parse().unwrap()])]);
+    let mut namer = PriorityNamer::default();
+    let t = namer.build(&cfg, "v6", &addrs("v6")).unwrap();
+    assert_eq!(t.endpoints[0].hostname, "[::1]:443");
+    let t = PriorityNamer::default()
+        .build(&cfg, "b6", &addrs("b6"))
+        .unwrap();
+    assert_eq!(t.endpoints[0].hostname, "[::2]:443");
+}
+
+/// EDS endpoints on a cluster that isn't of the EDS kind take no service
+/// name.
+#[test]
+fn endpoints_on_non_eds_cluster_have_no_service_name() {
+    let (name, cc) = eds_config("c", vec![vec![locality("a", 1, vec![])]]);
+    let mut cc = cc.unwrap();
+    cc.cluster = cluster(
+        "c",
+        ClusterKind::LogicalDns {
+            host: "h".into(),
+            port: 1,
+        },
+    );
+    let cfg = config(vec![(name, Ok(cc))]);
+    let t = PriorityNamer::default()
+        .build(&cfg, "c", &BTreeMap::new())
+        .unwrap();
+    assert_eq!(t.priorities[0].eds_service_name, None);
+}
+
+/// Aggregate leaves missing from the configuration, or themselves
+/// aggregates, contribute nothing; the other leaves still do.
+#[test]
+fn aggregate_skips_missing_and_nested_leaves() {
+    let cfg = config(vec![
+        aggregate_config("agg", &["missing", "inner", "e"]),
+        aggregate_config("inner", &["e"]),
+        eds_config("e", vec![vec![locality("a", 1, vec![])]]),
+    ]);
+    let t = PriorityNamer::default()
+        .build(&cfg, "agg", &BTreeMap::new())
+        .unwrap();
+    let names: Vec<_> = t.priorities.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["e[child0]"]);
+}
+
+/// A cluster with no priorities and no failing leaf reports that it has no
+/// usable endpoints.
+#[test]
+fn no_priorities_without_reasons_is_no_usable_endpoints() {
+    let cfg = config(vec![
+        eds_config("empty", vec![]),
+        aggregate_config("agg", &["missing"]),
+    ]);
+    let mut namer = PriorityNamer::default();
+    assert_eq!(
+        namer.build(&cfg, "empty", &BTreeMap::new()).unwrap_err(),
+        "cluster \"empty\" has no usable endpoints"
+    );
+    assert_eq!(
+        namer.build(&cfg, "agg", &BTreeMap::new()).unwrap_err(),
+        "cluster \"agg\" has no usable endpoints"
+    );
+}
