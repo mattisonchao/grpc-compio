@@ -245,20 +245,22 @@ for s in "${servers[@]}"; do
 done
 
 # Health and reflection, and HTTP/3 (0.2), run outside the case matrix: the
-# official interop clients have no health or reflection cases, and only
-# grpc-dotnet speaks gRPC over HTTP/3.
+# official interop clients have no health or reflection cases, and of
+# them only grpc-dotnet speaks gRPC over HTTP/3 (connect-go is the other
+# HTTP/3 peer).
 if [[ ",${phase}," == *",0.2,"* ]]; then
   echo
   "$(dirname "$0")/introspect.sh" --base-port $((port + 10)) | tee "${logs}/introspect.txt"
   ((PIPESTATUS[0])) && failed_pairs+=("health-and-reflection")
   echo
-  # HTTP/3 with grpc-dotnet, when its image is built (build-dotnet.sh).
-  if [[ -x "${INTEROP_BIN}/dotnet-interop-client" ]]; then
+  # HTTP/3 with grpc-dotnet (build-dotnet.sh) and connect-go (build-go.sh),
+  # whichever are built.
+  if [[ -x "${INTEROP_BIN}/dotnet-interop-client" || -x "${INTEROP_BIN}/connect-h3" ]]; then
     "$(dirname "$0")/http3.sh" --base-port $((port + 20)) -t "${timeout_s}" | tee "${logs}/http3.txt"
-    ((PIPESTATUS[0])) && failed_pairs+=("http3-dotnet")
+    ((PIPESTATUS[0])) && failed_pairs+=("http3")
     echo
   else
-    log "skipping the HTTP/3 interop: run build-dotnet.sh"
+    log "skipping the HTTP/3 interop: run build-dotnet.sh or build-go.sh"
   fi
 fi
 

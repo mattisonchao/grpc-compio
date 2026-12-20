@@ -23,6 +23,7 @@ All versions are pinned in [versions.env](versions.env).
 | `interop/versions.env` | pinned versions of every implementation and of h2spec |
 | `interop/cpp/Dockerfile` | builds the gRPC C++ interop binaries and `grpc_cli` with Bazel |
 | `interop/dotnet/Dockerfile` | builds grpc-dotnet's interop client and server (Kestrel, MsQuic) for HTTP/3 |
+| `interop/go/connect-h3/` | our HTTP/3 interop client and server on connect-go and quic-go (its own Go module) |
 | `interop/go/introspect/` | our health and reflection peer, built against the pinned grpc-go |
 | `interop/go/richerror/` | our rich error details peer, built against the pinned grpc-go |
 | `interop/rust/Cargo.lock` | lock file for the grpc-rust interop build (upstream has none) |
@@ -31,7 +32,7 @@ All versions are pinned in [versions.env](versions.env).
 | `scripts/interop/build-{go,rust,cpp,dotnet}.sh` | build the official clients and servers |
 | `scripts/interop/introspect.sh` | health and reflection, both ways, with grpc-go and gRPC C++ |
 | `scripts/interop/richerror.sh` | rich error details (`google.rpc.Status`, grpc-compio-types), both ways, with grpc-go |
-| `scripts/interop/http3.sh` | gRPC over HTTP/3, both ways, with grpc-dotnet |
+| `scripts/interop/http3.sh` | gRPC over HTTP/3, both ways, with grpc-dotnet and connect-go |
 | `scripts/interop/run.sh` | run interop cases, grouped by release phase, with one client against one server |
 | `scripts/interop/validate.sh` | run every client against every server and print a table |
 | `scripts/interop/lb.sh` | load balancing: our client against several servers of one implementation |
@@ -238,6 +239,27 @@ so a client that bypasses the proxy fails even when its call succeeds.
 grpc-go never sends loopback targets through a proxy, so its case dials a
 non-loopback address, and is skipped when the machine has none. Both pass
 (2026-12-19).
+
+## HTTP/3 (0.2, more peers in 0.9)
+
+`scripts/interop/http3.sh` runs gRPC's 0.1 cases (without the soak,
+credential, cache and HTTP/2-setting ones: 14 cases) over HTTP/3 and TLS.
+grpc-go, grpc-java and gRPC C++ have no HTTP/3, so the peers are:
+
+| Peer | Built by | What it is |
+| --- | --- | --- |
+| grpc-dotnet | `build-dotnet.sh` (Docker) | the official interop client and server, on Kestrel and MsQuic |
+| connect-go | `build-go.sh` | `interop/go/connect-h3`: our interop client and server on connect-go (gRPC protocol) and quic-go's HTTP/3, with grpc-go's generated `grpc.testing` messages; versions pinned by its `go.mod` |
+
+Each peer runs against itself first (a harness check), then against
+grpc-compio in both directions; with both peers built, they run against
+each other too. `--peers` picks them; by default every built one runs. All
+sides use gRPC's test certificates, which grpc-dotnet's image and grpc-go's
+testdata carry byte for byte.
+
+Results (2026-12-20, linux/arm64, connect-go v1.21.1, quic-go v0.66.0): connect
+to connect, grpc-compio to connect and connect to grpc-compio each pass all 14
+cases. grpc-dotnet's pairs run on the Interop workflow.
 
 ## xDS (0.6)
 

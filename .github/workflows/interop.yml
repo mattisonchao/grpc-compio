@@ -5,7 +5,7 @@ name: Interop
 # scripts/interop/validate.sh, and grpc-compio's own interop client and
 # server (interop/compio) run against all of them in both directions. With
 # phase 0.2, health and reflection run against grpc-go and gRPC C++, and
-# gRPC over HTTP/3 against grpc-dotnet.
+# gRPC over HTTP/3 against grpc-dotnet and connect-go.
 # Manual runs only for now.
 on:
   workflow_dispatch:

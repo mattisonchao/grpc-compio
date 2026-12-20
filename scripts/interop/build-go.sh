@@ -4,7 +4,9 @@
 # fake_grpclb balancer into go-fake-grpclb), our health and reflection
 # peer (interop/go/introspect) into go-introspect, our rich error details
 # peer (interop/go/richerror) into go-richerror, and our
-# CONNECT proxy (interop/go/connect-proxy) into go-connect-proxy.
+# CONNECT proxy (interop/go/connect-proxy) into go-connect-proxy, and the
+# HTTP/3 peer on connect-go and quic-go (interop/go/connect-h3, its own
+# module, pinned by its go.mod) into connect-h3.
 # Skips the interop binaries when they exist for that version; the peer is
 # small and always rebuilt, so edits to it take effect.
 set -euo pipefail
@@ -48,4 +50,6 @@ cp "${INTEROP_DIR}/go/richerror/main.go" "${src}/interop/compio_richerror/main.g
 log "building the CONNECT proxy"
 CGO_ENABLED=0 GO111MODULE=off "${GO}" build -trimpath -o "${INTEROP_BIN}/go-connect-proxy" \
   "${INTEROP_DIR}/go/connect-proxy/main.go"
-log "grpc-go binaries: ${INTEROP_BIN}/go-interop-{client,server}, go-introspect, go-richerror, go-connect-proxy"
+log "building the connect-go HTTP/3 peer"
+(cd "${INTEROP_DIR}/go/connect-h3" && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/connect-h3" .)
+log "grpc-go binaries: ${INTEROP_BIN}/go-interop-{client,server}, go-introspect, go-richerror, go-connect-proxy, connect-h3"
