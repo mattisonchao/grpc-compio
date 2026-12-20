@@ -26,6 +26,34 @@ pub(crate) fn of(der: &[u8]) -> Option<Vec<String>> {
     Some(names)
 }
 
+/// The SPIFFE ID of the DER certificate `der`: its URI SAN when it has
+/// exactly one and that URI is a SPIFFE ID, as gRPC C++ sets the
+/// `x509_spiffe_id` peer property (`ssl_utils.cc`, `IsSpiffeId`).
+pub(crate) fn spiffe_id(der: &[u8]) -> Option<String> {
+    let (_, cert) = X509Certificate::from_der(der).ok()?;
+    let san = cert.subject_alternative_name().ok()??;
+    let mut uris = san
+        .value
+        .general_names
+        .iter()
+        .filter_map(|name| match name {
+            GeneralName::URI(uri) => Some(*uri),
+            _ => None,
+        });
+    let uri = uris.next()?;
+    (uris.next().is_none() && is_spiffe_id(uri)).then(|| uri.to_owned())
+}
+
+/// C++'s `IsSpiffeId`: `spiffe://` (case matters), at most 2048 bytes, a
+/// trust domain of at most 255 bytes, and a non-empty first path segment.
+fn is_spiffe_id(uri: &str) -> bool {
+    let mut splits = uri.split('/');
+    uri.starts_with("spiffe://")
+        && uri.len() <= 2048
+        && splits.nth(2).is_some_and(|domain| domain.len() <= 255)
+        && splits.next().is_some_and(|workload| !workload.is_empty())
+}
+
 /// The short names RFC 2253 gives attribute types, by OID.
 fn short_name(oid: &str) -> Option<&'static str> {
     Some(match oid {
@@ -162,6 +190,49 @@ mod tests {
     #[test]
     fn garbage_is_not_a_certificate() {
         assert_eq!(of(b"not a certificate"), None);
+        assert_eq!(spiffe_id(b"not a certificate"), None);
+    }
+
+    fn with_uris(uris: &[&str]) -> Vec<u8> {
+        let mut params = CertificateParams::new(vec!["db.example.com".to_owned()]).unwrap();
+        for uri in uris {
+            params
+                .subject_alt_names
+                .push(SanType::URI((*uri).try_into().unwrap()));
+        }
+        der(params)
+    }
+
+    /// gRPC C++'s `x509_spiffe_id`: exactly one URI SAN, a valid SPIFFE ID.
+    #[test]
+    fn the_spiffe_id_is_the_only_uri_san() {
+        let id = "spiffe://example.org/ns/a/sa/b";
+        assert_eq!(spiffe_id(&with_uris(&[id])).as_deref(), Some(id));
+        // DNS SANs alone, two URIs, or a URI that isn't a SPIFFE ID: none.
+        assert_eq!(spiffe_id(&with_uris(&[])), None);
+        assert_eq!(spiffe_id(&with_uris(&[id, "https://example.org/x"])), None);
+        assert_eq!(spiffe_id(&with_uris(&["https://example.org/x"])), None);
+        let no_sans = CertificateParams::new(Vec::<String>::new()).unwrap();
+        assert_eq!(spiffe_id(&der(no_sans)), None);
+    }
+
+    #[test]
+    fn spiffe_ids_follow_cpp_rules() {
+        let long_domain = format!("spiffe://{}/w", "d".repeat(256));
+        let long_id = format!("spiffe://d/{}", "w".repeat(2048));
+        for (uri, valid) in [
+            ("spiffe://example.org/w", true),
+            ("spiffe://example.org/w/x", true),
+            ("SPIFFE://example.org/w", false),
+            ("spiffe://example.org", false),
+            ("spiffe://example.org/", false),
+            ("spiffe://example.org//w", false),
+            (long_domain.as_str(), false),
+            (long_id.as_str(), false),
+            ("https://example.org/w", false),
+        ] {
+            assert_eq!(is_spiffe_id(uri), valid, "{uri}");
+        }
     }
 
     #[test]

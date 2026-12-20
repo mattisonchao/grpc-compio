@@ -15,7 +15,14 @@
 //! The server then checks every call before its handler runs (before the
 //! method is even looked up), and fails the calls it denies with
 //! `PermissionDenied`.
+//!
+//! A policy can also log its decisions (gRFC A59): give it an
+//! [`AuditCondition`] and [`AuditLogger`]s, such as the built-in
+//! [`StdoutAuditLogger`], in code or in its JSON `audit_logging_options`.
+//! Loggers of your own types join JSON policies through
+//! [`register_audit_logger_factory`].
 
+mod audit;
 mod check;
 #[cfg(feature = "tls")]
 pub(crate) mod names;
@@ -23,6 +30,10 @@ mod policy;
 mod rbac;
 mod watcher;
 
+pub use audit::{
+    AuditCondition, AuditContext, AuditLogger, AuditLoggerFactory, StdoutAuditLogger,
+    create_audit_logger, register_audit_logger_factory,
+};
 pub use policy::PolicyError;
 pub use rbac::{
     AuthorizationPolicy, Cidr, CidrError, HeaderMatch, Permission, Principal, Rule, StringMatch,

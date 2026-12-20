@@ -626,27 +626,62 @@ fn the_example_policy_of_the_grfc() {
     assert!(!allowed(&p, "/pkg.service/dev/path/Get", &none, &user));
 }
 
-/// gRFC A59: audit logging options are checked, and only optional loggers
-/// (which grpc-compio, having none, ignores) are accepted.
+/// gRFC A59: `audit_logging_options` sets the condition and builds the
+/// loggers from the registry; only an unknown optional logger is skipped.
 #[test]
 fn audit_logging_options() {
+    use crate::authz::{
+        AuditCondition, AuditLogger, AuditLoggerFactory, register_audit_logger_factory,
+    };
+    use std::sync::Arc;
+
+    /// Loggers that need `{"level": <number>}`.
+    struct Leveled;
+    impl AuditLoggerFactory for Leveled {
+        fn name(&self) -> &str {
+            "policy_tests_leveled"
+        }
+        fn create(
+            &self,
+            config: &Map<String, Value>,
+        ) -> Result<Arc<dyn AuditLogger>, Box<dyn std::error::Error + Send + Sync>> {
+            match config.get("level") {
+                Some(Value::Number(_)) => Ok(Arc::new(crate::authz::StdoutAuditLogger)),
+                _ => Err("\"level\" must be a number".into()),
+            }
+        }
+    }
+    register_audit_logger_factory(Leveled);
+
     let with = |options: &str| {
         format!(
             r#"{{"name": "n", "allow_rules": [{{"name": "r"}}], "audit_logging_options": {options}}}"#
         )
     };
-    for options in [
-        "{}",
-        r#"{"audit_condition": "NONE"}"#,
-        r#"{"audit_condition": "ON_DENY"}"#,
-        r#"{"audit_condition": "ON_ALLOW"}"#,
-        r#"{"audit_condition": "ON_DENY_AND_ALLOW", "audit_loggers": []}"#,
-        r#"{"audit_loggers": [{"name": "stdout_logger", "is_optional": true}]}"#,
-        r#"{"audit_condition": "ON_DENY", "audit_loggers": [
-            {"name": "custom", "config": {"level": 3}, "is_optional": true},
-            {"name": "stdout_logger", "config": {}, "is_optional": true}]}"#,
+    use AuditCondition::*;
+    for (options, condition, loggers) in [
+        ("{}", None, 0),
+        (r#"{"audit_condition": "NONE"}"#, None, 0),
+        (r#"{"audit_condition": "ON_DENY"}"#, OnDeny, 0),
+        (r#"{"audit_condition": "ON_ALLOW"}"#, OnAllow, 0),
+        (
+            r#"{"audit_condition": "ON_DENY_AND_ALLOW", "audit_loggers": []}"#,
+            OnDenyAndAllow,
+            0,
+        ),
+        (r#"{"audit_loggers": [{"name": "stdout_logger"}]}"#, None, 1),
+        (
+            r#"{"audit_condition": "ON_DENY", "audit_loggers": [
+                {"name": "unknown", "config": {"level": 3}, "is_optional": true},
+                {"name": "stdout_logger", "config": {}, "is_optional": false},
+                {"name": "policy_tests_leveled", "config": {"level": 3}, "is_optional": true}]}"#,
+            OnDeny,
+            2,
+        ),
     ] {
         let parsed = policy(&with(options));
+        let (got, built) = parsed.auditing();
+        assert_eq!((got, built.len()), (condition, loggers), "{options}");
         // No effect on decisions.
         assert_eq!(
             decide(&parsed, "/pkg.Svc/M", &HeaderMap::new(), &Peer::Plaintext),
@@ -656,14 +691,20 @@ fn audit_logging_options() {
     }
     let cases = [
         (
-            r#"{"audit_loggers": [{"name": "stdout_logger"}]}"#,
-            "audit_loggers[0] asks for the audit logger \"stdout_logger\", which isn't supported \
+            r#"{"audit_loggers": [{"name": "unknown"}]}"#,
+            "audit_loggers[0] asks for the audit logger \"unknown\", which isn't registered \
              (mark it \"is_optional\" to ignore it)",
         ),
         (
             r#"{"audit_loggers": [{"name": "x", "is_optional": true}, {"name": "y", "is_optional": false}]}"#,
-            "audit_loggers[1] asks for the audit logger \"y\", which isn't supported \
+            "audit_loggers[1] asks for the audit logger \"y\", which isn't registered \
              (mark it \"is_optional\" to ignore it)",
+        ),
+        // A config the factory refuses fails the policy, optional or not.
+        (
+            r#"{"audit_loggers": [{"name": "policy_tests_leveled", "config": {}, "is_optional": true}]}"#,
+            "audit_loggers[0]: the audit logger \"policy_tests_leveled\" refused its config: \
+             \"level\" must be a number",
         ),
         // An optional logger is still checked.
         (

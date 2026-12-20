@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use http::HeaderMap;
 
+use super::audit::{AuditCondition, AuditLogger, Loggers};
+
 /// How a string is matched: a principal, a path, a header value.
 #[derive(Clone)]
 pub struct StringMatch {
@@ -486,6 +488,8 @@ pub struct AuthorizationPolicy {
     name: String,
     deny: Vec<Rule>,
     allow: Vec<Rule>,
+    audit_condition: AuditCondition,
+    audit_loggers: Loggers,
 }
 
 impl AuthorizationPolicy {
@@ -495,6 +499,8 @@ impl AuthorizationPolicy {
             name: name.into(),
             deny: Vec::new(),
             allow: Vec::new(),
+            audit_condition: AuditCondition::None,
+            audit_loggers: Loggers::default(),
         }
     }
 
@@ -508,6 +514,25 @@ impl AuthorizationPolicy {
     pub fn allow_rule(mut self, rule: Rule) -> Self {
         self.allow.push(rule);
         self
+    }
+
+    /// When the policy calls its audit loggers (gRFC A59). [`AuditCondition::None`]
+    /// (never) unless set.
+    pub fn audit_condition(mut self, condition: AuditCondition) -> Self {
+        self.audit_condition = condition;
+        self
+    }
+
+    /// Adds an audit logger. Every logger runs, in the order added, for each
+    /// call that meets the [`audit_condition`](Self::audit_condition).
+    pub fn audit_logger(mut self, logger: impl AuditLogger) -> Self {
+        self.audit_loggers.0.push(Arc::new(logger));
+        self
+    }
+
+    /// The audit condition, and the loggers to call when it holds.
+    pub(crate) fn auditing(&self) -> (AuditCondition, &[Arc<dyn AuditLogger>]) {
+        (self.audit_condition, &self.audit_loggers.0)
     }
 
     /// The policy's name.

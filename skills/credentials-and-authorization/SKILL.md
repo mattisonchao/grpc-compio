@@ -128,7 +128,7 @@ flowchart LR
 - Rejected at parse time:
   - unknown fields and empty `values`;
   - pseudo-headers, `grpc-*`, `host` and hop-by-hop headers;
-  - an audit logger in `audit_logging_options` (gRFC A59) without `"is_optional": true`: grpc-compio has no audit loggers. Optional loggers and `audit_condition` are checked, then ignored.
+  - an audit logger in `audit_logging_options` whose type isn't registered, unless it has `"is_optional": true`; and a logger config its factory refuses, optional or not.
 
 **Principals** match the client certificate: URI SANs, then DNS SANs, then the subject. This needs TLS with `client_ca_root`; without a client certificate no principal matches.
 
@@ -140,6 +140,30 @@ flowchart LR
 **Reloading from a file.** `PolicyFileWatcher::new(path, refresh_interval)` reads and parses the file (an invalid file is an error), then `Server::authorization_policy_watcher(watcher.clone())` checks calls against it. While the server serves, the file is read again every interval: new contents that parse decide the calls that start afterwards, on every core; contents that don't parse are logged at `WARN` and the last good policy stays. Clone one watcher into each core's server; one core reads the file for all, and `watcher.reload()` reads it at once (for a signal handler). Reading stops once every clone of the watcher is dropped.
 
 **Building in code.** `AuthorizationPolicy::new(name).deny_rule(rule).allow_rule(rule)` with `Rule::new(name).principal(..).permission(..)` builds the same policies. `Principal` and `Permission` also cover source and destination IPs (`Cidr`), ports, and `And`/`Or`/`Not`. A rule matches when any of its principals and any of its permissions match.
+
+**Audit logging** (gRFC A59). A policy logs its decisions when its audit condition holds (`NONE`, `ON_DENY`, `ON_ALLOW`, `ON_DENY_AND_ALLOW`; deny includes "no allow rule matched"). Each call is logged at most once per policy, synchronously on the call's path, so a logger must not block.
+
+```rust
+use grpc_compio::authz::{AuditCondition, AuditContext, AuditLogger, AuthorizationPolicy};
+
+// In JSON: the built-in stdout logger, one A59 JSON line per decision.
+let policy = AuthorizationPolicy::from_json(r#"{
+  "name": "store", "allow_rules": [{"name": "all"}],
+  "audit_logging_options": {"audit_condition": "ON_DENY", "audit_loggers": [{"name": "stdout_logger"}]}
+}"#)?;
+
+// In code, with a logger of your own (Send + Sync: policies are shared by every core).
+struct Counter;
+impl AuditLogger for Counter {
+    fn log(&self, c: &AuditContext<'_>) {
+        // c.rpc_method(), c.principal() (the client's SPIFFE ID), c.policy_name(),
+        // c.matched_rule(), c.is_authorized()
+    }
+}
+let policy = policy.audit_condition(AuditCondition::OnDenyAndAllow).audit_logger(Counter);
+```
+
+To name your own logger type in JSON policies, implement `AuditLoggerFactory` and call `register_audit_logger_factory` once, before parsing (process-wide, as C++). The `principal` is the client's SPIFFE ID: the certificate's only URI SAN, when it is a `spiffe://` ID, as in C++.
 
 ## See also
 

@@ -5,6 +5,7 @@ use std::fmt;
 
 use serde_json::{Map, Value};
 
+use super::audit::{AuditCondition, create_audit_logger};
 use super::rbac::{AuthorizationPolicy, HeaderMatch, Permission, Principal, Rule, StringMatch};
 
 /// Why a policy was refused.
@@ -71,12 +72,19 @@ impl AuthorizationPolicy {
     /// (`:path`), a `grpc-` header, `host`, or a hop-by-hop header
     /// (`connection`, `te`, ...).
     ///
-    /// `audit_logging_options` (gRFC A59) is checked but has no effect:
-    /// grpc-compio has no audit loggers. Its `audit_condition` must be
-    /// `NONE`, `ON_DENY`, `ON_ALLOW` or `ON_DENY_AND_ALLOW`, and each of its
-    /// `audit_loggers` needs a `name`, an object as its `config` (if any),
-    /// and `"is_optional": true`: a logger that isn't optional is one the
-    /// server can't run, which makes the policy invalid.
+    /// `audit_logging_options` (gRFC A59) sets the policy's
+    /// [`audit_condition`](Self::audit_condition) (`NONE`, `ON_DENY`,
+    /// `ON_ALLOW` or `ON_DENY_AND_ALLOW`) and its
+    /// [`audit_logger`](Self::audit_logger)s. Each of its `audit_loggers` has a
+    /// `name`, the type of logger: `stdout_logger` (a [`StdoutAuditLogger`]) or
+    /// one given to [`register_audit_logger_factory`] before this call. Its
+    /// `config`, an object (`{}` if absent), goes to that type's factory. A
+    /// type no factory has makes the policy invalid unless the logger has
+    /// `"is_optional": true`, which skips it; a config the factory refuses
+    /// makes the policy invalid even then.
+    ///
+    /// [`StdoutAuditLogger`]: super::StdoutAuditLogger
+    /// [`register_audit_logger_factory`]: super::register_audit_logger_factory
     pub fn from_json(json: &str) -> Result<Self, PolicyError> {
         #[cfg(test)]
         crate::util::record_fuzz_seed("authz_policy", json.as_bytes());
@@ -92,7 +100,7 @@ impl AuthorizationPolicy {
         )?;
         let mut policy = AuthorizationPolicy::new(required_string(top, "name", "the policy")?);
         if let Some(options) = top.get("audit_logging_options") {
-            check_audit_logging_options(options)?;
+            policy = parse_audit_logging_options(options, policy)?;
         }
         if let Some(rules) = top.get("deny_rules") {
             for rule in parse_rules(rules, "deny_rules")? {
@@ -228,27 +236,35 @@ fn parse_rule(value: &Value, what: &str) -> Result<Rule, PolicyError> {
 /// The audit conditions of gRFC A59.
 const AUDIT_CONDITIONS: &[&str] = &["NONE", "ON_DENY", "ON_ALLOW", "ON_DENY_AND_ALLOW"];
 
-/// Checks `audit_logging_options` (gRFC A59). grpc-compio has no audit
-/// loggers, so every logger is one it doesn't support: an optional one is
-/// ignored, any other makes the policy invalid.
-fn check_audit_logging_options(value: &Value) -> Result<(), PolicyError> {
+/// Parses `audit_logging_options` (gRFC A59) into `policy`: its condition,
+/// and a logger from the registry for each of its `audit_loggers`. A logger
+/// type no factory has is skipped when `is_optional`, and makes the policy
+/// invalid otherwise; a config its factory refuses makes the policy invalid
+/// either way.
+fn parse_audit_logging_options(
+    value: &Value,
+    mut policy: AuthorizationPolicy,
+) -> Result<AuthorizationPolicy, PolicyError> {
     let what = "\"audit_logging_options\"";
     let map = object(value, what)?;
     only(map, what, &["audit_condition", "audit_loggers"])?;
     match map.get("audit_condition") {
         None => {}
-        Some(Value::String(condition)) if AUDIT_CONDITIONS.contains(&condition.as_str()) => {}
-        Some(Value::String(condition)) => {
-            return invalid(format!(
-                "\"audit_condition\" of {what} is \"{condition}\", not one of {}",
-                AUDIT_CONDITIONS.join(", ")
-            ));
-        }
+        Some(Value::String(name)) => match AuditCondition::from_name(name) {
+            Some(condition) => policy = policy.audit_condition(condition),
+            None => {
+                return invalid(format!(
+                    "\"audit_condition\" of {what} is \"{name}\", not one of {}",
+                    AUDIT_CONDITIONS.join(", ")
+                ));
+            }
+        },
         Some(_) => return invalid(format!("\"audit_condition\" of {what} must be a string")),
     }
     let Some(loggers) = map.get("audit_loggers") else {
-        return Ok(());
+        return Ok(policy);
     };
+    let empty = Map::new();
     for (i, logger) in array(loggers, &format!("\"audit_loggers\" of {what}"))?
         .iter()
         .enumerate()
@@ -257,25 +273,29 @@ fn check_audit_logging_options(value: &Value) -> Result<(), PolicyError> {
         let logger = object(logger, &what)?;
         only(logger, &what, &["name", "config", "is_optional"])?;
         let name = required_string(logger, "name", &what)?;
-        if logger
-            .get("config")
-            .is_some_and(|config| !config.is_object())
-        {
-            return invalid(format!("\"config\" of {what} must be an object"));
-        }
+        let config = match logger.get("config") {
+            None => &empty,
+            Some(Value::Object(config)) => config,
+            Some(_) => return invalid(format!("\"config\" of {what} must be an object")),
+        };
         let optional = match logger.get("is_optional") {
             None => false,
             Some(Value::Bool(optional)) => *optional,
             Some(_) => return invalid(format!("\"is_optional\" of {what} must be a boolean")),
         };
-        if !optional {
-            return invalid(format!(
-                "{what} asks for the audit logger \"{name}\", which isn't supported \
-                 (mark it \"is_optional\" to ignore it)"
-            ));
+        match create_audit_logger(&name, config) {
+            Ok(Some(logger)) => policy = policy.audit_logger(logger),
+            Ok(None) if optional => {}
+            Ok(None) => {
+                return invalid(format!(
+                    "{what} asks for the audit logger \"{name}\", which isn't registered \
+                     (mark it \"is_optional\" to ignore it)"
+                ));
+            }
+            Err(PolicyError::Invalid(message)) => return invalid(format!("{what}: {message}")),
         }
     }
-    Ok(())
+    Ok(policy)
 }
 
 /// Headers a policy may not ask for: gRPC handles them itself, or they

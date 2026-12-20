@@ -1,5 +1,21 @@
 pub mod grpc_compio
 pub mod grpc_compio::authz
+#[non_exhaustive] pub enum grpc_compio::authz::AuditCondition
+pub grpc_compio::authz::AuditCondition::None
+pub grpc_compio::authz::AuditCondition::OnAllow
+pub grpc_compio::authz::AuditCondition::OnDeny
+pub grpc_compio::authz::AuditCondition::OnDenyAndAllow
+impl core::clone::Clone for grpc_compio::authz::AuditCondition
+pub fn grpc_compio::authz::AuditCondition::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::authz::AuditCondition
+impl core::cmp::PartialEq for grpc_compio::authz::AuditCondition
+pub fn grpc_compio::authz::AuditCondition::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio::authz::AuditCondition
+pub fn grpc_compio::authz::AuditCondition::default() -> Self
+impl core::fmt::Debug for grpc_compio::authz::AuditCondition
+pub fn grpc_compio::authz::AuditCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::authz::AuditCondition
+impl core::marker::StructuralPartialEq for grpc_compio::authz::AuditCondition
 #[non_exhaustive] pub enum grpc_compio::authz::CidrError
 pub grpc_compio::authz::CidrError::PrefixTooLong(u8)
 impl core::clone::Clone for grpc_compio::authz::CidrError
@@ -56,9 +72,23 @@ impl core::clone::Clone for grpc_compio::authz::Principal
 pub fn grpc_compio::authz::Principal::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::authz::Principal
 pub fn grpc_compio::authz::Principal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::authz::AuditContext<'a>
+impl grpc_compio::authz::AuditContext<'_>
+pub fn grpc_compio::authz::AuditContext<'_>::is_authorized(&self) -> bool
+pub fn grpc_compio::authz::AuditContext<'_>::matched_rule(&self) -> core::option::Option<&str>
+pub fn grpc_compio::authz::AuditContext<'_>::policy_name(&self) -> &str
+pub fn grpc_compio::authz::AuditContext<'_>::principal(&self) -> core::option::Option<&str>
+pub fn grpc_compio::authz::AuditContext<'_>::rpc_method(&self) -> &str
+impl<'a> core::clone::Clone for grpc_compio::authz::AuditContext<'a>
+pub fn grpc_compio::authz::AuditContext<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for grpc_compio::authz::AuditContext<'a>
+pub fn grpc_compio::authz::AuditContext<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for grpc_compio::authz::AuditContext<'a>
 pub struct grpc_compio::authz::AuthorizationPolicy
 impl grpc_compio::authz::AuthorizationPolicy
 pub fn grpc_compio::authz::AuthorizationPolicy::allow_rule(self, grpc_compio::authz::Rule) -> Self
+pub fn grpc_compio::authz::AuthorizationPolicy::audit_condition(self, grpc_compio::authz::AuditCondition) -> Self
+pub fn grpc_compio::authz::AuthorizationPolicy::audit_logger(self, impl grpc_compio::authz::AuditLogger) -> Self
 pub fn grpc_compio::authz::AuthorizationPolicy::deny_rule(self, grpc_compio::authz::Rule) -> Self
 pub fn grpc_compio::authz::AuthorizationPolicy::name(&self) -> &str
 pub fn grpc_compio::authz::AuthorizationPolicy::new(impl core::convert::Into<alloc::string::String>) -> Self
@@ -117,6 +147,16 @@ impl core::clone::Clone for grpc_compio::authz::Rule
 pub fn grpc_compio::authz::Rule::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::authz::Rule
 pub fn grpc_compio::authz::Rule::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::authz::StdoutAuditLogger
+impl core::clone::Clone for grpc_compio::authz::StdoutAuditLogger
+pub fn grpc_compio::authz::StdoutAuditLogger::clone(&self) -> Self
+impl core::default::Default for grpc_compio::authz::StdoutAuditLogger
+pub fn grpc_compio::authz::StdoutAuditLogger::default() -> Self
+impl core::fmt::Debug for grpc_compio::authz::StdoutAuditLogger
+pub fn grpc_compio::authz::StdoutAuditLogger::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::authz::StdoutAuditLogger
+impl grpc_compio::authz::AuditLogger for grpc_compio::authz::StdoutAuditLogger
+pub fn grpc_compio::authz::StdoutAuditLogger::log(&self, &grpc_compio::authz::AuditContext<'_>)
 pub struct grpc_compio::authz::StringMatch
 impl grpc_compio::authz::StringMatch
 pub fn grpc_compio::authz::StringMatch::contains(impl core::convert::Into<alloc::string::String>) -> Self
@@ -132,6 +172,17 @@ impl core::clone::Clone for grpc_compio::authz::StringMatch
 pub fn grpc_compio::authz::StringMatch::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio::authz::StringMatch
 pub fn grpc_compio::authz::StringMatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub trait grpc_compio::authz::AuditLogger: core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::authz::AuditLogger::log(&self, &grpc_compio::authz::AuditContext<'_>)
+impl grpc_compio::authz::AuditLogger for grpc_compio::authz::StdoutAuditLogger
+pub fn grpc_compio::authz::StdoutAuditLogger::log(&self, &grpc_compio::authz::AuditContext<'_>)
+impl<L: grpc_compio::authz::AuditLogger + ?core::marker::Sized> grpc_compio::authz::AuditLogger for alloc::rcs::arc::Arc<L>
+pub fn alloc::rcs::arc::Arc<L>::log(&self, &grpc_compio::authz::AuditContext<'_>)
+pub trait grpc_compio::authz::AuditLoggerFactory: core::marker::Send + core::marker::Sync + 'static
+pub fn grpc_compio::authz::AuditLoggerFactory::create(&self, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::rcs::arc::Arc<dyn grpc_compio::authz::AuditLogger>, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>
+pub fn grpc_compio::authz::AuditLoggerFactory::name(&self) -> &str
+pub fn grpc_compio::authz::create_audit_logger(&str, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<core::option::Option<alloc::rcs::arc::Arc<dyn grpc_compio::authz::AuditLogger>>, grpc_compio::authz::PolicyError>
+pub fn grpc_compio::authz::register_audit_logger_factory(impl grpc_compio::authz::AuditLoggerFactory)
 pub mod grpc_compio::channelz
 #[non_exhaustive] pub enum grpc_compio::channelz::Severity
 pub grpc_compio::channelz::Severity::Error

@@ -85,6 +85,12 @@ pub fn now() -> Instant {
     Instant::now()
 }
 
+/// The wall-clock time now. compio-sim interposes `SystemTime::now` on
+/// Linux, so a simulated run sees its own clock.
+pub(crate) fn system_time() -> std::time::SystemTime {
+    std::time::SystemTime::now()
+}
+
 /// A deadline at least this far off means "never" (it is what
 /// `Duration::MAX` timeouts become): no timer is armed for it.
 const NEVER: Duration = Duration::from_secs(50 * 365 * 24 * 60 * 60);

@@ -1,3 +1,4 @@
+use super::audit::AuditContext;
 #[cfg(feature = "tls")]
 use super::names;
 use super::rbac::AuthorizationPolicy;
@@ -47,8 +48,31 @@ pub(super) fn check_all(
         local: info.and_then(|i| i.local),
         remote: info.and_then(|i| i.remote),
     };
+    // The client's SPIFFE ID, read once and only if a logger needs it.
+    let mut spiffe_id: Option<Option<String>> = None;
     for policy in policies {
-        if let Decision::Deny { rule } = policy.decide(&facts) {
+        let decision = policy.decide(&facts);
+        let (condition, loggers) = policy.auditing();
+        let authorized = matches!(decision, Decision::Allow { .. });
+        if !loggers.is_empty() && condition.holds(authorized) {
+            let principal =
+                spiffe_id.get_or_insert_with(|| if tls { spiffe_id_of(head) } else { None });
+            let matched_rule = match &decision {
+                Decision::Allow { rule } => Some(rule.as_str()),
+                Decision::Deny { rule } => rule.as_deref(),
+            };
+            let context = AuditContext {
+                rpc_method: facts.path,
+                principal: principal.as_deref(),
+                policy_name: policy.name(),
+                matched_rule,
+                authorized,
+            };
+            for logger in loggers {
+                logger.log(&context);
+            }
+        }
+        if let Decision::Deny { rule } = decision {
             tracing::debug!(
                 policy = policy.name(),
                 rule = rule.as_deref().unwrap_or("<no allow rule matched>"),
@@ -59,6 +83,17 @@ pub(super) fn check_all(
         }
     }
     Ok(())
+}
+
+/// The SPIFFE ID of a TLS call's client certificate, as gRPC C++ gives
+/// audit loggers (its `x509_spiffe_id` peer property).
+fn spiffe_id_of(head: &http::request::Parts) -> Option<String> {
+    #[cfg(feature = "tls")]
+    if let Some(crate::request::PeerCertificates(chain)) = head.extensions.get() {
+        return chain.first().and_then(|leaf| names::spiffe_id(leaf));
+    }
+    let _ = head;
+    None
 }
 
 /// The TLS peer of a call, with the names of its certificate.
@@ -76,3 +111,6 @@ fn names_of(head: &http::request::Parts) -> Peer {
     let _ = head;
     Peer::Tls(Vec::new())
 }
+
+#[cfg(test)]
+mod tests;
