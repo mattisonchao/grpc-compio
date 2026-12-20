@@ -430,7 +430,7 @@ fn watched_and_fixed_policies_chain() {
 
 /// The core that reads a watched policy file stops (its runtime exits)
 /// while another core still serves: that core goes on reading the file.
-/// Real runtimes on two threads, so compio only.
+/// Real runtimes on two threads; the compio-sim twin follows.
 #[cfg(not(compio_sim))]
 #[test]
 fn a_watched_policy_file_is_read_while_any_core_serves() {
@@ -484,4 +484,67 @@ fn a_watched_policy_file_is_read_while_any_core_serves() {
         second.shutdown().await;
     });
     std::fs::remove_file(path).unwrap();
+}
+
+/// The same under compio-sim: the first core is core 1 of a two-core
+/// process (`common::with_cores`), and `stop_core` drops its tasks (the
+/// refresh task with them).
+#[cfg(compio_sim)]
+#[test]
+fn a_watched_policy_file_is_read_while_any_core_serves() {
+    use grpc_compio::authz::PolicyFileWatcher;
+    use std::time::Duration;
+    rt::test(|| async {
+        common::with_cores(2, async {
+            let interval = Duration::from_millis(100);
+            let path = policy_file("first-core-stops", &allowing("/test.Svc/Get"));
+            let watcher = PolicyFileWatcher::new(&path, interval).unwrap();
+
+            // The first core serves first, so its runtime runs the refresh
+            // task.
+            let started = Rc::new(Cell::new(false));
+            let first = compio_sim::process::spawn_on_core(1, {
+                let watcher = watcher.clone();
+                let started = started.clone();
+                async move {
+                    let server = start(
+                        Svc::default(),
+                        Server::builder().authorization_policy_watcher(watcher),
+                    )
+                    .await;
+                    assert_eq!(call(server.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+                    started.set(true);
+                    std::future::pending::<()>().await;
+                    drop(server);
+                }
+            });
+            while !started.get() {
+                rt::sleep(Duration::from_millis(5)).await;
+            }
+
+            let second = start(
+                Svc::default(),
+                Server::builder().authorization_policy_watcher(watcher.clone()),
+            )
+            .await;
+            assert_eq!(call(second.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+            // The first core stops, and every task on it.
+            compio_sim::process::current()
+                .expect("a simulated process")
+                .stop_core(1);
+            assert!(first.await.is_err(), "the first core's task is dropped");
+
+            common::real_fs::write(&path, allowing("/test.Svc/Put")).unwrap();
+            rt::sleep(interval * 3).await;
+            assert_denied(call(second.addr, "/test.Svc/Get", &[]).await);
+            assert_eq!(call(second.addr, "/test.Svc/Put", &[]).await.unwrap(), 7);
+            common::real_fs::write(&path, allowing("/test.Svc/Get")).unwrap();
+            rt::sleep(interval * 3).await;
+            assert_eq!(watcher.policy().name(), "file");
+            assert_eq!(call(second.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+            second.shutdown().await;
+            common::real_fs::remove_file(path).unwrap();
+        })
+        .await;
+    });
 }
