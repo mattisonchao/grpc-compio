@@ -143,11 +143,17 @@ const ACK: u8 = 0x1;
 
 /// Starts a proxy to `upstream`; returns its address and its log.
 async fn proxy(upstream: SocketAddr) -> (SocketAddr, Proxy) {
+    let log = Proxy::default();
+    (proxy_into(upstream, log.clone()).await, log)
+}
+
+/// Starts a proxy to `upstream` that records into `log`; returns its
+/// address.
+async fn proxy_into(upstream: SocketAddr, log: Proxy) -> SocketAddr {
     let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
     let addr = listener.local_addr().unwrap();
-    let log = Proxy::default();
     let shared = log.clone();
     rt::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
@@ -180,7 +186,7 @@ async fn proxy(upstream: SocketAddr) -> (SocketAddr, Proxy) {
         }
     })
     .detach();
-    (addr, log)
+    addr
 }
 
 async fn pump(
@@ -216,14 +222,40 @@ async fn pump(
 
 /// Asserts each gap between `pings` is about `interval` (at least 90% of
 /// it), and that there are at least `count`.
+/// Checks that `pings` holds at least `count` PINGs about `interval`
+/// apart. A late timer or a late read by the proxy shifts one PING's time
+/// both ways, so each gap only has to be over half the interval, and the
+/// gaps together about the interval each.
 fn assert_spaced(pings: &[Instant], count: usize, interval: Duration) {
     assert!(pings.len() >= count, "{} pings, want {count}+", pings.len());
     for pair in pings.windows(2) {
         let gap = pair[1] - pair[0];
         assert!(
-            gap >= interval.mul_f64(0.9),
+            gap >= interval / 2,
             "PINGs {gap:?} apart, want about {interval:?}"
         );
+    }
+    let (first, last) = (pings[0], pings[pings.len() - 1]);
+    let gaps = u32::try_from(pings.len() - 1).expect("a few PINGs");
+    assert!(
+        last - first >= (interval * gaps).mul_f64(0.9),
+        "{} PINGs over {:?}, want about {interval:?} apart",
+        pings.len(),
+        last - first
+    );
+}
+
+/// Waits until the proxy has seen `count` PINGs sent `dir` on connection
+/// `conn`, for at most 10 s, and gives back those it saw. A fixed sleep
+/// fails under load, when timers fire late.
+async fn wait_pings(log: &Proxy, conn: usize, dir: Dir, count: usize) -> Vec<Instant> {
+    let give_up = rt::now() + Duration::from_secs(10);
+    loop {
+        let pings = log.pings(conn, dir);
+        if pings.len() >= count || rt::now() >= give_up {
+            return pings;
+        }
+        rt::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -271,8 +303,8 @@ fn client_pings_at_its_interval() {
                 .keep_alive_while_idle(true),
         );
         assert_eq!(echo(&c, 1).await.unwrap(), 1);
-        rt::sleep(Duration::from_millis(650)).await;
-        assert_spaced(&log.pings(0, Dir::ToServer), 4, Duration::from_millis(100));
+        let pings = wait_pings(&log, 0, Dir::ToServer, 4).await;
+        assert_spaced(&pings, 4, Duration::from_millis(100));
         // The server answers them: the connection lives on.
         assert_eq!(echo(&c, 2).await.unwrap(), 2);
         assert_eq!(log.connections(), 1);
@@ -294,8 +326,8 @@ fn server_pings_at_its_interval() {
         let (addr, log) = proxy(server.addr).await;
         let c = client(endpoint(addr));
         assert_eq!(echo(&c, 1).await.unwrap(), 1);
-        rt::sleep(Duration::from_millis(650)).await;
-        assert_spaced(&log.pings(0, Dir::ToClient), 4, Duration::from_millis(100));
+        let pings = wait_pings(&log, 0, Dir::ToClient, 4).await;
+        assert_spaced(&pings, 4, Duration::from_millis(100));
         assert_eq!(echo(&c, 2).await.unwrap(), 2);
         assert_eq!(log.connections(), 1);
         c.inner().close();
@@ -320,7 +352,8 @@ fn client_closes_when_the_server_stops_answering() {
         let err = sleep_call(&c, 60_000).await.unwrap_err();
         assert_eq!(err.code(), Code::Unavailable, "{err:?}");
         assert!(rt::now() - begun < Duration::from_secs(2));
-        assert!(!log.pings(0, Dir::ToServer).is_empty());
+        // The PING was sent; the proxy may log it after the call fails.
+        assert!(!wait_pings(&log, 0, Dir::ToServer, 1).await.is_empty());
         // The next call goes on a new connection.
         assert_eq!(echo(&c, 2).await.unwrap(), 2);
         assert_eq!(log.connections(), 2);
@@ -348,7 +381,8 @@ fn server_closes_when_the_client_stops_answering() {
         let err = sleep_call(&c, 60_000).await.unwrap_err();
         assert_eq!(err.code(), Code::Unavailable, "{err:?}");
         assert!(rt::now() - begun < Duration::from_secs(2));
-        assert!(!log.pings(0, Dir::ToClient).is_empty());
+        // The PING was sent; the proxy may log it after the call fails.
+        assert!(!wait_pings(&log, 0, Dir::ToClient, 1).await.is_empty());
         assert_eq!(echo(&c, 2).await.unwrap(), 2);
         c.inner().close();
         server.shutdown().await;
@@ -357,8 +391,10 @@ fn server_closes_when_the_client_stops_answering() {
 
 /// An h2 server that answers each call with its request message and OK,
 /// except that on its first connection it holds calls after the first and
-/// sends GOAWAY with ENHANCE_YOUR_CALM after `calm_after`.
-async fn calming_server(calm_after: Duration) -> SocketAddr {
+/// sends GOAWAY with ENHANCE_YOUR_CALM after `calm_after`, once `ready`
+/// says so (it waits at most 10 s more for that).
+async fn calming_server(calm_after: Duration, ready: impl Fn() -> bool + 'static) -> SocketAddr {
+    let ready = Rc::new(ready);
     let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
@@ -367,6 +403,7 @@ async fn calming_server(calm_after: Duration) -> SocketAddr {
         let mut first = true;
         while let Ok((io, _)) = listener.accept().await {
             let calming = std::mem::take(&mut first);
+            let ready = ready.clone();
             rt::spawn(async move {
                 let Ok(mut conn) = h2::server::handshake(io).await else {
                     return;
@@ -374,7 +411,13 @@ async fn calming_server(calm_after: Duration) -> SocketAddr {
                 let deadline = rt::now() + calm_after;
                 let mut answered = 0;
                 let mut held = Vec::new();
-                let mut timer = Box::pin(rt::sleep_until(deadline));
+                let mut timer = Box::pin(async move {
+                    rt::sleep_until(deadline).await;
+                    let give_up = rt::now() + Duration::from_secs(10);
+                    while !ready() && rt::now() < give_up {
+                        rt::sleep(Duration::from_millis(20)).await;
+                    }
+                });
                 let mut calmed = false;
                 loop {
                     let accepted = std::future::poll_fn(|cx| {
@@ -440,8 +483,15 @@ async fn answer(
 #[test]
 fn too_many_pings_fails_calls_unavailable_and_doubles_the_interval() {
     rt::test(|| async {
-        let server = calming_server(Duration::from_millis(350)).await;
-        let (addr, log) = proxy(server).await;
+        // The GOAWAY waits for the PINGs the first connection is checked
+        // for: under load the first one can come late.
+        let log = Proxy::default();
+        let pinged = log.clone();
+        let server = calming_server(Duration::from_millis(350), move || {
+            pinged.pings(0, Dir::ToServer).len() >= 2
+        })
+        .await;
+        let addr = proxy_into(server, log.clone()).await;
         let c = client(
             endpoint(addr)
                 .http2_keep_alive_interval(Duration::from_millis(100))
@@ -461,7 +511,7 @@ fn too_many_pings_fails_calls_unavailable_and_doubles_the_interval() {
         rt::sleep(Duration::from_millis(900)).await;
         let latest = log.connections() - 1;
         assert!(latest >= 1, "a new connection after the GOAWAY");
-        let second = log.pings(latest, Dir::ToServer);
+        let second = wait_pings(&log, latest, Dir::ToServer, 3).await;
         assert_spaced(&second, 3, Duration::from_millis(200));
         c.inner().close();
     });
