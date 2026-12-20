@@ -6,11 +6,13 @@
 //! holds both kinds, and [`MetadataKey`] and [`MetadataValue`] are tagged
 //! with [`Ascii`] or [`Binary`] so the two cannot be mixed up.
 
+mod content_type;
 mod encoding;
 mod key;
 mod map;
 mod value;
 
+pub use self::content_type::GRPC_CONTENT_TYPE;
 pub use self::encoding::{Ascii, Binary};
 pub use self::key::{AsciiMetadataKey, BinaryMetadataKey, MetadataKey};
 pub use self::map::{
@@ -20,11 +22,6 @@ pub use self::map::{
 pub use self::value::{AsciiMetadataValue, BinaryMetadataValue, MetadataValue};
 
 pub(crate) use self::map::GRPC_TIMEOUT_HEADER;
-
-use http::HeaderValue;
-
-/// The `content-type` header value of a gRPC call.
-pub const GRPC_CONTENT_TYPE: HeaderValue = HeaderValue::from_static("application/grpc");
 
 /// Errors from building metadata names and values.
 pub mod errors {

@@ -8,6 +8,7 @@
 pub(crate) mod bdp;
 pub(crate) mod custom;
 mod error;
+mod frame_size;
 pub(crate) mod header_limits;
 #[cfg(all(feature = "http3", not(grpc_compio_sim)))]
 pub(crate) mod http3;
@@ -52,13 +53,8 @@ pub use crate::server;
 #[cfg(feature = "server")]
 pub use crate::server::Server;
 
+pub(crate) use self::frame_size::legal_frame_size;
 /// The client channel and its builder, at tonic's paths: the same types as
 /// `crate::client::Channel` and `crate::client::Endpoint`.
 #[cfg(feature = "client")]
 pub use crate::client::{Channel, Endpoint};
-
-/// `size` moved into the range HTTP/2 allows for `SETTINGS_MAX_FRAME_SIZE`
-/// (RFC 9113 6.5.2), which h2 insists on.
-pub(crate) fn legal_frame_size(size: u32) -> u32 {
-    size.clamp(16_384, 16_777_215)
-}

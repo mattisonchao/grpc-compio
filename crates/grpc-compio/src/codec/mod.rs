@@ -13,7 +13,9 @@ mod framing;
 mod outbox;
 #[cfg(feature = "prost")]
 mod prost;
+mod settings;
 mod streaming;
+mod to_send;
 mod write;
 
 use std::io;
@@ -32,60 +34,12 @@ pub use self::framing::{
 pub(crate) use self::outbox::Outbox;
 #[cfg(feature = "prost")]
 pub use self::prost::{ProstCodec, ProstDecoder, ProstEncoder};
+pub use self::settings::BufferSettings;
+pub(crate) use self::settings::{DEFAULT_MAX_RECV_MESSAGE_SIZE, DEFAULT_MAX_SEND_MESSAGE_SIZE};
 pub(crate) use self::streaming::MessageSource;
 pub use self::streaming::Streaming;
+pub(crate) use self::to_send::ToSend;
 pub use self::write::{Outgoing, ResponseItem, WriteOptions};
-
-/// A message on its way to a call's outbox, client or server.
-pub(crate) enum ToSend {
-    /// Sent as it is.
-    Plain(bytes::Bytes),
-    /// Compressed with the encoding as it is queued, so the call's hooks
-    /// and observers see its plain bytes.
-    Compress(bytes::Bytes, CompressionEncoding),
-    /// Already compressed by the caller: its plain bytes are unknown.
-    Compressed(bytes::Bytes),
-}
-
-/// Largest message, after decompression, accepted unless configured
-/// otherwise: 4 MiB, as in other gRPC implementations.
-pub(crate) const DEFAULT_MAX_RECV_MESSAGE_SIZE: usize = 4 << 20;
-
-/// Outgoing messages are not limited unless configured.
-pub(crate) const DEFAULT_MAX_SEND_MESSAGE_SIZE: usize = usize::MAX;
-
-/// How a codec wants its message buffers sized.
-///
-/// `buffer_size` is the capacity allocated up front for each message an
-/// encoder writes; the buffer grows beyond it when a message needs more. A
-/// larger value avoids reallocating for big messages at the cost of memory
-/// per call. It defaults to 8 KiB.
-///
-/// `yield_threshold` is accepted for compatibility with codecs written for
-/// other gRPC libraries; this crate does not use it. It defaults to 32 KiB.
-#[derive(Clone, Copy, Debug)]
-pub struct BufferSettings {
-    pub(crate) buffer_size: usize,
-    #[allow(dead_code)]
-    yield_threshold: usize,
-}
-
-impl BufferSettings {
-    /// Settings with the given initial buffer size and yield threshold, both
-    /// in bytes.
-    pub fn new(buffer_size: usize, yield_threshold: usize) -> Self {
-        BufferSettings {
-            buffer_size,
-            yield_threshold,
-        }
-    }
-}
-
-impl Default for BufferSettings {
-    fn default() -> Self {
-        BufferSettings::new(8 << 10, 32 << 10)
-    }
-}
 
 /// A message format: how requests and responses of one RPC are serialized.
 ///
