@@ -104,7 +104,7 @@ impl Instruments {
             OverloadEvent::CallShed { .. } => &self.shed,
             OverloadEvent::CallOverMemoryBudget { .. } => &self.over_budget,
             OverloadEvent::QueuedCallCancelled { .. } => &self.queued_cancelled,
-            _ => return,
+            _ => return, // coverage: unreachable (no other event; non_exhaustive)
         };
         counter.add(1, &[]);
     }

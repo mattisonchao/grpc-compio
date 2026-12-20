@@ -159,6 +159,7 @@ macro_rules! version {
                 session: super::Session,
             }
 
+            // coverage: unreachable (only the generated server holds this stream; nothing can format it)
             impl fmt::Debug for ServerReflectionInfoStream {
                 fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                     f.debug_struct("ServerReflectionInfoStream")

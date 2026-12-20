@@ -175,7 +175,7 @@ impl OtelMetricsBuilder {
                         .build(),
                 ),
                 // A kind this version doesn't know: not recorded.
-                _ => continue,
+                _ => continue, // coverage: unreachable (no other kind; non_exhaustive)
             };
             let optional = descriptor
                 .optional_labels
