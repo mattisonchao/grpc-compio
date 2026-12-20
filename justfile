@@ -93,6 +93,15 @@ test-polling:
 e2e *args:
     cargo test -p grpc-compio-e2e {{args}}
 
+# The soak run (#51): e2e-soak drives two servers and four clients (h2,
+# steering, TLS, HTTP/3) with mixed traffic, then fails on failed calls,
+# memory or descriptor growth, or p99 growth (thresholds and their reasons:
+# tests/e2e/src/soak.rs). Report in soak-out/. The nightly runs 3 hours:
+# `just soak --duration-secs 10800 --interval-secs 30`.
+soak *args:
+    cargo build --release -p grpc-compio-e2e --bins
+    target/release/e2e-soak --out soak-out {{args}}
+
 # Build, lint and test with only the client, then with only the server (the
 # test binaries that need both sides are skipped; so are doctests, which
 # often show both).

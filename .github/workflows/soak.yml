@@ -1,0 +1,52 @@
+name: Soak (nightly)
+
+# The soak run (#51): tests/e2e's e2e-soak drives two grpc-compio servers
+# and four clients (HTTP/2, steering, TLS, HTTP/3) with mixed unary and
+# streaming traffic for hours, samples every process's memory and file
+# descriptors and every client's latency, and fails on a failed call, a
+# leak or latency growth (thresholds and their reasons: tests/e2e/src/soak.rs).
+# The numbers (CSV) and the summary are uploaded as an artifact; nothing
+# else is published.
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: Seconds to run
+        default: "10800"
+      interval:
+        description: Seconds between samples
+        default: "30"
+
+jobs:
+  soak:
+    name: soak
+    runs-on: ubuntu-latest
+    # The run, plus building and a margin.
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: soak
+      - name: Soak
+        run: |
+          just soak --duration-secs "${{ inputs.duration || '10800' }}" \
+            --interval-secs "${{ inputs.interval || '30' }}"
+      - name: Summary
+        if: ${{ always() }}
+        run: cat soak-out/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "no summary" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the numbers
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: soak-${{ github.run_id }}
+          path: |
+            soak-out
+            !soak-out/certs
+          retention-days: 30

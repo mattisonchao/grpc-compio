@@ -26,6 +26,7 @@ use std::time::Instant;
 pub const SERVER: &str = env!("CARGO_BIN_EXE_e2e-server");
 pub const CLIENT: &str = env!("CARGO_BIN_EXE_e2e-client");
 pub const CONTROL_PLANE: &str = env!("CARGO_BIN_EXE_e2e-control-plane");
+pub const SOAK: &str = env!("CARGO_BIN_EXE_e2e-soak");
 
 /// What a process printed so far, and whether its output has ended.
 #[derive(Default)]
@@ -313,23 +314,5 @@ impl Drop for Scenario {
 /// Writes a CA (`ca.pem`) and a certificate it signed for `localhost`
 /// (`cert.pem`, `key.pem`) into `dir`.
 pub fn write_certs(dir: &Path) {
-    use rcgen::BasicConstraints;
-    use rcgen::CertificateParams;
-    use rcgen::CertifiedIssuer;
-    use rcgen::DnType;
-    use rcgen::IsCa;
-    use rcgen::KeyPair;
-
-    let mut ca = CertificateParams::new(Vec::<String>::new()).expect("no names");
-    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    ca.distinguished_name
-        .push(DnType::CommonName, "grpc-compio e2e CA");
-    let ca = CertifiedIssuer::self_signed(ca, KeyPair::generate().expect("a key"))
-        .expect("the CA signs itself");
-    let leaf = CertificateParams::new(vec!["localhost".to_owned()]).expect("a DNS name");
-    let key = KeyPair::generate().expect("a key");
-    let cert = leaf.signed_by(&key, &ca).expect("the CA signs it");
-    std::fs::write(dir.join("ca.pem"), ca.pem()).expect("ca.pem is written");
-    std::fs::write(dir.join("cert.pem"), cert.pem()).expect("cert.pem is written");
-    std::fs::write(dir.join("key.pem"), key.serialize_pem()).expect("key.pem is written");
+    grpc_compio_e2e::certs::write_certs(dir).expect("the certificates are written");
 }

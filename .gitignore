@@ -2,3 +2,4 @@
 **/*.rs.bk
 /benches/regress/
 interop/grpc-web/node_modules
+/soak-out

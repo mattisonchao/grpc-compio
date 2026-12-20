@@ -20,6 +20,10 @@ path = "src/bin/client.rs"
 name = "e2e-control-plane"
 path = "src/bin/control_plane.rs"
 
+[[bin]]
+name = "e2e-soak"
+path = "src/bin/soak.rs"
+
 [[test]]
 name = "scenarios"
 path = "tests/scenarios/main.rs"
@@ -30,13 +34,11 @@ futures-util.workspace = true
 grpc-compio = { workspace = true, features = ["default", "tls", "http3"] }
 grpc-compio-xds = { workspace = true, features = ["control-plane"] }
 prost.workspace = true
+rcgen.workspace = true
 thiserror.workspace = true
 
 [build-dependencies]
 grpc-compio-build.workspace = true
-
-[dev-dependencies]
-rcgen.workspace = true
 
 [lints]
 workspace = true

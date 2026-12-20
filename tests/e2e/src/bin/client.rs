@@ -8,6 +8,8 @@
 //! e2e-client steering --target URL --cores N [--keys K] [--tls-ca FILE] [--http3]
 //! e2e-client shutdown-stream --target URL [--stream bidi|server] [--tls-ca FILE] [--http3]
 //! e2e-client xds      --target xds:///NAME --expect A,B [--calls N]
+//! e2e-client soak     --target URL --cores N --duration-secs S [--interval-secs I]
+//!                     [--workers W] [--rate R] [--steer] [--tls-ca FILE] [--http3]
 //! ```
 //!
 //! - `smoke`: unary calls, then one call of each streaming shape.
@@ -23,6 +25,14 @@
 //! - `xds`: calls through the `GRPC_XDS_BOOTSTRAP` control plane until each
 //!   server named in `--expect` has answered, then makes `--calls` more
 //!   calls and prints how many each server took.
+//! - `soak`: mixed traffic until `--duration-secs` have passed: `--workers`
+//!   loops, each at `--rate` calls a second, making keyed unary calls (7 in
+//!   10) and one call of each streaming shape (1 in 10 each), through a
+//!   `CoreAwareChannel` with `--steer`. Every `--interval-secs` it prints a
+//!   `SOAK` line ([`grpc_compio_e2e::soak::Interval`]) with the interval's
+//!   calls, failed calls and unary latency percentiles. Failed calls are
+//!   counted, not fatal (the first few are printed on stderr); `e2e-soak`
+//!   judges the run.
 
 use std::collections::BTreeMap;
 use std::io::BufRead;
@@ -42,7 +52,7 @@ use grpc_compio::transport::ClientTlsConfig;
 use grpc_compio::{Request, Status};
 use grpc_compio_e2e::flags::Flags;
 use grpc_compio_e2e::pb::echo_client::EchoClient;
-use grpc_compio_e2e::pb::{Msg, StatsRequest, StreamRequest};
+use grpc_compio_e2e::pb::{Msg, StatsRequest, StreamRequest, Summary};
 use grpc_compio_xds::bootstrap::Bootstrap;
 use grpc_compio_xds::client::XdsClient;
 use grpc_compio_xds::lb::LoadStore;
@@ -429,6 +439,200 @@ async fn xds(flags: &Flags) -> Result<(), Error> {
     Ok(())
 }
 
+/// One soak interval's counters, shared by the workers on this thread.
+#[derive(Default)]
+struct SoakCounters {
+    calls: u64,
+    errors: u64,
+    latencies_us: Vec<u64>,
+    printed_errors: u32,
+}
+
+impl SoakCounters {
+    fn record(&mut self, result: Result<Option<Duration>, Status>, what: &str) {
+        self.calls += 1;
+        match result {
+            Ok(Some(latency)) => self
+                .latencies_us
+                .push(u64::try_from(latency.as_micros()).unwrap_or(u64::MAX)),
+            Ok(None) => {}
+            Err(status) => {
+                self.errors += 1;
+                // A few, so a failing run explains itself without flooding.
+                if self.printed_errors < 20 {
+                    self.printed_errors += 1;
+                    eprintln!("soak: {what} failed: {status:?}");
+                }
+            }
+        }
+    }
+}
+
+/// One call of the mix: a keyed unary call (timed) 7 times in 10, else one
+/// call of a streaming shape.
+async fn soak_call<T: grpc_compio::client::GrpcService>(
+    client: &EchoClient<T>,
+    step: u64,
+    key: u64,
+) -> (Result<Option<Duration>, Status>, &'static str) {
+    match step % 10 {
+        0..=6 => {
+            let started = Instant::now();
+            let request = match keyed(key, b"soak") {
+                Ok(request) => request,
+                Err(error) => return (Err(Status::internal(error.to_string())), "unary"),
+            };
+            let result = client.unary(request).await;
+            (result.map(|_| Some(started.elapsed())), "unary")
+        }
+        7 => {
+            let result = async {
+                let mut stream = client
+                    .server_stream(StreamRequest {
+                        count: 10,
+                        interval_ms: 0,
+                        size: 512,
+                    })
+                    .await?
+                    .into_inner();
+                let mut n = 0;
+                while stream.message().await?.is_some() {
+                    n += 1;
+                }
+                if n == 10 {
+                    Ok(None)
+                } else {
+                    Err(Status::data_loss(format!("{n} of 10 messages")))
+                }
+            };
+            (result.await, "server stream")
+        }
+        8 => {
+            let sent = (0..10).map(|_| Msg {
+                body: vec![7; 256],
+                ..Msg::default()
+            });
+            let result = client
+                .client_stream(futures_util::stream::iter(sent))
+                .await
+                .and_then(|summary| match summary.into_inner() {
+                    Summary {
+                        messages: 10,
+                        bytes: 2560,
+                    } => Ok(None),
+                    other => Err(Status::data_loss(format!("{other:?}"))),
+                });
+            (result, "client stream")
+        }
+        _ => {
+            let sent = (0..10u8).map(|i| Msg {
+                body: vec![i; 64],
+                ..Msg::default()
+            });
+            let result = async {
+                let mut replies = client
+                    .bidi(futures_util::stream::iter(sent))
+                    .await?
+                    .into_inner();
+                let mut n = 0;
+                while replies.message().await?.is_some() {
+                    n += 1;
+                }
+                if n == 10 {
+                    Ok(None)
+                } else {
+                    Err(Status::data_loss(format!("{n} of 10 replies")))
+                }
+            };
+            (result.await, "bidi")
+        }
+    }
+}
+
+async fn soak_run<T: grpc_compio::client::GrpcService>(
+    client: EchoClient<T>,
+    flags: &Flags,
+) -> Result<(), Error> {
+    let cores: u64 = flags.parse_or("cores", 2)?;
+    let duration = Duration::from_secs(flags.parse_or("duration-secs", 60)?);
+    let interval = Duration::from_secs(flags.parse_or("interval-secs", 10)?);
+    let workers: u64 = flags.parse_or("workers", 4)?;
+    let rate: u32 = flags.parse_or("rate", 50)?;
+    if cores == 0 || workers == 0 || rate == 0 || interval.is_zero() {
+        return Err(fail(
+            "--cores, --workers, --rate and --interval-secs must be positive",
+        ));
+    }
+    let pace = Duration::from_secs(1) / rate;
+    let counters = Rc::new(std::cell::RefCell::new(SoakCounters::default()));
+    let started = Instant::now();
+    let mut tasks = Vec::new();
+    for worker in 0..workers {
+        let client = client.clone();
+        let counters = Rc::clone(&counters);
+        tasks.push(compio::runtime::spawn(async move {
+            let mut step = worker;
+            let mut next = Instant::now();
+            while started.elapsed() < duration {
+                // Keys spread over 4 per core, so every core owns some.
+                let key = (step * 7 + worker) % (cores * 4);
+                let (result, what) = soak_call(&client, step, key).await;
+                counters.borrow_mut().record(result, what);
+                step += 1;
+                next += pace;
+                let now = Instant::now();
+                if next > now {
+                    compio::time::sleep(next - now).await;
+                } else {
+                    // Behind: don't try to catch up in a burst.
+                    next = now;
+                }
+            }
+        }));
+    }
+    let mut reported = Duration::ZERO;
+    let (mut total_calls, mut total_errors) = (0, 0);
+    while reported < duration {
+        let until = (reported + interval).min(duration);
+        compio::time::sleep(until.saturating_sub(started.elapsed())).await;
+        reported = until;
+        let (calls, errors, mut latencies_us) = {
+            let mut c = counters.borrow_mut();
+            (
+                std::mem::take(&mut c.calls),
+                std::mem::take(&mut c.errors),
+                std::mem::take(&mut c.latencies_us),
+            )
+        };
+        total_calls += calls;
+        total_errors += errors;
+        let line = grpc_compio_e2e::soak::Interval::from_latencies(
+            reported.as_secs(),
+            &mut latencies_us,
+            calls,
+            errors,
+        );
+        announce(&line.to_string());
+    }
+    for task in tasks {
+        let _ = task.await;
+    }
+    announce(&format!(
+        "OK soak calls={total_calls} errors={total_errors}"
+    ));
+    Ok(())
+}
+
+async fn soak(flags: &Flags) -> Result<(), Error> {
+    let endpoint = endpoint(flags)?;
+    if flags.has("steer") {
+        let channel = CoreAwareChannel::new(endpoint).route_by(by_shard);
+        soak_run(EchoClient::new(channel), flags).await
+    } else {
+        soak_run(EchoClient::new(endpoint.connect_lazy()), flags).await
+    }
+}
+
 #[compio::main]
 async fn main() {
     let flags = Flags::from_env();
@@ -439,8 +643,9 @@ async fn main() {
         "steering" => steering(&flags).await,
         "shutdown-stream" => shutdown_stream(&flags).await,
         "xds" => xds(&flags).await,
+        "soak" => soak(&flags).await,
         other => Err(fail(format!(
-            "usage: e2e-client smoke|routing|steering|shutdown-stream|xds ... (got {other:?})"
+            "usage: e2e-client smoke|routing|steering|shutdown-stream|xds|soak ... (got {other:?})"
         ))),
     };
     if let Err(error) = result {

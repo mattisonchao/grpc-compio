@@ -1,5 +1,5 @@
-//! Multi-process end-to-end scenarios: `e2e-server`, `e2e-client` and
-//! `e2e-control-plane` run as separate processes over real sockets, as a
+//! Multi-process end-to-end scenarios: `e2e-server`, `e2e-client`,
+//! `e2e-control-plane` and `e2e-soak` run as separate processes over real sockets, as a
 //! deployment runs them. Each scenario has a deadline, and a failing one
 //! prints every process's output.
 //!
@@ -11,7 +11,7 @@ mod harness;
 
 use std::time::Duration;
 
-use harness::{CONTROL_PLANE, Pid, SERVER, Scenario, write_certs};
+use harness::{CONTROL_PLANE, Pid, SERVER, SOAK, Scenario, write_certs};
 
 /// Every scenario's deadline: generous, for loaded CI machines.
 const TIMEOUT: Duration = Duration::from_secs(90);
@@ -275,4 +275,57 @@ fn xds_round_robin() {
     assert!(counts.iter().all(|&n| n >= 10), "uneven: {ok}");
     scenario.stop_server(a.pid);
     scenario.stop_server(b.pid);
+}
+
+/// The soak run (#51) for a few seconds: too short for its trend checks
+/// (`--no-thresholds`), but every server and client starts, every process
+/// is sampled, every client reports each interval with no failed call, and
+/// everything stops cleanly.
+#[test]
+fn soak_short() {
+    let mut scenario = Scenario::new("soak_short", TIMEOUT);
+    let out = scenario.dir().join("soak");
+    let out_arg = out.display().to_string();
+    let args = [
+        "--duration-secs",
+        "12",
+        "--interval-secs",
+        "2",
+        "--rate",
+        "20",
+        "--no-thresholds",
+        "--out",
+        &out_arg,
+    ];
+    let pid = scenario.spawn("soak", SOAK, &args);
+    let stdout = scenario.expect_success(pid);
+    assert!(stdout.iter().any(|l| l == "## Soak: passed"), "{stdout:?}");
+    let usage = std::fs::read_to_string(out.join("usage.csv")).expect("usage.csv");
+    for process in [
+        "server-plain",
+        "server-tls",
+        "client-h2",
+        "client-steer",
+        "client-tls",
+        "client-h3",
+    ] {
+        assert!(
+            usage.lines().any(|l| l.split(',').nth(1) == Some(process)),
+            "{process} was never sampled:\n{usage}"
+        );
+    }
+    let latency = std::fs::read_to_string(out.join("latency.csv")).expect("latency.csv");
+    for client in ["h2", "steer", "tls", "h3"] {
+        let intervals: Vec<Vec<&str>> = latency
+            .lines()
+            .map(|l| l.split(',').collect::<Vec<_>>())
+            .filter(|f| f.get(1) == Some(&client))
+            .collect();
+        assert_eq!(intervals.len(), 6, "{client}:\n{latency}");
+        assert!(
+            intervals.iter().all(|f| f[2] != "0" && f[3] == "0"),
+            "{client} had an interval with no calls or a failed call:\n{latency}"
+        );
+    }
+    assert!(out.join("summary.md").exists());
 }
