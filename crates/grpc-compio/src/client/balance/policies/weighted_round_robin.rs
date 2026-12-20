@@ -120,9 +120,21 @@ pub(super) struct Config {
 const CUSTOM_METRICS_ENV: &str = "GRPC_EXPERIMENTAL_WRR_CUSTOM_METRICS";
 
 /// Whether `metricNamesForComputingUtilization` is read: when
-/// [`CUSTOM_METRICS_ENV`] is `true`.
+/// [`CUSTOM_METRICS_ENV`] says so ([`experiment_enabled`]; off by default).
 fn custom_metrics_enabled() -> bool {
-    std::env::var(CUSTOM_METRICS_ENV).is_ok_and(|v| v.eq_ignore_ascii_case("true"))
+    experiment_enabled(std::env::var(CUSTOM_METRICS_ENV).ok().as_deref(), false)
+}
+
+/// The value of an experiment's environment variable, read as gRPC C++
+/// does: unset gives `default`; `true`, `yes` or `1` turn it on and `false`,
+/// `no` or `0` off, whatever their case; anything else is off.
+fn experiment_enabled(value: Option<&str>, default: bool) -> bool {
+    let Some(value) = value else {
+        return default;
+    };
+    ["true", "yes", "1"]
+        .iter()
+        .any(|on| value.eq_ignore_ascii_case(on))
 }
 
 /// `metricNamesForComputingUtilization`: a list of strings.
@@ -826,5 +838,17 @@ mod tests {
         );
         let c = parsed.as_any().downcast_ref::<Config>().unwrap();
         assert!(c.metric_names.is_empty());
+    }
+
+    #[test]
+    fn experiment_environment_variables_read_as_cpp_does() {
+        assert!(!experiment_enabled(None, false));
+        assert!(experiment_enabled(None, true));
+        for on in ["true", "TRUE", "Yes", "yes", "1"] {
+            assert!(experiment_enabled(Some(on), false), "{on}");
+        }
+        for off in ["false", "No", "0", "", "on", "2", "truthy"] {
+            assert!(!experiment_enabled(Some(off), true), "{off}");
+        }
     }
 }
