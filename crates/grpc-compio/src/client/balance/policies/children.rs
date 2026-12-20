@@ -10,7 +10,7 @@ use super::BuildContext;
 use super::graceful_switch::GracefulSwitch;
 use super::{
     EndpointId, EndpointState, FixedPicker, LbConfig, LoadBalancer, LoadReport, Output,
-    PickerUpdate, Rng, SubchannelState, Update, earliest,
+    PickerUpdate, Rng, SubchannelState, Update, earliest, locality_label,
 };
 use crate::Status;
 
@@ -47,6 +47,8 @@ pub struct ChildManager {
     scratch: Output,
     ctx: BuildContext,
     rng: Rng,
+    /// Children are localities, named by their names (weighted_target).
+    localities: bool,
 }
 
 impl ChildManager {
@@ -60,7 +62,15 @@ impl ChildManager {
             scratch: Output::default(),
             rng: Rng::new(ctx.seed()),
             ctx,
+            localities: false,
         }
+    }
+
+    /// Builds each child as balancing within the locality of its name (see
+    /// [`BuildContext::locality`]), as weighted_target does (gRFC A78).
+    pub(super) fn naming_localities(mut self) -> Self {
+        self.localities = true;
+        self
     }
 
     /// Takes the endpoints of an update: each child gets those whose path
@@ -115,7 +125,11 @@ impl ChildManager {
         let endpoints = self.endpoints_of(name);
         let new = !self.map.contains_key(name);
         if new {
-            let mut policy = GracefulSwitch::new(self.ctx.with_seed(self.rng.next_u64()));
+            let mut ctx = self.ctx.with_seed(self.rng.next_u64());
+            if self.localities {
+                ctx = ctx.with_locality(locality_label(name));
+            }
+            let mut policy = GracefulSwitch::new(ctx);
             // A new child must hear what its endpoints are doing.
             let ids: Vec<EndpointId> = endpoints.iter().flatten().map(|e| e.id).collect();
             policy.seed_states(

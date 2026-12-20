@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::Trigger;
@@ -20,6 +21,7 @@ use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
+use grpc_compio::metrics::TestRecorder;
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
@@ -451,6 +453,118 @@ fn service_config_chooses_the_policy() {
         let err = Policy::from_json(r#"[{"least_request_experimental": {"choiceCount": 1}}]"#)
             .unwrap_err();
         assert_eq!(err.field_errors().count(), 1);
+        stop(channel, servers).await;
+    });
+}
+
+/// A channel over `servers` with the policy of `config`, its policies
+/// recording gRFC A78's metrics into `recorder`.
+fn channel_recording(
+    servers: &[SocketAddr],
+    config: &str,
+    recorder: &Arc<TestRecorder>,
+) -> Channel {
+    let policy = Policy::from_json(config).unwrap();
+    Channel::balance_with(
+        Endpoint::from_static("http://backends:50051")
+            .metrics_recorder(recorder.clone())
+            .metrics_target("static:///backends"),
+        StaticResolver::new(servers.iter().copied()),
+        policy,
+    )
+}
+
+/// Waits until `recorder` has a total of at least `at_least` for `name`.
+async fn recorded(recorder: &TestRecorder, name: &str, at_least: f64) {
+    for _ in 0..500 {
+        if recorder.sum(name) >= at_least {
+            return;
+        }
+        rt::sleep(Duration::from_millis(10)).await;
+    }
+    panic!(
+        "{name}: {} recorded, waited for {at_least}",
+        recorder.sum(name)
+    );
+}
+
+#[test]
+fn pick_first_records_its_connection_attempts() {
+    rt::test(|| async {
+        // A backend that has gone away, then one that answers.
+        let gone = backend_with(1, Behaviour::default()).await;
+        let gone_addr = gone.addr;
+        gone.shutdown().await;
+        let live = backend_with(2, Behaviour::default()).await;
+        let recorder = Arc::new(TestRecorder::default());
+        let channel = channel_recording(
+            &[gone_addr, live.addr],
+            r#"[{"pick_first": {}}]"#,
+            &recorder,
+        );
+        let c = Client::new(channel.clone());
+        assert_eq!(who(&c).await.unwrap(), 2);
+        assert_eq!(
+            recorder.sum("grpc.lb.pick_first.connection_attempts_failed"),
+            1.0
+        );
+        assert_eq!(
+            recorder.sum("grpc.lb.pick_first.connection_attempts_succeeded"),
+            1.0
+        );
+        assert_eq!(recorder.sum("grpc.lb.pick_first.disconnections"), 0.0);
+        // The selected backend goes away.
+        live.shutdown().await;
+        recorded(&recorder, "grpc.lb.pick_first.disconnections", 1.0).await;
+        for r in recorder.take() {
+            assert_eq!(r.labels, ["static:///backends"], "{r:?}");
+            assert!(r.optional_labels.is_empty(), "{r:?}");
+        }
+        channel.close();
+    });
+}
+
+#[test]
+fn weighted_round_robin_records_its_scheduler_updates() {
+    rt::test(|| async {
+        let light = Behaviour {
+            orca: Some((100.0, 1.0)),
+            ..Behaviour::default()
+        };
+        let heavy = Behaviour {
+            orca: Some((300.0, 1.0)),
+            ..Behaviour::default()
+        };
+        let servers = vec![backend_with(1, light).await, backend_with(2, heavy).await];
+        let addrs: Vec<SocketAddr> = servers.iter().map(|s| s.addr).collect();
+        let recorder = Arc::new(TestRecorder::default());
+        let channel = channel_recording(
+            &addrs,
+            r#"[{"weighted_round_robin": {"blackoutPeriod": "0s", "weightUpdatePeriod": "0.1s"}}]"#,
+            &recorder,
+        );
+        let c = Client::new(channel.clone());
+        // Before any report: round_robin, every weight unusable.
+        while spread(&c, 4).await.len() < 2 {}
+        assert!(recorder.sum("grpc.lb.wrr.rr_fallback") >= 1.0);
+        assert!(recorder.sum("grpc.lb.wrr.endpoint_weight_not_yet_usable") >= 1.0);
+        rt::sleep(Duration::from_millis(300)).await;
+        // Then the weights from the reports.
+        let weights: BTreeSet<u64> = recorder
+            .of("grpc.lb.wrr.endpoint_weights")
+            .iter()
+            .map(|r| r.value as u64)
+            .collect();
+        assert!(
+            weights.contains(&100) && weights.contains(&300),
+            "{weights:?}"
+        );
+        assert_eq!(recorder.sum("grpc.lb.wrr.endpoint_weight_stale"), 0.0);
+        for r in recorder.take() {
+            assert_eq!(r.labels, ["static:///backends"], "{r:?}");
+            // Not under weighted_target: no locality.
+            assert_eq!(r.optional_labels, [""], "{r:?}");
+        }
         stop(channel, servers).await;
     });
 }

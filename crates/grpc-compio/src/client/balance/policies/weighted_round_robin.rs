@@ -33,6 +33,10 @@ use super::{
 };
 use crate::Status;
 use crate::client::service_config::json::{self, Errors};
+use crate::metrics::{
+    MetricsScope, WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE, WRR_ENDPOINT_WEIGHT_STALE,
+    WRR_ENDPOINT_WEIGHTS, WRR_RR_FALLBACK,
+};
 
 pub(super) const NAME: &str = "weighted_round_robin";
 
@@ -113,6 +117,8 @@ impl LbConfig for Config {
             weights: HashMap::new(),
             next_update: None,
             rng: Rng::new(ctx.seed()),
+            metrics: ctx.metrics().clone(),
+            locality: Rc::from(ctx.locality().unwrap_or_default()),
         })
     }
 
@@ -131,25 +137,35 @@ struct Weight {
     last_updated: Option<Instant>,
 }
 
+/// Where an endpoint's weight stands at a scheduler update.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Usable {
+    /// Usable: this weight.
+    Yes(f64),
+    /// No report yet, or still in the blackout period.
+    NotYet,
+    /// The latest report is older than the expiration period.
+    Stale,
+}
+
 impl Weight {
-    /// The weight to schedule with now; 0 while unknown, in blackout or
-    /// expired.
-    fn current(&mut self, now: Instant, config: &Config) -> f64 {
+    /// The weight to schedule with now, if usable.
+    fn current(&mut self, now: Instant, config: &Config) -> Usable {
         let Some(last) = self.last_updated else {
-            return 0.0;
+            return Usable::NotYet;
         };
         if now.saturating_duration_since(last) >= config.weight_expiration_period {
             self.non_empty_since = None;
-            return 0.0;
+            return Usable::Stale;
         }
         match self.non_empty_since {
             Some(since)
                 if config.blackout_period.is_zero()
                     || now.saturating_duration_since(since) >= config.blackout_period =>
             {
-                self.weight
+                Usable::Yes(self.weight)
             }
-            _ => 0.0,
+            _ => Usable::NotYet,
         }
     }
 }
@@ -161,9 +177,14 @@ struct WeightedRoundRobin {
     /// When the picker is next rebuilt with fresh weights, while ready.
     next_update: Option<Instant>,
     rng: Rng,
+    metrics: MetricsScope,
+    /// The `grpc.lb.locality` label of its metrics: its locality, or empty.
+    locality: Rc<str>,
 }
 
 impl WeightedRoundRobin {
+    /// Builds a new scheduler (a picker) with the current weights: a
+    /// scheduler update, as gRFC A78's metrics count them.
     fn publish(&mut self, now: Instant, out: &mut Output) {
         let state = self.eager.endpoints.aggregate();
         if !state.is_ready() {
@@ -172,17 +193,30 @@ impl WeightedRoundRobin {
         }
         let mut ready = Vec::new();
         let mut weights = Vec::new();
+        let (mut not_yet_usable, mut stale) = (0, 0);
         for t in self.eager.endpoints.ready() {
             let id = t.endpoint.id;
             ready.push(id);
-            weights.push(
-                self.weights
-                    .entry(id)
-                    .or_default()
-                    .current(now, &self.config),
-            );
+            let weight = match self
+                .weights
+                .entry(id)
+                .or_default()
+                .current(now, &self.config)
+            {
+                Usable::Yes(weight) => weight,
+                Usable::NotYet => {
+                    not_yet_usable += 1;
+                    0.0
+                }
+                Usable::Stale => {
+                    stale += 1;
+                    0.0
+                }
+            };
+            weights.push(weight);
         }
         let usable: Vec<f64> = weights.iter().copied().filter(|w| *w > 0.0).collect();
+        self.record(&weights, usable.len() < 2, not_yet_usable, stale);
         if usable.len() < 2 {
             weights.fill(1.0);
         } else {
@@ -196,6 +230,34 @@ impl WeightedRoundRobin {
         let picker = Edf::new(ready, &weights, &mut self.rng);
         out.publish(SubchannelState::Ready, Rc::new(picker));
         self.next_update = Some(now + self.config.weight_update_period);
+    }
+
+    /// Records a scheduler update's metrics (gRFC A78): each endpoint's
+    /// weight (0 when unusable), the endpoints without a usable weight, and
+    /// whether it fell back to round_robin.
+    fn record(&self, weights: &[f64], fallback: bool, not_yet_usable: u64, stale: u64) {
+        if !self.metrics.is_enabled() {
+            return;
+        }
+        let locality = [&*self.locality];
+        let metrics = &self.metrics;
+        if fallback {
+            metrics.add_counter(&WRR_RR_FALLBACK, 1, &[], &locality);
+        }
+        if not_yet_usable > 0 {
+            metrics.add_counter(
+                &WRR_ENDPOINT_WEIGHT_NOT_YET_USABLE,
+                not_yet_usable,
+                &[],
+                &locality,
+            );
+        }
+        if stale > 0 {
+            metrics.add_counter(&WRR_ENDPOINT_WEIGHT_STALE, stale, &[], &locality);
+        }
+        for weight in weights {
+            metrics.record_histogram(&WRR_ENDPOINT_WEIGHTS, *weight, &[], &locality);
+        }
     }
 }
 
@@ -526,5 +588,98 @@ mod tests {
         h.set(1, failure("x"));
         assert_eq!(h.lb.poll_timeout(), None);
         assert_eq!(h.state(), S::Failure("x".into()));
+    }
+
+    #[test]
+    fn records_scheduler_updates() {
+        use std::sync::Arc;
+
+        use crate::metrics::{MetricsScope, TestRecorder};
+
+        let recorder = Arc::new(TestRecorder::default());
+        let ctx = BuildContext::detached(1)
+            .with_metrics(MetricsScope::new(recorder.clone(), "dns:///svc:443"))
+            .with_locality("{region=r, zone=z, sub_zone=s}");
+        let config = r#"[{"weighted_round_robin": {"blackoutPeriod": "2s", "weightExpirationPeriod": "5s"}}]"#;
+        let mut h = Harness::with_context(config, &ctx);
+        h.update(endpoints(1..=2)).unwrap();
+        h.ready(1..=2);
+        recorder.take();
+        let [fallback, not_yet, stale, weights] = [
+            "grpc.lb.wrr.rr_fallback",
+            "grpc.lb.wrr.endpoint_weight_not_yet_usable",
+            "grpc.lb.wrr.endpoint_weight_stale",
+            "grpc.lb.wrr.endpoint_weights",
+        ];
+        let values =
+            |name: &str| -> Vec<f64> { recorder.of(name).iter().map(|r| r.value).collect() };
+
+        // Reports start: in blackout, so not yet usable, and round_robin.
+        h.report(1, report(100.0, 1.0));
+        h.report(2, report(300.0, 1.0));
+        h.advance(Duration::from_secs(1));
+        assert_eq!(values(fallback), [1.0]);
+        assert_eq!(values(not_yet), [2.0]);
+        assert!(values(stale).is_empty());
+        assert_eq!(values(weights), [0.0, 0.0]);
+        let records = recorder.take();
+        assert!(records.iter().all(|r| r.labels == ["dns:///svc:443"]));
+        assert!(
+            records
+                .iter()
+                .all(|r| r.optional_labels == ["{region=r, zone=z, sub_zone=s}"])
+        );
+
+        // Past the blackout: both weights are usable.
+        h.report(1, report(100.0, 1.0));
+        h.report(2, report(300.0, 1.0));
+        h.advance(Duration::from_secs(2));
+        recorder.take();
+        h.advance(Duration::from_secs(1));
+        assert!(values(fallback).is_empty());
+        assert!(values(not_yet).is_empty());
+        assert_eq!(values(weights), [100.0, 300.0]);
+        recorder.take();
+
+        // No more reports: past the expiration both are stale, and it falls
+        // back to round_robin again.
+        h.advance(Duration::from_secs(5));
+        recorder.take();
+        h.advance(Duration::from_secs(1));
+        assert_eq!(values(fallback), [1.0]);
+        assert_eq!(values(stale), [2.0]);
+        assert_eq!(values(weights), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn weighted_target_children_record_their_locality() {
+        use std::sync::Arc;
+
+        use super::super::testing::endpoint_at;
+        use crate::metrics::{MetricsScope, TestRecorder};
+
+        let recorder = Arc::new(TestRecorder::default());
+        let ctx = BuildContext::detached(1)
+            .with_metrics(MetricsScope::new(recorder.clone(), "xds:///svc"));
+        let name = r#"{"region":"r","zone":"z","subZone":"s"}"#;
+        let config = format!(
+            r#"[{{"weighted_target_experimental": {{"targets": {{
+                {}: {{"weight": 1, "childPolicy": [{{"weighted_round_robin": {{}}}}]}},
+                "plain": {{"weight": 1, "childPolicy": [{{"weighted_round_robin": {{}}}}]}}
+            }}}}}}]"#,
+            serde_json::to_string(name).unwrap()
+        );
+        let mut h = Harness::with_context(&config, &ctx);
+        h.update(vec![endpoint_at(1, &[name]), endpoint_at(2, &["plain"])])
+            .unwrap();
+        h.ready([1, 2]);
+        let mut localities: Vec<String> = recorder
+            .of("grpc.lb.wrr.rr_fallback")
+            .into_iter()
+            .map(|r| r.optional_labels[0].clone())
+            .collect();
+        localities.sort();
+        localities.dedup();
+        assert_eq!(localities, ["plain", "{region=r, zone=z, sub_zone=s}"]);
     }
 }

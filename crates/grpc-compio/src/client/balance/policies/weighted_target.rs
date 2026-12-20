@@ -94,7 +94,7 @@ impl LbConfig for Config {
         let mut rng = Rng::new(ctx.seed());
         Box::new(WeightedTarget {
             config: self.clone(),
-            children: ChildManager::new(ctx.with_seed(rng.next_u64())),
+            children: ChildManager::new(ctx.with_seed(rng.next_u64())).naming_localities(),
             rng,
         })
     }
