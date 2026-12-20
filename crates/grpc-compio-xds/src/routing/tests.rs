@@ -522,3 +522,15 @@ fn releasing_a_retained_child_wakes_the_resolver() {
     assert!(flag.0.load(Ordering::SeqCst));
     assert!(released.waker.borrow().is_none());
 }
+
+/// A release before the resolver has waited still marks the child released.
+#[test]
+fn releasing_a_retained_child_without_a_waker() {
+    let released = Rc::new(Released::default());
+    let t = table(vec![prefix_route("/", to("c"))], None);
+    for token in t.tokens() {
+        *token.retained_by.borrow_mut() = Some(released.clone());
+    }
+    drop(t);
+    assert!(released.fired.get());
+}
