@@ -7,7 +7,7 @@
 //! - `cds_experimental`: one cluster; its child is the cluster's priority
 //!   tree, or it fails with the cluster's error.
 //! - `xds_cluster_impl_experimental`: drops, circuit breaking and load
-//!   reporting for one cluster's priority.
+//!   reporting for one cluster's priority, and authority rewriting (A81).
 //! - `xds_override_host_experimental`: stateful session affinity (A55).
 //!
 //! [`registry`] adds them to grpc-compio's own policies (priority,
@@ -35,6 +35,13 @@ pub use rls::rls_policy;
 /// the call's request extensions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClusterSelection(pub std::sync::Arc<str>);
+
+/// The call's route asks for authority rewriting (`auto_host_rewrite`, gRFC
+/// A81): `xds_cluster_impl_experimental` names each attempt's `:authority`
+/// after the hostname of the endpoint it picks, when it has one. The xDS
+/// config selector puts it in the call's request extensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoHostRewrite;
 
 /// grpc-compio's policies plus the xDS ones. Load reports of clusters that
 /// report load go to `loads`.

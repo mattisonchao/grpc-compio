@@ -93,6 +93,9 @@ pub struct RouteResult {
     /// The HTTP filters the call runs through before the router, by
     /// instance name, with their config after the route's overrides.
     pub filters: Vec<(Rc<str>, HttpFilterConfig)>,
+    /// Whether each attempt names the hostname of the endpoint it goes to
+    /// as its `:authority` (the route's `auto_host_rewrite`, gRFC A81).
+    pub auto_host_rewrite: bool,
     /// Holds the cluster for the call; the call keeps it until it ends.
     /// `None` only for children the table does not know.
     pub cluster_ref: Option<ClusterRef>,
@@ -338,6 +341,7 @@ impl RouteTable {
             retry_policy: action.retry_policy.clone(),
             hash: hash.unwrap_or_else(&mut *random),
             filters,
+            auto_host_rewrite: action.auto_host_rewrite,
             cluster_ref: self.tokens.get(&child).cloned().map(ClusterRef),
             child,
         })

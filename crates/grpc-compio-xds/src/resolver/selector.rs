@@ -16,7 +16,7 @@ use grpc_compio::metadata::MetadataMap;
 use grpc_compio::{Status, rt};
 use grpc_compio_fault::{ActiveFault, FaultInjector};
 
-use crate::lb::ClusterSelection;
+use crate::lb::{AutoHostRewrite, ClusterSelection};
 use crate::resource::filter::HttpFilterConfig;
 use crate::resource::route::RetryPolicy as XdsRetryPolicy;
 use crate::routing::{CLUSTER_PREFIX, ClusterRef, RouteTable};
@@ -87,6 +87,9 @@ impl ConfigSelector for XdsConfigSelector {
         config
             .extensions
             .insert(ClusterSelection(Arc::from(&*route.child)));
+        if route.auto_host_rewrite {
+            config.extensions.insert(AutoHostRewrite);
+        }
         config.request_hash = Some(route.hash);
         config.timeout = route.timeout;
         config.retry_policy = route.retry_policy.as_ref().and_then(retry);

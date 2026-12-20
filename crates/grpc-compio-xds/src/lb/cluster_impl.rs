@@ -1,7 +1,8 @@
 //! `xds_cluster_impl_experimental` (gRFCs A27, A28): what one cluster adds
 //! around its endpoint policy: drop overloads, the cluster's limit on
 //! concurrent requests (circuit breaking), and the counts load reporting
-//! (LRS) sends.
+//! (LRS) sends; and, for routes that ask for it, each call's `:authority`
+//! from the picked endpoint's hostname (gRFC A81).
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -11,13 +12,14 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, CallCounter, ConfigErrors, Connectivity, EndpointId, EndpointPicker,
-    GracefulSwitch, LbConfig, LoadBalancer, LoadReport, Locality, Output, PickArgs, PickResult,
-    Picked, PolicyBuilder, Registry, Update, config_of,
+    BuildContext, CallCounter, ConfigErrors, Connectivity, Endpoint, EndpointId, EndpointPicker,
+    GracefulSwitch, Hostname, LbConfig, LoadBalancer, LoadReport, Locality, Output, PickArgs,
+    PickResult, PolicyBuilder, Registry, Update, config_of,
 };
+use http::uri::Authority;
 use serde_json::{Map, Value};
 
-use super::{child_policy, string_field};
+use super::{AutoHostRewrite, child_policy, string_field};
 
 pub(super) const NAME: &str = "xds_cluster_impl_experimental";
 
@@ -233,6 +235,7 @@ impl LbConfig for Config {
             child: GracefulSwitch::new(ctx.clone()),
             config: None,
             localities: HashMap::new(),
+            hostnames: Rc::default(),
             rng: Rc::new(Cell::new(ctx.seed() | 1)),
         })
     }
@@ -247,6 +250,9 @@ struct ClusterImpl {
     config: Option<Config>,
     /// Each endpoint's locality load, when load is reported.
     localities: HashMap<EndpointId, Rc<LocalityLoad>>,
+    /// Each endpoint's hostname as an authority, for routes that rewrite
+    /// it (gRFC A81).
+    hostnames: Rc<HashMap<EndpointId, Authority>>,
     rng: Rc<Cell<u64>>,
 }
 
@@ -264,6 +270,7 @@ impl ClusterImpl {
             load: config.load.clone(),
             report_load: config.report_load,
             localities: self.localities.clone(),
+            hostnames: self.hostnames.clone(),
             rng: self.rng.clone(),
         });
         out.publish(update.state, picker);
@@ -275,6 +282,7 @@ impl LoadBalancer for ClusterImpl {
         let config: Config = config_of(&*update.config, NAME)?;
         if let Ok(endpoints) = &update.endpoints {
             self.localities.clear();
+            self.hostnames = Rc::new(endpoints.iter().filter_map(hostname_of).collect());
             if config.report_load {
                 for e in endpoints {
                     let name: Rc<str> = e
@@ -338,6 +346,19 @@ impl LoadBalancer for ClusterImpl {
     }
 }
 
+/// An endpoint's hostname as an authority, if it has one that is valid as
+/// one. An invalid one is left out: its calls keep the channel's authority.
+fn hostname_of(endpoint: &Endpoint) -> Option<(EndpointId, Authority)> {
+    let Hostname(name) = endpoint.attributes.get::<Hostname>()?;
+    match name.parse::<Authority>() {
+        Ok(authority) => Some((endpoint.id, authority)),
+        Err(e) => {
+            tracing::debug!(hostname = %name, error = %e, "endpoint hostname is not a valid authority");
+            None
+        }
+    }
+}
+
 struct Picker {
     cluster: Rc<str>,
     child: Rc<dyn EndpointPicker>,
@@ -346,6 +367,7 @@ struct Picker {
     load: Rc<ClusterLoad>,
     report_load: bool,
     localities: HashMap<EndpointId, Rc<LocalityLoad>>,
+    hostnames: Rc<HashMap<EndpointId, Authority>>,
     rng: Rc<Cell<u64>>,
 }
 
@@ -379,11 +401,8 @@ impl EndpointPicker for Picker {
             }
         }
         match self.child.pick(call) {
-            PickResult::Ready(Picked {
-                endpoint,
-                mut tracker,
-                ..
-            }) => {
+            PickResult::Ready(mut picked) => {
+                let endpoint = picked.endpoint;
                 if self.load.in_flight.outstanding() >= self.max_requests {
                     if self.report_load {
                         self.load
@@ -396,13 +415,18 @@ impl EndpointPicker for Picker {
                         self.cluster, self.max_requests
                     )));
                 }
-                tracker.track(self.load.in_flight.clone());
+                picked.tracker.track(self.load.in_flight.clone());
                 if let Some(l) = self.localities.get(&endpoint) {
                     l.issued.set(l.issued.get() + 1);
-                    tracker.track(l.calls.clone());
+                    picked.tracker.track(l.calls.clone());
                 }
-                let mut picked = Picked::new(endpoint);
-                picked.tracker = tracker;
+                // The route asks for the endpoint's hostname as the
+                // authority; an endpoint without one keeps the channel's.
+                if call.extensions.get::<AutoHostRewrite>().is_some()
+                    && let Some(authority) = self.hostnames.get(&endpoint)
+                {
+                    picked = picked.with_authority(authority.clone());
+                }
                 PickResult::Ready(picked)
             }
             other => other,
@@ -412,7 +436,7 @@ impl EndpointPicker for Picker {
 
 #[cfg(test)]
 mod tests {
-    use grpc_compio::client::lb::{Attributes, Endpoint};
+    use grpc_compio::client::lb::{Attributes, Endpoint, Picked};
 
     use super::super::testing::{Harness, S, endpoint_under};
     use super::*;
@@ -436,6 +460,49 @@ mod tests {
             PickResult::Fail(s) => Err(s.message().to_owned()),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_rewriting_route_names_the_picked_endpoints_hostname() {
+        let named = |id, hostname: &str| {
+            let mut e = endpoint_under(id, &[]);
+            e.attributes = Attributes::new().with(Hostname(Rc::from(hostname)));
+            e
+        };
+        let mut h = Harness::new(&config(""));
+        // 2 has no hostname; 3's is not a valid authority.
+        h.update(vec![
+            named(1, "one.example:8443"),
+            endpoint_under(2, &[]),
+            named(3, "not a host"),
+        ])
+        .unwrap();
+        h.ready([1, 2, 3]);
+        let authorities = |ext: &http::Extensions| {
+            let mut seen = BTreeMap::new();
+            for _ in 0..6 {
+                let PickResult::Ready(p) = h.pick_with(ext) else {
+                    panic!("not ready")
+                };
+                seen.insert(p.endpoint, p.authority().map(|a| a.to_string()));
+            }
+            seen
+        };
+        let mut rewrite = http::Extensions::new();
+        rewrite.insert(AutoHostRewrite);
+        assert_eq!(
+            authorities(&rewrite),
+            BTreeMap::from([
+                (1, Some("one.example:8443".to_owned())),
+                (2, None),
+                (3, None)
+            ])
+        );
+        // A route that does not ask keeps every call's authority.
+        assert_eq!(
+            authorities(&http::Extensions::new()),
+            BTreeMap::from([(1, None), (2, None), (3, None)])
+        );
     }
 
     #[test]
@@ -549,7 +616,7 @@ mod tests {
 
 #[cfg(test)]
 mod more_tests {
-    use grpc_compio::client::lb::{Attributes, Endpoint};
+    use grpc_compio::client::lb::{Attributes, Endpoint, Picked};
 
     use super::super::testing::{Harness, S, endpoint_under};
     use super::*;
