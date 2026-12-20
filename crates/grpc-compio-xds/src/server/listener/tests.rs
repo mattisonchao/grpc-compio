@@ -687,3 +687,327 @@ fn ipv6_listeners() {
         "invalid IP",
     );
 }
+
+/// `tls_socket(Some("id"), Some("roots"), false)` with `f` applied to its
+/// `DownstreamTlsContext`.
+fn tls_edit(f: impl FnOnce(&mut tls_pb::DownstreamTlsContext)) -> core_pb::TransportSocket {
+    let mut socket = tls_socket(Some("id"), Some("roots"), false);
+    let Some(core_pb::transport_socket::ConfigType::TypedConfig(a)) = &mut socket.config_type
+    else {
+        unreachable!()
+    };
+    let mut ctx = tls_pb::DownstreamTlsContext::decode(a.value.as_slice()).unwrap();
+    f(&mut ctx);
+    a.value = ctx.encode_to_vec();
+    socket
+}
+
+/// The same, with `f` applied to its `CommonTlsContext`.
+fn common_edit(f: impl FnOnce(&mut tls_pb::CommonTlsContext)) -> core_pb::TransportSocket {
+    tls_edit(|c| f(c.common_tls_context.as_mut().unwrap()))
+}
+
+/// The same, with `f` applied to its `CertificateValidationContext`.
+fn validation_edit(
+    f: impl FnOnce(&mut tls_pb::CertificateValidationContext),
+) -> core_pb::TransportSocket {
+    common_edit(|c| match c.validation_context_type.as_mut() {
+        Some(tls_pb::common_tls_context::ValidationContextType::ValidationContext(vc)) => f(vc),
+        other => panic!("{other:?}"),
+    })
+}
+
+/// A listener whose one chain has `socket`.
+fn with_socket(socket: core_pb::TransportSocket) -> listener_pb::Listener {
+    let mut c = chain("c", None, &simple());
+    c.transport_socket = Some(socket);
+    server_listener("l", "0.0.0.0", 1, vec![c], None)
+}
+
+/// A legacy (deprecated) provider instance named `name`.
+fn legacy(name: &str) -> tls_pb::common_tls_context::CertificateProviderInstance {
+    tls_pb::common_tls_context::CertificateProviderInstance {
+        instance_name: name.into(),
+        certificate_name: "legacy".into(),
+    }
+}
+
+/// An address that is not a TCP socket address with a port value is
+/// refused.
+#[test]
+fn addresses_need_a_socket_address_and_a_port_value() {
+    let mut pipe = server_listener("l", "0.0.0.0", 1, vec![], None);
+    pipe.address = Some(core_pb::Address {
+        address: Some(core_pb::address::Address::Pipe(core_pb::Pipe {
+            path: "/tmp/sock".into(),
+            ..Default::default()
+        })),
+    });
+    check_err(pipe, "not a socket address");
+    let mut named = server_listener("l", "0.0.0.0", 1, vec![], None);
+    if let Some(core_pb::address::Address::SocketAddress(sa)) =
+        named.address.as_mut().and_then(|a| a.address.as_mut())
+    {
+        sa.port_specifier = Some(core_pb::socket_address::PortSpecifier::NamedPort(
+            "grpc".into(),
+        ));
+    }
+    check_err(named, "no port_value");
+}
+
+/// An invalid default filter chain makes the listener invalid, and says
+/// where.
+#[test]
+fn an_invalid_default_chain_is_refused() {
+    let mut bad = chain("d", None, &simple());
+    bad.filters.clear();
+    let err = check(server_listener("l", "0.0.0.0", 1, vec![], Some(bad))).unwrap_err();
+    assert!(err.to_string().contains("default_filter_chain"), "{err}");
+}
+
+/// Filter chain matches with an unknown source type or invalid source
+/// ranges are refused.
+#[test]
+fn filter_chain_match_errors() {
+    let one = |m: listener_pb::FilterChainMatch, want: &str| {
+        let mut c = chain("c", None, &simple());
+        c.filter_chain_match = Some(m);
+        check_err(server_listener("l", "0.0.0.0", 1, vec![c], None), want);
+    };
+    one(
+        listener_pb::FilterChainMatch {
+            source_type: 7,
+            ..Default::default()
+        },
+        "unknown source_type 7",
+    );
+    let bad = || {
+        vec![core_pb::CidrRange {
+            address_prefix: "nope".into(),
+            prefix_len: Some(8),
+        }]
+    };
+    one(
+        listener_pb::FilterChainMatch {
+            direct_source_prefix_ranges: bad(),
+            ..Default::default()
+        },
+        "invalid address",
+    );
+    one(
+        listener_pb::FilterChainMatch {
+            source_prefix_ranges: bad(),
+            ..Default::default()
+        },
+        "invalid address",
+    );
+}
+
+/// A network filter without a typed config, or an HCM that doesn't
+/// decode, is refused.
+#[test]
+fn network_filter_config_errors() {
+    let one = |c: listener_pb::FilterChain, want: &str| {
+        check_err(server_listener("l", "0.0.0.0", 1, vec![c], None), want);
+    };
+    let mut untyped = chain("c", None, &simple());
+    untyped.filters[0].config_type = None;
+    one(untyped, "no typed_config");
+    let mut garbage = chain("c", None, &simple());
+    if let Some(listener_pb::filter::ConfigType::TypedConfig(a)) =
+        &mut garbage.filters[0].config_type
+    {
+        a.value = vec![0xff, 0xff];
+    }
+    one(garbage, "cannot decode HttpConnectionManager");
+}
+
+/// HCM features a server doesn't support, and HTTP filters without a name
+/// or a config, are refused.
+#[test]
+fn more_http_connection_manager_errors() {
+    let with = |hcm: hcm_pb::HttpConnectionManager, want: &str| {
+        check_err(
+            server_listener("l", "0.0.0.0", 1, vec![chain("c", None, &hcm)], None),
+            want,
+        );
+    };
+    let routes = || route_config("rc", vec![serve_prefix("/")]);
+    let mut detection = hcm_inline(routes(), vec![router()]);
+    detection
+        .original_ip_detection_extensions
+        .push(Default::default());
+    with(detection, "original_ip_detection_extensions");
+    let mut scoped = hcm_inline(routes(), vec![router()]);
+    scoped.route_specifier =
+        Some(hcm_pb::http_connection_manager::RouteSpecifier::ScopedRoutes(Default::default()));
+    with(scoped, "scoped_routes");
+    let mut unnamed = router();
+    unnamed.name.clear();
+    with(hcm_inline(routes(), vec![unnamed]), "empty filter name");
+    let mut untyped = router();
+    untyped.config_type = None;
+    with(hcm_inline(routes(), vec![untyped]), "no typed_config");
+}
+
+/// Transport sockets and TLS contexts a server can't use are refused, each
+/// with its reason (gRFC A29).
+#[test]
+fn unsupported_tls_settings() {
+    use tls_pb::common_tls_context::ValidationContextType as V;
+    let mut untyped = tls_socket(Some("id"), None, false);
+    untyped.config_type = None;
+    check_err(with_socket(untyped), "no typed_config");
+    let mut upstream = tls_socket(Some("id"), None, false);
+    upstream.config_type = Some(core_pb::transport_socket::ConfigType::TypedConfig(any(
+        "envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext",
+        &tls_pb::UpstreamTlsContext::default(),
+    )));
+    check_err(with_socket(upstream), "unsupported transport socket config");
+    let mut garbage = tls_socket(Some("id"), None, false);
+    if let Some(core_pb::transport_socket::ConfigType::TypedConfig(a)) = &mut garbage.config_type {
+        a.value = vec![0xff, 0xff];
+    }
+    check_err(with_socket(garbage), "cannot decode DownstreamTlsContext");
+    let cases: Vec<(core_pb::TransportSocket, &str)> = vec![
+        (
+            tls_edit(|c| c.common_tls_context = None),
+            "no common_tls_context",
+        ),
+        (
+            common_edit(|c| c.tls_certificates.push(Default::default())),
+            "tls_certificates and SDS",
+        ),
+        (
+            common_edit(|c| {
+                c.tls_certificate_sds_secret_configs
+                    .push(Default::default())
+            }),
+            "tls_certificates and SDS",
+        ),
+        (
+            common_edit(|c| c.tls_params = Some(Default::default())),
+            "tls_params",
+        ),
+        (
+            common_edit(|c| c.custom_handshaker = Some(Default::default())),
+            "custom_handshaker",
+        ),
+        (
+            common_edit(|c| {
+                c.validation_context_type =
+                    Some(V::ValidationContextSdsSecretConfig(Default::default()))
+            }),
+            "unsupported validation_context_type",
+        ),
+        (
+            validation_edit(|vc| vc.verify_certificate_spki.push("x".into())),
+            "certificate pinning",
+        ),
+        (
+            validation_edit(|vc| vc.verify_certificate_hash.push("x".into())),
+            "certificate pinning",
+        ),
+        (
+            validation_edit(|vc| vc.require_signed_certificate_timestamp = Some(true)),
+            "require_signed_certificate_timestamp",
+        ),
+        (
+            validation_edit(|vc| vc.crl = Some(Default::default())),
+            "crl",
+        ),
+        (
+            validation_edit(|vc| vc.custom_validator_config = Some(Default::default())),
+            "custom_validator_config",
+        ),
+        (
+            validation_edit(|vc| vc.match_typed_subject_alt_names.push(Default::default())),
+            "SAN matchers",
+        ),
+        (
+            validation_edit(|vc| vc.ca_certificate_provider_instance = None),
+            "no ca_certificate_provider_instance",
+        ),
+    ];
+    for (socket, want) in cases {
+        check_err(with_socket(socket), want);
+    }
+}
+
+/// The deprecated provider-instance fields still give the identity and the
+/// client roots, and a combined validation context takes either.
+#[test]
+fn legacy_and_combined_provider_instances() {
+    use tls_pb::common_tls_context::ValidationContextType as V;
+    let tls_of = |socket| {
+        check(with_socket(socket)).unwrap().filter_chains[0]
+            .tls
+            .clone()
+            .unwrap()
+    };
+    // The legacy identity field.
+    let tls = tls_of(common_edit(|c| {
+        c.tls_certificate_provider_instance = None;
+        c.tls_certificate_certificate_provider_instance = Some(legacy("id"));
+    }));
+    assert_eq!(tls.identity.instance_name, "id");
+    assert_eq!(tls.identity.certificate_name, "legacy");
+    // The legacy roots field, on its own.
+    let tls = tls_of(common_edit(|c| {
+        c.validation_context_type = Some(V::ValidationContextCertificateProviderInstance(legacy(
+            "roots",
+        )));
+    }));
+    let roots = tls.client_roots.unwrap();
+    assert_eq!(roots.instance_name, "roots");
+    assert_eq!(roots.certificate_name, "legacy");
+    // Combined: the default context's instance wins over the legacy one.
+    let combined = |default: Option<&str>, legacy_roots: Option<&str>| {
+        common_edit(|c| {
+            c.validation_context_type = Some(V::CombinedValidationContext(
+                tls_pb::common_tls_context::CombinedCertificateValidationContext {
+                    default_validation_context: Some(tls_pb::CertificateValidationContext {
+                        ca_certificate_provider_instance: default.map(|n| {
+                            tls_pb::CertificateProviderPluginInstance {
+                                instance_name: n.into(),
+                                certificate_name: "new".into(),
+                            }
+                        }),
+                        ..Default::default()
+                    }),
+                    validation_context_certificate_provider_instance: legacy_roots.map(legacy),
+                    ..Default::default()
+                },
+            ));
+        })
+    };
+    let roots = tls_of(combined(Some("roots"), Some("id")))
+        .client_roots
+        .unwrap();
+    assert_eq!(
+        (
+            roots.instance_name.as_str(),
+            roots.certificate_name.as_str()
+        ),
+        ("roots", "new")
+    );
+    // A default context without an instance falls back to the legacy one.
+    let roots = tls_of(combined(None, Some("roots"))).client_roots.unwrap();
+    assert_eq!(
+        (
+            roots.instance_name.as_str(),
+            roots.certificate_name.as_str()
+        ),
+        ("roots", "legacy")
+    );
+    // With neither, the default context is incomplete.
+    check_err(
+        with_socket(combined(None, None)),
+        "no ca_certificate_provider_instance",
+    );
+    // A legacy instance missing from the bootstrap is refused too.
+    check_err(
+        with_socket(combined(None, Some("missing"))),
+        "not in the bootstrap",
+    );
+}
