@@ -45,6 +45,8 @@ struct Svc {
     dropped: Rc<Cell<bool>>,
     /// A `/test.Svc/Slow` call is running.
     started: Rc<Cell<bool>>,
+    /// What `/test.Svc/Gate` calls wait for.
+    gate: Trigger,
 }
 
 struct Guard(Rc<Cell<bool>>);
@@ -180,6 +182,15 @@ impl Service for Svc {
                     started.set(true);
                     rt::sleep(Duration::from_secs(3600)).await;
                     Ok(Response::new(num(0)))
+                })
+                .await
+            }
+            "/test.Svc/Gate" => {
+                let (started, gate) = (self.started.clone(), self.gate.clone());
+                grpc.unary(call, |req| async move {
+                    started.set(true);
+                    gate.wait().await;
+                    Ok(Response::new(req.into_inner()))
                 })
                 .await
             }
@@ -1536,5 +1547,45 @@ fn draining_ends_once_the_client_closes() {
         let took = time_to_stop(server).await;
         assert!(took < Duration::from_millis(800), "{took:?}");
         c.inner().close();
+    });
+}
+
+/// A call open when the server stops gracefully finishes on the draining
+/// connection, though the channel's next call tries (and may fail) to
+/// connect again meanwhile (#146).
+#[test]
+fn a_reconnect_leaves_a_draining_connections_calls_running() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let (started, gate) = (svc.started.clone(), svc.gate.clone());
+        let server = start(svc, Server::builder()).await;
+        let channel = server
+            .endpoint()
+            .connect_timeout(Duration::from_millis(300))
+            .connect_lazy();
+        let a = rt::spawn({
+            let c = Client::new(channel.clone());
+            async move {
+                c.unary(Request::new(num(7)), "/test.Svc/Gate", Codec::default())
+                    .await
+            }
+        });
+        assert!(eventually(&started).await);
+        server.stop.fire();
+        rt::sleep(Duration::from_millis(50)).await;
+        // Whether the new connection comes up or not, A's stays.
+        let b = Client::new(channel);
+        let next = b.unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default());
+        let _ = rt::timeout(Duration::from_secs(10), next)
+            .await
+            .expect("B still waiting");
+        gate.fire();
+        let answer = rt::timeout(Duration::from_secs(10), a)
+            .await
+            .expect("A still waiting")
+            .unwrap()
+            .unwrap();
+        assert_eq!(answer.into_inner().value, 7);
+        server.serving.await.unwrap().unwrap();
     });
 }

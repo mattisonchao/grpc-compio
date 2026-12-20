@@ -31,6 +31,7 @@ mod credentials;
 mod decode_errors;
 #[cfg(feature = "dns-records")]
 mod dns_srv;
+mod drain_reconnect;
 mod dualstack;
 mod idle;
 mod keepalive;

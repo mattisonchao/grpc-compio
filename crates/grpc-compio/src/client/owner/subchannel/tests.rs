@@ -567,6 +567,29 @@ fn a_call_after_goaway_dials_a_new_connection_without_backoff() {
     assert!(matches!(h.sc.state(), SubchannelState::Ready));
 }
 
+/// A failed reconnect leaves the draining connection and its call alone,
+/// and the subchannel fails (and backs off) as with nothing up (#146).
+#[test]
+fn a_failed_dial_beside_a_draining_connection_keeps_it_and_fails() {
+    let mut h = H::ready(config());
+    h.open(1);
+    h.ev(Event::GoAway {
+        conn: 1,
+        too_many_pings: false,
+    });
+    assert_eq!(h.ev(Event::StreamWanted), ["dial 2", "state connecting"]);
+    assert_eq!(h.fail(2, "refused"), ["state failure: refused"]);
+    // In backoff: neither a call nor a connect dials again.
+    assert!(h.ev(Event::StreamWanted).is_empty());
+    assert!(h.ev(Event::Connect).is_empty());
+    // After the backoff, a connect dials, though conn 1 still drains.
+    let backoff = h.timeout().unwrap() - h.elapsed();
+    assert_eq!(h.advance(backoff), ["state idle"]);
+    assert_eq!(h.ev(Event::Connect), ["dial 3", "state connecting"]);
+    // The call on conn 1 ends normally; then conn 1 closes.
+    assert_eq!(h.end(1), ["close 1: Unavailable the connection drained"]);
+}
+
 #[test]
 fn goaway_on_one_of_two_connections_stays_ready() {
     let mut h = H::ready(scaling(2));
