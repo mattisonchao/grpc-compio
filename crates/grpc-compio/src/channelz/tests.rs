@@ -1,6 +1,5 @@
 //! The registry, pagination and the core-local answers, without a server.
 
-#[cfg(not(grpc_compio_sim))]
 use std::time::Duration;
 
 use super::*;
