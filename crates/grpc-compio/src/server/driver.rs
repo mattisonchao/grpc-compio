@@ -17,7 +17,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::Instrument;
 
 use super::adapter::{Adapted, AdaptedStream, adapt};
-use super::builder::{CallSource, Config, CoreRoutes, PeerCerts, prepare, refuse_call, start_call};
+use super::builder::{
+    CallSource, Config, CoreRoutes, Malformed, PeerCerts, prepare, refuse_call, start_call,
+};
 use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
 #[cfg(feature = "tls")]
@@ -1113,10 +1115,17 @@ fn check_request(
     let stream = H2ServerStream::new(body, respond)
         .advertise(config.alt_svc.clone())
         .with_peer_header_limit(peer.header_limit.get());
-    let Adapted::Call(mut stream) = adapt(config.adapter.as_ref(), &mut head, stream) else {
+    let Adapted::Call(stream) = adapt(config.adapter.as_ref(), &mut head, stream) else {
         return None;
     };
-    let (head, content_type, deadline) = prepare(head, &mut stream, peer.info, peer.certs, config)?;
+    let (head, stream, content_type, deadline) = prepare(
+        head,
+        stream,
+        Malformed::Tarpit,
+        peer.info,
+        peer.certs,
+        config,
+    )?;
     // The call filters decide before the call goes anywhere.
     if let Err(status) = routes.filter(peer.filter, &head) {
         refuse_call(head, stream, content_type, status, routes);

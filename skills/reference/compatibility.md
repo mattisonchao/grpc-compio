@@ -23,6 +23,16 @@ Where implementations differ, the client follows gRPC C++ and gRPC's own protoco
 
 grpc-go differs on several of these: it reads a non-200 `:status` with a gRPC content-type differently, gives `UNKNOWN` for a `grpc-status` that isn't a number and keeps numbers outside the defined codes as they are, and maps `FLOW_CONTROL_ERROR` to `RESOURCE_EXHAUSTED`.
 
+## Malformed requests on the server
+
+Over HTTP/2, a request the server refuses from its head alone (no gRPC content type, a method other than POST, a bad `grpc-timeout`...; not a deadline that has already passed) gets its trailers-only answer after a random pause of 100 ms to 1 s, log-uniform, as in gRPC C++. C++ marks these rejections for its "tarpit" (`MalformedRequest`, `src/core/ext/filters/http/server/http_server_filter.cc:63-68`), and chttp2 delays their answer by `grpc.http.tarpit_min_duration_ms` to `grpc.http.tarpit_max_duration_ms`, 100 and 1000 by default (`src/core/ext/transport/chttp2/transport/chttp2_transport.cc:451-463`, `MaybeTarpit` at `:2452`, `TarpitDuration` in `transport_common.cc:58-65`). grpc-compio has no setting for the pause. Like C++, which has the tarpit in chttp2 only, HTTP/3 and HTTP/1.1 (grpc-web) refusals go out at once. Until the answer goes out, the stream stays HTTP/2's, so a malformed frame the client sends on it next still gets the stream error RFC 9113 requires.
+
+### h2spec
+
+`h2spec --strict` (v2.6.0) runs in the Interop workflow and must pass, apart from two cases, `generic/2/2` and `generic/2/3` ([`scripts/interop/h2spec.sh`](../../scripts/interop/h2spec.sh) leaves them out). They send a request that isn't gRPC (`GET /`) and wait for a DATA frame. A gRPC server refuses such a request trailers-only, with no DATA frame, so gRPC C++ fails both cases as well. grpc-compio answers like C++.
+
+One known gap, in the h2 crate (0.4.21): HEADERS on a stream the client has reset, while the server still holds that stream, closes the connection with GOAWAY `PROTOCOL_ERROR`. RFC 9113 §5.1 asks for the stream error `STREAM_CLOSED`. §5.4 allows treating a stream error as a connection error, and h2spec's `http2/5.1/9` passes, so only the error code is off ([#156](https://github.com/mattisonchao/grpc-compio/issues/156)).
+
 ## gRFCs
 
 Every gRFC in [grpc/proposal](https://github.com/grpc/proposal) has a row below: whether gRPC C++, grpc-go, grpc-java and tonic implement it, and grpc-compio's status. The [README](../../README.md#features) groups what grpc-compio supports by feature.

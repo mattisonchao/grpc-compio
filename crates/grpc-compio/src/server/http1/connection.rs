@@ -20,7 +20,7 @@ use crate::rt;
 use crate::server::CallFilter;
 use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
-    CallSource, Config, CoreRoutes, PeerCerts, prepare, refuse_call, start_call,
+    CallSource, Config, CoreRoutes, Malformed, PeerCerts, prepare, refuse_call, start_call,
 };
 use crate::server::shutdown::Watch;
 use crate::server::stream::ServerStream;
@@ -188,9 +188,14 @@ fn start(
         let _ = stream.send_headers(answer, true);
         return;
     }
-    let Some((head, content_type, deadline)) =
-        prepare(parts, &mut stream, peer.info, peer.certs, config)
-    else {
+    let Some((head, stream, content_type, deadline)) = prepare(
+        parts,
+        stream,
+        Malformed::AtOnce,
+        peer.info,
+        peer.certs,
+        config,
+    ) else {
         return;
     };
     if let Err(status) = routes.filter(peer.filter, &head) {

@@ -434,33 +434,19 @@ The ORCA cases fail because grpc-compio doesn't send backend metrics yet.
 
 ### h2spec
 
-`h2spec --strict` (v2.6.0) against grpc-compio's interop server: of 147
-cases, 5 are skipped and 2 to 4 fail, depending on the run (2026-12-20,
-ten runs). All the failures are known and expected for a gRPC server.
+`h2spec --strict` (v2.6.0) runs against grpc-compio's interop server through
+`scripts/interop/h2spec.sh`, and every case it runs must pass. It runs all of
+them except `generic/2/2` and `generic/2/3`. Those two send a request that isn't
+gRPC (`GET /`) and wait for a DATA frame. A gRPC server refuses it
+trailers-only, with no DATA frame, so gRPC C++ fails them too.
 
-h2spec's requests aren't gRPC calls (no `content-type: application/grpc`),
-so the server refuses each one as soon as its HEADERS arrive: a
-trailers-only 415 (HEADERS with END_STREAM), then RST_STREAM NO_ERROR for
-the rest of the request (RFC 9113 §8.1). The stream is closed from then on,
-and the server ignores the frames h2spec sends on it next (RFC 9113 §5.1,
-§5.4.2). Each failure reports that 415 (or its RST_STREAM NO_ERROR) where
-h2spec expected something else:
-
-| h2spec case | Expected | Fails |
-| --- | --- | --- |
-| Generic 2/2: WINDOW_UPDATE on a half-closed (remote) stream | a DATA frame | every run |
-| Generic 2/3: PRIORITY on a half-closed (remote) stream | a DATA frame | every run |
-| 5.1/8: DATA after sending RST_STREAM | STREAM_CLOSED | when the 415 comes first |
-| 5.1/9: HEADERS after sending RST_STREAM | STREAM_CLOSED | when the 415 comes first |
-| 6.9.1/3: stream WINDOW_UPDATEs above 2^31-1 | RST_STREAM FLOW_CONTROL_ERROR | when the 415 comes first |
-| 8.1/1: a second HEADERS without END_STREAM | PROTOCOL_ERROR | when the 415 comes first |
-| 8.1.2.6/2: content-length not the sum of the DATA lengths | PROTOCOL_ERROR | when the 415 comes first |
-
-On a stream that is still open, the server does what h2spec expects:
-`tests/transport/h2_conformance.rs` sends the 6.9.1/3 and 8.1.2.6 frames
-on a live gRPC call and gets RST_STREAM FLOW_CONTROL_ERROR and
-PROTOCOL_ERROR, with the connection still serving. grpc-go, tonic and gRPC
-C++ fail the same cases. Any other failing case is a regression.
+The other stream-error cases pass because the server, like gRPC C++, refuses a
+malformed request only after a pause of 100 ms to 1 s (C++'s "tarpit"). The
+stream is still open in HTTP/2 meanwhile, so h2spec's next bad frame on it
+gets the stream error RFC 9113 requires.
+`crates/grpc-compio/tests/transport/h2_conformance.rs`
+checks these cases on compio and compio-sim. See
+`skills/reference/compatibility.md`, "Malformed requests on the server".
 
 ## Not covered here
 

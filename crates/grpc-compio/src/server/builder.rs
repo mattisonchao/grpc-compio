@@ -1355,15 +1355,16 @@ pub(super) type PeerCerts = std::convert::Infallible;
 
 /// Checks the head of a request that arrived on `stream` (over any
 /// transport) and adds what the connection knows to it. Gives back the
-/// head, the response's content type and the call's deadline; `None` when
-/// the request was refused, its answer already sent.
+/// head, the stream, the response's content type and the call's deadline;
+/// `None` when the request was refused, its answer sent or on its way.
 pub(super) fn prepare<S: ServerStream>(
     mut head: http::request::Parts,
-    stream: &mut S,
+    mut stream: S,
+    malformed: Malformed,
     info: ConnectInfo,
     peer_certs: Option<&PeerCerts>,
     config: &Config,
-) -> Option<(http::request::Parts, HeaderValue, Option<Instant>)> {
+) -> Option<(http::request::Parts, S, HeaderValue, Option<Instant>)> {
     let start = match head::check(&head) {
         Ok(start) => start,
         Err(refusal) => {
@@ -1374,7 +1375,14 @@ pub(super) fn prepare<S: ServerStream>(
                 &mut no_metadata,
                 &refusal.status,
             );
-            let _ = stream.send_headers(answer, true);
+            // Only HTTP/2 pauses, and a deadline that passed before the
+            // call started is no fault of the request's form: answered at
+            // once, as in C++.
+            if refusal.http_status == StatusCode::OK || malformed == Malformed::AtOnce {
+                let _ = stream.send_headers(answer, true);
+            } else {
+                tarpit(stream, answer);
+            }
             return None;
         }
     };
@@ -1414,7 +1422,53 @@ pub(super) fn prepare<S: ServerStream>(
     let _ = peer_certs;
     // The server's cap applies whether or not the client set a timeout.
     let timeout = [start.timeout, config.timeout].into_iter().flatten().min();
-    Some((head, start.content_type, timeout.map(|t| later(arrived, t))))
+    Some((
+        head,
+        stream,
+        start.content_type,
+        timeout.map(|t| later(arrived, t)),
+    ))
+}
+
+/// How a transport answers a request whose head is malformed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Malformed {
+    /// At once: HTTP/3 and HTTP/1.1.
+    AtOnce,
+    /// After a pause ([`tarpit`]): HTTP/2, as gRPC C++'s chttp2 does. C++
+    /// has no tarpit on its other transports.
+    Tarpit,
+}
+
+/// The shortest and longest pause before a malformed request is answered:
+/// gRPC C++'s defaults (`grpc.http.tarpit_min_duration_ms` and
+/// `grpc.http.tarpit_max_duration_ms`).
+const TARPIT_MIN: Duration = Duration::from_millis(100);
+const TARPIT_MAX: Duration = Duration::from_millis(1000);
+
+/// Answers a malformed request after a pause, as gRPC C++ does (its
+/// "tarpit"): it slows down a client that probes the server with bad
+/// requests, and leaves the stream to HTTP/2 meanwhile, so that a frame the
+/// client sends next on it still gets the stream error RFC 9113 requires
+/// (a pseudo-header in trailers, a wrong content-length, HEADERS after
+/// RST_STREAM) rather than the refusal.
+fn tarpit<S: ServerStream>(mut stream: S, answer: http::Response<()>) {
+    let pause = tarpit_pause(rt::random_u64());
+    rt::spawn(async move {
+        rt::sleep(pause).await;
+        // A stream the client reset meanwhile takes no answer.
+        let _ = stream.send_headers(answer, true);
+    })
+    .detach();
+}
+
+/// A pause in [`TARPIT_MIN`, `TARPIT_MAX`], log-uniform over the range as
+/// in gRPC C++, from a random draw.
+fn tarpit_pause(draw: u64) -> Duration {
+    let (min, max) = (TARPIT_MIN.as_secs_f64(), TARPIT_MAX.as_secs_f64());
+    let unit = (draw >> 11) as f64 / (1u64 << 53) as f64;
+    let pause = (min.ln() + unit * (max.ln() - min.ln())).exp();
+    Duration::from_secs_f64(pause.clamp(min, max))
 }
 
 /// Where a call came from, as far as the server knows: the span of the
@@ -1712,6 +1766,16 @@ fn stall<S: ServerStream>(stream: S, deadline: Option<Instant>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tarpit_pauses_span_cpps_range() {
+        assert_eq!(tarpit_pause(0), TARPIT_MIN);
+        let longest = tarpit_pause(u64::MAX);
+        assert!(longest <= TARPIT_MAX && longest > Duration::from_millis(999));
+        // Log-uniform: the middle draw is the geometric mean, about 316 ms.
+        let middle = tarpit_pause(1 << 63).as_millis();
+        assert!((315..=317).contains(&middle), "{middle}");
+    }
 
     #[test]
     fn routes_by_service_name() {

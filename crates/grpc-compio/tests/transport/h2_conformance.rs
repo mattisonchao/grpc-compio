@@ -1,6 +1,6 @@
-//! HTTP/2 stream errors that h2spec checks, sent over raw frames on a live
-//! gRPC call (h2spec's own requests aren't gRPC, so the server answers them
-//! trailers-only before their bad frames arrive; see interop/README.md).
+//! HTTP/2 stream errors that h2spec checks, sent over raw frames: on a live
+//! gRPC call, and on h2spec's own requests, which aren't gRPC (the server
+//! refuses those only after a pause, so their bad frames arrive first).
 //! Runs on compio and on compio-sim.
 
 use crate::common;
@@ -208,6 +208,137 @@ fn a_content_length_the_data_does_not_match_resets_the_stream() {
             assert_eq!(reset_code(&mut io, stream).await, PROTOCOL_ERROR);
         }
         still_serves(&mut io, 5).await;
+        drop(io);
+        server.shutdown().await;
+    });
+}
+
+// h2spec's own requests: not gRPC calls, so the server refuses them, but
+// only after a pause (gRPC C++'s tarpit). A bad frame the client sends on
+// the stream meanwhile gets the stream error RFC 9113 requires, from HTTP/2,
+// rather than the refusal.
+
+const RST_STREAM_CANCEL: u32 = 0x8;
+const STREAM_CLOSED: u32 = 0x5;
+
+/// h2spec's request head: `GET /` with no content type, so not gRPC.
+fn probe_block(method: &str) -> Vec<u8> {
+    let mut b = vec![if method == "POST" { 0x83 } else { 0x82 }, 0x86, 0x84]; // :method, :scheme http, :path /
+    b.push(0x01); // :authority
+    literal(&mut b, "localhost");
+    b
+}
+
+/// The probe is refused anyway once the pause is over, trailers-only, and
+/// no sooner than gRPC C++'s shortest tarpit.
+#[test]
+fn a_request_that_is_not_grpc_is_refused_after_a_pause() {
+    rt::test(|| async {
+        let server = start(Svc, Server::builder()).await;
+        let mut io = raw_client(server.addr, &[]).await;
+        let sent = rt::now();
+        let block = probe_block("GET");
+        send(
+            &mut io,
+            &frame(HEADERS, END_HEADERS | END_STREAM, 1, &block),
+        )
+        .await;
+        loop {
+            let (kind, flags, on, payload) = read_frame(&mut io).await.expect("the refusal");
+            match kind {
+                HEADERS if on == 1 => {
+                    assert_eq!(flags & END_STREAM, END_STREAM, "trailers-only");
+                    break;
+                }
+                GOAWAY => panic!("connection closed: {payload:?}"),
+                _ => {}
+            }
+        }
+        assert!(rt::now() - sent >= std::time::Duration::from_millis(100));
+        still_serves(&mut io, 3).await;
+        drop(io);
+        server.shutdown().await;
+    });
+}
+
+/// RFC 9113 §5.1: HEADERS on a stream the client reset is a stream error of
+/// type STREAM_CLOSED, which §5.4 lets an endpoint treat as a connection
+/// error (h2spec http2/5.1/9 accepts either). The stream is never answered.
+/// h2 closes the connection with PROTOCOL_ERROR rather than resetting the
+/// stream with STREAM_CLOSED (#156), so either is accepted here.
+#[test]
+fn headers_after_rst_stream_is_stream_closed() {
+    rt::test(|| async {
+        let server = start(Svc, Server::builder()).await;
+        let mut io = raw_client(server.addr, &[]).await;
+        let block = probe_block("GET");
+        let mut frames = frame(HEADERS, END_HEADERS, 1, &block);
+        frames.extend(frame(RST_STREAM, 0, 1, &RST_STREAM_CANCEL.to_be_bytes()));
+        frames.extend(frame(HEADERS, END_HEADERS | END_STREAM, 1, &block));
+        send(&mut io, &frames).await;
+        let answered = rt::timeout(std::time::Duration::from_secs(10), async {
+            let mut went_away = false;
+            while let Some((kind, _, on, payload)) = read_frame(&mut io).await {
+                match kind {
+                    RST_STREAM if on == 1 && !went_away => {
+                        let code = u32::from_be_bytes(payload[..4].try_into().unwrap());
+                        assert_eq!(code, STREAM_CLOSED);
+                        // A stream error: the connection still serves.
+                        still_serves(&mut io, 3).await;
+                        return;
+                    }
+                    HEADERS | DATA if on == 1 => panic!("stream 1 answered after its reset"),
+                    // A connection error: the connection must close next.
+                    GOAWAY => went_away = true,
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        assert!(
+            answered.is_ok(),
+            "neither a STREAM_CLOSED reset nor a closed connection"
+        );
+        drop(io);
+        server.shutdown().await;
+    });
+}
+
+/// RFC 9113 §8.1.2.1: a pseudo-header in trailers makes the request
+/// malformed, a stream error of type PROTOCOL_ERROR (h2spec
+/// http2/8.1.2.1/3).
+#[test]
+fn a_pseudo_header_in_trailers_resets_the_stream() {
+    rt::test(|| async {
+        let server = start(Svc, Server::builder()).await;
+        let mut io = raw_client(server.addr, &[]).await;
+        let mut frames = frame(HEADERS, END_HEADERS, 1, &probe_block("POST"));
+        frames.extend(frame(DATA, 0, 1, b"test"));
+        frames.extend(frame(HEADERS, END_HEADERS, 1, &[0x83])); // :method POST
+        send(&mut io, &frames).await;
+        assert_eq!(reset_code(&mut io, 1).await, PROTOCOL_ERROR);
+        still_serves(&mut io, 3).await;
+        drop(io);
+        server.shutdown().await;
+    });
+}
+
+/// RFC 9113 §8.1.1: DATA that doesn't add up to the `content-length` makes
+/// even a request the server would refuse malformed: PROTOCOL_ERROR (h2spec
+/// http2/8.1.2.6/1).
+#[test]
+fn a_content_length_mismatch_resets_a_request_that_is_not_grpc() {
+    rt::test(|| async {
+        let server = start(Svc, Server::builder()).await;
+        let mut io = raw_client(server.addr, &[]).await;
+        let mut block = probe_block("POST");
+        block.extend([0x0f, 0x0d]); // content-length (28)
+        literal(&mut block, "1");
+        let mut frames = frame(HEADERS, END_HEADERS, 1, &block);
+        frames.extend(frame(DATA, END_STREAM, 1, b"test"));
+        send(&mut io, &frames).await;
+        assert_eq!(reset_code(&mut io, 1).await, PROTOCOL_ERROR);
+        still_serves(&mut io, 3).await;
         drop(io);
         server.shutdown().await;
     });

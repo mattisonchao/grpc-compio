@@ -33,7 +33,7 @@ use crate::routing::CoreId;
 use crate::rt;
 use crate::server::adapter::{Adapted, adapt};
 use crate::server::builder::{
-    CallSource, Config, CoreRoutes, PeerCerts, Router, prepare, refuse_call, start_call,
+    CallSource, Config, CoreRoutes, Malformed, PeerCerts, Router, prepare, refuse_call, start_call,
 };
 use crate::server::load::CoreLoad;
 use crate::server::redirect::{Hinted, Placed, Routed};
@@ -555,12 +555,13 @@ async fn start_request(
     // The call counts as open on its connection until its response is out.
     stream.hold_until_sent(open);
     let (mut head, ()) = request.into_parts();
-    let Adapted::Call(mut stream) = adapt(shared.config.adapter.as_ref(), &mut head, stream) else {
+    let Adapted::Call(stream) = adapt(shared.config.adapter.as_ref(), &mut head, stream) else {
         return;
     };
-    let Some((mut head, content_type, deadline)) = prepare(
+    let Some((mut head, mut stream, content_type, deadline)) = prepare(
         head,
-        &mut stream,
+        stream,
+        Malformed::AtOnce,
         shared.info,
         shared.peer_certs.as_ref(),
         &shared.config,

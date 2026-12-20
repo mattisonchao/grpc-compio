@@ -221,6 +221,40 @@ fn errors_are_trailers_only() {
     });
 }
 
+/// A request that isn't gRPC is refused at once over HTTP/3: only HTTP/2
+/// pauses before refusing a malformed request, as gRPC C++'s tarpit is
+/// chttp2's alone.
+#[test]
+fn a_refusal_is_immediate() {
+    rt::test(|| async {
+        let (server, tls) = start().await;
+        let (_endpoint, mut send) = connect(server.addr, tls).await;
+        // A first call sets the connection up, so only the refusal is timed.
+        let answer = call(
+            &mut send,
+            request(server.addr, "/test.Echo/Say", &[]),
+            say(""),
+        )
+        .await;
+        assert_eq!(answer.code(), Code::Ok);
+        let mut req = request(server.addr, "/test.Echo/Say", &[]);
+        req.headers_mut()
+            .insert("content-type", "text/plain".parse().unwrap());
+        let sent = rt::now();
+        let answer = call(&mut send, req, say("")).await;
+        assert_eq!(answer.status, 415);
+        // Under the tarpit's shortest pause (100 ms).
+        assert!(
+            rt::now() - sent < Duration::from_millis(100),
+            "{:?}",
+            rt::now() - sent
+        );
+        drop(send);
+        server.stop.fire();
+        server.serving.await.unwrap().unwrap();
+    });
+}
+
 #[test]
 fn deadline_from_grpc_timeout() {
     rt::test(|| async {

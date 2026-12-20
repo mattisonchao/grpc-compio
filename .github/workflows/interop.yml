@@ -156,21 +156,14 @@ jobs:
           name: interop-logs
           path: interop/.cache/logs
 
-      # HTTP/2 conformance of grpc-compio's server. Reported, not enforced:
-      # h2spec's requests aren't gRPC, so the server answers them
-      # trailers-only (415) at once, and these cases fail as expected
-      # (interop/README.md, "h2spec"):
-      #   every run:  generic/2/2, generic/2/3 (expect a DATA frame);
-      #   some runs:  http2/5.1/8, http2/5.1/9, http2/6.9.1/3, http2/8.1/1,
-      #               http2/8.1.2.6/2 (the 415 beats h2spec's next frame).
-      # Any other failure is a regression.
+      # HTTP/2 conformance of grpc-compio's server, enforced: h2spec --strict,
+      # every case but generic/2/2 and generic/2/3, which no gRPC server passes
+      # (gRPC C++ fails them too; scripts/interop/h2spec.sh says why).
       - name: h2spec against grpc-compio's server
-        continue-on-error: true
         run: |
-          h2spec="$(scripts/interop/fetch-h2spec.sh)"
           target/release/interop-server --port=10999 &
           sleep 1
-          "${h2spec}" -h 127.0.0.1 -p 10999 --strict -o 2
+          scripts/interop/h2spec.sh 127.0.0.1 10999
 
   # A nightly or push run that failed: say so on the `interop-failing`
   # issue (opened if none is open), with a link to the run.
