@@ -197,9 +197,12 @@ impl PriorityNamer {
                         reasons.push(format!("{leaf}: endpoints: {e}"));
                         continue;
                     }
+                    // gRFC A61: the addresses DNS returns make one endpoint, so
+                    // whatever the cluster's policy, the channel connects to
+                    // one of them at a time (racing them, Happy Eyeballs). It
+                    // takes the name looked up, with its port, as its hostname
+                    // (gRFC A81).
                     ClusterChildren::Dns { host, port } => {
-                        // Every endpoint takes the name looked up, with its
-                        // port, as its hostname (gRFC A81).
                         let hostname = if host.contains(':') && !host.starts_with('[') {
                             format!("[{host}]:{port}")
                         } else {
@@ -207,18 +210,15 @@ impl PriorityNamer {
                         };
                         let eps = dns
                             .get(leaf)
-                            .map(|addrs| {
-                                addrs
-                                    .iter()
-                                    .map(|a| TreeEndpointSrc {
-                                        addresses: vec![*a],
-                                        weight: 1,
-                                        health: HealthStatus::Unknown,
-                                        hostname: hostname.clone(),
-                                    })
-                                    .collect()
+                            .filter(|addrs| !addrs.is_empty())
+                            .map(|addrs| TreeEndpointSrc {
+                                addresses: addrs.clone(),
+                                weight: 1,
+                                health: HealthStatus::Unknown,
+                                hostname: hostname.clone(),
                             })
-                            .unwrap_or_default();
+                            .into_iter()
+                            .collect();
                         (
                             vec![vec![(LocalityId::default(), 1, eps)]],
                             Vec::new(),

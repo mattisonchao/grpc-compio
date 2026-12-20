@@ -217,13 +217,18 @@ fn aggregate_and_dns() {
     let names: Vec<_> = t.priorities.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["dns[child0]", "e[child0]"]);
     assert!(!t.priorities[0].ignore_reresolution_requests);
-    assert_eq!(t.endpoints.len(), 3);
+    // The DNS cluster is one endpoint with every address (gRFC A61).
+    assert_eq!(t.endpoints.len(), 2);
     assert_eq!(&*t.endpoints[0].path[0], "dns[child0]");
-    assert_eq!(&*t.endpoints[2].path[0], "e[child0]");
-    // LOGICAL_DNS endpoints take the name looked up and its port as their
+    assert_eq!(t.endpoints[0].addresses, dns["dns"]);
+    assert_eq!(&*t.endpoints[1].path[0], "e[child0]");
+    // The LOGICAL_DNS endpoint takes the name looked up and its port as its
     // hostname (gRFC A81); this EDS endpoint has none.
     let hostnames: Vec<_> = t.endpoints.iter().map(|e| e.hostname.as_str()).collect();
-    assert_eq!(hostnames, ["h:1", "h:1", ""]);
+    assert_eq!(hostnames, ["h:1", ""]);
+    // No addresses: no endpoint.
+    let none = BTreeMap::from([("dns".to_owned(), Vec::new())]);
+    assert_eq!(namer.build(&cfg, "agg", &none).unwrap().endpoints.len(), 1);
 
     assert!(
         namer
