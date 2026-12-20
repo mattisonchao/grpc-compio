@@ -850,6 +850,15 @@ impl Server {
     /// Other cores can then hand this server calls whose key it owns (see
     /// [`route_by`](Self::route_by)). While it serves, the server takes
     /// them from its core's inbox.
+    ///
+    /// # Errors
+    ///
+    /// A core has one server at a time: it takes the core's hand-offs and
+    /// steered connections. While a server serves as `core`, every
+    /// `serve*` method of another server given the same core returns
+    /// [`Error::Config`] before it binds or accepts anything. Give each
+    /// server its own core. Once a server stops serving, a new server can
+    /// serve as its core.
     pub fn core(mut self, core: &Core) -> Self {
         self.core.set_core(core);
         self.config.routing.core = true;
@@ -918,7 +927,9 @@ impl Server {
     ///
     /// Routing needs the core the server serves as: without
     /// [`core`](Self::core), every `serve*` method returns
-    /// [`Error::Config`] before it binds or accepts anything.
+    /// [`Error::Config`] before it binds or accepts anything. So does a
+    /// server given a core another server serves as now (see
+    /// [`core`](Self::core)).
     pub fn route_by(mut self, placement: impl Placement, router: impl RouteRouter) -> Self {
         self.core.set_route(placement, router);
         self.config.routing.route_by = true;
@@ -1207,7 +1218,10 @@ impl Router {
                     .to_owned(),
             ));
         }
-        Ok(())
+        // Serving claims the core, until it stops, when it starts taking hand-offs
+        // (`CoreRouting::serve`), which fails the same way if a server took
+        // the core in the meantime.
+        self.routes.core.check_free()
     }
 
     /// The routes and settings to serve with on `listener`'s core.

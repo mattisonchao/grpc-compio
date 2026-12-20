@@ -32,6 +32,8 @@ pub(crate) mod steer;
 pub use self::cores::Core;
 pub use self::cores::CoreId;
 #[cfg(feature = "server")]
+pub(crate) use self::group::CoreClaim;
+#[cfg(feature = "server")]
 pub(crate) use self::group::CoreGroup;
 pub use self::placement::{Lookup, Placement};
 pub(crate) use self::route::OWNER_CORE;

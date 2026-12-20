@@ -256,6 +256,8 @@ type Runner = std::rc::Rc<std::cell::Cell<bool>>;
 pub(super) struct Cluster {
     n: u32,
     pub(super) addrs: Vec<SocketAddr>,
+    /// Each core, as its server was given it.
+    cores: Vec<Core>,
     log: Log,
     stops: Vec<Arc<Stop>>,
     runners: Vec<Option<Runner>>,
@@ -267,9 +269,11 @@ impl Cluster {
         let mut slots = Vec::new();
         let mut stops = Vec::new();
         let mut runners = Vec::new();
+        let mut given = Vec::new();
         #[cfg(compio_sim)]
         let mut cores = Vec::new();
         for core in Core::group(n) {
+            given.push(core.clone());
             let slot = Arc::new(Mutex::new(None));
             let stop = Arc::new(Stop::default());
             let (log, routing) = (log.clone(), routing.clone());
@@ -313,6 +317,7 @@ impl Cluster {
         Cluster {
             n,
             addrs,
+            cores: given,
             log,
             stops,
             runners,
@@ -1052,6 +1057,40 @@ fn owner_not_serving_fails_with_unavailable() {
         // Calls core 0 owns still run.
         let key = placement.key_on(0);
         assert_from(&where_is(&c, Some(key)).await.unwrap().0, 0);
+        c.inner().close();
+        cluster.stop().await;
+    });
+}
+
+/// A second server given a core that already has one fails with
+/// `Error::Config`, and the core's own server keeps taking its hand-offs:
+/// the second never replaced it as the core's receiver.
+#[test]
+fn a_second_server_on_a_served_core_fails_and_the_first_keeps_its_hops() {
+    rt::test(|| async {
+        let n = 2;
+        let cluster = Cluster::hashed(n, plain).await;
+        let placement = HashPlacement::new(n);
+        let second = Server::builder()
+            .core(&cluster.cores[1])
+            .route_by(placement, shard_router)
+            .add_service(Shard { core: 1 })
+            .serve("127.0.0.1:0".parse().unwrap())
+            .await;
+        match second {
+            Err(grpc_compio::transport::Error::Config(message)) => {
+                assert!(message.contains("core 1"), "{message}")
+            }
+            other => panic!("expected Error::Config, got {other:?}"),
+        }
+        // Calls core 1 owns, accepted on core 0, still hop to the first
+        // server, on core 1's own thread or core.
+        let c = cluster.client(0);
+        for _ in 0..3 {
+            let (text, hinted) = where_is(&c, Some(placement.key_on(1))).await.unwrap();
+            assert_from(&text, 1);
+            assert_eq!(hinted, Some(1));
+        }
         c.inner().close();
         cluster.stop().await;
     });

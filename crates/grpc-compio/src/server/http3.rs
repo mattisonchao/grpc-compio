@@ -113,7 +113,7 @@ impl Router {
                 if let Some(routes) = weak.upgrade() {
                     crate::server::driver::start_handed(parcel, &routes);
                 }
-            })
+            })?
         };
         let mut config = self.config;
         config.start_metrics();

@@ -75,7 +75,7 @@ pub(super) async fn run_core(
         let sender = commands.sender();
         routes
             .core
-            .serve(move |parcel| sender.send(CoreCommand::Handed(parcel)))
+            .serve(move |parcel| sender.send(CoreCommand::Handed(parcel)))?
     };
     // Takes the connections other cores steer to this one.
     let _steered = routes.core.steering().map(|core| {

@@ -100,6 +100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `Route::Here` runs the call on the accepting core without asking the placement. `Route::Reject(status)` answers with `status` there, and the handler doesn't run.
 - `RouteKey` is a `u64`: `RouteKey::from(7)`, or `RouteKey::from_bytes(b"tenant-a")` for strings (XXH3-64, seed 0).
 - `route_by` without `.core(&core)` is a setup mistake: every `serve*` method returns `transport::Error::Config` before it binds anything. To run the cores yourself (your own threads, or a compio-sim test), make them with `Core::group(n)`.
+- One core has one server: it takes the core's hand-offs and steered connections. A second server given a `Core` that another server serves as now fails with `transport::Error::Config` ("core N of this group already has a server; give each server its own core"), before it binds anything, and the first keeps serving. Once a server stops, a new server can serve as its core (a restart works).
 - The example crate in this folder ([`src/lib.rs`](src/lib.rs)) has two placements to copy: `HashPlacement`, a hash of the key over the cores, and `TablePlacement`, which puts each new key on the core with the fewest keys. Its [tests](tests/routing.rs) serve both end to end.
 
 ## The `Placement` trait

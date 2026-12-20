@@ -35,6 +35,8 @@ struct Mailbox {
     state: Mutex<MailState>,
     /// The [`Inbox`] has been taken.
     taken: AtomicBool,
+    /// A server serves as this core: a [`CoreClaim`] is alive.
+    served: AtomicBool,
 }
 
 #[derive(Default)]
@@ -78,6 +80,7 @@ impl CoreGroup {
             .map(|_| Mailbox {
                 state: Mutex::new(MailState::default()),
                 taken: AtomicBool::new(false),
+                served: AtomicBool::new(false),
             })
             .collect();
         CoreGroup {
@@ -121,6 +124,37 @@ impl CoreGroup {
         })
     }
 
+    /// Claims core `id` for one server: `None` while another server holds
+    /// it. The claim ends when the returned value is dropped, and the core
+    /// can then be claimed again.
+    ///
+    /// # Panics
+    ///
+    /// If `id` is not below [`len`](Self::len).
+    pub(crate) fn claim(&self, id: CoreId) -> Option<CoreClaim> {
+        self.check(id);
+        let mailbox = &self.inner.mailboxes[id.index()];
+        if mailbox.served.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        Some(CoreClaim {
+            inner: self.inner.clone(),
+            id,
+        })
+    }
+
+    /// If a server holds core `id`'s claim now.
+    ///
+    /// # Panics
+    ///
+    /// If `id` is not below [`len`](Self::len).
+    pub(crate) fn is_claimed(&self, id: CoreId) -> bool {
+        self.check(id);
+        self.inner.mailboxes[id.index()]
+            .served
+            .load(Ordering::Acquire)
+    }
+
     /// Closes every inbox: sends fail from now on, and each inbox's
     /// [`run`](Inbox::run) returns once it has run the jobs already queued.
     #[cfg(test)]
@@ -151,6 +185,21 @@ impl fmt::Debug for CoreGroup {
         f.debug_struct("CoreGroup")
             .field("cores", &self.len())
             .finish()
+    }
+}
+
+/// One server's hold on a core of a [`CoreGroup`], from
+/// [`CoreGroup::claim`], until dropped.
+pub(crate) struct CoreClaim {
+    inner: Arc<Inner>,
+    id: CoreId,
+}
+
+impl Drop for CoreClaim {
+    fn drop(&mut self) {
+        self.inner.mailboxes[self.id.index()]
+            .served
+            .store(false, Ordering::Release);
     }
 }
 
@@ -285,6 +334,21 @@ mod tests {
         assert!(group.take_inbox(CoreId::new(1)).is_some());
         assert!(group.take_inbox(CoreId::new(1)).is_none());
         assert!(group.take_inbox(CoreId::new(0)).is_some());
+    }
+
+    #[test]
+    fn a_core_is_claimed_once_until_released() {
+        let group = CoreGroup::new(2);
+        let (zero, one) = (CoreId::new(0), CoreId::new(1));
+        assert!(!group.is_claimed(one));
+        let claim = group.claim(one).expect("a free core");
+        assert!(group.is_claimed(one));
+        assert!(group.claim(one).is_none(), "held by the first claim");
+        assert!(!group.is_claimed(zero), "other cores stay free");
+        assert!(group.clone().claim(zero).is_some());
+        drop(claim);
+        assert!(!group.is_claimed(one));
+        assert!(group.claim(one).is_some(), "free again once released");
     }
 
     #[test]

@@ -38,10 +38,11 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use crate::codec::Chunk;
 use crate::metadata::MetadataMap;
 use crate::routing::{
-    Core, CoreGroup, CoreId, Lookup, OWNER_CORE, Placement, Route, RouteKey, Router,
+    Core, CoreClaim, CoreGroup, CoreId, Lookup, OWNER_CORE, Placement, Route, RouteKey, Router,
 };
 use crate::server::stream::{ServerStream, StreamGone};
 use crate::server::trailers_only;
+use crate::transport::Error;
 use crate::{Status, rt};
 
 /// How many times one call may be handed to an owner before it fails with
@@ -197,6 +198,15 @@ impl CoreRouting {
             self.route.is_none() || self.core.is_some(),
             "Server::route_by needs Server::core: give the server the Core it serves as"
         );
+    }
+
+    /// Fails if another server serves as this server's core now: one core
+    /// has one server, which takes its hand-offs and steered connections.
+    pub(crate) fn check_free(&self) -> Result<(), Error> {
+        match &self.core {
+            Some(core) if core.core_group().is_claimed(core.id()) => Err(core_taken(core)),
+            _ => Ok(()),
+        }
     }
 
     /// Routes a new call, on the core that accepted it. `steered`: the core
@@ -356,25 +366,41 @@ impl CoreRouting {
         }
     }
 
-    /// Starts taking calls handed to this core: registers `receiver` for
-    /// this server's core, and drains the core's inbox. Stops when the
-    /// returned value is dropped.
-    pub(crate) fn serve(&self, receiver: impl Fn(Parcel) + 'static) -> Option<Serving> {
-        let core = self.core.as_ref()?;
+    /// Starts taking calls handed to this core: claims this server's core,
+    /// registers `receiver` for it, and drains the core's inbox. Stops, and
+    /// frees the core for another server, when the returned value is
+    /// dropped. Fails if another server serves as the core.
+    pub(crate) fn serve(
+        &self,
+        receiver: impl Fn(Parcel) + 'static,
+    ) -> Result<Option<Serving>, Error> {
+        let Some(core) = self.core.as_ref() else {
+            return Ok(None);
+        };
         let group = core.core_group();
+        let claim = group.claim(core.id()).ok_or_else(|| core_taken(core))?;
         let key = (group.id(), core.id());
         let receiver: Receiver = Rc::new(receiver);
         RECEIVERS.with(|r| r.borrow_mut().insert(key, receiver.clone()));
         let draining = group
             .take_inbox(core.id())
             .map(|inbox| rt::spawn(inbox.run()));
-        Some(Serving {
+        Ok(Some(Serving {
             _group: group.clone(),
             key,
             receiver,
             _draining: draining,
-        })
+            _claim: claim,
+        }))
     }
+}
+
+/// The error for a second server given a core that already has one.
+fn core_taken(core: &Core) -> Error {
+    Error::Config(format!(
+        "core {} of this group already has a server; give each server its own core",
+        core.id()
+    ))
 }
 
 /// Where a call for `key`, whose owner is `owner`, goes from core `me`.
@@ -410,6 +436,9 @@ pub(crate) struct Serving {
     receiver: Receiver,
     /// The task draining the core's inbox, if the server took it.
     _draining: Option<rt::JoinHandle<()>>,
+    /// Keeps other servers off the core; dropped last, after the receiver
+    /// is gone.
+    _claim: CoreClaim,
 }
 
 impl Drop for Serving {
@@ -685,6 +714,30 @@ mod tests {
         assert_send::<Parcel>();
         assert_send::<crate::server::http2::H2ServerStream>();
         assert_send::<CallEnded>();
+    }
+
+    /// A server that took its core between `check_free` and `serve` (on
+    /// another thread) fails the later one in `serve` itself.
+    #[test]
+    fn serve_fails_on_a_core_claimed_since_the_check() {
+        let core = Core::group(2).nth(1).unwrap();
+        let mut routing = CoreRouting::default();
+        assert!(routing.check_free().is_ok(), "no core, nothing to claim");
+        assert!(matches!(routing.serve(|_| {}), Ok(None)));
+        routing.set_core(&core);
+        assert!(routing.check_free().is_ok());
+        let held = core.core_group().claim(core.id()).unwrap();
+        for result in [routing.check_free(), routing.serve(|_| {}).map(drop)] {
+            match result {
+                Err(Error::Config(message)) => assert_eq!(
+                    message,
+                    "core 1 of this group already has a server; give each server its own core"
+                ),
+                other => panic!("expected Error::Config, got {other:?}"),
+            }
+        }
+        drop(held);
+        assert!(routing.check_free().is_ok());
     }
 
     #[test]
