@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
-    BuildContext, EndpointId, EndpointState, LbConfig, LoadBalancer, Output, PickArgs, PickResult,
-    Picked, PickerUpdate, Registry, SubchannelState, Update,
+    BuildContext, EndpointId, EndpointState, LbConfig, LoadBalancer, LoadReport, Output, PickArgs,
+    PickResult, Picked, PickerUpdate, Registry, SubchannelState, Update,
 };
 use grpc_compio::metadata::MetadataMap;
 
@@ -27,6 +27,8 @@ pub(crate) struct Harness {
     lb: Box<dyn LoadBalancer>,
     last: Option<PickerUpdate>,
     connects: Vec<EndpointId>,
+    /// How many states the policy has published.
+    pub(crate) publishes: usize,
     pub(crate) now: Instant,
     pub(crate) loads: Rc<LoadStore>,
 }
@@ -54,6 +56,7 @@ impl Harness {
             lb,
             last: None,
             connects: Vec::new(),
+            publishes: 0,
             now: Instant::now(),
             loads,
         }
@@ -70,6 +73,7 @@ impl Harness {
     fn drain(&mut self, mut out: Output) {
         self.connects.append(&mut out.connect);
         if let Some(s) = out.state.take() {
+            self.publishes += 1;
             self.last = Some(s);
         }
     }
@@ -86,6 +90,59 @@ impl Harness {
         );
         self.drain(out);
         r
+    }
+
+    /// A resolver error instead of endpoints.
+    pub(crate) fn update_error(&mut self, status: Status) -> Result<(), Status> {
+        let mut out = Output::default();
+        let r = self.lb.update(
+            Update {
+                endpoints: Err(status),
+                config: self.config.clone(),
+            },
+            self.now,
+            &mut out,
+        );
+        self.drain(out);
+        r
+    }
+
+    /// Passes an ORCA load report for endpoint `id`.
+    pub(crate) fn load_report(&mut self, id: EndpointId, report: &LoadReport) {
+        let mut out = Output::default();
+        self.lb.load_report(id, report, self.now, &mut out);
+        self.drain(out);
+    }
+
+    /// Asks the policy to exit idle.
+    pub(crate) fn exit_idle(&mut self) {
+        let mut out = Output::default();
+        self.lb.exit_idle(self.now, &mut out);
+        self.drain(out);
+    }
+
+    /// When the policy next wants its timer.
+    pub(crate) fn poll_timeout(&self) -> Option<Instant> {
+        self.lb.poll_timeout()
+    }
+
+    /// Moves the clock to `now` and runs the policy's timer.
+    pub(crate) fn timer_at(&mut self, now: Instant) {
+        self.now = now;
+        let mut out = Output::default();
+        self.lb.timer(now, &mut out);
+        self.drain(out);
+    }
+
+    /// The endpoints the policy asked to connect, in order, since the
+    /// last call.
+    pub(crate) fn take_connects(&mut self) -> Vec<EndpointId> {
+        std::mem::take(&mut self.connects)
+    }
+
+    /// Reports endpoint `id` idle (its connection closed).
+    pub(crate) fn idle(&mut self, ids: impl IntoIterator<Item = EndpointId>) {
+        self.set(ids, SubchannelState::Idle);
     }
 
     pub(crate) fn reconfigure(

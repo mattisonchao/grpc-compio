@@ -399,4 +399,74 @@ mod tests {
         );
         assert!(e[0].0.ends_with("overrideHostStatus"), "{e:?}");
     }
+
+    /// An `overrideHostStatus` that is not an array is rejected.
+    #[test]
+    fn rejects_statuses_that_are_not_an_array() {
+        let e = Harness::config_errors(
+            r#"[{"xds_override_host_experimental": {"overrideHostStatus": "HEALTHY",
+                "childPolicy": [{"round_robin": {}}]}}]"#,
+        );
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].0.ends_with("overrideHostStatus"), "{e:?}");
+        assert_eq!(e[0].1, "must be an array");
+    }
+
+    /// An endpoint's health, made with its public constructor, reads back.
+    #[test]
+    fn endpoint_health_reads_back() {
+        for s in [
+            HealthStatus::Unknown,
+            HealthStatus::Healthy,
+            HealthStatus::Draining,
+        ] {
+            assert_eq!(EndpointHealth::new(s).status(), s);
+        }
+    }
+
+    /// An endpoint state before the first update publishes nothing: there
+    /// is no child picker to wrap yet.
+    #[test]
+    fn nothing_is_published_before_the_child_publishes() {
+        let mut h = Harness::new(CONFIG);
+        h.ready([1]);
+        assert_eq!(h.publishes, 0);
+    }
+
+    /// A resolver error keeps the endpoints and their sessions.
+    #[test]
+    fn a_resolver_error_keeps_sessions() {
+        let mut h = Harness::new(CONFIG);
+        h.update(vec![
+            ep(1, HealthStatus::Healthy),
+            ep(2, HealthStatus::Healthy),
+        ])
+        .unwrap();
+        h.ready([1, 2]);
+        let _ = h.update_error(Status::unavailable("resolver down"));
+        assert!(matches!(h.state(), S::Ready));
+        assert_eq!(pick_for_host(&h, Some("10.0.0.2:1")), Some(2));
+    }
+
+    /// Load reports, exiting idle and timers republish the wrapped picker,
+    /// so sessions follow whatever the child did.
+    #[test]
+    fn child_events_republish() {
+        let mut h = Harness::new(CONFIG);
+        h.update(vec![
+            ep(1, HealthStatus::Healthy),
+            ep(2, HealthStatus::Healthy),
+        ])
+        .unwrap();
+        h.ready([1, 2]);
+        let n = h.publishes;
+        h.load_report(1, &grpc_compio::client::lb::LoadReport::default());
+        assert_eq!(h.publishes, n + 1);
+        h.exit_idle();
+        assert_eq!(h.publishes, n + 2);
+        let now = h.now;
+        h.timer_at(now);
+        assert_eq!(h.publishes, n + 3);
+        assert_eq!(pick_for_host(&h, Some("10.0.0.1:1")), Some(1));
+    }
 }

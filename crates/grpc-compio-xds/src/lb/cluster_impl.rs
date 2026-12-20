@@ -765,4 +765,140 @@ mod more_tests {
         h.ready([3]);
         assert_eq!(ready(&h).locality(), None);
     }
+
+    /// Config fields of the wrong JSON type are rejected, each by name.
+    #[test]
+    fn rejects_fields_of_the_wrong_type() {
+        for (extra, field, want) in [
+            (
+                r#""edsServiceName": 1,"#,
+                "edsServiceName",
+                "must be a string",
+            ),
+            (
+                r#""dropCategories": {},"#,
+                "dropCategories",
+                "must be an array",
+            ),
+        ] {
+            let e = Harness::config_errors(&format!(
+                r#"[{{"xds_cluster_impl_experimental": {{"cluster": "c", {extra}
+                    "childPolicy": [{{"round_robin": {{}}}}]}}}}]"#
+            ));
+            assert_eq!(e.len(), 1, "{extra}: {e:?}");
+            assert!(e[0].0.ends_with(field), "{extra}: {e:?}");
+            assert_eq!(e[0].1, want, "{extra}");
+        }
+    }
+
+    /// Circuit breaking without load reporting drops the call but counts
+    /// nothing.
+    #[test]
+    fn circuit_breaking_without_load_reporting_counts_nothing() {
+        let mut h = Harness::new(
+            r#"[{"xds_cluster_impl_experimental": {"cluster": "c", "maxConcurrentRequests": 1,
+                "childPolicy": [{"round_robin": {}}]}}]"#,
+        );
+        h.update(vec![in_locality(1)]).unwrap();
+        h.ready([1]);
+        let p = ready(&h);
+        match pick(&h) {
+            PickResult::Fail(s) => assert!(s.message().contains("its limit"), "{s:?}"),
+            other => panic!("{other:?}"),
+        }
+        drop(p);
+        assert!(h.loads.take().is_empty());
+    }
+
+    /// A resolver error keeps the endpoints, their localities and the
+    /// load counted for them.
+    #[test]
+    fn a_resolver_error_keeps_the_endpoints() {
+        let mut h = Harness::new(&config(10));
+        h.update(vec![in_locality(1)]).unwrap();
+        h.ready([1]);
+        let _ = h.update_error(Status::unavailable("resolver down"));
+        let p = ready(&h);
+        assert_eq!(p.endpoint, 1);
+        p.tracker.finish(true);
+        assert_eq!(h.loads.take()[0].localities["l"].succeeded, 1);
+    }
+
+    /// When the child publishes nothing, neither does cluster_impl.
+    #[test]
+    fn nothing_is_published_when_the_child_publishes_nothing() {
+        let mut h = Harness::new(&config(10));
+        h.update(vec![in_locality(1)]).unwrap();
+        h.ready([1]);
+        let n = h.publishes;
+        h.ready([9]);
+        assert_eq!(h.publishes, n);
+    }
+
+    /// Exiting idle reaches the child: an idle pick_first connects again,
+    /// and its picker is wrapped.
+    #[test]
+    fn exit_idle_reaches_the_child() {
+        let mut h = Harness::new(
+            r#"[{"xds_cluster_impl_experimental": {"cluster": "c",
+                "childPolicy": [{"pick_first": {}}]}}]"#,
+        );
+        h.update(vec![in_locality(1)]).unwrap();
+        h.ready([1]);
+        h.idle([1]);
+        assert!(matches!(h.state(), S::Idle), "{:?}", h.state());
+        h.take_connects();
+        h.exit_idle();
+        assert!(matches!(h.state(), S::Connecting), "{:?}", h.state());
+        assert_eq!(h.take_connects(), [1]);
+    }
+
+    /// What the child publishes on a load report is wrapped: the
+    /// cluster's drops still apply.
+    #[test]
+    fn load_reports_republish_wrapped() {
+        let mut h = Harness::new(
+            r#"[{"xds_cluster_impl_experimental": {"cluster": "c",
+                "dropCategories": [{"category": "all", "requestsPerMillion": 1000000}],
+                "childPolicy": [{"xds_override_host_experimental": {
+                    "childPolicy": [{"round_robin": {}}]}}]}}]"#,
+        );
+        h.update(vec![in_locality(1)]).unwrap();
+        h.ready([1]);
+        let dropped =
+            |h: &Harness| matches!(pick(h), PickResult::Fail(s) if s.message().ends_with(": all"));
+        let n = h.publishes;
+        h.load_report(1, &LoadReport::default());
+        assert_eq!(h.publishes, n + 1);
+        assert!(dropped(&h));
+    }
+
+    /// The child's timers run through cluster_impl, and what they publish
+    /// is wrapped: a priority failing over names the picked locality.
+    #[test]
+    fn child_timers_run_and_publish_wrapped() {
+        let mut h = Harness::new(
+            r#"[{"xds_cluster_impl_experimental": {"cluster": "c",
+                "childPolicy": [{"priority_experimental": {
+                    "children": {
+                        "p0": {"config": [{"round_robin": {}}]},
+                        "p1": {"config": [{"round_robin": {}}]}},
+                    "priorities": ["p0", "p1"]}}]}}]"#,
+        );
+        let under = |id, p: &str| {
+            let mut e = endpoint_under(id, &[p]);
+            e.attributes = Attributes::new().with(Locality::new(
+                r#"{"region":"r","zone":"z","subZone":""}"#,
+                1,
+            ));
+            e
+        };
+        h.update(vec![under(1, "p0"), under(2, "p1")]).unwrap();
+        let at = h.poll_timeout().expect("a failover timer");
+        h.timer_at(at);
+        h.ready([2]);
+        let p = ready(&h);
+        assert_eq!(p.endpoint, 2);
+        assert_eq!(p.locality(), Some("{region=r, zone=z, sub_zone=}"));
+    }
 }
