@@ -4,6 +4,8 @@
 //! core. On compio only: its cores are OS threads, which compio-sim doesn't
 //! simulate.
 
+#![cfg(not(compio_sim))]
+
 use crate::certs;
 use crate::common::placements::{HashPlacement, shard_router};
 
