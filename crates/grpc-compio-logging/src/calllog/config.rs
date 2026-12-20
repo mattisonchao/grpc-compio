@@ -186,6 +186,7 @@ impl fmt::Display for MethodPattern {
 /// with up to `max_metadata_bytes` of metadata and `max_message_bytes` of
 /// each message, or, with `exclude`, log nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Rule {
     /// The methods the rule applies to.
     pub methods: Vec<MethodPattern>,
@@ -275,6 +276,7 @@ impl Rule {
 /// assert!(!server.events.contains(EventKind::ClientMessage));
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Config {
     /// Rules for the calls a client makes.
     pub client: Vec<Rule>,
@@ -284,6 +286,8 @@ pub struct Config {
 
 /// Why a call log configuration is not valid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+#[must_use]
 pub enum ConfigError {
     /// The JSON doesn't parse, or a field has the wrong type.
     #[error("invalid call log configuration: {0}")]

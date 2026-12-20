@@ -107,6 +107,7 @@ impl Sink for FileSink {
 /// Why [`read_entries`] failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
+#[must_use]
 pub enum ReadError {
     /// The data ends in the middle of an entry.
     #[error("the binary log ends in the middle of an entry")]

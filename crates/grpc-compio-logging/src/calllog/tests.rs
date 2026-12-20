@@ -23,7 +23,7 @@ fn dates() {
     assert_eq!(rfc3339(t), "1970-01-01T00:00:01.000000005Z");
 }
 
-fn memory() -> (Rc<RefCell<Vec<LogEntry>>>, impl LogSink) {
+fn memory() -> (Rc<RefCell<Vec<LogEntry>>>, impl Sink) {
     let entries = Rc::new(RefCell::new(Vec::new()));
     let sink = {
         let entries = entries.clone();

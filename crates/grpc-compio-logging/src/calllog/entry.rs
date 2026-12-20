@@ -7,7 +7,7 @@ use grpc_compio::Code;
 use serde_json::{Map, Value, json};
 
 use super::config::EventKind;
-use super::{LogSink, Logger, code_name, rfc3339};
+use super::{Logger, Sink, code_name, rfc3339};
 
 /// One logged event of a call.
 #[derive(Debug, Clone, PartialEq)]
@@ -137,7 +137,7 @@ impl Payload {
     }
 }
 
-impl<F: Fn(LogEntry) + 'static> LogSink for F {
+impl<F: Fn(LogEntry) + 'static> Sink for F {
     fn log(&self, entry: LogEntry) {
         self(entry);
     }

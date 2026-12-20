@@ -5,7 +5,7 @@
 //!   `GRPC_BINARY_LOG_FILTER` syntax and written to a [`binarylog::Sink`].
 //! - [`calllog`]: structured call logs as gRPC observability logging has
 //!   them: rules pick the methods, the events and how much of each payload
-//!   to keep, and each entry goes to a [`calllog::LogSink`] (with a JSON
+//!   to keep, and each entry goes to a [`calllog::Sink`] (with a JSON
 //!   form).
 //!
 //! Both see calls on both sides: as a server's observer

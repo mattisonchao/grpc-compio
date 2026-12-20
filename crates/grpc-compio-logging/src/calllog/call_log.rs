@@ -7,11 +7,11 @@ use grpc_compio::service::{CallInfo, CallObserver};
 use grpc_compio::{Code, Status};
 
 use super::config::{Config, EventKind, Events};
-use super::{LogEntry, LogSink, Logger, Payload};
+use super::{LogEntry, Logger, Payload, Sink};
 use crate::capture::{self, CallRecord, Event, LogSpan, LoggedChannel, Recorder, Side};
 
 /// A call log: logs the calls and events its [`Config`] picks into its
-/// [`LogSink`].
+/// [`Sink`].
 ///
 /// Use it as a server's observer for the calls the server serves, and
 /// wrap channels with [`channel`](CallLog::channel) for the calls made on
@@ -23,7 +23,7 @@ pub struct CallLog {
 
 pub(super) struct Inner {
     config: Config,
-    sink: Rc<dyn LogSink>,
+    sink: Rc<dyn Sink>,
 }
 
 impl fmt::Debug for CallLog {
@@ -36,7 +36,7 @@ impl fmt::Debug for CallLog {
 
 impl CallLog {
     /// A log of the calls `config` picks, handed to `sink`.
-    pub fn new(config: Config, sink: impl LogSink) -> Self {
+    pub fn new(config: Config, sink: impl Sink) -> Self {
         CallLog {
             inner: Rc::new(Inner {
                 config,
@@ -90,7 +90,7 @@ impl Recorder for Inner {
 
 /// One logged call.
 pub(super) struct Call {
-    sink: Rc<dyn LogSink>,
+    sink: Rc<dyn Sink>,
     id: u64,
     sequence: std::cell::Cell<u64>,
     logger: Logger,

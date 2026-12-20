@@ -17,6 +17,7 @@ pub const FILTER_ENV: &str = "GRPC_BINARY_LOG_FILTER";
 /// way: a limit of 0 logs no metadata or message bytes, but still logs the
 /// event and the message's length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Limits {
     /// The most metadata bytes logged per entry.
     pub header_bytes: usize,
@@ -25,6 +26,15 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// Keeps up to `header_bytes` metadata bytes and `message_bytes`
+    /// message bytes per entry.
+    pub const fn new(header_bytes: usize, message_bytes: usize) -> Self {
+        Limits {
+            header_bytes,
+            message_bytes,
+        }
+    }
+
     /// Everything: headers and messages in full.
     pub const FULL: Limits = Limits {
         header_bytes: usize::MAX,
@@ -65,7 +75,7 @@ impl Default for Limits {
 /// assert_eq!(filter.limits("/pkg.Echo/Secret"), None);
 /// assert_eq!(
 ///     filter.limits("/other.Svc/Call"),
-///     Some(Limits { header_bytes: 256, message_bytes: 256 })
+///     Some(Limits::new(256, 256))
 /// );
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -78,6 +88,8 @@ pub struct Filter {
 
 /// Why a filter does not parse.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+#[must_use]
 pub enum FilterError {
     /// A pattern is not `*`, `service/*`, `service/method` or
     /// `-service/method`, or its limits are not one of the forms allowed.

@@ -1,6 +1,6 @@
 //! Call logs (gRPC observability logging): a structured entry for each
 //! chosen event of each chosen call, with its payload truncated as the
-//! [`Config`] says, handed to a [`LogSink`].
+//! [`Config`] says, handed to a [`Sink`].
 //!
 //! ```
 //! use std::cell::RefCell;
@@ -43,7 +43,7 @@ pub use self::logger::Logger;
 ///
 /// `log` runs inline with the call, on its core: a sink should be quick
 /// (buffer, or hand off). Any `Fn(LogEntry)` is a sink.
-pub trait LogSink: 'static {
+pub trait Sink: 'static {
     /// Takes one entry.
     fn log(&self, entry: LogEntry);
 }
