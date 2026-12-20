@@ -127,6 +127,27 @@ acceptor.hand_over(Accepted::new(pipe).with_remote_addr(peer))?; // any stream
 
 The [`custom-transport`](src/custom.rs) example runs a server and a client over in-memory pipes: `cargo run -p skill-transports --bin custom-transport`.
 
+## Transport security other than TLS
+
+A handshaker secures each connection in place of TLS, where TLS would run: after dialing (and any proxy tunnel) within the connect timeout, and on servers after the connection gate within `handshake_timeout`. `ClientHandshaker` and `ServerHandshaker` (in `grpc_compio::transport`) take the new stream and return a `Handshaken`: the stream HTTP/2 runs on, plus values every request on the connection carries in its extensions. Their `AUTH_INFO` is what handlers see in `Request::auth_info` and what call credentials go by. A handshaker and TLS on one endpoint or server is `Error::Config`; HTTP/3 doesn't run over a handshaker.
+
+ALTS, Google Cloud's transport security between workloads, is one, in the `grpc-compio-alts` crate:
+
+```rust
+use grpc_compio_alts::{AltsClient, AltsContext, AltsServer};
+
+let alts = AltsClient::new().target_service_account("backend@my-project.iam.gserviceaccount.com");
+let channel = Endpoint::from_static("http://backend.internal:50051")
+    .handshaker_with(move || alts.clone())?
+    .connect_lazy();
+
+let server = Server::builder().handshaker_with(AltsServer::new)?;
+// In a handler: who called.
+let caller = AltsContext::from_request(&request).map(AltsContext::peer_service_account);
+```
+
+Off Google Cloud, ALTS needs a handshaker service named with `handshaker_service_address`, as in gRPC C++.
+
 ## HTTP/3 over QUIC
 
 HTTP/3 (gRFC G2) is supported with the opt-in `http3` feature, which also turns on `tls`.

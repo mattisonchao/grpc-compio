@@ -4,7 +4,7 @@
 #   scripts/interop/alts.sh build [--interop]  # build the image (see below)
 #   scripts/interop/alts.sh check              # our handshake vs C++'s fake handshaker
 #   scripts/interop/alts.sh cpp-pair           # C++ client vs C++ server over ALTS (checks the setup)
-#   scripts/interop/alts.sh full               # C++ client/server vs ours over ALTS (not ready yet)
+#   scripts/interop/alts.sh full               # C++ client/server vs ours over ALTS
 #
 # gRPC C++ ships a fake ALTS handshaker server in its test tree
 # (//test/core/tsi/alts/fake_handshaker:fake_handshaker_server, flags
@@ -115,7 +115,7 @@ alts_container() {
   shift
   local product="${INTEROP_CACHE}/alts-product-name"
   echo "Google Compute Engine" > "${product}"
-  docker run --rm --init --name "${name}" --network "${NETWORK}" \
+  docker run --rm --init --name "${name}" --network "${ALTS_CONTAINER_NETWORK:-${NETWORK}}" \
     -v "${product}:/sys/class/dmi/id/product_name:ro" \
     --add-host metadata.google.internal:::1 --add-host metadata.google.internal.:::1 \
     "${flags[@]}" "${IMAGE}" bash -c \
@@ -143,22 +143,16 @@ cpp_pair() {
   return "${status}"
 }
 
-# What is left before grpc-compio speaks ALTS to C++'s interop binaries:
-# the record protocol (frames sealed with AES-128-GCM), the core's
-# transport security hook (Endpoint/Server handshaker_with), and an
-# --use_alts flag with a handshaker address on interop/compio's client and
-# server. Once they exist, `full` runs, in both directions:
+# grpc-compio's interop binaries against C++'s over ALTS, in both
+# directions:
 #   - our interop_server --use_alts --alts_handshaker_service_address=[::1]:PORT
 #     (C++'s fake handshaker from start_handshaker) on the host, and C++'s
-#     interop_client in alts_container dialing it through host-gateway;
+#     interop_client in alts_container (on the host network) dialing it;
 #   - C++'s interop_server in alts_container, and our interop_client with
 #     --use_alts and the handshaker address dialing it.
 # The C++ side checks no target identity, so the fake's fixed identities are
 # accepted; ours must not be given target service accounts.
 full() {
-  if [[ "${ALTS_FULL:-0}" != "1" ]]; then
-    die "grpc-compio's interop binaries can't use ALTS yet (record protocol, core handshaker hook and --use_alts pending); see the comment above full() in $0"
-  fi
   docker network create "${NETWORK}" >/dev/null 2>&1 || true
   start_handshaker
   trap 'stop_handshaker; docker rm -f grpc-compio-alts-server >/dev/null 2>&1 || true' EXIT
@@ -168,8 +162,10 @@ full() {
   local server=$!
   sleep 1
   for case in empty_unary large_unary ping_pong; do
-    alts_container grpc-compio-alts-client server@alts.test --add-host host.docker.internal:host-gateway -- \
-      interop_client --use_alts --server_host=host.docker.internal --server_port="${port}" \
+    # On the host network: host firewalls (NixOS's) drop what the docker
+    # bridge sends to the host's ports.
+    ALTS_CONTAINER_NETWORK=host alts_container grpc-compio-alts-client server@alts.test -- \
+      interop_client --use_alts --server_host=localhost --server_port="${port}" \
       --test_case="${case}" || status=1
   done
   kill "${server}"

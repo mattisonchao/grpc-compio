@@ -1,0 +1,522 @@
+pub mod grpc_compio_alts
+pub mod grpc_compio_alts::pb
+pub mod grpc_compio_alts::pb::handshaker_req
+pub enum grpc_compio_alts::pb::handshaker_req::ReqOneof
+pub grpc_compio_alts::pb::handshaker_req::ReqOneof::ClientStart(grpc_compio_alts::pb::StartClientHandshakeReq)
+pub grpc_compio_alts::pb::handshaker_req::ReqOneof::Next(grpc_compio_alts::pb::NextHandshakeMessageReq)
+pub grpc_compio_alts::pb::handshaker_req::ReqOneof::ServerStart(grpc_compio_alts::pb::StartServerHandshakeReq)
+impl grpc_compio_alts::pb::handshaker_req::ReqOneof
+pub fn grpc_compio_alts::pb::handshaker_req::ReqOneof::encode(&self, &mut impl bytes::buf::buf_mut::BufMut)
+pub fn grpc_compio_alts::pb::handshaker_req::ReqOneof::encoded_len(&self) -> usize
+pub fn grpc_compio_alts::pb::handshaker_req::ReqOneof::merge(&mut core::option::Option<grpc_compio_alts::pb::handshaker_req::ReqOneof>, u32, prost::encoding::wire_type::WireType, &mut impl bytes::buf::buf_impl::Buf, prost::encoding::DecodeContext) -> core::result::Result<(), prost::error::DecodeError>
+impl core::clone::Clone for grpc_compio_alts::pb::handshaker_req::ReqOneof
+pub fn grpc_compio_alts::pb::handshaker_req::ReqOneof::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_alts::pb::handshaker_req::ReqOneof
+pub fn grpc_compio_alts::pb::handshaker_req::ReqOneof::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_alts::pb::handshaker_req::ReqOneof
+pub fn grpc_compio_alts::pb::handshaker_req::ReqOneof::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::handshaker_req::ReqOneof
+pub mod grpc_compio_alts::pb::handshaker_service_client
+pub struct grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>
+impl grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<grpc_compio::client::handle::Channel>
+pub async fn grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<grpc_compio::client::handle::Channel>::connect<D>(D) -> core::result::Result<Self, grpc_compio::transport::error::Error> where D: core::convert::TryInto<grpc_compio::client::endpoint::Endpoint, Error = grpc_compio::transport::error::Error>
+impl<T: grpc_compio::client::GrpcService> grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>
+pub fn grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub async fn grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>::do_handshake(&self, impl grpc_compio::request::IntoStreamingRequest<Messagecore::convert::Into<grpc_compio::codec::write::Outgoing<grpc_compio_alts::pb::HandshakerReq>>>) -> core::result::Result<grpc_compio::response::Response<grpc_compio::codec::streaming::Streaming<grpc_compio_alts::pb::HandshakerResp>>, grpc_compio::status::Status>
+pub fn grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>::new(T) -> Self
+pub fn grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>::with_interceptor<F>(T, F) -> grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<grpc_compio::service::intercepted::InterceptedService<T, F>> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::clone::Clone> core::clone::Clone for grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>
+pub fn grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>::clone(&self) -> Self
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>
+pub fn grpc_compio_alts::pb::handshaker_service_client::HandshakerServiceClient<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub mod grpc_compio_alts::pb::handshaker_service_server
+pub struct grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>
+impl<T> grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>
+pub fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::accept_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::from_rc(alloc::rcs::rc::Rc<T>) -> Self
+pub fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::max_decoding_message_size(self, usize) -> Self
+pub fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::max_encoding_message_size(self, usize) -> Self
+pub fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::new(T) -> Self
+pub fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::send_compressed(self, grpc_compio::codec::compression::CompressionEncoding) -> Self
+pub fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::with_interceptor<F>(T, F) -> grpc_compio::service::intercepted::InterceptedService<Self, F> where F: grpc_compio::service::interceptor::Interceptor
+impl<T: core::fmt::Debug> core::fmt::Debug for grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>
+pub fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: grpc_compio_alts::pb::handshaker_service_server::HandshakerService> grpc_compio::server::Service for grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>
+pub async fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::call(&self, grpc_compio::server::service_call::Call) -> grpc_compio::status::Status
+pub fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
+impl<T> core::clone::Clone for grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>
+pub fn grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::clone(&self) -> Self
+impl<T> grpc_compio::server::NamedService for grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>
+pub const grpc_compio_alts::pb::handshaker_service_server::HandshakerServiceServer<T>::NAME: &'static str
+pub const grpc_compio_alts::pb::handshaker_service_server::SERVICE_NAME: &str
+pub trait grpc_compio_alts::pb::handshaker_service_server::HandshakerService: 'static
+pub type grpc_compio_alts::pb::handshaker_service_server::HandshakerService::DoHandshakeStream: futures_core::stream::Stream<Itemgrpc_compio::codec::write::ResponseItem<grpc_compio_alts::pb::HandshakerResp>> + 'static
+pub async fn grpc_compio_alts::pb::handshaker_service_server::HandshakerService::do_handshake(&self, grpc_compio::request::Request<grpc_compio::codec::streaming::Streaming<grpc_compio_alts::pb::HandshakerReq>>) -> core::result::Result<grpc_compio::response::Response<Self::DoHandshakeStream>, grpc_compio::status::Status>
+pub mod grpc_compio_alts::pb::identity
+pub enum grpc_compio_alts::pb::identity::IdentityOneof
+pub grpc_compio_alts::pb::identity::IdentityOneof::Hostname(alloc::string::String)
+pub grpc_compio_alts::pb::identity::IdentityOneof::ServiceAccount(alloc::string::String)
+impl grpc_compio_alts::pb::identity::IdentityOneof
+pub fn grpc_compio_alts::pb::identity::IdentityOneof::encode(&self, &mut impl bytes::buf::buf_mut::BufMut)
+pub fn grpc_compio_alts::pb::identity::IdentityOneof::encoded_len(&self) -> usize
+pub fn grpc_compio_alts::pb::identity::IdentityOneof::merge(&mut core::option::Option<grpc_compio_alts::pb::identity::IdentityOneof>, u32, prost::encoding::wire_type::WireType, &mut impl bytes::buf::buf_impl::Buf, prost::encoding::DecodeContext) -> core::result::Result<(), prost::error::DecodeError>
+impl core::clone::Clone for grpc_compio_alts::pb::identity::IdentityOneof
+pub fn grpc_compio_alts::pb::identity::IdentityOneof::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::identity::IdentityOneof
+impl core::cmp::PartialEq for grpc_compio_alts::pb::identity::IdentityOneof
+pub fn grpc_compio_alts::pb::identity::IdentityOneof::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_alts::pb::identity::IdentityOneof
+pub fn grpc_compio_alts::pb::identity::IdentityOneof::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::identity::IdentityOneof
+pub fn grpc_compio_alts::pb::identity::IdentityOneof::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::identity::IdentityOneof
+pub mod grpc_compio_alts::pb::rpc_protocol_versions
+pub struct grpc_compio_alts::pb::rpc_protocol_versions::Version
+pub grpc_compio_alts::pb::rpc_protocol_versions::Version::major: u32
+pub grpc_compio_alts::pb::rpc_protocol_versions::Version::minor: u32
+impl core::clone::Clone for grpc_compio_alts::pb::rpc_protocol_versions::Version
+pub fn grpc_compio_alts::pb::rpc_protocol_versions::Version::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::rpc_protocol_versions::Version
+impl core::cmp::PartialEq for grpc_compio_alts::pb::rpc_protocol_versions::Version
+pub fn grpc_compio_alts::pb::rpc_protocol_versions::Version::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::rpc_protocol_versions::Version
+pub fn grpc_compio_alts::pb::rpc_protocol_versions::Version::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::rpc_protocol_versions::Version
+pub fn grpc_compio_alts::pb::rpc_protocol_versions::Version::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::rpc_protocol_versions::Version
+pub fn grpc_compio_alts::pb::rpc_protocol_versions::Version::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_alts::pb::rpc_protocol_versions::Version
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::rpc_protocol_versions::Version
+impl prost::message::Message for grpc_compio_alts::pb::rpc_protocol_versions::Version
+pub fn grpc_compio_alts::pb::rpc_protocol_versions::Version::clear(&mut self)
+pub fn grpc_compio_alts::pb::rpc_protocol_versions::Version::encoded_len(&self) -> usize
+#[repr(i32)] pub enum grpc_compio_alts::pb::HandshakeProtocol
+pub grpc_compio_alts::pb::HandshakeProtocol::Alts = 2
+pub grpc_compio_alts::pb::HandshakeProtocol::Tls = 1
+pub grpc_compio_alts::pb::HandshakeProtocol::Unspecified = 0
+impl grpc_compio_alts::pb::HandshakeProtocol
+pub fn grpc_compio_alts::pb::HandshakeProtocol::as_str_name(&self) -> &'static str
+pub fn grpc_compio_alts::pb::HandshakeProtocol::from_str_name(&str) -> core::option::Option<Self>
+impl grpc_compio_alts::pb::HandshakeProtocol
+pub fn grpc_compio_alts::pb::HandshakeProtocol::from_i32(i32) -> core::option::Option<grpc_compio_alts::pb::HandshakeProtocol>
+pub const fn grpc_compio_alts::pb::HandshakeProtocol::is_valid(i32) -> bool
+impl core::clone::Clone for grpc_compio_alts::pb::HandshakeProtocol
+pub fn grpc_compio_alts::pb::HandshakeProtocol::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::HandshakeProtocol
+impl core::cmp::Ord for grpc_compio_alts::pb::HandshakeProtocol
+pub fn grpc_compio_alts::pb::HandshakeProtocol::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio_alts::pb::HandshakeProtocol
+pub fn grpc_compio_alts::pb::HandshakeProtocol::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio_alts::pb::HandshakeProtocol
+pub fn grpc_compio_alts::pb::HandshakeProtocol::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<grpc_compio_alts::pb::HandshakeProtocol> for i32
+pub fn i32::from(grpc_compio_alts::pb::HandshakeProtocol) -> i32
+impl core::convert::TryFrom<i32> for grpc_compio_alts::pb::HandshakeProtocol
+pub type grpc_compio_alts::pb::HandshakeProtocol::Error = prost::error::UnknownEnumValue
+pub fn grpc_compio_alts::pb::HandshakeProtocol::try_from(i32) -> core::result::Result<grpc_compio_alts::pb::HandshakeProtocol, prost::error::UnknownEnumValue>
+impl core::default::Default for grpc_compio_alts::pb::HandshakeProtocol
+pub fn grpc_compio_alts::pb::HandshakeProtocol::default() -> grpc_compio_alts::pb::HandshakeProtocol
+impl core::fmt::Debug for grpc_compio_alts::pb::HandshakeProtocol
+pub fn grpc_compio_alts::pb::HandshakeProtocol::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::HandshakeProtocol
+pub fn grpc_compio_alts::pb::HandshakeProtocol::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_alts::pb::HandshakeProtocol
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::HandshakeProtocol
+#[repr(i32)] pub enum grpc_compio_alts::pb::NetworkProtocol
+pub grpc_compio_alts::pb::NetworkProtocol::Tcp = 1
+pub grpc_compio_alts::pb::NetworkProtocol::Udp = 2
+pub grpc_compio_alts::pb::NetworkProtocol::Unspecified = 0
+impl grpc_compio_alts::pb::NetworkProtocol
+pub fn grpc_compio_alts::pb::NetworkProtocol::as_str_name(&self) -> &'static str
+pub fn grpc_compio_alts::pb::NetworkProtocol::from_str_name(&str) -> core::option::Option<Self>
+impl grpc_compio_alts::pb::NetworkProtocol
+pub fn grpc_compio_alts::pb::NetworkProtocol::from_i32(i32) -> core::option::Option<grpc_compio_alts::pb::NetworkProtocol>
+pub const fn grpc_compio_alts::pb::NetworkProtocol::is_valid(i32) -> bool
+impl core::clone::Clone for grpc_compio_alts::pb::NetworkProtocol
+pub fn grpc_compio_alts::pb::NetworkProtocol::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::NetworkProtocol
+impl core::cmp::Ord for grpc_compio_alts::pb::NetworkProtocol
+pub fn grpc_compio_alts::pb::NetworkProtocol::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio_alts::pb::NetworkProtocol
+pub fn grpc_compio_alts::pb::NetworkProtocol::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio_alts::pb::NetworkProtocol
+pub fn grpc_compio_alts::pb::NetworkProtocol::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<grpc_compio_alts::pb::NetworkProtocol> for i32
+pub fn i32::from(grpc_compio_alts::pb::NetworkProtocol) -> i32
+impl core::convert::TryFrom<i32> for grpc_compio_alts::pb::NetworkProtocol
+pub type grpc_compio_alts::pb::NetworkProtocol::Error = prost::error::UnknownEnumValue
+pub fn grpc_compio_alts::pb::NetworkProtocol::try_from(i32) -> core::result::Result<grpc_compio_alts::pb::NetworkProtocol, prost::error::UnknownEnumValue>
+impl core::default::Default for grpc_compio_alts::pb::NetworkProtocol
+pub fn grpc_compio_alts::pb::NetworkProtocol::default() -> grpc_compio_alts::pb::NetworkProtocol
+impl core::fmt::Debug for grpc_compio_alts::pb::NetworkProtocol
+pub fn grpc_compio_alts::pb::NetworkProtocol::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::NetworkProtocol
+pub fn grpc_compio_alts::pb::NetworkProtocol::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_alts::pb::NetworkProtocol
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::NetworkProtocol
+#[repr(i32)] pub enum grpc_compio_alts::pb::SecurityLevel
+pub grpc_compio_alts::pb::SecurityLevel::IntegrityAndPrivacy = 2
+pub grpc_compio_alts::pb::SecurityLevel::IntegrityOnly = 1
+pub grpc_compio_alts::pb::SecurityLevel::SecurityNone = 0
+impl grpc_compio_alts::pb::SecurityLevel
+pub fn grpc_compio_alts::pb::SecurityLevel::as_str_name(&self) -> &'static str
+pub fn grpc_compio_alts::pb::SecurityLevel::from_str_name(&str) -> core::option::Option<Self>
+impl grpc_compio_alts::pb::SecurityLevel
+pub fn grpc_compio_alts::pb::SecurityLevel::from_i32(i32) -> core::option::Option<grpc_compio_alts::pb::SecurityLevel>
+pub const fn grpc_compio_alts::pb::SecurityLevel::is_valid(i32) -> bool
+impl core::clone::Clone for grpc_compio_alts::pb::SecurityLevel
+pub fn grpc_compio_alts::pb::SecurityLevel::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::SecurityLevel
+impl core::cmp::Ord for grpc_compio_alts::pb::SecurityLevel
+pub fn grpc_compio_alts::pb::SecurityLevel::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for grpc_compio_alts::pb::SecurityLevel
+pub fn grpc_compio_alts::pb::SecurityLevel::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for grpc_compio_alts::pb::SecurityLevel
+pub fn grpc_compio_alts::pb::SecurityLevel::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<grpc_compio_alts::pb::SecurityLevel> for i32
+pub fn i32::from(grpc_compio_alts::pb::SecurityLevel) -> i32
+impl core::convert::TryFrom<i32> for grpc_compio_alts::pb::SecurityLevel
+pub type grpc_compio_alts::pb::SecurityLevel::Error = prost::error::UnknownEnumValue
+pub fn grpc_compio_alts::pb::SecurityLevel::try_from(i32) -> core::result::Result<grpc_compio_alts::pb::SecurityLevel, prost::error::UnknownEnumValue>
+impl core::default::Default for grpc_compio_alts::pb::SecurityLevel
+pub fn grpc_compio_alts::pb::SecurityLevel::default() -> grpc_compio_alts::pb::SecurityLevel
+impl core::fmt::Debug for grpc_compio_alts::pb::SecurityLevel
+pub fn grpc_compio_alts::pb::SecurityLevel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::SecurityLevel
+pub fn grpc_compio_alts::pb::SecurityLevel::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_alts::pb::SecurityLevel
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::SecurityLevel
+pub struct grpc_compio_alts::pb::AltsContext
+pub grpc_compio_alts::pb::AltsContext::application_protocol: alloc::string::String
+pub grpc_compio_alts::pb::AltsContext::local_service_account: alloc::string::String
+pub grpc_compio_alts::pb::AltsContext::peer_attributes: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
+pub grpc_compio_alts::pb::AltsContext::peer_rpc_versions: core::option::Option<grpc_compio_alts::pb::RpcProtocolVersions>
+pub grpc_compio_alts::pb::AltsContext::peer_service_account: alloc::string::String
+pub grpc_compio_alts::pb::AltsContext::record_protocol: alloc::string::String
+pub grpc_compio_alts::pb::AltsContext::security_level: i32
+impl grpc_compio_alts::pb::AltsContext
+pub fn grpc_compio_alts::pb::AltsContext::security_level(&self) -> grpc_compio_alts::pb::SecurityLevel
+pub fn grpc_compio_alts::pb::AltsContext::set_security_level(&mut self, grpc_compio_alts::pb::SecurityLevel)
+impl core::clone::Clone for grpc_compio_alts::pb::AltsContext
+pub fn grpc_compio_alts::pb::AltsContext::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_alts::pb::AltsContext
+pub fn grpc_compio_alts::pb::AltsContext::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::AltsContext
+pub fn grpc_compio_alts::pb::AltsContext::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::AltsContext
+pub fn grpc_compio_alts::pb::AltsContext::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::AltsContext
+impl prost::message::Message for grpc_compio_alts::pb::AltsContext
+pub fn grpc_compio_alts::pb::AltsContext::clear(&mut self)
+pub fn grpc_compio_alts::pb::AltsContext::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::Endpoint
+pub grpc_compio_alts::pb::Endpoint::ip_address: alloc::string::String
+pub grpc_compio_alts::pb::Endpoint::port: i32
+pub grpc_compio_alts::pb::Endpoint::protocol: i32
+impl grpc_compio_alts::pb::Endpoint
+pub fn grpc_compio_alts::pb::Endpoint::protocol(&self) -> grpc_compio_alts::pb::NetworkProtocol
+pub fn grpc_compio_alts::pb::Endpoint::set_protocol(&mut self, grpc_compio_alts::pb::NetworkProtocol)
+impl core::clone::Clone for grpc_compio_alts::pb::Endpoint
+pub fn grpc_compio_alts::pb::Endpoint::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::Endpoint
+impl core::cmp::PartialEq for grpc_compio_alts::pb::Endpoint
+pub fn grpc_compio_alts::pb::Endpoint::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::Endpoint
+pub fn grpc_compio_alts::pb::Endpoint::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::Endpoint
+pub fn grpc_compio_alts::pb::Endpoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::Endpoint
+pub fn grpc_compio_alts::pb::Endpoint::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::Endpoint
+impl prost::message::Message for grpc_compio_alts::pb::Endpoint
+pub fn grpc_compio_alts::pb::Endpoint::clear(&mut self)
+pub fn grpc_compio_alts::pb::Endpoint::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::HandshakerReq
+pub grpc_compio_alts::pb::HandshakerReq::req_oneof: core::option::Option<grpc_compio_alts::pb::handshaker_req::ReqOneof>
+impl core::clone::Clone for grpc_compio_alts::pb::HandshakerReq
+pub fn grpc_compio_alts::pb::HandshakerReq::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_alts::pb::HandshakerReq
+pub fn grpc_compio_alts::pb::HandshakerReq::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::HandshakerReq
+pub fn grpc_compio_alts::pb::HandshakerReq::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::HandshakerReq
+pub fn grpc_compio_alts::pb::HandshakerReq::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::HandshakerReq
+impl prost::message::Message for grpc_compio_alts::pb::HandshakerReq
+pub fn grpc_compio_alts::pb::HandshakerReq::clear(&mut self)
+pub fn grpc_compio_alts::pb::HandshakerReq::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::HandshakerResp
+pub grpc_compio_alts::pb::HandshakerResp::bytes_consumed: u32
+pub grpc_compio_alts::pb::HandshakerResp::out_frames: alloc::vec::Vec<u8>
+pub grpc_compio_alts::pb::HandshakerResp::result: core::option::Option<grpc_compio_alts::pb::HandshakerResult>
+pub grpc_compio_alts::pb::HandshakerResp::status: core::option::Option<grpc_compio_alts::pb::HandshakerStatus>
+impl core::clone::Clone for grpc_compio_alts::pb::HandshakerResp
+pub fn grpc_compio_alts::pb::HandshakerResp::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_alts::pb::HandshakerResp
+pub fn grpc_compio_alts::pb::HandshakerResp::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::HandshakerResp
+pub fn grpc_compio_alts::pb::HandshakerResp::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::HandshakerResp
+pub fn grpc_compio_alts::pb::HandshakerResp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::HandshakerResp
+impl prost::message::Message for grpc_compio_alts::pb::HandshakerResp
+pub fn grpc_compio_alts::pb::HandshakerResp::clear(&mut self)
+pub fn grpc_compio_alts::pb::HandshakerResp::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::HandshakerResult
+pub grpc_compio_alts::pb::HandshakerResult::application_protocol: alloc::string::String
+pub grpc_compio_alts::pb::HandshakerResult::keep_channel_open: bool
+pub grpc_compio_alts::pb::HandshakerResult::key_data: alloc::vec::Vec<u8>
+pub grpc_compio_alts::pb::HandshakerResult::local_identity: core::option::Option<grpc_compio_alts::pb::Identity>
+pub grpc_compio_alts::pb::HandshakerResult::max_frame_size: u32
+pub grpc_compio_alts::pb::HandshakerResult::peer_identity: core::option::Option<grpc_compio_alts::pb::Identity>
+pub grpc_compio_alts::pb::HandshakerResult::peer_rpc_versions: core::option::Option<grpc_compio_alts::pb::RpcProtocolVersions>
+pub grpc_compio_alts::pb::HandshakerResult::record_protocol: alloc::string::String
+pub grpc_compio_alts::pb::HandshakerResult::transport_protocol: core::option::Option<grpc_compio_alts::pb::NegotiatedTransportProtocol>
+impl core::clone::Clone for grpc_compio_alts::pb::HandshakerResult
+pub fn grpc_compio_alts::pb::HandshakerResult::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_alts::pb::HandshakerResult
+pub fn grpc_compio_alts::pb::HandshakerResult::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::HandshakerResult
+pub fn grpc_compio_alts::pb::HandshakerResult::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::HandshakerResult
+pub fn grpc_compio_alts::pb::HandshakerResult::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::HandshakerResult
+impl prost::message::Message for grpc_compio_alts::pb::HandshakerResult
+pub fn grpc_compio_alts::pb::HandshakerResult::clear(&mut self)
+pub fn grpc_compio_alts::pb::HandshakerResult::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::HandshakerStatus
+pub grpc_compio_alts::pb::HandshakerStatus::code: u32
+pub grpc_compio_alts::pb::HandshakerStatus::details: alloc::string::String
+impl core::clone::Clone for grpc_compio_alts::pb::HandshakerStatus
+pub fn grpc_compio_alts::pb::HandshakerStatus::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::HandshakerStatus
+impl core::cmp::PartialEq for grpc_compio_alts::pb::HandshakerStatus
+pub fn grpc_compio_alts::pb::HandshakerStatus::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::HandshakerStatus
+pub fn grpc_compio_alts::pb::HandshakerStatus::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::HandshakerStatus
+pub fn grpc_compio_alts::pb::HandshakerStatus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::HandshakerStatus
+pub fn grpc_compio_alts::pb::HandshakerStatus::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::HandshakerStatus
+impl prost::message::Message for grpc_compio_alts::pb::HandshakerStatus
+pub fn grpc_compio_alts::pb::HandshakerStatus::clear(&mut self)
+pub fn grpc_compio_alts::pb::HandshakerStatus::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::Identity
+pub grpc_compio_alts::pb::Identity::attributes: std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
+pub grpc_compio_alts::pb::Identity::identity_oneof: core::option::Option<grpc_compio_alts::pb::identity::IdentityOneof>
+impl core::clone::Clone for grpc_compio_alts::pb::Identity
+pub fn grpc_compio_alts::pb::Identity::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_alts::pb::Identity
+pub fn grpc_compio_alts::pb::Identity::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::Identity
+pub fn grpc_compio_alts::pb::Identity::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::Identity
+pub fn grpc_compio_alts::pb::Identity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::Identity
+impl prost::message::Message for grpc_compio_alts::pb::Identity
+pub fn grpc_compio_alts::pb::Identity::clear(&mut self)
+pub fn grpc_compio_alts::pb::Identity::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::NegotiatedTransportProtocol
+pub grpc_compio_alts::pb::NegotiatedTransportProtocol::transport_protocol: alloc::string::String
+impl core::clone::Clone for grpc_compio_alts::pb::NegotiatedTransportProtocol
+pub fn grpc_compio_alts::pb::NegotiatedTransportProtocol::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::NegotiatedTransportProtocol
+impl core::cmp::PartialEq for grpc_compio_alts::pb::NegotiatedTransportProtocol
+pub fn grpc_compio_alts::pb::NegotiatedTransportProtocol::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::NegotiatedTransportProtocol
+pub fn grpc_compio_alts::pb::NegotiatedTransportProtocol::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::NegotiatedTransportProtocol
+pub fn grpc_compio_alts::pb::NegotiatedTransportProtocol::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::NegotiatedTransportProtocol
+pub fn grpc_compio_alts::pb::NegotiatedTransportProtocol::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::NegotiatedTransportProtocol
+impl prost::message::Message for grpc_compio_alts::pb::NegotiatedTransportProtocol
+pub fn grpc_compio_alts::pb::NegotiatedTransportProtocol::clear(&mut self)
+pub fn grpc_compio_alts::pb::NegotiatedTransportProtocol::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::NextHandshakeMessageReq
+pub grpc_compio_alts::pb::NextHandshakeMessageReq::in_bytes: alloc::vec::Vec<u8>
+pub grpc_compio_alts::pb::NextHandshakeMessageReq::network_latency_ms: u32
+impl core::clone::Clone for grpc_compio_alts::pb::NextHandshakeMessageReq
+pub fn grpc_compio_alts::pb::NextHandshakeMessageReq::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::NextHandshakeMessageReq
+impl core::cmp::PartialEq for grpc_compio_alts::pb::NextHandshakeMessageReq
+pub fn grpc_compio_alts::pb::NextHandshakeMessageReq::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::NextHandshakeMessageReq
+pub fn grpc_compio_alts::pb::NextHandshakeMessageReq::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::NextHandshakeMessageReq
+pub fn grpc_compio_alts::pb::NextHandshakeMessageReq::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::NextHandshakeMessageReq
+pub fn grpc_compio_alts::pb::NextHandshakeMessageReq::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::NextHandshakeMessageReq
+impl prost::message::Message for grpc_compio_alts::pb::NextHandshakeMessageReq
+pub fn grpc_compio_alts::pb::NextHandshakeMessageReq::clear(&mut self)
+pub fn grpc_compio_alts::pb::NextHandshakeMessageReq::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::RpcProtocolVersions
+pub grpc_compio_alts::pb::RpcProtocolVersions::max_rpc_version: core::option::Option<grpc_compio_alts::pb::rpc_protocol_versions::Version>
+pub grpc_compio_alts::pb::RpcProtocolVersions::min_rpc_version: core::option::Option<grpc_compio_alts::pb::rpc_protocol_versions::Version>
+impl core::clone::Clone for grpc_compio_alts::pb::RpcProtocolVersions
+pub fn grpc_compio_alts::pb::RpcProtocolVersions::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::RpcProtocolVersions
+impl core::cmp::PartialEq for grpc_compio_alts::pb::RpcProtocolVersions
+pub fn grpc_compio_alts::pb::RpcProtocolVersions::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::RpcProtocolVersions
+pub fn grpc_compio_alts::pb::RpcProtocolVersions::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::RpcProtocolVersions
+pub fn grpc_compio_alts::pb::RpcProtocolVersions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::RpcProtocolVersions
+pub fn grpc_compio_alts::pb::RpcProtocolVersions::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for grpc_compio_alts::pb::RpcProtocolVersions
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::RpcProtocolVersions
+impl prost::message::Message for grpc_compio_alts::pb::RpcProtocolVersions
+pub fn grpc_compio_alts::pb::RpcProtocolVersions::clear(&mut self)
+pub fn grpc_compio_alts::pb::RpcProtocolVersions::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::ServerHandshakeParameters
+pub grpc_compio_alts::pb::ServerHandshakeParameters::local_identities: alloc::vec::Vec<grpc_compio_alts::pb::Identity>
+pub grpc_compio_alts::pb::ServerHandshakeParameters::record_protocols: alloc::vec::Vec<alloc::string::String>
+pub grpc_compio_alts::pb::ServerHandshakeParameters::token: core::option::Option<alloc::string::String>
+impl grpc_compio_alts::pb::ServerHandshakeParameters
+pub fn grpc_compio_alts::pb::ServerHandshakeParameters::token(&self) -> &str
+impl core::clone::Clone for grpc_compio_alts::pb::ServerHandshakeParameters
+pub fn grpc_compio_alts::pb::ServerHandshakeParameters::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_alts::pb::ServerHandshakeParameters
+pub fn grpc_compio_alts::pb::ServerHandshakeParameters::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::ServerHandshakeParameters
+pub fn grpc_compio_alts::pb::ServerHandshakeParameters::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::ServerHandshakeParameters
+pub fn grpc_compio_alts::pb::ServerHandshakeParameters::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::ServerHandshakeParameters
+impl prost::message::Message for grpc_compio_alts::pb::ServerHandshakeParameters
+pub fn grpc_compio_alts::pb::ServerHandshakeParameters::clear(&mut self)
+pub fn grpc_compio_alts::pb::ServerHandshakeParameters::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::StartClientHandshakeReq
+pub grpc_compio_alts::pb::StartClientHandshakeReq::access_token: alloc::string::String
+pub grpc_compio_alts::pb::StartClientHandshakeReq::application_protocols: alloc::vec::Vec<alloc::string::String>
+pub grpc_compio_alts::pb::StartClientHandshakeReq::handshake_security_protocol: i32
+pub grpc_compio_alts::pb::StartClientHandshakeReq::local_endpoint: core::option::Option<grpc_compio_alts::pb::Endpoint>
+pub grpc_compio_alts::pb::StartClientHandshakeReq::local_identity: core::option::Option<grpc_compio_alts::pb::Identity>
+pub grpc_compio_alts::pb::StartClientHandshakeReq::max_frame_size: u32
+pub grpc_compio_alts::pb::StartClientHandshakeReq::record_protocols: alloc::vec::Vec<alloc::string::String>
+pub grpc_compio_alts::pb::StartClientHandshakeReq::remote_endpoint: core::option::Option<grpc_compio_alts::pb::Endpoint>
+pub grpc_compio_alts::pb::StartClientHandshakeReq::rpc_versions: core::option::Option<grpc_compio_alts::pb::RpcProtocolVersions>
+pub grpc_compio_alts::pb::StartClientHandshakeReq::target_identities: alloc::vec::Vec<grpc_compio_alts::pb::Identity>
+pub grpc_compio_alts::pb::StartClientHandshakeReq::target_name: alloc::string::String
+pub grpc_compio_alts::pb::StartClientHandshakeReq::transport_protocol_preferences: core::option::Option<grpc_compio_alts::pb::TransportProtocolPreferences>
+impl grpc_compio_alts::pb::StartClientHandshakeReq
+pub fn grpc_compio_alts::pb::StartClientHandshakeReq::handshake_security_protocol(&self) -> grpc_compio_alts::pb::HandshakeProtocol
+pub fn grpc_compio_alts::pb::StartClientHandshakeReq::set_handshake_security_protocol(&mut self, grpc_compio_alts::pb::HandshakeProtocol)
+impl core::clone::Clone for grpc_compio_alts::pb::StartClientHandshakeReq
+pub fn grpc_compio_alts::pb::StartClientHandshakeReq::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_alts::pb::StartClientHandshakeReq
+pub fn grpc_compio_alts::pb::StartClientHandshakeReq::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::StartClientHandshakeReq
+pub fn grpc_compio_alts::pb::StartClientHandshakeReq::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::StartClientHandshakeReq
+pub fn grpc_compio_alts::pb::StartClientHandshakeReq::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::StartClientHandshakeReq
+impl prost::message::Message for grpc_compio_alts::pb::StartClientHandshakeReq
+pub fn grpc_compio_alts::pb::StartClientHandshakeReq::clear(&mut self)
+pub fn grpc_compio_alts::pb::StartClientHandshakeReq::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::StartServerHandshakeReq
+pub grpc_compio_alts::pb::StartServerHandshakeReq::application_protocols: alloc::vec::Vec<alloc::string::String>
+pub grpc_compio_alts::pb::StartServerHandshakeReq::handshake_parameters: std::collections::hash::map::HashMap<i32, grpc_compio_alts::pb::ServerHandshakeParameters>
+pub grpc_compio_alts::pb::StartServerHandshakeReq::in_bytes: alloc::vec::Vec<u8>
+pub grpc_compio_alts::pb::StartServerHandshakeReq::local_endpoint: core::option::Option<grpc_compio_alts::pb::Endpoint>
+pub grpc_compio_alts::pb::StartServerHandshakeReq::max_frame_size: u32
+pub grpc_compio_alts::pb::StartServerHandshakeReq::remote_endpoint: core::option::Option<grpc_compio_alts::pb::Endpoint>
+pub grpc_compio_alts::pb::StartServerHandshakeReq::rpc_versions: core::option::Option<grpc_compio_alts::pb::RpcProtocolVersions>
+pub grpc_compio_alts::pb::StartServerHandshakeReq::transport_protocol_preferences: core::option::Option<grpc_compio_alts::pb::TransportProtocolPreferences>
+impl core::clone::Clone for grpc_compio_alts::pb::StartServerHandshakeReq
+pub fn grpc_compio_alts::pb::StartServerHandshakeReq::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_alts::pb::StartServerHandshakeReq
+pub fn grpc_compio_alts::pb::StartServerHandshakeReq::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::StartServerHandshakeReq
+pub fn grpc_compio_alts::pb::StartServerHandshakeReq::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::StartServerHandshakeReq
+pub fn grpc_compio_alts::pb::StartServerHandshakeReq::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::StartServerHandshakeReq
+impl prost::message::Message for grpc_compio_alts::pb::StartServerHandshakeReq
+pub fn grpc_compio_alts::pb::StartServerHandshakeReq::clear(&mut self)
+pub fn grpc_compio_alts::pb::StartServerHandshakeReq::encoded_len(&self) -> usize
+pub struct grpc_compio_alts::pb::TransportProtocolPreferences
+pub grpc_compio_alts::pb::TransportProtocolPreferences::transport_protocol: alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for grpc_compio_alts::pb::TransportProtocolPreferences
+pub fn grpc_compio_alts::pb::TransportProtocolPreferences::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_alts::pb::TransportProtocolPreferences
+impl core::cmp::PartialEq for grpc_compio_alts::pb::TransportProtocolPreferences
+pub fn grpc_compio_alts::pb::TransportProtocolPreferences::eq(&self, &Self) -> bool
+impl core::default::Default for grpc_compio_alts::pb::TransportProtocolPreferences
+pub fn grpc_compio_alts::pb::TransportProtocolPreferences::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::pb::TransportProtocolPreferences
+pub fn grpc_compio_alts::pb::TransportProtocolPreferences::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for grpc_compio_alts::pb::TransportProtocolPreferences
+pub fn grpc_compio_alts::pb::TransportProtocolPreferences::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for grpc_compio_alts::pb::TransportProtocolPreferences
+impl prost::message::Message for grpc_compio_alts::pb::TransportProtocolPreferences
+pub fn grpc_compio_alts::pb::TransportProtocolPreferences::clear(&mut self)
+pub fn grpc_compio_alts::pb::TransportProtocolPreferences::encoded_len(&self) -> usize
+#[non_exhaustive] pub enum grpc_compio_alts::AltsError
+pub grpc_compio_alts::AltsError::InvalidHandshakerAddress
+pub grpc_compio_alts::AltsError::InvalidHandshakerAddress::address: alloc::string::String
+pub grpc_compio_alts::AltsError::InvalidHandshakerAddress::source: grpc_compio::transport::error::Error
+impl core::error::Error for grpc_compio_alts::AltsError
+pub fn grpc_compio_alts::AltsError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for grpc_compio_alts::AltsError
+pub fn grpc_compio_alts::AltsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for grpc_compio_alts::AltsError
+pub fn grpc_compio_alts::AltsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio_alts::AltsClient
+impl grpc_compio_alts::AltsClient
+pub fn grpc_compio_alts::AltsClient::handshaker_endpoint(self, grpc_compio::client::endpoint::Endpoint) -> Self
+pub fn grpc_compio_alts::AltsClient::handshaker_service_address(self, impl core::convert::AsRef<str>) -> core::result::Result<Self, grpc_compio_alts::AltsError>
+pub fn grpc_compio_alts::AltsClient::max_concurrent_handshakes(self, usize) -> Self
+pub fn grpc_compio_alts::AltsClient::max_frame_size(self, usize) -> Self
+pub fn grpc_compio_alts::AltsClient::new() -> Self
+pub fn grpc_compio_alts::AltsClient::target_service_account(self, impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for grpc_compio_alts::AltsClient
+pub fn grpc_compio_alts::AltsClient::clone(&self) -> Self
+impl core::default::Default for grpc_compio_alts::AltsClient
+pub fn grpc_compio_alts::AltsClient::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::AltsClient
+pub fn grpc_compio_alts::AltsClient::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::transport::ClientHandshaker for grpc_compio_alts::AltsClient
+pub const grpc_compio_alts::AltsClient::AUTH_INFO: grpc_compio::credentials::auth_info::AuthInfo
+pub async fn grpc_compio_alts::AltsClient::handshake(&self, grpc_compio::transport::handshake::BoxedIo, &grpc_compio::client::connector::DialTarget) -> core::io::error::Result<grpc_compio::transport::handshake::Handshaken>
+pub struct grpc_compio_alts::AltsContext
+impl grpc_compio_alts::AltsContext
+pub fn grpc_compio_alts::AltsContext::application_protocol(&self) -> &str
+pub fn grpc_compio_alts::AltsContext::from_request<T>(&grpc_compio::request::Request<T>) -> core::option::Option<&grpc_compio_alts::AltsContext>
+pub fn grpc_compio_alts::AltsContext::local_service_account(&self) -> &str
+pub fn grpc_compio_alts::AltsContext::peer_attribute(&self, &str) -> core::option::Option<&str>
+pub fn grpc_compio_alts::AltsContext::peer_attributes(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &str)>
+pub fn grpc_compio_alts::AltsContext::peer_rpc_versions(&self) -> &grpc_compio_alts::pb::RpcProtocolVersions
+pub fn grpc_compio_alts::AltsContext::peer_service_account(&self) -> &str
+pub fn grpc_compio_alts::AltsContext::record_protocol(&self) -> &str
+pub fn grpc_compio_alts::AltsContext::security_level(&self) -> grpc_compio::credentials::auth_info::SecurityLevel
+pub fn grpc_compio_alts::AltsContext::to_proto(&self) -> grpc_compio_alts::pb::AltsContext
+impl core::clone::Clone for grpc_compio_alts::AltsContext
+pub fn grpc_compio_alts::AltsContext::clone(&self) -> Self
+impl core::cmp::PartialEq for grpc_compio_alts::AltsContext
+pub fn grpc_compio_alts::AltsContext::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_alts::AltsContext
+pub fn grpc_compio_alts::AltsContext::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_alts::AltsContext
+pub struct grpc_compio_alts::AltsServer
+impl grpc_compio_alts::AltsServer
+pub fn grpc_compio_alts::AltsServer::handshaker_endpoint(self, grpc_compio::client::endpoint::Endpoint) -> Self
+pub fn grpc_compio_alts::AltsServer::handshaker_service_address(self, impl core::convert::AsRef<str>) -> core::result::Result<Self, grpc_compio_alts::AltsError>
+pub fn grpc_compio_alts::AltsServer::max_concurrent_handshakes(self, usize) -> Self
+pub fn grpc_compio_alts::AltsServer::max_frame_size(self, usize) -> Self
+pub fn grpc_compio_alts::AltsServer::new() -> Self
+impl core::clone::Clone for grpc_compio_alts::AltsServer
+pub fn grpc_compio_alts::AltsServer::clone(&self) -> Self
+impl core::default::Default for grpc_compio_alts::AltsServer
+pub fn grpc_compio_alts::AltsServer::default() -> Self
+impl core::fmt::Debug for grpc_compio_alts::AltsServer
+pub fn grpc_compio_alts::AltsServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::transport::ServerHandshaker for grpc_compio_alts::AltsServer
+pub const grpc_compio_alts::AltsServer::AUTH_INFO: grpc_compio::credentials::auth_info::AuthInfo
+pub async fn grpc_compio_alts::AltsServer::handshake(&self, grpc_compio::transport::handshake::BoxedIo, &grpc_compio::server::gate::IncomingConnection) -> core::io::error::Result<grpc_compio::transport::handshake::Handshaken>

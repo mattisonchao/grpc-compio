@@ -18,6 +18,7 @@ categories = ["network-programming", "asynchronous"]
 # The workspace's own crates. grpc-compio and its companions have no
 # default features here: each member names the ones it needs.
 grpc-compio = { version = "0.9.0", path = "crates/grpc-compio", default-features = false }
+grpc-compio-alts = { version = "0.9.0", path = "crates/grpc-compio-alts" }
 grpc-compio-build = { version = "0.9.0", path = "crates/grpc-compio-build" }
 grpc-compio-channelz = { version = "0.9.0", path = "crates/grpc-compio-channelz" }
 grpc-compio-fault = { version = "0.9.0", path = "crates/grpc-compio-fault" }

@@ -42,6 +42,7 @@ grpc-compio-grpclb.workspace = true
 grpc-compio-health = { workspace = true, features = ["default"] }
 grpc-compio-reflection = { workspace = true, features = ["default"] }
 grpc-compio-types.workspace = true
+grpc-compio-alts.workspace = true
 http.workspace = true
 grpc-compio-orca.workspace = true
 grpc-compio-otel.workspace = true

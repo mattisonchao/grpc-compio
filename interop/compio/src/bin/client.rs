@@ -966,6 +966,20 @@ async fn run(flags: &Flags, metrics: Option<&Metrics>) -> CaseResult {
         }
         endpoint = endpoint.tls_config(config).map_err(|e| e.to_string())?;
     }
+    // ALTS through the handshaker service at --alts_handshaker_service_address
+    // (Google Cloud's without it), as grpc-go's interop client takes it.
+    if flags.bool("use_alts", false) {
+        let mut alts = grpc_compio_alts::AltsClient::new();
+        let handshaker = flags.str("alts_handshaker_service_address", "");
+        if !handshaker.is_empty() {
+            alts = alts
+                .handshaker_service_address(handshaker)
+                .map_err(|e| e.to_string())?;
+        }
+        endpoint = endpoint
+            .handshaker_with(move || alts.clone())
+            .map_err(|e| e.to_string())?;
+    }
     if flags.bool("use_http3", false) {
         endpoint = endpoint.http3(true);
     }

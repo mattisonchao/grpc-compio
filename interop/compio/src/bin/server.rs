@@ -5,6 +5,7 @@
 //! ```text
 //! interop-server --port=10000 [--max_concurrent_streams=N] [--health_status=NOT_SERVING]
 //!   [--use_tls --test_certs_dir=DIR [--port_http3=PORT]]
+//!   [--use_alts [--alts_handshaker_service_address=HOST:PORT]]
 //! ```
 //!
 //! Besides the interop test descriptions, it follows the `rpc-behavior`
@@ -479,6 +480,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if port_http3 != 0 && tls.is_none() {
         return Err("--port_http3 needs --use_tls".into());
     }
+    // ALTS through the handshaker service at --alts_handshaker_service_address
+    // (Google Cloud's without it).
+    let alts = if flags.bool("use_alts", false) {
+        let mut alts = grpc_compio_alts::AltsServer::new();
+        let handshaker = flags.str("alts_handshaker_service_address", "");
+        if !handshaker.is_empty() {
+            alts = alts.handshaker_service_address(handshaker)?;
+        }
+        Some(alts)
+    } else {
+        None
+    };
     // What rpc-behavior's `hostname=` prefix matches.
     let hostname = match flags.str("hostname", "") {
         "" => std::fs::read_to_string("/proc/sys/kernel/hostname")
@@ -518,6 +531,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if let Some(tls) = &tls {
             server = server.tls_config(tls.clone())?;
+        }
+        if let Some(alts) = &alts {
+            let alts = alts.clone();
+            server = server.handshaker_with(move || alts.clone())?;
         }
         Ok(server
             // Per-query reports for orca_per_rpc; out-of-band ones, at least
