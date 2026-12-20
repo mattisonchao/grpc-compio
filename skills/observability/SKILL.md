@@ -1,8 +1,6 @@
-
-`OtelObserver` also counts what [overload protection](../server/SKILL.md#overload-protection) did, outside A66, without attributes: `grpc_compio.server.connection.refused` (`{connection}`), `grpc_compio.server.call.queued` and `grpc_compio.server.call.shed` (`{call}`). A shed call is also an ordinary A66 call with `grpc.status` `RESOURCE_EXHAUSTED`.
 ---
 name: observability
-description: Watch grpc-compio services in production - OpenTelemetry metrics (gRFCs A66 and A96) with grpc-compio-otel, live channel and server state with channelz and the admin services, binary logs (gRFC A16) and structured call logs with grpc-compio-logging, and backend load reports (ORCA) with grpc-compio-orca. Use when adding metrics, debugging endpoints, call logs or load reporting.
+description: Watch grpc-compio services in production - OpenTelemetry metrics (gRFCs A66, A78 and A96) with grpc-compio-otel, live channel and server state with channelz and the admin services, binary logs (gRFC A16) and structured call logs with grpc-compio-logging, and backend load reports (ORCA) with grpc-compio-orca. Use when adding metrics, debugging endpoints, call logs or load reporting.
 ---
 
 # Observability
@@ -71,6 +69,7 @@ let client = GreeterClient::new(OtelChannel::new(channel, &meter, "dns:///greete
   ```
 
   Each is a histogram recorded once per call, as it ends, with `grpc.method` and `grpc.target`. Without the OTel crate, a `GrpcService` wrapper gets the same numbers from `ClientStream::on_event` as `CallEvent::CallEnded { retry_stats }`.
+- **Overload protection.** `OtelObserver` also counts what [overload protection](../server/SKILL.md#overload-protection) did, outside A66 and without attributes: `grpc_compio.server.connection.refused` (`{connection}`), `grpc_compio.server.call.queued` and `grpc_compio.server.call.shed` (`{call}`). A shed call is also an ordinary A66 call with `grpc.status` `RESOURCE_EXHAUSTED`.
 - **Per core.** Both types are `!Send`: build one per core.
 
 ### Load-balancing and xDS client metrics (gRFC A78)
