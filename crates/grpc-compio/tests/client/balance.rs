@@ -595,6 +595,173 @@ fn a_custom_picker_chooses_the_backend() {
     });
 }
 
+/// Sends calls with `x-addr: <address>` to the ready backend the resolver
+/// found at that address, and keeps how it saw the backends.
+struct ByAddress(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+
+impl Picker for ByAddress {
+    fn pick(&self, call: &PickInfo<'_>, ready: &[Backend]) -> usize {
+        let mut seen = self.0.borrow_mut();
+        for backend in ready {
+            seen.push(format!("{backend:?} {}", backend.uri()));
+        }
+        let want = call.metadata().get("x-addr").and_then(|v| v.to_str().ok());
+        ready
+            .iter()
+            .position(|b| b.address().map(|a| a.to_string()).as_deref() == want)
+            .unwrap_or(0)
+    }
+}
+
+/// A custom picker sees each backend's address and the URI it was dialed
+/// with, and can choose by address.
+#[test]
+fn a_custom_picker_chooses_by_backend_address() {
+    rt::test(|| async {
+        let [b1, b2] = [backend(1).await, backend(2).await];
+        let seen = std::rc::Rc::default();
+        let resolver = StaticResolver::new([b1.addr, b2.addr]);
+        let picker = Policy::custom(ByAddress(std::rc::Rc::clone(&seen)));
+        let channel = Channel::balance_with(template(), resolver, picker);
+        let c = Client::new(channel.clone());
+        let to = |addr: SocketAddr| {
+            let mut req = Request::new(Num { value: 0 });
+            req.metadata_mut()
+                .insert("x-addr", MetadataValue::try_from(addr.to_string()).unwrap());
+            req
+        };
+        // Until both backends are ready.
+        for _ in 0..1000 {
+            let first = who_with(&c, to(b1.addr)).await.ok();
+            let second = who_with(&c, to(b2.addr)).await.ok();
+            if (first, second) == (Some(1), Some(2)) {
+                break;
+            }
+            rt::sleep(Duration::from_millis(5)).await;
+        }
+        for (addr, want) in [(b2.addr, 2), (b1.addr, 1)] {
+            assert_eq!(who_with(&c, to(addr)).await.unwrap(), want);
+        }
+        let last = seen.borrow().last().cloned().expect("a pick");
+        assert!(
+            last.starts_with("Backend { uri: http://backends:50051/, address: Some(")
+                && last.ends_with(" http://backends:50051/"),
+            "{last}"
+        );
+        channel.close();
+        b1.shutdown().await;
+        b2.shutdown().await;
+    });
+}
+
+#[cfg(compio_sim)]
+mod sim {
+    use std::net::IpAddr;
+
+    use grpc_compio::client::resolver::DnsResolver;
+
+    use super::*;
+
+    /// Points `name` at `ips`, replacing what it named before.
+    #[cfg(compio_sim)]
+    fn register_host(name: &str, ips: Vec<IpAddr>) {
+        compio_sim::net::remove_host(name);
+        for ip in ips {
+            compio_sim::net::add_host(name, ip);
+        }
+    }
+
+    fn ips(backends: &[&TestServer]) -> Vec<IpAddr> {
+        backends.iter().map(|b| b.addr.ip()).collect()
+    }
+
+    #[test]
+    fn dns_updates_add_and_remove_backends() {
+        rt::test(|| async {
+            let [b1, b2, b3] = [backend(1).await, backend(2).await, backend(3).await];
+            register_host("backends", ips(&[&b1, &b2]));
+            // Polling is opt-in.
+            let resolver =
+                DnsResolver::new("backends", 50051).refresh_interval(Duration::from_secs(30));
+            let channel = Channel::balance_with(template(), resolver, Policy::RoundRobin);
+            let c = Client::new(channel.clone());
+            until_all_answer(&c, &[1, 2]).await;
+            register_host("backends", ips(&[&b2, &b3]));
+            // Picked up on the next refresh, 30 s on.
+            rt::sleep(Duration::from_secs(31)).await;
+            assert_eq!(spread(&c, 10).await, BTreeMap::from([(2, 5), (3, 5)]));
+            channel.close();
+            for b in [b1, b2, b3] {
+                b.shutdown().await;
+            }
+        });
+    }
+
+    #[test]
+    fn dns_is_not_polled_by_default() {
+        rt::test(|| async {
+            let [b1, b2] = [backend(1).await, backend(2).await];
+            register_host("backends", ips(&[&b1]));
+            let resolver = DnsResolver::new("backends", 50051);
+            let channel = Channel::balance_with(template(), resolver, Policy::RoundRobin);
+            let c = Client::new(channel.clone());
+            assert_eq!(who(&c).await.unwrap(), 1);
+            // The name changes, but nothing fails: no lookup, as gRPC C++
+            // and grpc-go don't poll either.
+            register_host("backends", ips(&[&b2]));
+            rt::sleep(Duration::from_secs(5 * 60)).await;
+            assert_eq!(spread(&c, 4).await, BTreeMap::from([(1, 4)]));
+            channel.close();
+            for b in [b1, b2] {
+                b.shutdown().await;
+            }
+        });
+    }
+
+    #[test]
+    fn dns_looks_again_after_a_connection_fails() {
+        rt::test(|| async {
+            let [b1, b2] = [backend(1).await, backend(2).await];
+            register_host("backends", ips(&[&b1]));
+            let resolver = DnsResolver::new("backends", 50051);
+            let channel = Channel::balance_with(template(), resolver, Policy::PickFirst);
+            let c = Client::new(channel.clone());
+            assert_eq!(who(&c).await.unwrap(), 1);
+            // The server moves: its old address goes down.
+            register_host("backends", ips(&[&b2]));
+            b1.shutdown().await;
+            // The lookup the failure asks for comes 30 s after the first
+            // one, as gRPC C++ and grpc-go space them.
+            rt::sleep(Duration::from_secs(31)).await;
+            assert_eq!(who(&c).await.unwrap(), 2);
+            channel.close();
+            b2.shutdown().await;
+        });
+    }
+
+    #[test]
+    fn a_partitioned_server_leaves_the_rotation() {
+        rt::test(|| async {
+            let [b1, b2] = [backend(1).await, backend(2).await];
+            let channel = Channel::balance_list([b1.addr, b2.addr].map(endpoint));
+            let c = Client::new(channel.clone());
+            until_all_answer(&c, &[1, 2]).await;
+            // The server crashes: its connections reset, and nothing
+            // listens any more.
+            #[cfg(compio_sim)]
+            {
+                let process = b2.process.expect("a backend with a machine of its own");
+                compio_sim::net::reset(process.machine(), compio_sim::net::Group::all());
+                compio_sim::process::kill(process);
+            }
+            rt::sleep(Duration::from_millis(200)).await;
+            assert_eq!(spread(&c, 6).await, BTreeMap::from([(1, 6)]));
+            channel.close();
+            b1.shutdown().await;
+        });
+    }
+}
+
 /// Follows `channel`'s state changes until it is `want`, failing after 10 s.
 /// Returns the states seen on the way, `want` last.
 async fn until_state(channel: &Channel, want: ConnectivityState) -> Vec<ConnectivityState> {
