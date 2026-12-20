@@ -2386,6 +2386,7 @@ pub fn grpc_compio::server::IncomingCall<'a>::auth_info(&self) -> core::option::
 pub fn grpc_compio::server::IncomingCall<'a>::authority(&self) -> core::option::Option<&'a str>
 pub fn grpc_compio::server::IncomingCall<'a>::headers(&self) -> &'a http::header::map::HeaderMap
 pub fn grpc_compio::server::IncomingCall<'a>::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::IncomingCall<'a>::metadata(&self) -> &grpc_compio::metadata::MetadataMap
 pub fn grpc_compio::server::IncomingCall<'a>::new(&'a http::request::Parts) -> Self
 pub fn grpc_compio::server::IncomingCall<'a>::path(&self) -> &'a str
 pub fn grpc_compio::server::IncomingCall<'a>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
@@ -2394,7 +2395,6 @@ impl<'a> core::clone::Clone for grpc_compio::server::IncomingCall<'a>
 pub fn grpc_compio::server::IncomingCall<'a>::clone(&self) -> Self
 impl<'a> core::fmt::Debug for grpc_compio::server::IncomingCall<'a>
 pub fn grpc_compio::server::IncomingCall<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<'a> core::marker::Copy for grpc_compio::server::IncomingCall<'a>
 pub struct grpc_compio::server::IncomingConnection
 impl grpc_compio::server::IncomingConnection
 pub fn grpc_compio::server::IncomingConnection::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
@@ -2505,6 +2505,7 @@ pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, i
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
 pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
 pub fn grpc_compio::server::Server::builder() -> Self
+pub fn grpc_compio::server::Server::call_filter(self, impl grpc_compio::server::CallFilter) -> Self
 pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
@@ -2543,7 +2544,6 @@ pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::Ser
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::core(self, &grpc_compio::routing::Core) -> Self
 pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
-pub fn grpc_compio::server::Server::tap(self, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status> + 'static) -> Self
 impl core::clone::Clone for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::clone(&self) -> Self
 impl core::default::Default for grpc_compio::server::Server
@@ -2826,6 +2826,7 @@ pub fn grpc_compio::server::IncomingCall<'a>::auth_info(&self) -> core::option::
 pub fn grpc_compio::server::IncomingCall<'a>::authority(&self) -> core::option::Option<&'a str>
 pub fn grpc_compio::server::IncomingCall<'a>::headers(&self) -> &'a http::header::map::HeaderMap
 pub fn grpc_compio::server::IncomingCall<'a>::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
+pub fn grpc_compio::server::IncomingCall<'a>::metadata(&self) -> &grpc_compio::metadata::MetadataMap
 pub fn grpc_compio::server::IncomingCall<'a>::new(&'a http::request::Parts) -> Self
 pub fn grpc_compio::server::IncomingCall<'a>::path(&self) -> &'a str
 pub fn grpc_compio::server::IncomingCall<'a>::peer_certs(&self) -> core::option::Option<alloc::rcs::arc::Arc<alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>>>
@@ -2834,7 +2835,6 @@ impl<'a> core::clone::Clone for grpc_compio::server::IncomingCall<'a>
 pub fn grpc_compio::server::IncomingCall<'a>::clone(&self) -> Self
 impl<'a> core::fmt::Debug for grpc_compio::server::IncomingCall<'a>
 pub fn grpc_compio::server::IncomingCall<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<'a> core::marker::Copy for grpc_compio::server::IncomingCall<'a>
 pub struct grpc_compio::transport::server::IncomingConnection
 impl grpc_compio::server::IncomingConnection
 pub fn grpc_compio::server::IncomingConnection::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
@@ -2945,6 +2945,7 @@ pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, i
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
 pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
 pub fn grpc_compio::server::Server::builder() -> Self
+pub fn grpc_compio::server::Server::call_filter(self, impl grpc_compio::server::CallFilter) -> Self
 pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
@@ -2983,7 +2984,6 @@ pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::Ser
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::core(self, &grpc_compio::routing::Core) -> Self
 pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
-pub fn grpc_compio::server::Server::tap(self, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status> + 'static) -> Self
 impl core::clone::Clone for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::clone(&self) -> Self
 impl core::default::Default for grpc_compio::server::Server
@@ -3229,6 +3229,7 @@ pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, i
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
 pub fn grpc_compio::server::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
 pub fn grpc_compio::server::Server::builder() -> Self
+pub fn grpc_compio::server::Server::call_filter(self, impl grpc_compio::server::CallFilter) -> Self
 pub fn grpc_compio::server::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::server::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::connection_gate(self, impl grpc_compio::server::ConnectionGate) -> Self
@@ -3267,7 +3268,6 @@ pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::Ser
 impl grpc_compio::server::Server
 pub fn grpc_compio::server::Server::core(self, &grpc_compio::routing::Core) -> Self
 pub fn grpc_compio::server::Server::route_by(self, impl grpc_compio::routing::Placement, impl grpc_compio::routing::Router) -> Self
-pub fn grpc_compio::server::Server::tap(self, impl core::ops::function::Fn(&str, &grpc_compio::metadata::MetadataMap) -> core::result::Result<(), grpc_compio::Status> + 'static) -> Self
 impl core::clone::Clone for grpc_compio::server::Server
 pub fn grpc_compio::server::Server::clone(&self) -> Self
 impl core::default::Default for grpc_compio::server::Server

@@ -1,6 +1,7 @@
-//! The tap: a server accepts or refuses each new stream from its head alone,
-//! before a call task starts, the observer sees it, it is handed to another
-//! core, or any of its body is read.
+//! The server-wide call filter: a server accepts or refuses each new call
+//! from its head alone, before a call task starts, it is handed to another
+//! core, or any of its body is read. The observer sees refused calls start
+//! and end, as every call the server answers.
 
 use crate::common;
 
@@ -14,15 +15,15 @@ use common::script::{path, script};
 use common::{call, connect, framed, read_answer, request, start};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::{Core, Route};
-use grpc_compio::server::Call;
 use grpc_compio::server::Server;
+use grpc_compio::server::{Admission, Call, CallFilter, IncomingCall, IncomingConnection};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Code, Status, rt};
 
 /// How often each stage ran.
 #[derive(Clone, Default)]
 struct Counts {
-    tap: Arc<AtomicUsize>,
+    filter: Arc<AtomicUsize>,
     key: Arc<AtomicUsize>,
     observed: Arc<AtomicUsize>,
     handled: Arc<AtomicUsize>,
@@ -30,7 +31,7 @@ struct Counts {
 
 impl Counts {
     fn get(&self) -> [usize; 4] {
-        [&self.tap, &self.key, &self.observed, &self.handled].map(|c| c.load(Ordering::SeqCst))
+        [&self.filter, &self.key, &self.observed, &self.handled].map(|c| c.load(Ordering::SeqCst))
     }
 }
 
@@ -51,13 +52,11 @@ impl CallSpan for Span {
 }
 
 /// Refuses calls without an `x-tenant` header, with `PERMISSION_DENIED`.
-fn tenant_tap(
-    counts: &Counts,
-) -> impl Fn(&str, &grpc_compio::metadata::MetadataMap) -> Result<(), Status> + 'static {
-    let tap = counts.tap.clone();
-    move |_path, metadata| {
-        tap.fetch_add(1, Ordering::SeqCst);
-        if metadata.contains_key("x-tenant") {
+fn tenant_filter(counts: &Counts) -> impl CallFilter {
+    let filter = counts.filter.clone();
+    move |call: &IncomingCall<'_>| {
+        filter.fetch_add(1, Ordering::SeqCst);
+        if call.metadata().contains_key("x-tenant") {
             Ok(())
         } else {
             Err(Status::permission_denied("no tenant"))
@@ -90,7 +89,7 @@ fn refused_call_never_starts() {
         let counts = Counts::default();
         let server = Server::builder()
             .observer(Observer(counts.clone()))
-            .tap(tenant_tap(&counts));
+            .call_filter(tenant_filter(&counts));
         let server = common::start(echo(&counts), server).await;
         let mut h2 = connect(server.addr).await;
 
@@ -100,7 +99,7 @@ fn refused_call_never_starts() {
         // One header block: Trailers-Only.
         assert!(refused.trailers.is_none());
         assert!(refused.data.is_empty());
-        assert_eq!(counts.get(), [1, 0, 0, 0]);
+        assert_eq!(counts.get(), [1, 0, 1, 0]);
 
         let accepted = call(
             &mut h2,
@@ -110,7 +109,7 @@ fn refused_call_never_starts() {
         .await;
         assert_eq!(accepted.code(), Code::Ok);
         assert_eq!(accepted.messages(), vec![Bytes::from_static(b"hi")]);
-        assert_eq!(counts.get(), [2, 0, 1, 1]);
+        assert_eq!(counts.get(), [2, 0, 2, 1]);
         server.shutdown().await;
     });
 }
@@ -119,7 +118,7 @@ fn refused_call_never_starts() {
 fn refused_before_the_body_is_read() {
     rt::test(|| async {
         let counts = Counts::default();
-        let server = Server::builder().tap(tenant_tap(&counts));
+        let server = Server::builder().call_filter(tenant_filter(&counts));
         let server = start(echo(&counts), server).await;
         let mut h2 = connect(server.addr).await;
 
@@ -149,7 +148,7 @@ fn refused_before_the_hand_off() {
     rt::test(|| async {
         let counts = Counts::default();
         // Two cores, but only core 0 serves: a call owned by core 1 would
-        // wait in its inbox. The tap refuses it on core 0 instead.
+        // wait in its inbox. The filter refuses it on core 0 instead.
         let core = Core::group(2).next().unwrap();
         let placement = HashPlacement::new(2);
         let owned_by_1 = placement.key_on(1);
@@ -161,7 +160,7 @@ fn refused_before_the_hand_off() {
                 key.fetch_add(1, Ordering::SeqCst);
                 shard_router(path, metadata)
             })
-            .tap(tenant_tap(&counts));
+            .call_filter(tenant_filter(&counts));
         let server = start(echo(&counts), server).await;
         let mut h2 = connect(server.addr).await;
 
@@ -177,17 +176,19 @@ fn refused_before_the_hand_off() {
         .await
         .expect("refused without waiting for core 1");
         assert_eq!(refused.code(), Code::PermissionDenied);
-        // Neither routed, observed nor run.
-        assert_eq!(counts.get(), [1, 0, 0, 0]);
+        // Neither routed nor run: the observer saw it on core 0, and the
+        // answer names no owner core.
+        assert!(refused.headers.get("compio-owner-core").is_none());
+        assert_eq!(counts.get(), [1, 0, 1, 0]);
         server.shutdown().await;
     });
 }
 
-/// What a refused call costs: one call of the tap and one response head.
-/// Many refused calls start no call task, no observer span and no routing,
-/// and leave the connection as usable as before.
+/// What a refused call costs: one call of the filter, the observer's start
+/// and end, and one response head. Many refused calls start no call task
+/// and no routing, and leave the connection as usable as before.
 #[test]
-fn refused_calls_cost_one_tap_each() {
+fn refused_calls_cost_one_filter_call_each() {
     rt::test(|| async {
         let counts = Counts::default();
         let core = Core::group(1).next().unwrap();
@@ -202,7 +203,7 @@ fn refused_calls_cost_one_tap_each() {
                     Route::Here
                 },
             )
-            .tap(tenant_tap(&counts));
+            .call_filter(tenant_filter(&counts));
         let server = start(echo(&counts), server).await;
         let h2 = connect(server.addr).await;
 
@@ -218,7 +219,7 @@ fn refused_calls_cost_one_tap_each() {
         for answer in answers {
             assert_eq!(answer.await.unwrap().code(), Code::PermissionDenied);
         }
-        assert_eq!(counts.get(), [CALLS, 0, 0, 0]);
+        assert_eq!(counts.get(), [CALLS, 0, CALLS, 0]);
 
         let mut h2 = h2;
         let accepted = call(
@@ -228,20 +229,20 @@ fn refused_calls_cost_one_tap_each() {
         )
         .await;
         assert_eq!(accepted.code(), Code::Ok);
-        assert_eq!(counts.get(), [CALLS + 1, 1, 1, 1]);
+        assert_eq!(counts.get(), [CALLS + 1, 1, CALLS + 1, 1]);
         server.shutdown().await;
     });
 }
 
 #[test]
-fn tap_sees_the_method_and_metadata() {
+fn the_filter_sees_the_path_and_metadata() {
     rt::test(|| async {
         let counts = Counts::default();
-        let server = Server::builder().tap(|method, metadata| {
-            if method.ends_with("/Forbidden") {
+        let server = Server::builder().call_filter(|call: &IncomingCall<'_>| {
+            if call.path().ends_with("/Forbidden") {
                 return Err(Status::unimplemented("not here"));
             }
-            match metadata.get("x-quota").map(|v| v.to_str().unwrap()) {
+            match call.metadata().get("x-quota").map(|v| v.to_str().unwrap()) {
                 Some("over") => Err(Status::resource_exhausted("over quota")),
                 _ => Ok(()),
             }
@@ -261,6 +262,42 @@ fn tap_sees_the_method_and_metadata() {
         let fine = call(&mut h2, request(&path("Echo"), &[]), framed(b"x")).await;
         assert_eq!(fine.code(), Code::Ok);
         assert_eq!(counts.get()[3], 1);
+        server.shutdown().await;
+    });
+}
+
+/// A connection's own filter runs first: a call it refuses never reaches
+/// the server's.
+#[test]
+fn the_connection_filter_runs_first() {
+    rt::test(|| async {
+        let counts = Counts::default();
+        let connection: std::rc::Rc<dyn CallFilter> = std::rc::Rc::new(
+            |call: &IncomingCall<'_>| match call.metadata().get("x-conn") {
+                Some(_) => Err(Status::unavailable("refused by the connection")),
+                None => Ok(()),
+            },
+        );
+        let server = Server::builder()
+            .connection_gate(move |_: &IncomingConnection| {
+                Admission::serve().call_filter(connection.clone())
+            })
+            .call_filter(tenant_filter(&counts));
+        let server = start(echo(&counts), server).await;
+        let mut h2 = connect(server.addr).await;
+
+        let by_connection = call(
+            &mut h2,
+            request(&path("Echo"), &[("x-conn", "1"), ("x-tenant", "a")]),
+            framed(b""),
+        )
+        .await;
+        assert_eq!(by_connection.code(), Code::Unavailable);
+        assert_eq!(counts.get(), [0, 0, 0, 0]);
+
+        let by_server = call(&mut h2, request(&path("Echo"), &[]), framed(b"")).await;
+        assert_eq!(by_server.code(), Code::PermissionDenied);
+        assert_eq!(counts.get(), [1, 0, 0, 0]);
         server.shutdown().await;
     });
 }

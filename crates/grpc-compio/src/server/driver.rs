@@ -21,7 +21,7 @@ use super::commands::{CommandSender, Commands};
 use super::conn::Conn;
 #[cfg(feature = "tls")]
 use super::gate::TlsChoice;
-use super::gate::{Admission, CallFilter, DrainInner, IncomingCall, IncomingConnection};
+use super::gate::{Admission, CallFilter, DrainInner, IncomingConnection};
 use super::http2::H2ServerStream;
 use super::incoming::Accepted;
 use super::linger;
@@ -917,9 +917,8 @@ impl Checked {
     }
 }
 
-/// Checks a request that arrived on an HTTP/2 connection: its head, the
-/// connection's filter and the tap. `None` when it was refused, its answer
-/// already sent.
+/// Checks a request that arrived on an HTTP/2 connection: its head, then
+/// the call filters. `None` when it was refused, its answer already sent.
 fn check_request(
     request: Request<RecvStream>,
     respond: SendResponse<Chunk>,
@@ -931,16 +930,10 @@ fn check_request(
     let mut stream = H2ServerStream::new(body, respond)
         .advertise(config.alt_svc.clone())
         .with_peer_header_limit(peer.header_limit.get());
-    let (mut head, content_type, deadline) =
-        prepare(head, &mut stream, peer.info, peer.certs, config)?;
-    // The connection's filter decides before the call goes anywhere.
-    if let Some(filter) = peer.filter
-        && let Err(status) = filter.check(&IncomingCall::new(&head))
-    {
+    let (head, content_type, deadline) = prepare(head, &mut stream, peer.info, peer.certs, config)?;
+    // The call filters decide before the call goes anywhere.
+    if let Err(status) = routes.filter(peer.filter, &head) {
         refuse_call(head, stream, content_type, status, routes);
-        return None;
-    }
-    if !routes.core.admit(&mut head, &mut stream, &content_type) {
         return None;
     }
     Some(Checked {

@@ -2,7 +2,7 @@
 //! (gRFC A36) uses to pick a filter chain for each connection, with its own
 //! TLS, call filter and drain signal.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::fmt;
 use std::net::SocketAddr;
 use std::rc::Rc;
@@ -10,6 +10,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use crate::Status;
+use crate::metadata::MetadataMap;
 use crate::request::ConnectInfo;
 
 /// Decides, for each accepted connection, whether to serve it and how.
@@ -130,8 +131,23 @@ impl Admission {
     }
 }
 
-/// Checks each call of a connection before its handler runs: routing and
-/// authorization by connection, as an xDS server's HTTP filters do.
+/// Accepts or refuses a call from its head alone, before anything else is
+/// spent on it.
+///
+/// A filter runs on the core that accepted the call, as soon as its head
+/// has passed the protocol checks: before the call is handed to its owner
+/// core (see [`Server::route_by`](crate::server::Server::route_by)), and
+/// before a call task starts or any of its body is read. `Err(status)`
+/// answers the call with `status` at once, in one header block. The
+/// [observer](crate::service::CallObserver) sees a refused call start and
+/// end, as every call the server answers. Use a filter to turn away
+/// unwanted callers cheaply: by a header, a quota, the method or the peer.
+///
+/// Set one for every call with
+/// [`Server::call_filter`](crate::server::Server::call_filter), or for the
+/// calls of one connection with [`Admission::call_filter`], as an xDS
+/// server's HTTP filters do. The connection's filter runs first. A closure
+/// taking `&IncomingCall` is a filter.
 pub trait CallFilter: 'static {
     /// `Ok` lets the call through; `Err` fails it with that status.
     fn check(&self, call: &IncomingCall<'_>) -> Result<(), Status>;
@@ -144,16 +160,21 @@ impl<F: Fn(&IncomingCall<'_>) -> Result<(), Status> + 'static> CallFilter for F 
 }
 
 /// A call whose head has arrived, as a [`CallFilter`] sees it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct IncomingCall<'a> {
     pub(crate) head: &'a http::request::Parts,
+    /// The request metadata, copied from the headers on first use.
+    metadata: OnceCell<MetadataMap>,
 }
 
 impl<'a> IncomingCall<'a> {
     /// A call with this head: for tests, and for checking calls outside a
     /// server.
     pub fn new(head: &'a http::request::Parts) -> Self {
-        IncomingCall { head }
+        IncomingCall {
+            head,
+            metadata: OnceCell::new(),
+        }
     }
 
     fn info(&self) -> Option<&'a ConnectInfo> {
@@ -175,7 +196,19 @@ impl<'a> IncomingCall<'a> {
         })
     }
 
-    /// The request headers.
+    /// The request metadata, as the client sent it.
+    ///
+    /// The first call copies the request headers into a [`MetadataMap`],
+    /// once per call; later calls reuse it. A filter that only reads
+    /// [`path`](Self::path) or [`headers`](Self::headers) pays nothing for
+    /// it: use [`headers`](Self::headers) to read the same entries without
+    /// a copy.
+    pub fn metadata(&self) -> &MetadataMap {
+        self.metadata
+            .get_or_init(|| MetadataMap::from_headers(self.head.headers.clone()))
+    }
+
+    /// The request headers: the metadata as raw HTTP headers.
     pub fn headers(&self) -> &'a http::HeaderMap {
         &self.head.headers
     }

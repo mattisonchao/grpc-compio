@@ -29,7 +29,9 @@ use crate::codec::Chunk;
 use crate::request::ConnectInfo;
 use crate::routing::CoreId;
 use crate::rt;
-use crate::server::builder::{CallSource, Config, PeerCerts, Router, Routes, prepare, start_call};
+use crate::server::builder::{
+    CallSource, Config, PeerCerts, Router, Routes, prepare, refuse_call, start_call,
+};
 use crate::server::load::CoreLoad;
 use crate::server::redirect::{Hinted, Placed, Routed};
 use crate::server::relay;
@@ -564,11 +566,9 @@ async fn start_request(
     ) else {
         return;
     };
-    if !shared
-        .routes
-        .core
-        .admit(&mut head, &mut stream, &content_type)
-    {
+    // The server's call filter decides before the call goes anywhere.
+    if let Err(status) = shared.routes.filter(None, &head) {
+        refuse_call(head, stream, content_type, status, &shared.routes);
         return;
     }
     // Core routing: a call whose key another core owns goes there. Its h3

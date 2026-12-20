@@ -14,7 +14,7 @@ grpc-compio has no tower. Its hooks, all in `grpc_compio::service`, are `!Send` 
 | Sync or async | async around the call; its hooks are sync | async (a plain closure works too) | sync, inline with the call |
 | Where | every call of a server (`Server::layer`, `Router::layer`) or of a channel (`Channel::layer`); one service with `Layered` | one service or channel; every call with `.layer(Intercept(i))` | every call of a server, also refused ones |
 
-Use a layer for anything that wraps the call. The other hooks are narrower and cheaper: an interceptor for a metadata check, an observer for metrics that must also see refused calls, `Server::tap` for refusing a call before anything is spent on it.
+Use a layer for anything that wraps the call. The other hooks are narrower and cheaper: an interceptor for a metadata check, an observer for metrics that must also see refused calls, a `CallFilter` (`Server::call_filter`) for refusing a call before anything is spent on it.
 
 ## Where they sit
 
@@ -24,8 +24,8 @@ flowchart LR
     ci --> cl["ClientLayers"]
     cl --> cc["call credentials,<br/>config selector, pick"]
     cc --> chk["server: header checks"]
-    chk --> tap["tap"]
-    tap --> q["connection queue<br/>(wait or shed)"]
+    chk --> cf["call filters<br/>(connection's, then server's)"]
+    cf --> q["connection queue<br/>(wait or shed)"]
     q --> rt["core routing"]
     rt --> ls["core load shed"]
     ls --> ob["observer on_start"]
@@ -38,9 +38,9 @@ flowchart LR
 
 On the server:
 
-- The `tap` runs on the core that accepted the connection, before the call is handed to another core. The observer, the authorization policies, the layers and the handler run on the core that runs the call (see [core-routing](../core-routing/SKILL.md)).
-- The observer starts before the service is looked up, so it also sees calls to an unknown service (ending `Unimplemented`), calls the authorization policy denies, and calls a layer ends early. A request the header checks reject (wrong method or content-type, bad `grpc-timeout`) is answered before the observer sees it, and so is one the tap refuses.
-- Layers run in the order added: `Server::layer` layers first, then `Router::layer` layers, then a `Layered` service's own layer. Calls the tap, the header checks or the authorization policy refuse, and unknown methods, never reach a layer.
+- The call filters (`Admission::call_filter`, then `Server::call_filter`) run on the core that accepted the connection, before the call is handed to another core. The observer sees a call they refuse start and end, on that core. The observer, the authorization policies, the layers and the handler run on the core that runs the call (see [core-routing](../core-routing/SKILL.md)).
+- The observer starts before the service is looked up, so it also sees calls to an unknown service (ending `Unimplemented`), calls the authorization policy denies, and calls a layer ends early. A request the header checks reject (wrong method or content-type, bad `grpc-timeout`) is answered before the observer sees it.
+- Layers run in the order added: `Server::layer` layers first, then `Router::layer` layers, then a `Layered` service's own layer. Calls the call filters, the header checks or the authorization policy refuse, and unknown methods, never reach a layer.
 - Overload protection acts before the layers. A call past `concurrency_limit_per_connection` waits on its connection, before core routing; it reaches the layers only once it runs, and one whose deadline passes while it waits never does. A shed call (the connection's queue or the core's `LoadShed` is full) ends `RESOURCE_EXHAUSTED` right away and never reaches a layer: the observer sees it start and end, and `CallObserver::on_overload` hears `CallShed` (`CallOverMemoryBudget` when the core holds its memory budget). So a layer can't count shed calls; an observer can.
 - A rejection by a layer or an interceptor ends the call without running the handler, as a Trailers-Only response. The observer sees that status.
 

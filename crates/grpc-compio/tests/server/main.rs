@@ -5,6 +5,7 @@
 //! unless they say otherwise.
 
 mod authz;
+mod call_filter;
 mod call_head;
 mod catch_all;
 #[cfg(feature = "tls")]
@@ -30,5 +31,4 @@ mod server_streaming;
 mod server_unary;
 mod steering;
 mod stream_verbs;
-mod tap;
 mod trailers;

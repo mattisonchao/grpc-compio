@@ -48,9 +48,6 @@ use crate::{Status, rt};
 /// `Unavailable`: the first hand-off, and three more after bounces.
 const MAX_HANDOFFS: u32 = 4;
 
-/// Accepts or refuses a new call by its method path and request metadata.
-type TapFn = dyn Fn(&str, &MetadataMap) -> Result<(), Status>;
-
 /// The server's router, boxed.
 type RouteFn = dyn Fn(&str, &MetadataMap) -> Route;
 
@@ -80,7 +77,6 @@ impl<P: Placement> DynPlacement for P {
 pub(crate) struct CoreRouting {
     core: Option<Core>,
     route: Option<Rc<RouteBy>>,
-    tap: Option<Rc<TapFn>>,
 }
 
 struct RouteBy {
@@ -94,7 +90,6 @@ impl fmt::Debug for CoreRouting {
             .field("core", &self.core.as_ref().map(Core::id))
             .field("cores", &self.core.as_ref().map(Core::count))
             .field("route_by", &self.route.is_some())
-            .field("tap", &self.tap.is_some())
             .finish()
     }
 }
@@ -183,36 +178,6 @@ impl CoreRouting {
             }),
             placement: Box::new(placement),
         }));
-    }
-
-    pub(crate) fn set_tap(
-        &mut self,
-        tap: impl Fn(&str, &MetadataMap) -> Result<(), Status> + 'static,
-    ) {
-        self.tap = Some(Rc::new(tap));
-    }
-
-    /// Runs the tap on a new call, before anything else is spent on it.
-    /// False when the tap refused the call; it is answered already.
-    pub(crate) fn admit<S: ServerStream>(
-        &self,
-        head: &mut Parts,
-        stream: &mut S,
-        content_type: &HeaderValue,
-    ) -> bool {
-        let Some(tap) = &self.tap else {
-            return true;
-        };
-        let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
-        let verdict = tap(head.uri.path(), &metadata);
-        head.headers = metadata.into_headers();
-        match verdict {
-            Ok(()) => true,
-            Err(status) => {
-                refuse(stream, content_type, &status);
-                false
-            }
-        }
     }
 
     /// The core this server serves as, when it steers connections with

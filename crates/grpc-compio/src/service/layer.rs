@@ -21,9 +21,9 @@ use crate::service::CallType;
 ///
 /// A layer runs on the core that runs the call's handler (the one a call is
 /// handed to, with core routing), after the server's
-/// [`tap`](crate::server::Server::tap), its observer's start and its
+/// [call filters](crate::server::CallFilter), its observer's start and its
 /// authorization policies, and before the service. Calls refused before
-/// that (by the tap, the policies, or for an unknown method) don't reach
+/// that (by a call filter, the policies, or for an unknown method) don't reach
 /// it, nor do calls the server sheds for overload; an observer sees those.
 /// A call waiting behind a connection's concurrency limit reaches it once
 /// it runs.

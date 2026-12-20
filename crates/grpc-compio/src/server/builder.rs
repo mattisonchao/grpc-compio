@@ -19,13 +19,12 @@ use super::owner::queue::ConcurrencyLimit;
 use super::stream::ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
-use crate::metadata::MetadataMap;
 use crate::request::{CallArrived, ConnectInfo};
 use crate::routing::{Core, Placement, Router as RouteRouter};
 use crate::server::redirect::CoreRouting;
 use crate::server::{
-    Call, CallHandle, CallState, DynService, NamedService, Outcome, Service, drive, head,
-    trailers_only,
+    Call, CallFilter, CallHandle, CallState, DynService, NamedService, Outcome, Service, drive,
+    head, trailers_only,
 };
 use crate::service::{
     CallObserver, CallType, Layer, Next, Observer, OverloadEvent, ServerLayers, panic_message,
@@ -117,6 +116,16 @@ impl fmt::Debug for Gate {
     }
 }
 
+/// The server-wide [`CallFilter`].
+#[derive(Clone)]
+pub(super) struct Filter(Rc<dyn CallFilter>);
+
+impl fmt::Debug for Filter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CallFilter")
+    }
+}
+
 impl Config {
     /// Each connection's concurrency limit, if it has one.
     pub(super) fn concurrency_limit(&self) -> Option<ConcurrencyLimit> {
@@ -189,6 +198,7 @@ pub struct Server {
     observer: Observer,
     layers: ServerLayers,
     authz: crate::authz::Policies,
+    call_filter: Option<Filter>,
     pub(super) core: CoreRouting,
     handler_panics: HandlerPanics,
 }
@@ -580,6 +590,30 @@ impl Server {
         self
     }
 
+    /// Accepts or refuses each new call from its head, before anything else
+    /// is spent on it: see [`CallFilter`]. It runs on the core that accepted
+    /// the call, after the connection's own filter (from a
+    /// [`connection_gate`](Self::connection_gate)) and before the call is
+    /// handed to its owner core, on every transport. Replaces any earlier
+    /// filter.
+    ///
+    /// ```
+    /// use grpc_compio::Status;
+    /// use grpc_compio::server::{IncomingCall, Server};
+    ///
+    /// let server = Server::builder().call_filter(|call: &IncomingCall<'_>| {
+    ///     if call.metadata().contains_key("x-tenant") {
+    ///         Ok(())
+    ///     } else {
+    ///         Err(Status::permission_denied("no tenant"))
+    ///     }
+    /// });
+    /// ```
+    pub fn call_filter(mut self, filter: impl CallFilter) -> Self {
+        self.call_filter = Some(Filter(Rc::new(filter)));
+        self
+    }
+
     /// Checks every call against `policy` before its handler
     /// runs, and fails those it denies with `PermissionDenied`, without
     /// telling the client which rule denied it. The check comes before the
@@ -687,6 +721,7 @@ impl Server {
                 observer: self.observer.clone(),
                 layers: self.layers.clone(),
                 authz: self.authz.clone(),
+                call_filter: self.call_filter.clone(),
                 core: self.core.clone(),
                 handler_panics: self.handler_panics,
                 ..Routes::default()
@@ -779,37 +814,6 @@ impl Server {
         self.config.routing.route_by = true;
         self
     }
-
-    /// Accepts or refuses each new call before anything is spent on it.
-    ///
-    /// `tap` gets the call's path and the request metadata as soon as the
-    /// request head has passed the protocol checks, on the core that
-    /// accepted the stream, and before the call is handed to its owner core
-    /// (see [`route_by`](Self::route_by)), a call task is started, the
-    /// observer sees it, or any of its body is read. Returning `Err(status)`
-    /// answers the call with `status` at once, in a single header block.
-    /// A refused call costs one call of `tap` and one response head: use it
-    /// to shed load or turn away unwanted callers cheaply, for example by a
-    /// header, a quota or the method.
-    ///
-    /// The tap works with or without a core group, on every transport.
-    ///
-    /// ```
-    /// use grpc_compio::Status;
-    /// use grpc_compio::server::Server;
-    ///
-    /// let server = Server::builder().tap(|_path, metadata| {
-    ///     if metadata.contains_key("x-tenant") {
-    ///         Ok(())
-    ///     } else {
-    ///         Err(Status::permission_denied("no tenant"))
-    ///     }
-    /// });
-    /// ```
-    pub fn tap(mut self, tap: impl Fn(&str, &MetadataMap) -> Result<(), Status> + 'static) -> Self {
-        self.core.set_tap(tap);
-        self
-    }
 }
 
 #[derive(Default, Clone)]
@@ -821,6 +825,8 @@ pub(super) struct Routes {
     /// The layers every call goes through, outermost first.
     layers: ServerLayers,
     pub(super) authz: crate::authz::Policies,
+    /// The server-wide call filter, if any.
+    pub(super) call_filter: Option<Filter>,
     pub(super) core: CoreRouting,
     handler_panics: HandlerPanics,
     /// A handler's panic to resume on the serving core
@@ -859,6 +865,27 @@ impl PanicSlot {
 }
 
 impl Routes {
+    /// Runs the call filters on a new call: the connection's, if it has one,
+    /// then the server's. On the core that accepted the call, before it is
+    /// routed.
+    pub(super) fn filter(
+        &self,
+        connection: Option<&dyn CallFilter>,
+        head: &http::request::Parts,
+    ) -> Result<(), Status> {
+        if connection.is_none() && self.call_filter.is_none() {
+            return Ok(());
+        }
+        let call = super::gate::IncomingCall::new(head);
+        if let Some(filter) = connection {
+            filter.check(&call)?;
+        }
+        match &self.call_filter {
+            Some(filter) => filter.0.check(&call),
+            None => Ok(()),
+        }
+    }
+
     /// The service of a `/package.Service/Method` path, else the fallback.
     fn route(&self, path: &str) -> Option<&Rc<dyn DynService>> {
         split_path(path)
