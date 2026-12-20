@@ -8,19 +8,26 @@
 //! [`AuthorizationPolicy::from_json`].
 //!
 //! Give it to
-//! [`Server::authorization_policy`](crate::transport::Server::authorization_policy).
+//! [`Server::authorization_policy`](crate::transport::Server::authorization_policy),
+//! or keep it in a file that a [`PolicyFileWatcher`] reads again while the
+//! server runs, and give the watcher to
+//! [`Server::authorization_policy_watcher`](crate::transport::Server::authorization_policy_watcher).
 //! The server then checks every call before its handler runs (before the
 //! method is even looked up), and fails the calls it denies with
 //! `PermissionDenied`.
 
 mod policy;
 mod rbac;
+mod watcher;
 
 pub use policy::PolicyError;
 pub use rbac::{
     AuthorizationPolicy, Cidr, HeaderMatch, InvalidCidr, Permission, Principal, Rule, StringMatch,
 };
 pub(crate) use rbac::{Decision, Facts, Peer};
+#[cfg(feature = "server")]
+pub(crate) use watcher::Policies;
+pub use watcher::PolicyFileWatcher;
 
 use crate::Status;
 use crate::credentials::AuthType;
@@ -28,16 +35,6 @@ use crate::request::ConnectInfo;
 
 /// What a denied call fails with.
 const DENIED: &str = "unauthorized RPC request rejected";
-
-/// Checks the call whose head is `head` against every policy: each must
-/// allow it.
-pub(crate) fn check(
-    policies: &[std::sync::Arc<AuthorizationPolicy>],
-    head: &http::request::Parts,
-) -> Result<(), Status> {
-    let policies: Vec<&AuthorizationPolicy> = policies.iter().map(|p| &**p).collect();
-    check_all(&policies, head)
-}
 
 impl AuthorizationPolicy {
     /// Checks `call` against the policy: `PermissionDenied` when denied.

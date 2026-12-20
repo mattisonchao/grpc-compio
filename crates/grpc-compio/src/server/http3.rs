@@ -73,6 +73,7 @@ impl Router {
         let quic = quic_config(&self.config)?;
         let mut routes = self.routes;
         routes.observer.serve(socket.local_addr().ok());
+        routes.authz.serve();
         let routes = Rc::new(routes);
         // Takes the calls other cores hand to this one, until serving ends.
         let _handed = {

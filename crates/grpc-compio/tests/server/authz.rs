@@ -329,3 +329,101 @@ fn chained_policies_built_in_code() {
         server.shutdown().await;
     });
 }
+
+/// A policy that allows `path` alone.
+fn allowing(path: &str) -> String {
+    format!(
+        r#"{{"name": "file", "allow_rules": [{{"name": "one", "request": {{"paths": ["{path}"]}}}}]}}"#
+    )
+}
+
+/// A policy file of this test's own.
+fn policy_file(test: &str, contents: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "grpc-compio-authz-it-{}-{test}.json",
+        std::process::id()
+    ));
+    std::fs::write(&path, contents).unwrap();
+    path
+}
+
+/// A watched policy file decides new calls on every server (core) that
+/// serves with it; bad contents keep the last good policy; the servers
+/// read the file again themselves every interval.
+#[test]
+fn a_watched_policy_file_changes_for_new_calls() {
+    use grpc_compio::authz::PolicyFileWatcher;
+    use std::time::Duration;
+    rt::test(|| async {
+        let interval = Duration::from_millis(100);
+        let path = policy_file("swap", &allowing("/test.Svc/Get"));
+        let watcher = PolicyFileWatcher::new(&path, interval).unwrap();
+        let svc = Svc::default();
+        let first = start(
+            svc.clone(),
+            Server::builder().authorization_policy_watcher(watcher.clone()),
+        )
+        .await;
+        // As a second core: a clone of the same watcher.
+        let second = start(
+            svc.clone(),
+            Server::builder().authorization_policy_watcher(watcher.clone()),
+        )
+        .await;
+        for server in [&first, &second] {
+            assert_eq!(call(server.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+            assert_denied(call(server.addr, "/test.Svc/Put", &[]).await);
+        }
+
+        std::fs::write(&path, allowing("/test.Svc/Put")).unwrap();
+        watcher.reload().unwrap();
+        for server in [&first, &second] {
+            assert_denied(call(server.addr, "/test.Svc/Get", &[]).await);
+            assert_eq!(call(server.addr, "/test.Svc/Put", &[]).await.unwrap(), 7);
+        }
+
+        // Contents that don't parse keep the last good policy, whether
+        // read now or by the servers.
+        std::fs::write(&path, r#"{"name": "broken"}"#).unwrap();
+        assert!(watcher.reload().is_err());
+        rt::sleep(interval * 3).await;
+        for server in [&first, &second] {
+            assert_denied(call(server.addr, "/test.Svc/Get", &[]).await);
+            assert_eq!(call(server.addr, "/test.Svc/Put", &[]).await.unwrap(), 7);
+        }
+
+        // The servers read the file again by themselves.
+        std::fs::write(&path, allowing("/test.Svc/Get")).unwrap();
+        rt::sleep(interval * 3).await;
+        for server in [&first, &second] {
+            assert_eq!(call(server.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+            assert_denied(call(server.addr, "/test.Svc/Put", &[]).await);
+        }
+        assert_eq!(svc.handled.get(), 8);
+        first.shutdown().await;
+        second.shutdown().await;
+        std::fs::remove_file(path).unwrap();
+    });
+}
+
+/// Watched and fixed policies chain: a call must pass both.
+#[test]
+fn watched_and_fixed_policies_chain() {
+    use grpc_compio::authz::PolicyFileWatcher;
+    rt::test(|| async {
+        let path = policy_file("chain", &allowing("/test.Svc/*"));
+        let watcher = PolicyFileWatcher::new(&path, std::time::Duration::from_secs(60)).unwrap();
+        let server = start(
+            Svc::default(),
+            Server::builder()
+                .authorization_policy_watcher(watcher)
+                .authorization_policy(policy()),
+        )
+        .await;
+        assert_eq!(call(server.addr, "/test.Svc/Get", &[]).await.unwrap(), 7);
+        // The file allows it; the fixed policy doesn't.
+        assert_denied(call(server.addr, "/test.Svc/Delete", &[]).await);
+        server.shutdown().await;
+        std::fs::remove_file(path).unwrap();
+    });
+}

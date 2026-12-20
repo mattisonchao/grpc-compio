@@ -165,7 +165,7 @@ pub struct Server {
     config: Config,
     observer: Observer,
     layers: ServerLayers,
-    authz: Vec<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
+    authz: crate::authz::Policies,
     pub(super) core: CoreRouting,
     handler_panics: HandlerPanics,
 }
@@ -517,7 +517,22 @@ impl Server {
     /// Principals match only over TLS, against the client's certificate:
     /// see [`ServerTlsConfig::client_ca_root`](crate::transport::ServerTlsConfig::client_ca_root).
     pub fn authorization_policy(mut self, policy: crate::authz::AuthorizationPolicy) -> Self {
-        self.authz.push(std::sync::Arc::new(policy));
+        self.authz.push(policy);
+        self
+    }
+
+    /// Checks every call against the policy `watcher` read last, as
+    /// [`authorization_policy`](Self::authorization_policy) does with a
+    /// fixed one: a policy file that can change while the server runs
+    /// (gRFC A43's file watcher). The watcher's file is read again every
+    /// refresh interval while the server serves; a new policy decides the
+    /// calls that start after it is read. Clone the watcher into each
+    /// core's server: one of them reads the file for all.
+    pub fn authorization_policy_watcher(
+        mut self,
+        watcher: crate::authz::PolicyFileWatcher,
+    ) -> Self {
+        self.authz.push_watcher(watcher);
         self
     }
 
@@ -701,7 +716,7 @@ pub(super) struct Routes {
     pub(super) observer: Observer,
     /// The layers every call goes through, outermost first.
     layers: ServerLayers,
-    authz: Vec<std::sync::Arc<crate::authz::AuthorizationPolicy>>,
+    pub(super) authz: crate::authz::Policies,
     pub(super) core: CoreRouting,
     handler_panics: HandlerPanics,
     /// A handler's panic to resume on the serving core
@@ -928,6 +943,7 @@ impl Router {
             .core_addr()
             .and_then(|addr| routes.core.register_port(addr.port()));
         routes.observer.serve(listener.local_addr().ok());
+        routes.authz.serve();
         routes.load = Rc::new(CoreLoad::new(self.config.load_shed));
         (Rc::new(routes), Rc::new(self.config), port)
     }
@@ -1070,7 +1086,7 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
         .start(&mut head, call_type, deadline, from.socket);
     // The authorization policy comes first: a denied client learns nothing
     // about which methods exist.
-    let denied = crate::authz::check(&routes.authz, &head).err();
+    let denied = routes.authz.check(&head).err();
     let service = if denied.is_some() { None } else { service };
     match service {
         Some(service) => {

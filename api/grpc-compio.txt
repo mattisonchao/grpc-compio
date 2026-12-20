@@ -94,6 +94,17 @@ pub fn grpc_compio::authz::PolicyError::fmt(&self, &mut core::fmt::Formatter<'_>
 impl core::fmt::Display for grpc_compio::authz::PolicyError
 pub fn grpc_compio::authz::PolicyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio::authz::PolicyError
+pub struct grpc_compio::authz::PolicyFileWatcher
+impl grpc_compio::authz::PolicyFileWatcher
+pub fn grpc_compio::authz::PolicyFileWatcher::new(impl core::convert::AsRef<std::path::Path>, core::time::Duration) -> core::result::Result<Self, grpc_compio::authz::PolicyError>
+pub fn grpc_compio::authz::PolicyFileWatcher::path(&self) -> &std::path::Path
+pub fn grpc_compio::authz::PolicyFileWatcher::policy(&self) -> alloc::rcs::arc::Arc<grpc_compio::authz::AuthorizationPolicy>
+pub fn grpc_compio::authz::PolicyFileWatcher::refresh_interval(&self) -> core::time::Duration
+pub fn grpc_compio::authz::PolicyFileWatcher::reload(&self) -> core::result::Result<bool, grpc_compio::authz::PolicyError>
+impl core::clone::Clone for grpc_compio::authz::PolicyFileWatcher
+pub fn grpc_compio::authz::PolicyFileWatcher::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::authz::PolicyFileWatcher
+pub fn grpc_compio::authz::PolicyFileWatcher::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::authz::Rule
 impl grpc_compio::authz::Rule
 pub fn grpc_compio::authz::Rule::name(&self) -> &str
@@ -2815,6 +2826,7 @@ impl grpc_compio::transport::Server
 pub fn grpc_compio::transport::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::transport::Router
 pub fn grpc_compio::transport::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::transport::Router
 pub fn grpc_compio::transport::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
+pub fn grpc_compio::transport::Server::authorization_policy_watcher(self, grpc_compio::authz::PolicyFileWatcher) -> Self
 pub fn grpc_compio::transport::Server::builder() -> Self
 pub fn grpc_compio::transport::Server::channelz(self, &grpc_compio::channelz::Channelz) -> Self
 pub fn grpc_compio::transport::Server::concurrency_limit_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
