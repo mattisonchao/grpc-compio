@@ -335,7 +335,9 @@ use grpc_compio::client::resolver::ResolverUpdate as _;
 
 // Used by the code grpc-compio-build generates (hidden from the docs, but
 // generated code names these paths).
-use grpc_compio::codegen::{BoxStream as _, Pin as _, Rc as _, Stream as _};
+use grpc_compio::codegen::{
+    BoxStream as _, Pin as _, Rc as _, Stream as _, box_stream as _, codec_for as _,
+};
 
 #[test]
 fn every_public_path_still_resolves() {}
