@@ -220,12 +220,31 @@ pub trait CallSpan: 'static {
 
     /// Client only: the pick of an attempt named the locality of its
     /// endpoint, as gRFC A78's `grpc.lb.locality` label (xDS clusters do):
-    /// `{region=..., zone=..., sub_zone=...}`. Told when the attempt's
-    /// stream opens, so after the
-    /// [`on_attempt_end`](Self::on_attempt_end) of the attempt before. An
-    /// attempt whose pick named no locality tells nothing.
+    /// `{region=..., zone=..., sub_zone=...}`. The default
+    /// [`on_optional_label`](Self::on_optional_label) calls it for that
+    /// label; a span that overrides `on_optional_label` hears the locality
+    /// there instead. An attempt whose pick named no locality tells
+    /// nothing.
     fn on_locality(&self, locality: &str) {
         let _ = locality;
+    }
+
+    /// Client only: the pick of an attempt named the optional label `key` =
+    /// `value`, as gRFC A66's optional labels: A78's `grpc.lb.locality`,
+    /// A89's `grpc.lb.backend_service`, or any other a policy sets with
+    /// [`Picked::with_label`](crate::client::lb::Picked::with_label). Told
+    /// once per label, in the order the pick set them, when the attempt's
+    /// stream opens, so after the
+    /// [`on_attempt_end`](Self::on_attempt_end) of the attempt before. An
+    /// attempt whose pick set no labels tells nothing.
+    ///
+    /// By default it passes `grpc.lb.locality` on to
+    /// [`on_locality`](Self::on_locality) and ignores the rest.
+    fn on_optional_label(&self, key: &str, value: &str) {
+        // `client::lb::LOCALITY_LABEL`, which builds without the client.
+        if key == "grpc.lb.locality" {
+            self.on_locality(value);
+        }
     }
 
     /// Client only: an attempt ended with `status`, and the call goes on
@@ -443,7 +462,7 @@ pub(crate) trait ClientSpan {
     fn sent_bytes(&self, size: usize);
     fn response_message(&self, message: &[u8], size: usize);
     fn response_trailers(&self, trailers: &MetadataMap);
-    fn locality(&self, locality: &str);
+    fn optional_label(&self, key: &str, value: &str);
     fn attempt_end(&self, status: &Status, transparent_retry: bool);
     fn retry_stats(&self, stats: crate::client::RetryStats);
 }
@@ -467,8 +486,8 @@ impl<S: CallSpan> ClientSpan for S {
         self.on_response_trailers(trailers);
     }
 
-    fn locality(&self, locality: &str) {
-        self.on_locality(locality);
+    fn optional_label(&self, key: &str, value: &str) {
+        self.on_optional_label(key, value);
     }
 
     fn attempt_end(&self, status: &Status, transparent_retry: bool) {

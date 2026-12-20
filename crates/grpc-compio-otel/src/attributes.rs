@@ -13,8 +13,15 @@ pub(crate) const METHOD: &str = "grpc.method";
 pub(crate) const STATUS: &str = "grpc.status";
 /// The channel's target.
 pub(crate) const TARGET: &str = "grpc.target";
-/// The locality an attempt went to (gRFC A78), optional.
-pub(crate) const LOCALITY: &str = "grpc.lb.locality";
+/// The optional labels the client attempt metrics take when asked for
+/// (gRFC A66), as policies set them on their picks: the locality the
+/// attempt went to (gRFC A78), and its xDS backend service (gRFC A89).
+pub(crate) const ATTEMPT_LABELS: [&str; 2] = ["grpc.lb.locality", "grpc.lb.backend_service"];
+
+/// The place of `name` in [`ATTEMPT_LABELS`].
+pub(crate) fn attempt_label(name: &str) -> Option<usize> {
+    ATTEMPT_LABELS.iter().position(|l| *l == name)
+}
 
 /// How many distinct method names one recorder keeps. Calls to other
 /// methods are recorded as `other`, so that clients sending arbitrary paths

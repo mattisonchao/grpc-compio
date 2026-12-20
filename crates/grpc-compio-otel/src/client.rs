@@ -30,11 +30,16 @@ pub(crate) struct Enabled {
     transparent_retries: bool,
     hedges: bool,
     retry_delay: bool,
-    /// The optional `grpc.lb.locality` label (gRFC A78).
-    locality: bool,
+    /// Per entry of [`attributes::ATTEMPT_LABELS`], whether the attempt
+    /// metrics take that optional label.
+    labels: [bool; attributes::ATTEMPT_LABELS.len()],
 }
 
 impl Enabled {
+    fn any_label(self) -> bool {
+        self.labels.contains(&true)
+    }
+
     fn any_retry(self) -> bool {
         self.retries || self.transparent_retries || self.hedges || self.retry_delay
     }
@@ -56,8 +61,8 @@ impl Enabled {
     /// Turns on the optional labels named; other names change nothing.
     pub(crate) fn labels<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
         for name in names {
-            if name == attributes::LOCALITY {
-                self.locality = true;
+            if let Some(i) = attributes::attempt_label(name) {
+                self.labels[i] = true;
             }
         }
     }
@@ -182,8 +187,9 @@ pub(crate) struct ClientSpan {
     enabled: Enabled,
     /// What the call's attempts came to, once it ends.
     retry_stats: Cell<RetryStats>,
-    /// The locality of the attempt running now, if its pick named one.
-    locality: RefCell<Option<StringValue>>,
+    /// The enabled optional labels the pick of the attempt running now
+    /// set, per entry of [`attributes::ATTEMPT_LABELS`].
+    labels: RefCell<[Option<StringValue>; attributes::ATTEMPT_LABELS.len()]>,
 }
 
 impl ClientSpan {
@@ -212,7 +218,7 @@ impl ClientSpan {
             }),
             enabled,
             retry_stats: Cell::default(),
-            locality: RefCell::new(None),
+            labels: RefCell::default(),
         };
         span.count_attempt();
         span
@@ -239,16 +245,19 @@ impl ClientSpan {
         self.attempt.set(attempt);
     }
 
-    pub(crate) fn locality(&self, locality: &str) {
-        if self.enabled.locality {
-            *self.locality.borrow_mut() = Some(StringValue::from(locality.to_owned()));
+    /// The pick of the attempt running now set the optional label `key`.
+    pub(crate) fn optional_label(&self, key: &str, value: &str) {
+        if let Some(i) = attributes::attempt_label(key)
+            && self.enabled.labels[i]
+        {
+            self.labels.borrow_mut()[i] = Some(StringValue::from(value.to_owned()));
         }
     }
 
     /// An attempt ended with `status` and another one starts.
     pub(crate) fn attempt_end(&self, status: &Status) {
         let now = self.end_attempt(status);
-        self.locality.borrow_mut().take();
+        *self.labels.borrow_mut() = Default::default();
         self.count_attempt();
         self.attempt.set(Attempt {
             start: now,
@@ -265,22 +274,25 @@ impl ClientSpan {
     fn end_attempt(&self, status: &Status) -> Instant {
         let now = rt::now();
         let attempt = self.attempt.get();
-        let locality = self.locality.borrow().clone();
-        let all = [
-            self.method.clone(),
-            self.target(),
-            attributes::status(status.code()),
-            KeyValue::new(
-                attributes::LOCALITY,
-                locality.unwrap_or_else(|| StringValue::from("")),
-            ),
-        ];
-        // The locality only when asked for.
-        let attributes = if self.enabled.locality {
-            &all[..]
-        } else {
-            &all[..3]
-        };
+        // The required attributes, then the optional labels asked for (empty
+        // when the pick set none), packed at the front.
+        let mut all: [KeyValue; 3 + attributes::ATTEMPT_LABELS.len()] =
+            std::array::from_fn(|_| KeyValue::new("", ""));
+        all[0] = self.method.clone();
+        all[1] = self.target();
+        all[2] = attributes::status(status.code());
+        let mut len = 3;
+        if self.enabled.any_label() {
+            let values = self.labels.borrow();
+            for (i, name) in attributes::ATTEMPT_LABELS.iter().enumerate() {
+                if self.enabled.labels[i] {
+                    let value = values[i].clone().unwrap_or_else(|| StringValue::from(""));
+                    all[len] = KeyValue::new(*name, value);
+                    len += 1;
+                }
+            }
+        }
+        let attributes = &all[..len];
         let instruments = &self.instruments;
         let elapsed = now.saturating_duration_since(attempt.start).as_secs_f64();
         instruments.attempt_duration.record(elapsed, attributes);

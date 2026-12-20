@@ -30,6 +30,8 @@ use serde_json::{Map, Value};
 const SUCCEEDED: &str = "grpc.lb.pick_first.connection_attempts_succeeded";
 const FAILED: &str = "grpc.lb.pick_first.connection_attempts_failed";
 const LOCALITY: &str = "{region=r, zone=z, sub_zone=s}";
+/// The backend service the test policy names (gRFC A89).
+const BACKEND: &str = "cluster-1";
 
 #[test]
 fn pick_first_metrics_reach_opentelemetry_when_enabled() {
@@ -174,7 +176,11 @@ struct LocatedPicker(EndpointId);
 
 impl EndpointPicker for LocatedPicker {
     fn pick(&self, _call: &PickArgs<'_>) -> PickResult {
-        PickResult::Ready(Picked::new(self.0).with_locality(Rc::from(LOCALITY)))
+        PickResult::Ready(
+            Picked::new(self.0)
+                .with_locality(Rc::from(LOCALITY))
+                .with_label("grpc.lb.backend_service", BACKEND),
+        )
     }
 }
 
@@ -238,7 +244,14 @@ fn attempts_record_the_locality_their_pick_named() {
                 .clone()
                 .observer(OtelObserver::client(&meter, "without")),
         );
-        for client in [&with, &without] {
+        let both = Client::new(channel.clone().observer(
+            OtelObserver::client(&meter, "both").optional_labels([
+                "grpc.lb.backend_service",
+                "no.such.label",
+                "grpc.lb.locality",
+            ]),
+        ));
+        for client in [&with, &without, &both] {
             client
                 .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
                 .await
@@ -267,6 +280,32 @@ fn attempts_record_the_locality_their_pick_named() {
                 .iter()
                 .all(|p| p.attributes.iter().all(|(k, _)| k != "grpc.lb.locality")),
             "{plain:?}"
+        );
+        // Every known label asked for; unknown names add nothing, and the
+        // backend service appears only where it was asked for.
+        let both_target = ("grpc.target", "dns:///both");
+        metrics.settle(attempt, &[both_target], 1).await;
+        let labelled = metrics.matching(attempt, &[both_target]);
+        assert_eq!(labelled.len(), 1, "{labelled:?}");
+        let keys: Vec<&str> = labelled[0]
+            .attributes
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
+        assert!(!keys.contains(&"no.such.label"), "{keys:?}");
+        let both_labels = [
+            both_target,
+            ("grpc.lb.locality", LOCALITY),
+            ("grpc.lb.backend_service", BACKEND),
+        ];
+        assert_eq!(metrics.histogram(attempt, &both_labels).0, 1);
+        let with_only = metrics.matching(attempt, &[with_target]);
+        assert!(
+            with_only.iter().all(|p| p
+                .attributes
+                .iter()
+                .all(|(k, _)| k != "grpc.lb.backend_service")),
+            "{with_only:?}"
         );
         channel.close();
         running.shutdown().await;

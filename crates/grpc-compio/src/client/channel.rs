@@ -22,6 +22,7 @@ use http::uri::{Authority, PathAndQuery, Scheme};
 use http::{HeaderMap, HeaderValue, Method, Request, Uri, header};
 
 use super::attempts::Policy as AttemptPolicy;
+use super::balance::policies::OptionalLabels;
 use super::balance::policies::Registry;
 use super::balance::policies::{
     CallEnd, CallTracker, LoadReport, PickArgs, RequestHash, SubchannelState, orca,
@@ -41,7 +42,7 @@ use super::replay::{BufferPool, DEFAULT_PER_CALL_LIMIT, DEFAULT_PER_CHANNEL_LIMI
 use super::resolver::{NameResolver, ResolverUpdate};
 use super::service_config::RetryThrottler;
 use super::subchannel::{self, Command as SubCommand, PickConn, Report, SubchannelHandle};
-use super::transport::{CallStream, ClientTransport, Located, OpenFuture};
+use super::transport::{CallStream, ClientTransport, Labeled, OpenFuture};
 use crate::channelz::{CallCounters, ChannelNode, Severity, SocketCounters};
 use crate::connectivity::ConnectivityState;
 use crate::metadata::MetadataMap;
@@ -120,8 +121,8 @@ struct Chosen {
     metadata: Option<MetadataMap>,
     /// The `:authority` the picker gives the call.
     authority: Option<Authority>,
-    /// The locality the picker named for the call (gRFC A78).
-    locality: Option<Rc<str>>,
+    /// The optional labels the picker named for the call (gRFC A66).
+    labels: OptionalLabels,
 }
 
 type ResolverTask =
@@ -554,7 +555,7 @@ impl ChannelShared {
             let opened = chosen.transport.clone().open(head);
             match bounded(deadline, cancel, opened).await {
                 Ok(stream) => {
-                    let stream = Located::wrap(stream, chosen.locality.take());
+                    let stream = Labeled::wrap(stream, std::mem::take(&mut chosen.labels));
                     return Ok((stream, uri, headers, chosen));
                 }
                 // The server is closing the connection (GOAWAY): the stream
@@ -611,7 +612,7 @@ impl ChannelShared {
                     tracker,
                     metadata,
                     authority,
-                    locality,
+                    labels,
                 } => {
                     let subchannel = handle.subchannel.clone();
                     let conns = loop {
@@ -625,7 +626,7 @@ impl ChannelShared {
                                     tracker,
                                     metadata,
                                     authority,
-                                    locality,
+                                    labels,
                                 });
                             }
                             // The call stays with the subchannel the picker
@@ -828,9 +829,9 @@ impl Reopen for Retry {
             // one its pick gives.
             *head.uri_mut() = attempt_uri(head.uri(), authority, &chosen)?;
             send_time_left(head.headers_mut(), deadline)?;
-            let locality = chosen.locality.take();
+            let labels = std::mem::take(&mut chosen.labels);
             let stream = chosen.transport.open(head).await?;
-            Ok(Located::wrap(stream, locality))
+            Ok(Labeled::wrap(stream, labels))
         })
     }
 }

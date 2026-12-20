@@ -104,7 +104,7 @@ let channel = channel.observer(
 | `grpc.xds_client.resources` (gauge) | the xDS client | `grpc.target`, `grpc.xds.authority`, `grpc.xds.cache_state`, `grpc.xds.resource_type` |
 
 - **`grpc.target`** is the endpoint's `metrics_target`: by default the target given to `Channel::from_target`, else the endpoint's URI. Set it to `xds:///service` for an xDS channel, and give a server's xDS client `#server`.
-- **`grpc.lb.locality`** is `{region=.., zone=.., sub_zone=..}` under xDS, or empty. With `OtelObserver::optional_labels`, the attempt duration and size histograms carry it too.
+- **`grpc.lb.locality`** is `{region=.., zone=.., sub_zone=..}` under xDS, or empty. With `OtelObserver::optional_labels`, the attempt duration and size histograms carry it too, and `grpc.lb.backend_service` (gRFC A89) the same way.
 - **Gauges per core.** Each core's xDS client reports its own view; the gauge shows the latest.
 - **Other plugins.** Any `grpc_compio::metrics::MetricsRecorder` works; `grpc_compio::metrics::registry()` lists every metric with its unit and labels.
 

@@ -15,6 +15,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use http::{HeaderMap, Request, StatusCode, Uri};
 
+use super::balance::policies::OptionalLabels;
 use crate::Status;
 use crate::codec::Chunk;
 
@@ -105,33 +106,30 @@ pub(crate) trait CallStream {
         None
     }
 
-    /// The locality the pick named for this attempt (gRFC A78).
-    fn locality(&self) -> Option<&Rc<str>> {
+    /// The optional labels the pick named for this attempt (gRFC A66).
+    fn labels(&self) -> Option<&OptionalLabels> {
         None
     }
 }
 
-/// A stream whose pick named a locality: the stream, as is, and the
-/// locality.
-pub(crate) struct Located {
+/// A stream whose pick named optional labels: the stream, as is, and the
+/// labels.
+pub(crate) struct Labeled {
     pub(crate) stream: Box<dyn CallStream>,
-    pub(crate) locality: Rc<str>,
+    pub(crate) labels: OptionalLabels,
 }
 
-impl Located {
-    /// `stream`, with `locality` if the pick named one.
-    pub(crate) fn wrap(
-        stream: Box<dyn CallStream>,
-        locality: Option<Rc<str>>,
-    ) -> Box<dyn CallStream> {
-        match locality {
-            Some(locality) => Box::new(Located { stream, locality }),
-            None => stream,
+impl Labeled {
+    /// `stream`, with `labels` if the pick named any.
+    pub(crate) fn wrap(stream: Box<dyn CallStream>, labels: OptionalLabels) -> Box<dyn CallStream> {
+        if labels.is_empty() {
+            return stream;
         }
+        Box::new(Labeled { stream, labels })
     }
 }
 
-impl CallStream for Located {
+impl CallStream for Labeled {
     fn poll_capacity(
         &mut self,
         cx: &mut Context<'_>,
@@ -192,8 +190,8 @@ impl CallStream for Located {
         self.stream.target()
     }
 
-    fn locality(&self) -> Option<&Rc<str>> {
-        Some(&self.locality)
+    fn labels(&self) -> Option<&OptionalLabels> {
+        Some(&self.labels)
     }
 }
 

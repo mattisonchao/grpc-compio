@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use super::attributes::{OverrideHost, RequestHash};
+use super::labels::{LOCALITY_LABEL, OptionalLabels};
 use super::{CallTracker, EndpointId};
 use crate::Status;
 use crate::metadata::MetadataMap;
@@ -69,8 +70,9 @@ pub struct Picked {
     metadata: Option<MetadataMap>,
     /// The `:authority` the picker gives the call.
     authority: Option<http::uri::Authority>,
-    /// The locality of the endpoint, for the call's metrics.
-    locality: Option<Rc<str>>,
+    /// The optional labels of the attempt's metrics, the locality among
+    /// them.
+    labels: OptionalLabels,
 }
 
 impl Picked {
@@ -81,7 +83,7 @@ impl Picked {
             tracker: CallTracker::default(),
             metadata: None,
             authority: None,
-            locality: None,
+            labels: OptionalLabels::default(),
         }
     }
 
@@ -110,22 +112,46 @@ impl Picked {
     }
 
     /// Names the locality of the endpoint, as gRFC A78's `grpc.lb.locality`
-    /// label (see [`locality_label`](super::locality_label)): the call attempt reports it to
-    /// metrics ([`CallSpan::on_locality`](crate::service::CallSpan::on_locality)).
-    /// xDS's cluster policy names it.
-    pub fn with_locality(mut self, locality: Rc<str>) -> Self {
-        self.locality = Some(locality);
-        self
+    /// label (see [`locality_label`](super::locality_label)): the optional
+    /// label [`LOCALITY_LABEL`](super::LOCALITY_LABEL), as
+    /// [`with_label`](Self::with_label) sets it. xDS's cluster policy names
+    /// it.
+    pub fn with_locality(self, locality: Rc<str>) -> Self {
+        self.with_label(LOCALITY_LABEL, locality)
     }
 
     /// The locality named with [`with_locality`](Self::with_locality).
     pub fn locality(&self) -> Option<&str> {
-        self.locality.as_deref()
+        self.label(LOCALITY_LABEL)
     }
 
-    /// Takes the locality of the pick.
-    pub(crate) fn take_locality(&mut self) -> Option<Rc<str>> {
-        self.locality.take()
+    /// Gives the call attempt the optional label `key` = `value`: gRFC
+    /// A66's optional labels, such as A78's `grpc.lb.locality` and A89's
+    /// `grpc.lb.backend_service`. When the attempt's stream opens, its
+    /// observers hear each label
+    /// ([`CallSpan::on_optional_label`](crate::service::CallSpan::on_optional_label)),
+    /// and a metrics observer records the ones it was asked to. Setting a
+    /// key again replaces its value, so a parent policy can add labels to,
+    /// or override labels of, its child's pick.
+    pub fn with_label(mut self, key: &'static str, value: impl Into<Rc<str>>) -> Self {
+        self.labels.set(key, value.into());
+        self
+    }
+
+    /// The value of the optional label `key`, if the pick set it.
+    pub fn label(&self, key: &str) -> Option<&str> {
+        self.labels.get(key)
+    }
+
+    /// Each optional label of the pick, as `(key, value)`, in the order
+    /// they were first set.
+    pub fn labels(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.labels.iter()
+    }
+
+    /// Takes the optional labels of the pick.
+    pub(crate) fn take_labels(&mut self) -> OptionalLabels {
+        std::mem::take(&mut self.labels)
     }
 
     /// Adds `metadata` to the call: its entries go into the request's

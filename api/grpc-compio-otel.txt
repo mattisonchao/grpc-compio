@@ -46,7 +46,7 @@ pub fn grpc_compio_otel::OtelSpan::fmt(&self, &mut core::fmt::Formatter<'_>) -> 
 impl grpc_compio::service::observer::CallSpan for grpc_compio_otel::OtelSpan
 pub fn grpc_compio_otel::OtelSpan::on_attempt_end(&self, &grpc_compio::status::Status)
 pub fn grpc_compio_otel::OtelSpan::on_end(self, &grpc_compio::status::Status, core::time::Duration)
-pub fn grpc_compio_otel::OtelSpan::on_locality(&self, &str)
 pub fn grpc_compio_otel::OtelSpan::on_message_received_bytes(&self, usize)
 pub fn grpc_compio_otel::OtelSpan::on_message_sent_bytes(&self, usize)
+pub fn grpc_compio_otel::OtelSpan::on_optional_label(&self, &str, &str)
 pub fn grpc_compio_otel::OtelSpan::on_retry_stats(&self, grpc_compio::client::call::RetryStats)

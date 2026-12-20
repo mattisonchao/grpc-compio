@@ -483,7 +483,7 @@ impl ClientStream {
     }
 
     /// Has `tap` see this call's events from now on. When the attempt in
-    /// flight has a locality, `tap` hears it at once; on a call that has
+    /// flight has optional labels, `tap` hears them at once; on a call that has
     /// ended already, `tap` sees only its end, at once.
     pub(crate) fn add_tap(&self, tap: Box<dyn Tap>) {
         let mut call = self.call.borrow_mut();
@@ -491,9 +491,11 @@ impl ClientStream {
             tap.on_end(status, call.retry_stats);
             return;
         }
-        // The attempt in flight was picked already: tell its locality now.
-        if let Some(locality) = call.stream.locality() {
-            tap.on_locality(locality);
+        // The attempt in flight was picked already: tell its labels now.
+        if let Some(labels) = call.stream.labels() {
+            for (key, value) in labels.iter() {
+                tap.on_optional_label(key, value);
+            }
         }
         call.taps.push(tap);
     }

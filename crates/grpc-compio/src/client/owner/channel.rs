@@ -26,6 +26,7 @@ use http::uri::Authority;
 
 use crate::ConnectivityState;
 use crate::Status;
+use crate::client::balance::policies::OptionalLabels;
 use crate::client::balance::policies::Registry;
 use crate::client::balance::policies::{
     Attributes, BuildContext, CallTracker, EndpointPicker, EndpointState, GracefulSwitch, LbConfig,
@@ -723,8 +724,8 @@ pub(crate) enum Pick<'a, H> {
         metadata: Option<MetadataMap>,
         /// The `:authority` the picker gives the call.
         authority: Option<Authority>,
-        /// The locality the picker named for the call.
-        locality: Option<Rc<str>>,
+        /// The optional labels the picker named for the call.
+        labels: OptionalLabels,
     },
     /// Wait for the next snapshot. With `exit_idle`, first tell the owner
     /// ([`Event::ExitIdle`]); with `connect`, ask it to connect that
@@ -801,7 +802,7 @@ impl<H> Snapshot<H> {
                 tracker: CallTracker::default(),
                 metadata: None,
                 authority: None,
-                locality: None,
+                labels: OptionalLabels::default(),
             };
         }
         let queue = |exit_idle, connect| Pick::Queue { exit_idle, connect };
@@ -812,7 +813,7 @@ impl<H> Snapshot<H> {
                     handle,
                     metadata: picked.take_metadata(),
                     authority: picked.take_authority(),
-                    locality: picked.take_locality(),
+                    labels: picked.take_labels(),
                     tracker: picked.tracker,
                 },
                 // Gone since: the owner publishes again.

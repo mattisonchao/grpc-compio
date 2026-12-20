@@ -45,9 +45,10 @@ pub(crate) trait Tap: 'static {
         let _ = trailers;
     }
 
-    /// The pick of the attempt in flight named its endpoint's locality.
-    fn on_locality(&self, locality: &str) {
-        let _ = locality;
+    /// The pick of the attempt in flight named the optional label `key` =
+    /// `value` (gRFC A66), such as the locality of its endpoint.
+    fn on_optional_label(&self, key: &str, value: &str) {
+        let _ = (key, value);
     }
 
     /// An attempt ended with `status`, and the call goes on with another.

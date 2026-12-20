@@ -281,7 +281,7 @@ impl Call {
             };
             match opened {
                 Ok(mut stream) => {
-                    let locality = stream.locality().cloned();
+                    let labels = stream.labels().cloned();
                     if retrying.primary.is_none() {
                         retrying.others.remove(i);
                         retrying.primary = Some(attempt);
@@ -291,8 +291,10 @@ impl Call {
                         send_buffered(stream.as_mut(), &retrying.buffer);
                         retrying.others[i].1 = Other::Open(stream);
                     }
-                    if let Some(locality) = locality {
-                        self.tap(|tap| tap.on_locality(&locality));
+                    if let Some(labels) = labels {
+                        for (key, value) in labels.iter() {
+                            self.tap(|tap| tap.on_optional_label(key, value));
+                        }
                     }
                     return Some(Poll::Pending);
                 }

@@ -275,8 +275,8 @@ impl Tap for ObservedSpans {
         self.each(|s| s.response_trailers(trailers));
     }
 
-    fn on_locality(&self, locality: &str) {
-        self.each(|s| s.locality(locality));
+    fn on_optional_label(&self, key: &str, value: &str) {
+        self.each(|s| s.optional_label(key, value));
     }
 
     fn on_attempt_end(&self, status: &Status, transparent_retry: bool) {

@@ -19,9 +19,9 @@ use std::time::Instant;
 use common::Trigger;
 use grpc_compio::client::lb::Policy;
 use grpc_compio::client::lb::{
-    BuildContext, EndpointId, EndpointPicker, EndpointShardingConfig, FieldErrors, LbConfig,
-    LoadBalancer, Locality, Output, PickArgs, PickResult, Picked, PolicyBuilder, PolicyWaker,
-    Registry, RequestHash, SubchannelState, Update,
+    BuildContext, EndpointId, EndpointPicker, EndpointShardingConfig, FieldErrors, LOCALITY_LABEL,
+    LbConfig, LoadBalancer, Locality, Output, PickArgs, PickResult, Picked, PolicyBuilder,
+    PolicyWaker, Registry, RequestHash, SubchannelState, Update,
 };
 use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
@@ -266,7 +266,9 @@ impl EndpointPicker for ByTagPicker {
         };
         match self.0.get(tag) {
             Some(id) => PickResult::Ready(
-                Picked::new(*id).with_locality(Rc::from(format!("{{zone=tag-{tag}}}"))),
+                Picked::new(*id)
+                    .with_locality(Rc::from(format!("{{zone=tag-{tag}}}")))
+                    .with_label("test.tag", tag.to_string()),
             ),
             None => PickResult::Queue,
         }
@@ -933,5 +935,83 @@ fn a_picks_locality_reaches_the_calls_events() {
             ["{zone=tag-20}", "{zone=tag-10}", "{zone=tag-20}"]
         );
         stop(channel, servers).await;
+    });
+}
+
+/// Records every optional label each call's attempts were picked with.
+#[derive(Clone)]
+struct Labels(Rc<RefCell<Vec<(String, String)>>>);
+
+impl CallObserver for Labels {
+    type Span = Labels;
+
+    fn on_start(&self, _call: &CallInfo<'_>) -> Labels {
+        self.clone()
+    }
+}
+
+impl CallSpan for Labels {
+    fn on_optional_label(&self, key: &str, value: &str) {
+        self.0.borrow_mut().push((key.to_owned(), value.to_owned()));
+    }
+
+    fn on_end(self, _status: &Status, _elapsed: std::time::Duration) {}
+}
+
+#[test]
+fn a_picks_optional_labels_reach_the_calls_events_in_order() {
+    rt::test(|| async {
+        let servers = backends(2).await;
+        let mut registry = Registry::default();
+        registry.register(ByTag);
+        let feed = Feed::default();
+        let channel = Channel::balanced(template(), feed.clone())
+            .registry(registry)
+            .build();
+        feed.push(Ok(ResolverUpdate::new(tagged(&servers))
+            .with_service_config(
+                r#"{"loadBalancingConfig": [{"by_tag": {}}]}"#,
+            )));
+        let labels = Rc::new(RefCell::new(Vec::new()));
+        let localities = Rc::new(RefCell::new(Vec::new()));
+        let c = Client::new(
+            channel
+                .clone()
+                .observer(Labels(labels.clone()))
+                .observer(Localities(localities.clone())),
+        );
+        let mut req = Request::new(Num { value: 0 });
+        req.extensions_mut().insert(Want(10));
+        c.unary(req, "/test.Who/Who", Codec::default())
+            .await
+            .unwrap();
+        let owned = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        assert_eq!(
+            *labels.borrow(),
+            [
+                owned(LOCALITY_LABEL, "{zone=tag-10}"),
+                owned("test.tag", "10")
+            ],
+            "every label, in the order the pick set them"
+        );
+        // A span that keeps the default hears only the locality.
+        assert_eq!(*localities.borrow(), ["{zone=tag-10}"]);
+        stop(channel, servers).await;
+    });
+}
+
+#[test]
+fn a_label_set_again_replaces_its_value() {
+    rt::test(|| async {
+        let picked = Picked::new(1)
+            .with_label("a", "1")
+            .with_locality(Rc::from("here"))
+            .with_label("a", "2");
+        assert_eq!(picked.label("a"), Some("2"));
+        assert_eq!(picked.locality(), Some("here"));
+        assert_eq!(picked.label(LOCALITY_LABEL), Some("here"));
+        let all: Vec<(&str, &str)> = picked.labels().collect();
+        assert_eq!(all, [("a", "2"), (LOCALITY_LABEL, "here")]);
+        assert_eq!(Picked::new(2).locality(), None);
     });
 }

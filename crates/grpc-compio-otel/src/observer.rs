@@ -108,10 +108,11 @@ use crate::server::{self, ServerSpan};
 /// [`RetryStats`]). As A96 says, the three counts are not recorded when
 /// they are zero; the delay is recorded for every call, zero included.
 ///
-/// The attempt metrics but `started` take gRFC A78's optional
-/// `grpc.lb.locality` label when asked for
-/// ([`optional_labels`](Self::optional_labels)): the locality the attempt's
-/// pick named, which xDS clusters do, or empty.
+/// The attempt metrics but `started` take the optional labels asked for
+/// ([`optional_labels`](Self::optional_labels)), as the attempt's pick set
+/// them ([`Picked::with_label`](grpc_compio::client::lb::Picked::with_label)),
+/// or empty: gRFC A78's `grpc.lb.locality`, the locality xDS clusters name,
+/// and gRFC A89's `grpc.lb.backend_service`.
 ///
 /// # Building one
 ///
@@ -209,11 +210,11 @@ impl OtelObserver {
         self
     }
 
-    /// Records the optional labels named where they apply: gRFC A78's
-    /// `grpc.lb.locality`, the locality each client attempt went to (as
-    /// xDS picks name it; empty when none did), on
-    /// `grpc.client.attempt.duration` and the two attempt size histograms.
-    /// Other names change nothing.
+    /// Records the optional labels named where they apply, on
+    /// `grpc.client.attempt.duration` and the two attempt size histograms:
+    /// gRFC A78's `grpc.lb.locality`, the locality each client attempt went
+    /// to, and gRFC A89's `grpc.lb.backend_service`, as the attempt's pick
+    /// set them (empty when it didn't). Other names change nothing.
     pub fn optional_labels<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
         self.enabled.labels(names);
         self
@@ -277,9 +278,9 @@ impl CallSpan for OtelSpan {
         }
     }
 
-    fn on_locality(&self, locality: &str) {
+    fn on_optional_label(&self, key: &str, value: &str) {
         if let SpanSide::Client(span) = &self.0 {
-            span.locality(locality);
+            span.optional_label(key, value);
         }
     }
 
