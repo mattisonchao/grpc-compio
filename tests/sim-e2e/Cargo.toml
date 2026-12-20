@@ -1,0 +1,32 @@
+[package]
+name = "grpc-compio-sim-e2e"
+description = "Black-box end-to-end scenarios on compio-sim: gRPC clusters under faults, with invariants (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The scenarios use grpc-compio's public API and its simulation layer
+# (`grpc_compio::rt::sim`), with what they need turned on here, so a run
+# needs no `--features`. The library is empty: everything is a dev-dependency.
+[dev-dependencies]
+grpc-compio = { workspace = true, features = ["default", "tls", "http3"] }
+http.workspace = true
+grpc-compio-xds = { workspace = true, features = ["control-plane"] }
+prost.workspace = true
+rcgen.workspace = true
+
+[[test]]
+name = "scenarios"
+path = "tests/scenarios/main.rs"
+
+[lints]
+workspace = true
+
+# Under `--cfg compio_sim`, the scenarios reach compio-sim itself (simulated
+# processes and cores, the network, randomness and the linearizability
+# checker).
+[target.'cfg(compio_sim)'.dev-dependencies]
+compio-sim.workspace = true

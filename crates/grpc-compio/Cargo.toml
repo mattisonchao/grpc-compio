@@ -142,6 +142,3 @@ required-features = ["client", "server"]
 name = "tracing"
 required-features = ["client", "server"]
 
-[[test]]
-name = "sim"
-required-features = ["client", "server"]

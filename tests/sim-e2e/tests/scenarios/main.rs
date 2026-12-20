@@ -1,0 +1,18 @@
+//! Black-box end-to-end scenarios on compio-sim: gRPC clusters built from
+//! grpc-compio's public API and its simulation layer (`rt::sim`), under
+//! network faults, crashes, partitions and RPC fault rules, each checking an
+//! invariant across many seeds, every seed replayable.
+//!
+//! compio-sim only (`RUSTFLAGS="--cfg compio_sim"`); without the cfg this
+//! binary is empty.
+#![cfg(compio_sim)]
+
+mod certs;
+mod cluster;
+mod example_kv;
+mod fault;
+mod history;
+mod placements;
+mod sites;
+mod timing;
+mod xds_nack;

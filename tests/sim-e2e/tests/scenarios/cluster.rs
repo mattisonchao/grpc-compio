@@ -487,7 +487,7 @@ fn a_node_that_cant_listen_fails_the_simulation() {
 /// A server that fails fails the simulation, naming the node.
 #[test]
 fn a_node_whose_server_fails_fails_the_simulation() {
-    use crate::common::placements::{HashPlacement, shard_router};
+    use crate::placements::{HashPlacement, shard_router};
 
     let error = panic_of(|| {
         let mut sim = compio_sim::Builder::new().seed(1).build().unwrap();

@@ -1394,6 +1394,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "grpc-compio-sim-e2e"
+version = "0.9.0"
+dependencies = [
+ "compio-sim",
+ "grpc-compio",
+ "grpc-compio-xds",
+ "http",
+ "prost",
+ "rcgen",
+]
+
+[[package]]
 name = "grpc-compio-types"
 version = "0.9.0"
 dependencies = [
