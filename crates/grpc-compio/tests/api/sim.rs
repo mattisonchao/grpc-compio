@@ -64,6 +64,36 @@ fn waiting_forever_is_reported() {
     sim::run(1, Config::default(), std::future::pending::<()>());
 }
 
+/// Reads the simulated clock when dropped.
+struct ReadsTheClockOnDrop;
+
+impl Drop for ReadsTheClockOnDrop {
+    fn drop(&mut self) {
+        let _ = rt::now();
+    }
+}
+
+/// A test that fails while another task still runs unwinds with its own
+/// panic: the leftover task is dropped inside the simulation, so its
+/// destructor can still use the runtime. Before, it was dropped after the
+/// simulation was gone, panicked again during the unwind and aborted the
+/// whole test binary.
+#[test]
+#[should_panic(expected = "the test failed")]
+fn a_failing_test_drops_its_tasks_inside_the_simulation() {
+    sim::run(1, Config::default(), async {
+        // Owned by the task from the start, polled or not.
+        let guard = ReadsTheClockOnDrop;
+        rt::spawn(async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        })
+        .detach();
+        rt::yield_now().await;
+        panic!("the test failed");
+    });
+}
+
 #[test]
 fn bind_twice_is_addr_in_use() {
     sim::run(1, Config::default(), async {

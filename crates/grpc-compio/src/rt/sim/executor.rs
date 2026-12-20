@@ -320,7 +320,7 @@ impl Sim {
     }
 
     /// Drops every remaining task.
-    fn shutdown(&self) {
+    pub(crate) fn shutdown(&self) {
         loop {
             let slot = {
                 let mut slots = self.slots.borrow_mut();

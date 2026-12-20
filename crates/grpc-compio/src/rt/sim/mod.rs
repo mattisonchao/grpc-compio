@@ -57,7 +57,20 @@ impl Default for Config {
 pub fn run<F: Future + 'static>(seed: u64, config: Config, main: F) -> F::Output {
     RUN.with(|run| run.set(run.get() + 1));
     let sim = Rc::new(Sim::new(seed, config));
-    executor::enter(&sim, || sim.block_on(main))
+    executor::enter(&sim, || {
+        // Drop the tasks still running while the simulation is current,
+        // also when `main` or a task panics: their destructors may read the
+        // clock or cancel timers, and a second panic there while unwinding
+        // aborts the whole test binary.
+        struct Shutdown<'a>(&'a Sim);
+        impl Drop for Shutdown<'_> {
+            fn drop(&mut self) {
+                self.0.shutdown();
+            }
+        }
+        let _shutdown = Shutdown(&sim);
+        sim.block_on(main)
+    })
 }
 
 /// Runs `f` once per seed, and reports the seed of the first failure.
