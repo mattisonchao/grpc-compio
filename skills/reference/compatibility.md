@@ -52,7 +52,7 @@ The gRFCs grpc-compio implements. The [README](../../README.md#features) groups 
 | [A54](https://github.com/grpc/proposal/blob/master/A54-restrict-control-plane-status-codes.md) | Restricted control-plane status codes | grpc-compio |  |
 | [A55](https://github.com/grpc/proposal/blob/master/A55-xds-stateful-session-affinity.md) | Stateful session affinity | grpc-compio-xds |  |
 | [A56](https://github.com/grpc/proposal/blob/master/A56-priority-lb-policy.md) | Priority LB policy | grpc-compio |  |
-| [A57](https://github.com/grpc/proposal/blob/master/A57-xds-client-failure-mode-behavior.md) | XdsClient failure modes | grpc-compio-xds | Partial: the last good resource is kept on errors |
+| [A57](https://github.com/grpc/proposal/blob/master/A57-xds-client-failure-mode-behavior.md) | XdsClient failure modes | grpc-compio-xds | Errors with the reason, data kept, does-not-exist timer only once the stream reaches the server; channels and xDS servers keep working while the management server is unreachable |
 | [A58](https://github.com/grpc/proposal/blob/master/A58-client-side-weighted-round-robin-lb-policy.md) | Weighted round robin | grpc-compio |  |
 | [A60](https://github.com/grpc/proposal/blob/master/A60-xds-stateful-session-affinity-weighted-clusters.md) | Stateful session affinity for weighted clusters | grpc-compio-xds |  |
 | [A61](https://github.com/grpc/proposal/blob/master/A61-IPv4-IPv6-dualstack-backends.md) | IPv4/IPv6 dual-stack backends | grpc-compio | Partial: endpoints with several addresses; no Happy Eyeballs racing |
