@@ -195,6 +195,27 @@ fn a_silent_address_does_not_hold_up_its_endpoint() {
 }
 
 #[test]
+fn pick_first_races_its_endpoints() {
+    rt::test(|| async {
+        let quiet = silent(3, Family::V4).await.unwrap();
+        let server = backend(4, Family::V4).await.unwrap();
+        // pick_first (the default) over two endpoints of one address each,
+        // as a DNS resolver returns them.
+        let channel = channel(vec![
+            ResolvedEndpoint::new([quiet.local_addr().unwrap()]),
+            ResolvedEndpoint::new([server.addr]),
+        ]);
+        let (id, took) = timed_call(&channel).await;
+        assert_eq!(id, 4);
+        assert!(took >= DELAY && took < SOON, "{took:?}");
+        // The first endpoint's attempt kept running meanwhile.
+        assert_eq!(dialed(&quiet).await, 1);
+        channel.close();
+        server.shutdown().await;
+    });
+}
+
+#[test]
 fn address_families_take_turns() {
     rt::test(|| async {
         let (Some(server), Some(first), Some(second)) = (

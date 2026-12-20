@@ -1,5 +1,18 @@
-//! pick_first on endpoints: connect to the endpoints one at a time, in
-//! order, and send every call to the first that works.
+//! pick_first on endpoints: connect with Happy Eyeballs (gRFC A61), and send
+//! every call to the first endpoint that works.
+//!
+//! Each update starts a pass over the endpoints in the resolver's order
+//! (shuffled when the config asks, gRFC A62), with the address families of
+//! their first addresses interleaved (RFC 8305). The pass connects the first
+//! endpoint, and the next one each time 250 ms pass or the latest attempt
+//! fails, leaving the earlier attempts running ([`Race`]). An endpoint still
+//! in backoff from a recent failure counts as tried. The first endpoint to
+//! become ready is selected.
+//!
+//! When every endpoint has failed, the policy reports transient failure and
+//! stays there until one connects (gRFC A62), through later updates too.
+//! Meanwhile each endpoint reconnects when its backoff ends, and every as
+//! many failures as there are endpoints ask the resolver to look again.
 
 use std::any::Any;
 use std::rc::Rc;
@@ -11,10 +24,14 @@ use super::BuildContext;
 use super::endpoints::Endpoints;
 use super::registry::optional;
 use super::{
-    Connectivity, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs, PickResult,
-    Picked, PolicyBuilder, Registry, Rng, Update, config_of, no_endpoints, publish_fixed,
+    Connectivity, Endpoint, EndpointId, EndpointPicker, LbConfig, LoadBalancer, Output, PickArgs,
+    PickResult, Picked, PolicyBuilder, Registry, Rng, Update, config_of, no_endpoints,
+    publish_fixed,
 };
 use crate::Status;
+use crate::client::owner::happy_eyeballs::{
+    CONNECTION_ATTEMPT_DELAY, Family, Next, Race, interleave_by,
+};
 use crate::client::service_config::json::{self, Errors};
 
 pub(super) const NAME: &str = "pick_first";
@@ -55,8 +72,9 @@ impl LbConfig for Config {
         Box::new(PickFirst {
             endpoints: Endpoints::default(),
             selected: None,
-            attempt: None,
+            pass: None,
             failing: false,
+            failures: 0,
             rng: Rng::new(ctx.seed()),
         })
     }
@@ -67,46 +85,72 @@ impl LbConfig for Config {
 }
 
 struct PickFirst {
+    /// In the order a pass tries them.
     endpoints: Endpoints,
     /// The ready endpoint every call takes.
     selected: Option<EndpointId>,
-    /// The index of the endpoint being tried in the first pass.
-    attempt: Option<usize>,
-    /// Every endpoint failed: each is retried when its backoff ends, and
-    /// the first to connect is selected.
+    /// The Happy Eyeballs pass in progress, over `endpoints` by index.
+    pass: Option<Race>,
+    /// A pass failed and no endpoint has been ready since: the policy is in
+    /// transient failure, and each endpoint reconnects when its backoff
+    /// ends.
     failing: bool,
+    /// Failures while `failing` since the last re-resolution request.
+    failures: usize,
     rng: Rng,
 }
 
 impl PickFirst {
     fn select(&mut self, id: EndpointId, out: &mut Output) {
         self.selected = Some(id);
-        self.attempt = None;
+        self.pass = None;
         self.failing = false;
+        self.failures = 0;
         out.publish(Connectivity::Ready, Rc::new(Selected([id])));
     }
 
-    /// Tries endpoints from index `from` on: selects a ready one, waits for
-    /// a connecting one, connects an idle one, skips failed ones.
-    fn try_from(&mut self, from: usize, out: &mut Output) {
-        for i in from..self.endpoints.len() {
-            let t = &self.endpoints.list[i];
+    fn start_pass(&mut self, now: Instant, out: &mut Output) {
+        if !self.failing {
+            publish_fixed(Connectivity::Connecting, out);
+        }
+        let mut race = Race::new(self.endpoints.len(), CONNECTION_ATTEMPT_DELAY);
+        let next = race.start(now);
+        self.pass = Some(race);
+        self.follow(next, now, out);
+    }
+
+    /// Carries out what the pass asks: an attempt selects a ready endpoint,
+    /// connects an idle one, waits for a connecting one, and moves past
+    /// one in backoff.
+    fn follow(&mut self, mut next: Next, now: Instant, out: &mut Output) {
+        loop {
+            let index = match next {
+                Next::Attempt(index) => index,
+                Next::Wait => return,
+                Next::AllFailed => return self.pass_failed(out),
+            };
+            let t = &self.endpoints.list[index];
             let id = t.endpoint.id;
             match t.raw {
                 Connectivity::Ready => return self.select(id, out),
-                Connectivity::TransientFailure(_) => continue,
                 Connectivity::Idle => out.connect(id),
                 Connectivity::Connecting => {}
-            }
-            self.attempt = Some(i);
-            if !self.failing {
-                publish_fixed(Connectivity::Connecting, out);
+                Connectivity::TransientFailure(_) => {
+                    let Some(pass) = &mut self.pass else { return };
+                    next = pass.failed(index, now);
+                    continue;
+                }
             }
             return;
         }
-        // The pass is over: every endpoint failed.
-        self.attempt = None;
+    }
+
+    /// Every endpoint failed in the pass: report it, ask the resolver to
+    /// look again, and reconnect those whose backoff is already over.
+    fn pass_failed(&mut self, out: &mut Output) {
+        self.pass = None;
         self.failing = true;
+        self.failures = 0;
         let status = self
             .endpoints
             .list
@@ -116,7 +160,6 @@ impl PickFirst {
             .unwrap_or_else(no_endpoints);
         publish_fixed(Connectivity::TransientFailure(status), out);
         out.request_resolution();
-        // Endpoints already past their backoff try again at once.
         for t in &self.endpoints.list {
             if matches!(t.raw, Connectivity::Idle) {
                 out.connect(t.endpoint.id);
@@ -126,7 +169,7 @@ impl PickFirst {
 }
 
 impl LoadBalancer for PickFirst {
-    fn update(&mut self, update: Update, _now: Instant, out: &mut Output) -> Result<(), Status> {
+    fn update(&mut self, update: Update, now: Instant, out: &mut Output) -> Result<(), Status> {
         let config: Config = config_of(&*update.config, NAME)?;
         let mut list = match update.endpoints {
             Ok(list) => list,
@@ -138,15 +181,18 @@ impl LoadBalancer for PickFirst {
                 return Ok(());
             }
         };
+        // gRFC A61: shuffle the endpoints, then interleave address families.
+        // Each endpoint's subchannel interleaves its own addresses.
         if config.shuffle_address_list {
             for i in (1..list.len()).rev() {
                 list.swap(i, self.rng.below(i as u64 + 1) as usize);
             }
         }
+        let list = interleave_by(list, |e: &Endpoint| e.addresses.first().map(Family::of));
         self.endpoints.set(list);
         if self.endpoints.is_empty() {
             self.selected = None;
-            self.attempt = None;
+            self.pass = None;
             publish_fixed(Connectivity::TransientFailure(no_endpoints()), out);
             out.request_resolution();
             return Err(no_endpoints());
@@ -157,8 +203,7 @@ impl LoadBalancer for PickFirst {
             return Ok(());
         }
         self.selected = None;
-        self.failing = false;
-        self.try_from(0, out);
+        self.start_pass(now, out);
         Ok(())
     }
 
@@ -166,7 +211,7 @@ impl LoadBalancer for PickFirst {
         &mut self,
         id: EndpointId,
         state: &Connectivity,
-        _now: Instant,
+        now: Instant,
         out: &mut Output,
     ) {
         let Some(change) = self.endpoints.report(id, state) else {
@@ -187,6 +232,13 @@ impl LoadBalancer for PickFirst {
         if state.is_ready() {
             return self.select(id, out);
         }
+        if let Some(pass) = &mut self.pass {
+            if change.failed {
+                let next = pass.failed(change.index, now);
+                self.follow(next, now, out);
+            }
+            return;
+        }
         if self.failing {
             if change.backoff_over {
                 out.connect(id);
@@ -194,18 +246,30 @@ impl LoadBalancer for PickFirst {
             if change.failed {
                 // A newer failure to report.
                 publish_fixed(state.clone(), out);
+                self.failures += 1;
+                if self.failures >= self.endpoints.len() {
+                    self.failures = 0;
+                    out.request_resolution();
+                }
             }
-            return;
-        }
-        if change.failed && self.attempt == Some(change.index) {
-            self.try_from(change.index + 1, out);
         }
     }
 
-    fn exit_idle(&mut self, _now: Instant, out: &mut Output) {
-        if self.selected.is_none() && self.attempt.is_none() && !self.failing {
-            self.try_from(0, out);
+    fn exit_idle(&mut self, now: Instant, out: &mut Output) {
+        if self.selected.is_none() && self.pass.is_none() && !self.failing {
+            self.start_pass(now, out);
         }
+    }
+
+    fn timer(&mut self, now: Instant, out: &mut Output) {
+        if let Some(pass) = &mut self.pass {
+            let next = pass.tick(now);
+            self.follow(next, now, out);
+        }
+    }
+
+    fn poll_timeout(&self) -> Option<Instant> {
+        self.pass.as_ref().and_then(Race::poll_timeout)
     }
 }
 
@@ -224,10 +288,24 @@ impl EndpointPicker for Selected {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{Harness, S, config_errors, endpoints, failure, kind};
+    use std::time::Duration;
+
+    use super::super::testing::{Harness, S, config_errors, endpoint, endpoints, failure, kind};
     use super::*;
 
     const PF: &str = r#"[{"pick_first": {}}]"#;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// Endpoint `n` at `address`.
+    fn at(n: EndpointId, address: &str) -> Endpoint {
+        Endpoint {
+            addresses: Rc::from(vec![address.parse().unwrap()]),
+            ..endpoint(n)
+        }
+    }
 
     #[test]
     fn tries_endpoints_in_order() {
@@ -242,6 +320,87 @@ mod tests {
         h.set(2, Connectivity::Ready);
         assert_eq!(h.state(), S::Ready);
         assert_eq!(h.picked(), 2);
+    }
+
+    #[test]
+    fn the_next_endpoint_starts_after_the_connection_attempt_delay() {
+        let mut h = Harness::new(PF);
+        h.update(endpoints([1, 2, 3])).unwrap();
+        assert_eq!(h.connects(), [1]);
+        h.set(1, Connectivity::Connecting);
+        h.advance(ms(249));
+        assert!(h.connects().is_empty());
+        h.advance(ms(1));
+        assert_eq!(h.connects(), [2]);
+        h.set(2, Connectivity::Connecting);
+        h.advance(ms(250));
+        assert_eq!(h.connects(), [3]);
+        // The last endpoint waits for the attempts to end.
+        assert_eq!(h.lb.poll_timeout(), None);
+        assert_eq!(h.state(), S::Connecting);
+        // The earlier attempts kept running: the first ready one wins.
+        h.set(2, Connectivity::Ready);
+        assert_eq!(h.picked(), 2);
+        h.set(1, Connectivity::Ready);
+        assert_eq!(h.picked(), 2);
+    }
+
+    #[test]
+    fn the_pass_ends_once_every_endpoint_failed() {
+        let mut h = Harness::new(PF);
+        h.update(endpoints([1, 2])).unwrap();
+        h.connects();
+        h.advance(ms(250));
+        assert_eq!(h.connects(), [2]);
+        h.set(2, failure("b"));
+        // Endpoint 1 is still connecting.
+        assert_eq!(h.state(), S::Connecting);
+        assert_eq!(h.resolutions(), 0);
+        h.set(1, failure("a"));
+        assert_eq!(h.state(), S::Failure("b".into()));
+        assert_eq!(h.resolutions(), 1);
+    }
+
+    #[test]
+    fn a_new_pass_skips_endpoints_in_backoff_and_waits_on_connecting_ones() {
+        let mut h = Harness::new(PF);
+        h.update(endpoints([1, 2, 3])).unwrap();
+        h.set(1, failure("a"));
+        h.set(2, failure("b"));
+        h.set(3, failure("c"));
+        assert_eq!(h.state(), S::Failure("c".into()));
+        h.connects();
+        h.set(2, Connectivity::Idle);
+        h.set(2, Connectivity::Connecting);
+        h.set(3, Connectivity::Idle);
+        h.connects();
+        // A new list: 1 is in backoff, so 2 (connecting) is the attempt.
+        h.update(endpoints([1, 2, 3])).unwrap();
+        assert!(h.connects().is_empty());
+        // Sticky failure: still failing during the new pass.
+        assert_eq!(h.state(), S::Failure("c".into()));
+        h.advance(ms(250));
+        assert_eq!(h.connects(), [3]);
+        h.set(3, Connectivity::Ready);
+        assert_eq!(h.picked(), 3);
+    }
+
+    #[test]
+    fn address_families_interleave_across_endpoints() {
+        let mut h = Harness::new(PF);
+        h.update(vec![
+            at(1, "[::1]:443"),
+            at(2, "[::2]:443"),
+            at(3, "10.0.0.3:443"),
+            at(4, "10.0.0.4:443"),
+        ])
+        .unwrap();
+        let mut order = h.connects();
+        for _ in 0..3 {
+            h.advance(ms(250));
+            order.extend(h.connects());
+        }
+        assert_eq!(order, [1, 3, 2, 4]);
     }
 
     #[test]
@@ -261,6 +420,37 @@ mod tests {
         assert_eq!(h.state(), S::Failure("b".into()));
         h.set(1, Connectivity::Ready);
         assert_eq!(h.picked(), 1);
+    }
+
+    #[test]
+    fn while_failing_each_round_of_failures_asks_to_resolve() {
+        let mut h = Harness::new(PF);
+        h.update(endpoints([1, 2])).unwrap();
+        h.set(1, failure("a"));
+        h.set(2, failure("b"));
+        assert_eq!(h.resolutions(), 1);
+        h.set(1, Connectivity::Idle);
+        h.set(1, failure("a2"));
+        assert_eq!(h.state(), S::Failure("a2".into()));
+        assert_eq!(h.resolutions(), 0);
+        h.set(1, Connectivity::Idle);
+        h.set(1, failure("a3"));
+        assert_eq!(h.resolutions(), 1);
+    }
+
+    #[test]
+    fn failure_sticks_through_a_new_list_until_ready() {
+        let mut h = Harness::new(PF);
+        h.update(endpoints([1])).unwrap();
+        h.set(1, failure("a"));
+        h.connects();
+        h.update(endpoints([2])).unwrap();
+        assert_eq!(h.connects(), [2]);
+        assert_eq!(h.state(), S::Failure("a".into()));
+        h.set(2, Connectivity::Connecting);
+        assert_eq!(h.state(), S::Failure("a".into()));
+        h.set(2, Connectivity::Ready);
+        assert_eq!(h.state(), S::Ready);
     }
 
     #[test]
