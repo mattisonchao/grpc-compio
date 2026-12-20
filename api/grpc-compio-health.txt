@@ -179,6 +179,7 @@ pub fn grpc_compio_health::server::HealthReporter::fmt(&self, &mut core::fmt::Fo
 pub struct grpc_compio_health::server::HealthService
 impl grpc_compio_health::server::HealthService
 pub fn grpc_compio_health::server::HealthService::from_health_reporter(grpc_compio_health::server::HealthReporter) -> Self
+pub fn grpc_compio_health::server::HealthService::into_server(self) -> grpc_compio_health::pb::health_server::HealthServer<Self>
 impl core::clone::Clone for grpc_compio_health::server::HealthService
 pub fn grpc_compio_health::server::HealthService::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_health::server::HealthService
@@ -271,6 +272,7 @@ pub const grpc_compio_health::pb::health_server::HealthServer<T>::NAME: &'static
 pub struct grpc_compio_health::HealthService
 impl grpc_compio_health::server::HealthService
 pub fn grpc_compio_health::server::HealthService::from_health_reporter(grpc_compio_health::server::HealthReporter) -> Self
+pub fn grpc_compio_health::server::HealthService::into_server(self) -> grpc_compio_health::pb::health_server::HealthServer<Self>
 impl core::clone::Clone for grpc_compio_health::server::HealthService
 pub fn grpc_compio_health::server::HealthService::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_health::server::HealthService

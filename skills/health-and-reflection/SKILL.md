@@ -24,14 +24,14 @@ The `HealthReporter` holds every status. It is `Send + Sync`: keep one for the p
 
 ```rust
 use grpc_compio::server::Server;
-use grpc_compio_health::{HealthReporter, HealthServer, ServingStatus};
+use grpc_compio_health::{HealthReporter, ServingStatus};
 
 let reporter = HealthReporter::new();           // "" (the whole server) starts SERVING
 reporter.set_service_status("echo.Echo", ServingStatus::NotServing);
 
 // On each core:
 Server::builder()
-    .add_service(HealthServer::new(reporter.service()))
+    .add_service(reporter.service().into_server())
     .add_service(EchoServer::new(MyEcho::default()))
     .serve(addr)
     .await?;

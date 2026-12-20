@@ -21,7 +21,7 @@ use grpc_compio::rt;
 use grpc_compio::server::{Call, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
 use grpc_compio::{Code, Status};
-use grpc_compio_health::{HealthClient, HealthReporter, HealthServer, ServingStatus, client};
+use grpc_compio_health::{HealthClient, HealthReporter, ServingStatus, client};
 
 /// The service the channels check.
 const CHECKED: &str = "echo.Echo";
@@ -85,7 +85,7 @@ async fn start(n: usize, status: ServingStatus) -> Running {
         .unwrap();
     let addr = listener.local_addr().unwrap();
     let stop = Trigger::default();
-    let router = Server::builder().add_service(HealthServer::new(reporter.service()));
+    let router = Server::builder().add_service(reporter.service().into_server());
     let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
     Running {
         addr,

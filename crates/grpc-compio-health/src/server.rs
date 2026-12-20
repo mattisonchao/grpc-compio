@@ -40,7 +40,7 @@ const LIST_LIMIT: usize = 100;
 /// Other cores get their own server from [`HealthReporter::service`].
 pub fn health_reporter() -> (HealthReporter, HealthServer<HealthService>) {
     let reporter = HealthReporter::default();
-    let server = HealthServer::new(reporter.service());
+    let server = reporter.service().into_server();
     (reporter, server)
 }
 
@@ -323,6 +323,12 @@ impl HealthService {
     /// Shorthand for `health_reporter.service()`.
     pub fn from_health_reporter(health_reporter: HealthReporter) -> Self {
         health_reporter.service()
+    }
+
+    /// Wraps this service in the generated [`HealthServer`], ready for
+    /// `Server::add_service`.
+    pub fn into_server(self) -> HealthServer<Self> {
+        HealthServer::new(self)
     }
 }
 

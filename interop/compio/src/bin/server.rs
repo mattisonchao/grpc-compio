@@ -34,7 +34,7 @@ use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status, rt};
 use grpc_compio_orca::{BackendMetrics, CallMetricRecorder, OrcaService, ServerMetricRecorder};
 
-use grpc_compio_health::{HealthReporter, HealthServer, ServingStatus};
+use grpc_compio_health::{HealthReporter, ServingStatus};
 use grpc_compio_interop::behavior::{self, Step};
 use grpc_compio_interop::metrics::Metrics;
 use grpc_compio_interop::pb::test_service_server::{TestService, TestServiceServer};
@@ -539,7 +539,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .min_report_interval(Duration::from_secs(1))
                     .into_server(),
             )
-            .add_service(HealthServer::new(health.service()))
+            .add_service(health.service().into_server())
             .add_service(reflection.v1())
             .add_service(reflection.v1alpha()))
     };
