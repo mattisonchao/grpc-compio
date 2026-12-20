@@ -1032,6 +1032,7 @@ dependencies = [
  "grpc-compio-health",
  "prost",
  "prost-types",
+ "thiserror",
 ]
 
 [[package]]

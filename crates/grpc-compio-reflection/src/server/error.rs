@@ -1,37 +1,12 @@
-use std::fmt;
-
 /// Why [`Builder::build`](super::Builder::build) failed.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
+#[must_use]
 pub enum Error {
     /// A descriptor's protobuf encoding is malformed.
-    DecodeError(prost::DecodeError),
+    #[error("a file descriptor set could not be decoded")]
+    DecodeError(#[from] prost::DecodeError),
     /// A descriptor lacks something reflection needs, such as a name.
+    #[error("unusable file descriptor set: {0}")]
     InvalidFileDescriptorSet(String),
-}
-
-impl From<prost::DecodeError> for Error {
-    fn from(err: prost::DecodeError) -> Self {
-        Error::DecodeError(err)
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::DecodeError(_) => f.write_str("a file descriptor set could not be decoded"),
-            Error::InvalidFileDescriptorSet(reason) => {
-                write!(f, "unusable file descriptor set: {reason}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Error::DecodeError(err) => Some(err),
-            Error::InvalidFileDescriptorSet(_) => None,
-        }
-    }
 }
