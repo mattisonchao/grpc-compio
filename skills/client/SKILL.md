@@ -51,6 +51,7 @@ let (a, b) = futures_util::join!(
 | `http2_soft_max_header_list_size` | 8 KiB | Above this, some responses fail `RESOURCE_EXHAUSTED` at random, more the closer to the hard limit (gRPC C++'s soft limit) |
 | `http2_header_table_size` | 4096 | HPACK table the server may use for what it sends (`SETTINGS_HEADER_TABLE_SIZE`) |
 | `http2_encoder_header_table_size` | the server's offer | Cap on the HPACK table the channel compresses its headers with; 0 turns indexing off |
+| `http2_scheme` | from TLS | `:scheme` calls send (gRPC C++ `GRPC_ARG_HTTP2_SCHEME`); `None` = `https` over TLS, else `http` |
 | `user_agent` | none | Sent before `grpc-compio/<version>` (gRPC C++ primary user agent) |
 | `user_agent_suffix` | none | Sent after it (secondary user agent) |
 | `surface_user_agent` | true | `false` leaves `grpc-compio/<version>` out; with neither of the above, no `user-agent` |

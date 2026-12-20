@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::uri::Authority;
+use http::uri::{Authority, Scheme};
 use http::{HeaderValue, Uri};
 
 use super::Channel;
@@ -122,6 +122,8 @@ pub struct Endpoint {
     user_agent_prefix: String,
     user_agent_suffix: String,
     surface_user_agent: bool,
+    /// The `:scheme` calls send in place of the one TLS implies.
+    scheme: Option<Scheme>,
     channelz: Option<crate::channelz::Channelz>,
     /// The observers every call on the endpoint's channels has.
     observers: super::observe::EndpointObservers,
@@ -194,6 +196,7 @@ impl Endpoint {
             user_agent_prefix: String::new(),
             user_agent_suffix: String::new(),
             surface_user_agent: true,
+            scheme: None,
             max_connections: 1,
             connection_group: false,
             tcp: TcpOptions::default(),
@@ -560,6 +563,16 @@ impl Endpoint {
     /// enforce gRFC A8 count more as abuse); pass `None` to keep pinging.
     pub fn http2_max_pings_without_data(mut self, max: impl Into<Option<u32>>) -> Self {
         self.max_pings_without_data = max.into().unwrap_or(0);
+        self
+    }
+
+    /// The `:scheme` calls send, as gRPC C++'s `GRPC_ARG_HTTP2_SCHEME`, for a
+    /// server or proxy that expects another than the connection's. `None`
+    /// (the default) sends `https` over TLS and `http` without it. HTTP/3
+    /// calls send it too (`https` by default). It changes only the
+    /// pseudo-header: whether the connection uses TLS is unchanged.
+    pub fn http2_scheme(mut self, scheme: impl Into<Option<Scheme>>) -> Self {
+        self.scheme = scheme.into();
         self
     }
 
@@ -989,7 +1002,8 @@ impl Endpoint {
     ///
     /// HTTP/3 runs over TLS only: set the client's TLS with
     /// [`tls_config`](Self::tls_config), as for HTTP/2 over TLS; the server
-    /// must select `h3` with ALPN. Requests go with the `https` scheme. The
+    /// must select `h3` with ALPN. Requests go with the `https` scheme, unless
+    /// [`http2_scheme`](Self::http2_scheme) sets another. The
     /// windows apply to QUIC, and QUIC pings keep the connection alive:
     /// every keep-alive interval, or every 15 s without one, since QUIC
     /// closes a connection that is quiet for 30 s.
@@ -1336,6 +1350,10 @@ impl Endpoint {
 
     pub(crate) fn connection_window(&self) -> u32 {
         self.connection_window
+    }
+
+    pub(crate) fn scheme_value(&self) -> Option<&Scheme> {
+        self.scheme.as_ref()
     }
 
     pub(crate) fn user_agent_value(&self) -> Option<HeaderValue> {

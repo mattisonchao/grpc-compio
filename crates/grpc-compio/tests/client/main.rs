@@ -46,6 +46,7 @@ mod pick_authority;
 mod proxy;
 mod resolver;
 mod retry;
+mod scheme;
 mod settings;
 mod steering;
 #[cfg(not(compio_sim))]

@@ -115,7 +115,8 @@ pub(crate) async fn connect(
             Ok((quic, connection)) => {
                 let window = endpoint.stream_window() as usize;
                 let header_limit = endpoint.header_limits().hard();
-                return handshake(quic, connection, window, header_limit).await;
+                let scheme = endpoint.scheme_value().cloned().unwrap_or(Scheme::HTTPS);
+                return handshake(quic, connection, window, header_limit, scheme).await;
             }
             Err(error) => last = format!("dial {uri}: {error}"),
         }
@@ -148,6 +149,7 @@ async fn handshake(
     connection: compio::quic::Connection,
     window: usize,
     header_limit: u32,
+    scheme: Scheme,
 ) -> Result<Rc<dyn ClientTransport>, Status> {
     let (mut driver, send_request) = compio::quic::h3::client::builder()
         .max_field_section_size(u64::from(header_limit))
@@ -219,6 +221,7 @@ async fn handshake(
         calls,
         driver: RefCell::new(Some(driver)),
         window,
+        scheme,
     }))
 }
 
@@ -266,6 +269,9 @@ pub(crate) struct Http3 {
     driver: RefCell<Option<rt::JoinHandle<()>>>,
     /// The most response bytes a call reads ahead of its handler.
     window: usize,
+    /// The `:scheme` calls send: `https` unless the endpoint sets one
+    /// (`Endpoint::http2_scheme`).
+    scheme: Scheme,
 }
 
 impl Http3 {
@@ -339,7 +345,7 @@ impl ClientTransport for Http3 {
             if let Some(closed) = self.closed() {
                 return Err(closed);
             }
-            let head = with_https(head);
+            let head = with_scheme(head, self.scheme.clone());
             let mut send_request = self.send_request.clone();
             let stream = send_request
                 .send_request(head)
@@ -369,11 +375,12 @@ impl ClientTransport for Http3 {
     }
 }
 
-/// `head` with the `https` scheme: HTTP/3 runs only over TLS.
-fn with_https(head: Request<()>) -> Request<()> {
+/// `head` with `scheme`: `https` unless the endpoint overrides it, as HTTP/3
+/// runs only over TLS.
+fn with_scheme(head: Request<()>, scheme: Scheme) -> Request<()> {
     let (mut parts, ()) = head.into_parts();
     let mut uri = std::mem::take(&mut parts.uri).into_parts();
-    uri.scheme = Some(Scheme::HTTPS);
+    uri.scheme = Some(scheme);
     parts.uri = Uri::from_parts(uri).unwrap_or_default();
     Request::from_parts(parts, ())
 }

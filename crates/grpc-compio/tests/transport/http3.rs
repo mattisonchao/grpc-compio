@@ -69,11 +69,13 @@ impl Service for Svc {
             "/test.Svc/Head" => {
                 let authority = call.authority().unwrap_or("-").to_owned();
                 let path = call.path_and_query().to_owned();
+                let scheme = call.uri().scheme_str().unwrap_or("-").to_owned();
                 grpc.unary(call, move |req| async move {
                     let mut resp = Response::new(req.into_inner());
                     let md = resp.metadata_mut();
                     md.insert("x-authority", authority.parse().unwrap());
                     md.insert("x-path", path.parse().unwrap());
+                    md.insert("x-scheme", scheme.parse().unwrap());
                     Ok(resp)
                 })
                 .await
@@ -329,6 +331,24 @@ fn handler_reads_authority_and_path() {
             authority.as_str()
         );
         assert_eq!(resp.metadata().get("x-path").unwrap(), "/test.Svc/Head");
+        assert_eq!(resp.metadata().get("x-scheme").unwrap(), "https");
+        c.inner().close();
+        server.shutdown().await;
+    });
+}
+
+/// `Endpoint::http2_scheme` names the `:scheme` of HTTP/3 calls too.
+#[test]
+fn the_scheme_override_reaches_the_handler() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let endpoint = server.endpoint().http2_scheme(http::uri::Scheme::HTTP);
+        let c = Client::new(endpoint.connect_lazy());
+        let resp = c
+            .unary(Request::new(num(1)), "/test.Svc/Head", Codec::default())
+            .await
+            .unwrap();
+        assert_eq!(resp.metadata().get("x-scheme").unwrap(), "http");
         c.inner().close();
         server.shutdown().await;
     });
