@@ -1,0 +1,223 @@
+name: Benchmarks (nightly)
+
+# Every night: grpc-compio's head against the commit the previous night
+# measured (benches/regress.sh: paired, interleaved rounds on one runner),
+# then grpc-compio against tonic (benches/run.sh) and against gRPC C++ with
+# gRPC's benchmark scenarios (benches/qps/run.sh). Results go to the
+# `bench-data` branch: history.jsonl gets one line per night, RESULTS.md and
+# compare.md the latest. A regression past the thresholds opens (or
+# comments on) an issue labeled performance-regression and fails the run.
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base commit or tag (default the last night's head, else the newest release tag)
+        default: ""
+      rounds:
+        description: Paired rounds
+        default: "8"
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: bench-nightly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cpp-image:
+    name: gRPC C++ benchmark image
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read pinned versions
+        run: cat interop/versions.env | grep -v '^#' | grep . >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v4
+      # The same image and cache scope as the interop workflow.
+      - uses: docker/build-push-action@v7
+        with:
+          context: interop/cpp
+          build-args: |
+            GRPC_CPP_VERSION=${{ env.GRPC_CPP_VERSION }}
+            BAZELISK_VERSION=${{ env.BAZELISK_VERSION }}
+          tags: grpc-compio-interop-cpp:${{ env.GRPC_CPP_VERSION }}-cli
+          outputs: type=docker,dest=${{ runner.temp }}/cpp-image.tar
+          cache-from: type=gha,scope=interop-cpp-${{ env.GRPC_CPP_VERSION }}
+          cache-to: type=gha,mode=max,scope=interop-cpp-${{ env.GRPC_CPP_VERSION }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cpp-image
+          path: ${{ runner.temp }}/cpp-image.tar
+          retention-days: 1
+
+  bench:
+    needs: cpp-image
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.40.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: bench-nightly
+          workspaces: |
+            . -> target-head
+            . -> target-base
+
+      - name: Pick the base
+        id: base
+        run: |
+          head=$(git rev-parse HEAD)
+          base="${{ inputs.base }}"
+          if [ -z "$base" ] && git fetch -q origin bench-data 2>/dev/null; then
+            base=$(git show FETCH_HEAD:last-head 2>/dev/null || true)
+          fi
+          if [ -z "$base" ]; then
+            base=$(git describe --tags --abbrev=0 --match 'v*' HEAD)
+          fi
+          base=$(git rev-parse "$base^{commit}")
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "Base $base, head $head"
+
+      - name: Build head
+        run: |
+          cargo build --release -p benches --bins --features tonic --target-dir target-head
+          mkdir -p bin-head
+          cp target-head/release/{compio-server,compio-client,bench-compare,qps-worker} bin-head/
+
+      # The base's library with the head's benches/ crate, so both builds
+      # run the same load generator and only the library differs. A base
+      # whose API the head's benches no longer build against is skipped.
+      - name: Build base
+        id: build-base
+        if: ${{ steps.base.outputs.base != steps.base.outputs.head }}
+        continue-on-error: true
+        run: |
+          git worktree add -f ../base "${{ steps.base.outputs.base }}"
+          rm -rf ../base/benches
+          cp -r benches ../base/benches
+          (cd ../base && cargo build --release -p benches --bin compio-server --bin compio-client \
+              --target-dir "$GITHUB_WORKSPACE/target-base")
+          mkdir -p bin-base
+          cp target-base/release/{compio-server,compio-client} bin-base/
+
+      - name: Compare head with base
+        id: regress
+        if: ${{ steps.build-base.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          ROUNDS: ${{ inputs.rounds || '8' }}
+          OUT: regress-out
+          FIELDS: >-
+            head=${{ steps.base.outputs.head }}
+            base=${{ steps.base.outputs.base }}
+            run=${{ github.run_id }}
+        run: FIELDS="$FIELDS date=$(date -u +%FT%TZ)" benches/regress.sh bin-base bin-head
+
+      - name: Against tonic
+        continue-on-error: true
+        env:
+          THREADS: "2"
+          DURATION: "2"
+          # The head build above: run.sh's cargo build finds it fresh.
+          CARGO_TARGET_DIR: target-head
+        run: just bench
+
+      - name: Load gRPC C++ image
+        id: cpp
+        if: ${{ needs.cpp-image.result == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: cpp-image
+          path: ${{ runner.temp }}
+      - name: Against gRPC C++ (gRPC's scenarios)
+        if: ${{ steps.cpp.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          COMPIO_QPS_WORKER: ${{ github.workspace }}/bin-head/qps-worker
+        run: |
+          docker load -i "${{ runner.temp }}/cpp-image.tar"
+          scripts/interop/build-cpp.sh
+          benches/qps/run.sh --rounds 3
+
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### Head ${{ steps.base.outputs.head }} against base ${{ steps.base.outputs.base }}"
+            echo
+            cat "regress-out/compare.md" 2>/dev/null \
+              || echo "No comparison (same commit, or the base didn't build)."
+            echo
+            cat benches/RESULTS.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to bench-data
+        if: ${{ always() && github.ref == 'refs/heads/main' }}
+        env:
+          HEAD_SHA: ${{ steps.base.outputs.head }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          data=$(mktemp -d)
+          if git fetch -q origin bench-data 2>/dev/null; then
+            git worktree add "$data" FETCH_HEAD
+            git -C "$data" switch -c bench-data
+          else
+            git worktree add --orphan -b bench-data "$data"
+          fi
+          if [ -f "regress-out/compare.json" ]; then
+            cat "regress-out/compare.json" >> "$data/history.jsonl"
+            cp "regress-out/compare.md" "$data/compare.md"
+          fi
+          cp benches/RESULTS.md "$data/RESULTS.md"
+          echo "$HEAD_SHA" > "$data/last-head"
+          git -C "$data" add -A
+          git -C "$data" commit -q -m "bench: ${HEAD_SHA::12}" || exit 0
+          git -C "$data" push -q origin bench-data
+
+      - name: Flag a regression
+        # regress.sh fails without a compare.md only when it broke itself:
+        # that fails the run without an issue.
+        if: ${{ steps.regress.outcome == 'failure' && github.ref == 'refs/heads/main' && hashFiles('regress-out/compare.md') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body=$(mktemp)
+          {
+            echo "Nightly benchmarks: head ${{ steps.base.outputs.head }} against base ${{ steps.base.outputs.base }}"
+            echo "(run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+            echo
+            cat "regress-out/compare.md"
+          } > "$body"
+          gh label create performance-regression --color B60205 \
+            --description "Flagged by the nightly benchmarks" 2>/dev/null || true
+          open=$(gh issue list --label performance-regression --state open --json number --jq '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body-file "$body"
+          else
+            gh issue create --title "Performance regression flagged by the nightly benchmarks" \
+              --label performance-regression --body-file "$body"
+          fi
+
+      - name: Fail on a regression
+        if: ${{ steps.regress.outcome == 'failure' }}
+        run: |
+          echo "benches/regress.sh flagged a regression or failed: see the summary." >&2
+          exit 1
