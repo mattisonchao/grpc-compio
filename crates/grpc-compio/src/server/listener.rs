@@ -368,6 +368,17 @@ impl Listener {
         self
     }
 
+    /// Stops a TCP listener taking connections, so that a pending
+    /// [`accept`](Self::accept) ends by itself; see
+    /// [`rt::TcpListener::stop_accepting`]. Fails for other listeners, and
+    /// where that isn't supported: cancel their accept instead.
+    pub(crate) fn stop_accepting(&self) -> io::Result<()> {
+        match &self.inner {
+            Inner::Tcp(listener) => listener.stop_accepting(),
+            _ => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+
     /// Accepts a connection, with the addresses it has; `None` once a
     /// stream of incoming connections has ended.
     pub(crate) async fn accept(&self) -> io::Result<Option<Accepted>> {

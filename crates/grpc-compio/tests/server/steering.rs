@@ -274,10 +274,40 @@ fn steering_to_a_stopped_core_closes_the_connection() {
     });
 }
 
+/// Dials racing a server's shutdown: every one that connects is closed.
+/// The server stops its listener instead of cancelling the accept in flight,
+/// whose connection, if the kernel had just accepted one, nothing would
+/// close (the dial would hang). Not about steering: it holds for any TCP
+/// server, and steering tests dial during shutdown.
+#[test]
+fn every_dial_racing_a_shutdown_is_closed() {
+    rt::test(|| async {
+        for _ in 0..20 {
+            let cluster = Cluster::start_unrouted(1).await;
+            let addr = cluster.addrs[0];
+            let dials: Vec<_> = (0..8)
+                .map(|_| {
+                    rt::spawn(async move {
+                        let Ok(stream) = rt::TcpStream::connect(addr).await else {
+                            return;
+                        };
+                        let waited = closed_after(stream).await;
+                        assert!(waited < Duration::from_secs(5), "{waited:?}");
+                    })
+                })
+                .collect();
+            rt::yield_now().await;
+            cluster.stop().await;
+            for dial in dials {
+                dial.await.unwrap();
+            }
+        }
+    });
+}
+
 /// Shutting the cluster down while steered connections come in: each is
 /// served or closed, and every core's server returns.
 #[test]
-#[ignore = "flaky: steered connection not closed on shutdown, investigating"]
 fn shutdown_while_connections_are_steered() {
     rt::test(|| async {
         let n = 3;

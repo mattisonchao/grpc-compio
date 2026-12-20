@@ -158,6 +158,30 @@ impl SocketOptions {
 pub struct TcpListener(compio::net::TcpListener);
 
 impl TcpListener {
+    /// Stops the listening socket taking connections: a pending accept
+    /// ends with an error, and connections waiting in its queue are reset.
+    /// Fails where that isn't supported: not on Unix, under compio-sim
+    /// (whose sockets have no descriptor), and at runtime on macOS and the
+    /// BSDs, where `shutdown` on a listening socket fails with `ENOTCONN`.
+    /// The caller then cancels the accept instead.
+    ///
+    /// Use it instead of cancelling an accept on Linux: with a completion
+    /// driver (io_uring), an accept the kernel completed before the cancel
+    /// took effect carries a connection that would never be closed.
+    ///
+    /// The fallback to cancelling is correct, not a gap to fix: the leak
+    /// needs a completion driver. With a readiness driver (polling, kqueue)
+    /// the accept call is made only when it can finish at once, so a
+    /// cancelled accept never took a connection; the connection stays
+    /// queued and is reset when the listener closes.
+    #[cfg(feature = "server")]
+    pub(crate) fn stop_accepting(&self) -> io::Result<()> {
+        #[cfg(all(unix, not(compio_sim)))]
+        return socket2::SockRef::from(&self.0).shutdown(std::net::Shutdown::Read);
+        #[cfg(not(all(unix, not(compio_sim))))]
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+
     /// Listens on `addr`.
     pub async fn bind(addr: SocketAddr) -> io::Result<Self> {
         compio::net::TcpListener::bind(addr).await.map(TcpListener)

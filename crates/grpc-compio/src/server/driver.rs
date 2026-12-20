@@ -8,7 +8,7 @@ use std::io;
 use std::pin::pin;
 use std::rc::Rc;
 use std::task::Poll;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use h2::RecvStream;
 use h2::server::SendResponse;
@@ -97,6 +97,8 @@ pub(super) async fn run_core(
     let mut failure: Option<io::Error> = None;
     // The listener's cleanup that has to wait, once it is closed.
     let mut closed = None;
+    // The listener was stopped and its pending accept is left to end.
+    let mut accept_ending = false;
     // Serves a connection the core state machine registered as `id`.
     let spawn = |accepted: Accepted, steered: Option<CoreId>, id: ConnId| {
         let span = tracing::debug_span!(
@@ -196,7 +198,23 @@ pub(super) async fn run_core(
             for action in actions.drain(..) {
                 match action {
                     core::Action::GoAwayAll => {
-                        accept.set(None);
+                        // A TCP listener stops taking connections, and its
+                        // pending accept ends by itself (handled above: a
+                        // connection it brings is rejected, so closed).
+                        // Cancelling that accept instead could lose a
+                        // connection the kernel had just accepted for it,
+                        // which nothing would ever close. Other listeners
+                        // can only cancel. If ACCEPT_END ever runs out below,
+                        // dropping the accept is that old cancel, with its
+                        // possible leak.
+                        let ends_by_itself = accept.is_some()
+                            && listener
+                                .as_ref()
+                                .is_some_and(|l| l.stop_accepting().is_ok());
+                        if !ends_by_itself {
+                            accept.set(None);
+                        }
+                        accept_ending = ends_by_itself;
                         // New clients are refused from now on.
                         if let Some(open) = listener.take() {
                             // The accept above held the only other handle.
@@ -233,6 +251,12 @@ pub(super) async fn run_core(
         }
     })
     .await;
+    // Serving can end in the same turn as the shutdown starts: let a stopped
+    // listener's accept end rather than cancel it (see GoAwayAll), and drop
+    // the connection it brings, if any.
+    if accept_ending && let Some(ending) = accept.as_mut().as_pin_mut() {
+        let _ = rt::timeout(ACCEPT_END, ending).await;
+    }
     if let Some(cleanup) = closed {
         cleanup.await;
     }
@@ -241,6 +265,12 @@ pub(super) async fn run_core(
         _ => Ok(()),
     }
 }
+
+/// How long a stopped listener's pending accept gets to end: the kernel
+/// ends it at once, so this only bounds a misbehaving platform. If it runs
+/// out, the accept is dropped: the old cancel, with its possible leak of a
+/// connection the kernel had just accepted.
+const ACCEPT_END: Duration = Duration::from_secs(1);
 
 /// Tells the core a connection's task ended, however it ended.
 struct EndedGuard(ConnId, CommandSender<CoreCommand>);
