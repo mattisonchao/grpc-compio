@@ -258,7 +258,7 @@ fn stateful_sessions_stick_to_their_endpoint() {
             path: "/".into(),
             ttl: None,
         };
-        let to_other = crate::session::set_cookie(&cookie, other_addr, "c");
+        let to_other = crate::session::set_cookie(&cookie, &[other_addr], "c");
         for _ in 0..3 {
             assert_eq!(
                 who_with_cookie(&health, Some(cookie_of(&to_other))).await,
@@ -268,13 +268,13 @@ fn stateful_sessions_stick_to_their_endpoint() {
 
         // A cookie for another cluster does not apply: picked anew, and
         // the response moves the session to this cluster.
-        let elsewhere = crate::session::set_cookie(&cookie, other_addr, "elsewhere");
+        let elsewhere = crate::session::set_cookie(&cookie, &[other_addr], "elsewhere");
         let (_, set) = who_with_cookie(&health, Some(cookie_of(&elsewhere))).await;
         assert!(set.is_some());
 
         // A cookie naming an endpoint that is gone falls back to the
         // policy, and the response names the endpoint that served it.
-        let gone = crate::session::set_cookie(&cookie, "127.0.0.1:1".parse().unwrap(), "c");
+        let gone = crate::session::set_cookie(&cookie, &["127.0.0.1:1".parse().unwrap()], "c");
         let (served, set) = who_with_cookie(&health, Some(cookie_of(&gone))).await;
         let set = set.expect("a new cookie");
         assert_eq!(

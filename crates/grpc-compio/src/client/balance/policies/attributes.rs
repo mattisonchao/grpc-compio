@@ -90,12 +90,13 @@ pub struct Hostname(pub Rc<str>);
 pub struct RequestHash(pub u64);
 
 /// A per-call attribute, in the request's extensions: the host a stateful
-/// session wants the call to go to (gRFC A55), as `ip:port`.
+/// session wants the call to go to (gRFC A55), as `ip:port`, or as the
+/// comma-separated addresses of an endpoint that has several (gRFC A61).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverrideHost(pub String);
 
 impl OverrideHost {
-    /// The host as an address, if it is one.
+    /// The host as an address, if it is a single one.
     pub fn address(&self) -> Option<SocketAddr> {
         self.0.parse().ok()
     }

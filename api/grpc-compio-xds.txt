@@ -1498,8 +1498,8 @@ pub const grpc_compio_xds::server::DEFAULT_DRAIN_GRACE: core::time::Duration
 pub mod grpc_compio_xds::session
 pub struct grpc_compio_xds::session::PickedHost(_)
 impl grpc_compio_xds::session::PickedHost
-pub fn grpc_compio_xds::session::PickedHost::get(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
-pub fn grpc_compio_xds::session::PickedHost::set(&self, core::net::socket_addr::SocketAddr)
+pub fn grpc_compio_xds::session::PickedHost::get(&self) -> core::option::Option<alloc::vec::Vec<core::net::socket_addr::SocketAddr>>
+pub fn grpc_compio_xds::session::PickedHost::set(&self, &[core::net::socket_addr::SocketAddr])
 impl core::clone::Clone for grpc_compio_xds::session::PickedHost
 pub fn grpc_compio_xds::session::PickedHost::clone(&self) -> Self
 impl core::default::Default for grpc_compio_xds::session::PickedHost
@@ -1507,7 +1507,7 @@ pub fn grpc_compio_xds::session::PickedHost::default() -> Self
 impl core::fmt::Debug for grpc_compio_xds::session::PickedHost
 pub fn grpc_compio_xds::session::PickedHost::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct grpc_compio_xds::session::Session
-pub grpc_compio_xds::session::Session::address: core::net::socket_addr::SocketAddr
+pub grpc_compio_xds::session::Session::addresses: alloc::vec::Vec<core::net::socket_addr::SocketAddr>
 pub grpc_compio_xds::session::Session::cluster: alloc::string::String
 impl core::clone::Clone for grpc_compio_xds::session::Session
 pub fn grpc_compio_xds::session::Session::clone(&self) -> Self
@@ -1520,7 +1520,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_xds::session::Session
 pub struct grpc_compio_xds::session::SessionCall
 impl grpc_compio_xds::session::SessionCall
 pub fn grpc_compio_xds::session::SessionCall::override_host(&self) -> core::option::Option<grpc_compio::client::balance::policies::attributes::OverrideHost>
-pub fn grpc_compio_xds::session::SessionCall::set_cookie(&self, core::net::socket_addr::SocketAddr) -> core::option::Option<alloc::string::String>
+pub fn grpc_compio_xds::session::SessionCall::set_cookie(&self, &[core::net::socket_addr::SocketAddr]) -> core::option::Option<alloc::string::String>
 pub fn grpc_compio_xds::session::SessionCall::start<'a>(&grpc_compio_xds::resource::filter::SessionCookie, &str, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
 impl core::clone::Clone for grpc_compio_xds::session::SessionCall
 pub fn grpc_compio_xds::session::SessionCall::clone(&self) -> Self
@@ -1536,4 +1536,4 @@ pub fn grpc_compio_xds::session::SessionFilter::fmt(&self, &mut core::fmt::Forma
 impl grpc_compio::client::config_selector::ClientCallFilter for grpc_compio_xds::session::SessionFilter
 pub fn grpc_compio_xds::session::SessionFilter::new_call(&self, &str) -> alloc::boxed::Box<dyn grpc_compio::client::config_selector::CallFilter>
 pub fn grpc_compio_xds::session::from_request<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a str>, &str) -> core::option::Option<grpc_compio_xds::session::Session>
-pub fn grpc_compio_xds::session::set_cookie(&grpc_compio_xds::resource::filter::SessionCookie, core::net::socket_addr::SocketAddr, &str) -> alloc::string::String
+pub fn grpc_compio_xds::session::set_cookie(&grpc_compio_xds::resource::filter::SessionCookie, &[core::net::socket_addr::SocketAddr], &str) -> alloc::string::String

@@ -1,6 +1,8 @@
 //! `xds_override_host_experimental` (gRFC A55): stateful session affinity.
-//! A call whose session cookie names an endpoint (the [`OverrideHost`]
-//! request extension) goes to that endpoint while it is ready and its
+//! A call whose session cookie names an endpoint (the
+//! [`OverrideHost`](grpc_compio::client::lb::OverrideHost)
+//! request extension, with the endpoint's addresses comma-separated, gRFC
+//! A61) goes to that endpoint while it is ready and its
 //! health is one the cluster allows (`override_host_status`); other calls,
 //! and sessions whose endpoint is gone, are picked by the child policy,
 //! which only sees endpoints that are healthy or of unknown health.
@@ -14,8 +16,8 @@ use std::time::Instant;
 use grpc_compio::Status;
 use grpc_compio::client::lb::{
     BuildContext, ConfigErrors, Connectivity, EndpointId, EndpointPicker, GracefulSwitch, LbConfig,
-    LoadBalancer, LoadReport, Output, OverrideHost, PickArgs, PickResult, Picked, PolicyBuilder,
-    Registry, Update, config_of,
+    LoadBalancer, LoadReport, Output, PickArgs, PickResult, Picked, PolicyBuilder, Registry,
+    Update, config_of,
 };
 use serde_json::{Map, Value};
 
@@ -98,6 +100,7 @@ impl LbConfig for Config {
             child: GracefulSwitch::new(ctx.clone()),
             allowed: Vec::new(),
             endpoints: HashMap::new(),
+            lists: HashMap::new(),
             ready: HashMap::new(),
             last_child: None,
         })
@@ -113,6 +116,8 @@ struct OverrideHostLb {
     allowed: Vec<HealthStatus>,
     /// Each address's endpoint and health.
     endpoints: HashMap<SocketAddr, (EndpointId, HealthStatus)>,
+    /// Each endpoint's addresses, in order, for the session cookie.
+    lists: HashMap<EndpointId, Rc<[SocketAddr]>>,
     ready: HashMap<EndpointId, bool>,
     last_child: Option<(Connectivity, Rc<dyn EndpointPicker>)>,
 }
@@ -135,11 +140,7 @@ impl OverrideHostLb {
             })
             .map(|(addr, (id, _))| (*addr, *id))
             .collect();
-        let addresses = self
-            .endpoints
-            .iter()
-            .map(|(addr, (id, _))| (*id, *addr))
-            .collect();
+        let addresses = self.lists.clone();
         out.publish(
             state,
             Rc::new(Picker {
@@ -158,6 +159,7 @@ impl LoadBalancer for OverrideHostLb {
         let endpoints = match update.endpoints {
             Ok(list) => {
                 self.endpoints.clear();
+                self.lists.clear();
                 let mut usable = Vec::with_capacity(list.len());
                 for e in list {
                     let health = e
@@ -167,6 +169,7 @@ impl LoadBalancer for OverrideHostLb {
                     for a in e.addresses.iter() {
                         self.endpoints.insert(*a, (e.id, health));
                     }
+                    self.lists.insert(e.id, e.addresses.clone());
                     if health.is_usable() {
                         usable.push(e);
                     }
@@ -226,25 +229,28 @@ struct Picker {
     child: Rc<dyn EndpointPicker>,
     /// The ready endpoints with an allowed health, by address.
     targets: HashMap<SocketAddr, EndpointId>,
-    /// An address of each endpoint, for the session filter's cookie.
-    addresses: HashMap<EndpointId, SocketAddr>,
+    /// The addresses of each endpoint, for the session filter's cookie.
+    addresses: HashMap<EndpointId, Rc<[SocketAddr]>>,
 }
 
 impl EndpointPicker for Picker {
     fn pick(&self, call: &PickArgs<'_>) -> PickResult {
-        let result = match call
-            .override_host()
-            .and_then(OverrideHost::address)
-            .and_then(|a| self.targets.get(&a))
-        {
+        // The session's endpoint at any of its addresses (gRFC A61).
+        let target = call.override_host().and_then(|host| {
+            host.0
+                .split(',')
+                .filter_map(|a| a.trim().parse::<SocketAddr>().ok())
+                .find_map(|a| self.targets.get(&a))
+        });
+        let result = match target {
             Some(id) => PickResult::Ready(Picked::new(*id)),
             None => self.child.pick(call),
         };
         // Tell the session filter where the call went (gRFC A55).
         if let (PickResult::Ready(p), Some(slot)) = (&result, call.extensions.get::<PickedHost>())
-            && let Some(addr) = self.addresses.get(&p.endpoint)
+            && let Some(addresses) = self.addresses.get(&p.endpoint)
         {
-            slot.set(*addr);
+            slot.set(addresses);
         }
         result
     }
@@ -252,7 +258,7 @@ impl EndpointPicker for Picker {
 
 #[cfg(test)]
 mod tests {
-    use grpc_compio::client::lb::{Attributes, Endpoint};
+    use grpc_compio::client::lb::{Attributes, Endpoint, OverrideHost};
 
     use super::super::testing::{Harness, S};
     use super::*;
@@ -324,8 +330,39 @@ mod tests {
                 panic!("a ready pick");
             };
             let want: SocketAddr = format!("10.0.0.{}:1", p.endpoint).parse().unwrap();
-            assert_eq!(slot.get(), Some(want));
+            assert_eq!(slot.get(), Some(vec![want]));
         }
+    }
+
+    #[test]
+    fn an_endpoint_with_several_addresses_is_found_at_any_of_them() {
+        let mut h = Harness::new(CONFIG);
+        let mut dual = ep(1, HealthStatus::Healthy);
+        let both: Vec<SocketAddr> = vec![
+            "10.0.0.1:1".parse().unwrap(),
+            "[fd00::1]:1".parse().unwrap(),
+        ];
+        dual.addresses = Rc::from(both.clone());
+        h.update(vec![dual, ep(2, HealthStatus::Healthy)]).unwrap();
+        h.ready([1, 2]);
+        // A cookie lists every address; one that left the endpoint (or
+        // an unknown one first) still finds it by the others (gRFC A61).
+        for host in [
+            "10.0.0.1:1,[fd00::1]:1",
+            "[fd00::1]:1",
+            "10.9.9.9:1,[fd00::1]:1",
+        ] {
+            for _ in 0..3 {
+                assert_eq!(pick_for_host(&h, Some(host)), Some(1), "{host}");
+            }
+        }
+        // The session filter learns every address, in the endpoint's order.
+        let slot = PickedHost::default();
+        let mut ext = http::Extensions::new();
+        ext.insert(slot.clone());
+        ext.insert(OverrideHost("[fd00::1]:1".into()));
+        assert!(matches!(h.pick_with(&ext), PickResult::Ready(_)));
+        assert_eq!(slot.get(), Some(both));
     }
 
     #[test]

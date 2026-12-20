@@ -1,9 +1,13 @@
-//! Stateful session cookies (gRFC A55, with the cluster from gRFC A60).
+//! Stateful session cookies (gRFC A55, with the cluster from gRFC A60 and
+//! the address lists of gRFC A61).
 //!
-//! The session cookie holds `<ip:port>;<cluster>`, base64-encoded. A call
-//! that carries it goes back to that endpoint (through the
-//! `xds_override_host_experimental` policy) as long as the call routes to
-//! the same cluster; a response from another endpoint sets a new cookie.
+//! The session cookie holds `<ip:port>[,<ip:port>...];<cluster>`,
+//! base64-encoded: every address of the endpoint that served the call. A
+//! call that carries it goes back to that endpoint (through the
+//! `xds_override_host_experimental` policy), at any of the addresses that
+//! is still one of its endpoints, as long as the call routes to the same
+//! cluster; a response from another endpoint, or from the same one with
+//! other addresses, sets a new cookie.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -21,8 +25,8 @@ use grpc_compio::metadata::MetadataMap;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Session {
-    /// The endpoint's address.
-    pub address: SocketAddr,
+    /// The endpoint's addresses (at least one).
+    pub addresses: Vec<SocketAddr>,
     /// The cluster it belongs to; empty in cookies without one (A55).
     pub cluster: String,
 }
@@ -41,12 +45,16 @@ pub fn from_request<'a>(cookies: impl IntoIterator<Item = &'a str>, name: &str) 
             let v = v.trim_matches('"');
             let decoded = STANDARD.decode(v).ok()?;
             let text = String::from_utf8(decoded).ok()?;
-            let (addr, cluster) = match text.split_once(';') {
+            let (list, cluster) = match text.split_once(';') {
                 Some((a, c)) => (a, c),
                 None => (text.as_str(), ""),
             };
+            let addresses = list
+                .split(',')
+                .map(|a| a.trim().parse().ok())
+                .collect::<Option<Vec<SocketAddr>>>()?;
             return Some(Session {
-                address: addr.parse().ok()?,
+                addresses,
                 cluster: cluster.to_owned(),
             });
         }
@@ -54,10 +62,22 @@ pub fn from_request<'a>(cookies: impl IntoIterator<Item = &'a str>, name: &str) 
     None
 }
 
-/// The `set-cookie` header value that pins later calls to `address` in
-/// `cluster`.
-pub fn set_cookie(cookie: &SessionCookie, address: SocketAddr, cluster: &str) -> String {
-    let value = STANDARD.encode(format!("{address};{cluster}"));
+/// `addresses` as a cookie (and [`OverrideHost`]) lists them.
+fn joined(addresses: &[SocketAddr]) -> String {
+    let mut out = String::new();
+    for (i, a) in addresses.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&a.to_string());
+    }
+    out
+}
+
+/// The `set-cookie` header value that pins later calls to the endpoint
+/// with `addresses` in `cluster`.
+pub fn set_cookie(cookie: &SessionCookie, addresses: &[SocketAddr], cluster: &str) -> String {
+    let value = STANDARD.encode(format!("{};{cluster}", joined(addresses)));
     let mut out = format!("{}={value}; HttpOnly", cookie.name);
     if !cookie.path.is_empty() {
         out.push_str(&format!("; Path={}", cookie.path));
@@ -104,38 +124,40 @@ impl SessionCall {
     }
 
     /// The host the picker should send the call to, if the session names
-    /// one: the [`OverrideHost`] pick attribute.
+    /// one: the [`OverrideHost`] pick attribute, with the endpoint's
+    /// addresses comma-separated.
     pub fn override_host(&self) -> Option<OverrideHost> {
-        self.applying().map(|s| OverrideHost(s.address.to_string()))
+        self.applying().map(|s| OverrideHost(joined(&s.addresses)))
     }
 
-    /// The `set-cookie` value of a response from `served_by`: `None` when
-    /// the request's cookie already names that endpoint in this cluster.
-    pub fn set_cookie(&self, served_by: SocketAddr) -> Option<String> {
+    /// The `set-cookie` value of a response from the endpoint with
+    /// addresses `served_by`: `None` when the request's cookie already
+    /// names those addresses in this cluster.
+    pub fn set_cookie(&self, served_by: &[SocketAddr]) -> Option<String> {
         let current = self
             .session
             .as_ref()
-            .is_some_and(|s| s.address == served_by && s.cluster == self.cluster);
+            .is_some_and(|s| s.addresses == served_by && s.cluster == self.cluster);
         (!current).then(|| set_cookie(&self.cookie, served_by, &self.cluster))
     }
 }
 
 /// Where the picker sent a call: the `xds_override_host_experimental`
-/// picker writes the address of the endpoint it picks into this request
-/// extension, and the session filter reads it when the response arrives.
+/// picker writes the addresses of the endpoint it picks into this request
+/// extension, and the session filter reads them when the response arrives.
 /// With retries or hedging, the last pick wins.
 #[derive(Debug, Clone, Default)]
-pub struct PickedHost(Arc<Mutex<Option<SocketAddr>>>);
+pub struct PickedHost(Arc<Mutex<Option<Vec<SocketAddr>>>>);
 
 impl PickedHost {
-    /// Records the picked endpoint's address.
-    pub fn set(&self, address: SocketAddr) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(address);
+    /// Records the picked endpoint's addresses.
+    pub fn set(&self, addresses: &[SocketAddr]) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(addresses.to_vec());
     }
 
-    /// The last address picked, if any.
-    pub fn get(&self) -> Option<SocketAddr> {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    /// The addresses of the endpoint picked last, if any.
+    pub fn get(&self) -> Option<Vec<SocketAddr>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -196,7 +218,7 @@ impl CallFilter for SessionFilterCall {
             .call
             .as_ref()
             .zip(self.picked.get())
-            .and_then(|(call, served_by)| call.set_cookie(served_by));
+            .and_then(|(call, served_by)| call.set_cookie(&served_by));
         if let Some(value) = set.and_then(|v| v.parse().ok()) {
             headers.append("set-cookie", value);
         }
@@ -221,14 +243,14 @@ mod tests {
     #[test]
     fn round_trip() {
         let addr: SocketAddr = "10.0.0.1:8080".parse().unwrap();
-        let set = set_cookie(&cookie(), addr, "c1");
+        let set = set_cookie(&cookie(), &[addr], "c1");
         assert!(set.starts_with("grpc-session="), "{set}");
         assert!(
             set.contains("; HttpOnly") && set.contains("; Path=/") && set.contains("; Max-Age=60")
         );
         let value = set.split(';').next().unwrap();
         let s = from_request(["other=1", value], "grpc-session").unwrap();
-        assert_eq!(s.address, addr);
+        assert_eq!(s.addresses, [addr]);
         assert_eq!(s.cluster, "c1");
 
         // IPv6, several cookies in one header, a quoted value.
@@ -239,7 +261,7 @@ mod tests {
             "grpc-session",
         )
         .unwrap();
-        assert_eq!((s.address, s.cluster.as_str()), (addr6, "c2"));
+        assert_eq!((s.addresses, s.cluster.as_str()), (vec![addr6], "c2"));
     }
 
     #[test]
@@ -253,7 +275,26 @@ mod tests {
             from_request([format!("grpc-session={bad}").as_str()], "grpc-session"),
             None
         );
+        let half = STANDARD.encode("10.0.0.1:80,nope;c");
+        assert_eq!(
+            from_request([format!("grpc-session={half}").as_str()], "grpc-session"),
+            None
+        );
         assert_eq!(from_request(["x=1"], "grpc-session"), None);
+    }
+
+    #[test]
+    fn every_address_of_the_endpoint_is_in_the_cookie() {
+        // gRFC A61: a comma-separated list, the one used first.
+        let addrs: Vec<SocketAddr> =
+            vec!["10.0.0.1:80".parse().unwrap(), "[::1]:80".parse().unwrap()];
+        let set = set_cookie(&cookie(), &addrs, "c");
+        let value = set.split(';').next().unwrap();
+        let encoded = value.strip_prefix("grpc-session=").unwrap();
+        let text = String::from_utf8(STANDARD.decode(encoded).unwrap()).unwrap();
+        assert_eq!(text, "10.0.0.1:80,[::1]:80;c");
+        let s = from_request([value], "grpc-session").unwrap();
+        assert_eq!(s.addresses, addrs);
     }
 }
 
@@ -286,12 +327,12 @@ mod call_tests {
     fn a_first_call_has_no_host_and_sets_a_cookie() {
         let call = SessionCall::start(&cookie(), "c1", []);
         assert_eq!(call.override_host(), None);
-        let set = call.set_cookie(A.parse().unwrap()).unwrap();
+        let set = call.set_cookie(&[A.parse().unwrap()]).unwrap();
         let value = set.split(';').next().unwrap();
         let next = SessionCall::start(&cookie(), "c1", [value]);
         assert_eq!(next.override_host(), Some(OverrideHost(A.into())));
         // The same endpoint answers: no new cookie.
-        assert_eq!(next.set_cookie(A.parse().unwrap()), None);
+        assert_eq!(next.set_cookie(&[A.parse().unwrap()]), None);
     }
 
     #[test]
@@ -299,7 +340,7 @@ mod call_tests {
         let h = header(A, Some("c1"));
         let call = SessionCall::start(&cookie(), "c1", [h.as_str()]);
         assert_eq!(call.override_host(), Some(OverrideHost(A.into())));
-        let set = call.set_cookie(B.parse().unwrap()).unwrap();
+        let set = call.set_cookie(&[B.parse().unwrap()]).unwrap();
         let moved = SessionCall::start(&cookie(), "c1", [set.split(';').next().unwrap()]);
         assert_eq!(moved.override_host(), Some(OverrideHost(B.into())));
     }
@@ -309,7 +350,7 @@ mod call_tests {
         let h = header(A, Some("c2"));
         let call = SessionCall::start(&cookie(), "c1", [h.as_str()]);
         assert_eq!(call.override_host(), None);
-        let set = call.set_cookie(A.parse().unwrap()).unwrap();
+        let set = call.set_cookie(&[A.parse().unwrap()]).unwrap();
         let s = from_request([set.split(';').next().unwrap()], "grpc-session").unwrap();
         assert_eq!(s.cluster, "c1");
     }
@@ -320,7 +361,21 @@ mod call_tests {
         let call = SessionCall::start(&cookie(), "c1", [h.as_str()]);
         assert_eq!(call.override_host(), Some(OverrideHost(A.into())));
         // Rewritten with the cluster (gRFC A60).
-        assert!(call.set_cookie(A.parse().unwrap()).is_some());
+        assert!(call.set_cookie(&[A.parse().unwrap()]).is_some());
+    }
+
+    #[test]
+    fn an_endpoint_with_two_addresses_keeps_its_session_when_one_goes() {
+        let both: Vec<SocketAddr> = vec![A.parse().unwrap(), B.parse().unwrap()];
+        let h = header(&format!("{A},{B}"), Some("c1"));
+        let call = SessionCall::start(&cookie(), "c1", [h.as_str()]);
+        assert_eq!(call.override_host(), Some(OverrideHost(format!("{A},{B}"))));
+        assert_eq!(call.set_cookie(&both), None);
+        // B left the endpoint: the picker still finds it at A, and the
+        // cookie is rewritten with what is left.
+        let set = call.set_cookie(&both[..1]).unwrap();
+        let s = from_request([set.split(';').next().unwrap()], "grpc-session").unwrap();
+        assert_eq!(s.addresses, &both[..1]);
     }
 }
 
@@ -361,7 +416,7 @@ mod filter_tests {
         let host = ext.get::<OverrideHost>().cloned();
         ext.get::<PickedHost>()
             .expect("a slot for the picker")
-            .set(served_by.parse().unwrap());
+            .set(&[served_by.parse().unwrap()]);
         let mut headers = MetadataMap::new();
         call.on_response_headers(&mut headers).unwrap();
         let set = headers
@@ -383,6 +438,9 @@ mod filter_tests {
         assert_eq!(host, Some(OverrideHost(A.into())));
         let moved = moved.expect("a moved session's cookie");
         let s = from_request([moved.split(';').next().unwrap()], "grpc-session").unwrap();
-        assert_eq!((s.address, s.cluster.as_str()), (B.parse().unwrap(), "c1"));
+        assert_eq!(
+            (s.addresses, s.cluster.as_str()),
+            (vec![B.parse().unwrap()], "c1")
+        );
     }
 }
