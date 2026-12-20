@@ -21,6 +21,8 @@ mod config_selector;
 mod core_aware;
 mod credentials;
 mod decode_errors;
+// On compio only until its simulated hosts are ported to compio-sim.
+#[cfg(not(compio_sim))]
 mod dualstack;
 mod idle;
 mod keepalive;

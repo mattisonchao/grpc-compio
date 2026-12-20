@@ -64,7 +64,7 @@ enum Family {
 /// Address `n` of `family`: its own simulated host, or any free loopback
 /// port on compio.
 fn addr(n: u8, family: Family) -> SocketAddr {
-    let text = match (cfg!(grpc_compio_sim), family) {
+    let text = match (cfg!(compio_sim), family) {
         (true, Family::V4) => format!("10.0.6.{n}:50051"),
         (true, Family::V6) => format!("[fd00::6:{n}]:50051"),
         (false, Family::V4) => "127.0.0.1:0".to_owned(),
@@ -97,7 +97,7 @@ struct TestServer {
     serving: rt::JoinHandle<Result<(), Error>>,
 }
 
-#[cfg(grpc_compio_sim)]
+#[cfg(compio_sim)]
 fn spawn_on(
     addr: SocketAddr,
     f: impl Future<Output = Result<(), Error>> + 'static,
@@ -105,7 +105,7 @@ fn spawn_on(
     rt::sim::spawn_on_host(addr.ip(), f)
 }
 
-#[cfg(not(grpc_compio_sim))]
+#[cfg(not(compio_sim))]
 fn spawn_on(
     _addr: SocketAddr,
     f: impl Future<Output = Result<(), Error>> + 'static,
@@ -291,7 +291,7 @@ fn every_address_failing_reports_the_last_failure() {
 
 /// A host name with an IPv4 and an IPv6 address, as DNS returns them, on a
 /// channel made from the endpoint alone.
-#[cfg(grpc_compio_sim)]
+#[cfg(compio_sim)]
 #[test]
 fn a_dual_stack_host_name_connects_on_the_working_family() {
     use grpc_compio::rt::sim::net::register_host;
