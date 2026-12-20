@@ -6,9 +6,17 @@ on:
   workflow_dispatch:
 
 jobs:
+  # 10,000 seeds per test in 10 shards of 1,000. Each seed runs twice
+  # (COMPIO_SIM_CHECK_DETERMINISM in the sim recipes), so one job for all of
+  # them could pass GitHub's 6-hour limit.
   sim:
-    name: compio-sim (10,000 seeds)
+    name: compio-sim, seeds ${{ matrix.first }}+1000
     runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -16,4 +24,6 @@ jobs:
         with:
           tool: just@1.40.0
       - uses: Swatinem/rust-cache@v2
-      - run: just sim-test 10000 --release
+        with:
+          shared-key: sim-nightly
+      - run: just sim-shard ${{ matrix.first }} 1000 --release
