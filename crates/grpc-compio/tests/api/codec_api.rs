@@ -15,8 +15,9 @@ impl Encoder for SliceEncoder {
     type Error = Status;
 
     fn encode(&mut self, item: &'static [u8], dst: &mut EncodeBuf<'_>) -> Result<(), Status> {
-        // `put_slice` goes through `remaining_mut`, `chunk_mut` and `advance_mut`.
-        dst.put_slice(item);
+        // Through a `Limit`, `put_slice` takes the generic way: `remaining_mut`,
+        // `chunk_mut` and `advance_mut` of the buffer.
+        (&mut *dst).limit(1024).put_slice(item);
         assert!(dst.remaining_mut() > 0);
         Ok(())
     }

@@ -11,6 +11,9 @@ use super::{Decoder, decode_message};
 use crate::Status;
 use crate::metadata::MetadataMap;
 
+#[cfg(test)]
+mod streaming_tests;
+
 /// Where a `Streaming` gets its raw messages: the server side of a call or
 /// the client side of a response.
 pub(crate) trait MessageSource {
