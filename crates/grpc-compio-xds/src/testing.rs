@@ -144,6 +144,11 @@ impl AdsStream {
             "management server restarting",
         )));
     }
+
+    /// Ends the stream cleanly, with an OK status.
+    pub(crate) fn end(&self) {
+        self.responses.close();
+    }
 }
 
 #[derive(Clone, Default)]

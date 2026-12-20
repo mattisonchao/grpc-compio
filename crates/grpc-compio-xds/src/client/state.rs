@@ -1858,4 +1858,56 @@ mod tests {
             [(("auth".into(), "does_not_exist", LDS), 1)]
         );
     }
+
+    /// A name unsubscribed while its only server backs off goes nowhere.
+    #[test]
+    fn unsubscribing_while_backing_off_sends_nothing() {
+        let t0 = Instant::now();
+        let mut s = AdsState::new(config(false));
+        s.watch(LDS, "l1", 1, t0);
+        out(&mut s);
+        s.on_stream_closed(1, "refused", t0, MID);
+        out(&mut s);
+        s.unwatch(1, t0);
+        assert!(out(&mut s).sent.is_empty());
+    }
+
+    /// A retried primary that fails again while the fallback is in use
+    /// backs off quietly: watchers hear nothing, the fallback stays.
+    #[test]
+    fn a_retried_primary_failing_again_tells_no_watcher() {
+        let t0 = Instant::now();
+        let mut s = servers(2);
+        s.watch(LDS, "l1", 1, t0);
+        started(&mut s);
+        s.on_stream_closed(1, "refused", t0, MID);
+        started(&mut s);
+        assert_eq!(s.active_server(), 1);
+        let t1 = t0 + Duration::from_secs(1);
+        s.on_timer(t1);
+        assert_eq!(started(&mut s).0, [(0, 3)]);
+        s.on_stream_closed(3, "refused again", t1, MID);
+        let (starts, closes, _, events) = started(&mut s);
+        assert!(starts.is_empty() && closes.is_empty() && events.is_empty());
+        assert_eq!(s.active_server(), 1);
+    }
+
+    /// The primary answering again closes the fallbacks that were started,
+    /// not those never used.
+    #[test]
+    fn returning_to_the_primary_closes_only_started_servers() {
+        let t0 = Instant::now();
+        let mut s = servers(3);
+        s.watch(LDS, "l1", 1, t0);
+        started(&mut s);
+        s.on_stream_closed(1, "refused", t0, MID);
+        assert_eq!(started(&mut s).0, [(1, 2)]);
+        let t1 = t0 + Duration::from_secs(1);
+        s.on_timer(t1);
+        assert_eq!(started(&mut s).0, [(0, 3)]);
+        s.on_response(3, response(LDS, "p1", "n1", vec![listener("l1", "r")]), t1);
+        let (_, closes, _, _) = started(&mut s);
+        assert_eq!(closes, [1]);
+        assert_eq!(s.active_server(), 0);
+    }
 }
