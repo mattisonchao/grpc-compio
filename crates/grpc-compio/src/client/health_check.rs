@@ -537,4 +537,31 @@ mod tests {
         assert!(decode_response(Bytes::from_static(&[0x08])).is_err());
         assert!(decode_response(Bytes::from_static(&[0x12, 5, 1])).is_err());
     }
+
+    #[test]
+    fn long_names_and_odd_fields() {
+        // A name of 200 bytes: its length takes two varint bytes.
+        let name = "s".repeat(200);
+        let request = encode_request(&name);
+        assert_eq!(&request[..3], &[0x0a, 0xc8, 0x01]);
+        assert_eq!(request.len(), 3 + 200);
+        // A fixed64 field (wire type 1) is skipped.
+        let fixed64 = Bytes::from_static(&[0x21, 1, 2, 3, 4, 5, 6, 7, 8, 0x08, 1]);
+        assert_eq!(decode_response(fixed64), Ok(1));
+        assert_eq!(
+            decode_response(Bytes::from_static(&[0x0b])),
+            Err("unknown wire type")
+        );
+        assert_eq!(
+            decode_response(Bytes::from_static(&[0xff; 11])),
+            Err("varint too long")
+        );
+    }
+
+    #[test]
+    fn status_names() {
+        assert_eq!(status_name(1), "SERVING");
+        assert_eq!(status_name(9), "an unknown status");
+        assert_eq!(HealthCheck::new("svc", backoff(), 1).service(), "svc");
+    }
 }
