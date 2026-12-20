@@ -1,0 +1,29 @@
+[package]
+name = "interop-grpc-web"
+description = "A grpc-web server for the grpc-web JS client interop run (not published)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "grpc-web-echo-server"
+path = "src/main.rs"
+
+[dependencies]
+futures-util.workspace = true
+grpc-compio = { workspace = true, features = ["default"] }
+grpc-compio-web.workspace = true
+prost.workspace = true
+
+[lints]
+workspace = true
+
+# compio, or the same release with compio-sim's hooks under `--cfg compio_sim`.
+[target.'cfg(not(compio_sim))'.dependencies]
+compio = { workspace = true, features = ["macros"] }
+
+[target.'cfg(compio_sim)'.dependencies]
+compio-dst = { workspace = true, features = ["macros"] }

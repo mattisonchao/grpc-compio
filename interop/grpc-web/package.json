@@ -1,0 +1,10 @@
+{
+  "name": "grpc-compio-grpc-web-interop",
+  "private": true,
+  "type": "module",
+  "description": "The grpc-web JS client against grpc-compio-web (not published)",
+  "dependencies": {
+    "grpc-web": "1.5.0",
+    "xhr2": "0.2.1"
+  }
+}

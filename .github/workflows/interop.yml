@@ -6,7 +6,8 @@ name: Interop
 # server (interop/compio) run against all of them in both directions. With
 # phase 0.2, health and reflection run against grpc-go and gRPC C++, and
 # gRPC over HTTP/3 against grpc-dotnet and connect-go. The steering interop
-# runs stock grpc-go, grpc-java and grpc-js clients against a steered server.
+# runs stock grpc-go, grpc-java and grpc-js clients against a steered server,
+# and the grpc-web JS client runs against grpc-compio-web.
 # Runs nightly, on pushes to main that touch the interop code, and by hand.
 # A nightly or push run that fails opens (or comments on) the
 # `interop-failing` issue, so a regression is seen without anyone watching.
@@ -171,7 +172,7 @@ jobs:
   # issue (opened if none is open), with a link to the run.
   report-failure:
     name: report a failing run
-    needs: [cpp-image, matrix]
+    needs: [cpp-image, matrix, grpc-web]
     if: ${{ failure() && github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -195,3 +196,29 @@ jobs:
             gh issue create --title "Interop matrix failing" --label interop-failing \
               --body "$body (close this once a run passes again)"
           fi
+
+  grpc-web:
+    name: grpc-web JS client
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the grpc-web echo server
+        run: cargo build -p interop-grpc-web
+      - name: Install the grpc-web JS client
+        run: npm ci --prefix interop/grpc-web
+      # grpc-web 1.5.0 (with xhr2 as the browser's XMLHttpRequest) calls
+      # grpc-compio-web over HTTP/1.1, in text and binary mode.
+      - name: Run the client against the server
+        run: |
+          target/debug/grpc-web-echo-server 127.0.0.1:8080 &
+          for _ in $(seq 50); do
+            (exec 3<>/dev/tcp/127.0.0.1/8080) 2>/dev/null && break
+            sleep 0.2
+          done
+          node interop/grpc-web/client.mjs http://127.0.0.1:8080
