@@ -11,19 +11,7 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter};
 
 use crate::attributes::{self, Methods};
-/// | `grpc.server.call.rcvd_total_compressed_message_size` | histogram | `By` | `grpc.method`, `grpc.status` |
-///
-/// and, beyond A66, what the server's overload protection did (see
-/// [`OverloadEvent`]), without attributes:
-///
-/// | Instrument | Kind | Unit |
-/// |---|---|---|
-/// | `grpc_compio.server.connection.refused` | counter | `{connection}` |
-/// | `grpc_compio.server.call.queued` | counter | `{call}` |
-/// | `grpc_compio.server.call.shed` | counter | `{call}` |
-///
-/// A shed call is a call like any other in the A66 instruments, with
-/// `grpc.status` `RESOURCE_EXHAUSTED`.
+
 /// Records [gRFC A66]'s server metrics for every call a server serves:
 ///
 /// | Instrument | Kind | Unit | Attributes |
@@ -48,6 +36,18 @@ use crate::attributes::{self, Methods};
 ///   metadata or HTTP/2 framing.
 /// - The duration runs from when the call's request head arrived until
 ///   its status went out (or it was reset).
+///
+/// Beyond A66, it also records what the server's overload protection did
+/// (see [`OverloadEvent`]), without attributes:
+///
+/// | Instrument | Kind | Unit |
+/// |---|---|---|
+/// | `grpc_compio.server.connection.refused` | counter | `{connection}` |
+/// | `grpc_compio.server.call.queued` | counter | `{call}` |
+/// | `grpc_compio.server.call.shed` | counter | `{call}` |
+///
+/// A shed call is a call like any other in the A66 instruments, with
+/// `grpc.status` `RESOURCE_EXHAUSTED`.
 ///
 /// Build one per core (it is `!Send`), from a [`Meter`] shared by all
 /// cores:
