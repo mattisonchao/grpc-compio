@@ -1449,6 +1449,7 @@ dependencies = [
  "grpc-compio-build",
  "grpc-compio-channelz",
  "grpc-compio-fault",
+ "grpc-compio-google",
  "grpc-compio-health",
  "grpc-compio-rls",
  "http",

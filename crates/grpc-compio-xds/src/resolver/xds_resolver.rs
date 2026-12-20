@@ -49,6 +49,10 @@ pub struct XdsResolver {
     channel_id: u64,
     /// Look LOGICAL_DNS clusters up again.
     refresh_dns: bool,
+    /// The GCP authentication filters' credentials, kept across updates
+    /// (gRFC A83).
+    #[cfg(feature = "gcp-authn")]
+    gcp_authn: Rc<crate::gcp_authn::GcpAuthnState>,
 }
 
 impl std::fmt::Debug for XdsResolver {
@@ -138,7 +142,17 @@ impl XdsResolver {
             released: Rc::new(Released::default()),
             channel_id: rt::random_u64(),
             refresh_dns: false,
+            #[cfg(feature = "gcp-authn")]
+            gcp_authn: Rc::default(),
         })
+    }
+
+    /// The GCP authentication filters fetch tokens from the metadata server
+    /// at `uri` (tests).
+    #[cfg(all(test, feature = "gcp-authn"))]
+    pub(crate) fn gcp_metadata_server(mut self, uri: http::Uri) -> Self {
+        self.gcp_authn = Rc::new(crate::gcp_authn::GcpAuthnState::with_metadata_server(uri));
+        self
     }
 
     /// Secures each cluster's endpoints with the TLS of its
@@ -298,9 +312,31 @@ impl XdsResolver {
         let service_config: Value = json!({
             "loadBalancingConfig": [{"xds_cluster_manager_experimental": {"children": children}}]
         });
+        let selector = XdsConfigSelector::new(routes, self.channel_id);
+        // The caches of GCP authentication filters (and composite filters
+        // that may hold them) still in the listener carry over.
+        #[cfg(feature = "gcp-authn")]
+        let selector = {
+            use crate::resource::filter::HttpFilterConfig;
+            let instances: Vec<&str> = config
+                .listener
+                .http_connection_manager
+                .http_filters
+                .iter()
+                .filter(|f| {
+                    matches!(
+                        f.config,
+                        HttpFilterConfig::GcpAuthn(_) | HttpFilterConfig::Composite(_)
+                    )
+                })
+                .map(|f| f.name.as_str())
+                .collect();
+            self.gcp_authn.retain(&instances);
+            selector.gcp_authn(self.gcp_authn.clone())
+        };
         ResolverUpdate::new(endpoints)
             .with_service_config(service_config.to_string())
-            .with_config_selector(Rc::new(XdsConfigSelector::new(routes, self.channel_id)))
+            .with_config_selector(Rc::new(selector))
     }
 
     /// The cluster manager entry of an RLS cluster specifier plugin (gRFC

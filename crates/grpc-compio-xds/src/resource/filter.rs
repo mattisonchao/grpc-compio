@@ -28,10 +28,10 @@ const SESSION_ROUTE_TYPE: &str =
 const COOKIE_STATE_TYPE: &str =
     "envoy.extensions.http.stateful_session.cookie.v3.CookieBasedSessionState";
 const FILTER_CONFIG_TYPE: &str = "envoy.config.route.v3.FilterConfig";
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "gcp-authn")), allow(dead_code))]
 const GCP_AUTHN_TYPE: &str = "envoy.extensions.filters.http.gcp_authn.v3.GcpAuthnFilterConfig";
 /// The token cache size when the config gives none (gRFC A83).
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "gcp-authn")), allow(dead_code))]
 const DEFAULT_GCP_AUTHN_CACHE_SIZE: u64 = 10;
 
 /// The HTTP filters this client knows, with their config.
@@ -88,6 +88,10 @@ pub(crate) fn nested(
             experiments,
             &nested,
         )?),
+        #[cfg(feature = "gcp-authn")]
+        GCP_AUTHN_TYPE if side != Side::Server => HttpFilterConfig::GcpAuthn(gcp_authn(bytes)?),
+        #[cfg(feature = "gcp-authn")]
+        GCP_AUTHN_TYPE => bail!("{type_name} is not supported on servers"),
         FAULT_TYPE | SESSION_TYPE => bail!("{type_name} is not supported on servers"),
         RBAC_TYPE => bail!("{type_name} is not supported on clients"),
         _ => bail!("unsupported filter type {type_name:?}"),
@@ -110,10 +114,9 @@ impl GcpAuthnConfig {
 }
 
 /// The GCP authentication filter's config (gRFC A83): only the cache size
-/// is read, as in C++. It takes no per-route overrides.
-// Wired into `top_level` with the filter itself (#77), which needs the
-// identity-token credentials of grpc-compio-google (#76).
-#[cfg_attr(not(test), allow(dead_code))]
+/// is read, as in C++. It takes no per-route overrides. Without the
+/// `gcp-authn` feature the filter type is unsupported.
+#[cfg_attr(not(any(test, feature = "gcp-authn")), allow(dead_code))]
 fn gcp_authn(bytes: Option<&[u8]>) -> VResult<GcpAuthnConfig> {
     use crate::pb::envoy::extensions::filters::http::gcp_authn::v3::GcpAuthnFilterConfig;
     let Some(bytes) = bytes else {
@@ -189,6 +192,8 @@ pub(crate) fn top_level(
                 &nested,
             )?))
         }
+        #[cfg(feature = "gcp-authn")]
+        GCP_AUTHN_TYPE => Some(HttpFilterConfig::GcpAuthn(gcp_authn(bytes)?)),
         _ => None,
     })
 }

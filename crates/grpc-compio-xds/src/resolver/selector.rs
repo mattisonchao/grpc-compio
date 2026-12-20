@@ -32,6 +32,10 @@ pub struct XdsConfigSelector {
     /// The fault injectors, per fault filter instance: calls with an active
     /// fault count against the instance's `max_active_faults`.
     faults: RefCell<HashMap<Rc<str>, FaultInjector>>,
+    /// The GCP authentication filters' credentials (gRFC A83), shared with
+    /// the resolver so they outlive this selector.
+    #[cfg(feature = "gcp-authn")]
+    gcp_authn: Rc<crate::gcp_authn::GcpAuthnState>,
 }
 
 impl std::fmt::Debug for XdsConfigSelector {
@@ -48,7 +52,16 @@ impl XdsConfigSelector {
             routes,
             channel_id,
             faults: RefCell::new(HashMap::new()),
+            #[cfg(feature = "gcp-authn")]
+            gcp_authn: Rc::default(),
         }
+    }
+
+    /// The GCP authentication filters take their credentials from `state`.
+    #[cfg(feature = "gcp-authn")]
+    pub(crate) fn gcp_authn(mut self, state: Rc<crate::gcp_authn::GcpAuthnState>) -> Self {
+        self.gcp_authn = state;
+        self
     }
 
     /// The injector of fault filter instance `name` with `config`: the
@@ -96,19 +109,23 @@ impl ConfigSelector for XdsConfigSelector {
             config.filters.push(Rc::new(HoldCluster(cluster)));
         } // coverage: unreachable (the route table makes a token for every child)
         for (name, filter) in &route.filters {
-            self.add_filter(&mut config, name, filter, &route.child, path, md);
+            self.add_filter(&mut config, name, name, filter, &route.child, path, md);
         }
         Ok(config)
     }
 }
 
 impl XdsConfigSelector {
-    /// Adds the call filter of HTTP filter `name` with `filter` to
-    /// `config`, for a call to `path` with `md` routed to `child`.
+    /// Adds the call filter of HTTP filter `instance` with `filter` to
+    /// `config`, for a call to `path` with `md` routed to `child`. `name`
+    /// keys the filter's state: `instance`, under its composite filters'
+    /// names when nested.
+    #[allow(clippy::too_many_arguments)]
     fn add_filter(
         &self,
         config: &mut CallConfig,
         name: &Rc<str>,
+        instance: &str,
         filter: &HttpFilterConfig,
         child: &str,
         path: &str,
@@ -144,13 +161,55 @@ impl XdsConfigSelector {
                             }
                             // Nested instances keep their own fault state.
                             let name: Rc<str> = Rc::from(format!("{name}/{nested}"));
-                            self.add_filter(config, &name, filter, child, path, md);
+                            self.add_filter(config, &name, nested, filter, child, path, md);
                         }
                     }
                 }
             }
-            _ => {}
+            #[cfg(feature = "gcp-authn")]
+            HttpFilterConfig::GcpAuthn(gcp) => {
+                self.add_gcp_authn(config, name, instance, gcp, child);
+            }
+            _ => {
+                let _ = instance;
+            }
         }
+    }
+
+    /// gRFC A83: the credentials for the audience the routed cluster's
+    /// metadata gives under the filter's instance name. Nothing for a
+    /// cluster specifier plugin's route or a cluster without that key; the
+    /// call fails `UNAVAILABLE` when the cluster isn't known or the value
+    /// isn't an audience.
+    #[cfg(feature = "gcp-authn")]
+    fn add_gcp_authn(
+        &self,
+        config: &mut CallConfig,
+        name: &str,
+        instance: &str,
+        gcp: &crate::resource::filter::GcpAuthnConfig,
+        child: &str,
+    ) {
+        use crate::resource::MetadataValue;
+        let Some(cluster) = child.strip_prefix(CLUSTER_PREFIX) else {
+            return;
+        };
+        let fail = |why: String| -> Rc<dyn RouteFilter> { Rc::new(Fail(Status::unavailable(why))) };
+        let filter = match self.routes.config().clusters.get(cluster) {
+            Some(Ok(cc)) => match cc.cluster.metadata.get(instance) {
+                None => return,
+                Some(MetadataValue::Audience(audience)) => {
+                    let credentials = self.gcp_authn.credentials(name, gcp.cache_size(), audience);
+                    Rc::new(crate::gcp_authn::GcpAuthnFilter(credentials))
+                }
+                Some(_) => fail(format!(
+                    "cluster {cluster:?}: the metadata under {instance:?} is not an audience"
+                )),
+            },
+            Some(Err(e)) => fail(format!("cluster {cluster:?} is not available: {e}")),
+            None => fail(format!("cluster {cluster:?} is not available")),
+        };
+        config.filters.push(filter);
     }
 }
 

@@ -96,6 +96,7 @@ Federation (gRFC A47) adds `authorities`: `xds://authority/service` targets and 
 | `lrs_server: self` | The cluster's load is reported to the management server, with the ORCA metrics its `lrs_report_endpoint_metrics` names from the calls' trailers (gRFCs A64, A85; `GRPC_EXPERIMENTAL_XDS_ORCA_LRS_PROPAGATION=false` sends every named metric under its own name, as before A85) |
 | Fault injection (HTTPFault) | Delays and aborts per route (gRFC A33) |
 | Composite filter (`ExtensionWithMatcher` around `Composite`, with `GRPC_EXPERIMENTAL_XDS_COMPOSITE_FILTER=true` as in C++) | Per call, the filters a unified matcher picks by request headers run (or none, `SkipFilter`); nothing matching fails the call `UNAVAILABLE`; route overrides replace the matcher. CEL inputs are refused (gRFC A103; A106 in part). On servers too |
+| GCP authentication (`GcpAuthnFilterConfig`, `gcp-authn` feature) | Calls to a cluster whose metadata has an `Audience` under the filter's name carry a GCE identity token for it, only over TLS (gRFC A83) |
 | Stateful session (cookie) | Calls with the session cookie stay on their endpoint (gRFCs A55, A60) |
 | `auto_host_rewrite`, from a server whose bootstrap entry lists `"trusted_xds_server"` in `server_features` | Each attempt's `:authority` is the hostname EDS gives the endpoint it picked (LOGICAL_DNS: the name and port); endpoints without one keep the channel's. A call's own `Request::set_authority` still wins, and over TLS the server's certificate must be valid for the hostname unless xDS credentials check it (gRFC A81) |
 

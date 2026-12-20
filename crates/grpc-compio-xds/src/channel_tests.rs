@@ -787,3 +787,124 @@ fn drops_fail_wait_for_ready_calls() {
         a.shutdown().await;
     });
 }
+
+/// gRFC A83: the GCP authentication filter attaches identity-token
+/// credentials for the audience in the routed cluster's metadata (under
+/// the filter's instance name). Over plaintext, the channel refuses them
+/// (`UNAUTHENTICATED`) without fetching a token; clusters without the key
+/// are untouched, and a value that isn't an audience fails the call.
+#[cfg(feature = "gcp-authn")]
+#[test]
+fn the_gcp_authn_filter_attaches_the_clusters_audience() {
+    use crate::pb::envoy::config::core::v3 as core_pb;
+    use crate::pb::envoy::extensions::filters::http::gcp_authn::v3 as gcp_pb;
+    use crate::pb::envoy::extensions::filters::network::http_connection_manager::v3 as hcm_pb;
+    use crate::resource::ResourceType;
+    use crate::resource::listener::tests::{hcm_rds, listener_pb};
+    use crate::resource::testutil::any;
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        // One backend per cluster: the channel keeps one endpoint per address.
+        let b = Backend::start(ServingStatus::NotServing).await;
+        let c = Backend::start(ServingStatus::NotServing).await;
+        let store = Store::from_scenario(
+            &Scenario::from_json(&format!(
+                r#"{{
+                  "route_configs": [{{"name": "rc", "virtual_hosts": [{{"domains": ["*"], "routes": [
+                    {{"prefix": "/", "headers": [{{"name": "x-route", "exact": "json"}}], "cluster": "json"}},
+                    {{"prefix": "/", "headers": [{{"name": "x-route", "exact": "plain"}}], "cluster": "plain"}},
+                    {{"prefix": "/", "cluster": "audience"}}
+                  ]}}]}}],
+                  "clusters": [{{"name": "plain"}}],
+                  "endpoints": [{{"name": "audience", "addresses": ["{1}"]}},
+                                {{"name": "json", "addresses": ["{2}"]}},
+                                {{"name": "plain", "addresses": ["{0}"]}}]
+                }}"#,
+                a.addr, b.addr, c.addr
+            ))
+            .unwrap(),
+        );
+        let with_metadata = |name: &str, value: (&str, prost_types::Any)| {
+            let mut cluster = crate::resource::cluster::tests::eds_cluster(name, "");
+            cluster.metadata = Some(core_pb::Metadata {
+                typed_filter_metadata: [(value.0.to_owned(), value.1)].into(),
+                ..Default::default()
+            });
+            any("envoy.config.cluster.v3.Cluster", &cluster)
+        };
+        store.set(
+            ResourceType::Cluster,
+            "audience",
+            with_metadata(
+                "audience",
+                (
+                    "gcp",
+                    any(
+                        "envoy.extensions.filters.http.gcp_authn.v3.Audience",
+                        &gcp_pb::Audience {
+                            url: "https://backend.example.com".into(),
+                            ..Default::default()
+                        },
+                    ),
+                ),
+            ),
+        );
+        store.set(
+            ResourceType::Cluster,
+            "json",
+            with_metadata(
+                "json",
+                (
+                    "gcp",
+                    any(
+                        "envoy.config.core.v3.Address",
+                        &crate::resource::endpoint::tests::sock("10.0.0.1", 1),
+                    ),
+                ),
+            ),
+        );
+        let mut hcm = hcm_rds("rc");
+        hcm.http_filters.insert(
+            0,
+            hcm_pb::HttpFilter {
+                name: "gcp".into(),
+                config_type: Some(hcm_pb::http_filter::ConfigType::TypedConfig(any(
+                    "envoy.extensions.filters.http.gcp_authn.v3.GcpAuthnFilterConfig",
+                    &gcp_pb::GcpAuthnFilterConfig::default(),
+                ))),
+                ..Default::default()
+            },
+        );
+        store.set(
+            ResourceType::Listener,
+            "svc",
+            any(
+                "envoy.config.listener.v3.Listener",
+                &listener_pb("svc", &hcm),
+            ),
+        );
+        let fake = Fake::serving(store).await;
+        let client = fake.client();
+        let channel = Channel::balanced(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc")
+                .unwrap()
+                .gcp_metadata_server(http::Uri::from_static("http://127.0.0.1:1")),
+        )
+        .registry(lb::registry(Rc::new(LoadStore::default())))
+        .build();
+        let health = HealthClient::new(channel);
+        assert_eq!(who(&health, &[("x-route", "plain")]).await, Ok("a"));
+        assert_eq!(who(&health, &[]).await, Err(Code::Unauthenticated));
+        assert_eq!(
+            who(&health, &[("x-route", "json")]).await,
+            Err(Code::Unavailable)
+        );
+
+        drop((health, client));
+        fake.shutdown().await;
+        a.shutdown().await;
+        b.shutdown().await;
+        c.shutdown().await;
+    });
+}

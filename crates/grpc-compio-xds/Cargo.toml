@@ -18,6 +18,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 # A small xDS management server (ADS over a store of resources, and JSON
 # scenarios), for tests and interop.
 control-plane = []
+# The GCP authentication filter (gRFC A83): identity tokens from the GCE
+# metadata server, through grpc-compio-google.
+gcp-authn = ["dep:grpc-compio-google"]
 
 [dependencies]
 base64.workspace = true
@@ -25,6 +28,7 @@ bytes.workspace = true
 futures-core.workspace = true
 grpc-compio = { workspace = true, features = ["default", "tls"] }
 grpc-compio-channelz.workspace = true
+grpc-compio-google = { workspace = true, optional = true }
 grpc-compio-fault.workspace = true
 grpc-compio-rls.workspace = true
 http.workspace = true

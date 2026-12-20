@@ -1,12 +1,19 @@
-//! The GCP authentication filter's state (gRFC A83): the call credentials
-//! it keeps for each audience, least recently used first out.
+//! The GCP authentication filter (gRFC A83): for each call to a cluster
+//! whose metadata names an audience under the filter's instance name, it
+//! attaches identity-token credentials for that audience, which the
+//! channel asks once the call has a (secure) connection.
 //!
-//! The filter itself, which attaches the credentials to calls, needs the
-//! identity-token credentials of grpc-compio-google (#76) and comes with
-//! them.
-#![cfg_attr(not(test), allow(dead_code))]
+//! Each filter instance keeps its credentials by audience, least recently
+//! used first out, and keeps them across configuration updates: A83's
+//! "blackboard", here [`GcpAuthnState`], one per resolver.
+#![cfg_attr(not(any(test, feature = "gcp-authn")), allow(dead_code))]
 
+#[cfg(feature = "gcp-authn")]
+pub(crate) use self::filter::{GcpAuthnFilter, GcpAuthnState};
 use std::collections::VecDeque;
+
+#[cfg(feature = "gcp-authn")]
+mod filter;
 
 /// Credentials by audience, at most `max_size` of them: C++'s
 /// `CallCredentialsCache`. Using an entry makes it the most recently used;
@@ -54,6 +61,7 @@ impl<V: Clone> AudienceCache<V> {
     }
 
     /// The audiences, most recently used first.
+    #[cfg(test)]
     pub(crate) fn audiences(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|(a, _)| a.as_str())
     }

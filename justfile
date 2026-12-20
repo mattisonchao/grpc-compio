@@ -22,7 +22,7 @@ sim_profile := "sim"
 sim_e2e := "grpc-compio-sim-e2e"
 
 # The crates published to crates.io, in dependency order.
-published := "grpc-compio-build grpc-compio grpc-compio-types grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-xds grpc-compio-grpclb grpc-compio-web grpc-compio-google"
+published := "grpc-compio-build grpc-compio grpc-compio-types grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-google grpc-compio-xds grpc-compio-grpclb grpc-compio-web"
 
 # List the recipes.
 default:
