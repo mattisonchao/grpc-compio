@@ -863,6 +863,7 @@ pub fn grpc_compio_xds::resource::filter::FilterOverride::fmt(&self, &mut core::
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::filter::FilterOverride
 #[non_exhaustive] pub enum grpc_compio_xds::resource::filter::HttpFilterConfig
 pub grpc_compio_xds::resource::filter::HttpFilterConfig::Fault(grpc_compio_fault::config::FaultConfig)
+pub grpc_compio_xds::resource::filter::HttpFilterConfig::GcpAuthn(grpc_compio_xds::resource::filter::GcpAuthnConfig)
 pub grpc_compio_xds::resource::filter::HttpFilterConfig::Rbac(grpc_compio_xds::server::rbac::RbacConfig)
 pub grpc_compio_xds::resource::filter::HttpFilterConfig::Router
 pub grpc_compio_xds::resource::filter::HttpFilterConfig::StatefulSession(core::option::Option<grpc_compio_xds::resource::filter::SessionCookie>)
@@ -876,6 +877,17 @@ pub fn grpc_compio_xds::resource::filter::HttpFilterConfig::eq(&self, &Self) -> 
 impl core::fmt::Debug for grpc_compio_xds::resource::filter::HttpFilterConfig
 pub fn grpc_compio_xds::resource::filter::HttpFilterConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::filter::HttpFilterConfig
+#[non_exhaustive] pub struct grpc_compio_xds::resource::filter::GcpAuthnConfig
+impl grpc_compio_xds::resource::filter::GcpAuthnConfig
+pub fn grpc_compio_xds::resource::filter::GcpAuthnConfig::cache_size(&self) -> u64
+impl core::clone::Clone for grpc_compio_xds::resource::filter::GcpAuthnConfig
+pub fn grpc_compio_xds::resource::filter::GcpAuthnConfig::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_xds::resource::filter::GcpAuthnConfig
+impl core::cmp::PartialEq for grpc_compio_xds::resource::filter::GcpAuthnConfig
+pub fn grpc_compio_xds::resource::filter::GcpAuthnConfig::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_xds::resource::filter::GcpAuthnConfig
+pub fn grpc_compio_xds::resource::filter::GcpAuthnConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::filter::GcpAuthnConfig
 #[non_exhaustive] pub struct grpc_compio_xds::resource::filter::SessionCookie
 pub grpc_compio_xds::resource::filter::SessionCookie::name: alloc::string::String
 pub grpc_compio_xds::resource::filter::SessionCookie::path: alloc::string::String
@@ -893,6 +905,7 @@ pub type grpc_compio_xds::resource::filter::FilterOverrides = alloc::collections
 pub mod grpc_compio_xds::resource::listener
 #[non_exhaustive] pub enum grpc_compio_xds::resource::listener::HttpFilterConfig
 pub grpc_compio_xds::resource::listener::HttpFilterConfig::Fault(grpc_compio_fault::config::FaultConfig)
+pub grpc_compio_xds::resource::listener::HttpFilterConfig::GcpAuthn(grpc_compio_xds::resource::filter::GcpAuthnConfig)
 pub grpc_compio_xds::resource::listener::HttpFilterConfig::Rbac(grpc_compio_xds::server::rbac::RbacConfig)
 pub grpc_compio_xds::resource::listener::HttpFilterConfig::Router
 pub grpc_compio_xds::resource::listener::HttpFilterConfig::StatefulSession(core::option::Option<grpc_compio_xds::resource::filter::SessionCookie>)
@@ -1026,6 +1039,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::matcher::S
 pub mod grpc_compio_xds::resource::metadata
 #[non_exhaustive] pub enum grpc_compio_xds::resource::metadata::MetadataValue
 pub grpc_compio_xds::resource::metadata::MetadataValue::Address(core::net::socket_addr::SocketAddr)
+pub grpc_compio_xds::resource::metadata::MetadataValue::Audience(alloc::string::String)
 pub grpc_compio_xds::resource::metadata::MetadataValue::Json(serde_json::value::Value)
 impl core::clone::Clone for grpc_compio_xds::resource::metadata::MetadataValue
 pub fn grpc_compio_xds::resource::metadata::MetadataValue::clone(&self) -> Self
@@ -1215,6 +1229,7 @@ impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::route::Wei
 pub const grpc_compio_xds::resource::route::RLS_PLUGIN_TYPE: &str
 #[non_exhaustive] pub enum grpc_compio_xds::resource::MetadataValue
 pub grpc_compio_xds::resource::MetadataValue::Address(core::net::socket_addr::SocketAddr)
+pub grpc_compio_xds::resource::MetadataValue::Audience(alloc::string::String)
 pub grpc_compio_xds::resource::MetadataValue::Json(serde_json::value::Value)
 impl core::clone::Clone for grpc_compio_xds::resource::metadata::MetadataValue
 pub fn grpc_compio_xds::resource::metadata::MetadataValue::clone(&self) -> Self

@@ -11,9 +11,12 @@ use std::net::{IpAddr, SocketAddr};
 use super::experiments::Experiments;
 use super::{VResult, ValidationError, bail, decode_msg, struct_json, type_name};
 use crate::pb::envoy::config::core::v3 as core_pb;
+use crate::pb::envoy::extensions::filters::http::gcp_authn::v3 as gcp_authn_pb;
 
 /// The type of an address in `typed_filter_metadata` (gRFC A86).
 const ADDRESS_TYPE: &str = "envoy.config.core.v3.Address";
+/// The type of a GCP authentication audience (gRFC A83).
+const AUDIENCE_TYPE: &str = "envoy.extensions.filters.http.gcp_authn.v3.Audience";
 
 /// A metadata value, by key.
 pub type Metadata = BTreeMap<String, MetadataValue>;
@@ -26,6 +29,10 @@ pub enum MetadataValue {
     Json(serde_json::Value),
     /// An `envoy.config.core.v3.Address` (gRFC A86): an IP and a port.
     Address(SocketAddr),
+    /// The `url` of an `extensions.filters.http.gcp_authn.v3.Audience`
+    /// (gRFC A83): the audience of the identity tokens the GCP
+    /// authentication filter sends to the cluster. Never empty.
+    Audience(String),
 }
 
 /// Parses `metadata` as A83 says: each `typed_filter_metadata` value of a
@@ -47,6 +54,7 @@ pub(crate) fn parse(
             ADDRESS_TYPE if experiments.http_connect => {
                 MetadataValue::Address(address(&any.value).map_err(at)?)
             }
+            AUDIENCE_TYPE => MetadataValue::Audience(audience(&any.value).map_err(at)?),
             _ => continue,
         };
         parsed.insert(key.clone(), value);
@@ -57,6 +65,15 @@ pub(crate) fn parse(
             .or_insert_with(|| MetadataValue::Json(serde_json::Value::Object(struct_json(value))));
     }
     Ok(parsed)
+}
+
+/// An `Audience` with a `url` (gRFC A83).
+fn audience(bytes: &[u8]) -> VResult<String> {
+    let audience: gcp_authn_pb::Audience = decode_msg(bytes, "Audience")?;
+    if audience.url.is_empty() {
+        bail!("Audience: url is empty");
+    }
+    Ok(audience.url)
 }
 
 /// An `Address` with a socket address of an IP and a port (gRFC A86).

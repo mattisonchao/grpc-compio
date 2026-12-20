@@ -24,6 +24,11 @@ const SESSION_ROUTE_TYPE: &str =
 const COOKIE_STATE_TYPE: &str =
     "envoy.extensions.http.stateful_session.cookie.v3.CookieBasedSessionState";
 const FILTER_CONFIG_TYPE: &str = "envoy.config.route.v3.FilterConfig";
+#[cfg_attr(not(test), allow(dead_code))]
+const GCP_AUTHN_TYPE: &str = "envoy.extensions.filters.http.gcp_authn.v3.GcpAuthnFilterConfig";
+/// The token cache size when the config gives none (gRFC A83).
+#[cfg_attr(not(test), allow(dead_code))]
+const DEFAULT_GCP_AUTHN_CACHE_SIZE: u64 = 10;
 
 /// The HTTP filters this client knows, with their config.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +44,45 @@ pub enum HttpFilterConfig {
     /// RBAC (gRFC A41): servers only; a server's filter list and route
     /// overrides carry it.
     Rbac(crate::server::rbac::RbacConfig),
+    /// GCP authentication (gRFC A83): clients only; it sends each call an
+    /// identity token for the audience in its cluster's metadata.
+    GcpAuthn(GcpAuthnConfig),
+}
+
+/// The config of the GCP authentication filter (gRFC A83).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GcpAuthnConfig {
+    cache_size: u64,
+}
+
+impl GcpAuthnConfig {
+    /// The most audiences whose credentials the filter keeps
+    /// (`cache_config.cache_size`); 10 unless the config says otherwise.
+    pub fn cache_size(&self) -> u64 {
+        self.cache_size
+    }
+}
+
+/// The GCP authentication filter's config (gRFC A83): only the cache size
+/// is read, as in C++. It takes no per-route overrides.
+// Wired into `top_level` with the filter itself (#77), which needs the
+// identity-token credentials of grpc-compio-google (#76).
+#[cfg_attr(not(test), allow(dead_code))]
+fn gcp_authn(bytes: Option<&[u8]>) -> VResult<GcpAuthnConfig> {
+    use crate::pb::envoy::extensions::filters::http::gcp_authn::v3::GcpAuthnFilterConfig;
+    let Some(bytes) = bytes else {
+        bail!("GcpAuthnFilterConfig in a TypedStruct is not supported");
+    };
+    let config: GcpAuthnFilterConfig = decode_msg(bytes, "GcpAuthnFilterConfig")?;
+    let cache_size = config
+        .cache_config
+        .and_then(|c| c.cache_size)
+        .unwrap_or(DEFAULT_GCP_AUTHN_CACHE_SIZE);
+    if cache_size == 0 {
+        bail!("cache_config.cache_size: must be greater than 0");
+    }
+    Ok(GcpAuthnConfig { cache_size })
 }
 
 impl HttpFilterConfig {
@@ -317,6 +361,33 @@ pub(crate) mod tests {
             numerator: n,
             denominator: 0,
         })
+    }
+
+    /// gRFC A83: the cache size defaults to 10 and must not be 0.
+    #[test]
+    fn gcp_authn_configs() {
+        use crate::pb::envoy::extensions::filters::http::gcp_authn::v3 as gcp_pb;
+        let config = |size: Option<u64>| {
+            let config = gcp_pb::GcpAuthnFilterConfig {
+                cache_config: size.map(|value| gcp_pb::TokenCacheConfig {
+                    cache_size: Some(value),
+                }),
+                ..Default::default()
+            };
+            let any = any(GCP_AUTHN_TYPE, &config);
+            gcp_authn(Some(&any.value))
+        };
+        assert_eq!(config(None).unwrap().cache_size(), 10);
+        assert_eq!(config(Some(3)).unwrap().cache_size(), 3);
+        let error = config(Some(0)).unwrap_err().to_string();
+        assert!(error.contains("must be greater than 0"), "{error}");
+        let error = gcp_authn(None).unwrap_err().to_string();
+        assert!(error.contains("TypedStruct"), "{error}");
+        let error = gcp_authn(Some(&[0xff])).unwrap_err().to_string();
+        assert!(
+            error.contains("cannot decode GcpAuthnFilterConfig"),
+            "{error}"
+        );
     }
 
     pub(crate) fn abort_all(code: u32) -> fault_pb::HttpFault {

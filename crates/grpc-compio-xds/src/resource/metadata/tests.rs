@@ -130,3 +130,36 @@ fn addresses_need_http_connect() {
         )])
     );
 }
+
+/// gRFC A83: an Audience is its url, which must not be empty.
+#[test]
+fn audiences() {
+    let audience = |url: &str| {
+        any(
+            AUDIENCE_TYPE,
+            &gcp_authn_pb::Audience {
+                url: url.into(),
+                ..Default::default()
+            },
+        )
+    };
+    let metadata = |value| core_pb::Metadata {
+        typed_filter_metadata: [("gcp_authn".to_owned(), value)].into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        parse(
+            Some(&metadata(audience("https://svc.example.com"))),
+            &Experiments::all()
+        )
+        .unwrap(),
+        Metadata::from([(
+            "gcp_authn".to_owned(),
+            MetadataValue::Audience("https://svc.example.com".into())
+        )])
+    );
+    let error = parse(Some(&metadata(audience(""))), &Experiments::all())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Audience: url is empty"), "{error}");
+}

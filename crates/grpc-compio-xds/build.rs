@@ -25,6 +25,7 @@ fn main() -> std::io::Result<()> {
         "envoy/service/load_stats/v3/lrs.proto",
         "envoy/extensions/filters/http/fault/v3/fault.proto",
         "envoy/extensions/filters/http/rbac/v3/rbac.proto",
+        "envoy/extensions/filters/http/gcp_authn/v3/gcp_authn.proto",
         "envoy/extensions/filters/http/stateful_session/v3/stateful_session.proto",
         "envoy/extensions/http/stateful_session/cookie/v3/cookie.proto",
         "grpc/lookup/v1/rls_config.proto",

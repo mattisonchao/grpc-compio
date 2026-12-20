@@ -33,6 +33,7 @@ pub mod csds;
 #[cfg(fuzzing)]
 #[doc(hidden)]
 pub mod fuzzing;
+pub(crate) mod gcp_authn;
 pub mod lb;
 pub mod lrs;
 pub mod resolver;
