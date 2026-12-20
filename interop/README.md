@@ -27,6 +27,8 @@ All versions are pinned in [versions.env](versions.env).
 | `interop/go/introspect/` | our health and reflection peer, built against the pinned grpc-go |
 | `interop/go/richerror/` | our rich error details peer, built against the pinned grpc-go |
 | `interop/go/steer/`, `interop/java/`, `interop/node/` | the steering interop clients for grpc-go, grpc-java and grpc-js |
+| `interop/go/tracepeer/` | our trace propagation peer (gRFC A72), built against the pinned grpc-go |
+| `interop/java/tracepeer/` | our trace propagation peer against grpc-java, built in Docker with Gradle |
 | `interop/rust/Cargo.lock` | lock file for the grpc-rust interop build (upstream has none) |
 | `interop/compio/` | grpc-compio's own interop client and server |
 | `interop/.cache/` | sources, binaries, logs (not in git; `INTEROP_CACHE` moves it) |
@@ -34,6 +36,8 @@ All versions are pinned in [versions.env](versions.env).
 | `scripts/interop/introspect.sh` | health and reflection, both ways, with grpc-go and gRPC C++ |
 | `scripts/interop/richerror.sh` | rich error details (`google.rpc.Status`, grpc-compio-types), both ways, with grpc-go |
 | `scripts/interop/http3.sh` | gRPC over HTTP/3, both ways, with grpc-dotnet and connect-go |
+| `scripts/interop/tracing.sh` | trace propagation (gRFC A72), both ways, with grpc-go and grpc-java |
+| `scripts/interop/http3.sh` | gRPC over HTTP/3, both ways, with grpc-dotnet |
 | `scripts/interop/run.sh` | run interop cases, grouped by release phase, with one client against one server |
 | `scripts/interop/validate.sh` | run every client against every server and print a table |
 | `scripts/interop/steer.sh` | steering: stock Go, Java and Node clients steer calls to their owner core |
@@ -108,6 +112,25 @@ label sets:
 `grpc.client.call.duration` is listed, not compared: the C++ plugin leaves it
 off by default. Observability logging exports only to Google Cloud Logging in
 every official implementation, so it isn't covered here.
+
+### Trace propagation (gRFC A72)
+
+```sh
+scripts/interop/build-go.sh; scripts/interop/build-java-tracepeer.sh   # the peers (Java: Docker)
+just interop-tracing              # or: scripts/interop/tracing.sh [--peers go,java] [--propagators w3c,bin]
+```
+
+One trace through grpc-compio and each of grpc-go and grpc-java, both ways:
+grpc-compio's client → the peer's server → grpc-compio's server, and the
+peer's client → grpc-compio's server → the peer's server, each relaying the
+call from inside its server span. The peers (`interop/go/tracepeer`, built
+against the pinned grpc-go with its OpenTelemetry plugin;
+`interop/java/tracepeer/CompioTracePeer.java`, built in Docker by
+`scripts/interop/build-java-tracepeer.sh` against the pinned grpc-java with its
+OpenTelemetry module; and `interop-tracepeer`) export every span as
+a JSON line; `interop-tracepeer check` asserts one trace ID, one root, every
+parent present, and each server span a child of the calling attempt in the
+other process. It runs with W3C `traceparent` and with `grpc-trace-bin`.
 
 ### Load balancing
 

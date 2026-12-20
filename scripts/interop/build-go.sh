@@ -3,7 +3,8 @@
 # $INTEROP_CACHE/bin/go-interop-client and go-interop-server (and its
 # fake_grpclb balancer into go-fake-grpclb), our health and reflection
 # peer (interop/go/introspect) into go-introspect, our rich error details
-# peer (interop/go/richerror) into go-richerror, and our
+# peer (interop/go/richerror) into go-richerror, our trace propagation
+# peer (interop/go/tracepeer) into go-tracepeer, and our
 # CONNECT proxy (interop/go/connect-proxy) into go-connect-proxy, and the
 # HTTP/3 peer on connect-go and quic-go (interop/go/connect-h3, its own
 # module, pinned by its go.mod) into connect-h3, and the steering interop
@@ -58,4 +59,12 @@ CGO_ENABLED=0 GO111MODULE=off "${GO}" build -trimpath -o "${INTEROP_BIN}/go-conn
   "${INTEROP_DIR}/go/connect-proxy/main.go"
 log "building the connect-go HTTP/3 peer"
 (cd "${INTEROP_DIR}/go/connect-h3" && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/connect-h3" .)
-log "grpc-go binaries: ${INTEROP_BIN}/go-interop-{client,server}, go-introspect, go-richerror, go-connect-proxy, go-steer-client, connect-h3"
+
+# Our trace propagation peer for tracing.sh, built inside the grpc-go
+# tree so it uses that version's OpenTelemetry plugin.
+log "building the trace propagation peer against grpc-go ${GRPC_GO_VERSION}"
+mkdir -p "${src}/interop/compio_tracepeer"
+cp "${INTEROP_DIR}/go/tracepeer/main.go" "${src}/interop/compio_tracepeer/main.go"
+(cd "${src}" && CGO_ENABLED=0 "${GO}" build -trimpath -o "${INTEROP_BIN}/go-tracepeer" ./interop/compio_tracepeer)
+
+log "grpc-go binaries: ${INTEROP_BIN}/go-interop-{client,server}, go-introspect, go-richerror, go-tracepeer, go-connect-proxy, go-steer-client, connect-h3"

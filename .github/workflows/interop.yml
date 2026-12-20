@@ -121,6 +121,10 @@ jobs:
       - name: Run the matrix
         run: |
           just interop --phase "${{ inputs.phase || '0.1,0.2' }}" --report "${{ runner.temp }}/report.md"
+      - name: Build the grpc-java trace peer (Docker)
+        run: scripts/interop/build-java-tracepeer.sh
+      - name: Trace propagation with grpc-go and grpc-java (gRFC A72)
+        run: scripts/interop/tracing.sh
       - name: Summary
         if: ${{ always() }}
         run: |

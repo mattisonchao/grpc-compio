@@ -390,6 +390,11 @@ interop-obs *args: interop-build
     scripts/interop/build-cpp-observability.sh
     scripts/interop/obs.sh {{args}}
 
+# Trace propagation interop (gRFC A72): one trace through grpc-compio and grpc-go or grpc-java,
+# both ways, over traceparent and grpc-trace-bin (needs build-go.sh and build-java-tracepeer.sh).
+interop-tracing *args: interop-build
+    scripts/interop/tracing.sh {{args}}
+
 # Load-balancing interop: our client spreads calls over several Go, C++ and
 # grpc-compio servers.
 interop-lb *args: interop-build
