@@ -121,6 +121,7 @@ impl grpc_compio_xds::bootstrap::ServerConfig
 pub fn grpc_compio_xds::bootstrap::ServerConfig::has_feature(&self, &str) -> bool
 pub fn grpc_compio_xds::bootstrap::ServerConfig::ignore_resource_deletion(&self) -> bool
 pub fn grpc_compio_xds::bootstrap::ServerConfig::insecure(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio_xds::bootstrap::ServerConfig::trusted_xds_server(&self) -> bool
 impl core::clone::Clone for grpc_compio_xds::bootstrap::ServerConfig
 pub fn grpc_compio_xds::bootstrap::ServerConfig::clone(&self) -> Self
 impl core::cmp::Eq for grpc_compio_xds::bootstrap::ServerConfig
@@ -458,6 +459,16 @@ pub fn grpc_compio_xds::csds::CsdsServer::call<'a>(&'a self, grpc_compio::server
 pub fn grpc_compio_xds::csds::CsdsServer::call_type(&self, &str) -> core::option::Option<grpc_compio::service::observer::CallType>
 pub async fn grpc_compio_xds::csds::fetch_client_status(grpc_compio::client::Channel) -> core::result::Result<alloc::vec::Vec<grpc_compio_xds::csds::CsdsEntry>, grpc_compio::status::Status>
 pub mod grpc_compio_xds::lb
+pub struct grpc_compio_xds::lb::AutoHostRewrite
+impl core::clone::Clone for grpc_compio_xds::lb::AutoHostRewrite
+pub fn grpc_compio_xds::lb::AutoHostRewrite::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio_xds::lb::AutoHostRewrite
+impl core::cmp::PartialEq for grpc_compio_xds::lb::AutoHostRewrite
+pub fn grpc_compio_xds::lb::AutoHostRewrite::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio_xds::lb::AutoHostRewrite
+pub fn grpc_compio_xds::lb::AutoHostRewrite::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio_xds::lb::AutoHostRewrite
+impl core::marker::StructuralPartialEq for grpc_compio_xds::lb::AutoHostRewrite
 pub struct grpc_compio_xds::lb::ClusterSelection(pub alloc::rcs::arc::Arc<str>)
 impl core::clone::Clone for grpc_compio_xds::lb::ClusterSelection
 pub fn grpc_compio_xds::lb::ClusterSelection::clone(&self) -> Self
@@ -1024,6 +1035,7 @@ impl core::fmt::Debug for grpc_compio_xds::resource::route::ClusterSpecifierPlug
 pub fn grpc_compio_xds::resource::route::ClusterSpecifierPlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio_xds::resource::route::ClusterSpecifierPlugin
 #[non_exhaustive] pub struct grpc_compio_xds::resource::route::ForwardAction
+pub grpc_compio_xds::resource::route::ForwardAction::auto_host_rewrite: bool
 pub grpc_compio_xds::resource::route::ForwardAction::cluster_filter_overrides: alloc::collections::btree::map::BTreeMap<alloc::string::String, grpc_compio_xds::resource::filter::FilterOverrides>
 pub grpc_compio_xds::resource::route::ForwardAction::clusters: grpc_compio_xds::resource::route::ClusterTarget
 pub grpc_compio_xds::resource::route::ForwardAction::filter_overrides: grpc_compio_xds::resource::filter::FilterOverrides
@@ -1264,6 +1276,7 @@ pub fn grpc_compio_xds::routing::ClusterRef::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio_xds::routing::ClusterRef
 pub fn grpc_compio_xds::routing::ClusterRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct grpc_compio_xds::routing::RouteResult
+pub grpc_compio_xds::routing::RouteResult::auto_host_rewrite: bool
 pub grpc_compio_xds::routing::RouteResult::child: alloc::rcs::rc::Rc<str>
 pub grpc_compio_xds::routing::RouteResult::cluster_ref: core::option::Option<grpc_compio_xds::routing::ClusterRef>
 pub grpc_compio_xds::routing::RouteResult::filters: alloc::vec::Vec<(alloc::rcs::rc::Rc<str>, grpc_compio_xds::resource::filter::HttpFilterConfig)>
