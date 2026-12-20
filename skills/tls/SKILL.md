@@ -128,12 +128,13 @@ flowchart TD
 | Method | Trusts |
 |---|---|
 | `ca_certificate(ca)` | The CAs in `ca`. Call again for more |
-| `native_roots(true)` | The operating system's trust store, loaded once per process |
+| `with_native_roots()` | The operating system's trust store, loaded once per process |
 | `with_webpki_roots()` | Mozilla's roots, bundled into the binary (`tls-webpki-roots` feature): for minimal containers without an OS trust store. As current as the `webpki-roots` crate you built with |
+| `with_enabled_roots()` | Every set above this build has: the OS trust store, and Mozilla's with `tls-webpki-roots` (tonic's name) |
 | `certificate_provider(p)` | The roots in the provider's material, which can change at runtime |
 | `default_roots(false)` | Nothing it isn't given: a client with no roots fails to build instead of falling back to public CAs |
 
-The given roots add up: `ca_certificate(ca).native_roots(true)` trusts both. Given any, the default roots are not used, as in gRPC C++.
+The given roots add up: `ca_certificate(ca).with_native_roots()` trusts both. Given any, the default roots are not used, as in gRPC C++.
 
 Given none, the client trusts gRPC's default roots, chosen once per process (the first time a config needs them) as gRPC C++ chooses them: the PEM file named by `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` (one that can't be read or has no certificate is skipped with a warning), else the OS trust store (unless `GRPC_NOT_USE_SYSTEM_SSL_ROOTS` is `true`), else the bundled Mozilla roots with `tls-webpki-roots`. With none of them, `tls_config` fails with `Error::Tls` saying what it tried.
 
@@ -195,7 +196,7 @@ let tls = ClientTlsConfig::from_rustls(Arc::new(client)).domain_name("example.co
 
 - grpc-compio uses a copy of the config with only its ALPN list changed: `h2` (`h3` for HTTP/3) first, then the protocols the config already had. Everything else (versions, suites, resolver, verifiers, session settings) is yours. The handshake must still settle on `h2`/`h3`, or the peer is refused.
 - `peer_certs()` on both sides, `auth_info()` (TLS, privacy and integrity) and call credentials that need a secure channel work as with the other settings.
-- On the server, `timeout` still applies. `from_rustls` replaces `identity`, `client_ca_root`, `client_auth_optional` and `certificate_provider`; on the client, `ca_certificate`, `native_roots`, `with_webpki_roots`, `default_roots`, `identity`, `certificate_provider` and `server_name_check`. Setting both kinds makes `tls_config` fail. Key logging still applies on both sides. `domain_name` is still the SNI and the name your verifier checks.
+- On the server, `handshake_timeout` still applies. `from_rustls` replaces `identity`, `client_ca_root`, `client_auth_optional` and `certificate_provider`; on the client, `ca_certificate`, `with_native_roots`, `with_enabled_roots`, `with_webpki_roots`, `default_roots`, `identity`, `certificate_provider` and `server_name_check`. Setting both kinds makes `tls_config` fail. Key logging still applies on both sides. `domain_name` is still the SNI and the name your verifier checks.
 - A resolver is called on every handshake, so it can re-read the key pair from disk each time: new connections pick up rotated certificates, and open ones keep theirs.
 
 ## Testing

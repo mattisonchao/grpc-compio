@@ -792,7 +792,7 @@ fn a_client_without_default_roots_needs_roots() {
     // A rustls config of one's own says which roots it trusts.
     let pki = Pki::new();
     let own = ClientTlsConfig::from_rustls(Arc::new(client_config(&pki.ca, None, &[b"h2"])));
-    for conflicting in [own.clone().native_roots(true), own.default_roots(false)] {
+    for conflicting in [own.clone().with_native_roots(), own.default_roots(false)] {
         let err = endpoint.clone().tls_config(conflicting).unwrap_err();
         assert!(err.to_string().contains("replaces"), "{err}");
     }
@@ -1040,7 +1040,7 @@ fn empty_os_store_child() {
     let ca = std::fs::read_to_string(std::env::var_os(SERVER_CERT).unwrap()).unwrap();
     let with_ca = Endpoint::from_static("https://localhost:1").tls_config(
         ClientTlsConfig::new()
-            .native_roots(true)
+            .with_native_roots()
             .ca_certificate(Certificate::from_pem(ca)),
     );
     assert!(with_ca.is_ok(), "{:?}", with_ca.err());
@@ -1048,13 +1048,13 @@ fn empty_os_store_child() {
     {
         let with_webpki = Endpoint::from_static("https://localhost:1").tls_config(
             ClientTlsConfig::new()
-                .native_roots(true)
+                .with_native_roots()
                 .with_webpki_roots(),
         );
         assert!(with_webpki.is_ok(), "{:?}", with_webpki.err());
     }
     let err = Endpoint::from_static("https://localhost:1")
-        .tls_config(ClientTlsConfig::new().native_roots(true))
+        .tls_config(ClientTlsConfig::new().with_native_roots())
         .unwrap_err();
     let err = err.to_string();
     assert!(err.contains("no trust roots"), "{err}");

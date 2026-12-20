@@ -1096,8 +1096,11 @@ impl grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::balance_list(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::client::Endpoint>) -> Self
 pub fn grpc_compio::client::Channel::balance_with(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver, grpc_compio::client::lb::Policy) -> Self
 pub fn grpc_compio::client::Channel::balanced(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver) -> grpc_compio::client::Balanced
+pub fn grpc_compio::client::Channel::builder(http::uri::Uri) -> core::result::Result<grpc_compio::client::Endpoint, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Channel::close(&self)
 pub fn grpc_compio::client::Channel::from_endpoint(grpc_compio::client::Endpoint) -> Self
+pub fn grpc_compio::client::Channel::from_shared(impl core::convert::Into<bytes::bytes::Bytes>) -> core::result::Result<grpc_compio::client::Endpoint, grpc_compio::transport::Error>
+pub fn grpc_compio::client::Channel::from_static(&'static str) -> grpc_compio::client::Endpoint
 pub fn grpc_compio::client::Channel::from_target(&str) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Channel::from_target_with(&str, &grpc_compio::client::resolver::ResolverRegistry, grpc_compio::client::lb::Policy, impl core::ops::function::FnOnce(grpc_compio::client::Endpoint) -> grpc_compio::client::Endpoint) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Channel::is_connected(&self) -> bool
@@ -1202,7 +1205,9 @@ pub fn grpc_compio::client::Endpoint::metrics_target(self, impl core::convert::I
 pub fn grpc_compio::client::Endpoint::proxy(self, impl core::convert::Into<core::option::Option<grpc_compio::client::Proxy>>) -> Self
 pub fn grpc_compio::client::Endpoint::retry_buffer_size(self, usize, usize) -> Self
 pub fn grpc_compio::client::Endpoint::service_config(self, grpc_compio::client::service_config::ServiceConfig) -> Self
-pub fn grpc_compio::client::Endpoint::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::client::Endpoint::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::client::Endpoint::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::client::Endpoint::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::tls_config(self, grpc_compio::transport::ClientTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
@@ -1305,7 +1310,9 @@ impl grpc_compio::client::TcpConnector
 pub async fn grpc_compio::client::TcpConnector::dial(&self, &grpc_compio::client::DialTarget) -> core::io::error::Result<rt::TcpStream>
 pub async fn grpc_compio::client::TcpConnector::dial_any(&self, &[core::net::socket_addr::SocketAddr]) -> core::io::error::Result<rt::TcpStream>
 pub fn grpc_compio::client::TcpConnector::new() -> Self
-pub fn grpc_compio::client::TcpConnector::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::client::TcpConnector::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::client::TcpConnector::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::client::TcpConnector::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::TcpConnector::tcp_nodelay(self, bool) -> Self
 impl core::clone::Clone for grpc_compio::client::TcpConnector
 pub fn grpc_compio::client::TcpConnector::clone(&self) -> Self
@@ -2318,11 +2325,13 @@ pub fn grpc_compio::server::ExternalAcceptor::drop(&mut self)
 pub struct grpc_compio::server::Grpc<C>
 impl<C: grpc_compio::codec::Codec> grpc_compio::server::Grpc<C>
 pub fn grpc_compio::server::Grpc<C>::accept_compressed(self, grpc_compio::codec::CompressionEncoding) -> Self
-pub fn grpc_compio::server::Grpc<C>::apply_compression_config(self, grpc_compio::codec::EnabledCompressionEncodings, grpc_compio::codec::EnabledCompressionEncodings) -> Self
-pub fn grpc_compio::server::Grpc<C>::apply_max_message_size_config(self, core::option::Option<usize>, core::option::Option<usize>) -> Self
+pub fn grpc_compio::server::Grpc<C>::accept_compressed_encodings(self, grpc_compio::codec::EnabledCompressionEncodings) -> Self
 pub async fn grpc_compio::server::Grpc<C>::client_streaming<F, Fut>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<grpc_compio::codec::Streaming<<C as grpc_compio::codec::Codec>::Decode>>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<<C as grpc_compio::codec::Codec>::Encode>, grpc_compio::Status>>
+pub fn grpc_compio::server::Grpc<C>::max_decoding_message_size(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Grpc<C>::max_encoding_message_size(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Grpc<C>::new(C) -> Self
 pub fn grpc_compio::server::Grpc<C>::send_compressed(self, grpc_compio::codec::CompressionEncoding) -> Self
+pub fn grpc_compio::server::Grpc<C>::send_compressed_encodings(self, grpc_compio::codec::EnabledCompressionEncodings) -> Self
 pub async fn grpc_compio::server::Grpc<C>::server_streaming<F, Fut, S>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<<C as grpc_compio::codec::Codec>::Decode>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<S>, grpc_compio::Status>>, S: futures_core::stream::Stream, <S as futures_core::stream::Stream>::Item: grpc_compio::codec::ResponseItem<<C as grpc_compio::codec::Codec>::Encode>
 pub async fn grpc_compio::server::Grpc<C>::streaming<F, Fut, S>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<grpc_compio::codec::Streaming<<C as grpc_compio::codec::Codec>::Decode>>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<S>, grpc_compio::Status>>, S: futures_core::stream::Stream, <S as futures_core::stream::Stream>::Item: grpc_compio::codec::ResponseItem<<C as grpc_compio::codec::Codec>::Encode>
 pub async fn grpc_compio::server::Grpc<C>::unary<F, Fut>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<<C as grpc_compio::codec::Codec>::Decode>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<<C as grpc_compio::codec::Codec>::Encode>, grpc_compio::Status>>
@@ -2429,6 +2438,7 @@ impl core::fmt::Debug for grpc_compio::server::Responses
 pub fn grpc_compio::server::Responses::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Router
 impl grpc_compio::server::Router
+pub fn grpc_compio::server::Router::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, core::option::Option<S>) -> Self
 pub fn grpc_compio::server::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
 pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
@@ -2449,6 +2459,7 @@ impl core::fmt::Debug for grpc_compio::server::Router
 pub fn grpc_compio::server::Router::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Server
 impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
@@ -2482,7 +2493,9 @@ pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::In
 pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::max_queued_calls_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
-pub fn grpc_compio::server::Server::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
@@ -2743,11 +2756,13 @@ pub fn grpc_compio::server::ExternalAcceptor::drop(&mut self)
 pub struct grpc_compio::transport::server::Grpc<C>
 impl<C: grpc_compio::codec::Codec> grpc_compio::server::Grpc<C>
 pub fn grpc_compio::server::Grpc<C>::accept_compressed(self, grpc_compio::codec::CompressionEncoding) -> Self
-pub fn grpc_compio::server::Grpc<C>::apply_compression_config(self, grpc_compio::codec::EnabledCompressionEncodings, grpc_compio::codec::EnabledCompressionEncodings) -> Self
-pub fn grpc_compio::server::Grpc<C>::apply_max_message_size_config(self, core::option::Option<usize>, core::option::Option<usize>) -> Self
+pub fn grpc_compio::server::Grpc<C>::accept_compressed_encodings(self, grpc_compio::codec::EnabledCompressionEncodings) -> Self
 pub async fn grpc_compio::server::Grpc<C>::client_streaming<F, Fut>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<grpc_compio::codec::Streaming<<C as grpc_compio::codec::Codec>::Decode>>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<<C as grpc_compio::codec::Codec>::Encode>, grpc_compio::Status>>
+pub fn grpc_compio::server::Grpc<C>::max_decoding_message_size(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
+pub fn grpc_compio::server::Grpc<C>::max_encoding_message_size(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Grpc<C>::new(C) -> Self
 pub fn grpc_compio::server::Grpc<C>::send_compressed(self, grpc_compio::codec::CompressionEncoding) -> Self
+pub fn grpc_compio::server::Grpc<C>::send_compressed_encodings(self, grpc_compio::codec::EnabledCompressionEncodings) -> Self
 pub async fn grpc_compio::server::Grpc<C>::server_streaming<F, Fut, S>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<<C as grpc_compio::codec::Codec>::Decode>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<S>, grpc_compio::Status>>, S: futures_core::stream::Stream, <S as futures_core::stream::Stream>::Item: grpc_compio::codec::ResponseItem<<C as grpc_compio::codec::Codec>::Encode>
 pub async fn grpc_compio::server::Grpc<C>::streaming<F, Fut, S>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<grpc_compio::codec::Streaming<<C as grpc_compio::codec::Codec>::Decode>>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<S>, grpc_compio::Status>>, S: futures_core::stream::Stream, <S as futures_core::stream::Stream>::Item: grpc_compio::codec::ResponseItem<<C as grpc_compio::codec::Codec>::Encode>
 pub async fn grpc_compio::server::Grpc<C>::unary<F, Fut>(&mut self, grpc_compio::server::Call, F) -> grpc_compio::Status where F: core::ops::function::FnOnce(grpc_compio::Request<<C as grpc_compio::codec::Codec>::Decode>) -> Fut, Fut: core::future::future::Future<Output = core::result::Result<grpc_compio::Response<<C as grpc_compio::codec::Codec>::Encode>, grpc_compio::Status>>
@@ -2854,6 +2869,7 @@ impl core::fmt::Debug for grpc_compio::server::Responses
 pub fn grpc_compio::server::Responses::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Router
 impl grpc_compio::server::Router
+pub fn grpc_compio::server::Router::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, core::option::Option<S>) -> Self
 pub fn grpc_compio::server::Router::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(self, S) -> Self
 pub fn grpc_compio::server::Router::add_service_named(self, &'static str, impl grpc_compio::server::Service) -> Self
 pub fn grpc_compio::server::Router::fallback(self, impl grpc_compio::server::Service) -> Self
@@ -2874,6 +2890,7 @@ impl core::fmt::Debug for grpc_compio::server::Router
 pub fn grpc_compio::server::Router::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Server
 impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
@@ -2907,7 +2924,9 @@ pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::In
 pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::max_queued_calls_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
-pub fn grpc_compio::server::Server::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
@@ -2984,8 +3003,11 @@ impl grpc_compio::client::Channel
 pub fn grpc_compio::client::Channel::balance_list(impl core::iter::traits::collect::IntoIterator<Item = grpc_compio::client::Endpoint>) -> Self
 pub fn grpc_compio::client::Channel::balance_with(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver, grpc_compio::client::lb::Policy) -> Self
 pub fn grpc_compio::client::Channel::balanced(grpc_compio::client::Endpoint, impl grpc_compio::client::resolver::NameResolver) -> grpc_compio::client::Balanced
+pub fn grpc_compio::client::Channel::builder(http::uri::Uri) -> core::result::Result<grpc_compio::client::Endpoint, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Channel::close(&self)
 pub fn grpc_compio::client::Channel::from_endpoint(grpc_compio::client::Endpoint) -> Self
+pub fn grpc_compio::client::Channel::from_shared(impl core::convert::Into<bytes::bytes::Bytes>) -> core::result::Result<grpc_compio::client::Endpoint, grpc_compio::transport::Error>
+pub fn grpc_compio::client::Channel::from_static(&'static str) -> grpc_compio::client::Endpoint
 pub fn grpc_compio::client::Channel::from_target(&str) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Channel::from_target_with(&str, &grpc_compio::client::resolver::ResolverRegistry, grpc_compio::client::lb::Policy, impl core::ops::function::FnOnce(grpc_compio::client::Endpoint) -> grpc_compio::client::Endpoint) -> core::result::Result<Self, grpc_compio::transport::Error>
 pub fn grpc_compio::client::Channel::is_connected(&self) -> bool
@@ -3011,10 +3033,11 @@ pub fn grpc_compio::transport::ClientTlsConfig::domain_name(self, impl core::con
 pub fn grpc_compio::transport::ClientTlsConfig::from_rustls(alloc::rcs::arc::Arc<rustls::client::client_conn::ClientConfig>) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::identity(self, grpc_compio::transport::Identity) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::key_log_path(self, impl core::convert::Into<std::path::PathBuf>) -> Self
-pub fn grpc_compio::transport::ClientTlsConfig::native_roots(self, bool) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::new() -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::server_name_check(self, impl grpc_compio::transport::ServerNameCheck) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::use_key_log(self) -> Self
+pub fn grpc_compio::transport::ClientTlsConfig::with_enabled_roots(self) -> Self
+pub fn grpc_compio::transport::ClientTlsConfig::with_native_roots(self) -> Self
 pub fn grpc_compio::transport::ClientTlsConfig::with_webpki_roots(self) -> Self
 impl core::clone::Clone for grpc_compio::transport::ClientTlsConfig
 pub fn grpc_compio::transport::ClientTlsConfig::clone(&self) -> Self
@@ -3071,7 +3094,9 @@ pub fn grpc_compio::client::Endpoint::metrics_target(self, impl core::convert::I
 pub fn grpc_compio::client::Endpoint::proxy(self, impl core::convert::Into<core::option::Option<grpc_compio::client::Proxy>>) -> Self
 pub fn grpc_compio::client::Endpoint::retry_buffer_size(self, usize, usize) -> Self
 pub fn grpc_compio::client::Endpoint::service_config(self, grpc_compio::client::service_config::ServiceConfig) -> Self
-pub fn grpc_compio::client::Endpoint::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::client::Endpoint::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::client::Endpoint::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::client::Endpoint::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::client::Endpoint::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::client::Endpoint::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::client::Endpoint::tls_config(self, grpc_compio::transport::ClientTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>
@@ -3145,6 +3170,7 @@ impl grpc_compio::transport::ServerNameCheck for grpc_compio::transport::SanMatc
 pub fn grpc_compio::transport::SanMatchers::check(&self, &grpc_compio::transport::SubjectAltNames) -> bool
 pub struct grpc_compio::transport::Server
 impl grpc_compio::server::Server
+pub fn grpc_compio::server::Server::add_optional_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, core::option::Option<S>) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service<S: grpc_compio::server::NamedService + grpc_compio::server::Service>(&mut self, S) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::add_service_named(&mut self, &'static str, impl grpc_compio::server::Service) -> grpc_compio::server::Router
 pub fn grpc_compio::server::Server::authorization_policy(self, grpc_compio::authz::AuthorizationPolicy) -> Self
@@ -3178,7 +3204,9 @@ pub fn grpc_compio::server::Server::max_connections(self, impl core::convert::In
 pub fn grpc_compio::server::Server::max_frame_size(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::max_queued_calls_per_connection(self, impl core::convert::Into<core::option::Option<usize>>) -> Self
 pub fn grpc_compio::server::Server::observer(self, impl grpc_compio::service::CallObserver) -> Self
-pub fn grpc_compio::server::Server::tcp_keepalive(self, core::option::Option<grpc_compio::transport::TcpKeepalive>) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive_interval(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
+pub fn grpc_compio::server::Server::tcp_keepalive_retries(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn grpc_compio::server::Server::tcp_nodelay(self, bool) -> Self
 pub fn grpc_compio::server::Server::timeout(self, impl core::convert::Into<core::option::Option<core::time::Duration>>) -> Self
 pub fn grpc_compio::server::Server::tls_config(self, grpc_compio::transport::ServerTlsConfig) -> core::result::Result<Self, grpc_compio::transport::Error>

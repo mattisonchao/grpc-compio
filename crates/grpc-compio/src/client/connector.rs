@@ -11,11 +11,11 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use http::Uri;
 
 use crate::rt;
-use crate::transport::TcpKeepalive;
 use crate::transport::custom::{AsyncRead, AsyncWrite, BoxIo};
 use crate::transport::tcp::TcpOptions;
 
@@ -138,9 +138,32 @@ impl TcpConnector {
         self
     }
 
-    /// Sets TCP keep-alive (off by default). See [`TcpKeepalive`].
-    pub fn tcp_keepalive(mut self, keepalive: Option<TcpKeepalive>) -> Self {
-        self.tcp.keepalive = keepalive;
+    /// Sets TCP keep-alive (off by default).
+    ///
+    /// `idle` is the time without traffic before the first probe
+    /// (`TCP_KEEPIDLE`; whole seconds on most systems); `None` turns
+    /// keep-alive off. The interval and retry count, set with
+    /// [`tcp_keepalive_interval`](Self::tcp_keepalive_interval) and
+    /// [`tcp_keepalive_retries`](Self::tcp_keepalive_retries), keep the
+    /// operating system's values when unset.
+    pub fn tcp_keepalive(mut self, idle: impl Into<Option<Duration>>) -> Self {
+        self.tcp.set_keepalive_time(idle.into());
+        self
+    }
+
+    /// The time between TCP keep-alive probes (`TCP_KEEPINTVL`), once
+    /// [`tcp_keepalive`](Self::tcp_keepalive) turns it on. `None` keeps the
+    /// operating system's value.
+    pub fn tcp_keepalive_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
+        self.tcp.set_keepalive_interval(interval.into());
+        self
+    }
+
+    /// How many unanswered TCP keep-alive probes drop the connection
+    /// (`TCP_KEEPCNT`), once [`tcp_keepalive`](Self::tcp_keepalive) turns it
+    /// on. `None` keeps the operating system's value.
+    pub fn tcp_keepalive_retries(mut self, retries: impl Into<Option<u32>>) -> Self {
+        self.tcp.set_keepalive_retries(retries.into());
         self
     }
 

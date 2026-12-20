@@ -418,7 +418,8 @@ mod client_tls_methods {
     use grpc_compio::transport::ClientTlsConfig;
 
     const _: fn(ClientTlsConfig, bool) -> ClientTlsConfig = ClientTlsConfig::default_roots;
-    const _: fn(ClientTlsConfig, bool) -> ClientTlsConfig = ClientTlsConfig::native_roots;
+    const _: fn(ClientTlsConfig) -> ClientTlsConfig = ClientTlsConfig::with_native_roots;
+    const _: fn(ClientTlsConfig) -> ClientTlsConfig = ClientTlsConfig::with_enabled_roots;
     #[cfg(feature = "tls-webpki-roots")]
     const _: fn(ClientTlsConfig) -> ClientTlsConfig = ClientTlsConfig::with_webpki_roots;
     const _: fn(ClientTlsConfig) -> ClientTlsConfig = ClientTlsConfig::use_key_log;

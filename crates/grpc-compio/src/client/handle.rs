@@ -36,6 +36,30 @@ impl fmt::Debug for Channel {
 }
 
 impl Channel {
+    /// An [`Endpoint`] from a static string, as tonic's
+    /// `Channel::from_static(url).connect().await`: the same as
+    /// [`Endpoint::from_static`].
+    ///
+    /// # Panics
+    ///
+    /// If the string isn't a valid endpoint URI.
+    pub fn from_static(s: &'static str) -> Endpoint {
+        Endpoint::from_static(s)
+    }
+
+    /// An [`Endpoint`] from a string, as tonic's: the same as
+    /// [`Endpoint::from_shared`].
+    pub fn from_shared(s: impl Into<bytes::Bytes>) -> Result<Endpoint, crate::transport::Error> {
+        Endpoint::from_shared(s)
+    }
+
+    /// An [`Endpoint`] for `uri`, as tonic's `Channel::builder`; an error,
+    /// where tonic accepts any URI, if `uri` has no host or an unsupported
+    /// scheme.
+    pub fn builder(uri: http::Uri) -> Result<Endpoint, crate::transport::Error> {
+        Endpoint::try_from(uri)
+    }
+
     /// A channel to one endpoint: pick-first over that one address.
     pub(crate) fn new(endpoint: Endpoint) -> Self {
         Channel {

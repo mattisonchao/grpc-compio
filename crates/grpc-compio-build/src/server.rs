@@ -274,14 +274,10 @@ fn dispatch_arm<M: Method>(
         #path => {
             let codec = grpc_compio::codegen::codec_for::<_, #resp, #req>(#codec::default());
             let mut grpc = grpc_compio::server::Grpc::new(codec)
-                .apply_compression_config(
-                    self.accept_compression_encodings,
-                    self.send_compression_encodings,
-                )
-                .apply_max_message_size_config(
-                    self.max_decoding_message_size,
-                    self.max_encoding_message_size,
-                );
+                .accept_compressed_encodings(self.accept_compression_encodings)
+                .send_compressed_encodings(self.send_compression_encodings)
+                .max_decoding_message_size(self.max_decoding_message_size)
+                .max_encoding_message_size(self.max_encoding_message_size);
             grpc.#runner(call, |request| <T as #handler>::#name(&self.inner, request))
                 .await
         }

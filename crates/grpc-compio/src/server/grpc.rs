@@ -63,38 +63,40 @@ impl<C: Codec> Grpc<C> {
         self
     }
 
-    /// Enables the encodings in `accept_encodings` and `send_encodings`, as
-    /// generated servers do from their builder options.
-    pub fn apply_compression_config(
-        mut self,
-        accept_encodings: EnabledCompressionEncodings,
-        send_encodings: EnabledCompressionEncodings,
-    ) -> Self {
+    /// Accepts requests in every encoding of `encodings`, as
+    /// [`accept_compressed`](Self::accept_compressed) does for one: what
+    /// generated servers pass from their builder options.
+    pub fn accept_compressed_encodings(mut self, encodings: EnabledCompressionEncodings) -> Self {
         for &encoding in CompressionEncoding::ENCODINGS {
-            if accept_encodings.is_enabled(encoding) {
+            if encodings.is_enabled(encoding) {
                 self = self.accept_compressed(encoding);
             }
-            if send_encodings.is_enabled(encoding) {
+        }
+        self
+    }
+
+    /// Compresses responses with the encodings of `encodings`, as
+    /// [`send_compressed`](Self::send_compressed) does for one: what
+    /// generated servers pass from their builder options.
+    pub fn send_compressed_encodings(mut self, encodings: EnabledCompressionEncodings) -> Self {
+        for &encoding in CompressionEncoding::ENCODINGS {
+            if encodings.is_enabled(encoding) {
                 self = self.send_compressed(encoding);
             }
         }
         self
     }
 
-    /// Sets the limits, as generated servers do from their builder options.
-    ///
-    /// The decoding limit applies to a request message once decompressed.
-    pub fn apply_max_message_size_config(
-        mut self,
-        max_decoding_message_size: Option<usize>,
-        max_encoding_message_size: Option<usize>,
-    ) -> Self {
-        if let Some(limit) = max_decoding_message_size {
-            self.max_decoding_message_size = limit;
-        }
-        if let Some(limit) = max_encoding_message_size {
-            self.max_encoding_message_size = limit;
-        }
+    /// The largest request message accepted, once decompressed. Default
+    /// (and `None`) 4 MiB, as tonic's.
+    pub fn max_decoding_message_size(mut self, limit: impl Into<Option<usize>>) -> Self {
+        self.max_decoding_message_size = limit.into().unwrap_or(DEFAULT_MAX_RECV_MESSAGE_SIZE);
+        self
+    }
+
+    /// The largest response message sent. Default (and `None`): no limit.
+    pub fn max_encoding_message_size(mut self, limit: impl Into<Option<usize>>) -> Self {
+        self.max_encoding_message_size = limit.into().unwrap_or(DEFAULT_MAX_SEND_MESSAGE_SIZE);
         self
     }
 

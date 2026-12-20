@@ -32,7 +32,6 @@ use crate::service::{
 };
 use crate::trace::CallTrace;
 use crate::transport::Error;
-use crate::transport::TcpKeepalive;
 use crate::transport::header_limits::{self, HeaderLimits};
 use crate::transport::tcp::TcpOptions;
 use crate::{Status, rt};
@@ -327,9 +326,32 @@ impl Server {
     /// server binds its listener itself, as for
     /// [`tcp_nodelay`](Self::tcp_nodelay). It finds clients that vanished
     /// without a word, a killed node or a network partition, even on idle
-    /// connections and without HTTP/2 PINGs. See [`TcpKeepalive`].
-    pub fn tcp_keepalive(mut self, keepalive: Option<TcpKeepalive>) -> Self {
-        self.config.tcp.keepalive = keepalive;
+    /// connections and without HTTP/2 PINGs.
+    ///
+    /// `idle` is the time without traffic before the first probe
+    /// (`TCP_KEEPIDLE`; whole seconds on most systems); `None` turns
+    /// keep-alive off. The interval and retry count, set with
+    /// [`tcp_keepalive_interval`](Self::tcp_keepalive_interval) and
+    /// [`tcp_keepalive_retries`](Self::tcp_keepalive_retries), keep the
+    /// operating system's values when unset.
+    pub fn tcp_keepalive(mut self, idle: impl Into<Option<Duration>>) -> Self {
+        self.config.tcp.set_keepalive_time(idle.into());
+        self
+    }
+
+    /// The time between TCP keep-alive probes (`TCP_KEEPINTVL`), once
+    /// [`tcp_keepalive`](Self::tcp_keepalive) turns it on. `None` keeps the
+    /// operating system's value.
+    pub fn tcp_keepalive_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
+        self.config.tcp.set_keepalive_interval(interval.into());
+        self
+    }
+
+    /// How many unanswered TCP keep-alive probes drop the connection
+    /// (`TCP_KEEPCNT`), once [`tcp_keepalive`](Self::tcp_keepalive) turns it
+    /// on. `None` keeps the operating system's value.
+    pub fn tcp_keepalive_retries(mut self, retries: impl Into<Option<u32>>) -> Self {
+        self.config.tcp.set_keepalive_retries(retries.into());
         self
     }
 
@@ -597,6 +619,15 @@ impl Server {
         self.router().add_service(service)
     }
 
+    /// Adds `service` if it is `Some`, as tonic's, and returns a router
+    /// either way.
+    pub fn add_optional_service<S: NamedService + Service>(
+        &mut self,
+        service: Option<S>,
+    ) -> Router {
+        self.router().add_optional_service(service)
+    }
+
     /// Adds `service` under `name` and returns a router: see
     /// [`Router::add_service_named`].
     pub fn add_service_named(&mut self, name: &'static str, service: impl Service) -> Router {
@@ -818,6 +849,15 @@ impl Router {
     pub fn add_service<S: NamedService + Service>(mut self, service: S) -> Self {
         self.routes.services.insert(S::NAME, Rc::new(service));
         self
+    }
+
+    /// Adds `service` if it is `Some`, as tonic's: for a service turned on
+    /// by configuration.
+    pub fn add_optional_service<S: NamedService + Service>(self, service: Option<S>) -> Self {
+        match service {
+            Some(service) => self.add_service(service),
+            None => self,
+        }
     }
 
     /// Adds `service` under `name` (`package.Service`), for a service whose
@@ -1272,5 +1312,36 @@ mod tests {
         assert_eq!(server.config.keepalive_timeout, Duration::from_secs(20));
         let off = Server::builder().http2_keepalive_interval(None);
         assert_eq!(off.config.keepalive_interval, None);
+    }
+
+    #[test]
+    fn optional_settings_take_none_for_the_default() {
+        let server = Server::builder()
+            .http2_keepalive_timeout(Duration::from_secs(1))
+            .http2_keepalive_timeout(None)
+            .handshake_timeout(Some(Duration::from_secs(1)))
+            .handshake_timeout(None)
+            .timeout(Duration::from_secs(1))
+            .timeout(None);
+        assert_eq!(server.config.keepalive_timeout, DEFAULT_KEEPALIVE_TIMEOUT);
+        assert_eq!(server.config.handshake_timeout, DEFAULT_HANDSHAKE_TIMEOUT);
+        assert_eq!(server.config.timeout, None);
+    }
+
+    #[test]
+    fn an_optional_service_is_added_only_when_some() {
+        struct Echo;
+        impl NamedService for Echo {
+            const NAME: &'static str = "pkg.Echo";
+        }
+        impl Service for Echo {
+            async fn call(&self, _call: Call) -> Status {
+                Status::ok("")
+            }
+        }
+        let none = Server::builder().add_optional_service(None::<Echo>);
+        assert!(none.routes.services.is_empty());
+        let some = none.add_optional_service(Some(Echo));
+        assert!(some.routes.services.contains_key("pkg.Echo"));
     }
 }

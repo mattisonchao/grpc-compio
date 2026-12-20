@@ -575,7 +575,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for TlsIo<S> {
 /// # Trust roots
 ///
 /// The client trusts the roots it is given:
-/// [`ca_certificate`](Self::ca_certificate), [`native_roots`](Self::native_roots),
+/// [`ca_certificate`](Self::ca_certificate), [`with_native_roots`](Self::with_native_roots),
 /// `with_webpki_roots` (the `tls-webpki-roots` feature) and a
 /// [`certificate_provider`](Self::certificate_provider)'s roots. Given none,
 /// it trusts gRPC's default roots, as gRPC C++ does: the first of
@@ -707,7 +707,7 @@ impl ClientTlsConfig {
     /// [`key_log_path`](Self::key_log_path) still apply.
     ///
     /// It replaces [`ca_certificate`](Self::ca_certificate),
-    /// [`native_roots`](Self::native_roots), `with_webpki_roots`, the
+    /// [`with_native_roots`](Self::with_native_roots), `with_webpki_roots`, the
     /// default roots, [`identity`](Self::identity),
     /// [`certificate_provider`](Self::certificate_provider) and
     /// [`server_name_check`](Self::server_name_check): setting any of them
@@ -767,8 +767,22 @@ impl ClientTlsConfig {
     /// A trust store that can't be read or has no certificates adds none,
     /// with a warning; building the config fails with [`Error::Tls`] only
     /// when that leaves it no roots at all.
-    pub fn native_roots(mut self, enabled: bool) -> Self {
-        self.native_roots = enabled;
+    /// tonic's name, so a no-argument method rather than a `bool`.
+    pub fn with_native_roots(mut self) -> Self {
+        self.native_roots = true;
+        self
+    }
+
+    /// Also trusts every set of roots this build has: the operating
+    /// system's ([`with_native_roots`](Self::with_native_roots)), and
+    /// Mozilla's with the `tls-webpki-roots` feature
+    /// ([`with_webpki_roots`](Self::with_webpki_roots)). As tonic's.
+    pub fn with_enabled_roots(mut self) -> Self {
+        self.native_roots = true;
+        #[cfg(feature = "tls-webpki-roots")]
+        {
+            self.webpki_roots = true;
+        }
         self
     }
 

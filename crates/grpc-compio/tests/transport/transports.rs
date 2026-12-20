@@ -388,7 +388,9 @@ fn tcp_options_on_both_ends_change_no_call() {
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
             .tcp_nodelay(false)
-            .tcp_keepalive(Some(keepalive))
+            .tcp_keepalive(Duration::from_secs(15))
+            .tcp_keepalive_interval(Duration::from_secs(15))
+            .tcp_keepalive_retries(9)
             .connect_lazy();
         assert_eq!(echo(channel.clone()).await.unwrap(), 1);
         channel.close();

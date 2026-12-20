@@ -991,13 +991,13 @@ fn an_endpoint_attribute_secures_its_subchannel() {
 fn native_roots_add_the_os_trust_store() {
     let pki = Pki::new();
     let native = Endpoint::from_static("https://example.com")
-        .tls_config(ClientTlsConfig::new().native_roots(true));
+        .tls_config(ClientTlsConfig::new().with_native_roots());
     if let Err(err) = &native {
         assert!(err.to_string().contains("trust store"), "{err}");
     }
     // Loaded once: a second build sees the same answer.
     let again = Endpoint::from_static("https://example.com")
-        .tls_config(ClientTlsConfig::new().native_roots(true));
+        .tls_config(ClientTlsConfig::new().with_native_roots());
     assert_eq!(native.is_ok(), again.is_ok());
     rt::test(|| {
         let pki = pki.clone();
@@ -1011,7 +1011,7 @@ fn native_roots_add_the_os_trust_store() {
             .await;
             // Our CA plus the OS's: our server is still trusted.
             let tls = ClientTlsConfig::new()
-                .native_roots(true)
+                .with_native_roots()
                 .ca_certificate(pki.ca());
             assert_eq!(
                 whoami(tls_channel(server.addr, tls)).await.unwrap().auth,

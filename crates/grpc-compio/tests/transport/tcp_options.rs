@@ -215,7 +215,14 @@ fn dialed_connections_have_nodelay_and_no_keepalive_by_default() {
 #[test]
 fn dialed_connections_take_the_endpoint_options() {
     rt::test(|| async {
-        let options = dialed_with(|endpoint| endpoint.tcp_keepalive(Some(keepalive()))).await;
+        let options = dialed_with(|endpoint| {
+            // tonic's three setters, in any order.
+            endpoint
+                .tcp_keepalive_interval(Duration::from_secs(7))
+                .tcp_keepalive_retries(5)
+                .tcp_keepalive(Duration::from_secs(21))
+        })
+        .await;
         assert_eq!(
             options,
             Options {
@@ -232,7 +239,9 @@ fn dialed_connections_take_the_endpoint_options() {
 fn a_server_binding_its_own_listeners_takes_the_builder_options() {
     let server = grpc_compio::server::serve_per_core(1, "127.0.0.1:0".parse().unwrap(), |_| {
         Server::builder()
-            .tcp_keepalive(Some(keepalive()))
+            .tcp_keepalive(Some(Duration::from_secs(21)))
+            .tcp_keepalive_interval(Duration::from_secs(7))
+            .tcp_keepalive_retries(5)
             .tcp_nodelay(false)
             .add_service(Okay)
     })

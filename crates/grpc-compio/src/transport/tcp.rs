@@ -14,6 +14,11 @@ use std::time::Duration;
 /// retry count left unset keeps the operating system's value (on Linux,
 /// `net.ipv4.tcp_keepalive_intvl` and `tcp_keepalive_probes`).
 ///
+/// [`ListenerOptions::tcp_keepalive`](crate::server::ListenerOptions::tcp_keepalive)
+/// takes one. `Server`, `Endpoint` and `TcpConnector` take tonic's three
+/// setters instead: `tcp_keepalive`, `tcp_keepalive_interval` and
+/// `tcp_keepalive_retries`.
+///
 /// ```
 /// # use std::time::Duration;
 /// # use grpc_compio::transport::TcpKeepalive;
@@ -63,6 +68,10 @@ pub(crate) struct TcpOptions {
     /// grpc-go and gRPC C++.
     pub(crate) nodelay: bool,
     pub(crate) keepalive: Option<TcpKeepalive>,
+    /// `TCP_KEEPINTVL` and `TCP_KEEPCNT` set before keep-alive is turned
+    /// on: tonic's three setters may come in any order.
+    keepalive_interval: Option<Duration>,
+    keepalive_retries: Option<u32>,
 }
 
 impl Default for TcpOptions {
@@ -70,11 +79,40 @@ impl Default for TcpOptions {
         TcpOptions {
             nodelay: true,
             keepalive: None,
+            keepalive_interval: None,
+            keepalive_retries: None,
         }
     }
 }
 
 impl TcpOptions {
+    /// Turns keep-alive on with its first probe after `idle` (`None` turns
+    /// it off), keeping the interval and retries set so far.
+    pub(crate) fn set_keepalive_time(&mut self, idle: Option<Duration>) {
+        self.keepalive = idle.map(|idle| TcpKeepalive {
+            idle,
+            interval: self.keepalive_interval,
+            retries: self.keepalive_retries,
+        });
+    }
+
+    /// The time between probes, now or once keep-alive is on.
+    pub(crate) fn set_keepalive_interval(&mut self, interval: Option<Duration>) {
+        self.keepalive_interval = interval;
+        if let Some(keepalive) = &mut self.keepalive {
+            keepalive.interval = interval;
+        }
+    }
+
+    /// How many unanswered probes drop the connection, now or once
+    /// keep-alive is on.
+    pub(crate) fn set_keepalive_retries(&mut self, retries: Option<u32>) {
+        self.keepalive_retries = retries;
+        if let Some(keepalive) = &mut self.keepalive {
+            keepalive.retries = retries;
+        }
+    }
+
     /// Sets the options on `socket`.
     #[cfg(not(grpc_compio_sim))]
     pub(crate) fn apply(&self, socket: socket2::SockRef<'_>) -> std::io::Result<()> {

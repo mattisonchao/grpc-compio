@@ -66,7 +66,7 @@ let router = Server::builder()
 | `max_queued_calls_per_connection` | the limit | Most calls waiting on one connection; past it, calls are shed |
 | `load_shed` | off | `LoadShed`: shed calls past a core's running or waiting calls, or its memory budget for request bytes, with `RESOURCE_EXHAUSTED` |
 | `tcp_nodelay` | on | `TCP_NODELAY` on each connection, when the server binds its own listener (`serve`, `serve_per_core`); otherwise `ListenerOptions::tcp_nodelay` |
-| `tcp_keepalive` | off | TCP keep-alive (`TcpKeepalive`: idle, interval, retries) on each connection, likewise; otherwise `ListenerOptions::tcp_keepalive` |
+| `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries` | off | TCP keep-alive (idle time, probe interval, probe count; tonic's setters) on each connection, likewise; otherwise `ListenerOptions::tcp_keepalive` with a `TcpKeepalive` |
 | `observer` | none | A `CallObserver` that sees every call start and end |
 | `tls_config` | plain h2c | Serve TLS (`tls` feature); clients must pick HTTP/2 with ALPN |
 | `core_group` / `route_by` | none | Run each call on the core that owns its key (see [docs.rs](https://docs.rs/grpc-compio)) |
@@ -162,7 +162,7 @@ flowchart LR
 - **Ping enforcement** (`http2_keepalive_min_time`, 5 minutes by default, as grpc-go and gRPC C++ servers) sends GOAWAY ENHANCE_YOUR_CALM ("too_many_pings") to a client that pings too often, and the connection closes; gRPC clients, this one included, then ping half as often. New in 0.7: 0.6 and earlier didn't enforce, so a client pinging more often than every 5 minutes, or while idle without `http2_keepalive_permit_without_stream`, is now disconnected. `.http2_keepalive_min_time(None)` keeps the old behavior.
 - **Idle** counts from the last call ending (or from the handshake). It closes connections clients forgot.
 - **Age** makes clients reconnect so load balancers can spread them again; the ±10% jitter keeps connections made together from going together. Grace (if set) then bounds the drain.
-- **TCP keep-alive** (`tcp_keepalive`, off by default as in tonic and gRPC C++) is the kernel's own probe: it finds a client that vanished, a killed node or a partition, on a connection that is idle, without HTTP/2 PINGs. `TcpKeepalive::new(Duration::from_secs(15)).interval(Duration::from_secs(15)).retries(9)` matches grpc-go's server. The simulator ignores it.
+- **TCP keep-alive** (`tcp_keepalive`, off by default as in tonic and gRPC C++) is the kernel's own probe: it finds a client that vanished, a killed node or a partition, on a connection that is idle, without HTTP/2 PINGs. `.tcp_keepalive(Duration::from_secs(15)).tcp_keepalive_interval(Duration::from_secs(15)).tcp_keepalive_retries(9)` matches grpc-go's server. The simulator ignores it.
 
 ## Overload protection
 

@@ -101,7 +101,7 @@ impl NamedService for SendsTooLarge {
 impl Service for SendsTooLarge {
     async fn call(&self, call: Call) -> Status {
         Grpc::new(ProstCodec::<Blob, Empty>::default())
-            .apply_max_message_size_config(None, Some(MAX))
+            .max_encoding_message_size(MAX)
             .unary(call, |_| async {
                 Ok(Response::new(Blob { data: too_large() }))
             })

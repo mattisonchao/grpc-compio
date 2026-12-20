@@ -14,9 +14,9 @@ use super::Channel;
 use super::owner::backoff::BackoffConfig;
 use crate::metrics::{MetricsRecorder, MetricsScope};
 use crate::rt;
+use crate::transport::Error;
 use crate::transport::header_limits::HeaderLimits;
 use crate::transport::tcp::TcpOptions;
-use crate::transport::{Error, TcpKeepalive};
 
 const DEFAULT_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -491,17 +491,32 @@ impl Endpoint {
     /// Sets TCP keep-alive on each connection (off by default), so the
     /// channel finds a server that vanished without a word, a killed node
     /// or a network partition, even when no call is open and HTTP/2
-    /// keep-alive PINGs are off. See [`TcpKeepalive`].
+    /// keep-alive PINGs are off.
     ///
-    /// ```
-    /// # use std::time::Duration;
-    /// # use grpc_compio::client::Endpoint;
-    /// # use grpc_compio::transport::TcpKeepalive;
-    /// let endpoint = Endpoint::from_static("http://127.0.0.1:50051")
-    ///     .tcp_keepalive(Some(TcpKeepalive::new(Duration::from_secs(30))));
-    /// ```
-    pub fn tcp_keepalive(mut self, keepalive: Option<TcpKeepalive>) -> Self {
-        self.tcp.keepalive = keepalive;
+    /// `idle` is the time without traffic before the first probe
+    /// (`TCP_KEEPIDLE`; whole seconds on most systems); `None` turns
+    /// keep-alive off. The interval and retry count, set with
+    /// [`tcp_keepalive_interval`](Self::tcp_keepalive_interval) and
+    /// [`tcp_keepalive_retries`](Self::tcp_keepalive_retries), keep the
+    /// operating system's values when unset.
+    pub fn tcp_keepalive(mut self, idle: impl Into<Option<Duration>>) -> Self {
+        self.tcp.set_keepalive_time(idle.into());
+        self
+    }
+
+    /// The time between TCP keep-alive probes (`TCP_KEEPINTVL`), once
+    /// [`tcp_keepalive`](Self::tcp_keepalive) turns it on. `None` keeps the
+    /// operating system's value.
+    pub fn tcp_keepalive_interval(mut self, interval: impl Into<Option<Duration>>) -> Self {
+        self.tcp.set_keepalive_interval(interval.into());
+        self
+    }
+
+    /// How many unanswered TCP keep-alive probes drop the connection
+    /// (`TCP_KEEPCNT`), once [`tcp_keepalive`](Self::tcp_keepalive) turns it
+    /// on. `None` keeps the operating system's value.
+    pub fn tcp_keepalive_retries(mut self, retries: impl Into<Option<u32>>) -> Self {
+        self.tcp.set_keepalive_retries(retries.into());
         self
     }
 
