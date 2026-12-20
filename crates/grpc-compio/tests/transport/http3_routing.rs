@@ -1,11 +1,13 @@
 //! Core routing over HTTP/3: a call that arrives on a core that doesn't own
 //! its route key runs on the owner core. Its QUIC connection stays on the
-//! accepting core, which relays the stream. On compio only: the
+//! accepting core, which relays the stream, and the response names the owner
+//! core. On compio only: the
 //! deterministic runtime has no UDP.
 
 #![cfg(not(grpc_compio_sim))]
 
 use crate::certs;
+use crate::common::placements::{HashPlacement, shard_router};
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -15,7 +17,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
-use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
+use grpc_compio::routing::Core;
 use grpc_compio::rt;
 use grpc_compio::server::Server;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
@@ -96,17 +98,12 @@ impl Service for Shard {
     }
 }
 
-fn shard_id(_path: &str, metadata: &grpc_compio::metadata::MetadataMap) -> Option<u64> {
-    metadata.get("shard-id")?.to_str().ok()?.parse().ok()
-}
-
 /// `n` cores on threads, each serving HTTP/3 on its own UDP port.
 struct Cluster {
     addrs: Vec<SocketAddr>,
     client_tls: ClientTlsConfig,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
-    group: CoreGroup,
 }
 
 impl Cluster {
@@ -118,12 +115,12 @@ impl Cluster {
     /// socket when it starts serving.
     fn start_with(n: u32, early: usize) -> Cluster {
         let pki = certs::Pki::new();
-        let group = CoreGroup::new(n);
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
-        let threads = (0..n)
-            .map(|core| {
-                let (group, stop, tx) = (group.clone(), stop.clone(), tx.clone());
+        let threads = Core::group(n)
+            .map(|routed| {
+                let core = routed.id().get();
+                let (stop, tx) = (stop.clone(), tx.clone());
                 let server_tls = pki.server();
                 std::thread::Builder::new()
                     .name(format!("core-{core}"))
@@ -139,8 +136,8 @@ impl Cluster {
                             let mut server = Server::builder()
                                 .tls_config(server_tls)
                                 .unwrap()
-                                .core_group(&group, CoreId::new(core))
-                                .route_by(HashPlacement::new(n), shard_id);
+                                .core(&routed)
+                                .route_by(HashPlacement::new(n), shard_router);
                             let stopped = async {
                                 while !stop.load(Ordering::Relaxed) {
                                     rt::sleep(Duration::from_millis(5)).await;
@@ -166,7 +163,6 @@ impl Cluster {
             client_tls: pki.client(),
             stop,
             threads,
-            group,
         }
     }
 
@@ -184,14 +180,7 @@ impl Cluster {
         for thread in self.threads {
             thread.join().unwrap();
         }
-        self.group.close();
     }
-}
-
-fn key_on(placement: &HashPlacement, core: u32) -> u64 {
-    (0..)
-        .find(|&k| placement.core(k) == CoreId::new(core))
-        .unwrap()
 }
 
 fn keyed<T>(message: T, key: u64) -> Request<T> {
@@ -214,7 +203,7 @@ fn http3_calls_run_on_their_owner_core() {
         for accepting in 0..n {
             let c = cluster.client(accepting);
             for owner in 0..n {
-                let key = key_on(&placement, owner);
+                let key = placement.key_on(owner);
                 let reply = c
                     .unary(
                         keyed(Msg::default(), key),
@@ -223,6 +212,9 @@ fn http3_calls_run_on_their_owner_core() {
                     )
                     .await
                     .unwrap();
+                // The response names the owner core, over HTTP/3 too.
+                let hint = reply.metadata().get("compio-owner-core").unwrap();
+                assert_eq!(hint.to_str().unwrap(), owner.to_string());
                 assert_from(&reply.into_inner().text, owner);
             }
             c.inner().close();
@@ -236,7 +228,7 @@ fn http3_streams_cross_the_hop_both_ways() {
     let n = 2;
     let cluster = Cluster::start(n);
     let placement = HashPlacement::new(n);
-    let key = key_on(&placement, 1);
+    let key = placement.key_on(1);
     rt::block_on(async {
         let c = cluster.client(0);
         // Bidirectional: each message comes back from the owner.
@@ -288,7 +280,7 @@ fn http3_serves_after_datagrams_queued_before_start() {
     rt::block_on(async {
         for accepting in 0..n {
             let c = cluster.client(accepting);
-            let key = key_on(&placement, accepting);
+            let key = placement.key_on(accepting);
             let reply = c
                 .unary(
                     keyed(Msg::default(), key),

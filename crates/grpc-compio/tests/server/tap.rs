@@ -8,10 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::common::placements::{HashPlacement, shard_router};
 use bytes::Bytes;
 use common::script::{path, script};
 use common::{call, connect, framed, read_answer, request, start};
-use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
+use grpc_compio::metadata::MetadataMap;
+use grpc_compio::routing::{Core, Route};
 use grpc_compio::server::Call;
 use grpc_compio::server::Server;
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
@@ -148,18 +150,16 @@ fn refused_before_the_hand_off() {
         let counts = Counts::default();
         // Two cores, but only core 0 serves: a call owned by core 1 would
         // wait in its inbox. The tap refuses it on core 0 instead.
-        let group = CoreGroup::new(2);
+        let core = Core::group(2).next().unwrap();
         let placement = HashPlacement::new(2);
-        let owned_by_1 = (0..)
-            .find(|&k| placement.core(k) == CoreId::new(1))
-            .unwrap();
+        let owned_by_1 = placement.key_on(1);
         let key = counts.key.clone();
         let server = Server::builder()
             .observer(Observer(counts.clone()))
-            .core_group(&group, CoreId::new(0))
-            .route_by(placement, move |_path, metadata| {
+            .core(&core)
+            .route_by(placement, move |path: &str, metadata: &MetadataMap| {
                 key.fetch_add(1, Ordering::SeqCst);
-                metadata.get("shard-id")?.to_str().ok()?.parse().ok()
+                shard_router(path, metadata)
             })
             .tap(tenant_tap(&counts));
         let server = start(echo(&counts), server).await;
@@ -180,7 +180,6 @@ fn refused_before_the_hand_off() {
         // Neither routed, observed nor run.
         assert_eq!(counts.get(), [1, 0, 0, 0]);
         server.shutdown().await;
-        group.close();
     });
 }
 
@@ -191,15 +190,18 @@ fn refused_before_the_hand_off() {
 fn refused_calls_cost_one_tap_each() {
     rt::test(|| async {
         let counts = Counts::default();
-        let group = CoreGroup::new(1);
+        let core = Core::group(1).next().unwrap();
         let key = counts.key.clone();
         let server = Server::builder()
             .observer(Observer(counts.clone()))
-            .core_group(&group, CoreId::new(0))
-            .route_by(HashPlacement::new(1), move |_method, _metadata| {
-                key.fetch_add(1, Ordering::SeqCst);
-                None
-            })
+            .core(&core)
+            .route_by(
+                HashPlacement::new(1),
+                move |_path: &str, _metadata: &MetadataMap| {
+                    key.fetch_add(1, Ordering::SeqCst);
+                    Route::Here
+                },
+            )
             .tap(tenant_tap(&counts));
         let server = start(echo(&counts), server).await;
         let h2 = connect(server.addr).await;
@@ -228,7 +230,6 @@ fn refused_calls_cost_one_tap_each() {
         assert_eq!(accepted.code(), Code::Ok);
         assert_eq!(counts.get(), [CALLS + 1, 1, 1, 1]);
         server.shutdown().await;
-        group.close();
     });
 }
 

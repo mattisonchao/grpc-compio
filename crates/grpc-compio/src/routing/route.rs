@@ -5,6 +5,11 @@ use std::fmt;
 use crate::Status;
 use crate::metadata::MetadataMap;
 
+/// The response header in which a server that routes calls names the core
+/// owning the call's key (decimal), and from which a core-aware channel
+/// learns it.
+pub(crate) const OWNER_CORE: &str = "compio-owner-core";
+
 /// The key a call is for, such as a shard or a tenant: what a
 /// [`Placement`](super::Placement) maps to the core that owns it.
 ///

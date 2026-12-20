@@ -2,6 +2,7 @@
 //! client, and framing.
 #![allow(dead_code)]
 
+pub mod placements;
 pub mod script;
 
 use std::cell::RefCell;

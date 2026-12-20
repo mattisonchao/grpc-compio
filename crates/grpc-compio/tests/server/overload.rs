@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::common::placements::HashPlacement;
 use bytes::Bytes;
 use common::script::{open, path, script};
 use common::{call, connect, framed, read_answer, request};
@@ -16,7 +17,8 @@ use grpc_compio::channelz::Channelz;
 use grpc_compio::client::service_config::ServiceConfig;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
-use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
+use grpc_compio::metadata::MetadataMap;
+use grpc_compio::routing::{Core, Route, RouteKey};
 use grpc_compio::server::Call;
 use grpc_compio::server::{LoadShed, Server};
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
@@ -380,15 +382,13 @@ fn keepalive_keeps_a_connection_with_waiting_calls() {
 fn routed_calls_count_on_the_connection_they_arrived_on() {
     rt::test(|| async {
         // Every call is routed to core 1, so core 0 runs none itself.
-        let group = CoreGroup::new(2);
-        let placement = HashPlacement::new(2);
-        let key = (0..)
-            .find(|&k| placement.core(k) == CoreId::new(1))
-            .expect("some key is on core 1");
-        let route = |server: Server, me| {
-            server
-                .core_group(&group, CoreId::new(me))
-                .route_by(HashPlacement::new(2), move |_, _| Some(key))
+        let cores: Vec<Core> = Core::group(2).collect();
+        let key = RouteKey::from(HashPlacement::new(2).key_on(1));
+        let route = |server: Server, me: usize| {
+            server.core(&cores[me]).route_by(
+                HashPlacement::new(2),
+                move |_path: &str, _metadata: &MetadataMap| Route::Key(key),
+            )
         };
         let (zero, started_zero) = counted_echo();
         let (one, started_one) = counted_echo();

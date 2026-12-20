@@ -1,215 +1,146 @@
-//! Placement: golden vectors that pin the hash, and how keys spread and move.
-//!
-//! `tests/data/placement_vectors.txt` lists, for a fixed set of keys,
-//! `mix64(key)` and `HashPlacement::new(n).core(key)` for n = 1..=64. If this
-//! test fails, the placement function changed, which would send keys to
-//! different cores than clients and earlier releases compute. Don't
-//! regenerate the file to make it pass. It was generated once with
-//! `GRPC_COMPIO_WRITE_VECTORS=1 cargo test --test placement`.
+//! The routing API on its own: route keys (pinned by test vectors), routers,
+//! placements and cores.
 
-use grpc_compio::routing::{BucketPlacement, CoreId, HashPlacement, Placement, jump_hash, mix64};
+use std::cell::Cell;
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
 
-const VECTORS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/data/placement_vectors.txt"
-);
-const MAX_CORES: u32 = 64;
+use grpc_compio::metadata::MetadataMap;
+use grpc_compio::routing::{CoreId, Lookup, Placement, Route, RouteKey, Router};
+use grpc_compio::rt;
 
-/// The keys in the vectors file: edge values, small sequential ids, powers of
-/// two, and a few arbitrary ones.
-fn vector_keys() -> Vec<u64> {
-    let mut keys: Vec<u64> = (0..=16).collect();
-    keys.extend([
-        31,
-        42,
-        63,
-        64,
-        100,
-        255,
-        256,
-        1000,
-        1023,
-        1024,
-        65_535,
-        65_536,
-        1_000_000,
-        (1 << 32) - 1,
-        1 << 32,
-        1 << 40,
-        1 << 53,
-        (1 << 63) - 1,
-        1 << 63,
-        0xdead_beef,
-        0x0123_4567_89ab_cdef,
-        0xfedc_ba98_7654_3210,
-        0x9e37_79b9_7f4a_7c15,
-        u64::MAX - 1,
-        u64::MAX,
-    ]);
-    keys
-}
-
-fn render() -> String {
-    let mut out = String::from(
-        "# grpc-compio placement test vectors.\n\
-         #\n\
-         # HashPlacement: core = jump_hash(mix64(key), n), see grpc_compio::routing.\n\
-         # Each line: <key> <mix64(key) in hex> <core for n = 1> <n = 2> ... <n = 64>.\n\
-         # Keys and mix64 are unsigned 64-bit; cores are 0-based.\n",
+/// `RouteKey::from_bytes` is XXH3-64 with seed 0, so clients in any
+/// language compute the same keys. Don't change these values to make the
+/// test pass: a change sends string keys to other cores than clients
+/// compute.
+#[test]
+fn route_key_from_bytes_vectors() {
+    assert_eq!(RouteKey::from_bytes(b"").get(), 0x2d06_8005_38d3_94c2);
+    assert_eq!(
+        RouteKey::from_bytes(b"tenant-a").get(),
+        0x635c_5beb_e6e5_f781
     );
-    for key in vector_keys() {
-        out.push_str(&format!("{key} {:016x}", mix64(key)));
-        for n in 1..=MAX_CORES {
-            out.push_str(&format!(" {}", HashPlacement::new(n).core(key)));
-        }
-        out.push('\n');
-    }
-    out
+    assert_ne!(
+        RouteKey::from_bytes(b"tenant-b"),
+        RouteKey::from_bytes(b"tenant-a")
+    );
 }
 
 #[test]
-fn golden_vectors() {
-    let expected = render();
-    if std::env::var_os("GRPC_COMPIO_WRITE_VECTORS").is_some() {
-        std::fs::write(VECTORS, &expected).unwrap();
-        return;
-    }
-    let file = std::fs::read_to_string(VECTORS).expect("placement vectors file");
-    // Check line by line, so a failure names the key that moved.
-    let mut lines = 0;
-    for line in file.lines().filter(|l| !l.starts_with('#')) {
-        let mut fields = line.split_whitespace();
-        let key: u64 = fields.next().unwrap().parse().unwrap();
-        let mixed = u64::from_str_radix(fields.next().unwrap(), 16).unwrap();
-        assert_eq!(mix64(key), mixed, "mix64({key}) changed");
-        for (n, core) in (1..=MAX_CORES).zip(fields.by_ref()) {
-            let core: u32 = core.parse().unwrap();
-            assert_eq!(
-                HashPlacement::new(n).core_of(key),
-                Some(CoreId::new(core)),
-                "placement of key {key} on {n} cores changed"
-            );
-        }
-        assert!(fields.next().is_none(), "extra fields for key {key}");
-        lines += 1;
-    }
-    assert_eq!(lines, vector_keys().len());
-    assert_eq!(file, expected);
+fn route_keys_from_numbers() {
+    let key = RouteKey::from(7u64);
+    assert_eq!(key.get(), 7);
+    assert_eq!(u64::from(key), 7);
+    assert_eq!(key.to_string(), "7");
 }
 
-/// Counts keys per core for `keys` keys.
-fn spread(placement: &impl Placement, cores: u32, keys: u64) -> Vec<u64> {
-    let mut counts = vec![0u64; cores as usize];
-    for key in 0..keys {
-        counts[placement.core_of(key).unwrap().index()] += 1;
-    }
-    counts
-}
-
-fn assert_even(counts: &[u64], keys: u64, tolerance: f64, what: &str) {
-    let mean = keys as f64 / counts.len() as f64;
-    for (core, &count) in counts.iter().enumerate() {
-        let off = (count as f64 - mean).abs() / mean;
-        assert!(
-            off <= tolerance,
-            "{what}: core {core} of {} has {count} keys, mean {mean:.0} ({:.1}% off)",
-            counts.len(),
-            off * 100.0
-        );
-    }
-}
-
+/// A router is any `Fn(&str, &MetadataMap) -> Route` that is `Clone`.
 #[test]
-fn hash_spreads_sequential_keys_evenly() {
-    const KEYS: u64 = 200_000;
-    for cores in [2, 3, 4, 7, 8, 12, 16, 33, 64] {
-        let counts = spread(&HashPlacement::new(cores), cores, KEYS);
-        assert_even(&counts, KEYS, 0.10, &format!("hash, {cores} cores"));
+fn closures_are_routers() {
+    fn route_of(router: impl Router, metadata: &MetadataMap) -> Route {
+        router.clone().route("/test.Svc/Get", metadata)
     }
-}
-
-#[test]
-fn hash_spreads_strided_keys_evenly() {
-    // Keys that share low bits, like ids allocated in steps.
-    const KEYS: u64 = 100_000;
-    let cores = 16;
-    let p = HashPlacement::new(cores);
-    let mut counts = vec![0u64; cores as usize];
-    for i in 0..KEYS {
-        counts[p.core(i << 20).index()] += 1;
-    }
-    assert_even(&counts, KEYS, 0.10, "hash, strided keys");
-}
-
-#[test]
-fn growing_by_one_core_moves_about_one_nth() {
-    const KEYS: u64 = 100_000;
-    for n in 1..MAX_CORES {
-        let before = HashPlacement::new(n);
-        let after = HashPlacement::new(n + 1);
-        let mut moved = 0u64;
-        for key in 0..KEYS {
-            let (a, b) = (before.core(key), after.core(key));
-            if a != b {
-                // Keys only ever move to the new core.
-                assert_eq!(b, CoreId::new(n), "key {key} moved from {a} to {b}");
-                moved += 1;
+    let by_tenant = |path: &str, metadata: &MetadataMap| {
+        assert_eq!(path, "/test.Svc/Get");
+        match metadata.get("tenant") {
+            Some(tenant) if tenant.to_str().ok() == Some("nobody") => {
+                Route::Reject(grpc_compio::Status::permission_denied("no"))
             }
+            Some(tenant) => Route::Key(RouteKey::from_bytes(tenant.as_encoded_bytes())),
+            None => Route::Here,
         }
-        let expected = KEYS as f64 / f64::from(n + 1);
-        let off = (moved as f64 - expected).abs() / expected;
-        assert!(
-            off <= 0.15,
-            "{n} -> {} cores moved {moved} of {KEYS} keys, expected about {expected:.0}",
-            n + 1
+    };
+    let mut metadata = MetadataMap::new();
+    assert!(matches!(route_of(by_tenant, &metadata), Route::Here));
+    metadata.insert("tenant", "tenant-a".parse().unwrap());
+    let Route::Key(key) = route_of(by_tenant, &metadata) else {
+        panic!("a tenant is a key");
+    };
+    assert_eq!(key, RouteKey::from_bytes(b"tenant-a"));
+    metadata.insert("tenant", "nobody".parse().unwrap());
+    let Route::Reject(status) = route_of(by_tenant, &metadata) else {
+        panic!("rejected");
+    };
+    assert_eq!(status.code(), grpc_compio::Code::PermissionDenied);
+}
+
+/// A placement that never misses needs only `lookup`; the default
+/// `resolve` answers `None`.
+#[derive(Clone)]
+struct Even;
+
+impl Placement for Even {
+    fn lookup(&self, key: RouteKey) -> Lookup {
+        if key.get().is_multiple_of(2) {
+            Lookup::Core(CoreId::new(0))
+        } else {
+            Lookup::Here
+        }
+    }
+}
+
+/// A placement that misses and resolves on its own, counting resolves.
+#[derive(Clone, Default)]
+struct Counting {
+    resolves: Rc<Cell<u32>>,
+}
+
+impl Placement for Counting {
+    fn lookup(&self, _key: RouteKey) -> Lookup {
+        Lookup::Miss
+    }
+
+    fn resolve(&self, key: RouteKey) -> Pin<Box<dyn Future<Output = Option<CoreId>>>> {
+        let resolves = self.resolves.clone();
+        Box::pin(async move {
+            rt::sleep(std::time::Duration::from_millis(1)).await;
+            resolves.set(resolves.get() + 1);
+            Some(CoreId::new(key.get() as u32))
+        })
+    }
+}
+
+#[test]
+fn placements_look_up_and_resolve() {
+    rt::test(|| async {
+        assert_eq!(Even.lookup(RouteKey::from(4)), Lookup::Core(CoreId::new(0)));
+        assert_eq!(Even.lookup(RouteKey::from(5)), Lookup::Here);
+        assert_eq!(Even.resolve(RouteKey::from(5)).await, None);
+
+        let counting = Counting::default();
+        assert_eq!(counting.lookup(RouteKey::from(3)), Lookup::Miss);
+        assert_eq!(
+            counting.resolve(RouteKey::from(3)).await,
+            Some(CoreId::new(3))
         );
-    }
+        assert_eq!(counting.resolves.get(), 1);
+    });
 }
 
 #[test]
-fn jump_hash_is_consistent_for_raw_keys() {
-    // The same property for jump_hash alone, over unmixed keys.
-    for key in (0..5_000u64).map(|k| k.wrapping_mul(0x9e37_79b9_7f4a_7c15)) {
-        let mut last = 0;
-        for n in 1..=MAX_CORES {
-            let b = jump_hash(key, n);
-            assert!(
-                b == last || b == n - 1,
-                "key {key}: {last} -> {b} at n = {n}"
-            );
-            last = b;
-        }
-    }
+fn core_ids() {
+    let id = CoreId::new(3);
+    assert_eq!(id.get(), 3);
+    assert_eq!(id.index(), 3);
+    assert_eq!(u32::from(id), 3);
+    assert_eq!(CoreId::from(3), id);
+    assert_eq!(id.to_string(), "3");
 }
 
+#[cfg(feature = "server")]
 #[test]
-fn buckets_spread_evenly_and_match_the_table() {
-    const KEYS: u64 = 200_000;
-    let p = BucketPlacement::new(8, 1024);
-    let counts = spread(&p, 8, KEYS);
-    assert_even(&counts, KEYS, 0.10, "buckets, 8 cores");
-    let table = p.table();
-    for key in 0..1000 {
-        let bucket = (mix64(key) % 1024) as u32;
-        assert_eq!(table.bucket_of(key), bucket);
-        assert_eq!(p.core(key), CoreId::new(bucket % 8));
-    }
-}
+fn a_group_of_cores() {
+    use grpc_compio::routing::Core;
 
-#[test]
-fn buckets_balance_few_keys() {
-    // 8 shards on 8 cores: a hash leaves some cores empty, but buckets can be
-    // assigned one per core.
-    let hash = HashPlacement::new(8);
-    let empty = (0..8)
-        .filter(|&c| (0..8).all(|k| hash.core(k) != CoreId::new(c)))
-        .count();
-    assert!(empty > 0, "expected the hash to leave a core empty");
-
-    let p = BucketPlacement::new(8, 1024);
-    let table = p.table();
-    p.reassign((0..8u64).map(|k| (table.bucket_of(k), CoreId::new(k as u32))));
-    for k in 0..8u64 {
-        assert_eq!(p.core(k), CoreId::new(k as u32));
+    let cores: Vec<Core> = Core::group(4).collect();
+    assert_eq!(cores.len(), 4);
+    for (index, core) in cores.iter().enumerate() {
+        assert_eq!(core.id(), CoreId::new(index as u32));
+        assert_eq!(core.count(), 4);
     }
+    // A core goes to its own thread.
+    let core = cores[2].clone();
+    let id = std::thread::spawn(move || core.id()).join().unwrap();
+    assert_eq!(id, CoreId::new(2));
 }

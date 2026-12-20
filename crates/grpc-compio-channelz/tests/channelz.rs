@@ -512,7 +512,7 @@ fn per_core_servers_answer_across_cores() {
         add_admin_services(Server::builder(), &factory_channelz)
     })
     .unwrap();
-    let target = format!("http://{}", running.local_addr());
+    let target = format!("http://{}", running.local_addr().unwrap());
     rt::block_on(async {
         let endpoint = Endpoint::from_shared(target.clone()).unwrap();
         let client = ChannelzClient::new(channelz.track(target.clone(), endpoint.connect_lazy()));

@@ -7,10 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+pub(crate) use crate::routing::OWNER_CORE;
 use crate::routing::{CoreId, RouteKey};
-
-/// The response header that names the core owning a call's key.
-pub(crate) const OWNER_CORE: &str = "compio-owner-core";
 
 /// The default bound on a channel's hints.
 pub(crate) const DEFAULT_CAPACITY: usize = 65_536;

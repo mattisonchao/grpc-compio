@@ -237,7 +237,7 @@ fn a_server_binding_its_own_listeners_takes_the_builder_options() {
             .add_service(Okay)
     })
     .unwrap();
-    let addr = server.local_addr();
+    let addr = server.local_addr().unwrap();
     let options = rt::block_on(async move {
         let mut client = rt::TcpStream::connect(addr).await.unwrap();
         client.write_all(PREFACE_AND_SETTINGS).await.unwrap();

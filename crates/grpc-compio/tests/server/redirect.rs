@@ -1,5 +1,6 @@
 //! Server-side core routing: each call runs on the core that owns its route
-//! key, whichever core accepted it.
+//! key, whichever core accepted it, and its response names that core in
+//! `compio-owner-core`.
 //!
 //! On compio every core is a thread with its own runtime and listener; under
 //! the deterministic runtime every core is a task in one simulation. Each
@@ -16,11 +17,13 @@ use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use bytes::Bytes;
+use common::placements::{HashPlacement, Table, TablePlacement, shard_router};
 use common::{connect, framed_msg, read_answer, request};
 use futures_util::StreamExt;
-use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
+use grpc_compio::client::{Channel, CoreAwareChannel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
-use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement, Placement};
+use grpc_compio::metadata::MetadataMap;
+use grpc_compio::routing::{Core, CoreId, Lookup, Placement, RouteKey};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
@@ -147,6 +150,13 @@ impl Service for Shard {
                 })
                 .await
             }
+            // Fails at once: a Trailers-Only response.
+            "/test.Shard/Fail" => {
+                grpc.unary(call, move |_req: Request<Msg>| async move {
+                    Err::<Response<Msg>, _>(Status::not_found(who(core)))
+                })
+                .await
+            }
             _ => Status::unimplemented("no such method"),
         }
     }
@@ -215,11 +225,17 @@ impl Stop {
     }
 }
 
-type Placements = Arc<dyn Fn(CoreId) -> Arc<dyn Placement> + Send + Sync>;
-
-/// The route key: the `shard-id` header.
-fn shard_id(_path: &str, metadata: &grpc_compio::metadata::MetadataMap) -> Option<u64> {
-    metadata.get("shard-id")?.to_str().ok()?.parse().ok()
+/// How each core of a test cluster routes calls.
+#[derive(Clone)]
+enum Routing {
+    /// No `route_by`: the default router.
+    None,
+    /// A hash over the cores.
+    Hash,
+    /// A least-loaded table, resolved on a miss.
+    Table(Arc<Table>),
+    /// A shared table seen through views that can lag.
+    Views(Arc<Stale>),
 }
 
 #[cfg(not(grpc_compio_sim))]
@@ -227,10 +243,9 @@ type Runner = std::thread::JoinHandle<()>;
 #[cfg(grpc_compio_sim)]
 type Runner = rt::JoinHandle<()>;
 
-/// `n` cores, each serving on its own address with its own view of the
-/// placement.
+/// `n` cores, each serving on its own address with its own placement.
 struct Cluster {
-    group: CoreGroup,
+    n: u32,
     addrs: Vec<SocketAddr>,
     log: Log,
     stops: Vec<Arc<Stop>>,
@@ -238,25 +253,28 @@ struct Cluster {
 }
 
 impl Cluster {
-    async fn start(n: u32, placements: Placements, configure: fn(Server) -> Server) -> Self {
-        let group = CoreGroup::new(n);
+    async fn start(n: u32, routing: Routing, configure: fn(Server) -> Server) -> Self {
         let log = Log::default();
         let mut slots = Vec::new();
         let mut stops = Vec::new();
         let mut runners = Vec::new();
-        for core in 0..n {
+        for core in Core::group(n) {
             let slot = Arc::new(Mutex::new(None));
             let stop = Arc::new(Stop::default());
-            let (group, log, placements) = (group.clone(), log.clone(), placements.clone());
+            let (log, routing) = (log.clone(), routing.clone());
             let (slot2, stop2) = (slot.clone(), stop.clone());
-            let make = move || serve_core(core, group, placements, configure, log, slot2, stop2);
+            let index = core.id().get();
+            let make = move || serve_core(core, routing, configure, log, slot2, stop2);
             #[cfg(not(grpc_compio_sim))]
             let runner = std::thread::Builder::new()
-                .name(format!("core-{core}"))
+                .name(format!("core-{index}"))
                 .spawn(move || rt::block_on(make()))
                 .unwrap();
             #[cfg(grpc_compio_sim)]
-            let runner = rt::spawn(make());
+            let runner = {
+                let _ = index;
+                rt::spawn(make())
+            };
             slots.push(slot);
             stops.push(stop);
             runners.push(Some(runner));
@@ -272,7 +290,7 @@ impl Cluster {
             }
         }
         Cluster {
-            group,
+            n,
             addrs,
             log,
             stops,
@@ -282,12 +300,7 @@ impl Cluster {
 
     /// A cluster routing by hash.
     async fn hashed(n: u32, configure: fn(Server) -> Server) -> Self {
-        Cluster::start(
-            n,
-            Arc::new(move |_| Arc::new(HashPlacement::new(n)) as Arc<dyn Placement>),
-            configure,
-        )
-        .await
+        Cluster::start(n, Routing::Hash, configure).await
     }
 
     fn client(&self, core: u32) -> Client<Channel> {
@@ -339,19 +352,17 @@ impl Cluster {
     }
 
     async fn stop(mut self) {
-        for core in 0..self.runners.len() as u32 {
+        for core in 0..self.n {
             if self.runners[core as usize].is_some() {
                 self.stop_core(core).await;
             }
         }
-        self.group.close();
     }
 }
 
 async fn serve_core(
-    core: u32,
-    group: CoreGroup,
-    placements: Placements,
+    core: Core,
+    routing: Routing,
     configure: fn(Server) -> Server,
     log: Log,
     slot: Arc<Mutex<Option<SocketAddr>>>,
@@ -361,13 +372,21 @@ async fn serve_core(
         .await
         .unwrap();
     *slot.lock().unwrap() = Some(listener.local_addr().unwrap());
-    let id = CoreId::new(core);
-    let mut server = configure(Server::builder())
-        .observer(Recorder { core, log })
-        .core_group(&group, id)
-        .route_by(placements(id), shard_id);
+    let me = core.id();
+    let server = configure(Server::builder())
+        .observer(Recorder {
+            core: me.get(),
+            log,
+        })
+        .core(&core);
+    let mut server = match routing {
+        Routing::None => server,
+        Routing::Hash => server.route_by(HashPlacement::new(core.count()), shard_router),
+        Routing::Table(table) => server.route_by(TablePlacement::new(&table, me), shard_router),
+        Routing::Views(stale) => server.route_by(View { stale, me }, shard_router),
+    };
     server
-        .add_service(Shard { core })
+        .add_service(Shard { core: me.get() })
         .serve_with_listener(listener, stop.wait())
         .await
         .unwrap();
@@ -375,13 +394,6 @@ async fn serve_core(
 
 fn plain(server: Server) -> Server {
     server
-}
-
-/// A key `placement` puts on `core`.
-fn key_on(placement: &HashPlacement, core: u32) -> u64 {
-    (0..)
-        .find(|&k| placement.core(k) == CoreId::new(core))
-        .unwrap()
 }
 
 fn keyed<T>(message: T, key: u64) -> Request<T> {
@@ -401,27 +413,100 @@ fn assert_from(text: &str, core: u32) {
     }
 }
 
-async fn where_is(c: &Client<Channel>, key: Option<u64>) -> Result<String, Status> {
+/// The owner core a response names, if any.
+fn hint(metadata: &MetadataMap) -> Option<u32> {
+    let value = metadata.get("compio-owner-core")?;
+    Some(value.to_str().unwrap().parse().unwrap())
+}
+
+/// Calls `Where` with `key` (if any): the answering core's `core/thread`,
+/// and the owner core the response names.
+async fn where_is(c: &Client<Channel>, key: Option<u64>) -> Result<(String, Option<u32>), Status> {
     let req = match key {
         Some(key) => keyed(msg(0), key),
         None => Request::new(msg(0)),
     };
     let reply = c.unary(req, "/test.Shard/Where", Codec::default()).await?;
-    Ok(reply.into_inner().text)
+    let hinted = hint(reply.metadata());
+    Ok((reply.into_inner().text, hinted))
 }
 
 #[test]
-fn owned_call_runs_where_it_arrives() {
+fn the_default_router_keeps_calls_where_they_arrive() {
+    rt::test(|| async {
+        let n = 3;
+        let cluster = Cluster::start(n, Routing::None, plain).await;
+        for core in 0..n {
+            let c = cluster.client(core);
+            for key in [None, Some(0), Some(1), Some(2)] {
+                let (text, hinted) = where_is(&c, key).await.unwrap();
+                assert_from(&text, core);
+                assert_eq!(hinted, None, "no hint without route_by");
+            }
+            c.inner().close();
+        }
+        let ended = cluster.settled("/test.Shard/Where", 4 * n as usize).await;
+        for core in 0..n {
+            assert_eq!(ended.iter().filter(|(c, _)| *c == core).count(), 4);
+        }
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn a_rejected_call_is_answered_where_it_arrives_and_never_runs() {
+    rt::test(|| async {
+        let cluster = Cluster::hashed(2, plain).await;
+        let h2 = connect(cluster.addrs[1]).await;
+        let mut send = h2.clone();
+        let answer = common::call(
+            &mut send,
+            request("/test.Shard/Where", &[("shard-id", "not-a-number")]),
+            framed_msg(&msg(0)),
+        )
+        .await;
+        assert_eq!(answer.code(), Code::InvalidArgument);
+        assert_eq!(answer.status().message(), "bad shard-id");
+        // Trailers-Only, with no owner named.
+        assert!(answer.trailers.is_none());
+        assert!(answer.headers.get("compio-owner-core").is_none());
+        // A good call still runs, so its end is the only one observed.
+        let key = HashPlacement::new(2).key_on(1).to_string();
+        let answer = common::call(
+            &mut send,
+            request("/test.Shard/Where", &[("shard-id", &key)]),
+            framed_msg(&msg(0)),
+        )
+        .await;
+        assert_eq!(answer.code(), Code::Ok);
+        assert_eq!(
+            cluster.settled("/test.Shard/Where", 1).await,
+            [(1, Code::Ok)]
+        );
+        rt::sleep(Duration::from_millis(20)).await;
+        assert_eq!(cluster.ended("/test.Shard/Where").len(), 1);
+        drop(h2);
+        cluster.stop().await;
+    });
+}
+
+#[test]
+fn owned_call_runs_where_it_arrives_and_names_its_core() {
     rt::test(|| async {
         let n = 4;
         let cluster = Cluster::hashed(n, plain).await;
         let placement = HashPlacement::new(n);
         for core in 0..n {
             let c = cluster.client(core);
-            let text = where_is(&c, Some(key_on(&placement, core))).await.unwrap();
+            let (text, hinted) = where_is(&c, Some(placement.key_on(core))).await.unwrap();
             assert_from(&text, core);
-            // No key: runs where it arrived, too.
-            assert_from(&where_is(&c, None).await.unwrap(), core);
+            // Ran where it arrived, and still names its owner, so a client
+            // learns it.
+            assert_eq!(hinted, Some(core));
+            // No key: runs where it arrived, and names no owner.
+            let (text, hinted) = where_is(&c, None).await.unwrap();
+            assert_from(&text, core);
+            assert_eq!(hinted, None);
             c.inner().close();
         }
         let ended = cluster.settled("/test.Shard/Where", 2 * n as usize).await;
@@ -434,7 +519,7 @@ fn owned_call_runs_where_it_arrives() {
 }
 
 #[test]
-fn call_on_the_wrong_core_is_redirected() {
+fn call_on_the_wrong_core_hops_to_its_owner() {
     rt::test(|| async {
         let n = 3;
         let cluster = Cluster::hashed(n, plain).await;
@@ -442,8 +527,9 @@ fn call_on_the_wrong_core_is_redirected() {
         for accepting in 0..n {
             let c = cluster.client(accepting);
             for owner in 0..n {
-                let text = where_is(&c, Some(key_on(&placement, owner))).await.unwrap();
+                let (text, hinted) = where_is(&c, Some(placement.key_on(owner))).await.unwrap();
                 assert_from(&text, owner);
+                assert_eq!(hinted, Some(owner));
             }
             c.inner().close();
         }
@@ -459,11 +545,57 @@ fn call_on_the_wrong_core_is_redirected() {
     });
 }
 
+/// The hint goes in the first header block only: the response headers, or
+/// the Trailers-Only block of a call that fails at once. Never in trailers.
+#[test]
+fn the_hint_is_in_the_first_header_block_only() {
+    rt::test(|| async {
+        let cluster = Cluster::hashed(2, plain).await;
+        let key = HashPlacement::new(2).key_on(1).to_string();
+        let h2 = connect(cluster.addrs[0]).await;
+        let mut send = h2.clone();
+        let ok = common::call(
+            &mut send,
+            request("/test.Shard/Where", &[("shard-id", &key)]),
+            framed_msg(&msg(0)),
+        )
+        .await;
+        assert_eq!(ok.code(), Code::Ok);
+        assert_eq!(ok.headers.get("compio-owner-core").unwrap(), "1");
+        let trailers = ok.trailers.as_ref().expect("trailers after the headers");
+        assert!(trailers.get("compio-owner-core").is_none());
+
+        let failed = common::call(
+            &mut send,
+            request("/test.Shard/Fail", &[("shard-id", &key)]),
+            framed_msg(&msg(0)),
+        )
+        .await;
+        assert_eq!(failed.code(), Code::NotFound);
+        assert!(failed.trailers.is_none(), "a Trailers-Only response");
+        assert_eq!(failed.headers.get("compio-owner-core").unwrap(), "1");
+        assert!(failed.status().message().starts_with("1/"));
+        drop(h2);
+
+        // The client sees it in the failed call's metadata too.
+        let c = cluster.client(0);
+        let err = c
+            .unary(keyed(msg(0), 1), "/test.Shard/Fail", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+        let owner = HashPlacement::new(2).owner(1).get();
+        assert_eq!(hint(err.metadata()), Some(owner));
+        c.inner().close();
+        cluster.stop().await;
+    });
+}
+
 #[test]
 fn deadline_across_the_hop() {
     rt::test(|| async {
         let cluster = Cluster::hashed(2, plain).await;
-        let key = key_on(&HashPlacement::new(2), 1);
+        let key = HashPlacement::new(2).key_on(1);
         let c = cluster.client(0);
         // Connect first: the deadline is about the call across the hop, and
         // a dial that outlasts it under load would end the call before the
@@ -512,12 +644,14 @@ fn deadline_across_the_hop() {
 fn cancellation_across_the_hop() {
     rt::test(|| async {
         let cluster = Cluster::hashed(2, plain).await;
-        let key = key_on(&HashPlacement::new(2), 1);
+        let key = HashPlacement::new(2).key_on(1);
         let c = cluster.client(0);
         let resp = c
             .server_streaming(keyed(msg(0), key), "/test.Shard/Ticks", Codec::default())
             .await
             .unwrap();
+        // A stream names its owner with its first headers.
+        assert_eq!(hint(resp.metadata()), Some(1));
         let mut ticks = resp.into_inner();
         for i in 0..3 {
             let tick = ticks.message().await.unwrap().unwrap();
@@ -530,7 +664,7 @@ fn cancellation_across_the_hop() {
             [(1, Code::Cancelled)]
         );
         // The connection carries on.
-        assert_from(&where_is(&c, Some(key)).await.unwrap(), 1);
+        assert_from(&where_is(&c, Some(key)).await.unwrap().0, 1);
         c.inner().close();
         cluster.stop().await;
     });
@@ -540,24 +674,26 @@ fn cancellation_across_the_hop() {
 fn streaming_across_the_hop() {
     rt::test(|| async {
         let cluster = Cluster::hashed(2, plain).await;
-        let key = key_on(&HashPlacement::new(2), 1);
+        let key = HashPlacement::new(2).key_on(1);
         let c = cluster.client(0);
 
         let input = futures_util::stream::iter((1..=20).map(msg));
         let reply = c
             .client_streaming(keyed(input, key), "/test.Shard/Sum", Codec::default())
             .await
-            .unwrap()
-            .into_inner();
+            .unwrap();
+        assert_eq!(hint(reply.metadata()), Some(1));
+        let reply = reply.into_inner();
         assert_eq!(reply.value, 210);
         assert_from(&reply.text, 1);
 
         let input = futures_util::stream::iter((0..50).map(msg));
-        let mut echoes = c
+        let echoes = c
             .streaming(keyed(input, key), "/test.Shard/Echo", Codec::default())
             .await
-            .unwrap()
-            .into_inner();
+            .unwrap();
+        assert_eq!(hint(echoes.metadata()), Some(1));
+        let mut echoes = echoes.into_inner();
         let mut n = 0;
         while let Some(echo) = echoes.message().await.unwrap() {
             assert_eq!(echo.value, n);
@@ -587,7 +723,7 @@ fn flow_control_across_the_hop() {
     }
     rt::test(|| async {
         let cluster = Cluster::hashed(2, small_window).await;
-        let key = key_on(&HashPlacement::new(2), 1).to_string();
+        let key = HashPlacement::new(2).key_on(1).to_string();
         let h2 = connect(cluster.addrs[0]).await;
         let mut send = h2.clone().ready().await.unwrap();
         let (response, mut tx) = send
@@ -648,7 +784,7 @@ fn many_concurrent_calls_spread_over_cores() {
         let mut per_core: HashMap<u32, usize> = HashMap::new();
         for (key, reply) in replies {
             assert_eq!(reply.value, key as i64);
-            let owner = placement.core(key).get();
+            let owner = placement.owner(key).get();
             assert_from(&reply.text, owner);
             *per_core.entry(owner).or_default() += 1;
         }
@@ -664,71 +800,126 @@ fn many_concurrent_calls_spread_over_cores() {
     });
 }
 
-/// A custom placement over a shared table of owners. Core `stale`'s view
-/// answers `lag` lookups with `wrong` before it catches up with the table.
-struct Table {
-    owners: Mutex<HashMap<u64, CoreId>>,
+/// A table placement misses on a key a core hasn't seen, resolves it
+/// (asynchronously) once on that core, and finds it with `lookup` after.
+#[test]
+fn a_missed_key_is_resolved_once_per_core() {
+    rt::test(|| async {
+        let n = 3;
+        let table = Table::new(n);
+        let cluster = Cluster::start(n, Routing::Table(table.clone()), plain).await;
+        let clients: Vec<_> = (0..n).map(|core| cluster.client(core)).collect();
+        // Many calls for a few keys at once: every core accepts calls for
+        // every key.
+        let keys = 6u64;
+        let calls = futures_util::future::join_all((0..keys * u64::from(n) * 3).map(|i| {
+            let c = &clients[((i / keys) % u64::from(n)) as usize];
+            async move { (i % keys, where_is(c, Some(i % keys)).await.unwrap()) }
+        }))
+        .await;
+        // Least loaded: 6 keys on 3 cores, 2 each.
+        let mut owners = HashMap::new();
+        for key in 0..keys {
+            owners.insert(key, table.place(RouteKey::from(key)).get());
+        }
+        for core in 0..n {
+            assert_eq!(owners.values().filter(|c| **c == core).count(), 2);
+        }
+        for (key, (text, hinted)) in calls {
+            assert_from(&text, owners[&key]);
+            assert_eq!(hinted, Some(owners[&key]));
+        }
+        // Each core resolved each key once, however many calls for it it
+        // accepted at once, and whether it missed as the accepting core or
+        // as the owner a call was handed to.
+        for core in 0..n {
+            for key in 0..keys {
+                let resolves = table.resolves(core, key);
+                assert_eq!(
+                    resolves, 1,
+                    "core {core} resolved key {key} {resolves} times"
+                );
+            }
+        }
+        // Known everywhere now: more calls resolve nothing.
+        let before = table.total_resolves();
+        for c in &clients {
+            for key in 0..keys {
+                assert_from(&where_is(c, Some(key)).await.unwrap().0, owners[&key]);
+            }
+        }
+        assert_eq!(table.total_resolves(), before);
+        for c in clients {
+            c.inner().close();
+        }
+        cluster.stop().await;
+    });
+}
+
+/// A shared table of owners seen through per-core views. Core `stale`'s
+/// view answers `lag` lookups with `wrong` before it catches up with the
+/// table; a key the table doesn't have runs where it is.
+struct Stale {
+    owners: Mutex<HashMap<RouteKey, CoreId>>,
     stale: CoreId,
     wrong: CoreId,
     lag: AtomicU32,
 }
 
+#[derive(Clone)]
 struct View {
-    table: Arc<Table>,
+    stale: Arc<Stale>,
     me: CoreId,
 }
 
 impl Placement for View {
-    fn core_of(&self, key: u64) -> Option<CoreId> {
-        let table = &self.table;
+    fn lookup(&self, key: RouteKey) -> Lookup {
+        let stale = &self.stale;
         // The table's lock also orders the lag countdown.
-        let owners = table.owners.lock().unwrap();
-        if self.me == table.stale {
-            let lag = table.lag.load(Ordering::SeqCst);
+        let owners = stale.owners.lock().unwrap();
+        if self.me == stale.stale {
+            let lag = stale.lag.load(Ordering::SeqCst);
             if lag > 0 {
-                table.lag.store(lag - 1, Ordering::SeqCst);
-                return Some(table.wrong);
+                stale.lag.store(lag - 1, Ordering::SeqCst);
+                return Lookup::Core(stale.wrong);
             }
         }
-        owners.get(&key).copied()
+        match owners.get(&key) {
+            Some(owner) => Lookup::Core(*owner),
+            None => Lookup::Here,
+        }
     }
-}
-
-fn views(table: &Arc<Table>) -> Placements {
-    let table = table.clone();
-    Arc::new(move |me| {
-        Arc::new(View {
-            table: table.clone(),
-            me,
-        }) as Arc<dyn Placement>
-    })
 }
 
 #[test]
 fn stale_owner_bounces_the_call_back() {
     rt::test(|| async {
         // Core 0 still thinks core 1 owns key 7, which moved to core 2.
-        let table = Arc::new(Table {
-            owners: Mutex::new(HashMap::from([(7, CoreId::new(2))])),
+        let stale = Arc::new(Stale {
+            owners: Mutex::new(HashMap::from([(RouteKey::from(7), CoreId::new(2))])),
             stale: CoreId::new(0),
             wrong: CoreId::new(1),
             lag: AtomicU32::new(1),
         });
-        let cluster = Cluster::start(3, views(&table), plain).await;
+        let cluster = Cluster::start(3, Routing::Views(stale.clone()), plain).await;
         let c = cluster.client(0);
-        assert_from(&where_is(&c, Some(7)).await.unwrap(), 2);
-        assert_eq!(table.lag.load(Ordering::SeqCst), 0);
+        let (text, hinted) = where_is(&c, Some(7)).await.unwrap();
+        assert_from(&text, 2);
+        assert_eq!(hinted, Some(2), "names the core that really owns it");
+        assert_eq!(stale.lag.load(Ordering::SeqCst), 0);
         // Core 1 gave it back without running it.
         assert_eq!(
             cluster.settled("/test.Shard/Where", 1).await,
             [(2, Code::Ok)]
         );
 
-        // Stale for longer than the retries: the call fails, unrun.
-        table.lag.store(100, Ordering::SeqCst);
+        // Stale for longer than the hand-offs allow: the call fails, unrun.
+        stale.lag.store(100, Ordering::SeqCst);
         let err = where_is(&c, Some(7)).await.unwrap_err();
         assert_eq!(err.code(), Code::Unavailable);
-        assert!(table.lag.load(Ordering::SeqCst) < 100);
+        assert!(hint(err.metadata()).is_none());
+        // The first hand-off and four more lookups on core 0 after bounces.
+        assert_eq!(stale.lag.load(Ordering::SeqCst), 100 - 5);
         assert_eq!(cluster.ended("/test.Shard/Where").len(), 1);
         c.inner().close();
         cluster.stop().await;
@@ -742,22 +933,26 @@ fn moving_placement_under_load() {
         // on core 0, which accepts half of them.
         let n = 4;
         let keys = 8u64;
-        let table = Arc::new(Table {
-            owners: Mutex::new((0..keys).map(|k| (k, CoreId::new(1))).collect()),
+        let stale = Arc::new(Stale {
+            owners: Mutex::new(
+                (0..keys)
+                    .map(|k| (RouteKey::from(k), CoreId::new(1)))
+                    .collect(),
+            ),
             stale: CoreId::new(n),
             wrong: CoreId::new(0),
             lag: AtomicU32::new(0),
         });
-        let cluster = Cluster::start(n, views(&table), plain).await;
+        let cluster = Cluster::start(n, Routing::Views(stale.clone()), plain).await;
         let moving = Arc::new(AtomicBool::new(true));
         let mover = {
-            let (table, moving) = (table.clone(), moving.clone());
+            let (stale, moving) = (stale.clone(), moving.clone());
             rt::spawn(async move {
                 let mut step = 0u64;
                 while moving.load(Ordering::SeqCst) {
                     let key = step % keys;
                     let to = CoreId::new(1 + ((step / keys + key) % (n as u64 - 1)) as u32);
-                    table.owners.lock().unwrap().insert(key, to);
+                    stale.owners.lock().unwrap().insert(RouteKey::from(key), to);
                     step += 1;
                     rt::sleep(Duration::from_micros(300)).await;
                 }
@@ -812,13 +1007,42 @@ fn owner_not_serving_fails_with_unavailable() {
         let mut cluster = Cluster::hashed(2, plain).await;
         cluster.stop_core(1).await;
         let c = cluster.client(0);
-        let key = key_on(&HashPlacement::new(2), 1);
-        let err = where_is(&c, Some(key)).await.unwrap_err();
+        let placement = HashPlacement::new(2);
+        let err = where_is(&c, Some(placement.key_on(1))).await.unwrap_err();
         assert_eq!(err.code(), Code::Unavailable);
         // Calls core 0 owns still run.
-        let key = key_on(&HashPlacement::new(2), 0);
-        assert_from(&where_is(&c, Some(key)).await.unwrap(), 0);
+        let key = placement.key_on(0);
+        assert_from(&where_is(&c, Some(key)).await.unwrap().0, 0);
         c.inner().close();
+        cluster.stop().await;
+    });
+}
+
+/// A `CoreAwareChannel` running the server's router learns each key's owner
+/// from the hints, whichever core its connection reached.
+#[test]
+fn a_core_aware_channel_learns_the_owner_cores() {
+    rt::test(|| async {
+        let n = 3;
+        let cluster = Cluster::hashed(n, plain).await;
+        let placement = HashPlacement::new(n);
+        let endpoint = Endpoint::from_shared(format!("http://{}", cluster.addrs[0])).unwrap();
+        let channel = CoreAwareChannel::new(endpoint).route_by(shard_router);
+        let c = Client::new(channel.clone());
+        for key in 0..12u64 {
+            assert_eq!(channel.cached_core(RouteKey::from(key)), None);
+            let reply = c
+                .unary(keyed(msg(0), key), "/test.Shard/Where", Codec::default())
+                .await
+                .unwrap();
+            assert_from(&reply.into_inner().text, placement.owner(key).get());
+            assert_eq!(
+                channel.cached_core(RouteKey::from(key)),
+                Some(placement.owner(key))
+            );
+        }
+        drop(c);
+        channel.shutdown();
         cluster.stop().await;
     });
 }
@@ -831,37 +1055,55 @@ fn serve_per_core_routes_to_the_owner() {
     use grpc_compio::server::serve_per_core;
 
     let n = 4u32;
-    let group = CoreGroup::new(n);
-    let server = serve_per_core(n as usize, "127.0.0.1:0".parse().unwrap(), {
-        let group = group.clone();
-        move |core: CoreId| {
-            let core = core.get();
+    let server = serve_per_core(
+        n as usize,
+        "127.0.0.1:0".parse().unwrap(),
+        move |core: Core| {
             Server::builder()
-                .core_group(&group, CoreId::new(core))
-                .route_by(HashPlacement::new(n), shard_id)
-                .add_service(Shard { core })
-        }
-    })
+                .core(&core)
+                .route_by(HashPlacement::new(core.count()), shard_router)
+                .add_service(Shard {
+                    core: core.id().get(),
+                })
+        },
+    )
     .unwrap();
-    let addr = server.local_addr();
+    let addr = server.local_addr().unwrap();
     let placement = HashPlacement::new(n);
     rt::block_on(async move {
         for conn in 0..16u64 {
             let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
             let c = Client::new(endpoint.connect_lazy());
             for key in conn * 8..conn * 8 + 8 {
-                let text = where_is(&c, Some(key)).await.unwrap();
+                let (text, hinted) = where_is(&c, Some(key)).await.unwrap();
                 let (core, thread) = text.split_once('/').unwrap();
-                let owner = placement.core(key).get();
+                let owner = placement.owner(key).get();
                 assert_eq!(core, owner.to_string());
                 assert_eq!(thread, format!("grpc-compio-core-{owner}"));
+                assert_eq!(hinted, Some(owner));
             }
             c.inner().close();
         }
     });
     server.shutdown();
     server.join().unwrap();
-    group.close();
+}
+
+/// `route_by` without `core` is a mistake, caught when serving starts.
+#[cfg(not(grpc_compio_sim))]
+#[test]
+#[should_panic(expected = "Server::route_by needs Server::core")]
+fn route_by_needs_a_core() {
+    rt::block_on(async {
+        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+            .await
+            .unwrap();
+        let mut server = Server::builder().route_by(HashPlacement::new(2), shard_router);
+        let _ = server
+            .add_service(Shard { core: 0 })
+            .serve_with_listener(listener, async {})
+            .await;
+    });
 }
 
 /// What the layered cluster's hooks saw, on every core.
@@ -930,11 +1172,11 @@ fn layers_run_once_on_the_core_a_call_is_handed_to() {
     rt::test(|| async {
         HOPS.lock().unwrap().clear();
         let cluster = Cluster::hashed(2, layered).await;
-        let key = key_on(&HashPlacement::new(2), 1);
+        let key = HashPlacement::new(2).key_on(1);
         let c = cluster.client(0);
         c.inner().ready().await.unwrap();
 
-        assert_from(&where_is(&c, Some(key)).await.unwrap(), 1);
+        assert_from(&where_is(&c, Some(key)).await.unwrap().0, 1);
         assert_eq!(
             hops("/test.Shard/Where").await,
             ["/test.Shard/Where from 1", "/test.Shard/Where end Ok"]

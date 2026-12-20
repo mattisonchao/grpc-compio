@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
-use grpc_compio::routing::CoreId;
+use grpc_compio::routing::Core;
 use grpc_compio::server::{PerCoreServer, Server, serve_per_core};
 use grpc_compio::{Request, Response, Status};
 
@@ -123,12 +123,12 @@ impl BenchServer {
         let addr: SocketAddr = format!("[::]:{}", config.port.max(0))
             .parse()
             .map_err(|e| Status::invalid_argument(format!("{e}")))?;
-        let server = serve_per_core(n, addr, |_core: CoreId| {
+        let server = serve_per_core(n, addr, |_core: Core| {
             Server::builder().add_service(BenchmarkServiceServer::new(Bench))
         })
         .map_err(|e| Status::unavailable(format!("can't serve: {e}")))?;
         Ok(BenchServer {
-            port: server.local_addr().port(),
+            port: server.local_addr().map_or(0, |addr| addr.port()),
             server: Some(server),
             cores: n,
             since: Times::now(),

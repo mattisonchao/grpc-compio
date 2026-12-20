@@ -123,19 +123,14 @@ use grpc_compio::metadata::errors::InvalidMetadataKey as _;
 use grpc_compio::metadata::errors::InvalidMetadataValue as _;
 use grpc_compio::metadata::errors::InvalidMetadataValueBytes as _;
 use grpc_compio::metadata::errors::ToStrError as _;
-use grpc_compio::routing::BucketPlacement as _;
-use grpc_compio::routing::BucketTable as _;
-use grpc_compio::routing::CoreGroup as _;
-use grpc_compio::routing::CoreHandle as _;
+#[cfg(feature = "server")]
+use grpc_compio::routing::Core as _;
 use grpc_compio::routing::CoreId as _;
-use grpc_compio::routing::HashPlacement as _;
-use grpc_compio::routing::Inbox as _;
-use grpc_compio::routing::Job as _;
+use grpc_compio::routing::Lookup as _;
 use grpc_compio::routing::Placement as _;
-use grpc_compio::routing::PlacementSpec as _;
-use grpc_compio::routing::SendError as _;
-use grpc_compio::routing::jump_hash as _;
-use grpc_compio::routing::mix64 as _;
+use grpc_compio::routing::Route as _;
+use grpc_compio::routing::RouteKey as _;
+use grpc_compio::routing::Router as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Admission as _;
 #[cfg(feature = "server")]

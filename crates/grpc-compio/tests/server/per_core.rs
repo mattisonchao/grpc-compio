@@ -45,10 +45,12 @@ impl Service for WhoAmI {
 #[test]
 fn calls_spread_across_cores_and_stay_on_their_core() {
     let server = serve_per_core(4, "127.0.0.1:0".parse().unwrap(), |core| {
-        Server::builder().add_service(WhoAmI { core })
+        Server::builder().add_service(WhoAmI { core: core.id() })
     })
     .unwrap();
-    let addr = server.local_addr();
+    let addr = server
+        .local_addr()
+        .expect("serve_per_core has a shared address");
     let seen = Arc::new(Mutex::new(HashSet::new()));
     rt::block_on({
         let seen = seen.clone();
@@ -89,11 +91,29 @@ fn calls_spread_across_cores_and_stay_on_their_core() {
 #[test]
 fn port_in_use_fails_at_once() {
     let a = serve_per_core(2, "127.0.0.1:0".parse().unwrap(), |core| {
-        Server::builder().add_service(WhoAmI { core })
+        assert_eq!(core.count(), 2);
+        Server::builder().add_service(WhoAmI { core: core.id() })
     })
     .unwrap();
     // A plain listener (without SO_REUSEPORT) on the same port fails.
-    assert!(std::net::TcpListener::bind(a.local_addr()).is_err());
+    assert!(std::net::TcpListener::bind(a.local_addr().unwrap()).is_err());
     a.shutdown();
     a.join().unwrap();
+}
+
+#[test]
+fn listeners_of_your_own_have_no_shared_address() {
+    let server = grpc_compio::server::serve_per_core_with(2, |core| async move {
+        let listener = grpc_compio::server::Listener::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            grpc_compio::server::ListenerOptions::new(),
+        )
+        .await?;
+        let router = Server::builder().add_service(WhoAmI { core: core.id() });
+        Ok((router, listener))
+    })
+    .unwrap();
+    assert_eq!(server.local_addr(), None);
+    server.shutdown();
+    server.join().unwrap();
 }

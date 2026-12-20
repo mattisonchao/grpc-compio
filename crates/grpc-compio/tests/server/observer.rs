@@ -331,17 +331,22 @@ fn deadline_ends_with_deadline_exceeded() {
 /// no virtual time, so the check holds there trivially.
 #[test]
 fn deadline_duration_counts_from_the_request_head() {
-    use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
+    use crate::common::placements::HashPlacement;
+    use grpc_compio::metadata::MetadataMap;
+    use grpc_compio::routing::{Core, Route, RouteKey};
     rt::test(|| async {
-        let group = CoreGroup::new(1);
+        let core = Core::group(1).next().unwrap();
         let server = Server::builder()
             .timeout(Duration::from_millis(50))
-            .core_group(&group, CoreId::new(0))
-            .route_by(HashPlacement::new(1), |_method, _metadata| {
-                #[cfg(not(grpc_compio_sim))]
-                std::thread::sleep(Duration::from_millis(20));
-                Some(0)
-            });
+            .core(&core)
+            .route_by(
+                HashPlacement::new(1),
+                |_path: &str, _metadata: &MetadataMap| {
+                    #[cfg(not(grpc_compio_sim))]
+                    std::thread::sleep(Duration::from_millis(20));
+                    Route::Key(RouteKey::from(0))
+                },
+            );
         let (server, rec) = observed(Svc, server).await;
         let c = client(server.addr);
         let err = c

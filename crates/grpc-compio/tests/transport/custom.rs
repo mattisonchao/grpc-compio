@@ -581,7 +581,7 @@ fn serve_per_core_with_serves_each_cores_listener() {
     let base = dir.clone();
     let server = serve_per_core_with(2, move |core| {
         let router = Server::builder().add_service(Svc::default());
-        let path = base.join(format!("core-{}.sock", core.get()));
+        let path = base.join(format!("core-{}.sock", core.id()));
         async move { Ok((router, Listener::bind_unix(path).await?)) }
     })
     .unwrap();

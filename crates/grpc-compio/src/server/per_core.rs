@@ -11,7 +11,7 @@ use std::thread;
 
 use super::builder::Router;
 use super::listener::Listener;
-use crate::routing::CoreId;
+use crate::routing::Core;
 use crate::transport::Error;
 
 /// Servers running on several cores, started by [`serve_per_core`].
@@ -24,15 +24,10 @@ pub struct PerCoreServer {
 }
 
 impl PerCoreServer {
-    /// The address every core listens on.
-    ///
-    /// # Panics
-    ///
-    /// For a server started with [`serve_per_core_with`], whose listeners
-    /// the application made: they have no shared address.
-    pub fn local_addr(&self) -> SocketAddr {
+    /// The address every core listens on; `None` for a server started
+    /// with [`serve_per_core_with`], whose listeners the application made.
+    pub fn local_addr(&self) -> Option<SocketAddr> {
         self.local_addr
-            .expect("serve_per_core_with servers have no shared address")
     }
 
     /// Starts a graceful shutdown on every core: no new connections, GOAWAY
@@ -58,7 +53,9 @@ impl PerCoreServer {
 }
 
 /// Starts `cores` server threads, each running its own compio runtime and
-/// serving the router that `factory` builds for it on `addr`.
+/// serving the router that `factory` builds for it on `addr`. `factory` gets
+/// the thread's [`Core`], for [`Server::core`](crate::server::Server::core)
+/// when the server routes calls between its cores.
 ///
 /// Every core gets its own listening socket with `SO_REUSEPORT`, so the
 /// kernel spreads connections across them (on Linux), and each connection
@@ -79,9 +76,10 @@ impl PerCoreServer {
 /// ```
 pub fn serve_per_core<F>(cores: usize, addr: SocketAddr, factory: F) -> Result<PerCoreServer, Error>
 where
-    F: Fn(CoreId) -> Router + Send + Sync + 'static,
+    F: Fn(Core) -> Router + Send + Sync + 'static,
 {
     assert!(cores > 0, "at least one core");
+    let mut group = core_group(cores);
     // Bind the first socket here, so a port in use fails now and port 0
     // picks the port every core shares.
     let first = reuse_port_socket(addr).map_err(|source| Error::Bind { addr, source })?;
@@ -99,11 +97,12 @@ where
     for (index, socket) in sockets.into_iter().enumerate() {
         let factory = factory.clone();
         let shutdown = shutdown.clone();
+        let core = group.next().expect("a core per socket");
         let thread = thread::Builder::new()
             .name(format!("grpc-compio-core-{index}"))
             .spawn(move || {
                 crate::rt::block_on(async move {
-                    let router = factory(core_id(index));
+                    let router = factory(core);
                     // The sockets are bound before the routers exist; the
                     // router's TCP options apply to what they accept.
                     let listener = Listener::from_std(socket)?.with_tcp(router.config.tcp);
@@ -133,8 +132,8 @@ where
 /// still move to the core that owns their route key with
 /// [`route_by`](crate::server::Server::route_by). A factory that fails
 /// stops its core with [`Error::Io`]; the other cores serve on until
-/// [`shutdown`](PerCoreServer::shutdown). The server has no
-/// [`local_addr`](PerCoreServer::local_addr).
+/// [`shutdown`](PerCoreServer::shutdown). The server's
+/// [`local_addr`](PerCoreServer::local_addr) is `None`.
 ///
 /// ```no_run
 /// # use grpc_compio::server::{serve_per_core_with, Listener, Server};
@@ -143,7 +142,7 @@ where
 /// let server = serve_per_core_with(4, move |core| {
 ///     let router = Server::builder().add_service(make());
 ///     async move {
-///         let path = format!("/run/my-service/core-{}.sock", core.get());
+///         let path = format!("/run/my-service/core-{}.sock", core.id());
 ///         Ok((router, Listener::bind_unix(path).await?))
 ///     }
 /// })?;
@@ -153,21 +152,23 @@ where
 /// ```
 pub fn serve_per_core_with<F, Fut>(cores: usize, factory: F) -> Result<PerCoreServer, Error>
 where
-    F: Fn(CoreId) -> Fut + Send + Sync + 'static,
+    F: Fn(Core) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = io::Result<(Router, Listener)>>,
 {
     assert!(cores > 0, "at least one core");
+    let mut group = core_group(cores);
     let factory = Arc::new(factory);
     let shutdown = Arc::new(Shutdown::default());
     let mut threads = Vec::with_capacity(cores);
     for index in 0..cores {
         let factory = factory.clone();
         let shutdown = shutdown.clone();
+        let core = group.next().expect("a core per thread");
         let thread = thread::Builder::new()
             .name(format!("grpc-compio-core-{index}"))
             .spawn(move || {
                 crate::rt::block_on(async move {
-                    let (router, listener) = factory(core_id(index)).await.map_err(Error::Io)?;
+                    let (router, listener) = factory(core).await.map_err(Error::Io)?;
                     router.serve_with_listener(listener, shutdown.wait()).await
                 })
             })
@@ -234,7 +235,7 @@ impl Shutdown {
     }
 }
 
-/// The [`CoreId`] of the core at `index` in `0..cores`.
-fn core_id(index: usize) -> CoreId {
-    CoreId::new(u32::try_from(index).expect("fewer than 2^32 cores"))
+/// The cores of a new group of `cores`.
+fn core_group(cores: usize) -> impl Iterator<Item = Core> {
+    Core::group(u32::try_from(cores).expect("fewer than 2^32 cores"))
 }

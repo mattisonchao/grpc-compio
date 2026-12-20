@@ -9,7 +9,9 @@
 mod common;
 
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::ThreadId;
 use std::time::Duration;
@@ -19,7 +21,7 @@ use futures_util::StreamExt;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::metadata::MetadataMap;
-use grpc_compio::routing::{CoreGroup, CoreId, Placement};
+use grpc_compio::routing::{Core, CoreId, Lookup, Placement, Route, RouteKey};
 use grpc_compio::rt;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
 use grpc_compio::server::{Listener, ListenerOptions, Server};
@@ -752,23 +754,38 @@ impl Service for Handed {
     }
 }
 
-/// Every key belongs to core 1.
-struct AllOnOne;
+/// Every key belongs to core 1; with `miss`, each lookup misses and
+/// resolving says so.
+#[derive(Clone, Copy)]
+struct AllOnOne {
+    miss: bool,
+}
 
 impl Placement for AllOnOne {
-    fn core_of(&self, _key: u64) -> Option<CoreId> {
-        Some(CoreId::new(1))
+    fn lookup(&self, _key: RouteKey) -> Lookup {
+        if self.miss {
+            Lookup::Miss
+        } else {
+            Lookup::Core(CoreId::new(1))
+        }
+    }
+
+    fn resolve(&self, _key: RouteKey) -> Pin<Box<dyn Future<Output = Option<CoreId>>>> {
+        Box::pin(async {
+            rt::sleep(Duration::from_millis(1)).await;
+            Some(CoreId::new(1))
+        })
     }
 }
 
-fn key(_method: &str, _metadata: &MetadataMap) -> Option<u64> {
-    Some(0)
+fn key(_method: &str, _metadata: &MetadataMap) -> Route {
+    Route::Key(RouteKey::from(0))
 }
 
-/// Serves as `core` of `group` on a listener of its own, until `stop`.
+/// Serves as `core` on a listener of its own, until `stop`.
 async fn serve_core(
-    group: CoreGroup,
-    core: u32,
+    core: Core,
+    placement: AllOnOne,
     addr: Arc<Mutex<Option<SocketAddr>>>,
     stop: Arc<Mutex<bool>>,
 ) {
@@ -782,8 +799,8 @@ async fn serve_core(
         }
     };
     Server::builder()
-        .core_group(&group, CoreId::new(core))
-        .route_by(AllOnOne, key)
+        .core(&core)
+        .route_by(placement, key)
         .add_service(Handed)
         .serve_with_listener(listener, stopped)
         .await
@@ -792,21 +809,30 @@ async fn serve_core(
 
 #[test]
 fn handed_call_nests_under_its_span() {
+    handed_call_nests(AllOnOne { miss: false });
+}
+
+/// Also when the accepting core awaited the placement first.
+#[test]
+fn resolved_handed_call_nests_under_its_span() {
+    handed_call_nests(AllOnOne { miss: true });
+}
+
+fn handed_call_nests(placement: AllOnOne) {
     let (cap, _turn) = capture();
     rt::test(|| {
         let cap = cap.clone();
         async move {
             cap.clear();
-            let group = CoreGroup::new(2);
             let stop = Arc::new(Mutex::new(false));
             let mut addrs = Vec::new();
             let mut runners = Vec::new();
-            for core in 0..2 {
+            for core in Core::group(2) {
                 let addr = Arc::new(Mutex::new(None));
                 addrs.push(addr.clone());
                 let make = {
-                    let (group, stop) = (group.clone(), stop.clone());
-                    move || serve_core(group, core, addr, stop)
+                    let stop = stop.clone();
+                    move || serve_core(core, placement, addr, stop)
                 };
                 #[cfg(not(grpc_compio_sim))]
                 runners.push(std::thread::spawn(move || rt::block_on(make())));
@@ -853,7 +879,6 @@ fn handed_call_nests_under_its_span() {
                 #[cfg(grpc_compio_sim)]
                 runner.await.unwrap();
             }
-            group.close();
         }
     });
 }

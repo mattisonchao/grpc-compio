@@ -20,7 +20,7 @@ use crate::channelz::SocketNode;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
 use crate::metadata::MetadataMap;
 use crate::request::{CallArrived, ConnectInfo};
-use crate::routing::{CoreGroup, CoreId, Placement};
+use crate::routing::{Core, Placement, Router as RouteRouter};
 use crate::server::redirect::CoreRouting;
 use crate::server::{
     Call, CallHandle, CallState, DynService, NamedService, Outcome, Service, drive, head,
@@ -615,64 +615,82 @@ impl Server {
 
 /// Core routing: see [`routing`](crate::routing).
 impl Server {
-    /// Serves as core `me` of `group`.
+    /// Serves as `core`, one of the cores of a server that serves on
+    /// several ([`serve_per_core`](crate::server::serve_per_core) passes
+    /// each core's closure its `Core`; [`Core::group`] makes them for cores
+    /// you run yourself).
     ///
-    /// Other cores of the group can then hand this server calls whose key
-    /// it owns (see [`route_by`](Self::route_by)), through core `me`'s
-    /// inbox. While it serves, the server drains that inbox itself, unless
-    /// the application took it with
-    /// [`CoreGroup::take_inbox`](crate::routing::CoreGroup::take_inbox)
-    /// first; then the application must drain it on this server's thread.
-    ///
-    /// # Panics
-    ///
-    /// If `me` is not a core of `group`.
-    pub fn core_group(mut self, group: &CoreGroup, me: CoreId) -> Self {
-        self.core.set_core(group, me);
+    /// Other cores can then hand this server calls whose key it owns (see
+    /// [`route_by`](Self::route_by)). While it serves, the server takes
+    /// them from its core's inbox.
+    pub fn core(mut self, core: &Core) -> Self {
+        self.core.set_core(core);
         self
     }
 
-    /// Runs each call on the core that owns its route key.
+    /// Runs each call on the core that owns its key.
     ///
-    /// For each new call, `key` gets the call's path
-    /// (`/package.Service/Method`) and the request metadata, and returns the
-    /// call's route key, or `None` to run the call where it arrived. The key
-    /// must come from the headers: the body isn't read yet.
+    /// For each new call, on the core that accepted it, `router` gets the
+    /// call's path (`/package.Service/Method`) and request metadata and
+    /// finds its key ([`Route::Key`](crate::routing::Route::Key)); the
+    /// body isn't read yet. [`Route::Here`](crate::routing::Route::Here)
+    /// runs the call where it arrived, and
+    /// [`Route::Reject`](crate::routing::Route::Reject) answers it with the
+    /// router's status at once, without running its handler. `placement`
+    /// then names the key's owner core: from this core's copy, or, when
+    /// that misses, by awaiting [`Placement::resolve`].
     ///
-    /// When `placement` names another core of the
-    /// [`core_group`](Self::core_group) as the key's owner, the call is
-    /// handed, unread, to that core, which runs it through its own services
-    /// and observer, with the same deadline. The connection stays on this
-    /// core, which passes the call's frames on. If the owner core no longer
-    /// owns the key when the call arrives (a custom placement moved it), it
-    /// gives the call back, and this core looks the owner up again, a few
-    /// times at most before failing the call with `Unavailable`. A call
+    /// A call for another core is handed, unread, to that core, which runs
+    /// it through its own services and observer, with the same deadline.
+    /// The connection stays on this core, which passes the call's frames
+    /// on. If the owner core no longer owns the key when the call arrives,
+    /// it gives the call back, and this core looks the owner up again, a
+    /// few times at most before failing the call with `Unavailable`. A call
     /// whose owner core has stopped serving fails with `Unavailable`; one
     /// whose owner hasn't started yet waits in its inbox.
     ///
+    /// Each call whose key has an owner core names it in the response's
+    /// `compio-owner-core` header (in its first header block), whether it
+    /// ran here or there, so a
+    /// [`CoreAwareChannel`](crate::client::CoreAwareChannel) running the
+    /// same router learns where each key lives.
+    ///
+    /// Without `route_by`, every call runs on the core that accepted it.
+    ///
     /// ```
-    /// use grpc_compio::routing::{CoreGroup, CoreId, HashPlacement};
+    /// use grpc_compio::metadata::MetadataMap;
+    /// use grpc_compio::routing::{Core, CoreId, Lookup, Placement, Route, RouteKey};
     /// use grpc_compio::server::Server;
     ///
-    /// let group = CoreGroup::new(4);
-    /// let me = CoreId::new(0); // the core this server runs on
-    /// let server = Server::builder()
-    ///     .core_group(&group, me)
-    ///     .route_by(HashPlacement::new(group.len()), |_path, metadata| {
-    ///         metadata.get("shard-id")?.to_str().ok()?.parse().ok()
-    ///     });
+    /// /// Key `k` lives on core `k % count`.
+    /// #[derive(Clone)]
+    /// struct Modulo(u32);
+    ///
+    /// impl Placement for Modulo {
+    ///     fn lookup(&self, key: RouteKey) -> Lookup {
+    ///         Lookup::Core(CoreId::new((key.get() % u64::from(self.0)) as u32))
+    ///     }
+    /// }
+    ///
+    /// for core in Core::group(4) {
+    ///     let server = Server::builder()
+    ///         .core(&core)
+    ///         .route_by(Modulo(core.count()), |_path: &str, metadata: &MetadataMap| {
+    ///             match metadata.get("shard-id").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()) {
+    ///                 Some(shard) => Route::Key(RouteKey::from(shard)),
+    ///                 None => Route::Here,
+    ///             }
+    ///         });
+    ///     // ... add services and serve, on that core's thread.
+    /// #   drop(server);
+    /// }
     /// ```
     ///
     /// # Panics
     ///
-    /// Serving panics if the server has no
-    /// [`core_group`](Self::core_group).
-    pub fn route_by(
-        mut self,
-        placement: impl Placement,
-        key: impl Fn(&str, &MetadataMap) -> Option<u64> + 'static,
-    ) -> Self {
-        self.core.set_route(placement, key);
+    /// Serving panics if the server has no [`core`](Self::core).
+    pub fn route_by(mut self, placement: impl Placement, router: impl RouteRouter) -> Self {
+        self.core.set_route(placement, router);
         self
     }
 
@@ -885,7 +903,7 @@ impl Router {
         listener: Listener,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
-        let (routes, config, _port) = self.ready(&listener);
+        let (routes, config) = self.ready(&listener);
         super::driver::run_core(listener, signal, routes, config).await
     }
 
@@ -919,33 +937,14 @@ impl Router {
             .await
     }
 
-    /// The routes and settings to serve with on `listener`'s core, and its
-    /// port registration, kept while serving.
-    pub(super) fn ready(
-        self,
-        listener: &Listener,
-    ) -> (
-        Rc<Routes>,
-        Rc<Config>,
-        Option<crate::server::redirect::PortGuard>,
-    ) {
+    /// The routes and settings to serve with on `listener`'s core.
+    pub(super) fn ready(self, listener: &Listener) -> (Rc<Routes>, Rc<Config>) {
         let mut routes = self.routes;
         routes.core.check();
-        // A server that routes calls tells clients how, unless the
-        // application serves its own placement service.
-        if let Some(service) = routes.core.placement_service() {
-            routes
-                .services
-                .entry(crate::routing::service::SERVICE)
-                .or_insert_with(|| Rc::new(service));
-        }
-        let port = listener
-            .core_addr()
-            .and_then(|addr| routes.core.register_port(addr.port()));
         routes.observer.serve(listener.local_addr().ok());
         routes.authz.serve();
         routes.load = Rc::new(CoreLoad::new(self.config.load_shed));
-        (Rc::new(routes), Rc::new(self.config), port)
+        (Rc::new(routes), Rc::new(self.config))
     }
 }
 

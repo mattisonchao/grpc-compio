@@ -1,17 +1,25 @@
-//! Server-side redirect: a call that arrives on a core that doesn't own its
-//! key is handed, unread, to the core that does.
+//! Server-side core routing: a call runs on the core that owns its key, and
+//! its response names that core (`compio-owner-core`).
 //!
-//! The accepting core keeps the connection. It computes the call's key and
-//! its owner, and if the owner is another core, it sends that core the call's
-//! head and stream through the owner's [`Inbox`](super::Inbox). The owner
+//! On the core that accepts a call, the server's [`Router`] finds the key
+//! and the [`Placement`] its owner: from this core's own copy
+//! ([`Placement::lookup`]), or, when that misses, by awaiting
+//! [`Placement::resolve`]. A call for another core is handed to it, unread:
+//! its head and stream go through the owner's inbox, while the connection
+//! stays on the accepting core, which passes the call's frames on. The owner
 //! runs the call through its own services, as if it had accepted it: its
 //! handler, deadline, observer and flow control are the same as for a call
-//! that arrived there. Every frame still passes through the accepting core,
-//! which drives the connection.
+//! that arrived there.
 //!
-//! A custom placement can move a key while a call is on its way. The owner
-//! then looks the key up again, and if it no longer owns it, sends the call
-//! back, still unread, to the accepting core, which looks up the owner again.
+//! The owner looks the key up again when the call arrives. If it no longer
+//! owns the key (it moved, or a view was stale), it sends the call back,
+//! still unread, to the accepting core, which looks the owner up again; a
+//! call handed to an owner more than [`MAX_HANDOFFS`] times fails
+//! `Unavailable`.
+//!
+//! The response of every call whose route named an owner core carries that
+//! core in its first header block ([`Hinted`]), so clients learn where the
+//! key lives, unless the call came on a connection steered to that core.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -29,9 +37,9 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
 use crate::codec::Chunk;
 use crate::metadata::MetadataMap;
-use crate::routing::CoreGroup;
-use crate::routing::service::{self, PlacementService, Stamped};
-use crate::routing::{CoreId, Placement};
+use crate::routing::{
+    Core, CoreGroup, CoreId, Lookup, OWNER_CORE, Placement, Route, RouteKey, Router,
+};
 use crate::server::stream::{ServerStream, StreamGone};
 use crate::server::trailers_only;
 use crate::{Status, rt};
@@ -40,71 +48,134 @@ use crate::{Status, rt};
 /// `Unavailable`: the first hand-off, and three more after bounces.
 const MAX_HANDOFFS: u32 = 4;
 
-/// Computes a call's route key from its method path and request metadata.
-type KeyFn = dyn Fn(&str, &MetadataMap) -> Option<u64>;
-
 /// Accepts or refuses a new call by its method path and request metadata.
 type TapFn = dyn Fn(&str, &MetadataMap) -> Result<(), Status>;
 
-/// A server's core routing: the group and core it serves on, and how it
-/// finds each call's owner. Empty (every call runs where it arrives) unless
-/// the builder set it.
+/// The server's router, boxed.
+type RouteFn = dyn Fn(&str, &MetadataMap) -> Route;
+
+/// The placement's answer after a miss.
+type Answer = Pin<Box<dyn Future<Output = Option<CoreId>>>>;
+
+/// A [`Placement`], boxed.
+trait DynPlacement {
+    fn lookup(&self, key: RouteKey) -> Lookup;
+    fn resolve(&self, key: RouteKey) -> Answer;
+}
+
+impl<P: Placement> DynPlacement for P {
+    fn lookup(&self, key: RouteKey) -> Lookup {
+        Placement::lookup(self, key)
+    }
+
+    fn resolve(&self, key: RouteKey) -> Answer {
+        Placement::resolve(self, key)
+    }
+}
+
+/// A server's core routing: the core it serves as, and how it finds each
+/// call's owner. Without [`set_route`](Self::set_route) every call runs
+/// where it arrives.
 #[derive(Clone, Default)]
 pub(crate) struct CoreRouting {
-    core: Option<(CoreGroup, CoreId)>,
+    core: Option<Core>,
     route: Option<Rc<RouteBy>>,
     tap: Option<Rc<TapFn>>,
 }
 
 struct RouteBy {
-    placement: Arc<dyn Placement>,
-    key: Box<KeyFn>,
+    router: Box<RouteFn>,
+    placement: Box<dyn DynPlacement>,
 }
 
 impl fmt::Debug for CoreRouting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CoreRouting")
-            .field("core", &self.core.as_ref().map(|(_, me)| *me))
-            .field("cores", &self.core.as_ref().map(|(group, _)| group.len()))
+            .field("core", &self.core.as_ref().map(Core::id))
+            .field("cores", &self.core.as_ref().map(Core::count))
             .field("route_by", &self.route.is_some())
             .field("tap", &self.tap.is_some())
             .finish()
     }
 }
 
-/// The other core that owns a call's route key.
+/// The other core a call goes to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Owner {
-    key: u64,
+    key: RouteKey,
     core: CoreId,
+    /// The core the call's connection is steered to, if any.
+    steered: Option<CoreId>,
 }
 
-/// Where a new call goes.
-pub(crate) enum Dispatched<S> {
-    /// It runs on this core.
-    Here(Parts, S),
-    /// It went to another core. Ready when the call has ended there.
-    Moved(Ended),
+/// Where a new call goes, as far as is known without waiting.
+pub(crate) enum Routed {
+    /// It runs here or goes to its owner.
+    Placed(Placed),
+    /// The router refused it with this status.
+    Reject(Status),
+    /// The placement must be asked first.
+    Resolve(Resolve),
+}
+
+/// Where a call goes.
+pub(crate) enum Placed {
+    /// It runs here; its response names `hint` as the owner core.
+    Run { hint: Option<CoreId> },
+    /// It goes to its owner core.
+    Move(Owner),
+}
+
+/// A call waiting for its placement to resolve its key.
+pub(crate) struct Resolve {
+    key: RouteKey,
+    steered: Option<CoreId>,
+    answer: Answer,
+}
+
+impl Resolve {
+    /// The placement's answer; `None` once `deadline` passes first.
+    async fn answer(self, deadline: Option<Instant>) -> (RouteKey, Option<CoreId>, Option<CoreId>) {
+        let Resolve {
+            key,
+            steered,
+            answer,
+        } = self;
+        let owner = match deadline {
+            Some(at) => rt::timeout_at(at, answer).await.ok().flatten(),
+            None => answer.await,
+        };
+        (key, steered, owner)
+    }
+}
+
+/// What becomes of a call handed to this core.
+pub(crate) enum Arrival {
+    /// It runs here; its response names `hint` as the owner core.
+    Run(Moving, Option<CoreId>),
+    /// It went on to another core, or was answered.
+    Gone,
+    /// The placement must be asked first.
+    Resolve(Parcel, Resolve),
+}
+
+/// The owner core to name in a call's response: none when the call came on
+/// a connection steered to that core already.
+fn hint(owner: CoreId, steered: Option<CoreId>) -> Option<CoreId> {
+    (steered != Some(owner)).then_some(owner)
 }
 
 impl CoreRouting {
-    pub(crate) fn set_core(&mut self, group: &CoreGroup, me: CoreId) {
-        assert!(
-            me.get() < group.len(),
-            "core {me} is out of range (the group has {} cores)",
-            group.len()
-        );
-        self.core = Some((group.clone(), me));
+    pub(crate) fn set_core(&mut self, core: &Core) {
+        self.core = Some(core.clone());
     }
 
-    pub(crate) fn set_route(
-        &mut self,
-        placement: impl Placement,
-        key: impl Fn(&str, &MetadataMap) -> Option<u64> + 'static,
-    ) {
+    pub(crate) fn set_route(&mut self, placement: impl Placement, router: impl Router) {
         self.route = Some(Rc::new(RouteBy {
-            placement: Arc::new(placement),
-            key: Box::new(key),
+            router: Box::new(move |path: &str, metadata: &MetadataMap| {
+                router.route(path, metadata)
+            }),
+            placement: Box::new(placement),
         }));
     }
 
@@ -138,140 +209,207 @@ impl CoreRouting {
         }
     }
 
-    /// The placement service of this server's core, when it routes calls.
-    pub(crate) fn placement_service(&self) -> Option<PlacementService> {
-        let (route, (group, me)) = (self.route.as_ref()?, self.core.as_ref()?);
-        Some(PlacementService {
-            group: group.clone(),
-            me: *me,
-            placement: route.placement.clone(),
-        })
-    }
-
-    /// Records `port` as the port only this server's core listens on,
-    /// until the returned guard is dropped.
-    pub(crate) fn register_port(&self, port: u16) -> Option<PortGuard> {
-        let (group, me) = self.core.as_ref()?;
-        group.set_core_port(*me, port);
-        Some(PortGuard(group.clone(), *me))
-    }
-
     /// Checks the settings before serving.
+    ///
+    /// # Panics
+    ///
+    /// If the server routes calls but serves as no core.
     pub(crate) fn check(&self) {
         assert!(
             self.route.is_none() || self.core.is_some(),
-            "Server::route_by needs Server::core_group"
+            "Server::route_by needs Server::core: give the server the Core it serves as"
         );
     }
 
-    /// Sends a new call on to its owner, or keeps it here: here when it has
-    /// no key, the key has no owner, or this core owns it.
-    pub(crate) fn dispatch<S: ServerStream + Send>(
-        &self,
-        mut head: Parts,
-        stream: S,
-        content_type: &HeaderValue,
-        deadline: Option<Instant>,
-    ) -> Dispatched<S> {
-        match self.owner_elsewhere(&mut head) {
-            None => Dispatched::Here(head, stream),
-            Some(owner) => {
-                Dispatched::Moved(self.hand_off(head, stream, content_type, deadline, owner))
-            }
-        }
-    }
-
-    /// The call's key and the other core that owns it, when it should run
-    /// elsewhere; `None` to run it here (no key, no owner, or this core).
-    pub(crate) fn owner_elsewhere(&self, head: &mut Parts) -> Option<Owner> {
-        let (route, (_, me)) = (self.route.as_ref()?, self.core.as_ref()?);
+    /// Routes a new call, on the core that accepted it. `steered`: the core
+    /// its connection is steered to, if any.
+    pub(crate) fn route(&self, head: &mut Parts, steered: Option<CoreId>) -> Routed {
+        // The default router: every call runs where it arrives.
+        let (Some(route), Some(core)) = (&self.route, &self.core) else {
+            return Routed::Placed(Placed::Run { hint: None });
+        };
         let metadata = MetadataMap::from_headers(std::mem::take(&mut head.headers));
-        let key = (route.key)(head.uri.path(), &metadata);
+        let routed = (route.router)(head.uri.path(), &metadata);
         head.headers = metadata.into_headers();
-        let key = key?;
-        match route.placement.core_of(key) {
-            Some(core) if core != *me => Some(Owner { key, core }),
-            _ => None,
+        let key = match routed {
+            Route::Key(key) => key,
+            Route::Here => return Routed::Placed(Placed::Run { hint: None }),
+            Route::Reject(status) => return Routed::Reject(status),
+        };
+        match route.placement.lookup(key) {
+            Lookup::Core(owner) => Routed::Placed(place(core.id(), key, owner, steered)),
+            Lookup::Here => Routed::Placed(Placed::Run { hint: None }),
+            Lookup::Miss => Routed::Resolve(Resolve {
+                key,
+                steered,
+                answer: route.placement.resolve(key),
+            }),
         }
     }
 
-    /// Hands a call to `owner`, found by [`owner_elsewhere`](Self::owner_elsewhere).
-    /// Ready when the call has ended there.
+    /// Where a call goes once its placement resolved its key, or `deadline`
+    /// passed first (then it runs here, and ends at its deadline).
+    pub(crate) async fn resolve(&self, resolve: Resolve, deadline: Option<Instant>) -> Placed {
+        let (key, steered, owner) = resolve.answer(deadline).await;
+        match (owner, &self.core) {
+            (Some(owner), Some(core)) => place(core.id(), key, owner, steered),
+            _ => Placed::Run { hint: None },
+        }
+    }
+
+    /// Answers a call the router rejected, in one header block.
+    pub(crate) fn reject<S: ServerStream>(
+        &self,
+        stream: &mut S,
+        content_type: &HeaderValue,
+        status: &Status,
+    ) {
+        refuse(stream, content_type, status);
+    }
+
+    /// Hands a call to `owner`, found by [`route`](Self::route). Ready
+    /// when the call has ended there.
     pub(crate) fn hand_off<S: ServerStream + Send>(
         &self,
         head: Parts,
         stream: S,
         content_type: &HeaderValue,
         deadline: Option<Instant>,
-        Owner { key, core: owner }: Owner,
+        owner: Owner,
     ) -> Ended {
-        let (route, (group, me)) = match (&self.route, &self.core) {
-            (Some(route), Some(core)) => (route, core),
-            _ => unreachable!("an owner is found only with core routing"),
-        };
+        let core = self
+            .core
+            .as_ref()
+            .expect("an owner elsewhere is found only on a core");
         let (ended, call_ended) = ended();
-        let stamp = service::stamp(group.len(), route.placement.version());
         let parcel = Parcel(Some(Moving {
             head,
-            stream: Box::new(Stamped {
-                inner: stream,
-                stamp,
-            }),
+            stream: Box::new(stream),
             content_type: content_type.clone(),
             deadline,
-            key,
-            origin: *me,
+            key: owner.key,
+            steered: owner.steered,
+            origin: core.id(),
             handoffs: 0,
             ended: call_ended,
             span: tracing::Span::current(),
         }));
-        forward(group, owner, parcel);
+        forward(core.core_group(), owner.core, parcel);
         ended
     }
 
-    /// A call handed to this core, or handed back to it. Returns it to run
-    /// here, or sends it on: back to the core that accepted it when this
-    /// core no longer owns its key, or to the new owner when this is the
-    /// accepting core.
-    pub(crate) fn receive(&self, mut parcel: Parcel) -> Option<Moving> {
-        let Some((group, me)) = &self.core else {
-            return parcel.0.take();
+    /// A call handed to this core, or handed back to it: runs it here, or
+    /// sends it on (back to the core that accepted it when this core no
+    /// longer owns its key, or to the new owner when this is the accepting
+    /// core), or asks the placement first.
+    pub(crate) fn receive(&self, mut parcel: Parcel) -> Arrival {
+        let Some(moving) = parcel.0.as_ref() else {
+            return Arrival::Gone;
         };
-        let moving = parcel.0.as_mut()?;
-        let owner = self
-            .route
-            .as_ref()
-            .and_then(|route| route.placement.core_of(moving.key));
-        let owner = match owner {
-            Some(owner) if owner != *me => owner,
-            // This core owns the key, or nothing here says who does.
-            _ => return parcel.0.take(),
+        let Some(route) = &self.route else {
+            // Nothing here says who owns the key: run it.
+            let hint = self.core.as_ref().map(Core::id);
+            return match parcel.0.take() {
+                Some(moving) => Arrival::Run(moving, hint),
+                None => Arrival::Gone,
+            };
         };
-        if moving.origin != *me {
-            // A stale view sent the call here: give it back, unread, to the
-            // core that accepted it, to look the owner up again.
-            let origin = moving.origin;
-            send(group, origin, parcel);
-        } else {
-            forward(group, owner, parcel);
+        let key = moving.key;
+        match route.placement.lookup(key) {
+            Lookup::Core(owner) => self.settle(parcel, Some(owner)),
+            Lookup::Here => self.settle(parcel, None),
+            Lookup::Miss => {
+                let steered = moving.steered;
+                let answer = route.placement.resolve(key);
+                Arrival::Resolve(
+                    parcel,
+                    Resolve {
+                        key,
+                        steered,
+                        answer,
+                    },
+                )
+            }
         }
-        None
+    }
+
+    /// As [`receive`](Self::receive), once the placement resolved the key.
+    pub(crate) async fn receive_resolved(&self, parcel: Parcel, resolve: Resolve) -> Arrival {
+        let deadline = parcel.0.as_ref().and_then(|moving| moving.deadline);
+        let (_, _, owner) = resolve.answer(deadline).await;
+        self.settle(parcel, owner)
+    }
+
+    /// Runs a handed call here, or sends it on, now that this core's view
+    /// of its owner is `owner` (`None`: no core owns it).
+    fn settle(&self, mut parcel: Parcel, owner: Option<CoreId>) -> Arrival {
+        let Some(core) = &self.core else {
+            return match parcel.0.take() {
+                Some(moving) => Arrival::Run(moving, None),
+                None => Arrival::Gone,
+            };
+        };
+        let me = core.id();
+        let Some(moving) = parcel.0.as_ref() else {
+            return Arrival::Gone;
+        };
+        let (origin, steered) = (moving.origin, moving.steered);
+        let hint = match owner {
+            Some(owner) if owner != me => {
+                if origin != me {
+                    // A stale view sent the call here: give it back, unread,
+                    // to the core that accepted it, to look the owner up
+                    // again.
+                    send(core.core_group(), origin, parcel);
+                } else {
+                    forward(core.core_group(), owner, parcel);
+                }
+                return Arrival::Gone;
+            }
+            Some(owner) => hint(owner, steered),
+            // The accepting core's placement named this core; back on the
+            // accepting core itself, nothing named an owner.
+            None if origin != me => hint(me, steered),
+            None => None,
+        };
+        match parcel.0.take() {
+            Some(moving) => Arrival::Run(moving, hint),
+            None => Arrival::Gone,
+        }
     }
 
     /// Starts taking calls handed to this core: registers `receiver` for
-    /// this server's core, and drains the core's inbox unless the
-    /// application took it. Stops when the returned value is dropped.
+    /// this server's core, and drains the core's inbox. Stops when the
+    /// returned value is dropped.
     pub(crate) fn serve(&self, receiver: impl Fn(Parcel) + 'static) -> Option<Serving> {
-        let (group, me) = self.core.as_ref()?;
-        let key = (group.id(), *me);
+        let core = self.core.as_ref()?;
+        let group = core.core_group();
+        let key = (group.id(), core.id());
         let receiver: Receiver = Rc::new(receiver);
         RECEIVERS.with(|r| r.borrow_mut().insert(key, receiver.clone()));
-        let draining = group.take_inbox(*me).map(|inbox| rt::spawn(inbox.run()));
+        let draining = group
+            .take_inbox(core.id())
+            .map(|inbox| rt::spawn(inbox.run()));
         Some(Serving {
             _group: group.clone(),
             key,
             receiver,
             _draining: draining,
+        })
+    }
+}
+
+/// Where a call for `key`, whose owner is `owner`, goes from core `me`.
+fn place(me: CoreId, key: RouteKey, owner: CoreId, steered: Option<CoreId>) -> Placed {
+    if owner == me {
+        Placed::Run {
+            hint: hint(owner, steered),
+        }
+    } else {
+        Placed::Move(Owner {
+            key,
+            core: owner,
+            steered,
         })
     }
 }
@@ -284,15 +422,6 @@ thread_local! {
     /// core. Under the deterministic runtime every core lives on one thread.
     static RECEIVERS: RefCell<HashMap<(usize, CoreId), Receiver>> =
         RefCell::new(HashMap::new());
-}
-
-/// Clears a core's port in its group when its server stops.
-pub(crate) struct PortGuard(CoreGroup, CoreId);
-
-impl Drop for PortGuard {
-    fn drop(&mut self) {
-        self.0.set_core_port(self.1, 0);
-    }
 }
 
 /// A server taking handed-off calls for its core, until dropped.
@@ -369,7 +498,9 @@ pub(crate) struct Moving {
     pub(crate) stream: Box<dyn ServerStream + Send>,
     pub(crate) content_type: HeaderValue,
     pub(crate) deadline: Option<Instant>,
-    key: u64,
+    key: RouteKey,
+    /// The core the call's connection is steered to, if any.
+    steered: Option<CoreId>,
     /// The core that accepted the call and drives its connection.
     origin: CoreId,
     /// How many times the call was handed to an owner.
@@ -405,6 +536,61 @@ impl Drop for Parcel {
         self.refuse(Status::unavailable(
             "the core that owns the call is not serving",
         ));
+    }
+}
+
+/// A call's stream whose response names the core that owns the call's key:
+/// `compio-owner-core` in its first header block, which is the
+/// Trailers-Only block when the call ends at once. The handler's own
+/// response metadata is untouched; trailers that follow headers get
+/// nothing.
+pub(crate) struct Hinted<S> {
+    pub(crate) inner: S,
+    /// The owner core, until the first header block is out.
+    pub(crate) hint: Option<CoreId>,
+}
+
+impl<S> Hinted<S> {
+    pub(crate) fn new(inner: S, hint: Option<CoreId>) -> Self {
+        Hinted { inner, hint }
+    }
+}
+
+impl<S: ServerStream> ServerStream for Hinted<S> {
+    fn poll_data(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
+        self.inner.poll_data(cx)
+    }
+
+    fn release_capacity(&mut self, n: usize) {
+        self.inner.release_capacity(n);
+    }
+
+    fn poll_reset(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        self.inner.poll_reset(cx)
+    }
+
+    fn send_headers(&mut self, mut head: Response<()>, end: bool) -> Result<(), StreamGone> {
+        if let Some(owner) = self.hint.take() {
+            head.headers_mut()
+                .insert(OWNER_CORE, HeaderValue::from(owner.get()));
+        }
+        self.inner.send_headers(head, end)
+    }
+
+    fn poll_capacity(&mut self, cx: &mut Context<'_>, len: usize) -> Poll<Result<(), StreamGone>> {
+        self.inner.poll_capacity(cx, len)
+    }
+
+    fn send_data(&mut self, chunk: Chunk) -> Result<(), StreamGone> {
+        self.inner.send_data(chunk)
+    }
+
+    fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
+        self.inner.send_trailers(trailers)
+    }
+
+    fn peer_header_limit(&self) -> Option<u32> {
+        self.inner.peer_header_limit()
     }
 }
 
@@ -498,5 +684,34 @@ mod tests {
         assert_send::<Parcel>();
         assert_send::<crate::server::http2::H2ServerStream>();
         assert_send::<CallEnded>();
+    }
+
+    #[test]
+    fn no_hint_on_a_connection_steered_to_the_owner() {
+        let (one, two) = (CoreId::new(1), CoreId::new(2));
+        assert_eq!(hint(one, None), Some(one));
+        assert_eq!(hint(one, Some(two)), Some(one));
+        assert_eq!(hint(one, Some(one)), None);
+    }
+
+    #[test]
+    fn place_runs_owned_keys_here_and_moves_the_rest() {
+        let (me, other) = (CoreId::new(0), CoreId::new(3));
+        let key = RouteKey::from(9);
+        assert!(matches!(
+            place(me, key, me, None),
+            Placed::Run { hint: Some(core) } if core == me
+        ));
+        assert!(matches!(
+            place(me, key, me, Some(me)),
+            Placed::Run { hint: None }
+        ));
+        let Placed::Move(owner) = place(me, key, other, Some(me)) else {
+            panic!("another core's key moves");
+        };
+        assert_eq!(
+            (owner.key, owner.core, owner.steered),
+            (key, other, Some(me))
+        );
     }
 }

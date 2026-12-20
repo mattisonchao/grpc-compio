@@ -35,7 +35,8 @@ use crate::channelz::{Security, SocketNode};
 use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
-use crate::server::redirect::{Dispatched, Parcel};
+use crate::routing::CoreId;
+use crate::server::redirect::{Arrival, Hinted, Moving, Parcel, Placed, Routed};
 use crate::service::OverloadEvent;
 use crate::transport::Error;
 use crate::transport::bdp::Bdp;
@@ -247,23 +248,40 @@ fn is_temporary(error: &io::Error) -> bool {
     gone_before_taken || out_of_descriptors
 }
 
-/// Starts a call another core handed over.
+/// Starts a call another core handed over: here, or sends it on.
 pub(super) fn start_handed(parcel: Parcel, routes: &Rc<Routes>) {
-    if let Some(call) = routes.core.receive(parcel) {
-        let ended = call.ended;
-        start_call(
-            call.head,
-            call.stream,
-            call.content_type,
-            call.deadline,
-            routes,
-            CallSource {
-                parent: Some(&call.span),
-                socket: None,
-            },
-            || ended,
-        );
+    match routes.core.receive(parcel) {
+        Arrival::Run(call, hint) => run_handed(call, hint, routes),
+        Arrival::Gone => {}
+        Arrival::Resolve(parcel, resolve) => {
+            let routes = routes.clone();
+            rt::spawn(async move {
+                if let Arrival::Run(call, hint) =
+                    routes.core.receive_resolved(parcel, resolve).await
+                {
+                    run_handed(call, hint, &routes);
+                }
+            })
+            .detach();
+        }
     }
+}
+
+/// Runs a handed call on this core.
+fn run_handed(call: Moving, hint: Option<CoreId>, routes: &Rc<Routes>) {
+    let ended = call.ended;
+    start_call(
+        call.head,
+        Hinted::new(call.stream, hint),
+        call.content_type,
+        call.deadline,
+        routes,
+        CallSource {
+            parent: Some(&call.span),
+            socket: None,
+        },
+        || ended,
+    );
 }
 
 /// What a connection gets from the server's [`ConnectionGate`]: a filter
@@ -524,6 +542,7 @@ async fn run_h2<I>(
         socket: socket.as_ref(),
         filter: conn.filter.as_deref(),
         header_limit: &client_header_limit,
+        steered: None,
     };
 
     let keepalive = limits.keepalive.is_some();
@@ -785,6 +804,10 @@ struct Peer<'a> {
     filter: Option<&'a dyn CallFilter>,
     /// The `SETTINGS_MAX_HEADER_LIST_SIZE` the client announced.
     header_limit: &'a Cell<Option<u32>>,
+    /// The core the connection is steered to (`CONNECT core-K`), if any:
+    /// calls whose key that core owns need no owner-core hint. Always
+    /// `None` until steering is served.
+    steered: Option<CoreId>,
 }
 
 /// A request that passed its checks, ready to start: now, or once its
@@ -849,25 +872,78 @@ fn serve_request<G: 'static>(
     open: impl FnOnce() -> G,
 ) {
     let Checked {
-        head,
-        stream,
+        mut head,
+        mut stream,
         content_type,
         deadline,
         waiting,
     } = checked;
     // It runs (or is answered) now: it waits no more.
     drop(waiting);
-    match routes.core.dispatch(head, stream, &content_type, deadline) {
-        Dispatched::Here(head, stream) => {
-            let from = CallSource {
-                parent: None,
-                socket: peer.socket,
+    let placed = match routes.core.route(&mut head, peer.steered) {
+        Routed::Placed(placed) => placed,
+        Routed::Reject(status) => {
+            routes.core.reject(&mut stream, &content_type, &status);
+            return;
+        }
+        Routed::Resolve(resolve) => {
+            // The call is open on its connection while the placement
+            // answers, then runs as any other.
+            let open = open();
+            let routes = routes.clone();
+            let task = async move {
+                let placed = routes.core.resolve(resolve, deadline).await;
+                let from = CallSource {
+                    parent: None,
+                    socket: None,
+                };
+                let call = (head, stream, content_type, deadline);
+                place_call(placed, call, &routes, from, || open);
             };
+            rt::spawn(task.instrument(tracing::Span::current())).detach();
+            return;
+        }
+    };
+    let from = CallSource {
+        parent: None,
+        socket: peer.socket,
+    };
+    place_call(
+        placed,
+        (head, stream, content_type, deadline),
+        routes,
+        from,
+        open,
+    );
+}
+
+/// A call's head, stream, response content type and deadline.
+type CallParts = (
+    http::request::Parts,
+    H2ServerStream,
+    http::HeaderValue,
+    Option<Instant>,
+);
+
+/// Starts a call where `placed` says: here, or on its owner core.
+fn place_call<G: 'static>(
+    placed: Placed,
+    (head, stream, content_type, deadline): CallParts,
+    routes: &Rc<Routes>,
+    from: CallSource<'_>,
+    open: impl FnOnce() -> G,
+) {
+    match placed {
+        Placed::Run { hint } => {
+            let stream = Hinted::new(stream, hint);
             start_call(head, stream, content_type, deadline, routes, from, open);
         }
-        Dispatched::Moved(ended) => {
+        Placed::Move(owner) => {
             // The call runs on its owner core, but its stream is open on
             // this connection until it ends there.
+            let ended = routes
+                .core
+                .hand_off(head, stream, &content_type, deadline, owner);
             let open = open();
             rt::spawn(async move {
                 ended.await;

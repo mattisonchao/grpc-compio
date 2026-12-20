@@ -29,6 +29,7 @@ use crate::codec::Chunk;
 use crate::request::ConnectInfo;
 use crate::rt;
 use crate::server::builder::{CallSource, Config, PeerCerts, Router, Routes, prepare, start_call};
+use crate::server::redirect::{Hinted, Placed, Routed};
 use crate::server::relay;
 use crate::server::shutdown::{Shutdown, Watch};
 use crate::server::{Listener, ListenerOptions};
@@ -73,6 +74,7 @@ impl Router {
     ) -> Result<(), Error> {
         let quic = quic_config(&self.config)?;
         let mut routes = self.routes;
+        routes.core.check();
         routes.observer.serve(socket.local_addr().ok());
         routes.authz.serve();
         let routes = Rc::new(routes);
@@ -133,7 +135,7 @@ impl Router {
         // h2 responses point clients at HTTP/3 on this port, for a day.
         let port = socket.local_addr()?.port();
         self.config.alt_svc = HeaderValue::from_str(&format!("h3=\":{port}\"; ma=86400")).ok();
-        let (routes, config, _port) = self.ready(&listener);
+        let (routes, config) = self.ready(&listener);
         let stop = Shutdown::default();
         let fired = |watch: Watch| async move {
             let _ = watch.until(std::future::pending::<()>()).await;
@@ -445,20 +447,32 @@ async fn start_request(
     {
         return;
     }
-    // A call whose key another core owns goes there. Its h3 stream isn't
-    // `Send`, so this core keeps it and relays it to the owner's stream.
-    if let Some(owner) = shared.routes.core.owner_elsewhere(&mut head) {
-        let (relayed, end) = relay::pair();
-        let routes = &shared.routes;
-        let _ended = routes
-            .core
-            .hand_off(head, relayed, &content_type, deadline, owner);
-        relay::run(end, stream).await;
-        return;
-    }
+    // Core routing: a call whose key another core owns goes there. Its h3
+    // stream isn't `Send`, so this core keeps it and relays it to the
+    // owner's stream.
+    let routes = &shared.routes;
+    let placed = match routes.core.route(&mut head, None) {
+        Routed::Placed(placed) => placed,
+        Routed::Reject(status) => {
+            routes.core.reject(&mut stream, &content_type, &status);
+            return;
+        }
+        Routed::Resolve(resolve) => routes.core.resolve(resolve, deadline).await,
+    };
+    let hint = match placed {
+        Placed::Run { hint } => hint,
+        Placed::Move(owner) => {
+            let (relayed, end) = relay::pair();
+            let _ended = routes
+                .core
+                .hand_off(head, relayed, &content_type, deadline, owner);
+            relay::run(end, stream).await;
+            return;
+        }
+    };
     start_call(
         head,
-        stream,
+        Hinted::new(stream, hint),
         content_type,
         deadline,
         &shared.routes,
