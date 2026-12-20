@@ -43,7 +43,7 @@ What CI runs on each push to main (pull requests run Linux x86_64 only). `just p
 |---|---|---|
 | Linux x86_64 | `ubuntu-latest` | every feature; compio's polling driver alone; the MSRV; the simulator (64 and 1,024 seeds per test, 10,000 nightly) |
 | Linux arm64 | `ubuntu-24.04-arm` | every feature; the simulator (64 seeds per test) |
-| macOS arm64 | `macos-latest` | the default features (client, server, prost): lint, docs and tests. TLS, compression and HTTP/3 build there but CI doesn't test them |
+| macOS arm64 | `macos-latest` | every feature |
 | Windows | — | not supported yet: serving on every core relies on `SO_REUSEPORT`, and `unix:` targets are Unix-only |
 
 Linux only:

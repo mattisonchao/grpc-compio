@@ -91,11 +91,10 @@ jobs:
       - run: just doc
       - run: just test-default
       # TLS, mutual TLS, compression and HTTP/3 have suites of their own
-      # behind features.
+      # behind features. On macOS too: HTTP/3 has code of its own there
+      # (server/http3/udp.rs).
       - run: just lint
-        if: runner.os == 'Linux'
       - run: just test
-        if: runner.os == 'Linux'
 
   features:
     name: client only, server only
