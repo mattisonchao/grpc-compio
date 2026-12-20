@@ -34,13 +34,12 @@
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-use std::fmt;
-
 #[cfg(feature = "client")]
 pub mod client;
 pub mod pb;
 #[cfg(feature = "server")]
 pub mod server;
+mod status;
 
 #[cfg(feature = "client")]
 pub use pb::health_client::HealthClient;
@@ -49,41 +48,4 @@ pub use pb::health_server::{Health, HealthServer};
 #[cfg(feature = "server")]
 pub use server::{HealthReporter, HealthService, health_reporter};
 
-use pb::health_check_response::ServingStatus as Wire;
-
-/// The health a [`HealthReporter`] can give a service.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub enum ServingStatus {
-    /// Nothing is known about the service's health yet.
-    Unknown,
-    /// The service is healthy and accepting calls.
-    Serving,
-    /// The service should not be sent calls.
-    NotServing,
-}
-
-impl ServingStatus {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Unknown => "Unknown",
-            Self::Serving => "Serving",
-            Self::NotServing => "NotServing",
-        }
-    }
-}
-
-impl fmt::Display for ServingStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-impl From<ServingStatus> for Wire {
-    fn from(status: ServingStatus) -> Wire {
-        match status {
-            ServingStatus::Unknown => Wire::Unknown,
-            ServingStatus::Serving => Wire::Serving,
-            ServingStatus::NotServing => Wire::NotServing,
-        }
-    }
-}
+pub use self::status::ServingStatus;
