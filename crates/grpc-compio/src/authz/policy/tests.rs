@@ -184,8 +184,8 @@ fn fields_must_have_their_types() {
 fn unknown_fields_make_the_policy_invalid() {
     let cases = [
         (
-            r#"{"name": "n", "allow_rules": [], "audit_logging_options": {}}"#,
-            "the policy has an unknown field \"audit_logging_options\"",
+            r#"{"name": "n", "allow_rules": [], "audit_options": {}}"#,
+            "the policy has an unknown field \"audit_options\"",
         ),
         (
             r#"{"name": "n", "allow_rules": [{"name": "r", "action": "x"}]}"#,
@@ -624,4 +624,84 @@ fn the_example_policy_of_the_grfc() {
         &Peer::Plaintext
     ));
     assert!(!allowed(&p, "/pkg.service/dev/path/Get", &none, &user));
+}
+
+/// gRFC A59: audit logging options are checked, and only optional loggers
+/// (which grpc-compio, having none, ignores) are accepted.
+#[test]
+fn audit_logging_options() {
+    let with = |options: &str| {
+        format!(
+            r#"{{"name": "n", "allow_rules": [{{"name": "r"}}], "audit_logging_options": {options}}}"#
+        )
+    };
+    for options in [
+        "{}",
+        r#"{"audit_condition": "NONE"}"#,
+        r#"{"audit_condition": "ON_DENY"}"#,
+        r#"{"audit_condition": "ON_ALLOW"}"#,
+        r#"{"audit_condition": "ON_DENY_AND_ALLOW", "audit_loggers": []}"#,
+        r#"{"audit_loggers": [{"name": "stdout_logger", "is_optional": true}]}"#,
+        r#"{"audit_condition": "ON_DENY", "audit_loggers": [
+            {"name": "custom", "config": {"level": 3}, "is_optional": true},
+            {"name": "stdout_logger", "config": {}, "is_optional": true}]}"#,
+    ] {
+        let parsed = policy(&with(options));
+        // No effect on decisions.
+        assert_eq!(
+            decide(&parsed, "/pkg.Svc/M", &HeaderMap::new(), &Peer::Plaintext),
+            Decision::Allow { rule: "r".into() },
+            "{options}"
+        );
+    }
+    let cases = [
+        (
+            r#"{"audit_loggers": [{"name": "stdout_logger"}]}"#,
+            "audit_loggers[0] asks for the audit logger \"stdout_logger\", which isn't supported \
+             (mark it \"is_optional\" to ignore it)",
+        ),
+        (
+            r#"{"audit_loggers": [{"name": "x", "is_optional": true}, {"name": "y", "is_optional": false}]}"#,
+            "audit_loggers[1] asks for the audit logger \"y\", which isn't supported \
+             (mark it \"is_optional\" to ignore it)",
+        ),
+        // An optional logger is still checked.
+        (
+            r#"{"audit_loggers": [{"name": "x", "config": [], "is_optional": true}]}"#,
+            "\"config\" of audit_loggers[0] must be an object",
+        ),
+        (
+            r#"{"audit_loggers": [{"config": {}, "is_optional": true}]}"#,
+            "\"name\" of audit_loggers[0] is missing",
+        ),
+        (
+            r#"{"audit_loggers": [{"name": "x", "is_optional": "yes"}]}"#,
+            "\"is_optional\" of audit_loggers[0] must be a boolean",
+        ),
+        (
+            r#"{"audit_loggers": [{"name": "x", "is_optional": true, "level": 1}]}"#,
+            "audit_loggers[0] has an unknown field \"level\"",
+        ),
+        (
+            r#"{"audit_condition": "ALWAYS"}"#,
+            "\"audit_condition\" of \"audit_logging_options\" is \"ALWAYS\", not one of \
+             NONE, ON_DENY, ON_ALLOW, ON_DENY_AND_ALLOW",
+        ),
+        (
+            r#"{"audit_condition": 1}"#,
+            "\"audit_condition\" of \"audit_logging_options\" must be a string",
+        ),
+        (
+            r#"{"audit_loggers": {}}"#,
+            "\"audit_loggers\" of \"audit_logging_options\" must be an array",
+        ),
+        (
+            r#"{"condition": "NONE"}"#,
+            "\"audit_logging_options\" has an unknown field \"condition\"",
+        ),
+        ("[]", "\"audit_logging_options\" must be an object"),
+    ];
+    for (options, message) in cases {
+        assert_eq!(refused(&with(options)), message, "{options}");
+    }
 }
