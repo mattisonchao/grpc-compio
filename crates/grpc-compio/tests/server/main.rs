@@ -1,4 +1,4 @@
-//! Servers: unary and streaming handlers, trailers, connection scaling, serving per core, core-routing redirects, observers and interceptors.
+//! Servers: unary and streaming handlers, trailers, connection scaling, serving per core, core-routing redirects and CONNECT steering, observers and interceptors.
 //!
 //! One test binary per area: fewer binaries build and link faster. Each
 //! module was a test file of its own; they run on compio and on compio-sim
@@ -7,6 +7,9 @@
 mod authz;
 mod call_head;
 mod catch_all;
+#[cfg(feature = "tls")]
+#[path = "../certs/mod.rs"]
+mod certs;
 #[path = "../common/mod.rs"]
 mod common;
 mod connection_scaling;
@@ -24,6 +27,7 @@ mod redirect;
 mod restart;
 mod server_streaming;
 mod server_unary;
+mod steering;
 mod stream_verbs;
 mod tap;
 mod trailers;

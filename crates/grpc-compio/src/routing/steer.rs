@@ -12,13 +12,10 @@
 //! record) is served here, unchanged. A CONNECT to any other target is
 //! refused with [`REFUSED_REPLY`]: the server is never an open proxy.
 //!
-//! [`Steering`] is the sans-IO parser: the driver feeds it what it reads and
-//! acts on its [`Decision`]. Checking `K` against the core count, and the
+//! [`Steering`] is the sans-IO parser: the driver shows it what the
+//! connection has buffered ([`Steering::look`]) and acts on its
+//! [`Decision`]. Checking `K` against the core count, and the
 //! [`READ_DEADLINE`], are the driver's job.
-
-// Unused outside tests until the listener runs the parser; the listener
-// integration removes this.
-#![allow(dead_code)]
 
 use std::time::Duration;
 
@@ -73,7 +70,7 @@ pub(crate) enum Decision {
     },
 }
 
-/// The steering parser for one connection. Feed it with [`Steering::read`]
+/// The steering parser for one connection. Feed it with [`Steering::look`]
 /// until it returns something other than [`Decision::NeedMore`]; it is done
 /// after that.
 #[derive(Debug, Default)]
@@ -88,7 +85,8 @@ impl Steering {
 
     /// Takes the bytes just read from the connection. The decision depends
     /// only on all the bytes read so far, never on how they were split into
-    /// reads.
+    /// reads. The model [`look`](Self::look) is tested against.
+    #[cfg(test)]
     pub(crate) fn read(&mut self, bytes: &[u8]) -> Decision {
         self.head.extend_from_slice(bytes);
         let decision = decide(&self.head);
@@ -108,6 +106,56 @@ impl Steering {
                     reply: REFUSED_REPLY,
                     why,
                 }
+            }
+        }
+    }
+
+    /// Looks at the bytes the connection has buffered, and says how many of
+    /// them it takes, with its decision. The decisions are those of
+    /// [`read`](Self::read) given the same bytes, but nothing is copied on
+    /// the common path, a connection that isn't steered:
+    ///
+    /// - [`NeedMore`](Decision::NeedMore): it took all of `buffered`.
+    /// - [`Plain`](Decision::Plain): it took none of `buffered`, which stays
+    ///   in the connection's buffer; `bytes` holds what earlier looks took,
+    ///   to be served before it (empty when the first look decided).
+    /// - [`Steer`](Decision::Steer) and [`Refuse`](Decision::Refuse): it
+    ///   took all of `buffered`; what came after the head is in `rest`.
+    pub(crate) fn look(&mut self, buffered: &[u8]) -> (usize, Decision) {
+        let held = self.head.len();
+        let decided = if held == 0 {
+            decide(buffered)
+        } else {
+            self.head.extend_from_slice(buffered);
+            decide(&self.head)
+        };
+        let all = buffered.len();
+        match decided {
+            Decided::NeedMore => {
+                if held == 0 {
+                    self.head.extend_from_slice(buffered);
+                }
+                (all, Decision::NeedMore)
+            }
+            Decided::Plain => {
+                self.head.truncate(held);
+                let bytes = std::mem::take(&mut self.head).freeze();
+                (0, Decision::Plain { bytes })
+            }
+            Decided::Steer { core, head_len } => {
+                // The head ends in `buffered`: an earlier look would have
+                // decided otherwise.
+                let rest = match held {
+                    0 => Bytes::copy_from_slice(&buffered[head_len..]),
+                    _ => self.head.split_off(head_len).freeze(),
+                };
+                self.head.clear();
+                (all, Decision::Steer { core, rest })
+            }
+            Decided::Refuse(why) => {
+                self.head.clear();
+                let reply = REFUSED_REPLY;
+                (all, Decision::Refuse { reply, why })
             }
         }
     }
@@ -282,8 +330,70 @@ mod tests {
         }
     }
 
+    /// As [`feed`], through [`Steering::look`] over a buffered reader: what
+    /// a look doesn't take stays buffered, in front of the next chunk.
+    fn feed_look<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> Decision {
+        let mut steering = Steering::new();
+        let mut buffer = Vec::new();
+        let mut decision = Decision::NeedMore;
+        for chunk in chunks {
+            buffer.extend_from_slice(chunk);
+            if decision == Decision::NeedMore {
+                let (taken, decided) = steering.look(&buffer);
+                assert!(taken <= buffer.len());
+                if matches!(decided, Decision::Plain { .. }) {
+                    assert_eq!(taken, 0, "a plain connection's bytes stay buffered");
+                } else {
+                    assert_eq!(taken, buffer.len(), "everything else is taken whole");
+                }
+                buffer.drain(..taken);
+                decision = decided;
+            }
+        }
+        let join = |bytes: &Bytes| Bytes::from([bytes.as_ref(), &buffer].concat());
+        match decision {
+            Decision::Plain { bytes } => Decision::Plain {
+                bytes: join(&bytes),
+            },
+            Decision::Steer { core, rest } => Decision::Steer {
+                core,
+                rest: join(&rest),
+            },
+            other => other,
+        }
+    }
+
     fn whole(input: &[u8]) -> Decision {
-        feed([input])
+        let decision = feed([input]);
+        assert_eq!(feed_look([input]), decision, "looked at once: {input:?}");
+        assert_eq!(
+            feed_look(input.chunks(1)),
+            decision,
+            "looked at byte by byte: {input:?}"
+        );
+        decision
+    }
+
+    #[test]
+    fn a_plain_first_look_takes_and_copies_nothing() {
+        for first in [
+            &b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"[..],
+            b"\x16\x03\x01\x02\x00",
+        ] {
+            let mut steering = Steering::new();
+            let (taken, decision) = steering.look(first);
+            assert_eq!(taken, 0);
+            assert_eq!(
+                decision,
+                Decision::Plain {
+                    bytes: Bytes::new()
+                }
+            );
+        }
+        // A prefix of CONNECT that turns out plain gives back what it took.
+        let mut steering = Steering::new();
+        assert_eq!(steering.look(b"CON"), (3, Decision::NeedMore));
+        assert_eq!(steering.look(b"X"), (0, plain(b"CON")));
     }
 
     fn byte_by_byte(input: &[u8]) -> Decision {

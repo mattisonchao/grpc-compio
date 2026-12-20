@@ -31,24 +31,24 @@ use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Code, Request, Response, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
-struct Msg {
+pub(super) struct Msg {
     /// Who answered: `core/thread`.
     #[prost(string, tag = "1")]
-    text: String,
+    pub(super) text: String,
     #[prost(int64, tag = "2")]
-    value: i64,
+    pub(super) value: i64,
     #[prost(bytes = "vec", tag = "3")]
     pad: Vec<u8>,
 }
 
-fn msg(value: i64) -> Msg {
+pub(super) fn msg(value: i64) -> Msg {
     Msg {
         value,
         ..Msg::default()
     }
 }
 
-type Codec = ProstCodec<Msg, Msg>;
+pub(super) type Codec = ProstCodec<Msg, Msg>;
 
 /// The test service, built on each core; every answer names that core.
 struct Shard {
@@ -244,9 +244,9 @@ type Runner = std::thread::JoinHandle<()>;
 type Runner = rt::JoinHandle<()>;
 
 /// `n` cores, each serving on its own address with its own placement.
-struct Cluster {
+pub(super) struct Cluster {
     n: u32,
-    addrs: Vec<SocketAddr>,
+    pub(super) addrs: Vec<SocketAddr>,
     log: Log,
     stops: Vec<Arc<Stop>>,
     runners: Vec<Option<Runner>>,
@@ -298,8 +298,13 @@ impl Cluster {
         }
     }
 
+    /// A cluster with the default router: no `route_by`.
+    pub(super) async fn start_unrouted(n: u32) -> Self {
+        Cluster::start(n, Routing::None, plain).await
+    }
+
     /// A cluster routing by hash.
-    async fn hashed(n: u32, configure: fn(Server) -> Server) -> Self {
+    pub(super) async fn hashed(n: u32, configure: fn(Server) -> Server) -> Self {
         Cluster::start(n, Routing::Hash, configure).await
     }
 
@@ -336,7 +341,7 @@ impl Cluster {
     }
 
     /// Stops core `core`'s server and waits for it.
-    async fn stop_core(&mut self, core: u32) {
+    pub(super) async fn stop_core(&mut self, core: u32) {
         self.stops[core as usize].fire();
         let runner = self.runners[core as usize].take().unwrap();
         #[cfg(not(compio_sim))]
@@ -351,7 +356,7 @@ impl Cluster {
         runner.await.unwrap();
     }
 
-    async fn stop(mut self) {
+    pub(super) async fn stop(mut self) {
         for core in 0..self.n {
             if self.runners[core as usize].is_some() {
                 self.stop_core(core).await;
@@ -392,11 +397,11 @@ async fn serve_core(
         .unwrap();
 }
 
-fn plain(server: Server) -> Server {
+pub(super) fn plain(server: Server) -> Server {
     server
 }
 
-fn keyed<T>(message: T, key: u64) -> Request<T> {
+pub(super) fn keyed<T>(message: T, key: u64) -> Request<T> {
     let mut req = Request::new(message);
     req.metadata_mut()
         .insert("shard-id", key.to_string().parse().unwrap());
@@ -405,7 +410,7 @@ fn keyed<T>(message: T, key: u64) -> Request<T> {
 
 /// Checks a `core/thread` answer came from `core`, on its own thread on
 /// compio.
-fn assert_from(text: &str, core: u32) {
+pub(super) fn assert_from(text: &str, core: u32) {
     let (answered, thread) = text.split_once('/').unwrap();
     assert_eq!(answered, core.to_string(), "answered by {text}");
     if cfg!(not(compio_sim)) {
@@ -414,7 +419,7 @@ fn assert_from(text: &str, core: u32) {
 }
 
 /// The owner core a response names, if any.
-fn hint(metadata: &MetadataMap) -> Option<u32> {
+pub(super) fn hint(metadata: &MetadataMap) -> Option<u32> {
     let value = metadata.get("compio-owner-core")?;
     Some(value.to_str().unwrap().parse().unwrap())
 }

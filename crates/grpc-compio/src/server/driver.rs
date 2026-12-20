@@ -18,6 +18,7 @@ use tracing::Instrument;
 
 use super::builder::{CallSource, Config, PeerCerts, Routes, prepare, refuse_call, start_call};
 use super::commands::{CommandSender, Commands};
+use super::conn::Conn;
 #[cfg(feature = "tls")]
 use super::gate::TlsChoice;
 use super::gate::{Admission, CallFilter, DrainInner, IncomingCall, IncomingConnection};
@@ -31,12 +32,13 @@ use super::owner::core::{self as core, ConnId, CoreState};
 use super::owner::queue::{CallQueue, Offer};
 use super::ping_watch::PingWatch;
 use super::shutdown::{Shutdown, Watch};
+use super::steering::{self, Steered};
 use super::stream::ServerStream;
 use crate::channelz::{Security, SocketNode};
 use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
-use crate::routing::CoreId;
+use crate::routing::{Core, CoreId};
 use crate::server::redirect::{Arrival, Hinted, Moving, Parcel, Placed, Routed};
 use crate::service::OverloadEvent;
 use crate::transport::Error;
@@ -54,6 +56,8 @@ enum CoreCommand {
     Ended(ConnId),
     /// Another core handed over a call.
     Handed(Parcel),
+    /// Another core accepted a connection steered to this one.
+    Steered(Accepted),
 }
 
 /// Serves the connections `listener` accepts until `signal` completes and
@@ -72,6 +76,13 @@ pub(super) async fn run_core(
             .core
             .serve(move |parcel| sender.send(CoreCommand::Handed(parcel)))
     };
+    // Takes the connections other cores steer to this one.
+    let _steered = routes.core.steering().map(|core| {
+        let sender = commands.sender();
+        steering::serve(core, move |accepted| {
+            sender.send(CoreCommand::Steered(accepted));
+        })
+    });
     let mut state = CoreState::new().with_max_connections(config.max_connections);
     // Tells every connection to GOAWAY.
     let goaway = Shutdown::default();
@@ -86,6 +97,33 @@ pub(super) async fn run_core(
     let mut failure: Option<io::Error> = None;
     // The listener's cleanup that has to wait, once it is closed.
     let mut closed = None;
+    // Serves a connection the core state machine registered as `id`.
+    let spawn = |accepted: Accepted, steered: Option<CoreId>, id: ConnId| {
+        let span = tracing::debug_span!(
+            "grpc.server.connection",
+            peer = accepted.info.remote.map(display),
+            local = accepted.info.local.map(display),
+        );
+        let task = connection_task(
+            accepted,
+            steered,
+            routes.clone(),
+            config.clone(),
+            goaway.watch(),
+            EndedGuard(id, commands.sender()),
+        );
+        rt::spawn(task.instrument(span)).detach();
+    };
+    let refuse = |accepted: &Accepted| {
+        tracing::debug!(
+            peer = accepted.info.remote.map(display),
+            "connection refused: the core serves its most connections",
+        );
+        let peer = accepted.info.remote;
+        routes
+            .observer
+            .overload(OverloadEvent::ConnectionRefused { peer });
+    };
 
     poll_fn(|cx| {
         // A handler's panic, with HandlerPanics::Propagate, ends serving here.
@@ -112,6 +150,12 @@ pub(super) async fn run_core(
                                 start_handed(parcel, &routes);
                             }
                         }
+                        CoreCommand::Steered(accepted) => {
+                            // Counted and served as if this core accepted it.
+                            let steered = routes.core.steering().map(Core::id);
+                            state.handle(core::Event::Accepted, now, &mut actions);
+                            serve_accepted(accepted, steered, &mut actions, &spawn, &refuse);
+                        }
                     }
                 }
             }
@@ -128,32 +172,7 @@ pub(super) async fn run_core(
                     }
                     Ok(Some(accepted)) => {
                         state.handle(core::Event::Accepted, now, &mut actions);
-                        if let Some(core::Action::Refuse) = actions.last() {
-                            actions.pop();
-                            // Dropping the stream closes it.
-                            tracing::debug!(
-                                peer = accepted.info.remote.map(display),
-                                "connection refused: the core serves its most connections",
-                            );
-                            let peer = accepted.info.remote;
-                            let event = OverloadEvent::ConnectionRefused { peer };
-                            routes.observer.overload(event);
-                        } else if let Some(core::Action::Spawn(id)) = actions.last().copied() {
-                            actions.pop();
-                            let span = tracing::debug_span!(
-                                "grpc.server.connection",
-                                peer = accepted.info.remote.map(display),
-                                local = accepted.info.local.map(display),
-                            );
-                            let task = connection_task(
-                                accepted,
-                                routes.clone(),
-                                config.clone(),
-                                goaway.watch(),
-                                EndedGuard(id, commands.sender()),
-                            );
-                            rt::spawn(task.instrument(span)).detach();
-                        }
+                        serve_accepted(accepted, None, &mut actions, &spawn, &refuse);
                     }
                     Err(error) => {
                         let temporary = is_temporary(&error);
@@ -232,6 +251,31 @@ impl Drop for EndedGuard {
     }
 }
 
+/// Carries out the core state machine's answer to a new connection, the
+/// last of `actions`: `spawn` it (with the core it is steered to, if any),
+/// `refuse` it, or drop it.
+fn serve_accepted(
+    accepted: Accepted,
+    steered: Option<CoreId>,
+    actions: &mut Vec<core::Action>,
+    spawn: &impl Fn(Accepted, Option<CoreId>, ConnId),
+    refuse: &impl Fn(&Accepted),
+) {
+    match actions.last().copied() {
+        Some(core::Action::Refuse) => {
+            actions.pop();
+            // Dropping the stream closes it.
+            refuse(&accepted);
+        }
+        Some(core::Action::Spawn(id)) => {
+            actions.pop();
+            spawn(accepted, steered, id);
+        }
+        // Rejected (the server is shutting down): dropping it closes it.
+        _ => {}
+    }
+}
+
 /// One accept on `listener`, owning its handle so the driver can close the
 /// listener while the future is pinned.
 fn accept_on(
@@ -302,25 +346,40 @@ fn run_handed(call: Moving, hint: Option<CoreId>, routes: &Rc<Routes>) {
 struct PerConnection {
     filter: Option<Rc<dyn CallFilter>>,
     drain: Option<Rc<DrainInner>>,
+    /// The core the connection is steered to (`CONNECT core-K`), if any.
+    steered: Option<CoreId>,
 }
 
-/// The task of one accepted connection: TLS when configured, then HTTP/2.
-/// `ended` tells the core when the task is over.
+/// The task of one accepted connection: CONNECT steering when the server
+/// routes calls, then TLS when configured, then HTTP/2. `steered`: another
+/// core already steered it here. `ended` tells the core when the task is
+/// over.
 async fn connection_task(
     accepted: Accepted,
+    steered: Option<CoreId>,
     routes: Rc<Routes>,
     config: Rc<Config>,
     goaway: Watch,
     ended: EndedGuard,
 ) {
     let _ended = ended;
-    tracing::debug!("connection accepted");
+    tracing::debug!(steered = steered.map(display), "connection accepted");
     let is_local = accepted.is_local();
     let Accepted {
         conn: stream,
         mut info,
-        ..
+        custom,
     } = accepted;
+    // Only TCP connections the server accepted itself are steered.
+    let (stream, steered) = match (stream, routes.core.steering()) {
+        (Conn::Tcp(tcp), Some(core)) if steered.is_none() && !custom => {
+            match steering::steer(tcp, core, &goaway).await {
+                Steered::Here(stream, steered) => (stream, steered),
+                Steered::Gone => return,
+            }
+        }
+        (stream, _) => (stream, steered),
+    };
     if config.local_only {
         if !is_local {
             tracing::debug!(remote = ?info.remote, "refused: local credentials need a local peer");
@@ -339,6 +398,7 @@ async fn connection_task(
     let conn = PerConnection {
         filter: admission.filter,
         drain: admission.drain,
+        steered,
     };
     #[cfg(feature = "tls")]
     let tls = match admission.tls {
@@ -554,7 +614,7 @@ async fn run_h2<I>(
         socket: socket.as_ref(),
         filter: conn.filter.as_deref(),
         header_limit: &client_header_limit,
-        steered: None,
+        steered: conn.steered,
     };
 
     let keepalive = limits.keepalive.is_some();
@@ -834,8 +894,7 @@ struct Peer<'a> {
     /// The `SETTINGS_MAX_HEADER_LIST_SIZE` the client announced.
     header_limit: &'a Cell<Option<u32>>,
     /// The core the connection is steered to (`CONNECT core-K`), if any:
-    /// calls whose key that core owns need no owner-core hint. Always
-    /// `None` until steering is served.
+    /// calls whose key that core owns need no owner-core hint.
     steered: Option<CoreId>,
 }
 

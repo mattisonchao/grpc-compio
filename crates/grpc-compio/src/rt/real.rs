@@ -8,6 +8,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
 
+use bytes::{Buf, Bytes};
 use compio_io::compat::AsyncStream;
 use futures_io::{AsyncBufRead, AsyncWrite as _};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -226,6 +227,9 @@ pub struct TcpStream {
     stream: Pin<Box<AsyncStream<compio::net::TcpStream>>>,
     local: SocketAddr,
     peer: SocketAddr,
+    /// Bytes read from the socket before it got here (on another core),
+    /// served before the socket's own.
+    replay: Bytes,
 }
 
 impl TcpStream {
@@ -241,6 +245,7 @@ impl TcpStream {
             stream: Box::pin(AsyncStream::new(socket)),
             local,
             peer,
+            replay: Bytes::new(),
         })
     }
 
@@ -256,6 +261,7 @@ impl TcpStream {
             stream: Box::pin(AsyncStream::new(socket)),
             local,
             peer,
+            replay: Bytes::new(),
         })
     }
 
@@ -289,6 +295,66 @@ impl TcpStream {
     pub fn peer_addr(&self) -> SocketAddr {
         self.peer
     }
+
+    /// Looks at the bytes ready to be read, reading once if none are
+    /// buffered: `look` gets them and says how many it takes, and only
+    /// those are consumed; the rest are read as usual later. An empty slice
+    /// means the peer closed its end.
+    ///
+    /// The bytes are compio's read buffer itself: nothing is copied.
+    #[cfg(feature = "server")]
+    pub(crate) fn poll_look<T>(
+        &mut self,
+        cx: &mut Context<'_>,
+        look: impl FnOnce(&[u8]) -> (usize, T),
+    ) -> Poll<io::Result<T>> {
+        if !self.replay.is_empty() {
+            let (taken, out) = look(&self.replay);
+            self.replay.advance(taken);
+            return Poll::Ready(Ok(out));
+        }
+        let buffered = ready!(self.stream.as_mut().poll_fill_buf(cx))?;
+        let (taken, out) = look(buffered);
+        self.stream.as_mut().consume(taken);
+        Poll::Ready(Ok(out))
+    }
+
+    /// Serves `bytes`, read from this socket before it got here, before
+    /// anything the socket delivers, and before any bytes put back earlier.
+    #[cfg(feature = "server")]
+    pub(crate) fn unread(&mut self, bytes: Bytes) {
+        self.replay = match (bytes.is_empty(), self.replay.is_empty()) {
+            (true, _) => return,
+            (false, true) => bytes,
+            (false, false) => [bytes.as_ref(), self.replay.as_ref()].concat().into(),
+        };
+    }
+
+    /// Takes the socket out of compio, to move it to another core.
+    ///
+    /// The caller must have consumed every byte it looked at, and have no
+    /// read or write in flight: its last look consumed everything, and its
+    /// last write was flushed. Bytes still in compio's buffers would be
+    /// lost.
+    ///
+    /// Dropping the compio stream drops its buffers and both of its halves;
+    /// [`SharedFd::take`](compio::driver::SharedFd::take) then waits until
+    /// no submitted operation holds the descriptor, so nothing compio
+    /// started can touch the socket once it is out.
+    #[cfg(all(feature = "server", not(compio_sim)))]
+    pub(crate) async fn into_std(self) -> io::Result<std::net::TcpStream> {
+        use compio::driver::ToSharedFd;
+        if !self.replay.is_empty() {
+            return Err(io::Error::other("the stream has bytes put back"));
+        }
+        let fd = self.stream.get_ref().0.to_shared_fd();
+        drop(self.stream);
+        let socket = fd
+            .take()
+            .await
+            .ok_or_else(|| io::Error::other("the socket is being taken already"))?;
+        Ok(std::net::TcpStream::from(socket))
+    }
 }
 
 impl AsyncRead for TcpStream {
@@ -297,6 +363,12 @@ impl AsyncRead for TcpStream {
         cx: &mut Context<'_>,
         out: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        if !self.replay.is_empty() {
+            let n = self.replay.len().min(out.remaining());
+            out.put_slice(&self.replay[..n]);
+            self.replay.advance(n);
+            return Poll::Ready(Ok(()));
+        }
         let buffered = ready!(self.stream.as_mut().poll_fill_buf(cx))?;
         // Empty means end of stream, which an unchanged `out` reports.
         let n = buffered.len().min(out.remaining());

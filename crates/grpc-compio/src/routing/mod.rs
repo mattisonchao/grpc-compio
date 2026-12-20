@@ -25,7 +25,8 @@ mod cores;
 mod group;
 mod placement;
 mod route;
-mod steer;
+#[cfg(feature = "server")]
+pub(crate) mod steer;
 
 #[cfg(feature = "server")]
 pub use self::cores::Core;

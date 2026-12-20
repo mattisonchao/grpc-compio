@@ -209,6 +209,13 @@ impl CoreRouting {
         }
     }
 
+    /// The core this server serves as, when it steers connections with
+    /// `CONNECT core-K`: only with [`set_route`](Self::set_route), so a
+    /// server with the default router never parses CONNECT.
+    pub(crate) fn steering(&self) -> Option<&Core> {
+        self.route.as_ref().and(self.core.as_ref())
+    }
+
     /// Checks the settings before serving.
     ///
     /// # Panics

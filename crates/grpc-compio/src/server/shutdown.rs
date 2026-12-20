@@ -117,7 +117,6 @@ impl Watch {
     }
 
     /// Runs `future` to its end, or `None` if the shutdown fires first.
-    #[cfg_attr(not(feature = "tls"), allow(dead_code))]
     pub(crate) async fn until<F: Future>(&self, future: F) -> Option<F::Output> {
         let mut future = pin!(future);
         poll_fn(|cx| {

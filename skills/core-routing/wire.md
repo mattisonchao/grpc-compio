@@ -69,8 +69,9 @@ X-Core-Id: <core actually serving>\r\n
 Then the connection is ordinary gRPC: TLS (if used) and HTTP/2 start right after the blank line, served on the core in `X-Core-Id`.
 
 - **K out of range** (K is not below the server's core count): still `200`. The connection is served on the core that accepted it, and `X-Core-Id` says which. Calls work through the hop.
+- **A `200` connection may still be closed** before HTTP/2 starts, for example when core K is at its connection limit or shutting down. Treat it like a failed dial.
 - **Any other target** (`CONNECT example.com:443`, a malformed request, another HTTP version): `HTTP/1.1 400 Bad Request` and the server closes the connection. The server is never an open proxy.
-- **Limits:** the request head, including its final `\r\n\r\n`, must be at most 1 KiB, and must arrive within 5 seconds. Otherwise the server closes the connection.
+- **Limits:** the request head, including its final `\r\n\r\n`, must be at most 1 KiB, and must arrive within 5 seconds. Otherwise the server closes the connection. A connection that sends nothing at all for 5 seconds is closed too: the server can't tell it from a CONNECT that hasn't started.
 - **Not CONNECT:** a connection whose bytes don't start with `CONNECT ` (an HTTP/2 preface, a TLS ClientHello, anything else) is served unchanged. Method names are case-sensitive: `connect ` is not a steering request.
 
 Client rules:

@@ -38,6 +38,7 @@ mod requests;
 mod responses;
 mod service_call;
 mod shutdown;
+mod steering;
 pub(crate) mod stream;
 #[cfg(unix)]
 mod unix;
