@@ -2,33 +2,58 @@
 
 use super::*;
 
-/// Echoes the request; `Slow` first sleeps 200 ms, leaving what arrived
-/// buffered.
-fn slow_echo() -> common::script::Script {
-    script(|mut call: Call| async move {
-        if call.path().ends_with("/Slow") {
-            rt::sleep(200 * MS).await;
-        }
-        match call.requests.message().await {
-            Ok(Some(message)) => {
-                let _ = call.responses.send_message(message).await;
-                Status::ok("")
+/// Opened by the test: until then, `Slow` calls take nothing.
+type Gate = Rc<Cell<bool>>;
+
+/// Echoes the request; `Slow` first waits for `gate` to open (for at most
+/// 10 s), leaving what arrived buffered however slow the machine.
+fn slow_echo(gate: Gate) -> common::script::Script {
+    script(move |mut call: Call| {
+        let gate = gate.clone();
+        async move {
+            if call.path().ends_with("/Slow") {
+                let give_up = rt::now() + Duration::from_secs(10);
+                while !gate.get() && rt::now() < give_up {
+                    rt::sleep(MS).await;
+                }
             }
-            Ok(None) => Status::ok(""),
-            Err(status) => status,
+            match call.requests.message().await {
+                Ok(Some(message)) => {
+                    let _ = call.responses.send_message(message).await;
+                    Status::ok("")
+                }
+                Ok(None) => Status::ok(""),
+                Err(status) => status,
+            }
         }
     })
 }
 
 /// A server on `max` bytes of memory budget whose observer keeps what
-/// overload protection did.
-async fn on_budget(max: usize) -> (common::Running, Events) {
+/// overload protection did, and the gate of its `Slow` calls.
+async fn on_budget(max: usize) -> (common::Running, Events, Gate) {
     let events = Events::default();
+    let gate = Gate::default();
     let shed = LoadShed::new()
         .max_buffered_bytes(max)
         .retry_pushback(Duration::from_millis(100));
     let server = Server::builder().observer(events.clone()).load_shed(shed);
-    (common::start(slow_echo(), server).await, events)
+    let server = common::start(slow_echo(gate.clone()), server).await;
+    (server, events, gate)
+}
+
+/// Calls `Echo` on `h2` until the answer is `code`, for at most 10 s: the
+/// server's state, not a timed window, decides when.
+async fn echo_until(h2: &mut h2::client::SendRequest<Bytes>, code: Code) -> common::Answer {
+    let give_up = rt::now() + Duration::from_secs(10);
+    loop {
+        let answer = call(h2, request(&path("Echo"), &[]), framed(b"b")).await;
+        if answer.code() == code {
+            return answer;
+        }
+        assert!(rt::now() < give_up, "no {code:?} within 10 s");
+        rt::sleep(MS).await;
+    }
 }
 
 /// Each overload event is a memory-budget one.
@@ -46,16 +71,15 @@ fn all_over_budget(events: &Events) -> usize {
 #[test]
 fn a_core_holding_its_memory_budget_sheds_new_calls_until_handlers_take_it() {
     rt::test(|| async {
-        let (server, events) = on_budget(100).await;
+        let (server, events, gate) = on_budget(100).await;
         let one = connect(server.addr).await;
         let mut two = connect(server.addr).await;
-        // 5 + 95 bytes, the whole budget, held while its handler sleeps.
+        // 5 + 95 bytes, the whole budget, held while its handler waits.
         let (a, mut tx) = open(&one, request(&path("Slow"), &[])).await;
         tx.send_data(framed(&[7; 95]), true).unwrap();
-        rt::sleep(20 * MS).await;
 
-        let b = call(&mut two, request(&path("Echo"), &[]), framed(b"b")).await;
-        assert_eq!(b.code(), Code::ResourceExhausted);
+        // Shed once A's bytes have arrived (earlier calls fit and pass).
+        let b = echo_until(&mut two, Code::ResourceExhausted).await;
         assert!(
             b.status().message().contains("memory budget"),
             "{}",
@@ -65,6 +89,7 @@ fn a_core_holding_its_memory_budget_sheds_new_calls_until_handlers_take_it() {
         assert_eq!(b.grpc()["grpc-retry-pushback-ms"], "100");
 
         // A's handler takes its message: the core has room again.
+        gate.set(true);
         let a = read_answer(a).await;
         assert_eq!(a.code(), Code::Ok);
         assert_eq!(a.messages(), [Bytes::from(vec![7; 95])]);
@@ -78,7 +103,7 @@ fn a_core_holding_its_memory_budget_sheds_new_calls_until_handlers_take_it() {
 #[test]
 fn a_message_that_does_not_fit_fails_its_call_and_frees_its_bytes() {
     rt::test(|| async {
-        let (server, events) = on_budget(1000).await;
+        let (server, events, _gate) = on_budget(1000).await;
         let h2 = connect(server.addr).await;
         // Announces 2000 bytes, of which 100 arrive: the call fails before
         // the rest does.
@@ -113,21 +138,20 @@ fn a_message_that_does_not_fit_fails_its_call_and_frees_its_bytes() {
 #[test]
 fn a_reset_call_frees_its_bytes() {
     rt::test(|| async {
-        let (server, events) = on_budget(100).await;
+        let (server, events, gate) = on_budget(100).await;
         let one = connect(server.addr).await;
         let mut two = connect(server.addr).await;
         let (_a, mut tx) = open(&one, request(&path("Slow"), &[])).await;
         tx.send_data(framed(&[7; 95]), false).unwrap();
-        rt::sleep(20 * MS).await;
-        let b = call(&mut two, request(&path("Echo"), &[]), framed(b"b")).await;
-        assert_eq!(b.code(), Code::ResourceExhausted);
+        echo_until(&mut two, Code::ResourceExhausted).await;
 
-        // The client gives up on A while its handler still sleeps.
+        // The client gives up on A while its handler still waits: the gate
+        // stays shut, so only the reset can give the bytes back. Calls made
+        // before the server has seen it are shed, as B was.
         tx.send_reset(h2::Reason::CANCEL);
-        rt::sleep(20 * MS).await;
-        let c = call(&mut two, request(&path("Echo"), &[]), framed(b"c")).await;
-        assert_eq!(c.code(), Code::Ok);
-        assert_eq!(all_over_budget(&events), 1);
+        echo_until(&mut two, Code::Ok).await;
+        assert!(all_over_budget(&events) >= 1);
+        gate.set(true);
         server.shutdown().await;
     });
 }

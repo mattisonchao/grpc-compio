@@ -2,16 +2,31 @@
 
 use super::*;
 
+/// How many calls the observer saw queued.
+fn queued(events: &Events) -> usize {
+    let seen = events.0.borrow();
+    seen.iter()
+        .filter(|event| matches!(event, OverloadEvent::CallQueued { .. }))
+        .count()
+}
+
 #[test]
 fn calls_past_the_limit_wait_their_turn() {
     rt::test(|| async {
         let (service, started) = counted_echo();
-        let server = Server::builder().concurrency_limit_per_connection(1);
+        let events = Events::default();
+        let server = Server::builder()
+            .observer(events.clone())
+            .concurrency_limit_per_connection(1);
         let server = common::start(service, server).await;
         let h2 = connect(server.addr).await;
         let a = held(&h2).await;
         let b = held(&h2).await;
-        rt::sleep(50 * MS).await;
+        // A runs and B is queued, however slow the machine.
+        until("A runs and B is queued", || {
+            started.get() == 1 && queued(&events) == 1
+        })
+        .await;
         assert_eq!(started.get(), 1, "the second call waits");
 
         // Another connection has a limit of its own.
@@ -230,13 +245,18 @@ fn routed_calls_count_on_the_connection_they_arrived_on() {
         };
         let (zero, started_zero) = counted_echo();
         let (one, started_one) = counted_echo();
-        let limited = Server::builder().concurrency_limit_per_connection(1);
+        let events = Events::default();
+        let limited = Server::builder()
+            .observer(events.clone())
+            .concurrency_limit_per_connection(1);
         let core0 = common::start(zero, route(limited, 0)).await;
         let core1 = common::start(one, route(Server::builder(), 1)).await;
         let h2 = connect(core0.addr).await;
         let a = held(&h2).await;
         let b = held(&h2).await;
-        rt::sleep(50 * MS).await;
+        // A runs on core 1 and B waits on core 0's connection.
+        until("A runs on core 1", || started_one.get() == 1).await;
+        until("B queued on core 0", || queued(&events) == 1).await;
         assert_eq!((started_zero.get(), started_one.get()), (0, 1));
         assert_eq!(a.release(b"a").await.code(), Code::Ok);
         assert_eq!(b.release(b"b").await.code(), Code::Ok);
