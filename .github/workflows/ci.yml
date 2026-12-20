@@ -12,14 +12,15 @@ on:
   push:
     branches: [main, "release/**"]
 
-# A newer push to the same branch or pull request cancels the run in progress,
-# so only the newest commit on main runs the full matrix. A release still
-# finds a passing push run on its tagged commit: the release commit is the
-# last one pushed before the tag, so nothing newer cancels its run.
 # One run per ref. On pull requests a new push cancels the run in progress.
 # On main and release branches a run in progress always finishes, and only
-# the newest waiting push runs after it, so main gets a full result even
-# while pushes keep coming.
+# the newest waiting push runs after it (GitHub replaces an older waiting
+# run), so main gets a full result even while pushes keep coming.
+#
+# Releases: the release workflow needs a passing push run on the tagged
+# commit. A waiting run is replaced by any newer push, so push nothing to
+# the branch between the release commit and its tag until that commit's run
+# has started.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
