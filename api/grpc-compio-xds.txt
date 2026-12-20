@@ -203,6 +203,7 @@ impl grpc_compio_xds::client::XdsClientBuilder
 pub fn grpc_compio_xds::client::XdsClientBuilder::build(self) -> grpc_compio_xds::client::XdsClient
 pub fn grpc_compio_xds::client::XdsClientBuilder::does_not_exist_timeout(self, core::time::Duration) -> Self
 pub fn grpc_compio_xds::client::XdsClientBuilder::initial_reconnect_backoff(self, core::time::Duration) -> Self
+pub fn grpc_compio_xds::client::XdsClientBuilder::metrics_recorder(self, alloc::rcs::arc::Arc<dyn grpc_compio::metrics::MetricsRecorder>, impl core::convert::Into<alloc::string::String>) -> Self
 impl core::clone::Clone for grpc_compio_xds::client::XdsClientBuilder
 pub fn grpc_compio_xds::client::XdsClientBuilder::clone(&self) -> Self
 impl core::fmt::Debug for grpc_compio_xds::client::XdsClientBuilder

@@ -4,6 +4,7 @@ impl<S> grpc_compio_otel::OtelChannel<S>
 pub fn grpc_compio_otel::OtelChannel<S>::enable_metrics<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
 pub fn grpc_compio_otel::OtelChannel<S>::inner(&self) -> &S
 pub fn grpc_compio_otel::OtelChannel<S>::new(S, &opentelemetry::metrics::meter::Meter, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn grpc_compio_otel::OtelChannel<S>::optional_labels<'a>(self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
 pub fn grpc_compio_otel::OtelChannel<S>::record_all_methods(self, bool) -> Self
 pub fn grpc_compio_otel::OtelChannel<S>::target(&self) -> &str
 impl<S: core::clone::Clone> core::clone::Clone for grpc_compio_otel::OtelChannel<S>
@@ -12,6 +13,31 @@ impl<S: core::fmt::Debug> core::fmt::Debug for grpc_compio_otel::OtelChannel<S>
 pub fn grpc_compio_otel::OtelChannel<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for grpc_compio_otel::OtelChannel<S>
 pub async fn grpc_compio_otel::OtelChannel<S>::call(&self, &str, grpc_compio::request::Request<()>, usize) -> core::result::Result<grpc_compio::client::call::ClientStream, grpc_compio::status::Status>
+pub struct grpc_compio_otel::OtelMetrics
+impl grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetrics::builder() -> grpc_compio_otel::OtelMetricsBuilder
+pub fn grpc_compio_otel::OtelMetrics::is_enabled(&self, &str) -> bool
+impl core::clone::Clone for grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetrics::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetrics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl grpc_compio::metrics::MetricsRecorder for grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetrics::add_counter(&self, &grpc_compio::metrics::MetricDescriptor, u64, &[&str], &[&str])
+pub fn grpc_compio_otel::OtelMetrics::record_gauge(&self, &grpc_compio::metrics::MetricDescriptor, i64, &[&str], &[&str])
+pub fn grpc_compio_otel::OtelMetrics::record_histogram(&self, &grpc_compio::metrics::MetricDescriptor, f64, &[&str], &[&str])
+pub struct grpc_compio_otel::OtelMetricsBuilder
+impl grpc_compio_otel::OtelMetricsBuilder
+pub fn grpc_compio_otel::OtelMetricsBuilder::build(&self, &opentelemetry::metrics::meter::Meter) -> grpc_compio_otel::OtelMetrics
+pub fn grpc_compio_otel::OtelMetricsBuilder::disable_all_metrics(self) -> Self
+pub fn grpc_compio_otel::OtelMetricsBuilder::disable_metrics<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
+pub fn grpc_compio_otel::OtelMetricsBuilder::enable_metrics<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
+pub fn grpc_compio_otel::OtelMetricsBuilder::optional_labels<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
+impl core::clone::Clone for grpc_compio_otel::OtelMetricsBuilder
+pub fn grpc_compio_otel::OtelMetricsBuilder::clone(&self) -> Self
+impl core::default::Default for grpc_compio_otel::OtelMetricsBuilder
+pub fn grpc_compio_otel::OtelMetricsBuilder::default() -> Self
+impl core::fmt::Debug for grpc_compio_otel::OtelMetricsBuilder
+pub fn grpc_compio_otel::OtelMetricsBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio_otel::OtelObserver
 impl grpc_compio_otel::OtelObserver
 pub fn grpc_compio_otel::OtelObserver::new(&opentelemetry::metrics::meter::Meter) -> Self
