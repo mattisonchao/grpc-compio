@@ -11,7 +11,7 @@ Everything is in `grpc_compio::routing`.
 
 ## When to use it
 
-- **Use it** when state is split by a key that every call carries in its headers, and each part lives on one core in a plain `RefCell`: a store with a shard per core (Oxia keeps each shard on one core this way), a tenant per core, a session cache keyed by user.
+- **Use it** when state is split by a key that every call carries in its headers, and each part lives on one core in a plain `RefCell`: a store with a shard per core, a tenant per core, a session cache keyed by user.
 - **Don't** when the service is stateless, or its state is `Send + Sync` and shared by every core: the default already runs each call where it arrives, with no hop ([shared state](#shared-state-without-routing)).
 - **Don't** when the key is only in the message body: the router runs before the body is read. Put the key in a header.
 

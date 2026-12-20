@@ -1277,9 +1277,8 @@ fn close_resets_each_stream_then_sends_goaway() {
     });
 }
 
-/// Oxia's case over HTTP/3: shutting the channel down while a stream is
-/// open cancels the server's handler, and its graceful stop finishes
-/// promptly.
+/// Over HTTP/3: shutting the channel down while a stream is open cancels the
+/// server's handler, and its graceful stop finishes promptly.
 #[test]
 fn shutdown_lets_the_server_stop_gracefully() {
     rt::test(|| async {

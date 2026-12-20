@@ -358,9 +358,9 @@ fn close_resets_each_stream_then_sends_goaway() {
     });
 }
 
-/// Oxia's case: a client with an open bidi stream shuts its channel down
-/// while it keeps the stream; the server sees the call cancelled, and its
-/// graceful stop finishes promptly rather than waiting for the call.
+/// A client with an open bidi stream shuts its channel down while it keeps
+/// the stream; the server sees the call cancelled, and its graceful stop
+/// finishes promptly rather than waiting for the call.
 #[test]
 fn shutdown_lets_the_server_stop_gracefully() {
     rt::test(|| async {

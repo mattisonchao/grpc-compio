@@ -61,13 +61,10 @@ fn request(uri: &str) -> http::request::Builder {
 #[test]
 fn authority_and_path_with_query() {
     rt::test(|| async {
-        let req = request("http://oxia.example:6648/test.Head/Who?shard=7")
+        let req = request("http://example.com:6648/test.Head/Who?shard=7")
             .body(())
             .unwrap();
-        assert_eq!(
-            answer(req).await,
-            "oxia.example:6648 /test.Head/Who?shard=7"
-        );
+        assert_eq!(answer(req).await, "example.com:6648 /test.Head/Who?shard=7");
     });
 }
 

@@ -980,8 +980,8 @@ impl Router {
     /// }
     ///
     /// let router = Server::builder()
-    ///     .add_service_named("oxia.OxiaClient", Forwarder)
-    ///     .add_service_named("oxia.OxiaCoordination", Forwarder);
+    ///     .add_service_named("kv.KvClient", Forwarder)
+    ///     .add_service_named("kv.KvCoordination", Forwarder);
     /// ```
     pub fn add_service_named(mut self, name: &'static str, service: impl Service) -> Self {
         self.routes.services.insert(name, Rc::new(service));

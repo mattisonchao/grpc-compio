@@ -7,7 +7,7 @@ Written by `benches/run.sh` on 2026-12-19 06:34 UTC, commit `cb6db6b`.
 - Memory: 35.6 GiB
 - Rust: rustc 1.100.1 (20ddd0171 2026-11-25)
 - Load average when the run started: 32.31 33.17 36.01. Other work shared the machine
-  throughout (other cargo builds and an Oxia data server), so these numbers are noisier
+  throughout (other cargo builds and another server process), so these numbers are noisier
   than usual.
 - Load average when the run ended: 19.36 28.81 34.19
 - Server and client on the same machine over loopback, 4 cores each:

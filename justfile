@@ -246,7 +246,7 @@ advisories:
     cargo audit --deny warnings
 
 # Everything a change must pass before it lands.
-check: fmt-check module-files lint test features-check sim-lint sim-test doc
+check: fmt-check module-files no-downstream-names lint test features-check sim-lint sim-test doc
 
 # Build grpc-compio's interop client and server.
 interop-build:
@@ -332,11 +332,9 @@ release-check: check semver-check docs-rs interop publish-check
 doc-links:
     python3 scripts/doc-links.py
 
-# Clones Oxia into `dir` unless it is there; needs Go. `just canary-oxia
-# /tmp/oxia rust-test` runs one of its recipes (.github/workflows/oxia-canary.yml).
-# The Oxia canary: Oxia's Rust workspace built and tested against this checkout
-canary-oxia dir *recipes:
-    scripts/canary/oxia.sh {{dir}} {{recipes}}
+# Fail if a file names a downstream project (scripts/dev/downstream-names).
+no-downstream-names:
+    scripts/dev/no-downstream-names.sh
 
 # `just release-notes 0.9.0`: the milestone's closed issues and the commits since
 # the last tag, grouped by label; the entry's Highlights and Upgrading are kept.

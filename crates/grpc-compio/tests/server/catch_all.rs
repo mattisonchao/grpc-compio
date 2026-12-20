@@ -94,8 +94,8 @@ fn a_fallback_takes_every_call_no_service_does() {
         );
         // Any other service, and the fallback sees the whole path.
         assert_eq!(
-            say(addr, "/oxia.OxiaClient/Write").await.unwrap(),
-            "fallback /oxia.OxiaClient/Write"
+            say(addr, "/kv.KvClient/Write").await.unwrap(),
+            "fallback /kv.KvClient/Write"
         );
         assert_eq!(
             say(addr, "/pkg.Known.Not/Get").await.unwrap(),
@@ -128,28 +128,25 @@ fn services_added_by_name() {
     rt::test(|| async {
         let (addr, stop) = serve(
             Server::builder()
-                .add_service_named("oxia.OxiaClient", Says("client"))
-                .add_service_named("oxia.OxiaCoordination", Says("coordination"))
+                .add_service_named("kv.KvClient", Says("client"))
+                .add_service_named("kv.KvCoordination", Says("coordination"))
                 // A later service with the same name replaces it.
-                .add_service_named("oxia.Old", Says("first"))
-                .add_service_named("oxia.Old", Says("second")),
+                .add_service_named("kv.Old", Says("first"))
+                .add_service_named("kv.Old", Says("second")),
         )
         .await;
         assert_eq!(
-            say(addr, "/oxia.OxiaClient/Read").await.unwrap(),
-            "client /oxia.OxiaClient/Read"
+            say(addr, "/kv.KvClient/Read").await.unwrap(),
+            "client /kv.KvClient/Read"
         );
         assert_eq!(
-            say(addr, "/oxia.OxiaCoordination/Watch").await.unwrap(),
-            "coordination /oxia.OxiaCoordination/Watch"
+            say(addr, "/kv.KvCoordination/Watch").await.unwrap(),
+            "coordination /kv.KvCoordination/Watch"
         );
-        assert_eq!(
-            say(addr, "/oxia.Old/X").await.unwrap(),
-            "second /oxia.Old/X"
-        );
+        assert_eq!(say(addr, "/kv.Old/X").await.unwrap(), "second /kv.Old/X");
         // No fallback: an unknown service is still UNIMPLEMENTED.
         assert_eq!(
-            say(addr, "/oxia.Missing/X").await.unwrap_err(),
+            say(addr, "/kv.Missing/X").await.unwrap_err(),
             Code::Unimplemented
         );
         stop.fire();

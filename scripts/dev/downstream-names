@@ -1,0 +1,6 @@
+# The downstream projects grpc-compio must stay independent of: their names
+# never appear in this repository (#150). grpc-compio is a generic library;
+# a downstream project's tests, canaries and examples live in its own
+# repository. One extended regular expression per line, matched without case
+# by scripts/dev/no-downstream-names.sh (`just no-downstream-names`).
+oxia

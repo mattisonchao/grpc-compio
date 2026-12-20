@@ -31,7 +31,7 @@ A service's name usually comes from its type (`NamedService::NAME`). Two router 
 let router = Server::builder()
     .add_service(health_service)
     // A name known only at runtime, or one type serving several names.
-    .add_service_named("oxia.OxiaClient", Forwarder::new(client_backend))
+    .add_service_named("kv.KvClient", Forwarder::new(client_backend))
     // Every call no service takes: any other service, any path.
     .fallback(Proxy::new(upstream));
 ```
