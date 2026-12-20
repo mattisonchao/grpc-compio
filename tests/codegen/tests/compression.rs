@@ -221,3 +221,84 @@ fn generated_code_sends_each_message_by_its_options() {
         server.shutdown().await;
     });
 }
+
+// --- Write options through default method stubs ------------------------------
+
+use codegen_tests::stubs;
+use grpc_compio::codegen::box_stream;
+
+/// `Math` with default method stubs: `count` sends each message by its
+/// options, `echo` sends plain messages, `sum` and `double` are left out.
+struct Stubbed;
+
+impl stubs::math_server::Math for Stubbed {
+    /// `n` messages: the first plain, the last the last, and then a stream
+    /// that never ends.
+    async fn count(
+        &self,
+        request: Request<stubs::Num>,
+    ) -> Result<Response<BoxStream<Outgoing<stubs::Num>>>, Status> {
+        let n = request.into_inner().value;
+        let messages = stream::iter(0..n)
+            .map(move |i| {
+                let message = stubs::Num { value: i };
+                Ok::<_, Status>(Outgoing::new(message, options_at(i, n - 1)))
+            })
+            .chain(stream::pending());
+        Ok(Response::new(box_stream(messages)))
+    }
+
+    /// Echoes each request message as it is, with the default options.
+    async fn echo(
+        &self,
+        request: Request<Streaming<stubs::Num>>,
+    ) -> Result<Response<BoxStream<Outgoing<stubs::Num>>>, Status> {
+        Ok(Response::new(box_stream(request.into_inner())))
+    }
+}
+
+#[test]
+fn default_stubs_send_each_message_by_its_options() {
+    rt::test(|| async {
+        let gzip = CompressionEncoding::Gzip;
+        let service = stubs::math_server::MathServer::new(Stubbed)
+            .accept_compressed(gzip)
+            .send_compressed(gzip);
+        let server = start(service, Server::builder()).await;
+        let wait = std::time::Duration::from_secs(5);
+
+        // Plain, compressed, then the last, after which the never-ending
+        // stream is not read.
+        let (addr, seen) = wire::relay(server.addr).await;
+        let c = MathClient::connect(format!("http://{addr}"))
+            .await
+            .unwrap()
+            .accept_compressed(gzip);
+        let replies = c.count(num(3)).await.unwrap().into_inner();
+        let got: Vec<i64> = rt::timeout(wait, replies.map(|n| n.unwrap().value).collect())
+            .await
+            .expect("the last message ended the call");
+        assert_eq!(got, [0, 1, 2]);
+        let flags = wire::compressed_flags(&wire::response_frames(&seen));
+        assert_eq!(flags, [false, true, true]);
+
+        // Plain messages get the defaults: every one compressed.
+        let replies = c
+            .echo(stream::iter((1..=3).map(num)))
+            .await
+            .unwrap()
+            .into_inner();
+        let got: Vec<i64> = rt::timeout(wait, replies.map(|n| n.unwrap().value).collect())
+            .await
+            .expect("the echo ended with the requests");
+        assert_eq!(got, [1, 2, 3]);
+        let flags = wire::compressed_flags(&wire::response_frames(&seen));
+        assert_eq!(flags, [false, true, true, true, true, true]);
+
+        // A method left out answers Unimplemented.
+        let err = c.double(num(1)).await.unwrap_err();
+        assert_eq!(err.code(), Code::Unimplemented);
+        drop(c);
+        server.shutdown().await;
+    });
+}

@@ -10,6 +10,13 @@ pub mod pb {
     grpc_compio::include_proto!("test");
 }
 
+/// The server generated with default method stubs, with its own messages.
+#[cfg(feature = "server")]
+#[allow(missing_docs)]
+pub mod stubs {
+    include!(concat!(env!("OUT_DIR"), "/stubs/test.rs"));
+}
+
 #[cfg(feature = "server")]
 mod calc;
 #[cfg(feature = "server")]

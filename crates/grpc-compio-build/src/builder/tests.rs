@@ -212,7 +212,8 @@ fn builder_settings_reach_the_generated_code() {
     assert!(!code.contains("pinger_client"));
     assert!(code.contains("\"/Pinger/Once\""));
     assert!(code.contains("my::Codec::default()"));
-    assert!(code.contains("BoxStream<super::Ping>"));
+    let squashed: String = code.split_whitespace().collect();
+    assert!(squashed.contains("BoxStream<grpc_compio::codec::Outgoing<super::Ping>"));
     assert!(code.contains("#[doc(alias = \"pinger\")]"));
     assert!(code.contains("#[allow(clippy::needless_lifetimes)]"));
     let _ = std::fs::remove_dir_all(&dir);

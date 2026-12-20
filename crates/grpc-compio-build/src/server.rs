@@ -24,7 +24,7 @@ pub(crate) fn generate<S: Service>(service: &S, settings: &Settings<'_>) -> Toke
     let dispatch = service
         .methods()
         .iter()
-        .map(|m| dispatch_arm(m, &names, &handler));
+        .map(|m| dispatch_arm(m, settings, &names, &handler));
 
     let module_attrs = settings.attributes.for_mod(&names.package);
     let server_attrs = settings.attributes.for_struct(&names.service);
@@ -230,7 +230,9 @@ fn handler_method<M: Method>(
             #docs
             async fn #name(&self, request: #request)
                 -> std::result::Result<
-                    grpc_compio::Response<grpc_compio::codegen::BoxStream<#resp>>,
+                    grpc_compio::Response<
+                        grpc_compio::codegen::BoxStream<grpc_compio::codec::Outgoing<#resp>>,
+                    >,
                     grpc_compio::Status,
                 >
             #not_implemented
@@ -255,14 +257,23 @@ fn handler_method<M: Method>(
 }
 
 /// The arm of `Service::call` that runs one RPC through `server::Grpc`.
-fn dispatch_arm<M: Method>(method: &M, names: &WireNames, handler: &Ident) -> TokenStream {
+fn dispatch_arm<M: Method>(
+    method: &M,
+    settings: &Settings<'_>,
+    names: &WireNames,
+    handler: &Ident,
+) -> TokenStream {
     let path = names.path(method);
     let codec = rust_path(method.codec_path());
+    let (req, resp) = settings.messages(method);
     let runner = Shape::of(method).runner();
     let name = format_ident!("{}", method.name());
+    // The codec names its message types: a response stream of `Outgoing`
+    // items alone would leave them open.
     quote! {
         #path => {
-            let mut grpc = grpc_compio::server::Grpc::new(#codec::default())
+            let codec = grpc_compio::codegen::codec_for::<_, #resp, #req>(#codec::default());
+            let mut grpc = grpc_compio::server::Grpc::new(codec)
                 .apply_compression_config(
                     self.accept_compression_encodings,
                     self.send_compression_encodings,

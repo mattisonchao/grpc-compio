@@ -290,7 +290,10 @@ mod tests {
                 .generate_server(&sample(), "super"),
         );
         assert!(!code.contains("Stream:"));
-        assert!(code.contains("grpc_compio::codegen::BoxStream<super::Pong>"));
+        let squashed: String = code.split_whitespace().collect();
+        assert!(squashed.contains(
+            "grpc_compio::Response<grpc_compio::codegen::BoxStream<grpc_compio::codec::Outgoing<super::Pong>"
+        ));
         assert_eq!(code.matches("Status::unimplemented(").count(), 4 + 1);
     }
 

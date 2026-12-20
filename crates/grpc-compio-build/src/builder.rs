@@ -349,9 +349,12 @@ impl Builder {
 
     /// Gives every method of the service traits a default body that fails
     /// with `Unimplemented`, so implementations only write the methods they
-    /// serve. Server-streaming methods then return
-    /// `grpc_compio::codegen::BoxStream`, and the traits have no associated
-    /// stream types. Off by default.
+    /// serve. Methods with streaming responses then return
+    /// `grpc_compio::codegen::BoxStream<grpc_compio::codec::Outgoing<Resp>>`,
+    /// so each message can carry its `WriteOptions`, and the traits have no
+    /// associated stream types; `grpc_compio::codegen::box_stream` boxes a
+    /// stream of plain messages, messages with options, or both. Off by
+    /// default.
     pub fn generate_default_stubs(mut self, enable: bool) -> Self {
         self.generate_default_stubs = enable;
         self

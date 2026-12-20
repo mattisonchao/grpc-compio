@@ -121,7 +121,7 @@ Ok(Response::new(Box::pin(answers))) // items: Ok(Outgoing::new(note, options))
 ```
 
 - A request stream that is already at its end when its last message is sent ends on that message's DATA frame anyway, as does a unary request.
-- Generated servers with default stubs return `BoxStream<Resp>`, whose items can't carry options: declare the stream type (`type AStream = BoxStream<Outgoing<Resp>>`) to use them.
+- Generated servers with default stubs (`generate_default_stubs(true)`) return `BoxStream<Outgoing<Resp>>` for streaming responses, so their messages carry options too. `grpc_compio::codegen::box_stream(stream)` boxes a stream of plain messages, messages with options, or both: `Ok(Response::new(box_stream(replies)))`.
 - Give an empty stream its item type (`stream::empty::<Result<Resp, Status>>()`): it is no longer inferred from the method.
 - On a raw `ClientStream`, `send_last_message(bytes)` sends a message and ends the request on its frame.
 
