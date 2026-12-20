@@ -77,6 +77,49 @@ Run it with `RUSTFLAGS="--cfg compio_sim" cargo test`. Your crate must build on 
 - `rt::test` uses compio-sim's default settings (and an hour's limit of virtual time). For others (a connect timeout, the base latency, the largest read, a longer limit), implement `compio_sim::runner::Test` and pass its `Builder` the knobs, as `crates/grpc-compio/tests/common/mod.rs` (`test_with`) does.
 - TCP, Unix sockets, the in-process transport, TLS and HTTP/3 all run on compio-sim. `rt::test` seeds `fastrand`, which h3 uses, from the run.
 
+### One test, both runtimes
+
+`rt::test` takes a closure, not a future: on compio-sim it is called once per seed, so build every piece of state inside it. Most tests need nothing else. Where the two runtimes need different setup, branch on the cfg and keep the assertions shared:
+
+```rust
+// The server's address: loopback on compio, a machine of its own on compio-sim.
+#[cfg(not(compio_sim))]
+async fn start_server() -> SocketAddr { /* bind 127.0.0.1:0 and spawn */ }
+
+#[cfg(compio_sim)]
+async fn start_server() -> SocketAddr {
+    let server = compio_sim::process::spawn("server", async { /* bind 0.0.0.0:50051, serve */ });
+    SocketAddr::new(server.machine().ip(), 50051)
+}
+```
+
+- A test that can't run on one runtime says why in a comment next to its `#[cfg(not(compio_sim))]` (or `#[cfg(compio_sim)]`), so the gap is found again when compio-sim closes it.
+- `rt` is how tests reach the runtime, but it isn't a stable API yet: what each item does and which are settled is in the `grpc_compio::rt` module docs (hidden from docs.rs; read them in `crates/grpc-compio/src/rt/mod.rs`).
+- An escape fails the run on compio-sim: a socket from `std::net` or `socket2`, a `std::fs` file outside `rt::on_the_real_disk`, a `std::thread`. A delay measured on the wall clock (`std::thread::sleep`) doesn't move virtual time.
+
+### Seeds, replay and sharding
+
+```mermaid
+flowchart LR
+    ci["just sim-test / CI shard fails"] --> msg["prints the test and its seed"]
+    msg --> replay["just sim-replay SEED TEST"]
+    replay --> fix["fix, then just sim-test again"]
+```
+
+- A failing seed prints its test and seed. `just sim-replay <seed> <filter>` reruns exactly that run; add `-- --nocapture` and log with `rt::now()` to see what happened when.
+- `just sim-test` and `just sim-shard` set `COMPIO_SIM_CHECK_DETERMINISM=1`: each seed runs twice, and a difference fails the test as a replay mismatch. A mismatch means something outside the seed decided the run (an escape, a thread, the wall clock).
+- `just sim-shard <first> <seeds>` runs seeds `first..first+seeds`. CI's deep run on main is 1024 seeds in shards; locally, add `--release` for many seeds, such as `just sim-shard 0 200 --release`.
+- The recipe names (`sim-test`, `sim-shard`, `sim-replay`, `sim-lint`) are kept across the move to compio-sim.
+
+### Known gaps
+
+What compio-sim doesn't simulate yet, and the tests that stay on real compio because of it:
+
+- **OS threads.** `serve_per_core`, `serve_per_core_with` and `PerCoreServer::join`, and any test that runs two real runtimes on two threads (a restart through `serve_per_core`, the authorization file watcher across cores, health shared by two cores, HTTP/3 routing between cores). Use `PerCoreServer::start` and `wait` on simulated cores instead where you can.
+- **Dual-stack tests, not ported yet.** compio-sim 0.2.1 gives each machine an IPv6 address (`Machine::ip6()`), but the dual-stack tests (gRFC A61) still use the old simulator's hosts, so they run on compio only until they are ported.
+- **Sockets made outside compio.** A `std` or socket2 socket is an escape, so `Accepted::from_std` with a std listener is tested on compio only, and `ListenerOptions::configure` (which needs a real socket) isn't called under the cfg.
+- **Kernel steering and address changes.** `SO_REUSEPORT` steering programs (`SO_ATTACH_REUSEPORT_CBPF`), NAT rebinding of a UDP peer and moving a socket between simulated cores aren't simulated, so the tests that depend on them run on compio only.
+
 ## Interop
 
 `just interop` builds grpc-compio's interop client and server (`interop/compio`) and runs every client against every server, in both directions, against gRPC C++, grpc-go, tonic and the grpc crate, using gRPC's [interop test cases](https://github.com/grpc/grpc/blob/master/doc/interop-test-descriptions.md). It prints a table of passes and failures.
