@@ -756,7 +756,7 @@ fn locality(name: &str) -> OptionalLabels {
 #[test]
 fn a_labeled_stream_forwards_to_its_stream() {
     let fake = Fake::default();
-    let mut located = Labeled::wrap(fake.stream(), locality("zone-a"));
+    let mut located = Labeled::wrap(fake.stream(), locality("zone-a"), None);
     assert_eq!(
         located.labels().and_then(|l| l.get(LOCALITY_LABEL)),
         Some("zone-a")
@@ -806,7 +806,7 @@ fn a_labeled_stream_forwards_to_its_stream() {
     assert!(located.target().is_none());
     // Without labels, the stream is not wrapped.
     assert!(
-        Labeled::wrap(fake.stream(), OptionalLabels::default())
+        Labeled::wrap(fake.stream(), OptionalLabels::default(), None)
             .labels()
             .is_none()
     );
@@ -1256,7 +1256,7 @@ fn a_retry_tells_its_labels_and_replays_the_open_request() {
     rt::test(|| async {
         let (a, b) = (Fake::default(), Fake::default());
         let opens = Reopener::default();
-        opens.then(Ok(Labeled::wrap(b.stream(), locality("zone-b"))));
+        opens.then(Ok(Labeled::wrap(b.stream(), locality("zone-b"), None)));
         let call = retrying_call(&a, retry(2), &opens, 1 << 16);
         let seen = Seen::default();
         call.add_tap(Box::new(Recorder(seen.clone())));

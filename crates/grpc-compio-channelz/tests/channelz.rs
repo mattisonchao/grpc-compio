@@ -658,8 +658,18 @@ fn a_failed_call_counts_on_channel_subchannel_and_socket() {
             .await
             .unwrap();
         assert_eq!((sub.calls.started, sub.calls.failed), (1, 1));
+        // The stream itself ended normally (the server's trailers carry the
+        // NOT_FOUND): the socket counts it as succeeded, as gRPC C++ does
+        // (#206).
         let socket = channelz.socket_info(sub.sockets[0].id).await.unwrap();
-        assert_eq!(socket.stats.streams_failed, 1);
+        assert_eq!(
+            (
+                socket.stats.streams_started,
+                socket.stats.streams_succeeded,
+                socket.stats.streams_failed
+            ),
+            (1, 1, 0)
+        );
         server.shutdown().await;
     });
 }

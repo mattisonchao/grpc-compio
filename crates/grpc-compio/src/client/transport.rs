@@ -17,6 +17,7 @@ use http::{HeaderMap, Request, StatusCode, Uri};
 
 use super::balance::policies::OptionalLabels;
 use crate::Status;
+use crate::channelz::SocketCounters;
 use crate::codec::Chunk;
 
 /// Why the client ends a stream early.
@@ -118,15 +119,44 @@ pub(crate) trait CallStream {
 pub(crate) struct Labeled {
     pub(crate) stream: Box<dyn CallStream>,
     pub(crate) labels: OptionalLabels,
+    /// The connection's channelz counters, which count this stream: started
+    /// when it opened, then succeeded once the server ended it (its
+    /// trailers, or a Trailers-Only head) or failed if it went without, as
+    /// gRPC C++ counts each HTTP/2 stream (chttp2_transport.cc:1555 and
+    /// :978-983), a transparent retry's too (#206).
+    socket: Option<Rc<SocketCounters>>,
+    /// The server ended the stream.
+    ended: bool,
 }
 
 impl Labeled {
-    /// `stream`, with `labels` if the pick named any.
-    pub(crate) fn wrap(stream: Box<dyn CallStream>, labels: OptionalLabels) -> Box<dyn CallStream> {
-        if labels.is_empty() {
+    /// `stream`, with `labels` if the pick named any, counted on `socket`
+    /// if the channel reports to channelz.
+    pub(crate) fn wrap(
+        stream: Box<dyn CallStream>,
+        labels: OptionalLabels,
+        socket: Option<Rc<SocketCounters>>,
+    ) -> Box<dyn CallStream> {
+        if labels.is_empty() && socket.is_none() {
             return stream;
         }
-        Box::new(Labeled { stream, labels })
+        if let Some(socket) = &socket {
+            socket.local_stream_started();
+        }
+        Box::new(Labeled {
+            stream,
+            labels,
+            socket,
+            ended: false,
+        })
+    }
+}
+
+impl Drop for Labeled {
+    fn drop(&mut self) {
+        if let Some(socket) = &self.socket {
+            socket.stream_ended(self.ended);
+        }
     }
 }
 
@@ -156,7 +186,11 @@ impl CallStream for Labeled {
     }
 
     fn poll_head(&mut self, cx: &mut Context<'_>, expired: bool) -> Poll<Result<Head, Status>> {
-        self.stream.poll_head(cx, expired)
+        let head = self.stream.poll_head(cx, expired);
+        if let Poll::Ready(Ok(head)) = &head {
+            self.ended |= head.end_stream;
+        }
+        head
     }
 
     fn poll_data(
@@ -168,7 +202,9 @@ impl CallStream for Labeled {
     }
 
     fn poll_trailers(&mut self, cx: &mut Context<'_>) -> Poll<Option<HeaderMap>> {
-        self.stream.poll_trailers(cx)
+        let trailers = self.stream.poll_trailers(cx);
+        self.ended |= trailers.is_ready();
+        trailers
     }
 
     fn release_capacity(&mut self, n: usize) {
@@ -192,7 +228,7 @@ impl CallStream for Labeled {
     }
 
     fn labels(&self) -> Option<&OptionalLabels> {
-        Some(&self.labels)
+        (!self.labels.is_empty()).then_some(&self.labels)
     }
 }
 

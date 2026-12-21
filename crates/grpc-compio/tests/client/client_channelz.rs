@@ -296,9 +296,11 @@ async fn refuses_the_first_stream() -> std::net::SocketAddr {
 }
 
 /// A refused stream is retried transparently: channelz counts one call,
-/// started and succeeded once, on the channel and on its subchannel.
+/// started and succeeded once, on the channel and on its subchannel, and
+/// two streams on the socket, the refused one failed, as gRPC C++ counts
+/// each HTTP/2 stream (#206).
 #[test]
-fn a_transparent_retry_counts_one_call() {
+fn a_transparent_retry_counts_one_call_and_two_streams() {
     rt::test(|| async {
         let addr = refuses_the_first_stream().await;
         let channelz = Channelz::new();
@@ -316,6 +318,15 @@ fn a_transparent_retry_counts_one_call() {
         assert_eq!(
             (sub.calls.started, sub.calls.succeeded, sub.calls.failed),
             (1, 1, 0)
+        );
+        let socket = channelz.socket_info(sub.sockets[0].id).await.unwrap();
+        assert_eq!(
+            (
+                socket.stats.streams_started,
+                socket.stats.streams_succeeded,
+                socket.stats.streams_failed
+            ),
+            (2, 1, 1)
         );
         channel.shutdown();
     });

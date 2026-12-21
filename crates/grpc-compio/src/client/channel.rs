@@ -731,7 +731,11 @@ impl ChannelShared {
             let opened = chosen.transport.clone().open(head);
             match bounded(deadline, cancel, opened).await {
                 Ok(stream) => {
-                    let stream = Labeled::wrap(stream, std::mem::take(&mut chosen.labels));
+                    let stream = Labeled::wrap(
+                        stream,
+                        std::mem::take(&mut chosen.labels),
+                        chosen.socket.clone(),
+                    );
                     return Ok((stream, uri, headers, chosen));
                 }
                 // The server is closing the connection (GOAWAY): the stream
@@ -1055,7 +1059,7 @@ impl Reopen for Retry {
             inject_trace(channel.propagator.as_ref(), head.headers_mut());
             let labels = std::mem::take(&mut chosen.labels);
             let stream = chosen.transport.open(head).await?;
-            Ok(Labeled::wrap(stream, labels))
+            Ok(Labeled::wrap(stream, labels, chosen.socket.clone()))
         })
     }
 }
@@ -1698,13 +1702,8 @@ impl CallTally {
             node.calls().call_started();
             self.subchannel = Some(node.calls_rc().clone());
         } // coverage: unreachable (race: a GOAWAY that lands between the pick and the stream open (channel.rs open, repick); since #205 it takes the connection out of the picker as it arrives (#185))
-        if let Some(old) = self.socket.take() {
-            // Refused there; tried again here.
-            old.stream_ended(false); // coverage: unreachable (race: a GOAWAY that lands between the pick and the stream open (channel.rs open, repick); since #205 it takes the connection out of the picker as it arrives (#185))
-        }
-        if let Some(socket) = &socket {
-            socket.local_stream_started();
-        } // coverage: unreachable (race: a GOAWAY that lands between the pick and the stream open (channel.rs open, repick); since #205 it takes the connection out of the picker as it arrives (#185))
+        // Its streams count themselves on the socket (`Labeled`, #206); the
+        // socket also counts the call's messages.
         self.socket = socket;
     }
 
@@ -1717,9 +1716,6 @@ impl CallTally {
         }
         if let Some(subchannel) = &self.subchannel {
             subchannel.call_ended(ok);
-        }
-        if let Some(socket) = &self.socket {
-            socket.stream_ended(ok);
         }
     }
 }
