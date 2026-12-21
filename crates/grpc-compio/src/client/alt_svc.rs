@@ -168,3 +168,5 @@ pub(crate) fn with_cache<T>(f: impl FnOnce(&mut Http3Cache) -> T) -> T {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unknown_tests;
