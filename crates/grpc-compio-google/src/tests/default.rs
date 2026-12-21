@@ -342,3 +342,32 @@ fn new_is_the_default_builder() {
         }
     });
 }
+
+/// An `authorized_user` file's credentials exchange its refresh token for
+/// the header, at the token endpoint the test points them to.
+#[test]
+fn an_authorized_user_file_exchanges_its_refresh_token() {
+    rt::test(|| async {
+        let server = FakeServer::json(200, TOKEN).await;
+        let creds = no_files()
+            .credentials_file(temp_file("user.json", AUTHORIZED_USER))
+            .token_uri(format!("{}token", server.uri()).parse().unwrap())
+            .build_with(&env(&[]))
+            .await
+            .unwrap();
+        assert!(matches!(
+            creds.source(),
+            CredentialsSource::EnvironmentFile(_)
+        ));
+        let header = creds.header("https://svc.example.com/").await.unwrap();
+        let authorization = header.get("authorization").unwrap().to_str().unwrap();
+        assert_eq!(authorization, "Bearer gce");
+        let requests = server.requests();
+        assert_eq!(requests[0].path, "/token");
+        assert!(
+            requests[0].body.contains("refresh_token=rtoken"),
+            "{}",
+            requests[0].body
+        );
+    });
+}

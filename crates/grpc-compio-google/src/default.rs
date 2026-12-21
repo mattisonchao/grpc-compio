@@ -146,6 +146,10 @@ pub struct DefaultCredentialsBuilder {
     credentials_file: Option<Option<PathBuf>>,
     well_known_file: Option<Option<PathBuf>>,
     metadata_server: Option<Uri>,
+    /// Tests only: where an `authorized_user` file's refresh token is
+    /// exchanged, in place of Google's endpoint.
+    #[cfg(test)]
+    token_uri: Option<Uri>,
 }
 
 impl DefaultCredentialsBuilder {
@@ -169,6 +173,14 @@ impl DefaultCredentialsBuilder {
         self
     }
 
+    /// Tests only: exchanges an `authorized_user` file's refresh token at
+    /// `uri`. A file's own `token_uri` field stays ignored, as in gRPC C++.
+    #[cfg(test)]
+    pub(crate) fn token_uri(mut self, uri: Uri) -> Self {
+        self.token_uri = Some(uri);
+        self
+    }
+
     /// Finds the credentials.
     ///
     /// # Errors
@@ -182,12 +194,16 @@ impl DefaultCredentialsBuilder {
         self,
         env: Env<'_>,
     ) -> Result<DefaultCredentials, CredentialsError> {
+        #[cfg(test)]
+        let token_uri = self.token_uri.clone();
+        #[cfg(not(test))]
+        let token_uri = None;
         let mut first_error = None;
         let env_file = self
             .credentials_file
             .unwrap_or_else(|| env(CREDENTIALS_ENV).map(PathBuf::from));
         if let Some(path) = env_file {
-            match from_file(&path) {
+            match from_file(&path, token_uri.as_ref()) {
                 Ok(kind) => {
                     return Ok(DefaultCredentials {
                         kind,
@@ -202,7 +218,7 @@ impl DefaultCredentialsBuilder {
         }
         let well_known = self.well_known_file.unwrap_or_else(|| well_known_path(env));
         if let Some(path) = well_known {
-            match from_file(&path) {
+            match from_file(&path, token_uri.as_ref()) {
                 Ok(kind) => {
                     return Ok(DefaultCredentials {
                         kind,
@@ -246,17 +262,22 @@ pub(crate) fn well_known_path(env: Env<'_>) -> Option<PathBuf> {
     Some(path)
 }
 
-/// The credentials in the file at `path`.
-fn from_file(path: &Path) -> Result<Kind, CredentialsError> {
+/// The credentials in the file at `path`; `token_uri` (tests only) replaces
+/// Google's token endpoint for an `authorized_user` file.
+fn from_file(path: &Path, token_uri: Option<&Uri>) -> Result<Kind, CredentialsError> {
     let json = read_file(path)?;
     let ty = required_str(&json_object(&json)?, "type")?;
     match ty.as_str() {
         "service_account" => Ok(Kind::Jwt(ServiceAccountJwtAccessCredentials::from_json(
             json,
         )?)),
-        "authorized_user" => Ok(Kind::RefreshToken(RefreshTokenCredentials::from_json(
-            json,
-        )?)),
+        "authorized_user" => {
+            let credentials = RefreshTokenCredentials::from_json(json)?;
+            Ok(Kind::RefreshToken(match token_uri {
+                Some(uri) => credentials.token_uri(uri.clone()),
+                None => credentials,
+            }))
+        }
         _ => Err(CredentialsError::UnsupportedType(ty)),
     }
 }
