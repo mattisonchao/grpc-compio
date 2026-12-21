@@ -102,6 +102,57 @@ pub async fn rebind_with(addr: SocketAddr, options: impl Fn() -> ListenerOptions
     }
 }
 
+/// A loopback port a test keeps for its whole run, so it can count on
+/// nothing listening there, and start (or restart) its own server there,
+/// without another test taking the port in between: a port picked and then
+/// freed was bound again by a concurrent test, whose server then answered
+/// this test's calls (#138, and `wait_for_ready_waits_for_the_server`).
+///
+/// On Linux a socket bound with `SO_REUSEPORT` that never listens holds the
+/// port: dials to it are refused while no server listens, servers made with
+/// [`HeldPort::listener`] (which sets the option too) serve next to it, and
+/// no other test can bind the port. Elsewhere (a bound socket that doesn't
+/// listen doesn't refuse a dial there) the port is freed, as before. On
+/// compio-sim each run's ports are its own.
+pub struct HeldPort {
+    pub addr: SocketAddr,
+    #[cfg(not(compio_sim))]
+    _holder: Option<socket2::Socket>,
+}
+
+impl HeldPort {
+    pub async fn new() -> Self {
+        #[cfg(not(compio_sim))]
+        {
+            use socket2::{Domain, Socket, Type};
+            let holder = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+            holder.set_reuse_port(true).unwrap();
+            holder
+                .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+                .unwrap();
+            let addr = holder.local_addr().unwrap().as_socket().unwrap();
+            HeldPort {
+                addr,
+                _holder: cfg!(target_os = "linux").then_some(holder),
+            }
+        }
+        #[cfg(compio_sim)]
+        {
+            let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+                .await
+                .unwrap();
+            HeldPort {
+                addr: listener.local_addr().unwrap(),
+            }
+        }
+    }
+
+    /// A listener on the held port.
+    pub async fn listener(&self) -> Listener {
+        rebind_with(self.addr, || ListenerOptions::new().reuse_port(true)).await
+    }
+}
+
 /// `message` after its gRPC prefix.
 pub fn framed(message: &[u8]) -> Bytes {
     let mut out = BytesMut::new();

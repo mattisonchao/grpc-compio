@@ -5,7 +5,6 @@
 use crate::common;
 
 use std::future::{Future, poll_fn};
-use std::net::SocketAddr;
 use std::pin::pin;
 use std::task::Poll;
 use std::time::Duration;
@@ -16,7 +15,7 @@ use grpc_compio::ConnectivityState;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
-use grpc_compio::server::{Listener, ListenerOptions, Server};
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, Status};
 
 use ConnectivityState::*;
@@ -24,17 +23,10 @@ use ConnectivityState::*;
 #[derive(Clone, PartialEq, prost::Message)]
 struct Empty {}
 
-/// A port nothing listens on yet.
-async fn free_addr() -> SocketAddr {
-    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-        .await
-        .unwrap();
-    listener.local_addr().unwrap()
-}
-
-/// Serves `e2e.Core` at `addr`, answering every call UNIMPLEMENTED.
-async fn serve_at(addr: SocketAddr) -> Running {
-    let listener = common::rebind(addr).await;
+/// Serves `e2e.Core` on the held `port`, answering every call UNIMPLEMENTED.
+async fn serve_at(port: &common::HeldPort) -> Running {
+    let addr = port.addr;
+    let listener = port.listener().await;
     let stop = Trigger::default();
     let mut server = Server::builder();
     let router = server.add_service(script(|_call| async { Status::unimplemented("xyz") }));
@@ -80,7 +72,8 @@ async fn until_state(channel: &Channel, want: ConnectivityState) -> Vec<Connecti
 #[test]
 fn cpp_connectivity_idle_until_asked() {
     rt::test(|| async {
-        let addr = free_addr().await;
+        let port = common::HeldPort::new().await;
+        let addr = port.addr;
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
             .connect_lazy();
@@ -102,7 +95,8 @@ fn cpp_connectivity_idle_until_asked() {
 #[test]
 fn cpp_connectivity_follows_the_server() {
     rt::test(|| async {
-        let addr = free_addr().await;
+        let port = common::HeldPort::new().await;
+        let addr = port.addr;
         let channel = Endpoint::from_shared(format!("http://{addr}"))
             .unwrap()
             .connect_lazy();
@@ -114,7 +108,7 @@ fn cpp_connectivity_follows_the_server() {
         rt::sleep(Duration::from_secs(1)).await;
         assert_ne!(channel.state(false), Ready);
 
-        let server = serve_at(addr).await;
+        let server = serve_at(&port).await;
         let seen = until_state(&channel, Ready).await;
         assert!(!seen.contains(&Idle), "reconnects on its own: {seen:?}");
         let client = Client::new(channel.clone());
@@ -147,7 +141,8 @@ fn cpp_connectivity_follows_the_server() {
 #[test]
 fn cpp_connectivity_every_watcher_sees_the_change() {
     rt::test(|| async {
-        let server = serve_at(free_addr().await).await;
+        let port = common::HeldPort::new().await;
+        let server = serve_at(&port).await;
         let channel = Endpoint::from_shared(format!("http://{}", server.addr))
             .unwrap()
             .connect_lazy();

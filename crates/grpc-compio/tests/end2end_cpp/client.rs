@@ -13,7 +13,7 @@ use common::*;
 use grpc_compio::client::{Channel, Endpoint, Grpc as Client, GrpcService};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::rt;
-use grpc_compio::server::{Listener, ListenerOptions, Server};
+use grpc_compio::server::Server;
 use grpc_compio::{Code, Request, Status};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -63,17 +63,10 @@ fn answers(seen: &Seen, go: Option<Trigger>) -> Script {
     })
 }
 
-/// A free local address, with nothing listening on it.
-async fn free_addr() -> SocketAddr {
-    let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-        .await
-        .unwrap();
-    listener.local_addr().unwrap()
-}
-
-/// Starts a server for `service` on `addr`.
-async fn start_on(addr: SocketAddr, service: Script) -> Running {
-    let listener = common::rebind(addr).await;
+/// Starts a server for `service` on the held `port`.
+async fn start_on(port: &common::HeldPort, service: Script) -> Running {
+    let addr = port.addr;
+    let listener = port.listener().await;
     let stop = Trigger::default();
     let mut builder = Server::builder();
     let router = builder.add_service(service);
@@ -298,7 +291,8 @@ fn cpp_max_message_length_on_client_on_response() {
 #[test]
 fn cpp_simple_delayed_request() {
     rt::test(|| async {
-        let addr = free_addr().await;
+        let port = common::HeldPort::new().await;
+        let addr = port.addr;
         let client = client(addr);
         let calling = rt::spawn({
             let client = client.clone();
@@ -310,7 +304,7 @@ fn cpp_simple_delayed_request() {
         });
         rt::sleep(Duration::from_millis(200)).await;
         let seen = Seen::default();
-        let server = start_on(addr, answers(&seen, None)).await;
+        let server = start_on(&port, answers(&seen, None)).await;
         let status = calling.await.unwrap();
         assert_eq!(status.code(), Code::Unimplemented);
         assert_eq!(status.message(), "xyz");
@@ -327,7 +321,8 @@ fn cpp_simple_delayed_request() {
 #[test]
 fn cpp_connectivity() {
     rt::test(|| async {
-        let addr = free_addr().await;
+        let port = common::HeldPort::new().await;
+        let addr = port.addr;
         let client = client(addr);
         let channel = client.inner();
         rt::sleep(Duration::from_millis(100)).await;
@@ -336,7 +331,7 @@ fn cpp_connectivity() {
         assert_eq!(status.code(), Code::Unavailable);
         assert!(!channel.is_connected());
         let seen = Seen::default();
-        let server = start_on(addr, answers(&seen, None)).await;
+        let server = start_on(&port, answers(&seen, None)).await;
         let until = rt::now() + Duration::from_secs(20);
         while channel.ready().await.is_err() && rt::now() < until {
             rt::sleep(Duration::from_millis(100)).await;
@@ -360,11 +355,12 @@ fn cpp_connectivity() {
 #[test]
 fn cpp_disappearing_server_client() {
     rt::test(|| async {
-        let addr = free_addr().await;
+        let port = common::HeldPort::new().await;
+        let addr = port.addr;
         let client = client(addr);
         for _ in 0..2 {
             let seen = Seen::default();
-            let server = start_on(addr, answers(&seen, None)).await;
+            let server = start_on(&port, answers(&seen, None)).await;
             let mut request = timed(Duration::from_secs(30));
             request.set_wait_for_ready(true);
             let status = unary(&client, "method", request).await;

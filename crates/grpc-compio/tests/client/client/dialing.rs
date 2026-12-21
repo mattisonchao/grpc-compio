@@ -2,13 +2,6 @@
 
 use super::*;
 
-async fn free_addr() -> SocketAddr {
-    let l = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
-        .await
-        .unwrap();
-    l.local_addr().unwrap()
-}
-
 /// How many times a channel made by `endpoint` dials, in `window` after it
 /// is asked to connect, to a listener that drops every connection at once.
 async fn dials_in(endpoint: impl Fn(SocketAddr) -> Endpoint, window: Duration) -> usize {
@@ -101,7 +94,8 @@ fn a_server_that_does_not_speak_http2_is_a_failed_dial() {
 #[test]
 fn no_server_is_unavailable() {
     rt::test(|| async {
-        let addr = free_addr().await;
+        let port = common::HeldPort::new().await;
+        let addr = port.addr;
         let c = client(addr);
         let err = c
             .unary(Request::new(num(1)), "/test.Svc/Echo", Codec::default())
@@ -120,7 +114,8 @@ fn no_server_is_unavailable() {
 #[test]
 fn wait_for_ready_waits_for_the_server() {
     rt::test(|| async {
-        let addr = free_addr().await;
+        let port = common::HeldPort::new().await;
+        let addr = port.addr;
         let c = client(addr);
         // With a deadline and no server: DeadlineExceeded, not Unavailable.
         let mut req = Request::new(num(1));
@@ -134,7 +129,7 @@ fn wait_for_ready_waits_for_the_server() {
         // A server that starts later is reached.
         let starter = rt::spawn(async move {
             rt::sleep(Duration::from_millis(200)).await;
-            let listener = common::rebind(addr).await;
+            let listener = port.listener().await;
             let mut server = Server::builder();
             let stop = Trigger::default();
             let serving = rt::spawn(
@@ -217,7 +212,8 @@ fn many_concurrent_calls_on_one_channel() {
 #[test]
 fn connect_reports_failure() {
     rt::test(|| async {
-        let addr = free_addr().await;
+        let port = common::HeldPort::new().await;
+        let addr = port.addr;
         let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
         assert!(endpoint.connect().await.is_err());
         assert!(Endpoint::from_shared("http://").is_err());

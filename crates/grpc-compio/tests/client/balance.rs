@@ -101,42 +101,6 @@ async fn backend(id: i64) -> TestServer {
     serve(id, listen_addr(id)).await
 }
 
-/// A loopback port the test keeps to itself on compio, so it can stop a
-/// backend and start it again there (#138). A socket bound with
-/// `SO_REUSEPORT` that never listens holds the port: backends that also set
-/// the option serve on it next to the holder, and while none does, dials are
-/// refused and no other test (none of them sets the option on that port)
-/// can bind it. Freeing the port instead let another test take it between
-/// the stop and the start.
-struct HeldPort {
-    addr: SocketAddr,
-    _holder: socket2::Socket,
-}
-
-impl HeldPort {
-    fn new() -> Self {
-        use socket2::{Domain, Socket, Type};
-        let holder = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-        holder.set_reuse_port(true).unwrap();
-        holder
-            .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
-            .unwrap();
-        let addr = holder.local_addr().unwrap().as_socket().unwrap();
-        HeldPort {
-            addr,
-            _holder: holder,
-        }
-    }
-
-    /// Starts backend `id` on the held port.
-    async fn serve(&self, id: i64) -> TestServer {
-        use grpc_compio::server::ListenerOptions;
-        let listener =
-            common::rebind_with(self.addr, || ListenerOptions::new().reuse_port(true)).await;
-        serve_on(id, listener)
-    }
-}
-
 /// An address that refuses connections while the value lives (see
 /// [`Refusing`]).
 fn dead_addr(id: i64) -> Refusing {

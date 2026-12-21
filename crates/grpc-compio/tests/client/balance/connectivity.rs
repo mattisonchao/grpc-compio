@@ -31,8 +31,8 @@ fn connectivity_of_a_channel_to_one_endpoint() {
     use ConnectivityState::*;
     rt::test(|| async {
         // The port stays the test's between the backend's two runs.
-        let port = HeldPort::new();
-        let b1 = port.serve(1).await;
+        let port = common::HeldPort::new().await;
+        let b1 = serve_on(1, port.listener().await);
         let addr = b1.addr;
         let channel = Channel::from_endpoint(endpoint(addr));
         assert_eq!(channel.state(false), Idle);
@@ -60,7 +60,7 @@ fn connectivity_of_a_channel_to_one_endpoint() {
         assert!(!seen.contains(&Ready), "{seen:?}");
         // The server comes back: the channel retries on its own after its
         // backoff, and stays failing until then.
-        let b1 = port.serve(1).await;
+        let b1 = serve_on(1, port.listener().await);
         let seen = until_state(&channel, Ready).await;
         assert!(!seen.contains(&Idle), "{seen:?}");
         // Close brings it back to idle at once.
