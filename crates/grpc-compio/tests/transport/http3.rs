@@ -461,3 +461,79 @@ fn a_silent_first_address_doesnt_hold_up_the_next() {
         server.shutdown().await;
     });
 }
+
+/// An HTTP/3 server under a certificate of another authority, on its own
+/// port: what a client of `certs::Pki` fails to dial. Returns its address,
+/// its stop, and its task.
+fn stranger() -> (SocketAddr, Trigger, rt::JoinHandle<Result<(), Error>>) {
+    let pki = certs::Pki::new();
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = socket.local_addr().unwrap();
+    let stop = Trigger::default();
+    let mut server = Server::builder().tls_config(pki.server()).unwrap();
+    let serving = rt::spawn(
+        server
+            .add_service(Svc::default())
+            .serve_http3_with_socket(socket, stop.clone().wait()),
+    );
+    (addr, stop, serving)
+}
+
+/// Every address of an endpoint fails its dial (here, an untrusted
+/// certificate at each): the race ends once the last attempt has failed,
+/// and the call fails `Unavailable`.
+#[test]
+fn a_dial_whose_every_address_fails_ends_unavailable() {
+    rt::test(|| async {
+        let server = start(Svc::default(), Server::builder()).await;
+        let (a, stop_a, serving_a) = stranger();
+        let (b, stop_b, serving_b) = stranger();
+        let update = ResolverUpdate::new(vec![ResolvedEndpoint::new([a, b])]);
+        let endpoint = server.endpoint().connect_timeout(Duration::from_secs(10));
+        let channel = Channel::balanced(endpoint, OneUpdate(Some(update))).build();
+        let error = Client::new(channel.clone())
+            .unary(Request::new(num(7)), "/test.Svc/Echo", Codec::default())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), Code::Unavailable, "{error:?}");
+        channel.close();
+        for (stop, serving) in [(stop_a, serving_a), (stop_b, serving_b)] {
+            stop.fire();
+            serving.await.unwrap().unwrap();
+        }
+        server.shutdown().await;
+    });
+}
+
+/// A server whose shutdown grace passes with a call still running closes
+/// the connection (H3_NO_ERROR) under the client: the call fails, and the
+/// client ends the connection as closed, not as a drain.
+#[test]
+fn a_shutdown_grace_closes_the_connection_under_a_running_call() {
+    rt::test(|| async {
+        let svc = Svc::default();
+        let started = svc.started.clone();
+        let server = start(
+            svc,
+            Server::builder().shutdown_grace(Duration::from_millis(200)),
+        )
+        .await;
+        let c = server.client();
+        let call = rt::spawn({
+            let c = c.clone();
+            async move {
+                c.unary(Request::new(num(0)), "/test.Svc/Sleep", Codec::default())
+                    .await
+            }
+        });
+        assert!(eventually(&started).await, "the call runs");
+        server.stop.fire();
+        let ended = rt::timeout(Duration::from_secs(10), call)
+            .await
+            .expect("the call ends with the shutdown")
+            .unwrap();
+        assert!(ended.is_err(), "{ended:?}");
+        server.serving.await.unwrap().unwrap();
+        c.inner().close();
+    });
+}

@@ -320,3 +320,45 @@ fn the_move_to_http3_tries_every_address() {
         servers.stop().await;
     });
 }
+
+/// The advertised HTTP/3 port answers with a certificate the client doesn't
+/// trust: the HTTP/3 attempt fails at once (not by its time limit), and the
+/// call goes on h2.
+#[test]
+fn an_http3_handshake_failure_falls_back_to_h2() {
+    rt::test(|| async {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let servers = start(port, None).await;
+        // An HTTP/3 server under a certificate of another authority.
+        let stranger = certs::Pki::new();
+        let stop = Trigger::default();
+        let mut h3 = Server::builder().tls_config(stranger.server()).unwrap();
+        let h3 = rt::spawn(
+            h3.add_service(Named {
+                name: "h3",
+                h3_port: None,
+            })
+            .serve_http3_with_socket(socket, stop.clone().wait()),
+        );
+        let endpoint = Endpoint::from_shared(format!("https://{}", servers.h2))
+            .unwrap()
+            // Long enough that the HTTP/3 attempt fails before its limit.
+            .connect_timeout(Duration::from_secs(8))
+            .tls_config(servers.client_tls.clone())
+            .unwrap();
+        let c = Client::new(endpoint.connect_lazy());
+        assert_eq!(who(&c).await, "h2", "learns of HTTP/3 over h2");
+        let start = rt::now();
+        assert_eq!(who(&c).await, "h2", "stays on h2");
+        assert!(
+            rt::now() - start < Duration::from_secs(4),
+            "{:?}",
+            rt::now() - start
+        );
+        c.inner().close();
+        stop.fire();
+        h3.await.unwrap().unwrap();
+        servers.stop().await;
+    });
+}

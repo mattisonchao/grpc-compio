@@ -1026,4 +1026,6 @@ fn steer_initial(config: &mut ClientConfig, steer: Option<CoreId>) {
 }
 
 #[cfg(test)]
+mod dial_tests;
+#[cfg(test)]
 mod tests;
