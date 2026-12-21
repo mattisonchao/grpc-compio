@@ -72,8 +72,6 @@ inline-tests - crates/grpc-compio-xds/src/lrs/state.rs
 inline-tests - crates/grpc-compio-xds/src/resolver/rls.rs
 lines 524 crates/grpc-compio-xds/src/resource/endpoint.rs
 inline-tests - crates/grpc-compio-xds/src/resource/endpoint.rs
-lines 581 crates/grpc-compio-xds/src/resource/filter.rs
-inline-tests - crates/grpc-compio-xds/src/resource/filter.rs
 inline-tests - crates/grpc-compio-xds/src/resource/listener.rs
 inline-tests - crates/grpc-compio-xds/src/resource/matcher.rs
 lines 1221 crates/grpc-compio-xds/src/resource/tests.rs
