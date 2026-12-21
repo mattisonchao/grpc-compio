@@ -71,6 +71,9 @@ mod spec;
 // either feature.
 pub mod fault;
 pub mod history;
+// The stress workloads need both a client and a server.
+#[cfg(all(feature = "client", feature = "server"))]
+pub mod stress;
 pub mod timing;
 
 #[cfg(all(feature = "client", feature = "server"))]

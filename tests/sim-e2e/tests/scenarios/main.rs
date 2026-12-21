@@ -14,5 +14,6 @@ mod fault;
 mod history;
 mod placements;
 mod sites;
+mod stress;
 mod timing;
 mod xds_nack;

@@ -196,6 +196,32 @@ let gaps = timing::intervals(recording.pings().iter().map(|p| p.at));
 
 Recordings are independent of each other and last one simulation. Without a recording, the hooks do nothing.
 
+#### Streaming stress
+
+`rt::sim::stress` runs long, flow-controlled streams against `stress::service()` and checks their invariants:
+
+```rust
+Server::builder().initial_stream_window_size(4096).add_service(stress::service())   // on the nodes
+let report = Stress::new(Kind::Bidi)       // Bidi, ClientStream or ServerStream
+    .streams(8).messages(200).size(16 * 1024)
+    .slow_reader(Duration::from_millis(20)) // the receiving side reads slowly: flow control stalls
+    .deadline(Duration::from_secs(60))
+    .run(&channel).await;
+report.check()?;  // StressError
+```
+
+`check` asserts these invariants:
+
+- Every stream ended with a status within its deadline.
+- No stream lost, duplicated or reordered a message, or got another stream's.
+- A stream that ended OK carried all of its messages.
+- A stream that failed carried a prefix of them, with no gaps.
+
+Run it under partitions, crashes, latency or `fault::chaos`. The scenarios are `stress::` in the sim-e2e crate (tests/sim-e2e), and `just sim-stress [seeds]` runs them.
+
+Let the servers' side of interrupted streams end (at their deadlines) before the test returns. A simulation torn down with streams still open drops their tasks after their connections, which trips a debug assertion in h2.
+
+
 #### Linearizability of RPC histories
 
 `rt::sim::history::RpcHistory` records each call as an operation of compio-sim's linearizability `History`, so compio-sim's checker can judge the service:
