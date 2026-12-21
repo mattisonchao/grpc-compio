@@ -57,10 +57,49 @@ impl PerCoreServer {
     where
         F: Fn(Core) -> Router + Send + Sync + 'static,
     {
+        Self::start_probing(cores, addr, Arc::new(factory), &mut || free_tcp_port(addr)).await
+    }
+
+    /// [`start`](Self::start), with the free ports port 0 tries coming from
+    /// `probe`. With port 0, a port no socket holds, as `serve_per_core`
+    /// binds: the kernel's own pick can be a port another process holds,
+    /// and a later core can lose the port to another process before it
+    /// binds. A port lost before every core bound it is tried again with
+    /// another, the cores of the failed try stopped (#195). compio-sim's
+    /// sockets need no probe.
+    async fn start_probing<F>(
+        cores: usize,
+        addr: SocketAddr,
+        factory: Arc<F>,
+        probe: &mut dyn FnMut() -> io::Result<u16>,
+    ) -> Result<Self, Error>
+    where
+        F: Fn(Core) -> Router + Send + Sync + 'static,
+    {
+        if cfg!(compio_sim) || addr.port() != 0 {
+            return Self::start_on(cores, addr, factory).await;
+        }
+        let mut tries = 0;
+        loop {
+            let port = probe().map_err(|source| Error::Bind { addr, source })?;
+            tries += 1;
+            match Self::start_on(cores, SocketAddr::new(addr.ip(), port), factory.clone()).await {
+                // Lost to another process: another port, unless out of tries.
+                Err(Error::Bind { source, .. })
+                    if source.kind() == io::ErrorKind::AddrInUse && tries < PORT_TRIES => {}
+                started => return started,
+            }
+        }
+    }
+
+    /// [`start`](Self::start) on `addr` as it is.
+    async fn start_on<F>(cores: usize, addr: SocketAddr, factory: Arc<F>) -> Result<Self, Error>
+    where
+        F: Fn(Core) -> Router + Send + Sync + 'static,
+    {
         assert!(cores > 0, "at least one core");
         check_cores(cores)?;
         let mut group = core_group(cores);
-        let factory = Arc::new(factory);
         let shutdown = Arc::new(Shutdown::default());
         let finished = Arc::new(Finished::new(cores));
         let mut threads = Vec::with_capacity(cores);
@@ -116,7 +155,7 @@ impl PerCoreServer {
             bound.push(slot);
         }
         for slot in bound {
-            // coverage: unreachable (os: a later core's reuseport bind fails after the first succeeded)
+            // coverage: unreachable (race: another process takes the port before this core binds it; start tries another)
             if let Err(source) = slot.wait().await {
                 server.shutdown();
                 let _ = server.wait().await;
@@ -227,18 +266,10 @@ where
     assert!(cores > 0, "at least one core");
     check_cores(cores)?;
     let mut group = core_group(cores);
-    // Bind the first socket here, so a port in use fails now and port 0
-    // picks the port every core shares.
-    let first = reuse_port_socket(addr).map_err(|source| Error::Bind { addr, source })?;
-    let local_addr = first.local_addr().map_err(Error::Io)?;
-    let mut sockets = vec![first];
-    for _ in 1..cores {
-        // coverage: unreachable (os: a bind fails after the first core's bind succeeded on the same address)
-        sockets.push(reuse_port_socket(local_addr).map_err(|source| Error::Bind {
-            addr: local_addr,
-            source,
-        })?);
-    }
+    // Bind every core's socket here, so a port in use fails now and port 0
+    // picks a free port every core shares (#195).
+    let sockets = reuse_port_sockets(addr, cores).map_err(|source| Error::Bind { addr, source })?;
+    let local_addr = sockets[0].local_addr().map_err(Error::Io)?;
     let factory = Arc::new(factory);
     let shutdown = Arc::new(Shutdown::default());
     let finished = Arc::new(Finished::new(cores));
@@ -485,3 +516,6 @@ fn core_group(cores: usize) -> impl Iterator<Item = Core> {
 
 #[cfg(all(test, feature = "http3"))]
 mod tests;
+
+#[cfg(all(test, not(compio_sim)))]
+mod bind_tests;
