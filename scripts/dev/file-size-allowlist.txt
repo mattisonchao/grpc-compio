@@ -73,7 +73,6 @@ inline-tests - crates/grpc-compio-xds/src/server/chain.rs
 lines 1062 crates/grpc-compio-xds/src/server/serve/tests.rs
 inline-tests - crates/grpc-compio-xds/src/server/state.rs
 inline-tests - crates/grpc-compio-xds/src/session.rs
-lines 602 crates/grpc-compio-xds/src/testing.rs
 inline-tests - interop/compio/src/behavior.rs
 inline-tests - interop/compio/src/metrics.rs
 inline-tests - skills/core-routing/src/lib.rs
