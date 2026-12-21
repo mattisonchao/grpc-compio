@@ -91,7 +91,7 @@ impl Service for Okay {
     }
 }
 
-/// `PerCoreServer::start` tries another port when its cores lost the first,
+/// `PerCore::start` tries another port when its cores lost the first,
 /// stopping the cores of the failed try, and serves on the new one.
 #[test]
 fn started_cores_retry_a_port_another_socket_took() {
@@ -101,7 +101,8 @@ fn started_cores_retry_a_port_another_socket_took() {
         let calls = Cell::new(0);
         let mut probe = probe_of(vec![lost, free], &calls);
         let factory = Arc::new(|_core: Core| Server::builder().add_service(Okay));
-        let server = PerCoreServer::start_probing(2, ANY.parse().unwrap(), factory, &mut probe)
+        let server = PerCore::new(2)
+            .start_probing(ANY.parse().unwrap(), factory, &mut probe)
             .await
             .unwrap();
         assert_eq!(calls.get(), 2);

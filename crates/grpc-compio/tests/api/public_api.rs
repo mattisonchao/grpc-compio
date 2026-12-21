@@ -158,6 +158,8 @@ use grpc_compio::server::LoadShed as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::NamedService as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::PerCore as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::PerCoreServer as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Requests as _;
@@ -169,8 +171,6 @@ use grpc_compio::server::Router as _;
 use grpc_compio::server::Server as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Service as _;
-#[cfg(feature = "server")]
-use grpc_compio::server::serve_per_core as _;
 use grpc_compio::service::CallHook as _;
 use grpc_compio::service::CallInfo as _;
 use grpc_compio::service::CallObserver as _;
@@ -222,11 +222,11 @@ use grpc_compio::client::TcpConnector as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Accepted as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::CpuPlacement as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::ExternalAcceptor as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::HandOverError as _;
-#[cfg(feature = "server")]
-use grpc_compio::server::serve_per_core_with as _;
 use grpc_compio::transport::AsyncRead as _;
 use grpc_compio::transport::AsyncWrite as _;
 use grpc_compio::transport::CompioIo as _;

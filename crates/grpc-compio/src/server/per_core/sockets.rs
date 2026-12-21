@@ -20,7 +20,7 @@ pub(super) fn reuse_port_socket(addr: SocketAddr) -> io::Result<std::net::TcpLis
     Ok(socket.into())
 }
 
-/// The first TCP listener of `serve_per_core_http3`, whose port the UDP
+/// The first TCP listener of `PerCore::serve_http3`, whose port the UDP
 /// sockets share. With port 0, a port that no TCP or UDP socket holds:
 /// the kernel's pick for a TCP listener can be a UDP port another
 /// reuseport group holds, which the UDP sockets would join. A plain bind

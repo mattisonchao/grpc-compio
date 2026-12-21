@@ -1,6 +1,6 @@
 //! The server side of gRPC: the [`Server`] builder and its [`Router`], the
 //! [`Listener`]s it serves on, connection and load limits ([`LoadShed`],
-//! [`ConnectionGate`]), serving on every core (`serve_per_core`), and the
+//! [`ConnectionGate`]), serving on every core ([`PerCore`]), and the
 //! traits generated services implement.
 //!
 //! `grpc-compio-build` generates a `FooServer<T>` that implements
@@ -67,9 +67,7 @@ pub use self::http3::bind_http3_per_core;
 pub use self::incoming::{Accepted, ExternalAcceptor, HandOverError};
 pub use self::listener::{Listener, ListenerOptions};
 pub use self::load::LoadShed;
-#[cfg(feature = "http3")]
-pub use self::per_core::serve_per_core_http3;
-pub use self::per_core::{PerCoreServer, serve_per_core, serve_per_core_with};
+pub use self::per_core::{CpuPlacement, PerCore, PerCoreServer};
 pub use self::requests::Requests;
 pub use self::responses::Responses;
 pub use self::routes::{Routes, RoutesBuilder};

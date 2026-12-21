@@ -132,22 +132,23 @@ fn a_core_is_free_again_once_its_server_stops() {
     });
 }
 
-/// The routers of `serve_per_core` serve through the same check: cores whose
+/// The routers of `PerCore::serve` serve through the same check: cores whose
 /// routers all name one core that another server holds all fail.
 #[test]
 fn per_core_servers_on_a_served_core_fail_with_config_error() {
-    use grpc_compio::server::PerCoreServer;
+    use grpc_compio::server::PerCore;
 
     rt::test(|| async {
         let body = async {
             let held = Core::group(1).next().unwrap();
             let (addr, stop, first) = serving(on_core(&held, false)).await;
             let shared = held.clone();
-            let per_core = PerCoreServer::start(2, "127.0.0.1:0".parse().unwrap(), move |_core| {
-                on_core(&shared, false)
-            })
-            .await
-            .unwrap();
+            let per_core = PerCore::new(2)
+                .start("127.0.0.1:0".parse().unwrap(), move |_core| {
+                    on_core(&shared, false)
+                })
+                .await
+                .unwrap();
             assert_core_taken(per_core.wait().await, 0);
             answers(addr).await;
             stop.fire();

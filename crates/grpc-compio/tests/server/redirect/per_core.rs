@@ -1,9 +1,9 @@
-//! serve_per_core routing to owners, and layers that run once on the core a call is handed to.
+//! PerCore routing to owners, and layers that run once on the core a call is handed to.
 
 use super::*;
 
 /// With every core on one shared port, the kernel picks the accepting core;
-/// every call still runs on its owner, through `serve_per_core` and its
+/// every call still runs on its owner, through `PerCore::serve` and its
 /// threads.
 #[test]
 fn serve_per_core_routes_to_the_owner() {
@@ -37,12 +37,9 @@ fn serve_per_core_routes_to_the_owner() {
     }
 
     {
-        let server = grpc_compio::server::serve_per_core(
-            N as usize,
-            "127.0.0.1:0".parse().unwrap(),
-            per_core,
-        )
-        .unwrap();
+        let server = grpc_compio::server::PerCore::new(N as usize)
+            .serve("127.0.0.1:0".parse().unwrap(), per_core)
+            .unwrap();
         let addr = server.local_addr().unwrap();
         rt::block_on(calls_run_on_their_owner(addr));
         server.shutdown();

@@ -3,7 +3,7 @@ use std::task::Waker;
 
 use super::*;
 
-/// With port 0, `serve_per_core_http3` takes a port no UDP socket holds:
+/// With port 0, `PerCore::serve_http3` takes a port no UDP socket holds:
 /// the kernel's TCP pick ignores UDP, and the UDP sockets would join a
 /// reuseport group already on the port.
 #[cfg(unix)]

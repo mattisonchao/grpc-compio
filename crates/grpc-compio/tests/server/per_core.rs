@@ -7,9 +7,9 @@ use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::routing::{Core, CoreId};
 use grpc_compio::rt;
-use grpc_compio::server::serve_per_core;
+use grpc_compio::server::PerCore;
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::server::{PerCoreServer, Router, Server};
+use grpc_compio::server::{Router, Server};
 use grpc_compio::transport::Error;
 use grpc_compio::{Request, Response, Status};
 
@@ -75,7 +75,7 @@ async fn ask(addr: std::net::SocketAddr, connections: usize) -> HashSet<String> 
     seen
 }
 
-/// Runs `body` where `PerCoreServer::start` can start `cores` cores: on the
+/// Runs `body` where `PerCore::start` can start `cores` cores: on the
 /// test's thread.
 async fn with_cores<T: 'static>(_cores: usize, body: impl Future<Output = T> + 'static) -> T {
     body.await
@@ -89,7 +89,8 @@ fn who_am_i(core: Core) -> Router {
 fn started_cores_each_take_connections() {
     rt::test(|| {
         with_cores(4, async {
-            let server = PerCoreServer::start(4, "127.0.0.1:0".parse().unwrap(), who_am_i)
+            let server = PerCore::new(4)
+                .start("127.0.0.1:0".parse().unwrap(), who_am_i)
                 .await
                 .unwrap();
             let seen = ask(server.local_addr().expect("a shared address"), 64).await;
@@ -109,7 +110,8 @@ fn started_cores_each_take_connections() {
 fn started_cores_hold_the_port() {
     rt::test(|| {
         with_cores(2, async {
-            let server = PerCoreServer::start(2, "127.0.0.1:0".parse().unwrap(), who_am_i)
+            let server = PerCore::new(2)
+                .start("127.0.0.1:0".parse().unwrap(), who_am_i)
                 .await
                 .unwrap();
             // A plain listener (without SO_REUSEPORT) on the same port fails.
@@ -132,7 +134,7 @@ fn start_on_a_port_in_use_fails() {
                 .await
                 .unwrap();
             let addr = taken.local_addr().unwrap();
-            let err = PerCoreServer::start(2, addr, who_am_i).await.unwrap_err();
+            let err = PerCore::new(2).start(addr, who_am_i).await.unwrap_err();
             assert!(matches!(err, Error::Bind { .. }), "{err:?}");
         })
     });
@@ -140,7 +142,9 @@ fn start_on_a_port_in_use_fails() {
 
 #[test]
 fn calls_spread_across_cores_and_stay_on_their_core() {
-    let server = serve_per_core(4, "127.0.0.1:0".parse().unwrap(), who_am_i).unwrap();
+    let server = PerCore::new(4)
+        .serve("127.0.0.1:0".parse().unwrap(), who_am_i)
+        .unwrap();
     let seen = rt::block_on(ask(server.local_addr().expect("a shared address"), 64));
     if cfg!(target_os = "linux") {
         assert!(
@@ -154,7 +158,9 @@ fn calls_spread_across_cores_and_stay_on_their_core() {
 
 #[test]
 fn port_in_use_fails_at_once() {
-    let a = serve_per_core(2, "127.0.0.1:0".parse().unwrap(), who_am_i).unwrap();
+    let a = PerCore::new(2)
+        .serve("127.0.0.1:0".parse().unwrap(), who_am_i)
+        .unwrap();
     // A plain listener (without SO_REUSEPORT) on the same port fails.
     assert!(std::net::TcpListener::bind(a.local_addr().unwrap()).is_err());
     a.shutdown();
@@ -163,7 +169,9 @@ fn port_in_use_fails_at_once() {
 
 #[test]
 fn wait_sees_threaded_cores_stop() {
-    let a = serve_per_core(2, "127.0.0.1:0".parse().unwrap(), who_am_i).unwrap();
+    let a = PerCore::new(2)
+        .serve("127.0.0.1:0".parse().unwrap(), who_am_i)
+        .unwrap();
     a.shutdown();
     rt::block_on(a.wait()).unwrap();
 }
@@ -238,10 +246,10 @@ fn shutdown_with_grace_cancels_calls_on_started_cores() {
     rt::test(|| {
         with_cores(2, async {
             let sleeper = Sleeper::default();
-            let server =
-                PerCoreServer::start(2, "127.0.0.1:0".parse().unwrap(), sleepers(&sleeper))
-                    .await
-                    .unwrap();
+            let server = PerCore::new(2)
+                .start("127.0.0.1:0".parse().unwrap(), sleepers(&sleeper))
+                .await
+                .unwrap();
             let call = rt::spawn(sleep_call(server.local_addr().unwrap()));
             sleeper.started().await;
             let start = rt::now();
@@ -264,13 +272,14 @@ fn shutdown_keeps_the_routers_grace() {
         with_cores(1, async {
             let sleeper = Sleeper::default();
             let serving = sleeper.clone();
-            let server = PerCoreServer::start(1, "127.0.0.1:0".parse().unwrap(), move |_| {
-                Server::builder()
-                    .shutdown_grace(GRACE)
-                    .add_service(serving.clone())
-            })
-            .await
-            .unwrap();
+            let server = PerCore::new(1)
+                .start("127.0.0.1:0".parse().unwrap(), move |_| {
+                    Server::builder()
+                        .shutdown_grace(GRACE)
+                        .add_service(serving.clone())
+                })
+                .await
+                .unwrap();
             let call = rt::spawn(sleep_call(server.local_addr().unwrap()));
             sleeper.started().await;
             let start = rt::now();
@@ -285,7 +294,9 @@ fn shutdown_keeps_the_routers_grace() {
 #[test]
 fn shutdown_with_grace_cancels_calls_on_threaded_cores() {
     let sleeper = Sleeper::default();
-    let server = serve_per_core(2, "127.0.0.1:0".parse().unwrap(), sleepers(&sleeper)).unwrap();
+    let server = PerCore::new(2)
+        .serve("127.0.0.1:0".parse().unwrap(), sleepers(&sleeper))
+        .unwrap();
     let addr = server.local_addr().unwrap();
     rt::block_on(async move {
         let call = rt::spawn(sleep_call(addr));
@@ -298,25 +309,26 @@ fn shutdown_with_grace_cancels_calls_on_threaded_cores() {
     });
 }
 
-/// The same on listeners the application makes (`serve_per_core_with`).
+/// The same on listeners the application makes (`PerCore::serve_with`).
 #[test]
 fn shutdown_with_grace_cancels_calls_on_custom_listeners() {
-    use grpc_compio::server::{Listener, ListenerOptions, serve_per_core_with};
+    use grpc_compio::server::{Listener, ListenerOptions};
     let sleeper = Sleeper::default();
     let factory = sleepers(&sleeper);
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
-    let server = serve_per_core_with(1, move |core| {
-        let router = factory(core);
-        let tx = tx.lock().unwrap().clone();
-        async move {
-            let listener =
-                Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new()).await?;
-            tx.send(listener.local_addr()?).unwrap();
-            Ok((router, listener))
-        }
-    })
-    .unwrap();
+    let server = PerCore::new(1)
+        .serve_with(move |core| {
+            let router = factory(core);
+            let tx = tx.lock().unwrap().clone();
+            async move {
+                let listener =
+                    Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new()).await?;
+                tx.send(listener.local_addr()?).unwrap();
+                Ok((router, listener))
+            }
+        })
+        .unwrap();
     let addr = rx.recv().unwrap();
     rt::block_on(async move {
         let call = rt::spawn(sleep_call(addr));
@@ -327,4 +339,149 @@ fn shutdown_with_grace_cancels_calls_on_custom_listeners() {
         about_the_grace(rt::now() - start);
         assert_eq!(call.await.unwrap().code(), grpc_compio::Code::Cancelled);
     });
+}
+
+/// Zero cores, or a placement that can't be met, fail with `Error::Config`
+/// before anything binds.
+#[test]
+fn an_impossible_placement_fails_before_binding() {
+    use grpc_compio::server::CpuPlacement;
+    let addr: std::net::SocketAddr = {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap()
+    };
+    let error = PerCore::new(0).serve(addr, who_am_i).unwrap_err();
+    assert!(matches!(error, Error::Config(_)), "{error:?}");
+    let too_many = PerCore::new(100_000)
+        .cpu_placement(CpuPlacement::Spread)
+        .serve(addr, who_am_i)
+        .unwrap_err();
+    assert!(matches!(too_many, Error::Config(_)), "{too_many:?}");
+    let explicit = PerCore::new(1)
+        .cpu_placement(CpuPlacement::Explicit(vec![usize::MAX]))
+        .serve_with(|_core| async { unreachable!("nothing starts") })
+        .unwrap_err();
+    assert!(matches!(explicit, Error::Config(_)), "{explicit:?}");
+    // Nothing bound the port.
+    drop(std::net::TcpListener::bind(addr).expect("the port is still free"));
+}
+
+/// Unpinned cores report no CPU.
+#[test]
+fn unpinned_cores_have_no_cpu() {
+    let server = PerCore::new(2)
+        .serve("127.0.0.1:0".parse().unwrap(), |core| {
+            assert_eq!(core.cpu(), None);
+            who_am_i(core)
+        })
+        .unwrap();
+    assert_eq!(server.cpus(), &[None, None]);
+    server.shutdown();
+    server.join().unwrap();
+}
+
+/// The CPUs this process may run on, from `/proc`.
+#[cfg(target_os = "linux")]
+fn allowed_cpus() -> Vec<usize> {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let list = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .unwrap();
+    list.trim()
+        .split(',')
+        .flat_map(|part| match part.split_once('-') {
+            Some((a, b)) => a.parse::<usize>().unwrap()..=b.parse().unwrap(),
+            None => {
+                let cpu = part.parse::<usize>().unwrap();
+                cpu..=cpu
+            }
+        })
+        .collect()
+}
+
+/// The CPU the calling thread last ran on (`sched_getcpu`), and the CPUs
+/// it may run on, from `/proc/thread-self`.
+#[cfg(target_os = "linux")]
+fn this_thread_cpu() -> (usize, String) {
+    let stat = std::fs::read_to_string("/proc/thread-self/stat").unwrap();
+    // Fields after the parenthesised name; `processor` is field 39.
+    let after = &stat[stat.rfind(')').unwrap() + 2..];
+    let cpu = after.split(' ').nth(39 - 3).unwrap().parse().unwrap();
+    let status = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+    let allowed = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .unwrap()
+        .trim()
+        .to_owned();
+    (cpu, allowed)
+}
+
+/// Each pinned core's thread runs on its CPU, and the server and the
+/// cores report the mapping, for every way to start a server.
+#[cfg(target_os = "linux")]
+#[test]
+fn pinned_cores_run_on_their_cpus() {
+    use std::sync::{Arc, Mutex};
+
+    use grpc_compio::server::CpuPlacement;
+    let allowed = allowed_cpus();
+    let cores = allowed.len().min(2);
+    // The last CPUs first: not the order Spread would pick.
+    let explicit: Vec<usize> = allowed.iter().rev().take(cores).copied().collect();
+    for placement in [
+        CpuPlacement::Spread,
+        CpuPlacement::Pack,
+        CpuPlacement::Explicit(explicit.clone()),
+    ] {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = {
+            let seen = seen.clone();
+            move |core: Core| {
+                let (cpu, allowed) = this_thread_cpu();
+                seen.lock()
+                    .unwrap()
+                    .push((core.id().index(), core.cpu(), cpu, allowed));
+                who_am_i(core)
+            }
+        };
+        let per_core = PerCore::new(cores).cpu_placement(placement.clone());
+        let server = per_core
+            .clone()
+            .serve("127.0.0.1:0".parse().unwrap(), record.clone())
+            .unwrap();
+        // The factories run on the cores, after they are pinned.
+        while seen.lock().unwrap().len() < cores {
+            std::thread::yield_now();
+        }
+        let cpus = server.cpus().to_vec();
+        assert!(cpus.iter().all(Option::is_some), "{placement:?}: {cpus:?}");
+        if let CpuPlacement::Explicit(list) = &placement {
+            let expected: Vec<Option<usize>> = list.iter().copied().map(Some).collect();
+            assert_eq!(cpus, expected);
+        }
+        for (index, core_cpu, ran_on, may_run_on) in seen.lock().unwrap().drain(..) {
+            assert_eq!(core_cpu, cpus[index], "{placement:?}");
+            let cpu = core_cpu.unwrap();
+            assert_eq!(ran_on, cpu, "{placement:?}: core {index} ran elsewhere");
+            assert_eq!(may_run_on, cpu.to_string(), "{placement:?}");
+        }
+        server.shutdown();
+        server.join().unwrap();
+
+        // The same through `start`, from a runtime.
+        let server =
+            rt::block_on(per_core.start("127.0.0.1:0".parse().unwrap(), record.clone())).unwrap();
+        assert_eq!(server.cpus(), &cpus[..]);
+        while seen.lock().unwrap().len() < cores {
+            std::thread::yield_now();
+        }
+        for (index, core_cpu, ran_on, _) in seen.lock().unwrap().drain(..) {
+            assert_eq!(core_cpu, cpus[index]);
+            assert_eq!(Some(ran_on), core_cpu);
+        }
+        server.shutdown();
+        rt::block_on(server.wait()).unwrap();
+    }
 }

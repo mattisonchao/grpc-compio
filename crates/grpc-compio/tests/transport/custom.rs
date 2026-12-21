@@ -571,19 +571,20 @@ fn std_sockets_and_compio_streams_carry_calls() {
 #[cfg(unix)]
 #[test]
 fn serve_per_core_with_serves_each_cores_listener() {
-    use grpc_compio::server::serve_per_core_with;
+    use grpc_compio::server::PerCore;
     rt::test(|| {
         common::with_cores(2, async {
             let dir =
                 std::env::temp_dir().join(format!("grpc-compio-per-core-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let base = dir.clone();
-            let server = serve_per_core_with(2, move |core| {
-                let router = Server::builder().add_service(Svc::default());
-                let path = base.join(format!("core-{}.sock", core.id()));
-                async move { Ok((router, Listener::bind_unix(path).await?)) }
-            })
-            .unwrap();
+            let server = PerCore::new(2)
+                .serve_with(move |core| {
+                    let router = Server::builder().add_service(Svc::default());
+                    let path = base.join(format!("core-{}.sock", core.id()));
+                    async move { Ok((router, Listener::bind_unix(path).await?)) }
+                })
+                .unwrap();
             for core in 0..2 {
                 let path = dir.join(format!("core-{core}.sock"));
                 let endpoint = Endpoint::from_shared(format!("unix:{}", path.display())).unwrap();

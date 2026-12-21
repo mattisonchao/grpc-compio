@@ -502,14 +502,15 @@ fn per_core_http3_serves_without_steering() {
     let pki = Pki::new();
     let tls = pki.server();
     let any = "127.0.0.1:0".parse().unwrap();
-    let server = grpc_compio::server::serve_per_core_http3(2, any, move |_core| {
-        Server::builder()
-            .tls_config(tls.clone())
-            .unwrap()
-            .http3_steering(false)
-            .add_service(echo())
-    })
-    .unwrap();
+    let server = grpc_compio::server::PerCore::new(2)
+        .serve_http3(any, move |_core| {
+            Server::builder()
+                .tls_config(tls.clone())
+                .unwrap()
+                .http3_steering(false)
+                .add_service(echo())
+        })
+        .unwrap();
     let addr = server.local_addr().unwrap();
     rt::block_on(async {
         let endpoint = Endpoint::from_shared(format!("https://{addr}"))

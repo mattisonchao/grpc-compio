@@ -8,7 +8,7 @@
 use futures_util::{StreamExt, stream};
 use grpc_compio::client::{Endpoint, Grpc as Client};
 use grpc_compio::codec::{Outgoing, ProstCodec, Streaming};
-use grpc_compio::server::{Call, Grpc, NamedService, PerCoreServer, Server, Service};
+use grpc_compio::server::{Call, Grpc, NamedService, PerCore, Server, Service};
 use grpc_compio::{Request, Response, Status, rt};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -94,13 +94,14 @@ async fn exchange(addr: std::net::SocketAddr, threshold: usize) {
 fn round_trip(threshold: usize) {
     rt::test(|| async move {
         let run = async move {
-            let server = PerCoreServer::start(1, "127.0.0.1:0".parse().unwrap(), move |_core| {
-                Server::builder()
-                    .tcp_tx_zerocopy(threshold)
-                    .add_service(Echo)
-            })
-            .await
-            .unwrap();
+            let server = PerCore::new(1)
+                .start("127.0.0.1:0".parse().unwrap(), move |_core| {
+                    Server::builder()
+                        .tcp_tx_zerocopy(threshold)
+                        .add_service(Echo)
+                })
+                .await
+                .unwrap();
             exchange(server.local_addr().unwrap(), threshold).await;
             server.shutdown();
             server.wait().await.unwrap();

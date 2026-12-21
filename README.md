@@ -49,8 +49,8 @@ What CI runs on each push to main (pull requests run Linux x86_64 only). `just p
 Linux only:
 
 - compio's io_uring driver (the `io-uring` feature). macOS uses polling (kqueue).
-- Spreading connections across the per-core listeners of `serve_per_core`: Linux's `SO_REUSEPORT` balances them, macOS's doesn't.
-- HTTP/3 connection-ID steering (`bind_http3_per_core`, `serve_per_core_http3`): the classic BPF program that sends each datagram to the core its connection ID names. Elsewhere datagrams are hashed, so an HTTP/3 connection doesn't survive its client's address changing, and a steering client can't pick its core.
+- Spreading connections across the per-core listeners of `PerCore::serve`: Linux's `SO_REUSEPORT` balances them, macOS's doesn't.
+- HTTP/3 connection-ID steering (`bind_http3_per_core`, `PerCore::serve_http3`): the classic BPF program that sends each datagram to the core its connection ID names. Elsewhere datagrams are hashed, so an HTTP/3 connection doesn't survive its client's address changing, and a steering client can't pick its core.
 
 ### Features
 

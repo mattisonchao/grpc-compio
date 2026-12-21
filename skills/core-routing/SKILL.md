@@ -34,7 +34,7 @@ Any client works with a routed server: one that ignores the hint still gets ever
 
 ## A routed server
 
-Each core builds its own server. `serve_per_core` passes each core's closure its `Core`. `.core(&core)` joins the server to the other cores, and `.route_by` routes by the `shard-id` header:
+Each core builds its own server. `PerCore::serve` passes each core's closure its `Core`. `.core(&core)` joins the server to the other cores, and `.route_by` routes by the `shard-id` header:
 
 ```rust
 use std::cell::RefCell;
@@ -42,7 +42,7 @@ use std::collections::HashMap;
 
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::routing::{Core, CoreId, Lookup, Placement, Route, RouteKey};
-use grpc_compio::server::{serve_per_core, Server};
+use grpc_compio::server::{PerCore, Server};
 use grpc_compio::{Request, Response, Status};
 
 pub mod kv {
@@ -86,7 +86,7 @@ impl Placement for Modulo {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let server = serve_per_core(4, "[::]:50051".parse()?, |core: Core| {
+    let server = PerCore::new(4).serve("[::]:50051".parse()?, |core: Core| {
         Server::builder()
             .core(&core)
             .route_by(Modulo(core.count()), by_shard)
@@ -126,13 +126,15 @@ Which to pick:
 | Table (least loaded) | A bounded set of long-lived keys: shards, tenants | Exact balance. One `resolve` per key per core. |
 | Hash | Many keys, or short-lived ones | Never misses, no shared state. Uneven with few keys per core: 8 keys on 8 cores leave about 2.7 cores idle, and the busiest has 2.6 times its share. |
 
+Routed calls cross cores, so where the cores run matters. On a machine with several NUMA nodes a hop is cheaper within a node: pin the cores with `PerCore::new(n).cpu_placement(CpuPlacement::Pack)`, and give the cores that `route_by` sends control work to CPUs of their own with `CpuPlacement::Explicit` ([server](../server/SKILL.md#pinning-cores-to-cpus)). Don't confuse the two: a `Placement` says which core owns a key, a `CpuPlacement` which CPU runs a core.
+
 ## Shared state without routing
 
 You don't need `route_by` to share state between cores. With the default router, a call runs on the core that accepted its connection, so give every core the same state: create it once, outside the per-core closure, and clone it into each core's service.
 
 ```rust
 let shared = Arc::new(RwLock::new(HashMap::new())); // or Mutex, or a concurrent map
-let server = serve_per_core(4, addr, move |_core| {
+let server = PerCore::new(4).serve(addr, move |_core| {
     Server::builder().add_service(StoreServer::new(Store { map: shared.clone() }))
 })?;
 ```
@@ -287,7 +289,7 @@ The hop and the hint work on HTTP/3 as on HTTP/2: an HTTP/3 call is handed to it
 
 `CONNECT` can't come before QUIC, so HTTP/3 steers by connection ID. The server's connection IDs name their core, and on Linux a classic BPF program on the per-core UDP sockets sends each datagram to the core its ID names (no privileges needed). That also keeps a connection on its core when the client's address changes (NAT rebinding). The format is in [wire.md](wire.md).
 
-- **Server:** `serve_per_core_http3(cores, addr, factory)` serves h2 and HTTP/3 on every core, on one port, with steering on by default (`Server::http3_steering(false)` turns it off). For your own threads, `bind_http3_per_core(addr, cores)` gives the sockets in core order with the program attached. UDP sockets you bind yourself get no steering. Without the program (other systems, a failed attach), datagrams are hashed as usual and calls hop.
+- **Server:** `PerCore::new(cores).serve_http3(addr, factory)` serves h2 and HTTP/3 on every core, on one port, with steering on by default (`Server::http3_steering(false)` turns it off). For your own threads, `bind_http3_per_core(addr, cores)` gives the sockets in core order with the program attached. UDP sockets you bind yourself get no steering. Without the program (other systems, a failed attach), datagrams are hashed as usual and calls hop.
 - **Client:** on an endpoint with `.http3(true)`, the channel opens the connection to core `K` with an initial connection ID naming `K` (`0x47`, `K` as a big-endian `u16`, 5 random bytes). The server's handshake then hands out IDs that name `K`.
 - Cores 65,536 and above can't be named in a connection ID; their calls hop.
 - HTTP/3 has no `X-Core-Id` reply. If hints keep naming core `K` on a connection steered to `K` (the server couldn't steer it), the channel stops steering to that core, and its calls hop.
@@ -319,7 +321,7 @@ A client that does none of it still works, through the hop.
 | `HashPlacement`, `BucketPlacement` and their test vectors | Your own `Placement`; [`src/lib.rs`](src/lib.rs) has a hash and a table to copy |
 | `Placement::core_of(key) -> Option<CoreId>` | `lookup(key) -> Lookup` and, on a miss, `resolve(key)` |
 | `route_by(placement, fn -> Option<u64>)` | `route_by(placement, router)`, the router answering `Route::Key`, `Here` or `Reject` |
-| `core_group(&group, CoreId)`, the public `CoreGroup` and its inboxes | `.core(&core)` with the `Core` that `serve_per_core` passes (`Core::group(n)` for cores you run yourself) |
+| `core_group(&group, CoreId)`, the public `CoreGroup` and its inboxes | `.core(&core)` with the `Core` that `PerCore::serve` passes (`Core::group(n)` for cores you run yourself) |
 | `CoreAwareChannel::new(endpoint, key_fn)`, `.connections_per_core(n)`, `core_of(key)`, `ready()` fetching the placement | `CoreAwareChannel::new(endpoint).route_by(router)`, `Endpoint::max_connections_per_address` per core, `cached_core(key)` |
 
 ## See also

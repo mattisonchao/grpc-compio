@@ -1,4 +1,4 @@
-//! Core routing over HTTP/3 on one port (`serve_per_core_http3`): calls hop to
+//! Core routing over HTTP/3 on one port (`PerCore::serve_http3`): calls hop to
 //! the core that owns their key wherever the kernel put the connection, and the
 //! owner core is named in the response, also when the response is Trailers-Only
 //! (an error before any message).
@@ -65,8 +65,8 @@ fn http3_calls_hop_and_name_their_owner_even_when_trailers_only() {
             // Made in the run: every run of a seed draws the same entropy.
             let pki = certs::Pki::new();
             let tls = pki.server();
-            let server =
-                server::serve_per_core_http3(n, "127.0.0.1:0".parse().unwrap(), move |core| {
+            let server = server::PerCore::new(n)
+                .serve_http3("127.0.0.1:0".parse().unwrap(), move |core| {
                     Server::builder()
                         .tls_config(tls.clone())
                         .unwrap()

@@ -8,6 +8,15 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 - **channelz** (#201): the deprecated `channelz::TRACE_EVENTS` is gone. Traces are capped by memory; see `channelz::DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE`.
 
+- **Per-core serving** (#197): a `PerCore` builder replaces the per-core functions, which are removed, and adds CPU placement (`PerCore::new(n).cpu_placement(CpuPlacement::Spread)`; unpinned by default). Zero cores are now `Error::Config` instead of a panic.
+
+  | Removed | Replacement |
+  |---|---|
+  | `serve_per_core(n, addr, f)` | `PerCore::new(n).serve(addr, f)` |
+  | `serve_per_core_http3(n, addr, f)` | `PerCore::new(n).serve_http3(addr, f)` |
+  | `serve_per_core_with(n, f)` | `PerCore::new(n).serve_with(f)` |
+  | `PerCoreServer::start(n, addr, f).await` | `PerCore::new(n).start(addr, f).await` |
+
 ## [0.9.0] - 2026-12-21
 
 ### Highlights

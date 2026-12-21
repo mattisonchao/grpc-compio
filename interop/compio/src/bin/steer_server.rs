@@ -21,7 +21,7 @@ use grpc_compio::codec::ProstCodec;
 use grpc_compio::metadata::{MetadataMap, MetadataValue};
 use grpc_compio::routing::{Core, CoreId, Lookup, Placement, Route, RouteKey};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
-use grpc_compio::server::{Server, serve_per_core};
+use grpc_compio::server::{PerCore, Server};
 use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status};
 use grpc_compio_interop::pb::Empty;
@@ -103,7 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let addr: SocketAddr = format!("[::]:{port}").parse()?;
-    let server = serve_per_core(cores, addr, move |core: Core| {
+    let server = PerCore::new(cores).serve(addr, move |core: Core| {
         let mut builder = Server::builder()
             .core(&core)
             .route_by(Modulo(core.count()), by_key);

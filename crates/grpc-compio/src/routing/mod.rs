@@ -2,7 +2,7 @@
 //!
 //! A thread-per-core application keeps each piece of state (for example a
 //! shard) on one core. A server that serves on several cores (see
-//! `serve_per_core`) can run each call on the core that owns the call's key,
+//! `PerCore`) can run each call on the core that owns the call's key,
 //! whichever core accepted it. The application says *where*; grpc-compio
 //! does *how*:
 //!

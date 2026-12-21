@@ -111,7 +111,7 @@ pub(super) struct Config {
     /// reuseport program can steer datagrams to it.
     #[cfg(feature = "http3")]
     pub(super) http3_steering: bool,
-    /// The core HTTP/3 connection IDs name, when `serve_per_core_http3`
+    /// The core HTTP/3 connection IDs name, when `PerCore::serve_http3`
     /// runs the server (else the core from `Server::core`).
     #[cfg(feature = "http3")]
     pub(super) http3_core: Option<crate::routing::CoreId>,
@@ -335,9 +335,9 @@ impl Server {
 
     /// Whether the HTTP/3 connection IDs this server issues name its core
     /// (from [`core`](Self::core), or the core
-    /// [`serve_per_core_http3`](crate::server::serve_per_core_http3)
+    /// [`PerCore::serve_http3`](crate::server::PerCore::serve_http3)
     /// runs it on). On Linux, the per-core UDP sockets of
-    /// `serve_per_core_http3` and
+    /// `PerCore::serve_http3` and
     /// [`bind_http3_per_core`](crate::server::bind_http3_per_core) carry a
     /// program that sends each datagram to the core its connection ID names,
     /// so a connection stays on its core when the client's address changes
@@ -507,7 +507,7 @@ impl Server {
 
     /// Sets `TCP_NODELAY` on each connection (on by default), when the server
     /// binds its listener itself ([`serve`](Router::serve),
-    /// [`serve_per_core`](crate::server::serve_per_core)). A listener
+    /// [`PerCore`](crate::server::PerCore)). A listener
     /// passed to [`serve_with_listener`](Router::serve_with_listener) keeps
     /// its own [`ListenerOptions`].
     pub fn tcp_nodelay(mut self, enabled: bool) -> Self {
@@ -690,7 +690,7 @@ impl Server {
     /// connection counts until it has closed: handshaking, serving and
     /// draining. Default: no limit.
     ///
-    /// The limit is per core: [`serve_per_core`](crate::server::serve_per_core)
+    /// The limit is per core: [`PerCore`](crate::server::PerCore)
     /// with `n` cores serves up to `n` times as many. A connection is
     /// served whole by the core that accepted it, so that core is the one
     /// its cost lands on; calls [routed](Self::route_by) to other cores
@@ -1072,7 +1072,7 @@ impl Server {
 /// Core routing: see [`routing`](crate::routing).
 impl Server {
     /// Serves as `core`, one of the cores of a server that serves on
-    /// several ([`serve_per_core`](crate::server::serve_per_core) passes
+    /// several ([`PerCore`](crate::server::PerCore) passes
     /// each core's closure its `Core`; [`Core::group`] makes them for cores
     /// you run yourself).
     ///

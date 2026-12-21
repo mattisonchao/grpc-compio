@@ -34,9 +34,9 @@ use grpc_compio::routing::Lookup;
 use grpc_compio::routing::Placement;
 use grpc_compio::routing::Route;
 use grpc_compio::routing::RouteKey;
-use grpc_compio::server::PerCoreServer;
 use grpc_compio::server::Router;
 use grpc_compio::server::Server;
+use grpc_compio::server::{PerCore, PerCoreServer};
 use grpc_compio::service::CallInfo;
 use grpc_compio::service::CallObserver;
 use grpc_compio::service::CallSpan;
@@ -243,11 +243,9 @@ fn start(flags: &Flags) -> Result<PerCoreServer, Box<dyn std::error::Error>> {
         if flags.get("tls-dir").is_none() {
             return Err("--http3 needs --tls-dir".into());
         }
-        return Ok(grpc_compio::server::serve_per_core_http3(
-            cores, addr, factory,
-        )?);
+        return Ok(PerCore::new(cores).serve_http3(addr, factory)?);
     }
-    Ok(grpc_compio::server::serve_per_core(cores, addr, factory)?)
+    Ok(PerCore::new(cores).serve(addr, factory)?)
 }
 
 fn main() {
@@ -261,7 +259,7 @@ fn main() {
     };
     let addr = server
         .local_addr()
-        .expect("serve_per_core binds the address");
+        .expect("PerCore::serve binds the address");
     println!("LISTENING {addr}");
     let _ = std::io::stdout().flush();
     for line in std::io::stdin().lock().lines() {

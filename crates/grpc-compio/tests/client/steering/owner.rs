@@ -26,19 +26,19 @@ impl Service for Owner {
     }
 }
 
-/// Against grpc-compio's own steering server: `serve_per_core` with
+/// Against grpc-compio's own steering server: `PerCore::serve` with
 /// `route_by`, all cores on one port.
 #[test]
 fn a_routing_per_core_server_serves_steered_calls_on_their_owner() {
     use common::placements::{HashPlacement, shard_router};
     use grpc_compio::routing::Core;
-    use grpc_compio::server::serve_per_core;
+    use grpc_compio::server::PerCore;
 
     let n = 3u32;
     rt::test(|| {
         common::with_cores(n as usize, async move {
-            let server =
-                serve_per_core(n as usize, "127.0.0.1:0".parse().unwrap(), |core: Core| {
+            let server = PerCore::new(n as usize)
+                .serve("127.0.0.1:0".parse().unwrap(), |core: Core| {
                     Server::builder()
                         .core(&core)
                         .route_by(HashPlacement::new(core.count()), shard_router)
@@ -132,7 +132,7 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_core_is_not_
     });
 }
 
-/// Over HTTP/3, against `serve_per_core_http3` with `route_by`: the steered
+/// Over HTTP/3, against `PerCore::serve_http3` with `route_by`: the steered
 /// connection's first Initial names the owner core, which the server's
 /// reuseport program routes it to.
 ///
@@ -144,7 +144,7 @@ fn a_wait_for_ready_call_waits_on_the_ordinary_connection_while_its_core_is_not_
 #[test]
 fn http3_calls_are_steered_to_their_owner_core() {
     use common::placements::{HashPlacement, shard_router};
-    use grpc_compio::server::serve_per_core_http3;
+    use grpc_compio::server::PerCore;
 
     let n = 3u32;
     rt::test(|| {
@@ -152,8 +152,8 @@ fn http3_calls_are_steered_to_their_owner_core() {
             // Made in the run: every run of a seed draws the same entropy.
             let pki = crate::certs::Pki::new();
             let tls = pki.server();
-            let server =
-                serve_per_core_http3(n as usize, "127.0.0.1:0".parse().unwrap(), move |core| {
+            let server = PerCore::new(n as usize)
+                .serve_http3("127.0.0.1:0".parse().unwrap(), move |core| {
                     Server::builder()
                         .tls_config(tls.clone())
                         .unwrap()

@@ -246,7 +246,7 @@ let server = Server::builder().observer(CountErrors::default());
 - `on_end` runs exactly once per call, after every `CallHook`, with the status the client was sent, `DeadlineExceeded` when the deadline passed, or `Cancelled` when the client reset the call or the connection broke.
 - Observers add up: each `Server::observer(..)` sees every call, in the order they were added.
 - `CallObserver::on_overload(OverloadEvent)` (optional) hears what [overload protection](../server/SKILL.md#overload-protection) did: `ConnectionRefused`, `CallQueued`, `CallShed` or `CallOverMemoryBudget` (a call shed, or failed while it ran, past `LoadShed::max_buffered_bytes`), each with the client's address. A shed or expired waiting call also starts and ends as usual.
-- Observers are built per core (in the `serve_per_core` factory), so they can use `Rc` and `Cell`. Hooks run inline: record only.
+- Observers are built per core (in the `PerCore::serve` factory), so they can use `Rc` and `Cell`. Hooks run inline: record only.
 
 ### On a client
 

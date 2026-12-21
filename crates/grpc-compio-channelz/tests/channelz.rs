@@ -500,15 +500,16 @@ fn a_server_without_channelz_reports_nothing() {
 /// answers for all of them.
 #[test]
 fn per_core_servers_answer_across_cores() {
-    use grpc_compio::server::serve_per_core;
+    use grpc_compio::server::PerCore;
 
     let channelz = Channelz::new();
     let cores = 2;
     let factory_channelz = channelz.clone();
-    let running = serve_per_core(cores, "127.0.0.1:0".parse().unwrap(), move |_core| {
-        add_admin_services(Server::builder(), &factory_channelz)
-    })
-    .unwrap();
+    let running = PerCore::new(cores)
+        .serve("127.0.0.1:0".parse().unwrap(), move |_core| {
+            add_admin_services(Server::builder(), &factory_channelz)
+        })
+        .unwrap();
     let target = format!("http://{}", running.local_addr().unwrap());
     rt::block_on(async {
         let endpoint = Endpoint::from_shared(target.clone()).unwrap();

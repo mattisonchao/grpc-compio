@@ -45,7 +45,7 @@ impl fmt::Display for CoreId {
 }
 
 /// One core of a server that serves on several cores: what
-/// [`serve_per_core`](crate::server::serve_per_core) passes each core's
+/// [`PerCore`](crate::server::PerCore) passes each core's
 /// closure, for [`Server::core`](crate::server::Server::core).
 ///
 /// The cores of one server know each other, so a call that arrived on one
@@ -60,6 +60,8 @@ impl fmt::Display for CoreId {
 pub struct Core {
     group: CoreGroup,
     id: CoreId,
+    /// The CPU the core is pinned to, if it is.
+    cpu: Option<usize>,
 }
 
 #[cfg(feature = "server")]
@@ -74,12 +76,25 @@ impl Core {
         (0..count).map(move |index| Core {
             group: group.clone(),
             id: CoreId::new(index),
+            cpu: None,
         })
     }
 
     /// This core's id.
     pub fn id(&self) -> CoreId {
         self.id
+    }
+
+    /// The CPU this core runs on, when its server pinned it there
+    /// ([`CpuPlacement`](crate::server::CpuPlacement)); `None` when the
+    /// kernel schedules it freely, and for cores made with [`Core::group`].
+    pub fn cpu(&self) -> Option<usize> {
+        self.cpu
+    }
+
+    /// This core, pinned to `cpu`.
+    pub(crate) fn with_cpu(self, cpu: Option<usize>) -> Self {
+        Core { cpu, ..self }
     }
 
     /// The number of cores in its group.
@@ -99,6 +114,7 @@ impl fmt::Debug for Core {
         f.debug_struct("Core")
             .field("id", &self.id)
             .field("count", &self.count())
+            .field("cpu", &self.cpu)
             .finish()
     }
 }

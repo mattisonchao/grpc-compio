@@ -156,7 +156,7 @@ State that every core shares still goes in an `Arc` (an atomic, a `Mutex`, a cac
 
 ## Serving on every core
 
-`Router::serve(addr)` serves on the current core. To use every core, give `serve_per_core` (from synchronous code) or `PerCoreServer::start` (from async code) a factory. Both return a `PerCoreServer` handle: `shutdown()` stops it gracefully, and `join()` or `wait().await` waits for every core. The factory runs on each core and builds that core's services. Every core listens on the same port with `SO_REUSEPORT`, and the kernel spreads connections across them.
+`Router::serve(addr)` serves on the current core. To use every core, give `PerCore::serve` (from synchronous code) or `PerCore::start` (from async code) a factory. Both return a `PerCoreServer` handle: `shutdown()` stops it gracefully, and `join()` or `wait().await` waits for every core. The factory runs on each core and builds that core's services. Every core listens on the same port with `SO_REUSEPORT`, and the kernel spreads connections across them.
 
 ```rust
 // tonic
@@ -168,7 +168,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 // grpc-compio
 fn main() -> Result<(), Box<dyn Error>> {
-    let server = serve_per_core(cores, addr, |_core| {
+    let server = PerCore::new(cores).serve(addr, |_core| {
         Server::builder().add_service(EchoServer::new(EchoService::default()))
     })?;
     server.join()?; // until `server.shutdown()`, from any thread
@@ -193,7 +193,7 @@ grpc-compio isn't built on tower or hyper. A tower `Layer` + `Service` pair, wit
 
 | tokio | compio / grpc-compio |
 |---|---|
-| `#[tokio::main]` | `#[compio::main]` (one core), or `serve_per_core` |
+| `#[tokio::main]` | `#[compio::main]` (one core), or `PerCore::serve` |
 | `tokio::spawn` | `compio::runtime::spawn(..).detach()` |
 | `tokio::time::{sleep, timeout}` | `compio::time::{sleep, timeout}` |
 | `tokio::sync::mpsc` + `ReceiverStream` | `futures_channel::mpsc` (the receiver is a `Stream`) |

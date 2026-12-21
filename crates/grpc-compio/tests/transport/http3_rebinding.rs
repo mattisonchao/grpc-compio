@@ -308,7 +308,7 @@ fn http3_survives_nat_rebinding_on_a_per_core_server() {
     });
 }
 
-/// The same through `serve_per_core_http3`, which steers by default.
+/// The same through `PerCore::serve_http3`, which steers by default.
 #[test]
 fn serve_per_core_http3_survives_nat_rebinding() {
     rt::test(|| {
@@ -316,8 +316,8 @@ fn serve_per_core_http3_survives_nat_rebinding() {
             // Made in the run: every run of a seed draws the same entropy.
             let pki = certs::Pki::new();
             let tls = pki.server();
-            let server =
-                server::serve_per_core_http3(4, "127.0.0.1:0".parse().unwrap(), move |core| {
+            let server = server::PerCore::new(4)
+                .serve_http3("127.0.0.1:0".parse().unwrap(), move |core| {
                     Server::builder()
                         .tls_config(tls.clone())
                         .unwrap()

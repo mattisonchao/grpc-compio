@@ -10,8 +10,8 @@
 //!
 //! | tonic | grpc-compio |
 //! |---|---|
-//! | `#[tokio::main] async fn main()` | `#[compio::main] async fn main()` for one core; `serve_per_core` or `PerCoreServer::start` for all |
-//! | `Server::builder().add_service(svc).serve(addr)` | `serve_per_core(cores, addr, \|core\| Server::builder().add_service(..))` |
+//! | `#[tokio::main] async fn main()` | `#[compio::main] async fn main()` for one core; `PerCore::serve` or `PerCore::start` for all |
+//! | `Server::builder().add_service(svc).serve(addr)` | `PerCore::new(cores).serve(addr, \|core\| Server::builder().add_service(..))` |
 //! | state in `Arc<Mutex<..>>` | per-core state in `Cell`/`RefCell`; what every core shares in an `Arc`, made outside the factory |
 //! | one `Channel`, cloned into every task | one `Channel` per core (it is `!Send`), or `CoreAwareChannel` |
 
@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use grpc_compio::client::Endpoint;
-use grpc_compio::server::{PerCoreServer, Server};
+use grpc_compio::server::{PerCore, Server};
 
 use crate::echo::EchoService;
 use crate::pb::EchoRequest;
@@ -39,11 +39,12 @@ pub async fn run() -> crate::Result {
 
     // The factory runs on each core and builds that core's services, so
     // `EchoService` (a `Cell` inside) never crosses threads.
-    let server = PerCoreServer::start(2, "127.0.0.1:0".parse()?, move |_core| {
-        started.fetch_add(1, Ordering::Relaxed);
-        Server::builder().add_service(EchoServer::new(EchoService::default()))
-    })
-    .await?;
+    let server = PerCore::new(2)
+        .start("127.0.0.1:0".parse()?, move |_core| {
+            started.fetch_add(1, Ordering::Relaxed);
+            Server::builder().add_service(EchoServer::new(EchoService::default()))
+        })
+        .await?;
     let addr = server.local_addr().ok_or("the cores share one port")?;
     // `start` returns once every core listens; a core may still be running
     // its factory then, so don't count the cores here.

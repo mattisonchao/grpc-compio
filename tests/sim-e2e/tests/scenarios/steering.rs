@@ -1,4 +1,4 @@
-//! HTTP/3 steering on a per-core server (#27): `serve_per_core_http3` gives
+//! HTTP/3 steering on a per-core server (#27): `PerCore::serve_http3` gives
 //! every core its own UDP socket on one port, and the reuseport program
 //! sends each datagram to the core named in its connection ID. When the
 //! client's NAT rebinds, its datagrams come from a new address, which the
@@ -21,7 +21,7 @@ use grpc_compio::codec::ProstCodec;
 use grpc_compio::routing::Core;
 use grpc_compio::rt::sim::stress::{self, Kind, Stress};
 use grpc_compio::rt::{self};
-use grpc_compio::server::{Call, Grpc, NamedService, Server, Service, serve_per_core_http3};
+use grpc_compio::server::{Call, Grpc, NamedService, PerCore, Server, Service};
 use grpc_compio::transport::{ClientTlsConfig, ServerTlsConfig};
 use grpc_compio::{Code, Request, Response, Status};
 
@@ -122,19 +122,20 @@ fn start_server(pki: &Pki, handshakes: &Arc<Handshakes>, steering: bool) -> Sock
             let tls = tls.clone();
             async move {
                 let addr = SocketAddr::from(([0, 0, 0, 0], PORT));
-                let server = serve_per_core_http3(CORES, addr, move |core: Core| {
-                    Server::builder()
-                        .tls_config(tls.clone())
-                        .unwrap()
-                        .http3_steering(steering)
-                        .core(&core)
-                        .route_by(HashPlacement::new(core.count()), shard_router)
-                        .add_service(Where {
-                            core: core.id().get(),
-                        })
-                        .add_service(stress::service())
-                })
-                .unwrap();
+                let server = PerCore::new(CORES)
+                    .serve_http3(addr, move |core: Core| {
+                        Server::builder()
+                            .tls_config(tls.clone())
+                            .unwrap()
+                            .http3_steering(steering)
+                            .core(&core)
+                            .route_by(HashPlacement::new(core.count()), shard_router)
+                            .add_service(Where {
+                                core: core.id().get(),
+                            })
+                            .add_service(stress::service())
+                    })
+                    .unwrap();
                 server.wait().await.unwrap();
             }
         });

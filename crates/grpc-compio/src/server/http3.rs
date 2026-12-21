@@ -307,7 +307,7 @@ pub(super) fn from_std(socket: std::net::UdpSocket) -> std::io::Result<compio::n
 /// Each core's server must name its core (with `core`) and keep
 /// [`http3_steering`](crate::server::Server::http3_steering) on. Sockets
 /// bound any other way get no steering.
-/// [`serve_per_core_http3`](crate::server::serve_per_core_http3)
+/// [`PerCore::serve_http3`](crate::server::PerCore::serve_http3)
 /// does all of this.
 pub fn bind_http3_per_core(
     addr: SocketAddr,

@@ -11,13 +11,17 @@ use std::time::Duration;
 
 use crate::transport::Error;
 
-/// A core's bind result, handed to the task waiting in
-/// [`PerCoreServer::start`] on another thread or core.
+/// A core's bind result (or why it stopped before binding), handed to the
+/// task waiting in [`PerCore::start`](crate::server::PerCore::start) on
+/// another thread or core.
 #[derive(Debug, Default)]
-pub(super) struct Bound(Mutex<(Option<io::Result<SocketAddr>>, Option<Waker>)>);
+pub(super) struct Bound(Mutex<(Option<BindResult>, Option<Waker>)>);
+
+/// The address a core bound, or why it stopped.
+type BindResult = Result<SocketAddr, Error>;
 
 impl Bound {
-    pub(super) fn set(&self, result: io::Result<SocketAddr>) {
+    pub(super) fn set(&self, result: Result<SocketAddr, Error>) {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         slot.0 = Some(result);
         // coverage: unreachable (race: the bind result arrives before or after a waiter registers)
@@ -26,7 +30,7 @@ impl Bound {
         }
     }
 
-    pub(super) async fn wait(&self) -> io::Result<SocketAddr> {
+    pub(super) async fn wait(&self) -> Result<SocketAddr, Error> {
         poll_fn(|cx| {
             let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
             match slot.0.take() {

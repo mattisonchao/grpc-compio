@@ -19,7 +19,7 @@ Know your noise before you trust a number. Run the same build against itself (`j
 
 A grpc-compio server runs one compio runtime per core and keeps each connection on the core that accepted it. Nothing crosses cores on the request path unless you route calls (below).
 
-- Serve with [`serve_per_core(n, addr, factory)`](../server/SKILL.md): one thread, runtime and `SO_REUSEPORT` listener per core, and the kernel spreads new connections over them. Start with one core per physical CPU you give the service, and fewer when something else shares the machine.
+- Serve with [`PerCore::new(n).serve(addr, factory)`](../server/SKILL.md): one thread, runtime and `SO_REUSEPORT` listener per core, and the kernel spreads new connections over them. Start with one core per physical CPU you give the service, and fewer when something else shares the machine.
 - Connections, not calls, are spread over cores. A server with fewer client connections than cores leaves cores idle: one client with one channel lands on one core. Clients that need more of the server open more channels (`--connections` in the benchmarks), or use a [`CoreAwareChannel`](../core-routing/SKILL.md).
 - Clients are per core too: make one `Channel` per client core and share it among that core's tasks. A `Channel` is `!Send` and never crosses threads.
 
@@ -35,7 +35,7 @@ With the default `io-uring` and `polling` features, compio uses io_uring on Linu
 On io_uring, connections read into the runtime's provided-buffer pool (an io_uring buffer ring) instead of a read buffer of their own, so an idle connection holds no read buffer.
 
 - Measured (2 server cores, unary 1 KiB, 16 calls in flight, 32 to 2048 connections): server memory grew 77.1 KiB per connection before the pool and 68.7 KiB after (-8.4 KiB). The pools cost about 1.8 MiB in all (2 cores × 128 × 8 KiB). Break-even is near 110 connections per core: below that, the pool is a small fixed cost.
-- Runtimes grpc-compio starts (`serve_per_core`, `rt::block_on`) get 128 buffers of 8 KiB per core. A runtime you build yourself keeps compio's default of 8 buffers. That is enough for a client; for a server with many busy connections, size the pool with `ProactorBuilder::buffer_pool_size` (and `buffer_pool_buffer_len`). When the pool is empty, a read falls back to a buffer of its own, so a small pool costs allocations, never errors.
+- Runtimes grpc-compio starts (`PerCore::serve`, `rt::block_on`) get 128 buffers of 8 KiB per core. A runtime you build yourself keeps compio's default of 8 buffers. That is enough for a client; for a server with many busy connections, size the pool with `ProactorBuilder::buffer_pool_size` (and `buffer_pool_buffer_len`). When the pool is empty, a read falls back to a buffer of its own, so a small pool costs allocations, never errors.
 - Most of the remaining per-connection memory is HTTP/2's: the windows (below) bound how much a peer may make a connection buffer, and `max_concurrent_streams` bounds the streams.
 
 ## HTTP/2 flow control and frames
@@ -47,7 +47,7 @@ On io_uring, connections read into the runtime's provided-buffer pool (an io_uri
 
 ## HTTP/3
 
-HTTP/3 (`http3` feature, `Endpoint::http3(true)`, `serve_per_core_http3`) avoids TCP head-of-line blocking between streams and survives client address changes. QUIC always encrypts, in user space, packet by packet.
+HTTP/3 (`http3` feature, `Endpoint::http3(true)`, `PerCore::serve_http3`) avoids TCP head-of-line blocking between streams and survives client address changes. QUIC always encrypts, in user space, packet by packet.
 
 - Measured on the shared VM over loopback (2 cores, 1 KiB messages, 16 in flight, 12 interleaved runs each, median and range): unary 57 k QPS over HTTP/3 (43 to 74 k) against 60 k over cleartext h2 (39 to 185 k), and ping-pong 117 k (49 to 152 k) against 98 k (57 to 211 k). Over loopback, no difference shows at this noise level. Encryption's cost and loss recovery show on real networks, so measure there before you choose.
 - Use it for lossy or mobile networks and for clients that change address. Inside a data center, h2 is the simpler default.
@@ -85,7 +85,7 @@ Overload makes every call slow. Limits make some calls fail fast instead.
 ## Checklist
 
 1. Get a baseline with `just bench` (or your own load), and read its noise with an A/A run.
-2. One `serve_per_core` core per CPU the service owns, and enough client connections to reach every core.
+2. One `PerCore::serve` core per CPU the service owns, and enough client connections to reach every core.
 3. Make sure the server runs on io_uring, not polling.
 4. For many connections, check memory per connection and the buffer pool's size.
 5. For large messages over long links, raise or adapt the windows.

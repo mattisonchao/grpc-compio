@@ -1,11 +1,11 @@
-//! The grpc-compio benchmark server: `serve_per_core`, one compio runtime per
+//! The grpc-compio benchmark server: `PerCore::serve`, one compio runtime per
 //! core, each with its own listener on the same port (`SO_REUSEPORT`).
 //!
 //! ```text
 //! cargo run --release -p benches --bin compio-server -- --addr 127.0.0.1:50051 --threads 4
 //! ```
 //!
-//! `--transport h3` serves HTTP/3 as well as h2 (`serve_per_core_http3`),
+//! `--transport h3` serves HTTP/3 as well as h2 (`PerCore::serve_http3`),
 //! with a new self-signed certificate written to `--tls-dir` for the client.
 //! `--routing hop` or `steer` routes each call by its `bench-key` header to
 //! the key's owner core (key `k` on core `k % threads`); the two differ only
@@ -14,7 +14,7 @@
 use futures_util::stream::{self, LocalBoxStream, StreamExt};
 use grpc_compio::codec::Streaming;
 use grpc_compio::routing::Core;
-use grpc_compio::server::{Router, Server, serve_per_core, serve_per_core_http3};
+use grpc_compio::server::{CpuPlacement, PerCore, Router, Server};
 use grpc_compio::transport::{Identity, ServerTlsConfig};
 use grpc_compio::{Request, Response, Status};
 
@@ -88,26 +88,45 @@ fn router(core: Core, options: &Options, tls: Option<&ServerTlsConfig>) -> Route
     server.add_service(BenchServer::new(BenchService))
 }
 
+/// The CPU placement of the cores, from `GRPC_COMPIO_BENCH_CPU_PLACEMENT`:
+/// `unpinned` (or unset), `spread`, `pack`, or a CPU list such as `2,3,4,5`.
+fn cpu_placement() -> Result<CpuPlacement, Box<dyn std::error::Error>> {
+    let Ok(value) = std::env::var("GRPC_COMPIO_BENCH_CPU_PLACEMENT") else {
+        return Ok(CpuPlacement::Unpinned);
+    };
+    Ok(match value.as_str() {
+        "" | "unpinned" => CpuPlacement::Unpinned,
+        "spread" => CpuPlacement::Spread,
+        "pack" => CpuPlacement::Pack,
+        list => CpuPlacement::Explicit(
+            list.split(',')
+                .map(str::parse::<usize>)
+                .collect::<Result<_, _>>()?,
+        ),
+    })
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::from_args()?;
+    let per_core = PerCore::new(options.threads).cpu_placement(cpu_placement()?);
     let server = match options.transport {
         Transport::H2 => {
             let o = options.clone();
-            serve_per_core(options.threads, options.addr, move |core| {
-                router(core, &o, None)
-            })?
+            per_core.serve(options.addr, move |core| router(core, &o, None))?
         }
         Transport::H3 => {
             let tls = certificate(&options)?;
             let o = options.clone();
-            serve_per_core_http3(options.threads, options.addr, move |core| {
-                router(core, &o, Some(&tls))
-            })?
+            per_core.serve_http3(options.addr, move |core| router(core, &o, Some(&tls)))?
         }
     };
     eprintln!(
-        "grpc-compio benchmark server on {} with {} cores ({}, routing {})",
-        options.addr, options.threads, options.transport, options.routing
+        "grpc-compio benchmark server on {} with {} cores ({}, routing {}, CPUs {:?})",
+        options.addr,
+        options.threads,
+        options.transport,
+        options.routing,
+        server.cpus()
     );
     server.join()?;
     Ok(())
