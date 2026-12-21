@@ -367,5 +367,3 @@ fn tally(results: &[Result<(), Code>]) -> (usize, usize) {
     assert_eq!(ok + exhausted, results.len(), "{results:?}");
     (ok, exhausted)
 }
-
-// What each side announces.

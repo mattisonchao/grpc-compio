@@ -138,7 +138,3 @@ fn endpoint_sharding_with_lazy_pick_first_children() {
         stop(channel, servers).await;
     });
 }
-
-// A policy with work of its own outside the channel (as RLS has): it waits
-// for a lookup task to finish before it connects, and wakes the channel
-// when the task is done.

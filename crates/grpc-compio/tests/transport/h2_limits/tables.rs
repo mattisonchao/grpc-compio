@@ -2,6 +2,8 @@
 
 use super::*;
 
+// HPACK tables.
+
 /// A request header block that first moves the HPACK table to 4096 bytes,
 /// then names `:method POST`, `:scheme http` and `:path /` from the static
 /// table.

@@ -2,6 +2,8 @@
 
 use super::*;
 
+// Core routing: a call handed to another core.
+
 struct Handed;
 
 impl NamedService for Handed {

@@ -2,6 +2,8 @@
 
 use super::*;
 
+// Metadata the server receives.
+
 #[test]
 fn the_server_takes_metadata_under_the_soft_limit() {
     rt::test(|| async {
@@ -240,5 +242,3 @@ fn the_channel_refuses_some_responses_between_the_limits() {
         assert!(ok > 0 && refused > 0, "{ok} passed, {refused} refused");
     });
 }
-
-// HPACK tables.

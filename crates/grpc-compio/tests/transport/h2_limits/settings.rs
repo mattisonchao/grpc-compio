@@ -2,6 +2,8 @@
 
 use super::*;
 
+// What each side announces.
+
 #[test]
 fn the_server_announces_16_kib_of_metadata_by_default() {
     rt::test(|| async {
@@ -142,5 +144,3 @@ fn the_channel_drops_a_server_that_sends_a_frame_over_its_size() {
         }
     });
 }
-
-// Metadata the server receives.

@@ -66,13 +66,6 @@ lines 971 crates/grpc-compio/src/status.rs
 lines 1183 crates/grpc-compio/src/transport/tls.rs
 inline-tests - crates/grpc-compio/src/transport/tls.rs
 inline-tests - crates/grpc-compio/src/util.rs
-lines 909 crates/grpc-compio/tests/client/client.rs
-lines 803 crates/grpc-compio/tests/server/layers.rs
-lines 1271 crates/grpc-compio/tests/server/redirect.rs
-lines 1062 crates/grpc-compio/tests/server/steering_edge.rs
-lines 900 crates/grpc-compio/tests/transport/compression_client.rs
-lines 879 crates/grpc-compio/tests/transport/http3_hop_calls.rs
-lines 1541 crates/grpc-compio/tests/transport/http3.rs
 lines 785 crates/grpc-compio-xds/src/bootstrap.rs
 inline-tests - crates/grpc-compio-xds/src/bootstrap.rs
 inline-tests - crates/grpc-compio-xds/src/certs.rs

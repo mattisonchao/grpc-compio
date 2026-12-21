@@ -2,6 +2,10 @@
 
 use super::*;
 
+// A policy with work of its own outside the channel (as RLS has): it waits
+// for a lookup task to finish before it connects, and wakes the channel
+// when the task is done.
+
 struct Gated;
 
 #[derive(Debug)]

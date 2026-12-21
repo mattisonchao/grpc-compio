@@ -313,5 +313,3 @@ fn goaway_on_shutdown() {
         }
     });
 }
-
-// Core routing: a call handed to another core.
