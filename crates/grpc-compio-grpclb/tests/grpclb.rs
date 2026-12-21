@@ -10,16 +10,18 @@ use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures_core::Stream;
 use grpc_compio::client::lb::{GrpclbBalancer, GrpclbBalancers, Policy, Registry};
 use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpdate};
-use grpc_compio::client::{Channel, Endpoint, Grpc as Client};
+use grpc_compio::client::{Channel, ChildChannelConfig, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::codec::Streaming;
 use grpc_compio::server::{Call, Grpc, Listener, ListenerOptions, NamedService, Server, Service};
+use grpc_compio::service::{CallInfo, CallObserver, CallSpan};
 use grpc_compio::{Code, Request, Response, Status, rt};
 use grpc_compio_grpclb::pb::load_balance_request::LoadBalanceRequestType;
 use grpc_compio_grpclb::pb::load_balance_response::LoadBalanceResponseType;
@@ -403,17 +405,26 @@ impl World {
         config: serde_json::Value,
         updates: &Updates,
     ) -> Client<Channel> {
+        let template = Endpoint::from_static("http://service.example.com");
+        self.client_on(template, policy, config, updates)
+    }
+
+    /// [`client`](Self::client), with the channel made from `template`.
+    fn client_on(
+        &self,
+        template: Endpoint,
+        policy: GrpclbPolicy,
+        config: serde_json::Value,
+        updates: &Updates,
+    ) -> Client<Channel> {
         let mut registry = Registry::default();
         registry.register(policy);
         let list = json!([{ "grpclb": config }]);
         let policy = Policy::from_json_with(&registry, &list.to_string()).unwrap();
-        let channel = Channel::balanced(
-            Endpoint::from_static("http://service.example.com"),
-            updates.clone(),
-        )
-        .policy(policy)
-        .registry(registry)
-        .build();
+        let channel = Channel::balanced(template, updates.clone())
+            .policy(policy)
+            .registry(registry)
+            .build();
         Client::new(channel)
     }
 
@@ -820,6 +831,63 @@ fn balancers_come_from_dns_srv_records() {
             Channel::from_target_with(&target, &ResolverRegistry::default(), policy, |e| e)
                 .unwrap();
         assert_eq!(pick(&Client::new(channel)).await, "fallback");
+        w.stop_all();
+    });
+}
+
+/// Records the method of each call it sees. `Send` and `Sync`, so it can
+/// go on an endpoint.
+#[derive(Clone, Default)]
+struct Paths(Arc<Mutex<Vec<String>>>);
+
+struct Unseen;
+
+impl CallSpan for Unseen {
+    fn on_end(self, _status: &Status, _elapsed: Duration) {}
+}
+
+impl CallObserver for Paths {
+    type Span = Unseen;
+
+    fn on_start(&self, call: &CallInfo<'_>) -> Unseen {
+        let mut seen = self.0.lock().expect("not poisoned");
+        seen.push(call.path().to_owned());
+        Unseen
+    }
+}
+
+impl Paths {
+    fn seen(&self) -> Vec<String> {
+        self.0.lock().expect("not poisoned").clone()
+    }
+}
+
+#[test]
+fn the_balancer_channel_takes_the_child_channel_config() {
+    rt::test(|| async {
+        let w = World::start().await;
+        w.lb.greet(vec![initial(None), server_list(&[E::B(w.a, "ta")])]);
+        let updates = Updates::default();
+        updates.push(w.update(&[w.lb_addr]));
+        let (parent, child) = (Paths::default(), Paths::default());
+        let children = ChildChannelConfig::new().configure({
+            let child = child.clone();
+            move |e| e.observer(child.clone())
+        });
+        let template = Endpoint::from_static("http://service.example.com")
+            .observer(parent.clone())
+            .child_channel_config(children);
+        let c = w.client_on(template, policy(), json!({}), &updates);
+        until(&c, "a").await;
+        // The balancer call went on the child channel, with its observer;
+        // the parent saw only its own calls.
+        assert_eq!(child.seen(), ["/grpc.lb.v1.LoadBalancer/BalanceLoad"]);
+        let parent = parent.seen();
+        assert!(!parent.is_empty());
+        assert!(
+            parent.iter().all(|p| !p.starts_with("/grpc.lb.v1")),
+            "{parent:?}"
+        );
         w.stop_all();
     });
 }

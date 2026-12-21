@@ -24,7 +24,7 @@ use grpc_compio::client::lb::{
     Policy, PolicyBuilder, Registry, SubchannelState, Update, config_of,
 };
 use grpc_compio::client::resolver::{ResolvedEndpoint, StaticResolver};
-use grpc_compio::client::{Channel, Endpoint};
+use grpc_compio::client::{Channel, ChildChannelConfig, Endpoint};
 use grpc_compio::{Status, rt};
 use serde_json::{Map, Value};
 
@@ -131,12 +131,21 @@ impl GrpclbPolicy {
         self
     }
 
-    /// The balancer channel for `balancers`, which isn't empty.
-    fn balancer_channel(&self, balancers: &[GrpclbBalancer]) -> Channel {
+    /// The balancer channel for `balancers`, which isn't empty, with the
+    /// parent channel's child channel settings `children` (gRFC A110).
+    fn balancer_channel(
+        &self,
+        balancers: &[GrpclbBalancer],
+        children: Option<&ChildChannelConfig>,
+    ) -> Channel {
         let first = &balancers[0];
         let template = match &self.balancer_endpoint {
             Some(make) => make(first),
             None => default_endpoint(first),
+        };
+        let template = match children {
+            Some(children) => children.apply(template),
+            None => template,
         };
         let addresses = balancers.iter().map(|b| b.address);
         Channel::balance_with(template, StaticResolver::new(addresses), Policy::PickFirst)
@@ -227,6 +236,7 @@ impl Config {
         GrpclbLb {
             config: self.clone(),
             child: GracefulSwitch::new(ctx.clone()),
+            child_channels: ctx.child_channels().cloned(),
             scratch: Output::default(),
             child_state: None,
             resolver: Err(Status::unavailable("no resolver result yet")),
@@ -250,6 +260,9 @@ impl Config {
 
 struct GrpclbLb {
     config: Config,
+    /// The settings of the balancer channel (gRFC A110): the parent
+    /// channel's child channel settings.
+    child_channels: Option<ChildChannelConfig>,
     /// The child policy, over the server list's backends or, in fallback,
     /// the resolver's.
     child: GracefulSwitch,
@@ -308,7 +321,10 @@ impl GrpclbLb {
             return;
         }
         let call = balancer::Call {
-            channel: self.config.policy.balancer_channel(&self.balancers),
+            channel: self
+                .config
+                .policy
+                .balancer_channel(&self.balancers, self.child_channels.as_ref()),
             service_name: self.config.service_name().to_owned(),
             timeout: self.config.policy.call_timeout,
             stats: self.stats.clone(),
