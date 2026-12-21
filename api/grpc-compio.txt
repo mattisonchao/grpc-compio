@@ -426,7 +426,6 @@ impl<S: grpc_compio::client::GrpcService> grpc_compio::client::GrpcService for g
 pub async fn grpc_compio::channelz::TrackedChannel<S>::call(&self, &str, grpc_compio::Request<()>, usize) -> core::result::Result<grpc_compio::client::ClientStream, grpc_compio::Status>
 pub const grpc_compio::channelz::DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE: usize
 pub const grpc_compio::channelz::DEFAULT_PAGE_SIZE: usize
-pub const grpc_compio::channelz::TRACE_EVENTS: usize
 pub mod grpc_compio::client
 pub mod grpc_compio::client::lb
 pub enum grpc_compio::client::lb::PickResult

@@ -2,6 +2,12 @@
 
 The notable changes of each release, from 0.8.0 on; older releases are on [GitHub Releases](https://github.com/mattisonchao/grpc-compio/releases). Each entry is drafted by `just release-notes <milestone>`; its Highlights and Upgrading sections are written by hand.
 
+## [0.10.0] - Unreleased
+
+### Upgrading
+
+- **channelz** (#201): the deprecated `channelz::TRACE_EVENTS` is gone. Traces are capped by memory; see `channelz::DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE`.
+
 ## [0.9.0] - 2026-12-21
 
 ### Highlights

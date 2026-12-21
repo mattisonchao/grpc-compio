@@ -250,8 +250,6 @@ use grpc_compio::channelz::SocketCounters as _;
 use grpc_compio::channelz::SocketInfo as _;
 use grpc_compio::channelz::SocketNode as _;
 use grpc_compio::channelz::SocketStats as _;
-#[allow(deprecated)]
-use grpc_compio::channelz::TRACE_EVENTS as _;
 use grpc_compio::channelz::TraceChild as _;
 use grpc_compio::channelz::TraceEvent as _;
 #[cfg(feature = "client")]

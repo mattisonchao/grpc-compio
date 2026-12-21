@@ -14,13 +14,6 @@ use crate::rt;
 /// [`Channelz::max_trace_event_memory_per_node`](super::Channelz::max_trace_event_memory_per_node).
 pub const DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE: usize = 4096;
 
-/// How many events a trace kept before 0.9.
-#[deprecated(
-    since = "0.9.0",
-    note = "traces are capped by memory: see `DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE`"
-)]
-pub const TRACE_EVENTS: usize = 32;
-
 /// How much a trace event matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
