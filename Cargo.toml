@@ -111,6 +111,12 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(compio_sim)", "cfg(fuzzing
 dbg_macro = "warn"
 todo = "warn"
 
+# A dependency no member uses, or one a package declares and never uses, fails
+# the build: they only cost build time, and warnings go unseen (#180).
+[workspace.lints.cargo]
+unused_workspace_dependencies = "deny"
+unused_dependencies = "deny"
+
 # The compio-sim e2e runs (`just sim-e2e`, `sim-shard`, `sim-replay`): light
 # optimization makes the many-seed runs much faster, and debug assertions stay
 # on so the simulator still catches what a debug build would.

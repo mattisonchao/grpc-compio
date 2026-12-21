@@ -163,3 +163,13 @@ pub use status::{Code, ConnectError, Status, TimeoutExpired};
 
 /// A boxed error, as used by tonic.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
+
+// The `tls` and `tls-webpki-roots` features bring the root stores a client
+// trusts servers with (the OS's, and Mozilla's bundled ones). Cargo features
+// can't depend on two features at once, so a build without the client still
+// links them; it reads neither. Named here, the dependencies are used in
+// every build (`cargo::unused_dependencies` is denied workspace-wide).
+#[cfg(all(feature = "tls", not(feature = "client")))]
+use rustls_native_certs as _;
+#[cfg(all(feature = "tls-webpki-roots", not(feature = "client")))]
+use webpki_roots as _;
