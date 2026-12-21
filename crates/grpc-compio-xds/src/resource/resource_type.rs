@@ -24,10 +24,6 @@ pub(crate) struct DecodeContext {
     pub(crate) trusted_xds_server: bool,
     /// The C++ experiment guards in force.
     pub(crate) experiments: super::experiments::Experiments,
-    /// Whether `UpstreamTlsContext`'s SNI fields are ignored: when
-    /// `GRPC_EXPERIMENTAL_XDS_SNI` is set to false (on by default, as in
-    /// gRPC C++; gRFC A101).
-    pub(crate) ignore_sni: bool,
     /// The bootstrap's `allowed_grpc_services`, for `GrpcService`s from
     /// untrusted servers (gRFC A102). Not read from the bootstrap yet, so
     /// empty: as in gRPC C++, the field is read only behind the guard of a

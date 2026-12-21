@@ -18,7 +18,6 @@ use super::state::ResourceDump;
 use super::state::{AdsState, BackoffConfig, Config, DataErrorPolicy, Event, WatcherId};
 use super::{Command, DumpReply, ResourceWatch, Shared, WatchSlot, XdsClientBuilder, run_driver};
 use crate::bootstrap::{Bootstrap, ChannelCreds, Node, ServerConfig};
-use crate::env;
 use crate::pb::envoy::config::core::v3 as core_pb;
 use crate::resource::{DecodeContext, XdsResource};
 
@@ -114,6 +113,11 @@ impl XdsClient {
     }
 
     /// The node sent to the management servers.
+    /// The experiment guards in force.
+    pub(crate) fn experiments(&self) -> crate::resource::experiments::Experiments {
+        self.inner.decode.experiments
+    }
+
     pub(crate) fn node_pb(&self) -> &core_pb::Node {
         &self.inner.node
     }
@@ -174,7 +178,7 @@ impl XdsClient {
             return Ok(s.shared.clone());
         }
         let shared = Rc::new(Shared::default());
-        let a88 = env::enabled(env::XDS_DATA_ERROR_HANDLING, false);
+        let a88 = self.inner.decode.experiments.data_error_handling;
         let config = Config {
             node: self.inner.node.clone(),
             data_errors: servers

@@ -30,6 +30,8 @@ pub struct XdsResolver {
     providers: crate::certs::Providers,
     /// Whether clusters' TLS secures their endpoints (gRFC A29).
     xds_credentials: bool,
+    /// The client's experiment guards (A101's revert switch, A113).
+    experiments: crate::resource::experiments::Experiments,
     /// The TLS of each leaf cluster and SNI (gRFC A101), kept while its
     /// config is the same so its subchannels are too.
     tls: BTreeMap<TlsKey, (UpstreamTls, TransportSecurity)>,
@@ -133,6 +135,7 @@ impl XdsResolver {
             namers: BTreeMap::new(),
             providers: crate::certs::Providers::new(client.bootstrap().clone()),
             xds_credentials: false,
+            experiments: client.experiments(),
             tls: BTreeMap::new(),
             stale_tls: BTreeMap::new(),
             routes: None,
@@ -186,8 +189,7 @@ impl XdsResolver {
             self.tls.insert(key, (config, built.clone()));
             return Ok(built);
         }
-        let channel_authority_sni =
-            crate::env::enabled(crate::env::USE_CHANNEL_AUTHORITY_IF_NO_SNI, false);
+        let channel_authority_sni = self.experiments.use_channel_authority_if_no_sni;
         let built = self
             .providers
             .client_tls(tls, sni, channel_authority_sni)
@@ -208,7 +210,7 @@ impl XdsResolver {
             .namers
             .entry(cluster.to_owned())
             .or_default()
-            .build(config, cluster, dns)?;
+            .build_with(config, cluster, dns, self.experiments.pf_weighted_shuffling)?;
         let mut tls = Tls::new();
         if self.xds_credentials {
             for p in &tree.priorities {

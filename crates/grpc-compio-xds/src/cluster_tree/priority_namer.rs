@@ -54,7 +54,7 @@ impl PriorityNamer {
         cluster: &str,
         dns: &BTreeMap<String, Vec<SocketAddr>>,
     ) -> Result<ClusterTree, String> {
-        let normalize = crate::env::enabled(crate::env::PF_WEIGHTED_SHUFFLING, false);
+        let normalize = crate::resource::experiments::Experiments::from_env().pf_weighted_shuffling;
         self.build_with(config, cluster, dns, normalize)
     }
 

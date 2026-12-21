@@ -857,7 +857,7 @@ fn validate_transport_socket(
     }
     let roots = roots.ok_or_else(|| ValidationError::new("no root certificate provider"))?;
     // gRFC A101, unless GRPC_EXPERIMENTAL_XDS_SNI is false (as in C++).
-    let (sni, auto_host_sni, auto_sni_san_validation) = if ctx.ignore_sni {
+    let (sni, auto_host_sni, auto_sni_san_validation) = if !ctx.experiments.xds_sni {
         (String::new(), false, false)
     } else {
         if tls.sni.len() > 255 {
@@ -902,7 +902,6 @@ pub(crate) mod tests {
             certificate_providers: ["roots".to_owned(), "id".to_owned()].into(),
             trusted_xds_server: false,
             experiments: crate::resource::experiments::Experiments::all(),
-            ignore_sni: false,
             allowed_grpc_services: Default::default(),
         }
     }
@@ -1335,10 +1334,8 @@ pub(crate) mod tests {
         );
         check_err(with(&"a".repeat(256)), "sni must be at most 255 characters");
         // GRPC_EXPERIMENTAL_XDS_SNI=false: ignored, even too long.
-        let off = DecodeContext {
-            ignore_sni: true,
-            ..ctx()
-        };
+        let mut off = ctx();
+        off.experiments.xds_sni = false;
         let bytes = with(&"a".repeat(256)).encode_to_vec();
         let t = decode(&bytes, &off)
             .unwrap()
