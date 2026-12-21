@@ -183,14 +183,34 @@ fn a_core_past_its_waiting_calls_sheds() {
 fn waiting_calls_still_run_during_a_graceful_shutdown() {
     rt::test(|| async {
         let (service, started) = counted_echo();
-        let server = Server::builder().concurrency_limit_per_connection(1);
+        let events = Events::default();
+        let server = Server::builder()
+            .concurrency_limit_per_connection(1)
+            .observer(events.clone());
         let server = common::start(service, server).await;
-        let h2 = connect(server.addr).await;
+        let addr = server.addr;
+        let h2 = connect(addr).await;
         let a = held(&h2).await;
         let b = held(&h2).await;
-        rt::sleep(10 * MS).await;
+        // A runs and B waits behind it, both on the server, before the
+        // shutdown: a B that arrived after the GOAWAY would be refused
+        // instead (#177).
+        until("A running and B waiting", || {
+            started.get() == 1
+                && events
+                    .0
+                    .borrow()
+                    .iter()
+                    .any(|event| matches!(event, OverloadEvent::CallQueued { .. }))
+        })
+        .await;
         server.stop.fire();
-        rt::sleep(10 * MS).await;
+        // The shutdown has begun once the listener refuses new clients.
+        let give_up = rt::now() + Duration::from_secs(10);
+        while rt::TcpStream::connect(addr).await.is_ok() {
+            assert!(rt::now() < give_up, "the listener still accepts after 10 s");
+            rt::sleep(MS).await;
+        }
         assert_eq!(a.release(b"a").await.code(), Code::Ok);
         assert_eq!(b.release(b"b").await.code(), Code::Ok);
         assert_eq!(started.get(), 2);
