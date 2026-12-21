@@ -378,7 +378,6 @@ async fn serve_core(
     if let Some(ip) = ip {
         addr.set_ip(ip);
     }
-    *slot.lock().unwrap() = Some(addr);
     let me = core.id();
     let server = configure(Server::builder())
         .observer(Recorder {
@@ -392,11 +391,20 @@ async fn serve_core(
         Routing::Table(table) => server.route_by(TablePlacement::new(&table, me), shard_router),
         Routing::Views(stale) => server.route_by(View { stale, me }, shard_router),
     };
-    server
+    let serving = server
         .add_service(Shard { core: me.get() })
-        .serve_with_listener(listener, stop.wait())
-        .await
-        .unwrap();
+        .serve_with_listener(listener, stop.wait());
+    let mut serving = std::pin::pin!(serving);
+    // The first poll claims the core for this server. Only then is the
+    // address published, so a test that starts another server on the core
+    // finds it served: published at bind, the other server could claim the
+    // core first, and this one fail (#196).
+    let first = std::future::poll_fn(|cx| Poll::Ready(serving.as_mut().poll(cx))).await;
+    *slot.lock().unwrap() = Some(addr);
+    match first {
+        Poll::Ready(served) => served.unwrap(),
+        Poll::Pending => serving.await.unwrap(),
+    }
 }
 
 pub(super) fn plain(server: Server) -> Server {
