@@ -951,10 +951,11 @@ fn rls_channel_targets_and_failures() {
     });
 }
 
-/// A cache too small for any entry still answers each call, keeping only
-/// the newest answer: a call for an evicted key looks it up again.
+/// A cache too small for any entry still answers each call, and keeps each
+/// answer for its minimum age (5 s, as gRPC C++), so a key asked again at
+/// once is not looked up again.
 #[test]
-fn a_tiny_cache_keeps_only_the_newest_answer() {
+fn a_tiny_cache_keeps_young_answers() {
     rt::test(|| async {
         let world = World::start().await;
         world.rls.answer("one", Ok(vec![world.target("a")]));
@@ -963,8 +964,48 @@ fn a_tiny_cache_keeps_only_the_newest_answer() {
         assert_eq!(who(&c, "one").await.unwrap().name, "a");
         assert_eq!(who(&c, "two").await.unwrap().name, "b");
         assert_eq!(who(&c, "one").await.unwrap().name, "a");
-        assert_eq!(world.rls.requests_for("one").len(), 2);
+        assert_eq!(world.rls.requests_for("one").len(), 1);
         assert_eq!(world.rls.requests_for("two").len(), 1);
+        world.stop.fire();
+    });
+}
+
+/// #140: lookups in flight are kept apart from the size-bounded cache, as
+/// gRPC C++ keeps them in a request map. Concurrent calls for different
+/// keys on a cache too small for one entry look each key up once, and none
+/// is refused by the throttle.
+#[test]
+fn concurrent_lookups_on_a_tiny_cache_go_once_each() {
+    rt::test(|| async {
+        let world = World::start().await;
+        let users: Vec<String> = (0..8).map(|i| format!("u{i}")).collect();
+        let target = |i: usize| if i.is_multiple_of(2) { "a" } else { "b" };
+        for (i, user) in users.iter().enumerate() {
+            world.rls.answer(user, Ok(vec![world.target(target(i))]));
+        }
+        let c = world.client(world.config(json!({"cacheSizeBytes": "1"})));
+        // The throttle refuses with probability (requests - 2 * accepts) /
+        // (requests + 8). Eight lookups answered one at a time first leave
+        // it at zero or below while each concurrent key goes out once; a
+        // lookup repeated after an eviction would push it above.
+        for i in 0..8 {
+            let user = format!("warm{i}");
+            world.rls.answer(&user, Ok(vec![world.target("a")]));
+            assert_eq!(who(&c, &user).await.unwrap().name, "a");
+        }
+        let calls: Vec<_> = (0..24)
+            .map(|n| {
+                let (c, user) = (c.clone(), users[n % users.len()].clone());
+                rt::spawn(async move { (n % 8, who(&c, &user).await) })
+            })
+            .collect();
+        for call in calls {
+            let (i, reply) = call.await.unwrap();
+            assert_eq!(reply.unwrap().name, target(i));
+        }
+        for user in &users {
+            assert_eq!(world.rls.requests_for(user).len(), 1, "{user}");
+        }
         world.stop.fire();
     });
 }
