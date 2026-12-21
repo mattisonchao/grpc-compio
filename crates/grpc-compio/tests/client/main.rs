@@ -6,6 +6,7 @@
 
 mod authority;
 mod balance;
+mod calm_while_idle;
 #[cfg(feature = "tls")]
 #[path = "../certs/mod.rs"]
 mod certs;
