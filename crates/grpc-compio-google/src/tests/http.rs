@@ -223,6 +223,14 @@ fn reports_a_connection_closed_early() {
 /// A TLS server for `127.0.0.1` answering one fixed response, and the root
 /// that trusts it.
 async fn tls_server() -> (std::net::SocketAddr, RootCertStore, rt::JoinHandle<()>) {
+    tls_server_with(true).await
+}
+
+/// As [`tls_server`]; with `answer` false, it reads the request and closes the
+/// connection without a response or TLS's `close_notify`.
+async fn tls_server_with(
+    answer: bool,
+) -> (std::net::SocketAddr, RootCertStore, rt::JoinHandle<()>) {
     let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
     let mut roots = RootCertStore::empty();
     roots.add(cert.cert.der().clone()).unwrap();
@@ -250,6 +258,9 @@ async fn tls_server() -> (std::net::SocketAddr, RootCertStore, rt::JoinHandle<()
                 };
                 let mut buf = [0u8; 4096];
                 let _ = tls.read(&mut buf).await;
+                if !answer {
+                    return;
+                }
                 let _ = tls.write_all(&reply(200, &[], "secure")).await;
                 let _ = tls.shutdown().await;
             }));
@@ -271,5 +282,53 @@ fn sends_over_tls() {
         // The default roots don't trust the test's certificate.
         let untrusted = HttpClient::default().send(Request::get(uri)).await;
         assert!(untrusted.unwrap_err().0.contains("TLS handshake"));
+    });
+}
+
+/// The client's `Debug` shows its timeout.
+#[test]
+fn debug_shows_the_timeout() {
+    let client = HttpClient::default().timeout(Duration::from_millis(250));
+    assert_eq!(format!("{client:?}"), "HttpClient { timeout: 250ms, .. }");
+}
+
+/// A TLS server that closes without a response or `close_notify` fails the
+/// exchange with an I/O error.
+#[test]
+fn reports_a_tls_connection_closed_without_close_notify() {
+    rt::test(|| async {
+        let (addr, roots, _serving) = tls_server_with(false).await;
+        let uri = format!("https://{addr}/").parse().unwrap();
+        let error = HttpClient::with_roots(roots)
+            .send(Request::get(uri))
+            .await
+            .unwrap_err()
+            .0;
+        assert!(error.starts_with("I/O: "), "{error}");
+    });
+}
+
+/// An `https` host that resolves but isn't a TLS server name fails before
+/// the handshake, naming it.
+#[test]
+fn refuses_a_host_that_is_not_a_tls_server_name() {
+    rt::test(|| async {
+        let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // `127.1` resolves to 127.0.0.1 but is neither an IP address nor a
+        // DNS name to TLS.
+        let uri = format!("https://127.1:{port}/").parse().unwrap();
+        let error = HttpClient::default()
+            .send(Request::get(uri))
+            .await
+            .unwrap_err()
+            .0;
+        assert!(
+            error.starts_with("invalid server name \"127.1\""),
+            "{error}"
+        );
+        drop(listener);
     });
 }

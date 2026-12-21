@@ -6,4 +6,5 @@ mod credentials;
 mod default;
 mod fake;
 mod http;
+mod json;
 mod jwt;

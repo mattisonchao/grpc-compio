@@ -125,6 +125,12 @@ fn refuses_bad_keys() {
     ));
     assert!(matches!(
         with(&|m| {
+            m.remove("private_key");
+        }),
+        CredentialsError::MissingField("private_key")
+    ));
+    assert!(matches!(
+        with(&|m| {
             m.insert("private_key_id".into(), 7.into());
         }),
         CredentialsError::InvalidJson { .. }
