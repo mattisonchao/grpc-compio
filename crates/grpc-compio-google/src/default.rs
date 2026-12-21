@@ -131,8 +131,8 @@ impl DefaultCredentials {
         match &self.kind {
             Kind::Jwt(c) => c.header(service_url),
             Kind::RefreshToken(c) => c.header().await,
-            Kind::ComputeEngine(c) => c.header().await,
-            Kind::External(c) => c.header().await,
+            Kind::ComputeEngine(c) => c.header(service_url).await,
+            Kind::External(c) => c.header(service_url).await,
         }
     }
 }

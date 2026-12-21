@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use crate::cache::{FetchResult, Token, TokenCache};
 use crate::error::CredentialsError;
 use crate::http::{HttpClient, Request, Response};
+use crate::rab::{IAM_CREDENTIALS, Rab, service_account_url};
 use crate::subject::{Source, parse_source, subject_token};
 use crate::token::{json_object, ok, optional_str, parse_token_response, required_str};
 
@@ -61,6 +62,7 @@ pub struct ExternalAccountCredentials {
     client: HttpClient,
     env: SharedEnv,
     cache: TokenCache,
+    rab: Option<Rab>,
 }
 
 impl fmt::Debug for ExternalAccountCredentials {
@@ -136,12 +138,15 @@ impl ExternalAccountCredentials {
                 async move { fetch(&config, &scopes, &client, &*env).await }
             })
         };
+        let rab = rab_url(&config, IAM_CREDENTIALS)
+            .and_then(|url| Rab::create(&url, &*env, client.clone()));
         ExternalAccountCredentials {
             config,
             scopes,
             client,
             env,
             cache,
+            rab,
         }
     }
 
@@ -151,16 +156,33 @@ impl ExternalAccountCredentials {
         Self::with(self.config, self.scopes, self.client, env)
     }
 
-    pub(crate) async fn header(&self) -> Result<MetadataMap, Status> {
+    /// The same credentials with `rab` as their regional access boundary.
+    #[cfg(test)]
+    pub(crate) fn rab(mut self, rab: Option<Rab>) -> Self {
+        self.rab = rab;
+        self
+    }
+
+    /// Where the regional access boundary is looked up, if it is.
+    #[cfg(test)]
+    pub(crate) fn rab_uri_for_tests(&self) -> Option<String> {
+        self.rab.as_ref().map(Rab::uri)
+    }
+
+    pub(crate) async fn header(&self, service_url: &str) -> Result<MetadataMap, Status> {
         let mut metadata = MetadataMap::new();
-        metadata.insert("authorization", self.cache.get().await?);
+        let token = self.cache.get().await?;
+        if let Some(rab) = &self.rab {
+            rab.apply(&token, service_url, &mut metadata);
+        }
+        metadata.insert("authorization", token);
         Ok(metadata)
     }
 }
 
 impl CallCredentials for ExternalAccountCredentials {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
-        self.header().await
+    async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+        self.header(info.service_url()).await
     }
 }
 
@@ -177,6 +199,12 @@ fn invalid_value(field: &'static str, reason: impl Into<String>) -> CredentialsE
     }
 }
 
+/// [`parse`], for tests of what follows from a configuration.
+#[cfg(test)]
+pub(crate) fn parse_for_tests(json: &[u8]) -> Config {
+    parse(json).unwrap()
+}
+
 /// Parses the configuration as gRPC C++'s `ExternalAccountCredentials::Create`.
 fn parse(json: &[u8]) -> Result<Config, CredentialsError> {
     let map = json_object(json)?;
@@ -186,7 +214,7 @@ fn parse(json: &[u8]) -> Result<Config, CredentialsError> {
     }
     let audience = required_str(&map, "audience")?;
     let workforce_pool_user_project = optional_str(&map, "workforce_pool_user_project")?;
-    if workforce_pool_user_project.is_some() && !is_workforce_pool_audience(&audience) {
+    if workforce_pool_user_project.is_some() && workforce_pool_id(&audience).is_none() {
         return Err(invalid_value(
             "workforce_pool_user_project",
             "should not be set for non-workforce pool credentials",
@@ -232,23 +260,51 @@ fn parse(json: &[u8]) -> Result<Config, CredentialsError> {
         source,
     })
 }
-/// Whether `audience` names a workforce pool provider:
-/// `//iam.googleapis.com/locations/<l>/workforcePools/<p>/providers/<...>`.
-fn is_workforce_pool_audience(audience: &str) -> bool {
-    let Some(rest) = audience.strip_prefix("//iam.googleapis.com/locations/") else {
-        return false;
-    };
-    let Some((location, rest)) = rest.split_once("/workforcePools/") else {
-        return false;
-    };
-    let Some((pool, provider)) = rest.split_once("/providers/") else {
-        return false;
-    };
-    !location.contains('/')
-        && !location.is_empty()
-        && !pool.contains('/')
-        && !pool.is_empty()
-        && !provider.is_empty()
+/// The pool of a workforce pool audience,
+/// `//iam.googleapis.com/locations/<l>/workforcePools/<pool>/providers/<p>`,
+/// matched exactly as gRPC C++'s `MatchWorkforcePoolAudience` does.
+pub(crate) fn workforce_pool_id(audience: &str) -> Option<&str> {
+    let rest = audience.strip_prefix("//iam.googleapis.com")?;
+    let rest = rest.strip_prefix("/locations/")?;
+    let (location, rest) = rest.split_once("/workforcePools/").unwrap_or((rest, ""));
+    if location.contains('/') {
+        return None;
+    }
+    let pool = rest
+        .split_once("/providers/")
+        .map_or(rest, |(pool, _)| pool);
+    (!pool.is_empty() && !pool.contains('/')).then_some(pool)
+}
+
+/// The project and pool of a workload identity pool audience,
+/// `//iam.googleapis.com/projects/<project>/locations/global/workloadIdentityPools/<pool>/providers/...`,
+/// as gRPC C++'s `MatchWorkloadIdentityPoolAudience`.
+pub(crate) fn workload_pool(audience: &str) -> Option<(&str, &str)> {
+    let rest = audience.strip_prefix("//iam.googleapis.com/projects/")?;
+    let (project, rest) = rest.split_once("/locations/global/workloadIdentityPools/")?;
+    let (pool, _) = rest.split_once("/providers/")?;
+    (!project.is_empty() && !pool.is_empty()).then_some((project, pool))
+}
+
+/// Where the regional access boundary of these credentials is looked up, as
+/// gRPC C++'s `BuildRegionalAccessBoundaryUrl`: the impersonated service
+/// account's, else the workforce pool's, else the workload identity pool's.
+pub(crate) fn rab_url(config: &Config, iam: &str) -> Option<String> {
+    if let Some(url) = &config.impersonation_url
+        && let Some(start) = url.find("serviceAccounts/")
+        && let Some(end) = url.find(":generateAccessToken")
+        && start + 16 < end
+    {
+        return Some(service_account_url(iam, &url[start + 16..end]));
+    }
+    if let Some(pool) = workforce_pool_id(&config.audience) {
+        return Some(format!(
+            "{iam}/v1/locations/global/workforcePools/{pool}/allowedLocations"
+        ));
+    }
+    workload_pool(&config.audience).map(|(project, pool)| {
+        format!("{iam}/v1/projects/{project}/locations/global/workloadIdentityPools/{pool}/allowedLocations")
+    })
 }
 
 /// Percent-encodes as gRPC C++'s `UrlEncode`: everything but letters,

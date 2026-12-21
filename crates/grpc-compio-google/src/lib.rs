@@ -44,6 +44,7 @@ mod http;
 mod iam;
 mod identity;
 mod jwt;
+mod rab;
 mod refresh_token;
 mod sigv4;
 mod sts;

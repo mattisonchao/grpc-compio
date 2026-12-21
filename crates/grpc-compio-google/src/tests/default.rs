@@ -257,7 +257,7 @@ fn failures_are_logged() {
             .unwrap_err();
         assert!(matches!(error, CredentialsError::InvalidJson { .. }));
         let gce = crate::ComputeEngineCredentials::new().metadata_server(closed_uri().await);
-        assert!(gce.header().await.is_err());
+        assert!(gce.header("https://a/x.A").await.is_err());
     });
     let log = logged()[before..].join("\n");
     for expected in [

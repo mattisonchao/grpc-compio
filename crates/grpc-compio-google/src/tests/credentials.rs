@@ -41,8 +41,14 @@ fn compute_engine_fetches_from_the_metadata_server() {
     rt::test(|| async {
         let server = FakeServer::json(200, TOKEN).await;
         let creds = ComputeEngineCredentials::default().metadata_server(server.uri());
-        assert_eq!(authorization(&creds.header().await), "Bearer at-1");
-        assert_eq!(authorization(&creds.clone().header().await), "Bearer at-1");
+        assert_eq!(
+            authorization(&creds.header("https://a/x.A").await),
+            "Bearer at-1"
+        );
+        assert_eq!(
+            authorization(&creds.clone().header("https://a/x.A").await),
+            "Bearer at-1"
+        );
         let requests = server.requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
@@ -59,12 +65,12 @@ fn compute_engine_reports_failures() {
     rt::test(|| async {
         let server = FakeServer::json(404, "nope").await;
         let creds = ComputeEngineCredentials::new().metadata_server(server.uri());
-        assert!(message(creds.header().await).contains("answered 404: nope"));
+        assert!(message(creds.header("https://a/x.A").await).contains("answered 404: nope"));
         let creds = ComputeEngineCredentials::new().metadata_server(closed_uri().await);
-        assert!(message(creds.header().await).contains("metadata server"));
+        assert!(message(creds.header("https://a/x.A").await).contains("metadata server"));
         let creds =
             ComputeEngineCredentials::with(Err("bad host".to_owned()), HttpClient::default());
-        assert_eq!(message(creds.header().await), "bad host");
+        assert_eq!(message(creds.header("https://a/x.A").await), "bad host");
     });
 }
 

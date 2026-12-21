@@ -7,6 +7,7 @@ use http::Uri;
 
 use crate::cache::TokenCache;
 use crate::http::HttpClient;
+use crate::rab::EmailRab;
 use crate::token::{
     MetadataServer, metadata_get, metadata_server_from_env, parse_token_response, process_env,
 };
@@ -31,6 +32,7 @@ const TOKEN_PATH: &str = "/computeMetadata/v1/instance/service-accounts/default/
 pub struct ComputeEngineCredentials {
     client: HttpClient,
     cache: TokenCache,
+    rab: Option<EmailRab>,
 }
 
 impl Default for ComputeEngineCredentials {
@@ -55,29 +57,54 @@ impl ComputeEngineCredentials {
     }
 
     pub(crate) fn with(server: MetadataServer, client: HttpClient) -> Self {
+        let rab = EmailRab::create(server.clone(), client.clone(), &process_env);
+        Self::with_rab(server, client, rab)
+    }
+
+    /// Credentials whose regional access boundary is `rab`, looked up
+    /// with each token fetch.
+    pub(crate) fn with_rab(
+        server: MetadataServer,
+        client: HttpClient,
+        rab: Option<EmailRab>,
+    ) -> Self {
         let cache = {
             let client = client.clone();
+            let rab = rab.clone();
             TokenCache::new(move || {
                 let server = server.clone();
                 let client = client.clone();
+                if let Some(rab) = &rab {
+                    rab.start();
+                }
                 async move {
                     let response = metadata_get(&client, &server, TOKEN_PATH).await?;
                     parse_token_response(&response.body)
                 }
             })
         };
-        ComputeEngineCredentials { client, cache }
+        ComputeEngineCredentials { client, cache, rab }
     }
 
-    pub(crate) async fn header(&self) -> Result<MetadataMap, Status> {
+    /// The regional access boundary, if any.
+    #[cfg(test)]
+    pub(crate) fn rab_for_tests(&self) -> Option<&EmailRab> {
+        self.rab.as_ref()
+    }
+
+    pub(crate) async fn header(&self, service_url: &str) -> Result<MetadataMap, Status> {
         let mut metadata = MetadataMap::new();
-        metadata.insert("authorization", self.cache.get().await?);
+        let token = self.cache.get().await?;
+        if let Some(rab) = &self.rab {
+            rab.apply(&token, service_url, &mut metadata);
+        }
+        metadata.insert("authorization", token);
         Ok(metadata)
     }
 }
 
 impl CallCredentials for ComputeEngineCredentials {
-    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
-        self.header().await
+    async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+        self.header(info.service_url()).await
     }
 }

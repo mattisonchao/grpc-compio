@@ -10,4 +10,5 @@ mod fake;
 mod http;
 mod json;
 mod jwt;
+mod rab;
 mod sigv4;

@@ -18,7 +18,9 @@ use serde_json::json;
 
 use crate::cache::REFRESH_BEFORE;
 use crate::error::CredentialsError;
-use crate::token::{check_type, json_object, required_str};
+use crate::http::HttpClient;
+use crate::rab::{IAM_CREDENTIALS, Rab, service_account_url};
+use crate::token::{check_type, json_object, process_env, required_str};
 
 /// The longest a token may live, as gRPC C++'s
 /// `grpc_max_auth_token_lifetime`.
@@ -49,6 +51,7 @@ const CACHE_SIZE: usize = 16;
 pub struct ServiceAccountJwtAccessCredentials {
     inner: Arc<Inner>,
     lifetime: Duration,
+    rab: Option<Rab>,
 }
 
 struct Inner {
@@ -89,6 +92,11 @@ impl ServiceAccountJwtAccessCredentials {
             .map_err(|e| CredentialsError::InvalidKey(format!("not a PKCS#8 PEM key: {e}")))?;
         let key = RsaKeyPair::from_pkcs8(der.secret_pkcs8_der())
             .map_err(|e| CredentialsError::InvalidKey(e.to_string()))?;
+        let rab = Rab::create(
+            &service_account_url(IAM_CREDENTIALS, &client_email),
+            &process_env,
+            HttpClient::default(),
+        );
         Ok(ServiceAccountJwtAccessCredentials {
             inner: Arc::new(Inner {
                 client_email,
@@ -97,6 +105,7 @@ impl ServiceAccountJwtAccessCredentials {
                 cache: Mutex::default(),
             }),
             lifetime: MAX_LIFETIME,
+            rab,
         })
     }
 
@@ -125,6 +134,13 @@ impl ServiceAccountJwtAccessCredentials {
         }
         cache.push((service_url.to_owned(), value.clone(), now + self.lifetime));
         Ok(value)
+    }
+
+    /// The same credentials with `rab` as their regional access boundary.
+    #[cfg(test)]
+    pub(crate) fn rab(mut self, rab: Option<Rab>) -> Self {
+        self.rab = rab;
+        self
     }
 
     #[cfg(test)]
@@ -170,7 +186,11 @@ impl ServiceAccountJwtAccessCredentials {
 
     pub(crate) fn header(&self, service_url: &str) -> Result<MetadataMap, Status> {
         let mut metadata = MetadataMap::new();
-        metadata.insert("authorization", self.token(service_url)?);
+        let token = self.token(service_url)?;
+        if let Some(rab) = &self.rab {
+            rab.apply(&token, service_url, &mut metadata);
+        }
+        metadata.insert("authorization", token);
         Ok(metadata)
     }
 }

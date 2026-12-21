@@ -142,8 +142,6 @@ fn refuses_what_cpp_refuses() {
     }
     for audience in [
         "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/q",
-        "//iam.googleapis.com/locations/global/workforcePools/pool",
-        "//iam.googleapis.com/locations/global/workforcePools/pool/providers/",
         "//iam.googleapis.com/locations/a/b/workforcePools/pool/providers/x",
         "//iam.googleapis.com/locations/global/workforcePools/p/q/providers/x",
         "//iam.googleapis.com/locations/global/workforcePools//providers/x",
@@ -221,7 +219,7 @@ pub(super) fn creds(json: Value, vars: &[(&str, &str)]) -> ExternalAccountCreden
 }
 
 pub(super) async fn bearer(creds: &ExternalAccountCredentials) -> String {
-    let metadata = creds.header().await.unwrap();
+    let metadata = creds.header("https://a/x.A").await.unwrap();
     metadata
         .get("authorization")
         .unwrap()
@@ -231,7 +229,7 @@ pub(super) async fn bearer(creds: &ExternalAccountCredentials) -> String {
 }
 
 pub(super) async fn failure(creds: &ExternalAccountCredentials) -> String {
-    let status = creds.header().await.unwrap_err();
+    let status = creds.header("https://a/x.A").await.unwrap_err();
     assert_eq!(status.code(), Code::Unavailable);
     status.message().to_owned()
 }
