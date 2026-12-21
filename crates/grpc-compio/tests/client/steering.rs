@@ -842,3 +842,60 @@ fn a_steered_call_that_fails_before_it_is_sent_falls_back_with_its_own_metadata(
         front.stop().await;
     });
 }
+
+/// Call credentials that refuse (`Unauthenticated`) the next `refuse` times
+/// they are asked.
+#[derive(Clone)]
+struct Refusing {
+    refuse: Arc<AtomicUsize>,
+}
+
+impl CallCredentials for Refusing {
+    async fn metadata(&self, _info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
+        if self.refuse.load(Ordering::Relaxed) > 0 {
+            self.refuse.fetch_sub(1, Ordering::Relaxed);
+            return Err(Status::unauthenticated("no token for this call"));
+        }
+        Ok(MetadataMap::new())
+    }
+
+    fn requires_transport_security(&self) -> bool {
+        false
+    }
+}
+
+/// A steered call whose credentials fail with anything but `Unavailable`
+/// fails with that status: no other connection would do better, so it
+/// doesn't fall back (and its credentials aren't asked again).
+#[test]
+fn a_steered_call_whose_credentials_refuse_it_fails_without_falling_back() {
+    rt::test(|| async {
+        let front = Front::start(3, plain, &[]).await;
+        let refuse = Arc::new(AtomicUsize::new(0));
+        let endpoint = Endpoint::from_shared(format!("http://{}", front.addr))
+            .unwrap()
+            .call_credentials(Refusing {
+                refuse: refuse.clone(),
+            });
+        let channel = CoreAwareChannel::new(endpoint).route_by(by_shard);
+        let c = Client::new(channel.clone());
+        call(&c, 2, 0).await.unwrap();
+        let steered = until_steered(&c, 2).await;
+        refuse.store(1, Ordering::Relaxed);
+        let refused = call(&c, 2, 0).await.unwrap_err();
+        assert_eq!(
+            refused.code(),
+            grpc_compio::Code::Unauthenticated,
+            "{refused:?}"
+        );
+        assert_eq!(refuse.load(Ordering::Relaxed), 0, "asked once, no fallback");
+        // The next call is steered again.
+        let answered = call(&c, 2, 0).await.unwrap();
+        assert_eq!(
+            (answered.core, answered.hint, answered.conn),
+            (2, None, steered.conn)
+        );
+        channel.shutdown();
+        front.stop().await;
+    });
+}
