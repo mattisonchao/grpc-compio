@@ -299,15 +299,13 @@ jobs:
         if: always()
 
   # Line and region coverage of the library crates (issue #46), on real
-  # compio only (#160), on pushes only. Report-only until every crate reaches
-  # the target (100% lines after exclusions, 97% regions): the job then
-  # drops COVERAGE_REPORT_ONLY and joins ci-result. The reports are uploaded.
+  # compio only (#160), on pushes only. Every library crate must reach 100%
+  # of its lines after exclusions and 97% of its regions; ci-result needs
+  # this job. The reports are uploaded.
   coverage:
     name: coverage
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    env:
-      COVERAGE_REPORT_ONLY: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -336,7 +334,7 @@ jobs:
   ci-result:
     name: ci-result
     if: always()
-    needs: [changes, docs, docs-rs, check, deny, features, examples, msrv, polling, semver, sim]
+    needs: [changes, docs, docs-rs, check, deny, features, examples, msrv, polling, semver, sim, coverage]
     runs-on: ubuntu-latest
     steps:
       - env:
