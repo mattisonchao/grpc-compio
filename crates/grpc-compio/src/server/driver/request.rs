@@ -1,0 +1,167 @@
+use super::*;
+
+/// What a connection knows of the client, for each of its calls.
+#[derive(Clone, Copy)]
+pub(super) struct Peer<'a> {
+    pub(super) info: ConnectInfo,
+    pub(super) certs: Option<&'a PeerCerts>,
+    /// What the handshaker added for every request on the connection.
+    pub(super) extensions: Option<&'a http::Extensions>,
+    /// The connection in channelz, when the server reports to it.
+    pub(super) socket: Option<&'a SocketNode>,
+    /// The connection's call filter, from its gate.
+    pub(super) filter: Option<&'a dyn CallFilter>,
+    /// The `SETTINGS_MAX_HEADER_LIST_SIZE` the client announced.
+    pub(super) header_limit: &'a Cell<Option<u32>>,
+    /// The core the connection is steered to (`CONNECT core-K`), if any:
+    /// calls whose key that core owns need no owner-core hint.
+    pub(super) steered: Option<CoreId>,
+}
+
+/// A request that passed its checks, ready to start: now, or once its
+/// connection has room.
+pub(super) struct Checked {
+    pub(super) head: http::request::Parts,
+    pub(super) stream: AdaptedStream<H2ServerStream>,
+    pub(super) content_type: http::HeaderValue,
+    pub(super) deadline: Option<Instant>,
+    /// Counts it waiting on the core while it waits.
+    pub(super) waiting: Option<Waiting>,
+}
+
+impl Checked {
+    /// Answers the call with `status` without running it.
+    pub(super) fn refuse(self, status: Status, routes: &Rc<CoreRoutes>) {
+        refuse_call(self.head, self.stream, self.content_type, status, routes);
+    }
+}
+
+/// Checks a request that arrived on an HTTP/2 connection: its head, then
+/// the call filters. `None` when it was refused, its answer already sent.
+pub(super) fn check_request(
+    request: Request<RecvStream>,
+    respond: SendResponse<Chunk>,
+    peer: Peer<'_>,
+    routes: &Rc<CoreRoutes>,
+    config: &Config,
+) -> Option<Checked> {
+    let (mut head, body) = request.into_parts();
+    let stream = H2ServerStream::new(body, respond)
+        .advertise(config.alt_svc.clone())
+        .with_peer_header_limit(peer.header_limit.get());
+    let Adapted::Call(stream) = adapt(config.adapter.as_ref(), &mut head, stream) else {
+        return None;
+    };
+    let (head, stream, content_type, deadline) = prepare(
+        head,
+        stream,
+        Malformed::Tarpit,
+        peer.info,
+        peer.certs,
+        peer.extensions,
+        config,
+    )?;
+    // The call filters decide before the call goes anywhere.
+    if let Err(status) = routes.filter(peer.filter, &head) {
+        refuse_call(head, stream, content_type, status, routes);
+        return None;
+    }
+    Some(Checked {
+        head,
+        stream,
+        content_type,
+        deadline,
+        waiting: None,
+    })
+}
+
+/// Starts the call of a checked request: here, or on the core that owns its
+/// route key. `open` marks it open on the connection until it ends.
+pub(super) fn serve_request<G: 'static>(
+    checked: Checked,
+    peer: Peer<'_>,
+    routes: &Rc<CoreRoutes>,
+    open: impl FnOnce() -> G,
+) {
+    let Checked {
+        mut head,
+        mut stream,
+        content_type,
+        deadline,
+        waiting,
+    } = checked;
+    // It runs (or is answered) now: it waits no more.
+    drop(waiting);
+    let placed = match routes.core.route(&mut head, peer.steered) {
+        Routed::Placed(placed) => placed,
+        Routed::Reject(status) => {
+            routes.core.reject(&mut stream, &content_type, &status);
+            return;
+        }
+        Routed::Resolve(resolve) => {
+            // The call is open on its connection while the placement
+            // answers, then runs as any other.
+            let open = open();
+            let routes = routes.clone();
+            let task = async move {
+                let placed = routes.core.resolve(resolve, deadline).await;
+                let from = CallSource {
+                    parent: None,
+                    socket: None,
+                };
+                let call = (head, stream, content_type, deadline);
+                place_call(placed, call, &routes, from, || open);
+            };
+            rt::spawn(task.instrument(tracing::Span::current())).detach();
+            return;
+        }
+    };
+    let from = CallSource {
+        parent: None,
+        socket: peer.socket,
+    };
+    place_call(
+        placed,
+        (head, stream, content_type, deadline),
+        routes,
+        from,
+        open,
+    );
+}
+
+/// A call's head, stream, response content type and deadline.
+pub(super) type CallParts = (
+    http::request::Parts,
+    AdaptedStream<H2ServerStream>,
+    http::HeaderValue,
+    Option<Instant>,
+);
+
+/// Starts a call where `placed` says: here, or on its owner core.
+pub(super) fn place_call<G: 'static>(
+    placed: Placed,
+    (head, stream, content_type, deadline): CallParts,
+    routes: &Rc<CoreRoutes>,
+    from: CallSource<'_>,
+    open: impl FnOnce() -> G,
+) {
+    match placed {
+        Placed::Run { hint } => {
+            let stream = Hinted::new(stream, hint);
+            start_call(head, stream, content_type, deadline, routes, from, open);
+        }
+        Placed::Move(owner) => {
+            // The call runs on its owner core, but its stream is open on
+            // this connection until it ends there.
+            let ended = routes
+                .core
+                .hand_off(head, stream, &content_type, deadline, owner);
+            let open = open();
+            rt::spawn(async move {
+                ended.await;
+                drop(open);
+            })
+            .detach();
+        }
+    }
+}

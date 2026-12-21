@@ -5,10 +5,3 @@
 #   lines <ceiling> <path>      a file over 500 lines (800 for a test file)
 #   inline-tests - <path>       a file that still holds an inline test module
 
-lines 1384 crates/grpc-compio/src/client/channel.rs
-lines 775 crates/grpc-compio/src/client/http2.rs
-lines 839 crates/grpc-compio/src/client/owner/channel.rs
-lines 807 crates/grpc-compio/src/client/owner/subchannel.rs
-lines 537 crates/grpc-compio/src/client/subchannel.rs
-lines 1405 crates/grpc-compio/src/metadata/map.rs
-lines 1105 crates/grpc-compio/src/server/driver.rs

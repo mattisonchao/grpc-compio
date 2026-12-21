@@ -2106,22 +2106,22 @@ pub type grpc_compio::metadata::MetadataKey<VE>::Err = grpc_compio::metadata::er
 pub fn grpc_compio::metadata::MetadataKey<VE>::from_str(&str) -> core::result::Result<Self, grpc_compio::metadata::errors::InvalidMetadataKey>
 pub struct grpc_compio::metadata::MetadataMap
 impl grpc_compio::metadata::MetadataMap
-pub fn grpc_compio::metadata::MetadataMap::append<K>(&mut self, K, grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>) -> bool where K: grpc_compio::metadata::map::IntoMetadataKey<grpc_compio::metadata::Ascii>
-pub fn grpc_compio::metadata::MetadataMap::append_bin<K>(&mut self, K, grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>) -> bool where K: grpc_compio::metadata::map::IntoMetadataKey<grpc_compio::metadata::Binary>
+pub fn grpc_compio::metadata::MetadataMap::append<K>(&mut self, K, grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>) -> bool where K: grpc_compio::metadata::map::keys::IntoMetadataKey<grpc_compio::metadata::Ascii>
+pub fn grpc_compio::metadata::MetadataMap::append_bin<K>(&mut self, K, grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>) -> bool where K: grpc_compio::metadata::map::keys::IntoMetadataKey<grpc_compio::metadata::Binary>
 pub fn grpc_compio::metadata::MetadataMap::capacity(&self) -> usize
 pub fn grpc_compio::metadata::MetadataMap::clear(&mut self)
-pub fn grpc_compio::metadata::MetadataMap::contains_key<K>(&self, K) -> bool where K: grpc_compio::metadata::map::AsEncodingAgnosticMetadataKey
-pub fn grpc_compio::metadata::MetadataMap::entry<K>(&mut self, K) -> core::result::Result<grpc_compio::metadata::Entry<'_, grpc_compio::metadata::Ascii>, grpc_compio::metadata::errors::InvalidMetadataKey> where K: grpc_compio::metadata::map::AsMetadataKey<grpc_compio::metadata::Ascii>
-pub fn grpc_compio::metadata::MetadataMap::entry_bin<K>(&mut self, K) -> core::result::Result<grpc_compio::metadata::Entry<'_, grpc_compio::metadata::Binary>, grpc_compio::metadata::errors::InvalidMetadataKey> where K: grpc_compio::metadata::map::AsMetadataKey<grpc_compio::metadata::Binary>
+pub fn grpc_compio::metadata::MetadataMap::contains_key<K>(&self, K) -> bool where K: grpc_compio::metadata::map::keys::AsEncodingAgnosticMetadataKey
+pub fn grpc_compio::metadata::MetadataMap::entry<K>(&mut self, K) -> core::result::Result<grpc_compio::metadata::Entry<'_, grpc_compio::metadata::Ascii>, grpc_compio::metadata::errors::InvalidMetadataKey> where K: grpc_compio::metadata::map::keys::AsMetadataKey<grpc_compio::metadata::Ascii>
+pub fn grpc_compio::metadata::MetadataMap::entry_bin<K>(&mut self, K) -> core::result::Result<grpc_compio::metadata::Entry<'_, grpc_compio::metadata::Binary>, grpc_compio::metadata::errors::InvalidMetadataKey> where K: grpc_compio::metadata::map::keys::AsMetadataKey<grpc_compio::metadata::Binary>
 pub fn grpc_compio::metadata::MetadataMap::from_headers(http::header::map::HeaderMap) -> Self
-pub fn grpc_compio::metadata::MetadataMap::get<K>(&self, K) -> core::option::Option<&grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>> where K: grpc_compio::metadata::map::AsMetadataKey<grpc_compio::metadata::Ascii>
-pub fn grpc_compio::metadata::MetadataMap::get_all<K>(&self, K) -> grpc_compio::metadata::GetAll<'_, grpc_compio::metadata::Ascii> where K: grpc_compio::metadata::map::AsMetadataKey<grpc_compio::metadata::Ascii>
-pub fn grpc_compio::metadata::MetadataMap::get_all_bin<K>(&self, K) -> grpc_compio::metadata::GetAll<'_, grpc_compio::metadata::Binary> where K: grpc_compio::metadata::map::AsMetadataKey<grpc_compio::metadata::Binary>
-pub fn grpc_compio::metadata::MetadataMap::get_bin<K>(&self, K) -> core::option::Option<&grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>> where K: grpc_compio::metadata::map::AsMetadataKey<grpc_compio::metadata::Binary>
-pub fn grpc_compio::metadata::MetadataMap::get_bin_mut<K>(&mut self, K) -> core::option::Option<&mut grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>> where K: grpc_compio::metadata::map::AsMetadataKey<grpc_compio::metadata::Binary>
-pub fn grpc_compio::metadata::MetadataMap::get_mut<K>(&mut self, K) -> core::option::Option<&mut grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>> where K: grpc_compio::metadata::map::AsMetadataKey<grpc_compio::metadata::Ascii>
-pub fn grpc_compio::metadata::MetadataMap::insert<K>(&mut self, K, grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>) -> core::option::Option<grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>> where K: grpc_compio::metadata::map::IntoMetadataKey<grpc_compio::metadata::Ascii>
-pub fn grpc_compio::metadata::MetadataMap::insert_bin<K>(&mut self, K, grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>) -> core::option::Option<grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>> where K: grpc_compio::metadata::map::IntoMetadataKey<grpc_compio::metadata::Binary>
+pub fn grpc_compio::metadata::MetadataMap::get<K>(&self, K) -> core::option::Option<&grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>> where K: grpc_compio::metadata::map::keys::AsMetadataKey<grpc_compio::metadata::Ascii>
+pub fn grpc_compio::metadata::MetadataMap::get_all<K>(&self, K) -> grpc_compio::metadata::GetAll<'_, grpc_compio::metadata::Ascii> where K: grpc_compio::metadata::map::keys::AsMetadataKey<grpc_compio::metadata::Ascii>
+pub fn grpc_compio::metadata::MetadataMap::get_all_bin<K>(&self, K) -> grpc_compio::metadata::GetAll<'_, grpc_compio::metadata::Binary> where K: grpc_compio::metadata::map::keys::AsMetadataKey<grpc_compio::metadata::Binary>
+pub fn grpc_compio::metadata::MetadataMap::get_bin<K>(&self, K) -> core::option::Option<&grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>> where K: grpc_compio::metadata::map::keys::AsMetadataKey<grpc_compio::metadata::Binary>
+pub fn grpc_compio::metadata::MetadataMap::get_bin_mut<K>(&mut self, K) -> core::option::Option<&mut grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>> where K: grpc_compio::metadata::map::keys::AsMetadataKey<grpc_compio::metadata::Binary>
+pub fn grpc_compio::metadata::MetadataMap::get_mut<K>(&mut self, K) -> core::option::Option<&mut grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>> where K: grpc_compio::metadata::map::keys::AsMetadataKey<grpc_compio::metadata::Ascii>
+pub fn grpc_compio::metadata::MetadataMap::insert<K>(&mut self, K, grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>) -> core::option::Option<grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>> where K: grpc_compio::metadata::map::keys::IntoMetadataKey<grpc_compio::metadata::Ascii>
+pub fn grpc_compio::metadata::MetadataMap::insert_bin<K>(&mut self, K, grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>) -> core::option::Option<grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>> where K: grpc_compio::metadata::map::keys::IntoMetadataKey<grpc_compio::metadata::Binary>
 pub fn grpc_compio::metadata::MetadataMap::into_headers(self) -> http::header::map::HeaderMap
 pub fn grpc_compio::metadata::MetadataMap::is_empty(&self) -> bool
 pub fn grpc_compio::metadata::MetadataMap::iter(&self) -> grpc_compio::metadata::Iter<'_>
@@ -2130,8 +2130,8 @@ pub fn grpc_compio::metadata::MetadataMap::keys(&self) -> grpc_compio::metadata:
 pub fn grpc_compio::metadata::MetadataMap::keys_len(&self) -> usize
 pub fn grpc_compio::metadata::MetadataMap::len(&self) -> usize
 pub fn grpc_compio::metadata::MetadataMap::new() -> Self
-pub fn grpc_compio::metadata::MetadataMap::remove<K>(&mut self, K) -> core::option::Option<grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>> where K: grpc_compio::metadata::map::AsMetadataKey<grpc_compio::metadata::Ascii>
-pub fn grpc_compio::metadata::MetadataMap::remove_bin<K>(&mut self, K) -> core::option::Option<grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>> where K: grpc_compio::metadata::map::AsMetadataKey<grpc_compio::metadata::Binary>
+pub fn grpc_compio::metadata::MetadataMap::remove<K>(&mut self, K) -> core::option::Option<grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Ascii>> where K: grpc_compio::metadata::map::keys::AsMetadataKey<grpc_compio::metadata::Ascii>
+pub fn grpc_compio::metadata::MetadataMap::remove_bin<K>(&mut self, K) -> core::option::Option<grpc_compio::metadata::MetadataValue<grpc_compio::metadata::Binary>> where K: grpc_compio::metadata::map::keys::AsMetadataKey<grpc_compio::metadata::Binary>
 pub fn grpc_compio::metadata::MetadataMap::reserve(&mut self, usize)
 pub fn grpc_compio::metadata::MetadataMap::values(&self) -> grpc_compio::metadata::Values<'_>
 pub fn grpc_compio::metadata::MetadataMap::values_mut(&mut self) -> grpc_compio::metadata::ValuesMut<'_>
@@ -2268,7 +2268,7 @@ pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::insert(&mut self, grpc_comp
 pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::insert_mult(&mut self, grpc_compio::metadata::MetadataValue<VE>) -> grpc_compio::metadata::ValueDrain<'_, VE>
 pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::into_mut(self) -> &'a mut grpc_compio::metadata::MetadataValue<VE>
 pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::iter(&self) -> grpc_compio::metadata::ValueIter<'_, VE>
-pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::iter_mut(&mut self) -> grpc_compio::metadata::map::ValueIterMut<'_, VE>
+pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::iter_mut(&mut self) -> grpc_compio::metadata::map::iter::ValueIterMut<'_, VE>
 pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::key(&self) -> &grpc_compio::metadata::MetadataKey<VE>
 pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::remove(self) -> grpc_compio::metadata::MetadataValue<VE>
 pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::remove_entry(self) -> (grpc_compio::metadata::MetadataKey<VE>, grpc_compio::metadata::MetadataValue<VE>)
@@ -2278,15 +2278,15 @@ pub type &'b grpc_compio::metadata::OccupiedEntry<'a, VE>::IntoIter = grpc_compi
 pub type &'b grpc_compio::metadata::OccupiedEntry<'a, VE>::Item = &'a grpc_compio::metadata::MetadataValue<VE>
 pub fn &'b grpc_compio::metadata::OccupiedEntry<'a, VE>::into_iter(self) -> grpc_compio::metadata::ValueIter<'a, VE>
 impl<'a, 'b: 'a, VE: grpc_compio::metadata::encoding::ValueEncoding> core::iter::traits::collect::IntoIterator for &'b mut grpc_compio::metadata::OccupiedEntry<'a, VE>
-pub type &'b mut grpc_compio::metadata::OccupiedEntry<'a, VE>::IntoIter = grpc_compio::metadata::map::ValueIterMut<'a, VE>
+pub type &'b mut grpc_compio::metadata::OccupiedEntry<'a, VE>::IntoIter = grpc_compio::metadata::map::iter::ValueIterMut<'a, VE>
 pub type &'b mut grpc_compio::metadata::OccupiedEntry<'a, VE>::Item = &'a mut grpc_compio::metadata::MetadataValue<VE>
-pub fn &'b mut grpc_compio::metadata::OccupiedEntry<'a, VE>::into_iter(self) -> grpc_compio::metadata::map::ValueIterMut<'a, VE>
+pub fn &'b mut grpc_compio::metadata::OccupiedEntry<'a, VE>::into_iter(self) -> grpc_compio::metadata::map::iter::ValueIterMut<'a, VE>
 impl<'a, VE: core::fmt::Debug + grpc_compio::metadata::encoding::ValueEncoding> core::fmt::Debug for grpc_compio::metadata::OccupiedEntry<'a, VE>
 pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a, VE> core::iter::traits::collect::IntoIterator for grpc_compio::metadata::OccupiedEntry<'a, VE> where VE: 'a + grpc_compio::metadata::encoding::ValueEncoding
-pub type grpc_compio::metadata::OccupiedEntry<'a, VE>::IntoIter = grpc_compio::metadata::map::ValueIterMut<'a, VE>
+pub type grpc_compio::metadata::OccupiedEntry<'a, VE>::IntoIter = grpc_compio::metadata::map::iter::ValueIterMut<'a, VE>
 pub type grpc_compio::metadata::OccupiedEntry<'a, VE>::Item = &'a mut grpc_compio::metadata::MetadataValue<VE>
-pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::into_iter(self) -> grpc_compio::metadata::map::ValueIterMut<'a, VE>
+pub fn grpc_compio::metadata::OccupiedEntry<'a, VE>::into_iter(self) -> grpc_compio::metadata::map::iter::ValueIterMut<'a, VE>
 pub struct grpc_compio::metadata::VacantEntry<'a, VE: grpc_compio::metadata::encoding::ValueEncoding>
 impl<'a, VE: grpc_compio::metadata::encoding::ValueEncoding> grpc_compio::metadata::VacantEntry<'a, VE>
 pub fn grpc_compio::metadata::VacantEntry<'a, VE>::insert(self, grpc_compio::metadata::MetadataValue<VE>) -> &'a mut grpc_compio::metadata::MetadataValue<VE>
