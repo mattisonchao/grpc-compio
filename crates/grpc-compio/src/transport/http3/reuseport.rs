@@ -106,7 +106,7 @@ pub(crate) fn bind(addr: SocketAddr, cores: usize) -> io::Result<Vec<UdpSocket>>
 }
 
 /// How many ports a port-0 group tries before it gives up.
-const PORT_ZERO_ATTEMPTS: u32 = 8;
+pub(crate) const PORT_ZERO_ATTEMPTS: u32 = 8;
 
 /// Binds a group of `cores` on the port `probe` finds. A port another bind
 /// took after the probe fails the group with `AddrInUse`: then the group

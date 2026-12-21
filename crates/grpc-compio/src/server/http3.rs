@@ -130,19 +130,15 @@ impl Router {
     }
 
     /// Serves h2 and HTTP/3 on `addr`'s port until `signal` completes, then
-    /// shuts both down gracefully. With port 0, both take the port TCP
-    /// picked.
+    /// shuts both down gracefully. With port 0, both take a port TCP
+    /// picked and no UDP socket holds.
     pub async fn serve_with_http3_and_shutdown(
         self,
         addr: SocketAddr,
         signal: impl Future<Output = ()>,
     ) -> Result<(), Error> {
         self.check_settings()?;
-        let listener = Listener::bind(addr, ListenerOptions::new())
-            .await
-            .map_err(|source| Error::Bind { addr, source })?;
-        let udp = SocketAddr::new(addr.ip(), listener.local_addr()?.port());
-        let socket = bind_udp(udp)?;
+        let (listener, socket) = bind_tcp_and_udp(addr).await?;
         self.serve_with_http3_compio_listeners(listener, socket, signal)
             .await
     }
@@ -240,6 +236,39 @@ impl Router {
         })
         .await;
         h2_done.unwrap_or(Ok(())).and(h3_done.unwrap_or(Ok(())))
+    }
+}
+
+/// A TCP listener and a UDP socket on `addr`'s port. With port 0, TCP picks
+/// the port, which a UDP socket may already hold (TCP and UDP ports are
+/// separate; a QUIC client's socket, say): then both close and TCP picks
+/// again, up to [`reuseport::PORT_ZERO_ATTEMPTS`] times.
+async fn bind_tcp_and_udp(addr: SocketAddr) -> Result<(Listener, compio::net::UdpSocket), Error> {
+    bind_twins(addr, || Listener::bind(addr, ListenerOptions::new())).await
+}
+
+/// [`bind_tcp_and_udp`], with `listen` binding each TCP listener on
+/// `addr`.
+async fn bind_twins<F>(
+    addr: SocketAddr,
+    mut listen: impl FnMut() -> F,
+) -> Result<(Listener, compio::net::UdpSocket), Error>
+where
+    F: Future<Output = std::io::Result<Listener>>,
+{
+    let mut attempt = 1;
+    loop {
+        let listener = listen()
+            .await
+            .map_err(|source| Error::Bind { addr, source })?;
+        let udp = SocketAddr::new(addr.ip(), listener.local_addr()?.port());
+        let socket = bind_udp(udp);
+        let in_use = matches!(&socket, Err(Error::Bind { source, .. })
+            if source.kind() == std::io::ErrorKind::AddrInUse);
+        if !(in_use && addr.port() == 0 && attempt < reuseport::PORT_ZERO_ATTEMPTS) {
+            return Ok((listener, socket?));
+        }
+        attempt += 1;
     }
 }
 
