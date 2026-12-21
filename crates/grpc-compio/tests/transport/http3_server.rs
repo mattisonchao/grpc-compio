@@ -56,6 +56,15 @@ impl Service for Echo {
                 })
                 .await
             }
+            // Never reads its request: the call holds a window of it.
+            "/test.Echo/Stall" => {
+                grpc.client_streaming(call, |_req| async {
+                    let _running = Stalled::start();
+                    std::future::pending::<()>().await;
+                    Ok(Response::new(Msg::default()))
+                })
+                .await
+            }
             "/test.Echo/Sleep" => {
                 let sleeping = self.sleeping.clone();
                 grpc.unary(call, |_req| async move {
@@ -67,6 +76,31 @@ impl Service for Echo {
             }
             _ => Status::unimplemented("no such method"),
         }
+    }
+}
+
+thread_local! {
+    /// A `/test.Echo/Stall` handler is running, and hasn't been dropped.
+    static STALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks a `/test.Echo/Stall` handler as running while it lives.
+struct Stalled;
+
+impl Stalled {
+    fn start() -> Stalled {
+        STALLED.with(|running| running.set(true));
+        Stalled
+    }
+
+    fn running() -> bool {
+        STALLED.with(std::cell::Cell::get)
+    }
+}
+
+impl Drop for Stalled {
+    fn drop(&mut self) {
+        STALLED.with(|running| running.set(false));
     }
 }
 
@@ -345,5 +379,45 @@ fn the_shutdown_grace_cancels_calls_still_running() {
         assert!(took >= grace, "{took:?}");
         // Nowhere near the call's hour; slack for a loaded machine.
         assert!(took < grace + Duration::from_secs(10), "{took:?}");
+    });
+}
+
+/// A client that resets its request stream (RESET_STREAM only, its reading
+/// side still open) cancels the call, even while the handler reads nothing
+/// and holds a full window of the request, with more queued behind it
+/// (#165; RFC 9114 §4.1.2).
+#[test]
+fn a_request_reset_behind_unread_data_cancels_the_call() {
+    rt::test(|| async {
+        let (server, tls) = start().await;
+        let (_endpoint, mut send) = connect(server.addr, tls).await;
+        let req = request(server.addr, "/test.Echo/Stall", &[]);
+        let mut stream = send.send_request(req).await.unwrap();
+        // Messages until flow control stops the client: past the server's
+        // window, and QUIC's.
+        let piece = framed(&vec![0x2a; 16 * 1024]);
+        let mut sent = 0;
+        while rt::timeout(Duration::from_millis(300), stream.send_data(piece.clone()))
+            .await
+            .is_ok_and(|sent| sent.is_ok())
+        {
+            sent += piece.len();
+        }
+        assert!(Stalled::running(), "the handler runs");
+        assert!(sent > 1024 * 1024, "sent {sent} bytes");
+        stream.stop_stream(h3::error::Code::H3_REQUEST_CANCELLED);
+        let mut ended = false;
+        for _ in 0..500 {
+            if !Stalled::running() {
+                ended = true;
+                break;
+            }
+            rt::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(ended, "the reset didn't cancel the call");
+        drop(stream);
+        drop(send);
+        server.stop.fire();
+        server.serving.await.unwrap().unwrap();
     });
 }

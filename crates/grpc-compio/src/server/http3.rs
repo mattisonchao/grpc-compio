@@ -669,10 +669,10 @@ async fn start_request(
     if !runs_early && !shared.handshake(&gone).await {
         return;
     }
-    let stopped = shared.quic.claim(stream.id());
+    let watches = shared.quic.claim(stream.id());
     let (send, recv) = stream.split();
     let window = shared.config.initial_stream_window_size as usize;
-    let mut stream = H3ServerStream::new(send, recv, window, gone, stopped);
+    let mut stream = H3ServerStream::new(send, recv, window, gone, watches);
     // The call counts as open on its connection until its response is out.
     stream.hold_until_sent(open);
     let (mut head, ()) = request.into_parts();

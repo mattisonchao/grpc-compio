@@ -112,7 +112,7 @@ fn the_stop_watch_is_quiet_once_its_stream_is_gone_or_busy() {
         let bidi: H3Bidi<Bytes> = poll_fn(|cx| OpenStreams::<Bytes>::poll_open_bidi(&mut quic, cx))
             .await
             .unwrap();
-        let stopped = quic.claim(bidi.send.id).unwrap();
+        let (stopped, _reset) = quic.claim(bidi.send.id).unwrap();
         assert!(quic.claim(bidi.send.id).is_none(), "claimed once");
         let busy = bidi.send.stream.borrow_mut();
         let mut cx = Context::from_waker(std::task::Waker::noop());

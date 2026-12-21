@@ -24,9 +24,15 @@ use compio::quic::h3::quic::{
 };
 use compio::quic::{Connection, RecvStream, SendStream, VarInt, WriteError};
 
-/// The sending halves of request streams whose call hasn't claimed them
-/// yet, by stream ID.
-type Unclaimed = Rc<RefCell<HashMap<u64, Weak<RefCell<SendStream>>>>>;
+/// The halves of request streams whose call hasn't claimed them yet, by
+/// stream ID.
+type Unclaimed = Rc<RefCell<HashMap<u64, Halves>>>;
+
+/// What a call watches of its request stream.
+struct Halves {
+    send: Weak<RefCell<SendStream>>,
+    recv: Weak<RefCell<RecvStream>>,
+}
 
 /// A QUIC connection as h3 on the server uses it.
 #[derive(Clone)]
@@ -53,10 +59,12 @@ impl H3Quic {
         self.connection.remote_address()
     }
 
-    /// The watch on request stream `id`'s sending half, for its call; once.
-    pub(super) fn claim(&self, id: StreamId) -> Option<Stopped> {
-        let stopped = self.unclaimed.borrow_mut().remove(&id.into_inner())?;
-        Some(Stopped(stopped))
+    /// The watches on request stream `id`, for its call: its sending half
+    /// for the client's STOP_SENDING, its receiving half for the client's
+    /// RESET_STREAM. Once.
+    pub(super) fn claim(&self, id: StreamId) -> Option<(Stopped, Reset)> {
+        let halves = self.unclaimed.borrow_mut().remove(&id.into_inner())?;
+        Some((Stopped(halves.send), Reset(halves.recv)))
     }
 
     /// Whether request stream `id` came in 0-RTT early data, which an
@@ -71,9 +79,14 @@ impl H3Quic {
             self.early.borrow_mut().insert(id);
         }
         let stream = Rc::new(RefCell::new(send));
-        self.unclaimed
-            .borrow_mut()
-            .insert(id, Rc::downgrade(&stream));
+        let recv = Rc::new(RefCell::new(recv));
+        self.unclaimed.borrow_mut().insert(
+            id,
+            Halves {
+                send: Rc::downgrade(&stream),
+                recv: Rc::downgrade(&recv),
+            },
+        );
         H3Bidi {
             send: H3Send {
                 stream,
@@ -82,7 +95,7 @@ impl H3Quic {
                 unclaimed: self.unclaimed.clone(),
                 buf: PhantomData,
             },
-            recv,
+            recv: H3Recv(recv),
         }
     }
 }
@@ -108,11 +121,56 @@ impl Stopped {
     }
 }
 
-/// A request stream: compio-quic's halves, the sending one shared with
-/// the call's [`Stopped`].
+/// Watches a request stream's receiving half for the client's RESET_STREAM,
+/// without reading: a reset seen this way doesn't wait behind request data
+/// the call hasn't read (RFC 9114 §4.1.2).
+pub(crate) struct Reset(Weak<RefCell<RecvStream>>);
+
+impl Reset {
+    /// Ready once the client has reset the request, or the connection is
+    /// lost. Pending for good once the request half has gone, or ended.
+    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
+        let Some(stream) = self.0.upgrade() else {
+            return Poll::Pending;
+        };
+        let Ok(mut stream) = stream.try_borrow_mut() else {
+            return Poll::Pending;
+        };
+        match pin!(stream.received_reset()).poll(cx) {
+            Poll::Ready(Ok(Some(_)) | Err(_)) => Poll::Ready(()),
+            // Finished by the client, or stopped by us: nothing to see.
+            Poll::Ready(Ok(None)) | Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+/// A request stream: compio-quic's halves, shared with the call's
+/// [`Stopped`] and [`Reset`].
 pub(super) struct H3Bidi<B> {
     send: H3Send<B>,
-    recv: RecvStream,
+    recv: H3Recv,
+}
+
+/// The receiving half of a request stream, as h3 reads it.
+pub(super) struct H3Recv(Rc<RefCell<RecvStream>>);
+
+impl quic::RecvStream for H3Recv {
+    type Buf = Bytes;
+
+    fn poll_data(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Option<Self::Buf>, StreamErrorIncoming>> {
+        quic::RecvStream::poll_data(&mut *self.0.borrow_mut(), cx)
+    }
+
+    fn stop_sending(&mut self, error_code: u64) {
+        quic::RecvStream::stop_sending(&mut *self.0.borrow_mut(), error_code);
+    }
+
+    fn recv_id(&self) -> StreamId {
+        quic::RecvStream::recv_id(&*self.0.borrow())
+    }
 }
 
 /// The sending half of a request stream.
@@ -168,7 +226,7 @@ impl<B> Drop for H3Send<B> {
 
 impl<B: Buf> quic::BidiStream<B> for H3Bidi<B> {
     type SendStream = H3Send<B>;
-    type RecvStream = RecvStream;
+    type RecvStream = H3Recv;
 
     fn split(self) -> (Self::SendStream, Self::RecvStream) {
         (self.send, self.recv)

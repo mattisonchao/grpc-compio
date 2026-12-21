@@ -19,7 +19,7 @@ use compio::quic::h3::server::RequestStream;
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 
-use super::quic::{H3Send, Stopped};
+use super::quic::{H3Recv, H3Send, Reset, Stopped};
 use crate::Status;
 use crate::codec::Chunk;
 use crate::rt;
@@ -31,7 +31,7 @@ use crate::transport::header_limits;
 /// The sending half of a request stream.
 pub(super) type SendHalf = RequestStream<H3Send<Chunk>, Chunk>;
 /// The receiving half of a request stream.
-pub(super) type RecvHalf = RequestStream<compio::quic::RecvStream, Chunk>;
+pub(super) type RecvHalf = RequestStream<H3Recv, Chunk>;
 
 type SendOp = Pin<Box<dyn Future<Output = (SendHalf, Result<(), StreamError>)>>>;
 
@@ -69,6 +69,9 @@ pub(crate) struct H3ServerStream {
     /// Ready once the client stops the response (STOP_SENDING): how an
     /// abandoned call shows once its request has arrived whole.
     stopped: Option<Stopped>,
+    /// Ready once the client resets the request (RESET_STREAM), seen
+    /// however much of the request the call hasn't read.
+    reset: Option<Reset>,
     /// Kept until the response has gone out whole: what counts the call as
     /// open on its connection.
     keep: Option<Box<dyn std::any::Any>>,
@@ -80,8 +83,9 @@ impl H3ServerStream {
         recv: RecvHalf,
         window: usize,
         connection: Watch,
-        stopped: Option<Stopped>,
+        watches: Option<(Stopped, Reset)>,
     ) -> Self {
+        let (stopped, reset) = watches.unzip();
         H3ServerStream {
             recv: Some(recv),
             recv_ended: false,
@@ -95,6 +99,7 @@ impl H3ServerStream {
             ended: false,
             connection,
             stopped,
+            reset,
             keep: None,
         }
     }
@@ -238,6 +243,14 @@ impl ServerStream for H3ServerStream {
         if !self.ended
             && let Some(stopped) = &self.stopped
             && stopped.poll(cx).is_ready()
+        {
+            return Poll::Ready(());
+        }
+        // The client reset the request (RFC 9114 §4.1.2): seen even behind
+        // request data the call hasn't read, as QUIC reports it apart.
+        if !self.recv_ended
+            && let Some(reset) = &self.reset
+            && reset.poll(cx).is_ready()
         {
             return Poll::Ready(());
         }
