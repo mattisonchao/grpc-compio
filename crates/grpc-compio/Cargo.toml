@@ -161,3 +161,11 @@ required-features = ["client"]
 name = "edge_paths"
 required-features = ["client", "server"]
 
+[[test]]
+name = "error_paths"
+required-features = ["client", "server"]
+
+[[test]]
+name = "wrr_custom_metrics"
+required-features = ["client"]
+

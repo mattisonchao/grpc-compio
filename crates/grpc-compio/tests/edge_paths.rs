@@ -368,7 +368,9 @@ fn orca_trailers_that_dont_decode_report_nothing() {
             // An unknown wire type.
             &[0x0b],
         ];
-        let valid = double(1, 0.5);
+        // An unknown double field is skipped.
+        let mut valid = double(3, 9.0);
+        valid.extend(double(1, 0.5));
         for report in malformed.iter().map(|m| m.to_vec()).chain([valid]) {
             let status = client
                 .unary(
