@@ -365,6 +365,66 @@ fn the_whole_lookup_is_bounded() {
     });
 }
 
+/// The TCP side of a [`scripted`] server's port: a listener, or a hold on
+/// the port that never listens, so a dial there is refused.
+enum TcpSide {
+    Listen(rt::TcpListener),
+    /// A socket bound to the port without listening (Linux refuses a dial
+    /// to it; elsewhere the port is let go), and the port.
+    #[cfg(not(compio_sim))]
+    Hold(#[allow(dead_code)] Option<socket2::Socket>, u16),
+    /// compio-sim: the run's ports are its own, so nothing needs holding.
+    #[cfg(compio_sim)]
+    Hold(u16),
+}
+
+impl TcpSide {
+    async fn bind(listen: bool) -> Self {
+        let local = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
+        if listen {
+            return TcpSide::Listen(rt::TcpListener::bind(local).await.unwrap());
+        }
+        #[cfg(not(compio_sim))]
+        {
+            use socket2::{Domain, Socket, Type};
+            let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+            socket.bind(&local.into()).unwrap();
+            let port = socket.local_addr().unwrap().as_socket().unwrap().port();
+            TcpSide::Hold(cfg!(target_os = "linux").then_some(socket), port)
+        }
+        #[cfg(compio_sim)]
+        {
+            let listener = rt::TcpListener::bind(local).await.unwrap();
+            TcpSide::Hold(listener.local_addr().unwrap().port())
+        }
+    }
+
+    fn port(&self) -> u16 {
+        match self {
+            TcpSide::Listen(listener) => listener.local_addr().unwrap().port(),
+            #[cfg(not(compio_sim))]
+            TcpSide::Hold(_, port) => *port,
+            #[cfg(compio_sim)]
+            TcpSide::Hold(port) => *port,
+        }
+    }
+}
+
+/// A UDP socket and the TCP side (see [`TcpSide`]) of one loopback port.
+/// The TCP side is bound first and UDP then on its port, again on another
+/// port while UDP's is taken: a port the kernel picked for UDP could be
+/// another test's for TCP, whose bind then failed under load (#167).
+async fn udp_and_tcp(listen: bool) -> (rt::UdpSocket, TcpSide) {
+    for _ in 0..100 {
+        let tcp = TcpSide::bind(listen).await;
+        let addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), tcp.port());
+        if let Ok(udp) = rt::UdpSocket::bind(addr).await {
+            return (udp, tcp);
+        }
+    }
+    panic!("no loopback port free for both UDP and TCP");
+}
+
 /// A server that answers every UDP query with TC (first from another
 /// port, which the client ignores), and every TCP query with what
 /// `tcp_reply` makes of it; `None` for no TCP listener.
@@ -372,7 +432,7 @@ async fn scripted(
     tcp_reply: Option<fn(Message) -> Vec<u8>>,
 ) -> (SocketAddr, Vec<rt::JoinHandle<()>>) {
     let local = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
-    let udp = rt::UdpSocket::bind(local).await.unwrap();
+    let (udp, tcp) = udp_and_tcp(tcp_reply.is_some()).await;
     let addr = udp.local_addr().unwrap();
     let stranger = rt::UdpSocket::bind(local).await.unwrap();
     let mut tasks = vec![rt::spawn(async move {
@@ -388,9 +448,8 @@ async fn scripted(
             let _ = udp.send_to(reply, from).await;
         }
     })];
-    if let Some(tcp_reply) = tcp_reply {
-        let listener = rt::TcpListener::bind(addr).await.unwrap();
-        tasks.push(rt::spawn(async move {
+    match (tcp_reply, tcp) {
+        (Some(tcp_reply), TcpSide::Listen(listener)) => tasks.push(rt::spawn(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
@@ -406,7 +465,13 @@ async fn scripted(
                 stream.write_all(&framed).await.unwrap();
                 stream.flush().await.unwrap();
             }
-        }));
+        })),
+        // No TCP replies: the port stays held, refusing dials, while the
+        // server runs.
+        (_, held) => tasks.push(rt::spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await
+        })),
     }
     (addr, tasks)
 }

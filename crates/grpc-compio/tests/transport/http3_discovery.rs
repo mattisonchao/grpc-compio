@@ -62,6 +62,14 @@ impl Service for Named {
     }
 }
 
+/// The client's connect timeout: room for an h2 TLS handshake on a loaded
+/// machine, where 300 ms, and then 2 s, ran out (#167).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long an HTTP/3 attempt may take before the dial falls back to h2:
+/// half the connect timeout, at most 3 s (`HTTP3_ATTEMPT` in dial.rs).
+const HTTP3_ATTEMPT: Duration = Duration::from_secs(3);
+
 struct Servers {
     h2: SocketAddr,
     client_tls: grpc_compio::transport::ClientTlsConfig,
@@ -74,7 +82,7 @@ impl Servers {
     fn client(&self) -> Client<Channel> {
         let endpoint = Endpoint::from_shared(format!("https://{}", self.h2))
             .unwrap()
-            .connect_timeout(Duration::from_millis(300))
+            .connect_timeout(CONNECT_TIMEOUT)
             .tls_config(self.client_tls.clone())
             .unwrap();
         Client::new(endpoint.connect_lazy())
@@ -175,64 +183,97 @@ fn http3_false_stays_on_h2() {
     });
 }
 
-/// Datagrams that reached the black hole so far: each QUIC attempt sends
-/// some.
-async fn datagrams(hole: &UdpSocket) -> usize {
-    let mut n = 0;
-    // Until none is waiting.
-    while let Ok(received) =
-        rt::timeout(Duration::from_millis(10), hole.recv_from(vec![0u8; 2048])).await
-    {
-        if received.0.is_err() {
-            break;
-        }
-        n += 1;
-    }
-    n
+/// The advertised HTTP/3 port, where nothing answers. Each HTTP/3 attempt
+/// dials from a QUIC endpoint of its own, so it shows as datagrams from a
+/// source address not seen before; an abandoned attempt may go on
+/// retransmitting for a while from its old one, which is no new attempt
+/// (counting datagrams took those for one under load, #167).
+struct Hole {
+    socket: UdpSocket,
+    seen: std::collections::HashSet<SocketAddr>,
 }
 
+impl Hole {
+    async fn bind() -> Self {
+        Hole {
+            socket: UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+            seen: Default::default(),
+        }
+    }
+
+    fn port(&self) -> u16 {
+        self.socket.local_addr().unwrap().port()
+    }
+
+    /// The new attempts among the datagrams that came, waiting up to
+    /// `first` for the first of them, then while more keep coming.
+    async fn new_attempts(&mut self, first: Duration) -> usize {
+        let mut new = 0;
+        let mut wait = first;
+        while let Ok(received) = rt::timeout(wait, self.socket.recv_from(vec![0u8; 2048])).await {
+            let Ok((_, from)) = received.0 else {
+                break;
+            };
+            if self.seen.insert(from) {
+                new += 1;
+            }
+            wait = Duration::from_millis(10);
+        }
+        new
+    }
+}
+
+// Calls run on the wall clock on compio, where a loaded machine stretches
+// any step: bounds that only hold on time are checked on compio-sim's
+// virtual clock, and a check that needs a step to finish inside the
+// backoff runs only when it did (#167).
 #[test]
 fn udp_blocked_falls_back_to_h2_and_backs_off() {
     rt::test(|| async {
         // Nothing answers on the advertised HTTP/3 port.
-        let hole = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let servers = start(hole.local_addr().unwrap().port(), None).await;
+        let mut hole = Hole::bind().await;
+        let servers = start(hole.port(), None).await;
         let c = servers.client();
         assert_eq!(who(&c).await, "h2");
         // The next call tries HTTP/3, which gets no answer, and goes on h2
         // within the connect timeout.
         let start = rt::now();
         assert_eq!(who(&c).await, "h2");
+        let fell_back = rt::now();
+        if cfg!(compio_sim) {
+            let took = fell_back - start;
+            assert!(took < HTTP3_ATTEMPT + Duration::from_secs(1), "{took:?}");
+        }
         assert!(
-            (rt::now() - start) < Duration::from_secs(2),
-            "{:?}",
-            (rt::now() - start)
+            hole.new_attempts(Duration::from_secs(5)).await > 0,
+            "HTTP/3 was tried"
         );
-        assert!(datagrams(&hole).await > 0, "HTTP/3 was tried");
-        // During the backoff, calls stay on h2 without trying again.
-        let start = rt::now();
+        // During the backoff, calls stay on h2 without trying again. The
+        // backoff (1 s) starts when the attempt times out, `HTTP3_ATTEMPT`
+        // after `start` at the earliest, as nothing answers.
         for _ in 0..5 {
             assert_eq!(who(&c).await, "h2");
         }
-        assert!(
-            (rt::now() - start) < Duration::from_millis(250),
-            "{:?}",
-            (rt::now() - start)
-        );
-        assert_eq!(
-            datagrams(&hole).await,
-            0,
-            "no HTTP/3 attempt during the backoff"
-        );
-        // After it (1 s), the next advertisement tries HTTP/3 again; calls
-        // still succeed on h2.
+        let tried = hole.new_attempts(Duration::from_millis(10)).await;
+        let backoff_ends = start + HTTP3_ATTEMPT + Duration::from_secs(1);
+        if rt::now() < backoff_ends {
+            assert_eq!(tried, 0, "no HTTP/3 attempt during the backoff");
+        }
+        // After it, a later advertisement tries HTTP/3 again; calls still
+        // succeed on h2. Calls go on until that attempt shows: when the
+        // backoff ends, and when the attempt starts, is up to a loaded
+        // machine (#167).
         rt::sleep(Duration::from_millis(1100)).await;
-        assert_eq!(who(&c).await, "h2");
-        assert_eq!(who(&c).await, "h2");
-        assert!(
-            datagrams(&hole).await > 0,
-            "HTTP/3 tried again after the backoff"
-        );
+        let mut tried = 0;
+        for _ in 0..60 {
+            assert_eq!(who(&c).await, "h2");
+            tried = hole.new_attempts(Duration::from_millis(10)).await;
+            if tried > 0 {
+                break;
+            }
+            rt::sleep(Duration::from_millis(500)).await;
+        }
+        assert!(tried > 0, "HTTP/3 tried again after the backoff");
         c.inner().close();
         servers.stop().await;
     });
