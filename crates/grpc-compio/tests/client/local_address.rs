@@ -75,9 +75,10 @@ fn endpoint(addr: SocketAddr) -> Endpoint {
 
 /// A source address on this host other than the one the system would
 /// choose: another loopback address on compio (Linux routes all of
-/// 127/8 to loopback); on compio-sim, the host's own address.
+/// 127/8 to loopback); on compio-sim and on systems that give loopback
+/// only 127.0.0.1 (macOS), the host's own address.
 async fn other_v4_source(server: SocketAddr) -> IpAddr {
-    if cfg!(compio_sim) {
+    if cfg!(any(compio_sim, not(target_os = "linux"))) {
         source(endpoint(server)).await.unwrap().ip()
     } else {
         IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2))
