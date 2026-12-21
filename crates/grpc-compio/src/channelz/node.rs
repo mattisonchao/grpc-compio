@@ -23,124 +23,6 @@ use super::{Channelz, EntityRef, Kind, NewEntry, Security};
 use crate::ConnectivityState;
 use crate::rt;
 
-/// What a pump reports for one entity.
-#[derive(Debug, Clone)]
-pub(super) enum Stats {
-    Calls(CallStats, ConnectivityState, ChannelTrace),
-    Socket(SocketStats),
-}
-
-/// One reader's request: the ids it wants, and where to put the answer.
-struct Ask {
-    ids: Vec<u64>,
-    reply: Arc<Reply>,
-}
-
-#[derive(Default)]
-struct MailboxState {
-    asks: Vec<Ask>,
-    pump: Option<Waker>,
-    closed: bool,
-}
-
-/// Where readers on any thread leave requests for one scope.
-#[derive(Default)]
-pub(super) struct Mailbox(Mutex<MailboxState>);
-
-impl Mailbox {
-    fn lock(&self) -> MutexGuard<'_, MailboxState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Asks for the stats of `ids`. A closed scope answers at once, with
-    /// nothing.
-    pub(super) fn ask(&self, ids: Vec<u64>) -> Arc<Reply> {
-        let reply = Arc::new(Reply::default());
-        let mut state = self.lock();
-        if state.closed {
-            drop(state);
-            reply.fill(HashMap::new());
-            return reply;
-        }
-        state.asks.push(Ask {
-            ids,
-            reply: reply.clone(),
-        });
-        let pump = state.pump.take();
-        drop(state);
-        if let Some(pump) = pump {
-            pump.wake();
-        }
-        reply
-    }
-
-    /// No more answers: answers what is waiting with nothing and stops the
-    /// pump.
-    fn close(&self) {
-        let mut state = self.lock();
-        state.closed = true;
-        let asks = std::mem::take(&mut state.asks);
-        let pump = state.pump.take();
-        drop(state);
-        for ask in asks {
-            ask.reply.fill(HashMap::new());
-        }
-        if let Some(pump) = pump {
-            pump.wake();
-        }
-    }
-
-    /// The asks waiting, or `None` once closed.
-    fn poll_asks(&self, cx: &mut Context<'_>) -> Poll<Option<Vec<Ask>>> {
-        let mut state = self.lock();
-        if state.closed {
-            return Poll::Ready(None);
-        }
-        if state.asks.is_empty() {
-            state.pump = Some(cx.waker().clone());
-            return Poll::Pending;
-        }
-        Poll::Ready(Some(std::mem::take(&mut state.asks)))
-    }
-}
-
-#[derive(Default)]
-struct ReplyState {
-    answer: Option<HashMap<u64, Stats>>,
-    waker: Option<Waker>,
-}
-
-/// The answer to one ask, filled on the owning core.
-#[derive(Default)]
-pub(super) struct Reply(Mutex<ReplyState>);
-
-impl Reply {
-    fn fill(&self, answer: HashMap<u64, Stats>) {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        state.answer = Some(answer);
-        let waker = state.waker.take();
-        drop(state);
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-
-    /// Waits for the answer.
-    pub(super) async fn wait(&self) -> HashMap<u64, Stats> {
-        poll_fn(|cx| {
-            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            match state.answer.take() {
-                Some(answer) => Poll::Ready(answer),
-                None => {
-                    state.waker = Some(cx.waker().clone());
-                    Poll::Pending
-                }
-            }
-        })
-        .await
-    }
-}
-
 /// How a scope reads one entity's counters.
 enum Probe {
     Calls(Rc<CallCounters>, Rc<StateSource>, Rc<Trace>),
@@ -553,3 +435,7 @@ impl SocketNode {
             .set_security(self.node.id, security);
     }
 }
+
+mod mailbox;
+
+pub(super) use self::mailbox::{Mailbox, Stats};

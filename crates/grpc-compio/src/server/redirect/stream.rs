@@ -1,0 +1,156 @@
+use super::*;
+
+/// A call's stream whose response names the core that owns the call's key:
+/// `compio-owner-core` in its first header block, which is the
+/// Trailers-Only block when the call ends at once. The handler's own
+/// response metadata is untouched; trailers that follow headers get
+/// nothing.
+pub(crate) struct Hinted<S> {
+    pub(crate) inner: S,
+    /// The owner core, until the first header block is out.
+    pub(crate) hint: Option<CoreId>,
+}
+
+impl<S> Hinted<S> {
+    pub(crate) fn new(inner: S, hint: Option<CoreId>) -> Self {
+        Hinted { inner, hint }
+    }
+}
+
+impl<S: ServerStream> ServerStream for Hinted<S> {
+    fn poll_data(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
+        self.inner.poll_data(cx)
+    }
+
+    fn release_capacity(&mut self, n: usize) {
+        self.inner.release_capacity(n);
+    }
+
+    fn poll_reset(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        self.inner.poll_reset(cx)
+    }
+
+    fn send_headers(&mut self, mut head: Response<()>, end: bool) -> Result<(), StreamGone> {
+        if let Some(owner) = self.hint.take() {
+            head.headers_mut()
+                .insert(OWNER_CORE, HeaderValue::from(owner.get()));
+        }
+        self.inner.send_headers(head, end)
+    }
+
+    fn poll_capacity(&mut self, cx: &mut Context<'_>, len: usize) -> Poll<Result<(), StreamGone>> {
+        self.inner.poll_capacity(cx, len)
+    }
+
+    fn send_data(&mut self, chunk: Chunk) -> Result<(), StreamGone> {
+        self.inner.send_data(chunk)
+    }
+
+    fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
+        self.inner.send_trailers(trailers)
+    }
+
+    // coverage: unreachable (`finish_body` is called only by the HTTP adapter, whose calls aren't handed across cores)
+    fn finish_body(&mut self) -> Result<(), StreamGone> {
+        self.inner.finish_body()
+    }
+
+    fn peer_header_limit(&self) -> Option<u32> {
+        self.inner.peer_header_limit()
+    }
+
+    // coverage: unreachable (reached only by compio-sim fault sites (`reset`))
+    fn reset(&mut self, code: u32) {
+        self.inner.reset(code);
+    }
+}
+
+impl ServerStream for Box<dyn ServerStream + Send> {
+    fn poll_data(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, StreamGone>>> {
+        (**self).poll_data(cx)
+    }
+
+    fn release_capacity(&mut self, n: usize) {
+        (**self).release_capacity(n);
+    }
+
+    fn poll_reset(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        (**self).poll_reset(cx)
+    }
+
+    fn send_headers(&mut self, head: Response<()>, end: bool) -> Result<(), StreamGone> {
+        (**self).send_headers(head, end)
+    }
+
+    fn poll_capacity(&mut self, cx: &mut Context<'_>, len: usize) -> Poll<Result<(), StreamGone>> {
+        (**self).poll_capacity(cx, len)
+    }
+
+    fn send_data(&mut self, chunk: Chunk) -> Result<(), StreamGone> {
+        (**self).send_data(chunk)
+    }
+
+    fn send_trailers(&mut self, trailers: HeaderMap) -> Result<(), StreamGone> {
+        (**self).send_trailers(trailers)
+    }
+
+    // coverage: unreachable (`finish_body` is called only by the HTTP adapter, whose calls aren't handed across cores)
+    fn finish_body(&mut self) -> Result<(), StreamGone> {
+        (**self).finish_body()
+    }
+
+    fn peer_header_limit(&self) -> Option<u32> {
+        (**self).peer_header_limit()
+    }
+
+    // coverage: unreachable (reached only by compio-sim fault sites (`reset`))
+    fn reset(&mut self, code: u32) {
+        (**self).reset(code);
+    }
+}
+
+/// The accepting core's view of a call that moved: ready once it has ended.
+pub(crate) struct Ended(Arc<Mutex<EndState>>);
+
+/// Ends the call for [`Ended`] when dropped.
+pub(crate) struct CallEnded(Arc<Mutex<EndState>>);
+
+#[derive(Default)]
+pub(super) struct EndState {
+    pub(super) ended: bool,
+    pub(super) waker: Option<Waker>,
+}
+
+pub(super) fn ended() -> (Ended, CallEnded) {
+    let state = Arc::new(Mutex::new(EndState::default()));
+    (Ended(state.clone()), CallEnded(state))
+}
+
+impl Future for Ended {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state.ended {
+            return Poll::Ready(());
+        }
+        match &mut state.waker {
+            Some(waker) => waker.clone_from(cx.waker()),
+            None => state.waker = Some(cx.waker().clone()),
+        }
+        Poll::Pending
+    }
+}
+
+impl Drop for CallEnded {
+    fn drop(&mut self) {
+        let waker = {
+            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            state.ended = true;
+            state.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
