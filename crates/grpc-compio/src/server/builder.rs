@@ -182,12 +182,6 @@ impl Config {
         self.metrics = crate::metrics::MetricsScope::for_server(own);
     }
 
-    /// The `TCP_USER_TIMEOUT` of a connection that sets none (gRFC A18):
-    /// the keep-alive timeout, while keep-alive PINGs are on.
-    pub(super) fn keepalive_user_timeout(&self) -> Option<Duration> {
-        self.keepalive_interval.map(|_| self.keepalive_timeout)
-    }
-
     /// Each connection's concurrency limit, if it has one.
     pub(super) fn concurrency_limit(&self) -> Option<ConcurrencyLimit> {
         let running = self.concurrency_limit?;
@@ -566,28 +560,6 @@ impl Server {
     /// on. `None` keeps the operating system's value.
     pub fn tcp_keepalive_retries(mut self, retries: impl Into<Option<u32>>) -> Self {
         self.config.tcp.set_keepalive_retries(retries.into());
-        self
-    }
-
-    /// Sets `TCP_USER_TIMEOUT` on each connection (gRFC A18), when the
-    /// server binds its listener itself, as for
-    /// [`tcp_nodelay`](Self::tcp_nodelay): how long data the server sent
-    /// may go unacknowledged before the kernel drops the connection, so a
-    /// client that stopped acknowledging (a killed node, a network that
-    /// drops packets) is found without waiting for keep-alive. Whole
-    /// milliseconds.
-    ///
-    /// Unset, it is the [`http2_keepalive_timeout`](Self::http2_keepalive_timeout)
-    /// (20 s by default) while keep-alive PINGs are on
-    /// ([`http2_keepalive_interval`](Self::http2_keepalive_interval), on by
-    /// default), as in gRPC C++. That also holds for a listener passed to
-    /// [`serve_with_listener`](Router::serve_with_listener) whose
-    /// [`ListenerOptions::tcp_user_timeout`] is unset. `None` leaves the
-    /// option unset.
-    ///
-    /// Linux only: elsewhere the setting does nothing.
-    pub fn tcp_user_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
-        self.config.tcp.set_user_timeout(timeout.into());
         self
     }
 
@@ -1486,9 +1458,6 @@ impl Router {
         signal: impl Future<Output = Option<Duration>>,
     ) -> Result<(), Error> {
         self.check_settings()?;
-        // gRFC A18: an unset TCP_USER_TIMEOUT is the keep-alive timeout
-        // while keep-alive PINGs are on.
-        let listener = listener.with_keepalive_user_timeout(self.config.keepalive_user_timeout());
         let (routes, config) = self.ready(&listener);
         super::driver::run_core(listener, signal, routes, config).await
     }

@@ -46,7 +46,6 @@ let (a, b) = futures_util::join!(
 | `tcp_keepalive`, `tcp_keepalive_interval`, `tcp_keepalive_retries` | off | TCP keep-alive (idle time, probe interval, probe count; tonic's setters): the kernel finds a vanished server even with no call open and no PINGs |
 | `local_address` | none | Source IP each connection binds before it connects (tonic's name), for target addresses of its family; HTTP/3 too |
 | `happy_eyeballs_delay` | 250 ms (100 ms–2 s) | Happy Eyeballs connection attempt delay between a target's addresses and pick_first's endpoints (gRFC A61; gRPC C++'s setting) |
-| `tcp_user_timeout` | the `keep_alive_timeout` while keep-alive PINGs are on, else unset | `TCP_USER_TIMEOUT` (gRFC A18, Linux only): how long sent data may go unacknowledged before the kernel drops the connection, so a server that stopped acknowledging fails calls `UNAVAILABLE` before their deadline; `None` leaves it unset. `TcpConnector::tcp_user_timeout` for a custom connector |
 | `max_connections` | 1 (max 10) | Connections per address when the server's `MAX_CONCURRENT_STREAMS` is reached (gRFC A105) |
 | `initial_stream_window_size` / `initial_connection_window_size` | 1 MiB / 16 MiB | HTTP/2 windows |
 | `max_frame_size` | 16 KiB | Largest HTTP/2 frame accepted (`SETTINGS_MAX_FRAME_SIZE`) |

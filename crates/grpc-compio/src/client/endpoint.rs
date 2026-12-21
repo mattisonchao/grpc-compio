@@ -837,30 +837,9 @@ impl Endpoint {
         self.tcp.keepalive_retries()
     }
 
-    /// Sets `TCP_USER_TIMEOUT` on each connection (gRFC A18): how long data
-    /// the channel sent may go unacknowledged before the kernel drops the
-    /// connection, so a server that stopped acknowledging (a killed node, a
-    /// network that drops packets) is found without waiting for keep-alive.
-    /// Whole milliseconds.
-    ///
-    /// Unset, it is the [`keep_alive_timeout`](Self::keep_alive_timeout)
-    /// (20 s by default) while keep-alive PINGs are on
-    /// ([`http2_keep_alive_interval`](Self::http2_keep_alive_interval), off
-    /// by default), else left unset, as in gRPC C++. `None` leaves the
-    /// option unset.
-    ///
-    /// Linux only: elsewhere the setting does nothing.
-    pub fn tcp_user_timeout(mut self, timeout: impl Into<Option<Duration>>) -> Self {
-        self.tcp.set_user_timeout(timeout.into());
-        self
-    }
-
-    /// The TCP options set on each connection, with the user timeout that
-    /// follows the keep-alive (gRFC A18).
-    pub(crate) fn tcp_options(&self) -> TcpOptions {
-        let mut tcp = self.tcp;
-        tcp.set_keepalive_user_timeout(self.keep_alive().map(|keep_alive| keep_alive.timeout));
-        tcp
+    /// The TCP options set on each connection.
+    pub(crate) fn tcp_options(&self) -> &TcpOptions {
+        &self.tcp
     }
 
     /// Reports channels made from this endpoint to `channelz`: the channel,
