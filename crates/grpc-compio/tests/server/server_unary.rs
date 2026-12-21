@@ -438,7 +438,15 @@ fn bad_request_bodies_fail_the_call() {
 #[test]
 fn graceful_shutdown_lets_calls_finish() {
     rt::test(|| async {
-        let (addr, stop, serving) = start(Echo::default(), Server::builder()).await;
+        let calls = Rc::new(Cell::new(0));
+        let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Trigger::default();
+        let mut server = Server::builder();
+        let router = server.add_service(Counted(calls.clone()));
+        let serving = rt::spawn(router.serve_with_listener(listener, stop.clone().wait()));
         let mut h2 = connect(addr).await;
         let a = call(&mut h2, request("/test.Echo/Say", &[]), say("before")).await;
         assert_eq!(a.code(), Code::Ok);
@@ -446,9 +454,46 @@ fn graceful_shutdown_lets_calls_finish() {
         // The server returns once the connection is closed by the client.
         drop(h2);
         serving.await.unwrap().unwrap();
-        // Nothing listens any more.
-        assert!(rt::TcpStream::connect(addr).await.is_err());
+        // It serves no more. Another process may have taken the freed port
+        // (tests run in parallel), so the check is that a call there doesn't
+        // reach this server, not that nothing listens (#192).
+        let after = async {
+            let io = rt::TcpStream::connect(addr).await.ok()?;
+            let (send, conn) = h2::client::handshake(io).await.ok()?;
+            rt::spawn(async move {
+                let _ = conn.await;
+            })
+            .detach();
+            let mut send = send.ready().await.ok()?;
+            let (response, mut stream) = send
+                .send_request(request("/test.Echo/Say", &[]), false)
+                .ok()?;
+            stream.send_data(say("after"), true).ok()?;
+            response.await.ok()
+        };
+        let _ = rt::timeout(Duration::from_secs(5), after).await;
+        assert_eq!(
+            calls.get(),
+            1,
+            "a call after the shutdown reached the server"
+        );
     });
+}
+
+/// Counts the calls it answers, each with an empty message.
+struct Counted(Rc<Cell<usize>>);
+
+impl NamedService for Counted {
+    const NAME: &'static str = "test.Echo";
+}
+
+impl Service for Counted {
+    async fn call(&self, call: Call) -> Status {
+        self.0.set(self.0.get() + 1);
+        Grpc::new(ProstCodec::<Msg, Msg>::default())
+            .unary(call, |_req| async { Ok(Response::new(Msg::default())) })
+            .await
+    }
 }
 
 #[test]
