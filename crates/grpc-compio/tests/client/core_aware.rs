@@ -395,3 +395,56 @@ fn state_and_shutdown_follow_the_ordinary_connection() {
         server.shutdown().await;
     });
 }
+
+/// The order in which `shutdown` ends the calls in flight on a channel's
+/// steered connections: one call per core of `keys`, each held at the
+/// server, ends `Cancelled` as its connection is shut down.
+async fn shutdown_order(keys: &[u64]) -> Vec<u64> {
+    use crate::steering::{Front, call, channel as steering_channel, plain, until_steered};
+    let front = Front::start(5, plain, &[]).await;
+    let channel = steering_channel(&front, 1);
+    let c = Client::new(channel.clone());
+    for &key in keys {
+        call(&c, key, 0).await.unwrap();
+        until_steered(&c, key).await;
+    }
+    let ended = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut held = Vec::new();
+    for &key in keys {
+        let (c, ended) = (c.clone(), ended.clone());
+        held.push(rt::spawn(async move {
+            let status = call(&c, key, 60_000).await.unwrap_err();
+            assert_eq!(status.code(), Code::Cancelled, "{status:?}");
+            ended.borrow_mut().push(key);
+        }));
+    }
+    // Every call reaches its core's server before the shutdown.
+    rt::timeout(Duration::from_secs(10), async {
+        while keys.iter().any(|&key| front.open(key as u32) == 0) {
+            rt::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("every call is in flight");
+    rt::sleep(Duration::from_millis(100)).await;
+    channel.shutdown();
+    for call in held {
+        call.await.unwrap();
+    }
+    front.stop().await;
+    ended.take()
+}
+
+/// `shutdown` shuts the steered connections down in the order of their
+/// cores, the same on every channel and every run (a deterministic
+/// simulation must not depend on a hash map's order).
+#[test]
+fn shutdown_closes_steered_connections_in_core_order() {
+    rt::test(|| async {
+        let keys = [3, 1, 4, 2];
+        let first = shutdown_order(&keys).await;
+        let second = shutdown_order(&keys).await;
+        assert_eq!(first, second, "the same order on every channel");
+        assert_eq!(first, [1, 2, 3, 4], "in core order");
+    });
+}

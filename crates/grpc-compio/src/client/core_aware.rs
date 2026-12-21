@@ -3,7 +3,7 @@
 //! connection steered to its key's owner core (`CONNECT core-K`).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -122,7 +122,9 @@ struct Shared {
     heard: Rc<Queue<Heard>>,
     /// The channels steered to each core, made as calls for the core come.
     /// Touched only by the channel's own methods, never across an await.
-    steered: RefCell<HashMap<CoreId, Steered>>,
+    /// Ordered by core, so that what is done to each (shutting them down,
+    /// dropping them) happens in the same order on every run (#176).
+    steered: RefCell<BTreeMap<CoreId, Steered>>,
     /// Whether `endpoint` can be steered at all.
     steerable: bool,
     /// `shutdown` ran.
@@ -263,7 +265,8 @@ impl CoreAwareChannel {
 
     /// Shuts the channel (and its clones) down for good, as
     /// [`Channel::shutdown`]: calls in flight and every later call end with
-    /// `Cancelled`, on the ordinary and the steered connections alike.
+    /// `Cancelled`, on the ordinary and the steered connections alike (the
+    /// steered ones in core order).
     pub fn shutdown(&self) {
         let shared = &self.shared;
         if shared.shut.replace(true) {
