@@ -6,7 +6,7 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 ### Dependencies
 
-- deps: compio-sim 0.4.4 on compio-dst 0.19.2-dst.4: six simulator fixes. Paths follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3.
+- deps: compio-dst 0.19.2-dst.5 and compio-sim 0.4.6. compio-dst fixes a use-after-free when an executor is dropped while another thread wakes one of its finished tasks (#211), and an accepted socket leaked when a runtime drops with a cancelled accept in flight (#28). compio-sim 0.4.4 to 0.4.6 add about twelve simulator fixes. Paths now follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3. Paths follow symlinks before `..` as Linux does, so a pinned seed that opens a path with `..` after a symlink may replay differently than on 0.4.3.
 
 ## [0.10.0] - 2026-12-21
 
