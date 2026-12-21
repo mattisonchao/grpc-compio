@@ -1,0 +1,336 @@
+//! Routing: xDS routes, stateful sessions, additional addresses, virtual hosts, and calls while the management server is unreachable (gRFC A57).
+
+#[allow(clippy::wildcard_imports)]
+use super::*;
+
+#[test]
+fn calls_follow_the_xds_routes() {
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        let b = Backend::start(ServingStatus::NotServing).await;
+        let store = Store::from_scenario(&scenario(a.addr, b.addr));
+        let fake = Fake::serving(store).await;
+        let client = fake.client();
+        let loads = Rc::new(LoadStore::default());
+        let channel = Channel::balanced(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+        )
+        .registry(lb::registry(loads))
+        .build();
+        let health = HealthClient::new(channel);
+
+        // A route by header, and the default route.
+        for _ in 0..3 {
+            assert_eq!(who(&health, &[("x-route", "a")]).await, Ok("a"));
+            assert_eq!(who(&health, &[]).await, Ok("b"));
+        }
+
+        // Weighted clusters 1:3.
+        let mut seen = BTreeMap::new();
+        for _ in 0..200 {
+            *seen
+                .entry(who(&health, &[("x-route", "split")]).await.unwrap())
+                .or_insert(0) += 1;
+        }
+        let to_b = seen.get("b").copied().unwrap_or(0);
+        assert!((120..=180).contains(&to_b), "{seen:?}");
+
+        // Fault injection aborts every call on its route.
+        assert_eq!(
+            who(&health, &[("x-route", "fault")]).await,
+            Err(Code::Unavailable)
+        );
+
+        // A fault delay holds the call, then lets it through ...
+        let start = rt::now();
+        assert_eq!(who(&health, &[("x-route", "delay")]).await, Ok("a"));
+        assert!(rt::now() - start >= Duration::from_secs(1));
+        // ... and counts against its deadline (gRFC A33).
+        let mut req = Request::new(HealthCheckRequest {
+            service: "who".into(),
+        });
+        req.metadata_mut()
+            .insert("x-route", MetadataValue::try_from("delay").unwrap());
+        req.set_timeout(Duration::from_millis(300));
+        let start = rt::now();
+        let err = rt::timeout(WAIT, health.check(req))
+            .await
+            .expect("in time")
+            .unwrap_err();
+        assert_eq!(err.code(), Code::DeadlineExceeded);
+        assert!(rt::now() - start < Duration::from_secs(1));
+
+        drop((health, client));
+        fake.shutdown().await;
+        a.shutdown().await;
+        b.shutdown().await;
+    });
+}
+
+/// Which backend answered, and the `set-cookie` of its response.
+async fn who_with_cookie(
+    client: &HealthClient<Channel>,
+    cookie: Option<&str>,
+) -> (&'static str, Option<String>) {
+    let mut req = Request::new(HealthCheckRequest {
+        service: "who".into(),
+    });
+    if let Some(c) = cookie {
+        req.metadata_mut()
+            .insert("cookie", MetadataValue::try_from(c).unwrap());
+    }
+    let r = rt::timeout(WAIT, client.check(req))
+        .await
+        .expect("in time")
+        .expect("call succeeds");
+    let set = r
+        .metadata()
+        .get("set-cookie")
+        .map(|v| v.to_str().unwrap().to_owned());
+    let who = match Wire::try_from(r.into_inner().status).unwrap() {
+        Wire::Serving => "a",
+        _ => "b",
+    };
+    (who, set)
+}
+
+/// The `name=value` part of a `set-cookie` header, as a request sends it.
+fn cookie_of(set: &str) -> &str {
+    set.split(';').next().unwrap()
+}
+
+#[test]
+fn stateful_sessions_stick_to_their_endpoint() {
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        let b = Backend::start(ServingStatus::NotServing).await;
+        let scenario = Scenario::from_json(&format!(
+            r#"{{
+              "listeners": [{{"name": "svc", "route_config": "rc",
+                              "session": {{"name": "grpc-session", "path": "/", "ttl_sec": 60}}}}],
+              "route_configs": [{{"name": "rc", "virtual_hosts": [{{"domains": ["*"], "routes": [
+                {{"prefix": "/", "cluster": "c"}}]}}]}}],
+              "clusters": [{{"name": "c"}}],
+              "endpoints": [{{"name": "c", "addresses": ["{}", "{}"]}}]
+            }}"#,
+            a.addr, b.addr
+        ))
+        .unwrap();
+        let fake = Fake::serving(Store::from_scenario(&scenario)).await;
+        let client = fake.client();
+        let channel = Channel::balanced(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+        )
+        .registry(lb::registry(Rc::new(LoadStore::default())))
+        .build();
+        let health = HealthClient::new(channel);
+
+        // Without a cookie, round robin picks, and the response sets one.
+        let (first, set) = who_with_cookie(&health, None).await;
+        let set = set.expect("a set-cookie for a call without a session");
+        assert!(set.starts_with("grpc-session="), "{set}");
+        assert!(
+            set.contains("Path=/") && set.contains("Max-Age=60"),
+            "{set}"
+        );
+
+        // The cookie pins later calls, and its own endpoint sets no new one.
+        for _ in 0..6 {
+            assert_eq!(
+                who_with_cookie(&health, Some(cookie_of(&set))).await,
+                (first, None)
+            );
+        }
+
+        // A cookie naming the other endpoint overrides the host.
+        let (other, other_addr) = if first == "a" {
+            ("b", b.addr)
+        } else {
+            ("a", a.addr)
+        };
+        let cookie = crate::resource::filter::SessionCookie {
+            name: "grpc-session".into(),
+            path: "/".into(),
+            ttl: None,
+        };
+        let to_other = crate::session::set_cookie(&cookie, &[other_addr], "c");
+        for _ in 0..3 {
+            assert_eq!(
+                who_with_cookie(&health, Some(cookie_of(&to_other))).await,
+                (other, None)
+            );
+        }
+
+        // A cookie for another cluster does not apply: picked anew, and
+        // the response moves the session to this cluster.
+        let elsewhere = crate::session::set_cookie(&cookie, &[other_addr], "elsewhere");
+        let (_, set) = who_with_cookie(&health, Some(cookie_of(&elsewhere))).await;
+        assert!(set.is_some());
+
+        // A cookie naming an endpoint that is gone falls back to the
+        // policy, and the response names the endpoint that served it.
+        let gone = crate::session::set_cookie(&cookie, &["127.0.0.1:1".parse().unwrap()], "c");
+        let (served, set) = who_with_cookie(&health, Some(cookie_of(&gone))).await;
+        let set = set.expect("a new cookie");
+        assert_eq!(
+            who_with_cookie(&health, Some(cookie_of(&set))).await,
+            (served, None)
+        );
+
+        drop((health, client));
+        fake.shutdown().await;
+        a.shutdown().await;
+        b.shutdown().await;
+    });
+}
+
+#[test]
+fn an_eds_endpoint_answers_at_its_additional_address() {
+    rt::test(|| async {
+        // The endpoint's first address accepts connections but never
+        // speaks HTTP/2; its additional address (gRFC A61) is a backend.
+        let silent = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let a = Backend::start(ServingStatus::Serving).await;
+        let scenario = Scenario::from_json(&format!(
+            r#"{{
+              "listeners": [{{"name": "svc", "route_config": "rc"}}],
+              "route_configs": [{{"name": "rc", "virtual_hosts": [{{"domains": ["*"],
+                "routes": [{{"prefix": "/", "cluster": "a"}}]}}]}}],
+              "clusters": [{{"name": "a"}}],
+              "endpoints": [{{"name": "a", "addresses": [["{}", "{}"]]}}]
+            }}"#,
+            silent.local_addr().unwrap(),
+            a.addr
+        ))
+        .unwrap();
+        let fake = Fake::serving(Store::from_scenario(&scenario)).await;
+        let client = fake.client();
+        let channel = Channel::balanced(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+        )
+        .registry(lb::registry(Rc::new(LoadStore::default())))
+        .build();
+        let health = HealthClient::new(channel);
+        // One endpoint: the second address takes over after the 250 ms
+        // attempt delay, well before the 20 s connect timeout.
+        let start = rt::now();
+        assert_eq!(who(&health, &[]).await, Ok("a"));
+        assert!(rt::now() - start < Duration::from_secs(3));
+        for _ in 0..3 {
+            assert_eq!(who(&health, &[]).await, Ok("a"));
+        }
+
+        drop((health, client));
+        fake.shutdown().await;
+        a.shutdown().await;
+    });
+}
+
+#[test]
+fn virtual_hosts_match_the_channel_default_authority() {
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        let b = Backend::start(ServingStatus::NotServing).await;
+        let scenario = Scenario::from_json(&format!(
+            r#"{{
+              "listeners": [{{"name": "svc", "route_config": "rc"}}],
+              "route_configs": [{{"name": "rc", "virtual_hosts": [
+                {{"domains": ["svc"], "routes": [{{"prefix": "/", "cluster": "a"}}]}},
+                {{"domains": ["*.example"], "routes": [{{"prefix": "/", "cluster": "b"}}]}}
+              ]}}],
+              "clusters": [{{"name": "a"}}, {{"name": "b"}}],
+              "endpoints": [{{"name": "a", "addresses": ["{}"]}}, {{"name": "b", "addresses": ["{}"]}}]
+            }}"#,
+            a.addr, b.addr
+        ))
+        .unwrap();
+        let fake = Fake::serving(Store::from_scenario(&scenario)).await;
+        let client = fake.client();
+        let channel = |endpoint: Endpoint, resolver: XdsResolver| {
+            let channel = Channel::balanced(endpoint, resolver)
+                .registry(lb::registry(Rc::new(LoadStore::default())))
+                .build();
+            HealthClient::new(channel)
+        };
+
+        // By default the service name picks the virtual host.
+        let by_service = channel(
+            Endpoint::from_static("http://svc"),
+            XdsResolver::new(&client, "xds:///svc").unwrap(),
+        );
+        assert_eq!(who(&by_service, &[]).await, Ok("a"));
+
+        // A channel whose calls carry another authority matches by it.
+        let by_authority = channel(
+            Endpoint::from_static("http://svc").authority("api.example".parse().unwrap()),
+            XdsResolver::with_authority(&client, "xds:///svc", "api.example").unwrap(),
+        );
+        assert_eq!(who(&by_authority, &[]).await, Ok("b"));
+
+        drop((by_service, by_authority, client));
+        a.shutdown().await;
+        b.shutdown().await;
+        fake.shutdown().await;
+    });
+}
+
+// gRFC A57: losing the management server is not a reason to fail calls.
+// Once the channel has its configuration, it keeps using it while every
+// stream to the server fails, for longer than the does-not-exist timeout.
+// A channel that never got a configuration fails its calls, with the
+// reason.
+#[test]
+fn calls_keep_working_while_the_management_server_is_unreachable() {
+    rt::test(|| async {
+        let a = Backend::start(ServingStatus::Serving).await;
+        let b = Backend::start(ServingStatus::NotServing).await;
+        let fake = Fake::serving(Store::from_scenario(&scenario(a.addr, b.addr))).await;
+        let gate = Gate::start(fake.addr(), GateMode::Pass).await;
+        let channel = |client: &crate::client::XdsClient| {
+            let channel = Channel::balanced(
+                Endpoint::from_static("http://svc"),
+                XdsResolver::new(client, "xds:///svc").unwrap(),
+            )
+            .registry(lb::registry(Rc::new(LoadStore::default())))
+            .build();
+            HealthClient::new(channel)
+        };
+        let client = client_builder(gate.addr()).build();
+        let health = channel(&client);
+        assert_eq!(who(&health, &[("x-route", "a")]).await, Ok("a"));
+        assert_eq!(who(&health, &[]).await, Ok("b"));
+
+        // The management server becomes unreachable.
+        gate.set(GateMode::Refuse);
+        gate.cut();
+        let until = rt::now() + 5 * DNE;
+        while rt::now() < until {
+            assert_eq!(who(&health, &[("x-route", "a")]).await, Ok("a"));
+            assert_eq!(who(&health, &[]).await, Ok("b"));
+            rt::sleep(DNE / 3).await;
+        }
+
+        // A channel with nothing cached fails its calls.
+        let other = client_builder(gate.addr()).build();
+        let cold = channel(&other);
+        let req = Request::new(HealthCheckRequest {
+            service: "who".into(),
+        });
+        let err = rt::timeout(WAIT, cold.check(req))
+            .await
+            .expect("in time")
+            .unwrap_err();
+        assert_eq!(err.code(), Code::Unavailable, "{err}");
+        assert!(err.message().contains("xDS stream failed"), "{err}");
+
+        drop((health, cold, client, other, gate));
+        fake.shutdown().await;
+        a.shutdown().await;
+        b.shutdown().await;
+    });
+}
