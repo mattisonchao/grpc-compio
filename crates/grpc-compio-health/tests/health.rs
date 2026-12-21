@@ -295,19 +295,23 @@ fn concurrent_update_wakes_a_parked_watcher() {
         let mut watch = client.watch(req("")).await.unwrap().into_inner();
         assert_eq!(next(&mut watch).await, Wire::Serving);
 
+        // Each change waits until the watcher saw the one before: changes
+        // that land together may coalesce, and NOT_SERVING then SERVING
+        // again would then send nothing, as SERVING was the last sent.
+        let (seen, next_change) = std::sync::mpsc::channel::<()>();
         let remote = reporter.clone();
         let thread = std::thread::spawn(move || {
             for status in [ServingStatus::NotServing, ServingStatus::Serving] {
                 std::thread::sleep(Duration::from_millis(50));
                 remote.set_service_status("", status);
+                if next_change.recv().is_err() {
+                    return;
+                }
             }
         });
-        // Each change may be seen on its own or coalesced with the next, but
-        // the last status always arrives.
-        loop {
-            if next(&mut watch).await == Wire::Serving {
-                break;
-            }
+        for want in [Wire::NotServing, Wire::Serving] {
+            assert_eq!(next(&mut watch).await, want);
+            seen.send(()).unwrap();
         }
         thread.join().unwrap();
 
