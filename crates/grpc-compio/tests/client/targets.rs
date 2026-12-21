@@ -196,8 +196,20 @@ fn a_dns_authority_names_the_dns_server() {
         let channel = Channel::from_target(&target).unwrap();
         reaches(&channel).await;
         let asked: Vec<String> = dns.queries().into_iter().map(|(name, ..)| name).collect();
-        assert!(asked.iter().all(|name| name == "svc.test"), "{asked:?}");
-        assert!(!asked.is_empty());
+        // The host as given first (it has a dot, ndots is 1 unless the
+        // system says otherwise); a family it has no records of then goes
+        // on through the system's search domains, as in gRPC C++ (#128).
+        assert_eq!(
+            asked.first().map(String::as_str),
+            Some("svc.test"),
+            "{asked:?}"
+        );
+        assert!(
+            asked
+                .iter()
+                .all(|name| name == "svc.test" || name.starts_with("svc.test.")),
+            "{asked:?}"
+        );
         server.shutdown().await;
     });
 }

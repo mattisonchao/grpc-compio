@@ -7,7 +7,7 @@ use crate::rt;
 
 #[path = "../../../../tests/common/dns.rs"]
 #[allow(dead_code)]
-mod fake;
+pub(super) mod fake;
 
 use fake::FakeDns;
 
@@ -240,12 +240,12 @@ fn a_malformed_reply_fails() {
 
 // --- over the network, against the fake server ---
 
-fn quick(servers: Vec<SocketAddr>) -> DnsConfig {
+pub(super) fn quick(servers: Vec<SocketAddr>) -> DnsConfig {
     DnsConfig {
         servers,
         try_timeout: Duration::from_secs(1),
         attempts: 2,
-        lookup_timeout: LOOKUP_TIMEOUT,
+        ..DnsConfig::empty()
     }
 }
 

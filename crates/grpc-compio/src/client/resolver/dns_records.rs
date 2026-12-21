@@ -8,6 +8,23 @@
 //! and over TCP when the UDP reply was truncated, through `rt`, so it runs
 //! on compio and on compio-sim alike.
 //!
+//! # Names
+//!
+//! As gRPC C++ (`src/core/lib/event_engine/ares_resolver.cc`, on c-ares):
+//!
+//! - SRV records (`_grpclb._tcp.<host>`) are one question for the name as
+//!   given ([`query`]), as C++'s `ares_query`.
+//! - TXT records go through the search list ([`search`]), as C++'s
+//!   `ares_search`.
+//! - Addresses ([`lookup_ip`]) look in the host table and DNS in the order
+//!   of nsswitch.conf's `hosts:` line (`/etc/hosts` first by default), and
+//!   DNS through the search list, as C++'s `ares_gethostbyname`.
+//!
+//! The search list and `ndots` come from resolv.conf (`search` or `domain`,
+//! `options ndots:`), overridden by `LOCALDOMAIN` and `RES_OPTIONS`; a
+//! `dns://<server>/` authority replaces only the servers, as in C++. The
+//! names tried follow c-ares ([`search_names`]).
+//!
 //! # Timeouts
 //!
 //! Each try at one server waits [`TRY_TIMEOUT`] (5 s, or `options
@@ -60,6 +77,16 @@ const MAX_CNAMES: usize = 8;
 /// Where the system's resolver configuration lives.
 const RESOLV_CONF: &str = "/etc/resolv.conf";
 
+/// Where the system's host table lives.
+const HOSTS: &str = "/etc/hosts";
+
+/// Where the system names its lookup order (the `hosts:` line).
+const NSSWITCH_CONF: &str = "/etc/nsswitch.conf";
+
+/// How many dots a name needs to be tried as is first, unless resolv.conf
+/// says otherwise (c-ares's and glibc's default).
+const NDOTS: u32 = 1;
+
 /// Why a DNS lookup failed. A name that doesn't exist, or has no records of
 /// the type asked, isn't an error: the lookup returns no records.
 #[derive(Debug, thiserror::Error)]
@@ -86,7 +113,18 @@ pub(crate) enum DnsError {
     Server(ResponseCode),
 }
 
-/// The servers a lookup asks, and how patiently.
+/// Where an address lookup looks, in the order of c-ares's `lookups`: the
+/// host table (`f`) and DNS (`b`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// The host table, `/etc/hosts`.
+    Files,
+    /// The DNS servers.
+    Dns,
+}
+
+/// The servers a lookup asks, and how patiently; and how names are tried:
+/// the search list, `ndots`, the host table and the lookup order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DnsConfig {
     servers: Vec<SocketAddr>,
@@ -94,38 +132,84 @@ pub(crate) struct DnsConfig {
     attempts: u32,
     /// The bound on the whole lookup: [`LOOKUP_TIMEOUT`], shorter in tests.
     lookup_timeout: Duration,
+    /// The search domains, without their trailing dots.
+    search: Vec<String>,
+    /// How many dots a name needs to be tried as is before the search
+    /// domains (c-ares's default, 1).
+    ndots: u32,
+    /// The host table, if address lookups read one.
+    hosts: Option<Rc<str>>,
+    /// Where address lookups look, in order.
+    lookups: Vec<Source>,
 }
 
 impl DnsConfig {
-    /// Asks only `server`, as a `dns://<server>/` target authority says.
+    /// Asks only `server`, with no search list and no host table. For a
+    /// `dns://<server>/` target, [`with_system_names`](Self::with_system_names)
+    /// adds the system's, as gRPC C++ does.
     pub(crate) fn server(server: SocketAddr) -> Self {
         DnsConfig {
             servers: vec![server],
-            try_timeout: TRY_TIMEOUT,
-            attempts: ATTEMPTS,
-            lookup_timeout: LOOKUP_TIMEOUT,
+            ..Self::empty()
         }
     }
 
-    /// The system's servers, from `/etc/resolv.conf`.
-    pub(crate) fn system() -> Self {
-        Self::from_file(RESOLV_CONF)
+    /// No servers, the default timeouts, no search list, `ndots` 1, DNS only.
+    fn empty() -> Self {
+        DnsConfig {
+            servers: Vec::new(),
+            try_timeout: TRY_TIMEOUT,
+            attempts: ATTEMPTS,
+            lookup_timeout: LOOKUP_TIMEOUT,
+            search: Vec::new(),
+            ndots: NDOTS,
+            hosts: None,
+            lookups: vec![Source::Dns],
+        }
     }
+
+    /// The system's servers and names: `/etc/resolv.conf` with the
+    /// `LOCALDOMAIN` and `RES_OPTIONS` overrides, the `hosts:` line of
+    /// `/etc/nsswitch.conf`, and `/etc/hosts`, as c-ares reads them.
+    pub(crate) fn system() -> Self {
+        let localdomain = std::env::var("LOCALDOMAIN").ok();
+        let res_options = std::env::var("RES_OPTIONS").ok();
+        let nsswitch =
+            rt::on_the_real_disk(|| std::fs::read_to_string(NSSWITCH_CONF)).unwrap_or_default();
+        let mut config =
+            Self::from_file(RESOLV_CONF).with_env(localdomain.as_deref(), res_options.as_deref());
+        config.lookups = lookups(&nsswitch);
+        config.hosts = Some(HOSTS.into());
+        config
+    }
+
+    /// These servers, with the system's search list, `ndots`, host table
+    /// and lookup order: gRPC C++ replaces only the servers for a
+    /// `dns://<server>/` authority (`ares_set_servers_ports` after
+    /// `ares_init_options`, in `ares_resolver.cc`).
+    pub(crate) fn with_system_names(self) -> Self {
+        let system = Self::system();
+        DnsConfig {
+            search: system.search,
+            ndots: system.ndots,
+            hosts: system.hosts,
+            lookups: system.lookups,
+            ..self
+        }
+    }
+
     /// The servers in the resolv.conf at `path`; with none (or no file),
     /// the local server, as glibc assumes.
     fn from_file(path: &str) -> Self {
         let text = rt::on_the_real_disk(|| std::fs::read_to_string(path)).unwrap_or_default();
         Self::parse(&text)
     }
-    /// Reads resolv.conf: the first three `nameserver` lines, and the
-    /// `timeout:` and `attempts:` options (capped at 30 s and 5, as glibc).
+
+    /// Reads resolv.conf: the first three `nameserver` lines; `search`, or
+    /// `domain` (the last of the two wins); and the `ndots:`, `timeout:` and
+    /// `attempts:` options (the last two capped at 30 s and 5, as glibc).
     fn parse(text: &str) -> Self {
-        let mut config = DnsConfig {
-            servers: Vec::new(),
-            try_timeout: TRY_TIMEOUT,
-            attempts: ATTEMPTS,
-            lookup_timeout: LOOKUP_TIMEOUT,
-        };
+        let mut config = Self::empty();
         for line in text.lines() {
             let mut words = line.split_whitespace();
             match words.next() {
@@ -137,19 +221,9 @@ impl DnsConfig {
                         config.servers.push(SocketAddr::new(ip, DNS_PORT));
                     }
                 }
-                Some("options") => {
-                    for option in words {
-                        if let Some(secs) = option.strip_prefix("timeout:")
-                            && let Ok(secs) = secs.parse::<u64>()
-                        {
-                            config.try_timeout = Duration::from_secs(secs.clamp(1, 30));
-                        } else if let Some(n) = option.strip_prefix("attempts:")
-                            && let Ok(n) = n.parse::<u32>()
-                        {
-                            config.attempts = n.clamp(1, 5);
-                        }
-                    }
-                }
+                Some("search") => config.search = domains(words),
+                Some("domain") => config.search = domains(words.take(1)),
+                Some("options") => config.options(words),
                 _ => {}
             }
         }
@@ -161,6 +235,119 @@ impl DnsConfig {
         }
         config
     }
+
+    /// With the environment's overrides, as c-ares: `LOCALDOMAIN` replaces
+    /// the search list, and `RES_OPTIONS` adds options.
+    fn with_env(mut self, localdomain: Option<&str>, res_options: Option<&str>) -> Self {
+        if let Some(list) = localdomain {
+            self.search = domains(list.split_whitespace());
+        }
+        if let Some(options) = res_options {
+            self.options(options.split_whitespace());
+        }
+        self
+    }
+
+    /// Takes resolv.conf options; unknown ones and bad values are ignored.
+    fn options<'a>(&mut self, options: impl Iterator<Item = &'a str>) {
+        for option in options {
+            if let Some(n) = option.strip_prefix("ndots:")
+                && let Ok(n) = n.parse::<u32>()
+            {
+                self.ndots = n;
+            } else if let Some(secs) = option.strip_prefix("timeout:")
+                && let Ok(secs) = secs.parse::<u64>()
+            {
+                self.try_timeout = Duration::from_secs(secs.clamp(1, 30));
+            } else if let Some(n) = option.strip_prefix("attempts:")
+                && let Ok(n) = n.parse::<u32>()
+            {
+                self.attempts = n.clamp(1, 5);
+            }
+        }
+    }
+}
+
+/// Search domains, without trailing dots; empty ones dropped.
+fn domains<'a>(words: impl Iterator<Item = &'a str>) -> Vec<String> {
+    words
+        .map(|w| w.trim_end_matches('.'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The lookup order of nsswitch.conf's `hosts:` line, as c-ares reads it:
+/// `files`/`file`/`local` for the host table and `dns`/`bind`/`resolve`
+/// for DNS, each once, others ignored. Without one: the host table, then
+/// DNS (c-ares's default `fb`).
+fn lookups(nsswitch: &str) -> Vec<Source> {
+    let line = nsswitch.lines().find_map(|line| {
+        let (database, sources) = line.split_once(':')?;
+        (database.trim() == "hosts").then_some(sources)
+    });
+    let mut order = Vec::new();
+    for word in line.unwrap_or_default().split_whitespace() {
+        let source = match word.to_ascii_lowercase().as_str() {
+            "dns" | "bind" | "bind4" | "bind6" | "resolv" | "resolve" => Source::Dns,
+            "files" | "file" | "local" | "local4" | "local6" => Source::Files,
+            _ => continue,
+        };
+        if !order.contains(&source) {
+            order.push(source);
+        }
+    }
+    if order.is_empty() {
+        order = vec![Source::Files, Source::Dns];
+    }
+    order
+}
+
+/// The names to try for `name`, in order, as c-ares's
+/// `ares_search_name_list`: a name ending in a dot as is only; a name with
+/// at least `ndots` dots as is first, then with each search domain; any
+/// other with each search domain first, then as is.
+pub(crate) fn search_names(name: &str, search: &[String], ndots: u32) -> Vec<String> {
+    if name.ends_with('.') {
+        return vec![name.to_owned()];
+    }
+    let dots = u32::try_from(name.matches('.').count()).unwrap_or(u32::MAX);
+    let suffixed = search.iter().map(|domain| format!("{name}.{domain}"));
+    if dots >= ndots {
+        std::iter::once(name.to_owned()).chain(suffixed).collect()
+    } else {
+        suffixed.chain(std::iter::once(name.to_owned())).collect()
+    }
+}
+
+/// The addresses `hosts`, a host table, gives `name` (case-insensitively,
+/// names and aliases alike), in the table's order.
+fn hosts_lookup(hosts: &str, name: &str) -> Vec<IpAddr> {
+    let name = name.trim_end_matches('.');
+    hosts
+        .lines()
+        .filter_map(|line| {
+            let line = line.split('#').next().unwrap_or_default();
+            let mut words = line.split_whitespace();
+            let ip = words.next()?.parse::<IpAddr>().ok()?;
+            words
+                .any(|host| host.trim_end_matches('.').eq_ignore_ascii_case(name))
+                .then_some(ip)
+        })
+        .collect()
+}
+
+/// Whether `name` is a localhost name (RFC 6761 6.3): `localhost`, or one
+/// under it, with or without the trailing dot.
+fn is_localhost(name: &str) -> bool {
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    name == "localhost" || name.ends_with(".localhost")
+}
+
+/// Whether `name` is under `.onion`, which is never looked up (RFC 7686).
+fn is_onion(name: &str) -> bool {
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    name == "onion" || name.ends_with(".onion")
 }
 
 /// One query, and how to read its replies: the sans-IO step.
@@ -288,41 +475,137 @@ pub(crate) async fn query(
         .unwrap_or(Err(DnsError::Timeout))
 }
 
-/// `host`'s addresses, each with `port`, from `config`'s servers: IPv6
-/// first, as `getaddrinfo` orders them. An IP address is its own answer.
-/// No addresses at all is an error, as from `getaddrinfo`.
+/// `name`'s records of `record_type`, trying the names [`search_names`]
+/// gives in turn, as c-ares's `ares_search` (gRPC C++'s TXT lookups) and
+/// its address lookups do. A name that doesn't exist or has no such
+/// records moves on to the next; so do SERVFAIL and REFUSED for a
+/// single-label name (c-ares issue #852: systemd-resolved answers them so);
+/// any other error ends the search. No records anywhere gives none.
+pub(crate) async fn search(
+    config: &DnsConfig,
+    name: &str,
+    record_type: RecordType,
+) -> Result<Vec<Record>, DnsError> {
+    let mut last = Ok(Vec::new());
+    for candidate in search_names(name, &config.search, config.ndots) {
+        match query(config, &candidate, record_type).await {
+            Ok(records) if !records.is_empty() => return Ok(records),
+            Ok(none) => last = Ok(none),
+            Err(DnsError::Server(code @ (ResponseCode::ServFail | ResponseCode::Refused)))
+                if !candidate.trim_end_matches('.').contains('.') =>
+            {
+                last = Err(DnsError::Server(code));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    last
+}
+
+/// `host`'s addresses, each with `port`: IPv6 first, as `getaddrinfo`
+/// orders them. As gRPC C++'s `ares_gethostbyname`: the host table and DNS
+/// in the configured order (`/etc/hosts` first by default), DNS through the
+/// search list ([`search`]); a localhost name is the loopback addresses and
+/// never asks DNS (RFC 6761), and an `.onion` name is never looked up (RFC
+/// 7686). An IP address is its own answer. No addresses at all is an
+/// error, as from `getaddrinfo`.
 pub(crate) async fn lookup_ip(
     config: &DnsConfig,
     host: &str,
     port: u16,
 ) -> io::Result<Vec<SocketAddr>> {
+    let with_port = |ips: Vec<IpAddr>| -> Vec<SocketAddr> {
+        ips.into_iter()
+            .map(|ip| SocketAddr::new(ip, port))
+            .collect()
+    };
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
+    if is_onion(host) {
+        return Err(not_found(host));
+    }
+    let mut error = None;
+    for source in &config.lookups {
+        let ips = match source {
+            Source::Files => files_lookup(config, host),
+            Source::Dns if is_localhost(host) => continue,
+            Source::Dns => match dns_lookup(config, host).await {
+                Ok(ips) => ips,
+                Err(e) => {
+                    error = Some(e);
+                    continue;
+                }
+            },
+        };
+        if !ips.is_empty() {
+            return Ok(with_port(ips));
+        }
+    }
+    if is_localhost(host) {
+        return Ok(with_port(loopback(Vec::new())));
+    }
+    Err(error.unwrap_or_else(|| not_found(host)))
+}
+
+/// `host`'s addresses in the host table, if `config` reads one, IPv6 first.
+/// A localhost name keeps only its loopback entries, and gets the loopback
+/// address of a family it has none of (RFC 6761, as c-ares).
+fn files_lookup(config: &DnsConfig, host: &str) -> Vec<IpAddr> {
+    let Some(path) = &config.hosts else {
+        return Vec::new();
+    };
+    let path = path.clone();
+    let table = rt::on_the_real_disk(move || std::fs::read_to_string(&*path)).unwrap_or_default();
+    let mut ips = hosts_lookup(&table, host);
+    if is_localhost(host) {
+        ips.retain(IpAddr::is_loopback);
+        if ips.is_empty() {
+            return ips;
+        }
+        ips = loopback(ips);
+    }
+    ips.sort_by_key(IpAddr::is_ipv4);
+    ips
+}
+
+/// `ips`, plus `::1` and `127.0.0.1` for a family they have no address of;
+/// IPv6 first.
+fn loopback(mut ips: Vec<IpAddr>) -> Vec<IpAddr> {
+    if !ips.iter().any(IpAddr::is_ipv6) {
+        ips.push(Ipv6Addr::LOCALHOST.into());
+    }
+    if !ips.iter().any(IpAddr::is_ipv4) {
+        ips.push(Ipv4Addr::LOCALHOST.into());
+    }
+    ips.sort_by_key(IpAddr::is_ipv4);
+    ips
+}
+
+/// `host`'s AAAA and A records through the search list, IPv6 first. Both
+/// failing is an error.
+async fn dns_lookup(config: &DnsConfig, host: &str) -> io::Result<Vec<IpAddr>> {
     let (v6, v4) = join(
-        query(config, host, RecordType::AAAA),
-        query(config, host, RecordType::A),
+        search(config, host, RecordType::AAAA),
+        search(config, host, RecordType::A),
     )
     .await;
-    let error = match (&v6, &v4) {
-        (Err(e), Err(_)) => Some(io::Error::other(e.to_string())),
-        _ => None,
-    };
-    let addresses: Vec<SocketAddr> = [v6, v4]
+    if let (Err(e), Err(_)) = (&v6, &v4) {
+        return Err(io::Error::other(e.to_string()));
+    }
+    Ok([v6, v4]
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|record| record.data.ip_addr())
-        .map(|ip| SocketAddr::new(ip, port))
-        .collect();
-    match (addresses.is_empty(), error) {
-        (false, _) => Ok(addresses),
-        (true, Some(error)) => Err(error),
-        (true, None) => Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("{host}: no addresses in DNS"),
-        )),
-    }
+        .collect())
+}
+
+fn not_found(host: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{host}: no addresses in DNS"),
+    )
 }
 
 /// The grpclb balancers of `host` (gRFC A5): the targets of its
@@ -442,5 +725,7 @@ async fn exchange_tcp(question: &Question, server: SocketAddr) -> Result<Vec<Rec
 
 #[cfg(test)]
 mod edge_tests;
+#[cfg(test)]
+mod names_tests;
 #[cfg(test)]
 mod tests;

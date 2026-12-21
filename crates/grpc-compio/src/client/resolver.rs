@@ -191,10 +191,11 @@ impl DnsResolver {
 
     /// Asks the DNS server at `server` instead of the system's resolver,
     /// with grpc-compio's own DNS client (A and AAAA records), for a
-    /// `dns://<server>/host` target.
+    /// `dns://<server>/host` target. The system's search list, `ndots`,
+    /// host table and lookup order still apply, as in gRPC C++.
     #[cfg(feature = "dns-records")]
     pub(crate) fn nameservers(mut self, server: SocketAddr) -> Self {
-        self.dns = Some(dns_records::DnsConfig::server(server));
+        self.dns = Some(dns_records::DnsConfig::server(server).with_system_names());
         self
     }
 
