@@ -70,8 +70,6 @@ inline-tests - crates/grpc-compio-xds/src/lb/cluster_manager.rs
 inline-tests - crates/grpc-compio-xds/src/lb/override_host.rs
 inline-tests - crates/grpc-compio-xds/src/lrs/state.rs
 inline-tests - crates/grpc-compio-xds/src/resolver/rls.rs
-lines 524 crates/grpc-compio-xds/src/resource/endpoint.rs
-inline-tests - crates/grpc-compio-xds/src/resource/endpoint.rs
 inline-tests - crates/grpc-compio-xds/src/resource/listener.rs
 inline-tests - crates/grpc-compio-xds/src/resource/matcher.rs
 lines 1221 crates/grpc-compio-xds/src/resource/tests.rs
