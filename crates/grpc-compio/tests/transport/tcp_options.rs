@@ -327,6 +327,10 @@ async fn summed(recorder: &grpc_compio::metrics::TestRecorder, name: &str, at_le
 /// gRFC A80: both ends count their TCP connections, and their reads and
 /// writes with sizes, labelled with the connection's addresses; on Linux,
 /// what `TCP_INFO` says once the connection closes.
+///
+/// Not under compio-sim: it doesn't model `TCP_INFO` yet
+/// (mattisonchao/compio-sim#34, compio-sim 0.4.0).
+#[cfg(not(compio_sim))]
 #[test]
 fn tcp_connections_record_their_metrics() {
     use std::sync::Arc;
