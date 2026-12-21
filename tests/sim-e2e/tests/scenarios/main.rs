@@ -8,6 +8,7 @@
 #![cfg(compio_sim)]
 
 mod certs;
+mod chaos;
 mod cluster;
 mod endpoints;
 mod example_kv;

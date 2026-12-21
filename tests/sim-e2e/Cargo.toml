@@ -13,6 +13,7 @@ repository.workspace = true
 # needs no `--features`. The library is empty: everything is a dev-dependency.
 [dev-dependencies]
 grpc-compio = { workspace = true, features = ["default", "tls", "http3"] }
+futures-util.workspace = true
 http.workspace = true
 grpc-compio-xds = { workspace = true, features = ["control-plane"] }
 prost.workspace = true

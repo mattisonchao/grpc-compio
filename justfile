@@ -153,6 +153,13 @@ sim-stress seeds="500" *args:
         COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
         cargo test --release -p {{sim_e2e}} --test scenarios stress:: {{args}}
 
+# The chaos workloads (the `chaos` module of the sim e2e crate, #50) in
+# release, each seed twice; the nightly run is `just sim-chaos 4096`.
+sim-chaos seeds="1024" *args:
+    RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
+        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
+        cargo test --release -p {{sim_e2e}} --test scenarios chaos:: {{args}}
+
 # Replay one seed of the sim e2e scenarios, e.g. `just sim-replay 10 keepalive`.
 sim-replay seed *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \

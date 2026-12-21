@@ -67,6 +67,7 @@ just sim-e2e                           # 64 seeds per scenario, each run twice
 just sim-replay 17 keepalive           # seed 17 of the scenarios matching "keepalive"
 just sim-shard 0 2500 --release        # seeds 0..2500, as the nightly sweep does
 just sim-stress                        # the streaming stress scenarios, 500 seeds in release
+just sim-chaos                         # the chaos workloads (#50), 1024 seeds in release
 ```
 
 - A scenario's body goes through `grpc_compio::rt::test`, and uses `rt::spawn`,

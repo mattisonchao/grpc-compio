@@ -37,6 +37,7 @@ In this repository, only the sim e2e scenarios (`tests/sim-e2e`, `grpc-compio-si
 just sim-e2e                   # every scenario, 64 seeds each, each seed twice
 just sim-e2e 1000              # 1000 seeds
 just sim-replay 10 keepalive   # seed 10, scenarios matching "keepalive"
+just sim-chaos 4096            # the chaos workloads only (#50), 4096 seeds, release
 ```
 
 The recipes set `RUSTFLAGS` and `RUSTDOCFLAGS` to `--cfg compio_sim` and build into `target/sim`, so simulated builds don't evict normal ones. Under that cfg each manifest takes compio from the `compio-dst` crates: compio 0.19.2 with the hooks compio-sim needs, under the same library names (`compio`, `compio_io`), so the code doesn't change. Normal builds use compio itself.

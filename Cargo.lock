@@ -1398,6 +1398,7 @@ name = "grpc-compio-sim-e2e"
 version = "0.9.0"
 dependencies = [
  "compio-sim",
+ "futures-util",
  "grpc-compio",
  "grpc-compio-xds",
  "http",
