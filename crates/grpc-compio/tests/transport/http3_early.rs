@@ -15,9 +15,7 @@ use crate::certs;
 use std::cell::Cell;
 use std::net::{SocketAddr, UdpSocket};
 use std::rc::Rc;
-#[cfg(not(feature = "tls-aws-lc"))]
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(not(feature = "tls-aws-lc"))]
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -302,7 +300,6 @@ fn a_call_in_turned_down_early_data_is_retried() {
 
 /// Between the client and the server: forwards both ways, and records the
 /// client's datagrams so an attacker can replay them later.
-#[cfg(not(feature = "tls-aws-lc"))]
 struct Recorder {
     inside: SocketAddr,
     seen: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -310,7 +307,6 @@ struct Recorder {
     thread: std::thread::JoinHandle<()>,
 }
 
-#[cfg(not(feature = "tls-aws-lc"))]
 impl Recorder {
     fn start(server: SocketAddr) -> Recorder {
         let inside = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -374,10 +370,6 @@ impl Recorder {
 
 /// An attacker replays the datagrams of a resumed connection that carried
 /// a call the service says isn't safe to repeat: it doesn't run again.
-///
-/// Not with rustls on aws-lc-rs: there, a 0-RTT reconnect from the same
-/// client address stalls the server's h3 setup (#175).
-#[cfg(not(feature = "tls-aws-lc"))]
 #[test]
 fn a_replayed_early_call_never_runs_twice() {
     rt::test(|| async {
@@ -399,5 +391,126 @@ fn a_replayed_early_call_never_runs_twice() {
         assert_eq!(server.svc.peers.get(), 2, "the replay ran nothing");
         recorder.stop();
         server.shutdown().await;
+    });
+}
+
+/// Between the client and the server: forwards both ways, holding the
+/// client's second datagram back for `hold`. A ClientHello over two
+/// datagrams then reaches the server in two parts, well apart.
+struct Delayer {
+    inside: SocketAddr,
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Delayer {
+    fn start(server: SocketAddr, hold: Duration) -> Delayer {
+        let inside = UdpSocket::bind("127.0.0.1:0").unwrap();
+        inside.set_nonblocking(true).unwrap();
+        let outside = UdpSocket::bind("127.0.0.1:0").unwrap();
+        outside.set_nonblocking(true).unwrap();
+        let addr = inside.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let mut client = None;
+                let mut sent = 0;
+                let mut held: Option<(Vec<u8>, std::time::Instant)> = None;
+                let mut buf = [0; 65536];
+                while !stop.load(Ordering::Relaxed) {
+                    let mut idle = true;
+                    while let Ok((n, from)) = inside.recv_from(&mut buf) {
+                        client = Some(from);
+                        sent += 1;
+                        if sent == 2 {
+                            held = Some((buf[..n].to_vec(), std::time::Instant::now() + hold));
+                        } else {
+                            let _ = outside.send_to(&buf[..n], server);
+                        }
+                        idle = false;
+                    }
+                    if held
+                        .as_ref()
+                        .is_some_and(|(_, at)| std::time::Instant::now() >= *at)
+                    {
+                        let (datagram, _) = held.take().unwrap();
+                        let _ = outside.send_to(&datagram, server);
+                    }
+                    while let Ok((n, _)) = outside.recv_from(&mut buf) {
+                        if let Some(client) = client {
+                            let _ = inside.send_to(&buf[..n], client);
+                        }
+                        idle = false;
+                    }
+                    if idle {
+                        std::thread::sleep(Duration::from_micros(200));
+                    }
+                }
+            })
+        };
+        Delayer {
+            inside: addr,
+            stop,
+            thread,
+        }
+    }
+
+    fn stop(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.join().unwrap();
+    }
+}
+
+/// A server taking early data, and a client whose ClientHello takes two
+/// datagrams (a post-quantum key share does; here, a long ALPN list), the
+/// second held back: the server waits for the whole ClientHello, with the
+/// client's transport parameters, before HTTP/3 opens its streams, and
+/// serves the call. It used to open them too early and wait for good
+/// (#175).
+#[test]
+fn a_client_hello_over_two_datagrams_is_served_with_early_data_on() {
+    rt::test(|| async {
+        let pki = certs::Pki::new();
+        let socket = local_socket();
+        let addr = socket.local_addr().unwrap();
+        let svc = Svc::default();
+        let stop = Rc::new(Cell::new(false));
+        let stopped = {
+            let stop = stop.clone();
+            async move {
+                while !stop.get() {
+                    rt::sleep(Duration::from_millis(5)).await;
+                }
+            }
+        };
+        let serving = rt::spawn(
+            Server::builder()
+                .http3_early_data(true)
+                .tls_config(pki.server())
+                .unwrap()
+                .add_service(svc.clone())
+                .serve_http3_with_socket(socket, stopped),
+        );
+        let delayer = Delayer::start(addr, Duration::from_millis(300));
+        let mut tls = pki.rustls_client();
+        // Long enough that the ClientHello doesn't fit one datagram.
+        tls.alpn_protocols
+            .extend((0..40).map(|i| format!("x-padding-{i:040}").into_bytes()));
+        let endpoint = Endpoint::from_shared(format!("https://{}", delayer.inside))
+            .unwrap()
+            .http3(true)
+            .tls_config(ClientTlsConfig::from_rustls(Arc::new(tls)))
+            .unwrap();
+        let call = call_on_new_connection(&endpoint, "/test.Early/SafePeers", None);
+        let peers = rt::timeout(Duration::from_secs(10), call)
+            .await
+            .expect("the server serves the call")
+            .unwrap();
+        assert_eq!(peers, 0, "no client certificate here");
+        assert_eq!(svc.safe_peers.get(), 1);
+        delayer.stop();
+        stop.set(true);
+        serving.await.unwrap().unwrap();
     });
 }

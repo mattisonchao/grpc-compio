@@ -442,7 +442,17 @@ async fn serve_connection(
             // Serves the connection before its handshake completes, so the
             // client's 0-RTT requests can run (`start_request` holds those
             // that aren't safe to repeat).
-            let connecting = incoming.accept().map_err(|e| e.to_string())?;
+            let mut connecting = incoming.accept().map_err(|e| e.to_string())?;
+            // The client's transport parameters, and with them the streams
+            // we may open, come with the end of its ClientHello, which can
+            // take more than one datagram (a post-quantum key share does).
+            // quinn applies them without a stream-limit event, so h3 opening
+            // its control stream before they are in would wait for good.
+            // Waiting for the whole ClientHello costs no round trip.
+            connecting
+                .handshake_data()
+                .await
+                .map_err(|e| e.to_string())?;
             match connecting.into_0rtt() {
                 Ok(connection) => connection,
                 Err(connecting) => connecting.await.map_err(|e| e.to_string())?,
