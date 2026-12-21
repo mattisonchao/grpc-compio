@@ -43,63 +43,64 @@ async fn dials_answered_in(
     n
 }
 
-/// When a channel made by `endpoint` dials a listener that drops every
-/// connection at once, asked to connect: the first `n` dials, or those
-/// that came within 30 s.
-async fn dial_times(
-    endpoint: impl Fn(SocketAddr) -> Endpoint,
+/// When a channel with `backoff` (the default without one) starts its first
+/// `n` dials, as its connector sees them; each dial fails at once. These are
+/// the client's own times, so a retry's gap is at least its backoff however
+/// loaded the machine is: a server's accepts, timed instead, could see the
+/// first dial late and the gap short, and a fixed window could end before
+/// even the first dial (#190).
+async fn dial_starts(
+    backoff: Option<(Duration, f64, Duration)>,
     n: usize,
 ) -> Vec<std::time::Instant> {
-    let listener = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .unwrap();
-    let addr = listener.local_addr().unwrap();
-    let times = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let accepting = {
-        let times = times.clone();
-        rt::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                times.borrow_mut().push(rt::now());
-                drop(stream);
-            }
-        })
-    };
-    let channel = endpoint(addr).connect_lazy();
+    let starts = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = starts.clone();
+    let mut endpoint = Endpoint::from_static("http://127.0.0.1:1").connector(move |_target| {
+        log.borrow_mut().push(rt::now());
+        async {
+            Err::<rt::TcpStream, _>(std::io::Error::from(std::io::ErrorKind::ConnectionRefused))
+        }
+    });
+    if let Some((initial, multiplier, max)) = backoff {
+        endpoint = endpoint.connect_backoff(initial, multiplier, max);
+    }
+    let channel = endpoint.connect_lazy();
     channel.state(true);
-    let _ = rt::timeout(Duration::from_secs(30), async {
-        while times.borrow().len() < n {
+    rt::timeout(Duration::from_secs(60), async {
+        while starts.borrow().len() < n {
             rt::sleep(Duration::from_millis(5)).await;
         }
     })
-    .await;
+    .await
+    .expect("the channel keeps dialing");
     drop(channel);
-    drop(accepting);
-    times.take()
+    starts.take()
 }
 
 #[test]
 fn failed_dials_back_off() {
     rt::test(|| async {
-        let plain = |addr| Endpoint::from_shared(format!("http://{addr}")).unwrap();
         // gRPC's default: the first retry waits 1 s ± 20 %.
-        let n = dials_in(plain, Duration::from_millis(700)).await;
-        assert_eq!(n, 1, "no retry before the first backoff ends");
-        // 50 ms, then 100 ms each (± 20 %): dials at about 0, 50, 150,
-        // 250, ... Each retry waits at least its backoff; how many fit in a
-        // window is up to a loaded machine, so the count is checked on
-        // compio-sim's virtual clock only (#174).
-        let fast = |addr| {
-            plain(addr).connect_backoff(Duration::from_millis(50), 2.0, Duration::from_millis(100))
-        };
-        let times = dial_times(fast, 5).await;
-        assert_eq!(times.len(), 5, "the dials go on");
-        let gaps: Vec<Duration> = times.windows(2).map(|w| w[1] - w[0]).collect();
+        let starts = dial_starts(None, 2).await;
+        let first = starts[1] - starts[0];
+        assert!(
+            first >= Duration::from_millis(800),
+            "retried after {first:?}"
+        );
+        // 50 ms, then doubling to at most 100 ms (± 20 %): each retry
+        // waits at least its backoff, which grows.
+        let fast = (Duration::from_millis(50), 2.0, Duration::from_millis(100));
+        let starts = dial_starts(Some(fast), 5).await;
+        let gaps: Vec<Duration> = starts.windows(2).map(|w| w[1] - w[0]).collect();
         assert!(gaps[0] >= Duration::from_millis(40), "{gaps:?}");
         assert!(
             gaps[1..].iter().all(|g| *g >= Duration::from_millis(80)),
             "{gaps:?}"
         );
+        // How many fit in a window holds on compio-sim's virtual clock.
         if cfg!(compio_sim) {
+            let plain = |addr| Endpoint::from_shared(format!("http://{addr}")).unwrap();
+            let fast = |addr| plain(addr).connect_backoff(fast.0, fast.1, fast.2);
             let n = dials_in(fast, Duration::from_millis(700)).await;
             assert!((4..=12).contains(&n), "{n} dials");
         }
