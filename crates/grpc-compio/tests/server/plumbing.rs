@@ -15,7 +15,9 @@ use bytes::Bytes;
 use common::script::{open, path, script};
 use common::{Trigger, call, connect, framed, framed_msg, read_answer, request};
 use futures_util::StreamExt;
-use grpc_compio::codec::{EnabledCompressionEncodings, ProstCodec, Streaming};
+#[cfg(feature = "gzip")]
+use grpc_compio::codec::EnabledCompressionEncodings;
+use grpc_compio::codec::{ProstCodec, Streaming};
 use grpc_compio::rt;
 use grpc_compio::server::{Accepted, Admission, Drain, IncomingConnection};
 use grpc_compio::server::{Call, Grpc, NamedService, Service};
