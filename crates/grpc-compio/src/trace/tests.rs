@@ -76,9 +76,12 @@ fn disabled_client_spans_make_no_attempts() {
     trace.end(&Status::ok(""));
 }
 
-/// A subscriber that wants every span, so spans are enabled.
+/// A subscriber that wants every span, so spans are enabled. The client
+/// tests use it.
+#[cfg(feature = "client")]
 struct Everything;
 
+#[cfg(feature = "client")]
 impl tracing::Subscriber for Everything {
     fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
         true
