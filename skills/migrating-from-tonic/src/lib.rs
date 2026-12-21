@@ -13,7 +13,7 @@
 //!
 //! Run them all with `cargo run -p skill-migrating-from-tonic`, or one by
 //! name (`cargo run -p skill-migrating-from-tonic -- tls`). The tests run
-//! them on compio and on compio-sim.
+//! them on compio.
 //!
 //! [migrating-from-tonic skill]: https://github.com/mattisonchao/grpc-compio/blob/main/skills/migrating-from-tonic/SKILL.md
 

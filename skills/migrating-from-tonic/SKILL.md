@@ -23,7 +23,7 @@ The service they all serve is [`echo.rs`](src/echo.rs). To run them:
 ```sh
 cargo run -p skill-migrating-from-tonic            # all of them
 cargo run -p skill-migrating-from-tonic -- tls     # one, by name
-cargo test -p skill-migrating-from-tonic           # the same, as tests (also on compio-sim)
+cargo test -p skill-migrating-from-tonic           # the same, as tests
 ```
 
 ## Cargo
@@ -200,7 +200,7 @@ grpc-compio isn't built on tower or hyper. A tower `Layer` + `Service` pair, wit
 | `tokio_stream::iter` | `futures_util::stream::iter` |
 | `#[tokio::test]` | `grpc_compio::rt::test(|| async { .. })`, which runs on compio and on compio-sim |
 
-In tests, use `grpc_compio::rt` (`spawn`, `sleep`, `timeout`) so the same test also runs on the simulator; [testing](../testing/SKILL.md) explains seeds and replay.
+In tests, use `grpc_compio::rt` (`spawn`, `sleep`, `timeout`) so the same test can also run on the simulator. [testing](../testing/SKILL.md) explains seeds and replay, and why in this repository only the sim e2e scenarios do.
 
 ## What has no equivalent
 
