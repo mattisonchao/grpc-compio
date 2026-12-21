@@ -21,6 +21,7 @@ mod handler_panic;
 mod host_services;
 #[cfg(feature = "http1")]
 mod http1_dispatch;
+mod http_adapter;
 mod interceptor;
 mod layers;
 mod observer;
