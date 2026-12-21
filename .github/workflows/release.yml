@@ -68,11 +68,21 @@ jobs:
         # A release written by hand before the workflow got here is kept as it is.
         # Otherwise its body is the version's CHANGELOG.md entry (drafted by
         # `just release-notes`), or GitHub's generated notes when there is none.
+        # A patch of an older line (0.8.5 after 0.9.0, from release/0.8) must
+        # not become the "Latest" release: it is marked latest only when its
+        # version is at least the current latest release's.
         run: |
+          version=${GITHUB_REF_NAME#v}
+          current=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          latest=true
+          if [ -n "${current}" ] \
+              && [ "$(printf '%s\n%s\n' "${current#v}" "${version}" | sort -V | tail -n 1)" != "${version}" ]; then
+            latest=false
+          fi
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             echo "release ${GITHUB_REF_NAME} exists; keeping it"
-          elif scripts/release/notes.sh --extract "${GITHUB_REF_NAME#v}" > "${RUNNER_TEMP}/notes.md"; then
-            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file "${RUNNER_TEMP}/notes.md" --verify-tag
+          elif scripts/release/notes.sh --extract "${version}" > "${RUNNER_TEMP}/notes.md"; then
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file "${RUNNER_TEMP}/notes.md" --verify-tag --latest="${latest}"
           else
-            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes --verify-tag
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes --verify-tag --latest="${latest}"
           fi
