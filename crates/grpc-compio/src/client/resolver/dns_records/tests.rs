@@ -365,6 +365,35 @@ fn the_whole_lookup_is_bounded() {
     });
 }
 
+thread_local! {
+    /// The TCP address of each live [`scripted`] server, by its UDP address.
+    static TCP_OF: std::cell::RefCell<std::collections::HashMap<SocketAddr, SocketAddr>> =
+        std::cell::RefCell::default();
+}
+
+/// Where the resolver's TCP exchanges with `server` connect in these
+/// tests: a [`scripted`] server's own TCP address, else `server`.
+pub(super) fn tcp_address_of(server: SocketAddr) -> SocketAddr {
+    TCP_OF.with(|routes| routes.borrow().get(&server).copied().unwrap_or(server))
+}
+
+/// Sends a [`scripted`] server's TCP exchanges to its own TCP address while
+/// it lives.
+struct TcpRoute(SocketAddr);
+
+impl TcpRoute {
+    fn new(udp: SocketAddr, tcp: SocketAddr) -> Self {
+        TCP_OF.with(|routes| routes.borrow_mut().insert(udp, tcp));
+        TcpRoute(udp)
+    }
+}
+
+impl Drop for TcpRoute {
+    fn drop(&mut self) {
+        TCP_OF.with(|routes| routes.borrow_mut().remove(&self.0));
+    }
+}
+
 /// The TCP side of a [`scripted`] server's port: a listener, or a hold on
 /// the port that never listens, so a dial there is refused.
 enum TcpSide {
@@ -414,17 +443,6 @@ impl TcpSide {
 /// The TCP side is bound first and UDP then on its port, again on another
 /// port while UDP's is taken: a port the kernel picked for UDP could be
 /// another test's for TCP, whose bind then failed under load (#167).
-async fn udp_and_tcp(listen: bool) -> (rt::UdpSocket, TcpSide) {
-    for _ in 0..100 {
-        let tcp = TcpSide::bind(listen).await;
-        let addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), tcp.port());
-        if let Ok(udp) = rt::UdpSocket::bind(addr).await {
-            return (udp, tcp);
-        }
-    }
-    panic!("no loopback port free for both UDP and TCP");
-}
-
 /// A server that answers every UDP query with TC (first from another
 /// port, which the client ignores), and every TCP query with what
 /// `tcp_reply` makes of it; `None` for no TCP listener.
@@ -432,8 +450,16 @@ async fn scripted(
     tcp_reply: Option<fn(Message) -> Vec<u8>>,
 ) -> (SocketAddr, Vec<rt::JoinHandle<()>>) {
     let local = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
-    let (udp, tcp) = udp_and_tcp(tcp_reply.is_some()).await;
+    let udp = rt::UdpSocket::bind(local).await.unwrap();
     let addr = udp.local_addr().unwrap();
+    // TCP on a port of its own, which the kernel picks free: the resolver's
+    // TCP exchanges reach it through the route, so no port has to be free
+    // for both protocols (#189).
+    let tcp = TcpSide::bind(tcp_reply.is_some()).await;
+    let route = TcpRoute::new(
+        addr,
+        SocketAddr::new(Ipv4Addr::LOCALHOST.into(), tcp.port()),
+    );
     let stranger = rt::UdpSocket::bind(local).await.unwrap();
     let mut tasks = vec![rt::spawn(async move {
         loop {
@@ -451,6 +477,7 @@ async fn scripted(
     match (tcp_reply, tcp) {
         (Some(tcp_reply), TcpSide::Listen(listener)) => tasks.push(rt::spawn(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let _route = route;
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
                     return;
@@ -470,6 +497,7 @@ async fn scripted(
         // server runs.
         (_, held) => tasks.push(rt::spawn(async move {
             let _held = held;
+            let _route = route;
             std::future::pending::<()>().await
         })),
     }

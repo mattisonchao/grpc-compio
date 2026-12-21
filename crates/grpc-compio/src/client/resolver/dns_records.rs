@@ -705,6 +705,10 @@ async fn exchange_udp(
 /// Asks over TCP: the query and its reply, each after its 2-byte length.
 async fn exchange_tcp(question: &Question, server: SocketAddr) -> Result<Vec<Record>, DnsError> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // The unit tests' scripted servers listen for TCP on a port of their own:
+    // no port can be had for sure that is free for both UDP and TCP (#189).
+    #[cfg(test)]
+    let server = tests::tcp_address_of(server);
     let mut stream = rt::TcpStream::connect(server).await?;
     let query = question.encode();
     let length = u16::try_from(query.len()).expect("a one-question query fits 64 KiB");
