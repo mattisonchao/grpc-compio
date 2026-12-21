@@ -15,3 +15,11 @@ race:compio_driver::sys::buffer_pool::iour::BufControl
 # The race is in compio-executor, not in grpc-compio:
 # https://github.com/mattisonchao/grpc-compio/issues/211
 race:compio_executor::task::remote::Remote
+
+# io_uring file descriptors bypass TSan's fd tracking: compio closes sockets
+# with io_uring's close op and gets a ring's fd from the raw io_uring_setup
+# syscall, neither of which TSan intercepts. When a new ring gets the number
+# of a socket another thread closed that way, TSan pairs that socket's
+# creation with the mmap of the new ring. The "location" is TSan's fd table;
+# nothing is shared. https://github.com/mattisonchao/grpc-compio/issues/214
+race:io_uring::util::Mmap
