@@ -35,9 +35,9 @@ before it; bug fixes go to the latest minor release only. The
 
 | Version | Security fixes | Bug fixes |
 |---|---|---|
-| 0.8.x | yes | yes |
-| 0.7.x | yes, until 0.9.0 ships | no |
-| older | no; upgrade to 0.8 | no |
+| 0.9.x | yes | yes |
+| 0.8.x | yes, until 0.10.0 ships | no |
+| older | no; upgrade to 0.9 | no |
 
 Each release updates this table. Every crate of the project (grpc-compio,
 grpc-compio-build, and the companion crates) shares the version number, so
@@ -55,7 +55,7 @@ versioning policy.
    request. It is reviewed there, with the reporter when they want to,
    and backported to every supported line in the table above.
 3. **Release.** On the agreed date, the fix is merged and a patch release of
-   each supported line (for example 0.8.3 and 0.7.6) is published to
+   each supported line (for example 0.9.3 and 0.8.6) is published to
    crates.io, all crates in lockstep. The release notes link the advisory.
 4. **Advisory.** The GitHub security advisory is published with the
    affected and patched versions and the credit. The same day we open a
