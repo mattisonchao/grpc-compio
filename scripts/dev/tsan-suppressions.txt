@@ -7,3 +7,11 @@
 # same address, TSan pairs the old thread's tail write with the new thread's
 # read. Each ring belongs to one runtime on one thread; nothing is shared.
 race:compio_driver::sys::buffer_pool::iour::BufControl
+
+# compio-executor (0.1.4): a wake from another thread reads the executor's
+# shared state after it queues the task, but dropping the executor waits
+# only for wakes of tasks still queued. When a task already ran to the end,
+# its wake can still be reading that state as the runtime ends and frees it.
+# The race is in compio-executor, not in grpc-compio:
+# https://github.com/mattisonchao/grpc-compio/issues/211
+race:compio_executor::task::remote::Remote
