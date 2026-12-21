@@ -11,13 +11,18 @@ use rcgen::{
 fn ca() -> CertifiedIssuer<'static, KeyPair> {
     let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    params.distinguished_name.push(DnType::CommonName, "verifier CA");
+    params
+        .distinguished_name
+        .push(DnType::CommonName, "verifier CA");
     let key = KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
     CertifiedIssuer::self_signed(params, key).unwrap()
 }
 
 /// A leaf of `ca` made from `params`.
-fn signed(params: CertificateParams, ca: &CertifiedIssuer<'static, KeyPair>) -> CertificateDer<'static> {
+fn signed(
+    params: CertificateParams,
+    ca: &CertifiedIssuer<'static, KeyPair>,
+) -> CertificateDer<'static> {
     let key = KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
     params.signed_by(&key, ca).unwrap().der().clone()
 }

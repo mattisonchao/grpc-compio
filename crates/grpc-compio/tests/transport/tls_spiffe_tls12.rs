@@ -55,8 +55,12 @@ fn a_server_verifies_a_tls12_clients_svid() {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(a.der().clone()).unwrap();
     rt::test(|| {
-        let (server, client_svid, map, roots) =
-            (server.clone(), client_svid.clone(), map.clone(), roots.clone());
+        let (server, client_svid, map, roots) = (
+            server.clone(),
+            client_svid.clone(),
+            map.clone(),
+            roots.clone(),
+        );
         async move {
             let running = start_tls(
                 ServerTlsConfig::new()

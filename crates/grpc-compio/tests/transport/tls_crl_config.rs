@@ -38,7 +38,10 @@ fn provider(crl: Crl) -> Arc<dyn CrlProvider> {
 #[test]
 fn a_crl_provider_debugs_by_name() {
     let crl = Crl::from_der(crl_der(&ca("debug CRL CA"))).unwrap();
-    let client = format!("{:?}", ClientTlsConfig::new().crl_provider(provider(crl.clone())));
+    let client = format!(
+        "{:?}",
+        ClientTlsConfig::new().crl_provider(provider(crl.clone()))
+    );
     assert!(client.contains("crls: Some(CrlProvider)"), "{client}");
     let server = format!("{:?}", ServerTlsConfig::new().crl_provider(provider(crl)));
     assert!(server.contains("crls: Some(CrlProvider)"), "{server}");
@@ -52,7 +55,10 @@ fn a_server_with_crls_and_no_identity_is_refused() {
         .tls_config(ServerTlsConfig::new().crl_provider(provider(crl)))
         .err()
         .unwrap();
-    assert!(err.to_string().contains("a server needs an identity"), "{err}");
+    assert!(
+        err.to_string().contains("a server needs an identity"),
+        "{err}"
+    );
 }
 
 /// A CRL that parses but that rustls can't use (version 1, where rustls
@@ -77,4 +83,3 @@ fn a_client_refuses_a_crl_rustls_cannot_use() {
         .unwrap_err();
     assert!(err.to_string().contains("UnsupportedCrlVersion"), "{err}");
 }
-

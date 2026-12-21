@@ -441,6 +441,6 @@ async fn exchange_tcp(question: &Question, server: SocketAddr) -> Result<Vec<Rec
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod edge_tests;
+#[cfg(test)]
+mod tests;

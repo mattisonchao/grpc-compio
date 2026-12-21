@@ -367,6 +367,6 @@ impl<I: AsyncRead + AsyncWrite + Unpin> Pump<'_, I> {
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod pump_tests;
+#[cfg(test)]
+mod tests;

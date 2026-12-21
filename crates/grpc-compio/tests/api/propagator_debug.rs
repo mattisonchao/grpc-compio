@@ -18,5 +18,8 @@ impl TracePropagator for Nothing {
 fn a_servers_propagator_debugs_as_its_trait() {
     let server = Server::builder().trace_propagator(Nothing);
     let debug = format!("{server:?}");
-    assert!(debug.contains("propagator: Some(TracePropagator)"), "{debug}");
+    assert!(
+        debug.contains("propagator: Some(TracePropagator)"),
+        "{debug}"
+    );
 }
