@@ -123,7 +123,9 @@ just file-size main   # also fail if the allowlist grew compared with main
 The library crates target 100% line coverage and 97% region coverage,
 measured with [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) on
 stable. Tests, benches, examples, skills, interop, generated `pb.rs` files and
-build scripts don't count.
+build scripts don't count. Every crate meets the target, and CI holds it: the
+coverage job, run on pushes to `main`, fails below the target, and `ci-result`
+needs it.
 
 ```sh
 cargo install cargo-llvm-cov --locked
