@@ -42,6 +42,7 @@ mod plumbing;
 mod redirect;
 mod restart;
 mod route_by_config;
+mod send_window;
 mod server_streaming;
 mod server_unary;
 mod shutdown_grace;

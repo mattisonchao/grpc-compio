@@ -78,7 +78,7 @@ impl ServerStream for H2ServerStream {
         let reset = match (&mut self.sending, &mut self.respond) {
             (Some(sending), _) => sending.poll_reset(cx),
             (None, Some(respond)) => respond.poll_reset(cx),
-            (None, None) => return Poll::Ready(()), // coverage: unreachable (untested: a call relayed to another core that ends Trailers-Only (#184))
+            (None, None) => return Poll::Ready(()), // coverage: unreachable (invariant: a Trailers-Only answer goes out as the call ends (call.rs finish), and nothing polls the stream's reset after it; a refused head only fails the call (send_head) (#184))
         };
         reset.map(drop)
     }
@@ -105,8 +105,8 @@ impl ServerStream for H2ServerStream {
                 return Poll::Ready(Ok(()));
             }
             match ready!(sending.poll_capacity(cx)) {
-                Some(Ok(_)) => continue, // coverage: unreachable (untested: a relayed call that waits for its window (#184))
-                Some(Err(_)) | None => return Poll::Ready(Err(StreamGone)), // coverage: unreachable (untested: a relayed call that loses its window (#184))
+                Some(Ok(_)) => continue, // coverage: unreachable (invariant: h2's poll_capacity is Ready(Some(Ok)) only with capacity above zero (h2 send.rs poll_capacity), which the capacity() check just before ruled out, in the same task (#184))
+                Some(Err(_)) | None => return Poll::Ready(Err(StreamGone)), // coverage: unreachable (invariant: h2 loses a stream only in the connection task, and each call step sees that in poll_reset before it sends (call.rs step) (#184))
             }
         }
     }
