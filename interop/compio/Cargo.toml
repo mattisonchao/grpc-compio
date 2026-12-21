@@ -10,7 +10,7 @@ repository.workspace = true
 
 [[bin]]
 name = "interop-client"
-path = "src/bin/client.rs"
+path = "src/bin/client/main.rs"
 
 [[bin]]
 name = "interop-server"
