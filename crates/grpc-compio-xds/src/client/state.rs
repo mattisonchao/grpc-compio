@@ -2023,6 +2023,24 @@ mod tests {
         assert_eq!(s.poll_timeout(), Some(t0 + Duration::from_secs(1)));
     }
 
+    /// gRFC A71: a resource the server NACKed has no data, so a stream that
+    /// then fails before answering falls back.
+    #[test]
+    fn a_nacked_resource_without_data_falls_back() {
+        let t0 = Instant::now();
+        let mut s = servers(2);
+        s.watch(LDS, "l1", 1, t0);
+        started(&mut s);
+        s.on_response(1, response(LDS, "v1", "n1", vec![bad_listener("l1")]), t0);
+        started(&mut s);
+        // It answered: reconnect to it, which fails before answering.
+        s.on_stream_closed(1, "reset", t0, MID);
+        assert_eq!(started(&mut s).0, [(0, 2)]);
+        s.on_stream_closed(2, "refused", t0, MID);
+        assert_eq!(started(&mut s).0, [(1, 3)]);
+        assert_eq!(s.active_server(), 1);
+    }
+
     #[test]
     fn falls_through_several_servers() {
         let t0 = Instant::now();

@@ -690,3 +690,40 @@ fn the_revert_switch_sends_the_channels_host() {
     });
     let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&pki.ca_file));
 }
+
+/// A leaf cluster reached both directly and through an aggregate cluster
+/// builds its TLS once per config: both trees' endpoints get it.
+#[test]
+fn a_cluster_tls_is_built_once_per_config() {
+    let pki = pki("once");
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let store = store_for(
+                "127.0.0.1:1".parse().unwrap(),
+                tls_cluster("c1", Some("roots"), "spiffe://td/backend"),
+            );
+            store.set(
+                ResourceType::RouteConfiguration,
+                "rc",
+                route_config("rc", &[("/agg/", "agg"), ("/", "c1")]),
+            );
+            store.set(
+                ResourceType::Cluster,
+                "agg",
+                aggregate_cluster("agg", &["c1"]),
+            );
+            let fake = Fake::serving(store).await;
+            let update = resolve(&fake, &pki, true).await;
+            assert_eq!(update.endpoints.len(), 2, "{:?}", update.endpoints);
+            assert!(
+                update
+                    .endpoints
+                    .iter()
+                    .all(|e| e.attributes.get::<TransportSecurity>().is_some())
+            );
+            fake.shutdown().await;
+        }
+    });
+    let _ = grpc_compio::rt::on_the_real_disk(|| std::fs::remove_file(&pki.ca_file));
+}

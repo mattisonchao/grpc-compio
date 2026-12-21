@@ -441,3 +441,20 @@ fn unsupported_matchers_are_refused() {
     );
     assert!(refused(&m).contains("no matcher"));
 }
+
+/// An invalid matcher under a tree's entry or under `on_no_match` is
+/// refused, naming where it is.
+#[test]
+fn invalid_nested_matchers_are_refused_where_they_are() {
+    let empty = || nested(list(vec![], None));
+    let error = refused(&tree("h", false, vec![("a", empty())], None));
+    assert!(
+        error.contains("matcher_tree.exact_match_map[\"a\"]") && error.contains("no matchers"),
+        "{error}"
+    );
+    let error = refused(&tree("h", true, vec![("a", act("a"))], Some(empty())));
+    assert!(
+        error.contains("on_no_match") && error.contains("no matchers"),
+        "{error}"
+    );
+}

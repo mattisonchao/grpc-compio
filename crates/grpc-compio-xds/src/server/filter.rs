@@ -487,6 +487,20 @@ mod tests {
                 &extension(Some(matcher(vec![
                     ("deny", execute(vec![etec("r", rbac_deny_all())], None)),
                     ("skip", skip()),
+                    // An RBAC filter without rules allows the call.
+                    (
+                        "allow",
+                        execute(
+                            vec![etec(
+                                "r",
+                                any(
+                                    crate::server::rbac::RBAC_TYPE,
+                                    &rbac_filter_pb::Rbac::default(),
+                                ),
+                            )],
+                            None,
+                        ),
+                    ),
                     // A composite in the composite, which denies too.
                     (
                         "nested",
@@ -557,6 +571,7 @@ mod tests {
         };
         let f = ChainFilter::new(&hcm, |_| unreachable!("inline routes"));
         assert_eq!(check(&f, "svc", "/a.S/M", &[("x-mode", "skip")]), Code::Ok);
+        assert_eq!(check(&f, "svc", "/a.S/M", &[("x-mode", "allow")]), Code::Ok);
         assert_eq!(
             check(&f, "svc", "/a.S/M", &[("x-mode", "deny")]),
             Code::PermissionDenied

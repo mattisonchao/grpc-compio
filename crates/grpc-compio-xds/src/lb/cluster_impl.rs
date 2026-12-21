@@ -604,6 +604,53 @@ mod tests {
         );
     }
 
+    /// A85: each utilization the propagation names counts on its own, and
+    /// named metrics go under `named_metrics.<key>` only when listed.
+    #[test]
+    fn orca_utilizations_count_as_propagated() {
+        let mut report = LoadReport::default();
+        report.cpu_utilization = 0.25;
+        report.mem_utilization = 0.5;
+        report.application_utilization = 0.75;
+        report.named_metrics = Rc::from(vec![(Box::from("q"), 1.5), (Box::from("x"), 2.0)]);
+        let names = [
+            "cpu_utilization",
+            "mem_utilization",
+            "application_utilization",
+            "named_metrics.q",
+        ]
+        .map(str::to_owned);
+        let propagation = MetricPropagation::parse(&names).to_json();
+        let mut h = Harness::new(&config(&format!(
+            r#""lrsLoadReportingServer": {{}}, "lrsBackendMetricPropagation": {propagation},"#
+        )));
+        h.update(vec![in_locality(1, "l")]).unwrap();
+        h.load_report(1, &report);
+        h.load_report(1, &report);
+        let s = h.loads.take();
+        let l = &s[0].localities["l"];
+        assert_eq!(
+            (l.cpu_utilization.requests, l.cpu_utilization.total),
+            (2, 0.5)
+        );
+        assert_eq!(
+            (l.mem_utilization.requests, l.mem_utilization.total),
+            (2, 1.0)
+        );
+        assert_eq!(
+            (
+                l.application_utilization.requests,
+                l.application_utilization.total
+            ),
+            (2, 1.5)
+        );
+        assert_eq!(
+            l.named_metrics.keys().collect::<Vec<_>>(),
+            ["named_metrics.q"]
+        );
+        assert_eq!(l.named_metrics["named_metrics.q"].total, 3.0);
+    }
+
     #[test]
     fn a_rewriting_route_names_the_picked_endpoints_hostname() {
         let named = |id, hostname: &str| {

@@ -428,6 +428,41 @@ pub(crate) mod tests {
         })
     }
 
+    /// Filters nested in a composite filter, by side: a stateful session
+    /// and the GCP authentication filter run on clients only, and RBAC must
+    /// come as its own message.
+    #[test]
+    fn nested_filters_by_side() {
+        let x = Experiments::all();
+        let parse = |type_name: &str, bytes: Option<&[u8]>, side: Side| {
+            nested("n", type_name, bytes, side, 1, &x)
+        };
+        assert_eq!(
+            parse(SESSION_TYPE, Some(&[]), Side::Client).unwrap(),
+            HttpFilterConfig::StatefulSession(None)
+        );
+        let rbac = crate::server::rbac::RBAC_TYPE;
+        assert!(
+            parse(rbac, None, Side::Server)
+                .unwrap_err()
+                .message()
+                .contains("TypedStruct"),
+        );
+        #[cfg(feature = "gcp-authn")]
+        {
+            assert!(matches!(
+                parse(GCP_AUTHN_TYPE, Some(&[]), Side::Either).unwrap(),
+                HttpFilterConfig::GcpAuthn(c) if c.cache_size() == 10
+            ));
+            assert!(
+                parse(GCP_AUTHN_TYPE, Some(&[]), Side::Server)
+                    .unwrap_err()
+                    .message()
+                    .contains("not supported on servers"),
+            );
+        }
+    }
+
     /// gRFC A83: the cache size defaults to 10 and must not be 0.
     #[test]
     fn gcp_authn_configs() {

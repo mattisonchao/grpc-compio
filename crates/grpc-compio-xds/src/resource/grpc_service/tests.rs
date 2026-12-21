@@ -149,6 +149,10 @@ fn from_a_trusted_server_everything_comes_from_the_resource() {
         ),
         (xds(None), "fallback_credentials: field not set"),
         (
+            xds(Some(tls(None, None))),
+            "fallback_credentials: root_certificate_provider: field not set",
+        ),
+        (
             xds(Some(any("some.Unknown", &prost_types::Duration::default()))),
             "unsupported channel credentials type",
         ),

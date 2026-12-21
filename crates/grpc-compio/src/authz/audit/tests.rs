@@ -170,3 +170,52 @@ fn loggers_debug_counts_them() {
     let loggers = Loggers(vec![Arc::new(StdoutAuditLogger)]);
     assert_eq!(format!("{loggers:?}"), "1 audit logger(s)");
 }
+
+/// A factory that panics when dropped, if `panics`.
+struct PanicsOnDrop {
+    panics: bool,
+}
+
+impl AuditLoggerFactory for PanicsOnDrop {
+    fn name(&self) -> &str {
+        "audit_tests_panics_on_drop"
+    }
+
+    fn create(
+        &self,
+        _config: &Map<String, Value>,
+    ) -> Result<Arc<dyn AuditLogger>, Box<dyn StdError + Send + Sync>> {
+        Ok(Arc::new(StdoutAuditLogger))
+    }
+}
+
+impl Drop for PanicsOnDrop {
+    fn drop(&mut self) {
+        if self.panics {
+            panic!("dropped");
+        }
+    }
+}
+
+/// A factory that panics when replaced poisons the registry's lock; the
+/// registry keeps working.
+#[test]
+fn the_registry_survives_a_panicking_factory() {
+    register_audit_logger_factory(PanicsOnDrop { panics: true });
+    let replaced = std::panic::catch_unwind(|| {
+        register_audit_logger_factory(PanicsOnDrop { panics: false });
+    });
+    assert!(replaced.is_err(), "the old factory's drop panicked");
+    let empty = Map::new();
+    assert!(
+        create_audit_logger("audit_tests_panics_on_drop", &empty)
+            .unwrap()
+            .is_some()
+    );
+    register_audit_logger_factory(PanicsOnDrop { panics: false });
+    assert!(
+        create_audit_logger("stdout_logger", &empty)
+            .unwrap()
+            .is_some()
+    );
+}

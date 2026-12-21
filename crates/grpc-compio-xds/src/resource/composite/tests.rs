@@ -364,6 +364,19 @@ fn per_route_overrides_replace_the_matcher() {
     .unwrap();
     assert_eq!(choose(&config, Some("x"), 0), Chosen::Skip);
     assert_eq!(choose(&config, Some("y"), 0), Chosen::NoMatch);
+
+    // An override whose matcher is invalid is refused under `xds_matcher`.
+    let bogus = on_action(prost_types::Any {
+        type_url: "type.googleapis.com/test.Bogus".into(),
+        value: Vec::new(),
+    });
+    let invalid = matching_pb::ExtensionWithMatcherPerRoute {
+        xds_matcher: Some(matcher(vec![("x", bogus)])),
+    };
+    let error = per_route(Some(&invalid.encode_to_vec()), &Experiments::all(), &nested)
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("xds_matcher"), "{error}");
 }
 
 /// Without GRPC_EXPERIMENTAL_XDS_COMPOSITE_FILTER the composite filter and
