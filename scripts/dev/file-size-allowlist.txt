@@ -76,8 +76,6 @@ lines 581 crates/grpc-compio-xds/src/resource/filter.rs
 inline-tests - crates/grpc-compio-xds/src/resource/filter.rs
 inline-tests - crates/grpc-compio-xds/src/resource/listener.rs
 inline-tests - crates/grpc-compio-xds/src/resource/matcher.rs
-lines 1280 crates/grpc-compio-xds/src/resource/route.rs
-inline-tests - crates/grpc-compio-xds/src/resource/route.rs
 lines 1221 crates/grpc-compio-xds/src/resource/tests.rs
 inline-tests - crates/grpc-compio-xds/src/routing/xxhash.rs
 inline-tests - crates/grpc-compio-xds/src/server/chain.rs
