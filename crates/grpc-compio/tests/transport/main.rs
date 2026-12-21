@@ -20,6 +20,8 @@ mod h2_conformance;
 mod h2_limits;
 mod handshaker;
 mod handshaker_shutdown;
+#[cfg(feature = "tls")]
+mod handshaker_tls;
 #[cfg(feature = "http3")]
 mod http3;
 #[cfg(feature = "http3")]
