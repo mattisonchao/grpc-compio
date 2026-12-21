@@ -61,6 +61,7 @@ impl grpc_compio::credentials::call::CallCredentials for grpc_compio_google::Def
 pub async fn grpc_compio_google::DefaultCredentials::metadata(&self, &grpc_compio::credentials::call::RequestInfo<'_>) -> core::result::Result<grpc_compio::metadata::map::MetadataMap, grpc_compio::status::Status>
 pub struct grpc_compio_google::DefaultCredentialsBuilder
 impl grpc_compio_google::DefaultCredentialsBuilder
+pub fn grpc_compio_google::DefaultCredentialsBuilder::alts_call_credentials(self, bool) -> Self
 pub async fn grpc_compio_google::DefaultCredentialsBuilder::build(self) -> core::result::Result<grpc_compio_google::DefaultCredentials, grpc_compio_google::CredentialsError>
 pub fn grpc_compio_google::DefaultCredentialsBuilder::credentials_file(self, impl core::convert::Into<core::option::Option<std::path::PathBuf>>) -> Self
 pub fn grpc_compio_google::DefaultCredentialsBuilder::metadata_server(self, http::uri::Uri) -> Self

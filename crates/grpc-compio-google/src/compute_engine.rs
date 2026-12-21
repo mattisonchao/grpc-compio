@@ -14,6 +14,10 @@ use crate::token::{
 
 /// Where the metadata server serves the default service account's token.
 const TOKEN_PATH: &str = "/computeMetadata/v1/instance/service-accounts/default/token";
+/// The same, for a token bound to ALTS connections.
+#[cfg(feature = "alts")]
+const HARD_BOUND_TOKEN_PATH: &str =
+    "/computeMetadata/v1/instance/service-accounts/default/token?transport=alts";
 
 /// The access token of the VM's default service account, from the GCE
 /// metadata server: gRPC C++'s `GoogleComputeEngineCredentials`.
@@ -68,6 +72,24 @@ impl ComputeEngineCredentials {
         client: HttpClient,
         rab: Option<EmailRab>,
     ) -> Self {
+        Self::with_path(server, client, rab, TOKEN_PATH)
+    }
+
+    /// Hard-bound tokens for ALTS connections, as gRPC C++'s Compute Engine
+    /// credentials with `alts_hard_bound`: the token path with
+    /// `?transport=alts`.
+    #[cfg(feature = "alts")]
+    pub(crate) fn alts_hard_bound(server: MetadataServer, client: HttpClient) -> Self {
+        let rab = EmailRab::create(server.clone(), client.clone(), &process_env);
+        Self::with_path(server, client, rab, HARD_BOUND_TOKEN_PATH)
+    }
+
+    fn with_path(
+        server: MetadataServer,
+        client: HttpClient,
+        rab: Option<EmailRab>,
+        path: &'static str,
+    ) -> Self {
         let cache = {
             let client = client.clone();
             let rab = rab.clone();
@@ -78,7 +100,7 @@ impl ComputeEngineCredentials {
                     rab.start();
                 }
                 async move {
-                    let response = metadata_get(&client, &server, TOKEN_PATH).await?;
+                    let response = metadata_get(&client, &server, path).await?;
                     parse_token_response(&response.body)
                 }
             })

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use grpc_compio::Status;
-use grpc_compio::credentials::{CallCredentials, ChannelCredentials, RequestInfo};
+use grpc_compio::credentials::{AuthType, CallCredentials, ChannelCredentials, RequestInfo};
 use grpc_compio::metadata::MetadataMap;
 use grpc_compio::transport::ClientTlsConfig;
 use http::Uri;
@@ -80,6 +80,19 @@ enum Kind {
 pub struct DefaultCredentials {
     kind: Kind,
     source: CredentialsSource,
+    /// Hard-bound Compute Engine tokens for ALTS connections.
+    #[cfg(feature = "alts")]
+    alts_tokens: Option<ComputeEngineCredentials>,
+    #[cfg(feature = "alts")]
+    on_google_cloud: bool,
+}
+
+/// What the discovery found.
+struct Found {
+    kind: Kind,
+    source: CredentialsSource,
+    /// The metadata server, when the credentials come from it.
+    server: Option<MetadataServer>,
 }
 
 impl DefaultCredentials {
@@ -106,25 +119,37 @@ impl DefaultCredentials {
     /// gRPC C++'s channel `GoogleDefaultCredentials`: TLS with the default
     /// roots, carrying these call credentials.
     ///
-    /// That is what gRPC C++ uses for every target that isn't a grpclb or
-    /// xDS backend. C++ also picks ALTS for those backends on Google Cloud;
-    /// grpc-compio doesn't choose transport security per backend yet. To
-    /// secure a channel with ALTS yourself, use grpc-compio-alts's
-    /// handshaker and add these call credentials to the endpoint:
-    ///
-    /// ```ignore
-    /// use grpc_compio::client::Endpoint;
-    /// use grpc_compio_alts::AltsClient;
-    /// use grpc_compio_google::DefaultCredentials;
-    ///
-    /// let credentials = DefaultCredentials::new().await?;
-    /// let channel = Endpoint::from_static("http://backend.internal:50051")
-    ///     .handshaker_with(AltsClient::new)?
-    ///     .call_credentials(credentials)
-    ///     .connect_lazy();
-    /// ```
+    /// With the `alts` feature, on Google Cloud, connections to the backends
+    /// gRPC C++ secures with ALTS use ALTS instead: grpclb balancers and
+    /// their backends, and xDS clusters whose name doesn't start with
+    /// `google_cfe_` (the addresses marked
+    /// [`AltHandshake`](grpc_compio::client::lb::AltHandshake)). Every other
+    /// target uses TLS, as in C++.
     pub fn channel_credentials(&self) -> ChannelCredentials {
-        ChannelCredentials::tls(ClientTlsConfig::new()).call_credentials(self.clone())
+        let channel = ChannelCredentials::tls(ClientTlsConfig::new());
+        #[cfg(feature = "alts")]
+        let channel = if self.on_google_cloud {
+            channel.handshaker_for_marked(grpc_compio_alts::AltsClient::new)
+        } else {
+            channel
+        };
+        channel.call_credentials(self.clone())
+    }
+
+    /// The metadata for a call to `service_url` over a connection that is
+    /// ALTS when `alts` is set.
+    pub(crate) async fn header_for(
+        &self,
+        service_url: &str,
+        alts: bool,
+    ) -> Result<MetadataMap, Status> {
+        #[cfg(feature = "alts")]
+        if alts && let Some(tokens) = &self.alts_tokens {
+            return tokens.header(service_url).await;
+        }
+        #[cfg(not(feature = "alts"))]
+        let _ = alts;
+        self.header(service_url).await
     }
 
     pub(crate) async fn header(&self, service_url: &str) -> Result<MetadataMap, Status> {
@@ -139,7 +164,8 @@ impl DefaultCredentials {
 
 impl CallCredentials for DefaultCredentials {
     async fn metadata(&self, info: &RequestInfo<'_>) -> Result<MetadataMap, Status> {
-        self.header(info.service_url()).await
+        let alts = matches!(info.auth_type(), AuthType::Alts);
+        self.header_for(info.service_url(), alts).await
     }
 }
 
@@ -154,6 +180,11 @@ pub struct DefaultCredentialsBuilder {
     /// exchanged, in place of Google's endpoint.
     #[cfg(test)]
     token_uri: Option<Uri>,
+    #[cfg(feature = "alts")]
+    alts_call_credentials: bool,
+    /// In place of the check of the machine, for tests.
+    #[cfg(all(test, feature = "alts"))]
+    on_google_cloud: Option<bool>,
 }
 
 impl DefaultCredentialsBuilder {
@@ -185,6 +216,33 @@ impl DefaultCredentialsBuilder {
         self
     }
 
+    /// gRPC C++'s `GoogleDefaultCredentialsOptions::use_alts_call_credentials`:
+    /// when the credentials come from the metadata server, calls over ALTS
+    /// connections send a token bound to ALTS (`?transport=alts`) instead
+    /// of the normal one. Default `false`.
+    #[cfg(feature = "alts")]
+    pub fn alts_call_credentials(mut self, enabled: bool) -> Self {
+        self.alts_call_credentials = enabled;
+        self
+    }
+
+    /// Whether this machine is on Google Cloud.
+    #[cfg(feature = "alts")]
+    fn on_google_cloud(&self) -> bool {
+        #[cfg(test)]
+        if let Some(on) = self.on_google_cloud {
+            return on;
+        }
+        grpc_compio_alts::is_running_on_google_cloud()
+    }
+
+    /// In place of the check of the machine, for tests.
+    #[cfg(all(test, feature = "alts"))]
+    pub(crate) fn on_google_cloud_for_tests(mut self, on: bool) -> Self {
+        self.on_google_cloud = Some(on);
+        self
+    }
+
     /// Finds the credentials.
     ///
     /// # Errors
@@ -198,6 +256,31 @@ impl DefaultCredentialsBuilder {
         self,
         env: Env<'_>,
     ) -> Result<DefaultCredentials, CredentialsError> {
+        #[cfg(feature = "alts")]
+        let (alts_call_credentials, on_google_cloud) =
+            (self.alts_call_credentials, self.on_google_cloud());
+        let found = self.find(env).await?;
+        #[cfg(feature = "alts")]
+        let alts_tokens = match (&found.server, alts_call_credentials) {
+            (Some(server), true) => Some(ComputeEngineCredentials::alts_hard_bound(
+                server.clone(),
+                HttpClient::default(),
+            )),
+            _ => None,
+        };
+        #[cfg(not(feature = "alts"))]
+        let _ = found.server;
+        Ok(DefaultCredentials {
+            kind: found.kind,
+            source: found.source,
+            #[cfg(feature = "alts")]
+            alts_tokens,
+            #[cfg(feature = "alts")]
+            on_google_cloud,
+        })
+    }
+
+    async fn find(self, env: Env<'_>) -> Result<Found, CredentialsError> {
         #[cfg(test)]
         let token_uri = self.token_uri.clone();
         #[cfg(not(test))]
@@ -209,9 +292,10 @@ impl DefaultCredentialsBuilder {
         if let Some(path) = env_file {
             match from_file(&path, token_uri.as_ref()) {
                 Ok(kind) => {
-                    return Ok(DefaultCredentials {
+                    return Ok(Found {
                         kind,
                         source: CredentialsSource::EnvironmentFile(path),
+                        server: None,
                     });
                 }
                 Err(e) => {
@@ -224,9 +308,10 @@ impl DefaultCredentialsBuilder {
         if let Some(path) = well_known {
             match from_file(&path, token_uri.as_ref()) {
                 Ok(kind) => {
-                    return Ok(DefaultCredentials {
+                    return Ok(Found {
                         kind,
                         source: CredentialsSource::WellKnownFile(path),
+                        server: None,
                     });
                 }
                 // A missing well-known file is the usual case, not an error.
@@ -244,9 +329,10 @@ impl DefaultCredentialsBuilder {
         };
         let client = HttpClient::default();
         if on_gce(&client, &server).await {
-            return Ok(DefaultCredentials {
-                kind: Kind::ComputeEngine(ComputeEngineCredentials::with(server, client)),
+            return Ok(Found {
+                kind: Kind::ComputeEngine(ComputeEngineCredentials::with(server.clone(), client)),
                 source: CredentialsSource::MetadataServer,
+                server: Some(server),
             });
         }
         Err(first_error.unwrap_or(CredentialsError::NotFound))

@@ -1292,6 +1292,7 @@ dependencies = [
  "base64 0.23.1",
  "futures-channel",
  "grpc-compio",
+ "grpc-compio-alts",
  "http",
  "httparse",
  "percent-encoding",

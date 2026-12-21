@@ -1,6 +1,8 @@
 //! Unit tests. Token endpoints and metadata servers are fakes on
 //! `rt::TcpListener`; they.
 
+#[cfg(feature = "alts")]
+mod alts;
 mod aws;
 mod cache;
 mod credentials;

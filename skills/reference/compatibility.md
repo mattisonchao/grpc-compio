@@ -216,7 +216,7 @@ These change one implementation's API or build, so the C++/Go/Java/tonic columns
 | [L67](https://github.com/grpc/proposal/blob/master/L67-cpp-callback-api.md) | C++ callback-based asynchronous API | C++ | Proposed | N/A |
 | [L68](https://github.com/grpc/proposal/blob/master/L68-core-callback-api.md) | Core callback-based completion queue | C-core | Approved | N/A |
 | [L70](https://github.com/grpc/proposal/blob/master/L70-node-proto-loader-type-generator.md) | @grpc/proto-loader TypeScript Type Generator CLI Tool | Node.js | Final | N/A |
-| [L72](https://github.com/grpc/proposal/blob/master/L72-core-google_default_credentials-extension.md) | Allow Call Credentials to be Specified in `grpc_google_default_credentials_create` | C-core | Draft | Planned with Google credentials ([#76](https://github.com/mattisonchao/grpc-compio/issues/76)) |
+| [L72](https://github.com/grpc/proposal/blob/master/L72-core-google_default_credentials-extension.md) | Allow Call Credentials to be Specified in `grpc_google_default_credentials_create` | C-core | Draft | Not implemented: grpc-compio-google takes no call credentials of your own for ALTS connections; the hard-bound tokens of L126 are `alts_call_credentials` ([#134](https://github.com/mattisonchao/grpc-compio/issues/134)) |
 | [L73](https://github.com/grpc/proposal/blob/master/L73-java-binderchannel.md) | BinderChannel for native cross-process communication on Android | Java | Ready for implementation | N/A |
 | [L74](https://github.com/grpc/proposal/blob/master/L74-java-channel-creds.md) | Java: Channel and Server Credentials | Java | Implemented | N/A |
 | [L75](https://github.com/grpc/proposal/blob/master/L75-core-remove-grpc-channel-ping.md) | Remove grpc_channel_ping from Core Surface API | C-core | Final | N/A |
@@ -260,7 +260,7 @@ These change one implementation's API or build, so the C++/Go/Java/tonic columns
 | [L121](https://github.com/grpc/proposal/blob/master/L121-removing-core-cpp-public-hdrs) | Deprecating and removing the `grpc++_public_hdrs` target | C++ | Draft | N/A |
 | [L122](https://github.com/grpc/proposal/blob/master/L122-core-remove-gpr_atm_no_barrier_clamped_add.md) | Remove core function gpr_atm_no_barrier_clamped_add | C++ | Approved | N/A |
 | [L125](https://github.com/grpc/proposal/blob/master/L125-python-absl-logging-support.md) | Python Abseil Logging Support | Python | Ready for implementation | N/A |
-| [L126](https://github.com/grpc/proposal/blob/master/L126-core-add-alts-google-call-credentials.md) | C-core: Support ALTS Hard Bound Call Credentials in Google Default Credentials | C++ | In review | Planned with ALTS ([#89](https://github.com/mattisonchao/grpc-compio/issues/89)) |
+| [L126](https://github.com/grpc/proposal/blob/master/L126-core-add-alts-google-call-credentials.md) | C-core: Support ALTS Hard Bound Call Credentials in Google Default Credentials | C++ | In review | Implemented: `DefaultCredentialsBuilder::alts_call_credentials` (grpc-compio-google, `alts` feature, [#134](https://github.com/mattisonchao/grpc-compio/issues/134)): hard-bound Compute Engine tokens (`?transport=alts`) over ALTS connections |
 | [L127](https://github.com/grpc/proposal/blob/master/L127-cpp-spiffe-root-provider.md) | C++: SPIFFE Bundle Map support in Root Providers | C++ | Implemented | Planned for 0.9.0 ([#45](https://github.com/mattisonchao/grpc-compio/issues/45)) |
 
 ### Process gRFCs (P)
