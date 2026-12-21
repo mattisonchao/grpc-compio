@@ -41,6 +41,10 @@ pub mod resource;
 pub mod routing;
 pub mod server;
 pub mod session;
+// xDS for simulated tests: a control plane that changes mid-run.
+#[cfg(all(compio_sim, any(test, feature = "control-plane")))]
+#[doc(hidden)]
+pub mod sim;
 
 #[cfg(test)]
 mod authority_tests;

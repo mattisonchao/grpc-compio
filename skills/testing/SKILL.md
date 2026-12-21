@@ -221,6 +221,10 @@ Run it under partitions, crashes, latency or `fault::chaos`. The scenarios are `
 
 Let the servers' side of interrupted streams end (at their deadlines) before the test returns. A simulation torn down with streams still open drops their tasks after their connections, which trips a debug assertion in h2.
 
+#### Endpoints that change mid-run
+
+- **`rt::sim::Endpoints`** is a fake resolver. Its channels follow the endpoints as the test changes them: `set`, `add`, `remove`, `reweight` (read by `ring_hash`), and `fail`, which keeps the last good resolution. `endpoints.channel(service_config_json)` builds a channel with that load-balancing policy.
+- **`grpc_compio_xds::sim::ControlPlane`** is an xDS management server on a simulated node of its own. It needs grpc-compio-xds's `control-plane` feature. Change the scenario mid-run with `service`, `lb_policy`, `set_endpoints` (`Locality::new(zone).weight(w).priority(p).endpoint(node)`), `reweight`, `drain_locality` and `remove_endpoint`; every client follows. `plane.channel("svc")` is a channel to `xds:///svc`. `plane.node()` crashes or restarts it, and clients keep their config while it is down.
 
 #### Linearizability of RPC histories
 

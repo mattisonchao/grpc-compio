@@ -347,6 +347,18 @@ impl From<Node> for Machine {
     }
 }
 
+impl From<&Node> for SocketAddr {
+    fn from(node: &Node) -> Self {
+        node.addr()
+    }
+}
+
+impl From<Node> for SocketAddr {
+    fn from(node: Node) -> Self {
+        node.addr()
+    }
+}
+
 /// What a [`Cluster`](super::Cluster)'s factory knows about the node it
 /// builds a router for. The factory runs at every boot of the node, once
 /// per core.

@@ -9,6 +9,7 @@
 
 mod certs;
 mod cluster;
+mod endpoints;
 mod example_kv;
 mod fault;
 mod history;
@@ -16,4 +17,5 @@ mod placements;
 mod sites;
 mod stress;
 mod timing;
+mod xds;
 mod xds_nack;

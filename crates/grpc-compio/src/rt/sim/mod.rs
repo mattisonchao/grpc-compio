@@ -59,6 +59,8 @@ mod client;
 #[cfg(all(feature = "client", feature = "server"))]
 mod cluster;
 #[cfg(all(feature = "client", feature = "server"))]
+mod endpoints;
+#[cfg(all(feature = "client", feature = "server"))]
 mod node;
 #[cfg(all(feature = "client", feature = "server"))]
 mod serving;
@@ -80,6 +82,8 @@ pub mod timing;
 pub use self::client::Client;
 #[cfg(all(feature = "client", feature = "server"))]
 pub use self::cluster::{Cluster, ClusterBuilder, ClusterError};
+#[cfg(all(feature = "client", feature = "server"))]
+pub use self::endpoints::{Endpoints, EndpointsResolver};
 #[cfg(all(feature = "client", feature = "server"))]
 pub use self::node::{Node, NodeCx};
 #[cfg(all(feature = "client", feature = "server"))]
