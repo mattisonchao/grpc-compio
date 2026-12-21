@@ -18,6 +18,7 @@ http.workspace = true
 grpc-compio-xds = { workspace = true, features = ["control-plane"] }
 prost.workspace = true
 rcgen.workspace = true
+rustls.workspace = true
 
 [[test]]
 name = "scenarios"

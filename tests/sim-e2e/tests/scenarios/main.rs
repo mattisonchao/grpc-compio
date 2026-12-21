@@ -16,6 +16,7 @@ mod fault;
 mod history;
 mod placements;
 mod sites;
+mod steering;
 mod stress;
 mod timing;
 mod xds;
