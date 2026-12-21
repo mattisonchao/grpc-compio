@@ -508,3 +508,6 @@ impl ConnState {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod closed_tests;

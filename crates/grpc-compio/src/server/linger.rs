@@ -97,3 +97,6 @@ pub(crate) async fn close<I: AsyncRead + AsyncWrite + Unpin>(io: Shared<I>) {
     })
     .await;
 }
+
+#[cfg(test)]
+mod tests;

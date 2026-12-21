@@ -19,6 +19,8 @@ mod decode_errors;
 mod gate;
 mod handler_panic;
 mod host_services;
+#[cfg(feature = "http1")]
+mod http1_dispatch;
 mod interceptor;
 mod layers;
 mod observer;

@@ -258,3 +258,6 @@ impl CoreState {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod default_tests;
