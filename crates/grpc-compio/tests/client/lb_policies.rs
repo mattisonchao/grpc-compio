@@ -601,3 +601,50 @@ fn weighted_round_robin_records_its_scheduler_updates() {
         stop(channel, servers).await;
     });
 }
+
+/// Endpoint 1 takes TCP connections but never speaks HTTP/2, so a dial
+/// there stays in flight; endpoint 2 answers. Once pick_first selects 2
+/// (after its connection attempt delay), it stops the dial to 1 (gRFC A61,
+/// as gRPC C++): that socket closes at once, not at the connect timeout
+/// (#157).
+#[test]
+fn pick_first_stops_the_other_attempts_once_one_connects() {
+    use tokio::io::AsyncReadExt;
+    rt::test(|| async {
+        let mute = rt::TcpListener::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let mute_addr = mute.local_addr().unwrap();
+        let closed: Rc<Cell<Option<std::time::Instant>>> = Rc::default();
+        let held = rt::spawn({
+            let closed = closed.clone();
+            async move {
+                let (mut stream, _) = mute.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                // The client's preface and SETTINGS, then its close.
+                while stream.read(&mut buf).await.is_ok_and(|n| n > 0) {}
+                closed.set(Some(rt::now()));
+            }
+        });
+        let live = backend_with(2, Behaviour::default()).await;
+        let channel = channel_recording(
+            &[mute_addr, live.addr],
+            r#"[{"pick_first": {}}]"#,
+            &Arc::new(TestRecorder::default()),
+        );
+        let c = Client::new(channel.clone());
+        assert_eq!(who(&c).await.unwrap(), 2);
+        let selected = rt::now();
+        rt::timeout(Duration::from_secs(5), held)
+            .await
+            .expect("the dial to the mute endpoint still runs")
+            .unwrap();
+        let after = closed.get().unwrap() - selected;
+        assert!(
+            after < Duration::from_secs(2),
+            "closed {after:?} after the selection"
+        );
+        channel.close();
+        live.shutdown().await;
+    });
+}

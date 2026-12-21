@@ -209,3 +209,19 @@ fn drain_while_backing_off_stays_idle() {
     assert_eq!(h.ev(Event::Drain), ["state idle"]);
     assert_eq!(h.timeout(), None);
 }
+
+#[test]
+fn stop_connecting_gives_up_the_dial_and_goes_idle() {
+    // The policy chose another endpoint (#157): the dial stops, and a
+    // later connect dials again.
+    let mut h = H::new(config());
+    h.ev(Event::Connect);
+    assert_eq!(h.ev(Event::StopConnecting), ["cancel 1", "state idle"]);
+    assert_eq!(h.timeout(), None);
+    assert!(h.ev(Event::StopConnecting).is_empty(), "nothing to stop");
+    assert_eq!(h.ev(Event::Connect), ["dial 2", "state connecting"]);
+    // A connection that is up stays.
+    assert_eq!(h.done(2), ["publish", "state ready"]);
+    assert!(h.ev(Event::StopConnecting).is_empty());
+    assert_eq!(h.usable(), [2]);
+}

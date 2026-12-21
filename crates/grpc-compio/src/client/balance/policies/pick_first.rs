@@ -115,6 +115,14 @@ impl PickFirst {
         self.pass = None;
         self.failing = false;
         self.failures = 0;
+        // The other endpoints' attempts in flight stop (gRFC A61), as gRPC
+        // C++'s pick_first drops its other subchannels once one is selected
+        // (pick_first.cc:775).
+        for t in &self.endpoints.list {
+            if t.endpoint.id != id && matches!(t.raw, SubchannelState::Connecting) {
+                out.cancel(t.endpoint.id);
+            }
+        }
         out.publish(SubchannelState::Ready, Rc::new(Selected([id])));
     }
 

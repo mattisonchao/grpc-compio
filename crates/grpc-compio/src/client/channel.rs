@@ -1529,6 +1529,11 @@ async fn run(
                             handle.commands.push(SubCommand::Connect);
                         } // coverage: unreachable (the policy names only subchannels the channel created and hasn't removed)
                     }
+                    Action::StopConnecting { id } => {
+                        if let Some((handle, _)) = subchannels.get(&id) {
+                            handle.commands.push(SubCommand::StopConnecting);
+                        } // coverage: unreachable (the policy names only subchannels the channel created and hasn't removed)
+                    }
                     Action::ReorderSubchannel { id, addresses } => {
                         if let Some((handle, _)) = subchannels.get(&id) {
                             handle.commands.push(SubCommand::Reorder(addresses));

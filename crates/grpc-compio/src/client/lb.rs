@@ -33,6 +33,9 @@
 //!
 //! - **connect requests** ([`Output::connect`]): start connecting the
 //!   subchannel of an endpoint, if it is idle;
+//! - **cancel requests** ([`Output::cancel`]): stop an endpoint's
+//!   connection attempt in flight, as pick_first does for the others once one
+//!   connects;
 //! - a new **picker snapshot** with the policy's connectivity state
 //!   ([`Output::publish`]), which the channel publishes for calls;
 //! - a **re-resolution request** ([`Output::request_resolution`]).

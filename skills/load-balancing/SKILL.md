@@ -84,7 +84,7 @@ sequenceDiagram
     Note over Ch: each call: picker.pick(args)
 ```
 
-- **`LoadBalancer`**: `update`, `endpoint_state` and `exit_idle`; optionally `load_report`, `timer` and `poll_timeout`. Answers: `out.connect(id)`, `out.publish(state, picker)`, `out.request_resolution()`.
+- **`LoadBalancer`**: `update`, `endpoint_state` and `exit_idle`; optionally `load_report`, `timer` and `poll_timeout`. Answers: `out.connect(id)`, `out.cancel(id)` (stop an attempt in flight), `out.publish(state, picker)`, `out.request_resolution()`. `Output` is `#[non_exhaustive]`: make one with `Output::default()`.
 - **`EndpointPicker`**: `pick(&PickArgs) -> PickResult`: `Ready(Picked)`, `Queue`, `Connect(id)`, `ExitIdle` or `Fail(status)`. `PickArgs` has the method, metadata and request extensions. `Picked::with_metadata(map)` adds headers to the call.
 - **`PolicyBuilder` and `LbConfig`**: the builder names the policy and parses its JSON (report bad fields with `errors.add(..)`); the config builds the policy from a `BuildContext`. Work the policy runs on its own (a lookup) calls `ctx.waker().wake()` when done, and the channel runs the policy's timer.
 - **Children**: `ChildManager` runs children by endpoint path, `GracefulSwitch` swaps a child's policy, and `EndpointShardingConfig` and `LazyConfig` build a child per endpoint, or a child that connects on the first call.

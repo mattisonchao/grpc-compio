@@ -33,6 +33,9 @@ use crate::{Status, rt};
 /// What others ask a subchannel to do.
 pub(crate) enum Command {
     Connect,
+    /// Give up the dial in progress, if any: the policy no longer needs
+    /// this subchannel to connect (#157).
+    StopConnecting,
     /// A call found every connection at its stream limit.
     StreamWanted,
     /// Close every connection now, failing their calls with this status.
@@ -353,6 +356,7 @@ pub(crate) async fn run(id: SubchannelId, handle: Rc<SubchannelHandle>, report: 
                         continue;
                     }
                     Command::Connect => Event::Connect,
+                    Command::StopConnecting => Event::StopConnecting,
                     Command::StreamWanted => Event::StreamWanted,
                     Command::CloseAll(status) => Event::CloseAll { status },
                     Command::Drain => {

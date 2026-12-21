@@ -78,6 +78,7 @@ pub(super) struct Harness {
     pub(super) start: Instant,
     pub(super) now: Instant,
     connects: Vec<EndpointId>,
+    cancels: Vec<EndpointId>,
     state: Option<PickerUpdate>,
     resolutions: usize,
     metadata: MetadataMap,
@@ -99,6 +100,7 @@ impl Harness {
             start: now,
             now,
             connects: Vec::new(),
+            cancels: Vec::new(),
             state: None,
             resolutions: 0,
             metadata: MetadataMap::new(),
@@ -107,6 +109,7 @@ impl Harness {
 
     fn drain(&mut self, mut out: Output) {
         self.connects.append(&mut out.connect);
+        self.cancels.append(&mut out.cancel);
         if let Some(state) = out.state.take() {
             self.state = Some(state);
         }
@@ -183,6 +186,11 @@ impl Harness {
     /// The connect requests since the last call.
     pub(super) fn connects(&mut self) -> Vec<EndpointId> {
         std::mem::take(&mut self.connects)
+    }
+
+    /// The endpoints asked to stop connecting since the last call.
+    pub(super) fn cancels(&mut self) -> Vec<EndpointId> {
+        std::mem::take(&mut self.cancels)
     }
 
     /// The re-resolution requests since the last call.

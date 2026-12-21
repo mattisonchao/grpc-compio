@@ -64,10 +64,16 @@ impl Update {
 }
 
 /// What a policy asks of its driver.
+///
+/// Make one with [`Output::default`]: fields may be added.
 #[derive(Default)]
+#[non_exhaustive]
 pub struct Output {
     /// Endpoints to connect, if idle, in order.
     pub connect: Vec<EndpointId>,
+    /// Endpoints whose connection attempts in flight to stop: see
+    /// [`cancel`](Self::cancel).
+    pub cancel: Vec<EndpointId>,
     /// The state and picker to publish; a later one replaces an earlier.
     pub state: Option<PickerUpdate>,
     /// Ask the resolver to look again.
@@ -81,6 +87,15 @@ impl Output {
     /// Asks to connect endpoint `id`, if it is idle.
     pub fn connect(&mut self, id: EndpointId) {
         self.connect.push(id);
+    }
+
+    /// Asks to stop endpoint `id`'s connection attempt in flight, if it has
+    /// one: the endpoint goes back to idle (or keeps a connection that is
+    /// already up). For a policy that no longer needs it, as gRPC C++'s
+    /// pick_first lets go of the endpoints it didn't select once one
+    /// connects (gRFC A61). A later [`connect`](Self::connect) dials again.
+    pub fn cancel(&mut self, id: EndpointId) {
+        self.cancel.push(id);
     }
 
     /// Publishes `state`, with the picker calls use in it.
@@ -116,11 +131,12 @@ impl Output {
         self.own_endpoints = Some(endpoints);
     }
 
-    /// Moves a child's connect requests into `self`, and its resolution
+    /// Moves a child's connect and cancel requests into `self`, and its resolution
     /// request too unless `ignore_resolution`. Returns the child's new
     /// state, if it published one.
     pub fn absorb(&mut self, child: &mut Output, ignore_resolution: bool) -> Option<PickerUpdate> {
         self.connect.append(&mut child.connect);
+        self.cancel.append(&mut child.cancel);
         if std::mem::take(&mut child.request_resolution) && !ignore_resolution {
             self.request_resolution = true;
         }

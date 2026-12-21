@@ -34,6 +34,7 @@ fn show(action: &Action) -> String {
             Target::Endpoint(i) => format!("create {id} endpoint {i}"),
         },
         Action::ConnectSubchannel { id } => format!("connect {id}"),
+        Action::StopConnecting { id } => format!("stop connecting {id}"),
         Action::ReorderSubchannel { id, addresses } => {
             format!("reorder {id} {}", addresses[0].ip())
         }

@@ -6,6 +6,8 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
 
 ### Upgrading
 
+- **Custom load-balancing policies** (#157): `lb::Output` is `#[non_exhaustive]`: make one with `Output::default()` (as before) instead of a struct literal. Its new `cancel` field and `Output::cancel(id)` stop an endpoint's connection attempt in flight; `Output::absorb` moves a child's cancels too. pick_first now uses it: once one endpoint connects, the others' attempts stop (gRFC A61), as gRPC C++ does.
+
 - **channelz** (#201): the deprecated `channelz::TRACE_EVENTS` is gone. Traces are capped by memory; see `channelz::DEFAULT_MAX_TRACE_EVENT_MEMORY_PER_NODE`.
 
 - **Per-core serving** (#197): a `PerCore` builder replaces the per-core functions, which are removed, and adds CPU placement (`PerCore::new(n).cpu_placement(CpuPlacement::Spread)`; unpinned by default). Zero cores are now `Error::Config` instead of a panic.

@@ -712,13 +712,15 @@ pub fn grpc_compio::client::lb::Locality::eq(&self, &Self) -> bool
 impl core::fmt::Debug for grpc_compio::client::lb::Locality
 pub fn grpc_compio::client::lb::Locality::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for grpc_compio::client::lb::Locality
-pub struct grpc_compio::client::lb::Output
+#[non_exhaustive] pub struct grpc_compio::client::lb::Output
+pub grpc_compio::client::lb::Output::cancel: alloc::vec::Vec<grpc_compio::client::lb::EndpointId>
 pub grpc_compio::client::lb::Output::connect: alloc::vec::Vec<grpc_compio::client::lb::EndpointId>
 pub grpc_compio::client::lb::Output::own_endpoints: core::option::Option<alloc::vec::Vec<grpc_compio::client::resolver::ResolvedEndpoint>>
 pub grpc_compio::client::lb::Output::request_resolution: bool
 pub grpc_compio::client::lb::Output::state: core::option::Option<grpc_compio::client::lb::PickerUpdate>
 impl grpc_compio::client::lb::Output
 pub fn grpc_compio::client::lb::Output::absorb(&mut self, &mut grpc_compio::client::lb::Output, bool) -> core::option::Option<grpc_compio::client::lb::PickerUpdate>
+pub fn grpc_compio::client::lb::Output::cancel(&mut self, grpc_compio::client::lb::EndpointId)
 pub fn grpc_compio::client::lb::Output::connect(&mut self, grpc_compio::client::lb::EndpointId)
 pub fn grpc_compio::client::lb::Output::own_endpoints(&mut self, alloc::vec::Vec<grpc_compio::client::resolver::ResolvedEndpoint>)
 pub fn grpc_compio::client::lb::Output::publish(&mut self, grpc_compio::client::lb::SubchannelState, alloc::rcs::rc::Rc<dyn grpc_compio::client::lb::EndpointPicker>)

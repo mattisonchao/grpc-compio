@@ -63,6 +63,11 @@ pub(crate) struct SubchannelConfig {
 pub(crate) enum Event {
     /// Leave idle: dial if nothing is up or being dialed.
     Connect,
+    /// Give up dials in progress; connections that are up stay. The
+    /// policy chose another endpoint, as gRPC C++'s pick_first lets go of
+    /// the subchannels it didn't select (pick_first.cc:775), whose
+    /// connectors are dropped with them (subchannel.cc:1210-1226) (#157).
+    StopConnecting,
     /// A call found every connection at its stream limit.
     StreamWanted,
     /// A dial ended: the connection is up (HTTP/2 handshake done), or failed.
@@ -443,6 +448,7 @@ impl Subchannel {
     pub(crate) fn handle(&mut self, event: Event, now: Instant, out: &mut Vec<Action>) {
         match event {
             Event::Connect => self.connect(now, out),
+            Event::StopConnecting => self.stop_connecting(out),
             Event::StreamWanted => self.stream_wanted(now, out),
             Event::DialDone { conn, result } => match result {
                 Ok(()) => self.dial_succeeded(conn, now, out),
@@ -540,6 +546,16 @@ impl Subchannel {
         if !self.live() && !self.in_backoff(now) {
             self.dial(now, out);
         }
+    }
+
+    fn stop_connecting(&mut self, out: &mut Vec<Action>) {
+        self.conns.retain(|conn| match conn.phase {
+            Phase::Dialing { .. } => {
+                out.push(Action::CancelDial { conn: conn.id });
+                false
+            }
+            Phase::Up(_) => true,
+        });
     }
 
     /// A connection is up and takes calls, or one is being dialed. A

@@ -56,6 +56,31 @@ fn the_next_endpoint_starts_after_the_connection_attempt_delay() {
 }
 
 #[test]
+fn the_first_to_connect_stops_the_other_attempts() {
+    // gRFC A61, as gRPC C++: once one endpoint connects, the attempts still
+    // in flight stop; endpoints not being dialed are left alone.
+    let mut h = Harness::new(PF);
+    h.update(endpoints([1, 2, 3, 4])).unwrap();
+    assert_eq!(h.connects(), [1]);
+    h.set(1, SubchannelState::Connecting);
+    h.advance(ms(250));
+    assert_eq!(h.connects(), [2]);
+    h.set(2, SubchannelState::Connecting);
+    h.advance(ms(250));
+    assert_eq!(h.connects(), [3]);
+    h.set(3, SubchannelState::Connecting);
+    assert!(h.cancels().is_empty());
+    h.set(2, SubchannelState::Ready);
+    assert_eq!(h.picked(), 2);
+    assert_eq!(h.cancels(), [1, 3], "4 was never dialed");
+    // They go back to idle; the selection holds.
+    h.set(1, SubchannelState::Idle);
+    h.set(3, SubchannelState::Idle);
+    assert_eq!(h.picked(), 2);
+    assert!(h.connects().is_empty() && h.cancels().is_empty());
+}
+
+#[test]
 fn the_attempt_delay_comes_from_the_context() {
     let ctx = BuildContext::detached(1).with_attempt_delay(ms(1000));
     let mut h = Harness::with_context(PF, &ctx);

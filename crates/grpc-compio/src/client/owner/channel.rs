@@ -102,6 +102,9 @@ pub(crate) enum Action {
     },
     /// Start connecting a subchannel.
     ConnectSubchannel { id: SubchannelId },
+    /// Stop a subchannel's connection attempt in flight: the policy no
+    /// longer needs it (#157).
+    StopConnecting { id: SubchannelId },
     /// The endpoint's addresses came in a new order: the subchannel's
     /// later dials try them in this one.
     ReorderSubchannel {
@@ -737,6 +740,11 @@ impl ChannelOwner {
             if self.subchannels.contains_key(&id) {
                 out.push(Action::ConnectSubchannel { id });
             } // coverage: unreachable (a connected id is always in the map)
+        }
+        for id in self.out.cancel.drain(..) {
+            if self.subchannels.contains_key(&id) {
+                out.push(Action::StopConnecting { id });
+            } // coverage: unreachable (a policy names only the endpoints it was given)
         }
         if std::mem::take(&mut self.out.request_resolution) {
             out.push(Action::RequestResolution);
