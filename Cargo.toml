@@ -3,7 +3,7 @@ resolver = "3"
 members = ["benches", "crates/grpc-compio", "crates/grpc-compio-build", "crates/grpc-compio-channelz", "crates/grpc-compio-health", "crates/grpc-compio-logging", "crates/grpc-compio-orca", "crates/grpc-compio-otel", "crates/grpc-compio-reflection", "interop/compio", "skills/client-metrics", "skills/core-routing", "skills/interceptors-and-observers", "skills/migrating-from-tonic", "skills/getting-started", "skills/load-balancing", "skills/streaming", "skills/transports", "tests/codegen", "tests/e2e", "interop/xds", "crates/grpc-compio-fault", "crates/grpc-compio-rls", "crates/grpc-compio-xds", "crates/grpc-compio-grpclb", "crates/grpc-compio-types", "crates/grpc-compio-web", "interop/grpc-web", "crates/grpc-compio-google", "tests/sim-e2e", "crates/grpc-compio-alts", "xtask"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -17,21 +17,21 @@ categories = ["network-programming", "asynchronous"]
 
 # The workspace's own crates. grpc-compio and its companions have no
 # default features here: each member names the ones it needs.
-grpc-compio = { version = "0.9.0", path = "crates/grpc-compio", default-features = false }
-grpc-compio-alts = { version = "0.9.0", path = "crates/grpc-compio-alts" }
-grpc-compio-build = { version = "0.9.0", path = "crates/grpc-compio-build" }
-grpc-compio-channelz = { version = "0.9.0", path = "crates/grpc-compio-channelz" }
-grpc-compio-fault = { version = "0.9.0", path = "crates/grpc-compio-fault" }
-grpc-compio-google = { version = "0.9.0", path = "crates/grpc-compio-google" }
-grpc-compio-grpclb = { version = "0.9.0", path = "crates/grpc-compio-grpclb" }
-grpc-compio-health = { version = "0.9.0", path = "crates/grpc-compio-health", default-features = false }
-grpc-compio-orca = { version = "0.9.0", path = "crates/grpc-compio-orca" }
-grpc-compio-otel = { version = "0.9.0", path = "crates/grpc-compio-otel" }
-grpc-compio-reflection = { version = "0.9.0", path = "crates/grpc-compio-reflection", default-features = false }
-grpc-compio-rls = { version = "0.9.0", path = "crates/grpc-compio-rls" }
-grpc-compio-types = { version = "0.9.0", path = "crates/grpc-compio-types" }
-grpc-compio-web = { version = "0.9.0", path = "crates/grpc-compio-web" }
-grpc-compio-xds = { version = "0.9.0", path = "crates/grpc-compio-xds" }
+grpc-compio = { version = "0.10.0", path = "crates/grpc-compio", default-features = false }
+grpc-compio-alts = { version = "0.10.0", path = "crates/grpc-compio-alts" }
+grpc-compio-build = { version = "0.10.0", path = "crates/grpc-compio-build" }
+grpc-compio-channelz = { version = "0.10.0", path = "crates/grpc-compio-channelz" }
+grpc-compio-fault = { version = "0.10.0", path = "crates/grpc-compio-fault" }
+grpc-compio-google = { version = "0.10.0", path = "crates/grpc-compio-google" }
+grpc-compio-grpclb = { version = "0.10.0", path = "crates/grpc-compio-grpclb" }
+grpc-compio-health = { version = "0.10.0", path = "crates/grpc-compio-health", default-features = false }
+grpc-compio-orca = { version = "0.10.0", path = "crates/grpc-compio-orca" }
+grpc-compio-otel = { version = "0.10.0", path = "crates/grpc-compio-otel" }
+grpc-compio-reflection = { version = "0.10.0", path = "crates/grpc-compio-reflection", default-features = false }
+grpc-compio-rls = { version = "0.10.0", path = "crates/grpc-compio-rls" }
+grpc-compio-types = { version = "0.10.0", path = "crates/grpc-compio-types" }
+grpc-compio-web = { version = "0.10.0", path = "crates/grpc-compio-web" }
+grpc-compio-xds = { version = "0.10.0", path = "crates/grpc-compio-xds" }
 
 base64 = "0.23"
 bytes = "1"

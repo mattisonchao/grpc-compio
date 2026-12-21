@@ -201,7 +201,7 @@ let tls = ServerTlsConfig::new().identity(identity).spiffe_bundle_map(map);
 `tls` uses rustls's ring provider. The `tls-aws-lc` feature (tonic's name) switches every config grpc-compio builds to rustls's aws-lc-rs provider instead:
 
 ```toml
-grpc-compio = { version = "0.9", features = ["tls-aws-lc"] }
+grpc-compio = { version = "0.10", features = ["tls-aws-lc"] }
 ```
 
 - **Post-quantum key exchange (gRFC A120).** aws-lc-rs offers the hybrid X25519MLKEM768 first, so two `tls-aws-lc` peers (or a peer like gRPC C++ on BoringSSL) negotiate it with no settings. ring has no post-quantum group; a ring peer and an aws-lc-rs peer settle on a classical group.
