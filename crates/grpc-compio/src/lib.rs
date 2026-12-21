@@ -113,7 +113,7 @@
 // - `transport::http3::reuseport` (Linux, `http3`): `setsockopt` with a
 //   pointer, to attach the `SO_REUSEPORT` steering program, an option neither
 //   std nor socket2 has.
-// - `rt::tcp_info` (Linux, not compio-sim): `getsockopt(TCP_INFO)` into a
+// - `rt::tcp_info` (Linux, compio-sim too): `getsockopt(TCP_INFO)` into a
 //   `repr(C)` struct, for gRFC A80's TCP metrics; neither std, socket2,
 //   rustix nor libc's struct has the fields A80 reads.
 #[allow(unsafe_code)]

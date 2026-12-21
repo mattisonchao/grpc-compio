@@ -9,11 +9,11 @@
 //! all is sampled only when it closes. Counters record what changed since
 //! the last sample.
 
-#[cfg(all(target_os = "linux", not(compio_sim)))]
+#[cfg(target_os = "linux")]
 use std::cell::Cell;
 use std::net::SocketAddr;
 use std::rc::Rc;
-#[cfg(all(target_os = "linux", not(compio_sim)))]
+#[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
 use crate::metrics::{
@@ -23,7 +23,7 @@ use crate::metrics::{
 use crate::rt::{self, Socket, TcpObserver};
 
 /// How often `TCP_INFO` is sampled, on average (gRFC A80's default).
-#[cfg(all(target_os = "linux", not(compio_sim)))]
+#[cfg(target_os = "linux")]
 const RECORD_INTERVAL: Duration = Duration::from_secs(300);
 
 /// Records the gRFC A80 metrics of `stream` into `scope`, a scope without
@@ -46,7 +46,7 @@ struct TcpTelemetry {
     /// `network.local.address`, `.local.port`, `.peer.address`,
     /// `.peer.port`.
     network: [String; 4],
-    #[cfg(all(target_os = "linux", not(compio_sim)))]
+    #[cfg(target_os = "linux")]
     sampling: Sampling,
 }
 
@@ -60,7 +60,7 @@ impl TcpTelemetry {
                 peer.ip().to_string(),
                 peer.port().to_string(),
             ],
-            #[cfg(all(target_os = "linux", not(compio_sim)))]
+            #[cfg(target_os = "linux")]
             sampling: Sampling::new(),
         }
     }
@@ -72,12 +72,9 @@ impl TcpTelemetry {
 
     /// Samples `TCP_INFO` if its time has come (or `last`, as the socket
     /// closes).
-    #[cfg_attr(
-        not(all(target_os = "linux", not(compio_sim))),
-        allow(unused_variables)
-    )]
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     fn maybe_sample(&self, socket: Socket<'_>, last: bool) {
-        #[cfg(all(target_os = "linux", not(compio_sim)))]
+        #[cfg(target_os = "linux")]
         {
             let now = rt::now();
             if last || now >= self.sampling.next.get() {
@@ -117,20 +114,20 @@ impl TcpObserver for TcpTelemetry {
 }
 
 /// A duration of `low` to `high` times [`RECORD_INTERVAL`], at random.
-#[cfg(all(target_os = "linux", not(compio_sim)))]
+#[cfg(target_os = "linux")]
 fn jittered(low: f64, high: f64) -> Duration {
     let unit = rt::random_u64() as f64 / u64::MAX as f64;
     RECORD_INTERVAL.mul_f64(low + (high - low) * unit)
 }
 
 /// When `TCP_INFO` is sampled next, and what the last sample said.
-#[cfg(all(target_os = "linux", not(compio_sim)))]
+#[cfg(target_os = "linux")]
 struct Sampling {
     next: Cell<Instant>,
     last: Cell<Option<crate::rt::tcp_info::TcpInfo>>,
 }
 
-#[cfg(all(target_os = "linux", not(compio_sim)))]
+#[cfg(target_os = "linux")]
 impl Sampling {
     fn new() -> Self {
         Sampling {

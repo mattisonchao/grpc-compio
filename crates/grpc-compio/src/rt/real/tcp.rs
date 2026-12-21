@@ -134,7 +134,7 @@ pub(crate) struct Socket<'a>(#[allow(dead_code)] &'a compio::net::TcpStream);
 
 impl Socket<'_> {
     /// The kernel's `TCP_INFO` for the connection: Linux only.
-    #[cfg(all(target_os = "linux", not(compio_sim)))]
+    #[cfg(target_os = "linux")]
     pub(crate) fn tcp_info(self) -> io::Result<crate::rt::tcp_info::TcpInfo> {
         use std::os::fd::AsFd;
         crate::rt::tcp_info::tcp_info(self.0.as_fd())

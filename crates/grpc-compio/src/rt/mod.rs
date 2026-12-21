@@ -93,7 +93,7 @@ mod real_tests;
 #[cfg(unix)]
 mod real_unix;
 // The only `unsafe` in `rt`: reading `TCP_INFO` (see lib.rs).
-#[cfg(all(target_os = "linux", not(compio_sim)))]
+#[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
 pub(crate) mod tcp_info;
 mod zerocopy;
