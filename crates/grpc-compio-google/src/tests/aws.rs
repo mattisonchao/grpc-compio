@@ -194,11 +194,8 @@ fn aws_failures() {
         let sts = FakeServer::json(200, TOKEN).await;
         let ec2_v2 = ec2(true, KEYS).await;
         // Without IMDSv2 against a server that needs it.
-        assert!(
-            failure(&creds(aws_config(&ec2_v2, &sts, false), &[]))
-                .await
-                .contains("401")
-        );
+        let error = failure(&creds(aws_config(&ec2_v2, &sts, false), &[])).await;
+        assert!(error.contains("401"), "{error}");
         for (keys, message) in [
             ("nope", "invalid AWS signing keys"),
             ("[]", "invalid AWS signing keys"),
@@ -207,12 +204,8 @@ fn aws_failures() {
             (r#"{"AccessKeyId":"a","SecretAccessKey":"s"}"#, "Token"),
         ] {
             let ec2 = ec2(false, keys).await;
-            assert!(
-                failure(&creds(aws_config(&ec2, &sts, false), &[]))
-                    .await
-                    .contains(message),
-                "{keys}"
-            );
+            let error = failure(&creds(aws_config(&ec2, &sts, false), &[])).await;
+            assert!(error.contains(message), "{keys}: {error}");
         }
         let ec2 = ec2(false, KEYS).await;
         let mut no_url = aws_config(&ec2, &sts, false);
@@ -220,32 +213,26 @@ fn aws_failures() {
             .as_object_mut()
             .unwrap()
             .remove("url");
-        assert!(
-            failure(&creds(no_url, &[("AWS_REGION", "r")]))
-                .await
-                .contains("missing role name")
-        );
+        let error = failure(&creds(no_url, &[("AWS_REGION", "r")])).await;
+        assert!(error.contains("missing role name"), "{error}");
         let mut bad = aws_config(&ec2, &sts, false);
         bad["credential_source"]["region_url"] = json!("http://bad host/");
-        assert!(
-            failure(&creds(bad, &[]))
-                .await
-                .contains("invalid region_url")
-        );
+        let error = failure(&creds(bad, &[])).await;
+        assert!(error.contains("invalid region_url"), "{error}");
         let mut bad = aws_config(&ec2, &sts, true);
         bad["credential_source"]["imdsv2_session_token_url"] = json!("http://bad host/");
+        let error = failure(&creds(bad, &[])).await;
         assert!(
-            failure(&creds(bad, &[]))
-                .await
-                .contains("invalid imdsv2_session_token_url")
+            error.contains("invalid imdsv2_session_token_url"),
+            "{error}"
         );
         let mut bad = aws_config(&ec2, &sts, false);
         bad["credential_source"]["regional_cred_verification_url"] =
             json!("https://bad host/{region}");
+        let error = failure(&creds(bad, &[])).await;
         assert!(
-            failure(&creds(bad, &[]))
-                .await
-                .contains("invalid regional_cred_verification_url")
+            error.contains("invalid regional_cred_verification_url"),
+            "{error}"
         );
         let binary = FakeServer::start(|_| {
             Some(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n\xff".to_vec())
@@ -253,15 +240,13 @@ fn aws_failures() {
         .await;
         let mut bad = aws_config(&ec2, &sts, false);
         bad["credential_source"]["region_url"] = json!(binary.uri().to_string());
-        assert!(failure(&creds(bad, &[])).await.contains("not UTF-8"));
+        let error = failure(&creds(bad, &[])).await;
+        assert!(error.contains("not UTF-8"), "{error}");
         // A metadata server that isn't there.
         let closed = closed_uri().await;
         let mut gone = aws_config(&ec2, &sts, true);
         gone["credential_source"]["imdsv2_session_token_url"] = json!(closed.to_string());
-        assert!(
-            failure(&creds(gone, &[]))
-                .await
-                .contains("AWS session token")
-        );
+        let error = failure(&creds(gone, &[])).await;
+        assert!(error.contains("AWS session token"), "{error}");
     });
 }
