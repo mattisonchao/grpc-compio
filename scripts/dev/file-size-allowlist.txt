@@ -5,10 +5,6 @@
 #   lines <ceiling> <path>      a file over 500 lines (800 for a test file)
 #   inline-tests - <path>       a file that still holds an inline test module
 
-lines 982 crates/grpc-compio-channelz/tests/channelz.rs
-lines 823 crates/grpc-compio-reflection/tests/server.rs
-lines 611 crates/grpc-compio-rls/src/policy.rs
-lines 1051 crates/grpc-compio-rls/tests/rls.rs
 lines 555 crates/grpc-compio/src/channelz/node.rs
 lines 698 crates/grpc-compio/src/client/balance/policies/outlier_detection.rs
 lines 529 crates/grpc-compio/src/client/call/retrying.rs
@@ -30,9 +26,3 @@ lines 1105 crates/grpc-compio/src/server/driver.rs
 lines 620 crates/grpc-compio/src/server/http3.rs
 lines 700 crates/grpc-compio/src/server/redirect.rs
 lines 800 crates/grpc-compio/src/service/observer.rs
-lines 785 crates/grpc-compio-xds/src/bootstrap.rs
-lines 1861 crates/grpc-compio-xds/src/client/state.rs
-inline-tests - crates/grpc-compio-xds/src/client/state.rs
-lines 904 crates/grpc-compio-xds/src/lb/cluster_impl.rs
-inline-tests - crates/grpc-compio-xds/src/lb/cluster_impl.rs
-lines 1062 crates/grpc-compio-xds/src/server/serve/tests.rs
