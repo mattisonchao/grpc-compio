@@ -657,3 +657,7 @@ mod tests {
         assert_eq!(failed.code(), Code::Internal);
     }
 }
+
+#[cfg(test)]
+#[path = "binding_tests.rs"]
+mod binding_tests;
