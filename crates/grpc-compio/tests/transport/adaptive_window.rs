@@ -90,10 +90,15 @@ fn server_windows_grow_from_the_configured_size() {
         assert!(send_window(&mut tx).await <= 65_535);
         upload(&mut tx, 4 * 1024 * 1024).await;
         assert_eq!(read_answer(response).await.code(), Code::Ok);
-        // A new stream gets the grown window.
+        // A new stream gets the grown window. A growth step sets at least
+        // twice a sample of 2/3 of the window, so the window grew if it is
+        // past 4/3 of what it was. How far it grows is the link's
+        // bandwidth-delay product, which is the CPU's under a sanitizer:
+        // ThreadSanitizer moves about 5 MB/s here, a BDP near 200 KB over
+        // this link. The estimator's own steps are unit-tested.
         let (_response, mut tx) = open(&h2, request(&path("up"), &[])).await;
         let grown = send_window(&mut tx).await;
-        assert!(grown > 4 * 65_535, "{grown}");
+        assert!(grown >= 65_535 * 4 / 3, "{grown}");
         tx.send_reset(h2::Reason::CANCEL);
         server.shutdown().await;
     });
