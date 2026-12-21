@@ -126,3 +126,23 @@ fn the_stop_watch_is_quiet_once_its_stream_is_gone_or_busy() {
         );
     });
 }
+
+/// The RESET_STREAM watch says nothing while its stream is busy (h3 reading
+/// it), or once the stream has gone.
+#[test]
+fn the_reset_watch_is_quiet_once_its_stream_is_gone_or_busy() {
+    rt::test(|| async {
+        let (to_client, _to_server, _endpoints) = pair().await;
+        let mut quic = H3Quic::new(to_client.clone());
+        let bidi: H3Bidi<Bytes> = poll_fn(|cx| OpenStreams::<Bytes>::poll_open_bidi(&mut quic, cx))
+            .await
+            .unwrap();
+        let (_stopped, reset) = quic.claim(bidi.send.id).unwrap();
+        let busy = bidi.recv.0.borrow_mut();
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        assert!(reset.poll(&mut cx).is_pending(), "busy");
+        drop(busy);
+        drop(bidi);
+        assert!(reset.poll(&mut cx).is_pending(), "gone");
+    });
+}

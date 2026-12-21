@@ -107,6 +107,17 @@ impl Running {
 
 /// A server on `socket`, taking early data or not.
 fn serve(socket: UdpSocket, pki: &Pki, early_data: bool) -> Running {
+    serve_with(socket, pki.server.clone(), early_data, None)
+}
+
+/// A server on `socket` with `tls`, taking early data or not, closing
+/// connections quiet for `idle` if set.
+fn serve_with(
+    socket: UdpSocket,
+    tls: ServerTlsConfig,
+    early_data: bool,
+    idle: Option<Duration>,
+) -> Running {
     let addr = socket.local_addr().unwrap();
     let svc = Svc::default();
     let stop = Rc::new(Cell::new(false));
@@ -118,10 +129,13 @@ fn serve(socket: UdpSocket, pki: &Pki, early_data: bool) -> Running {
             }
         }
     };
+    let mut builder = Server::builder().http3_early_data(early_data);
+    if let Some(idle) = idle {
+        builder = builder.http3_idle_timeout(idle);
+    }
     let serving = rt::spawn(
-        Server::builder()
-            .http3_early_data(early_data)
-            .tls_config(pki.server.clone())
+        builder
+            .tls_config(tls)
             .unwrap()
             .add_service(svc.clone())
             .serve_http3_with_socket(socket, stopped),
@@ -395,8 +409,9 @@ fn a_replayed_early_call_never_runs_twice() {
 }
 
 /// Between the client and the server: forwards both ways, holding the
-/// client's second datagram back for `hold`. A ClientHello over two
-/// datagrams then reaches the server in two parts, well apart.
+/// client's second datagram back for `hold`, or dropping it and every
+/// later one if `hold` is `None`. A ClientHello over two datagrams then
+/// reaches the server in two parts, well apart, or never whole.
 struct Delayer {
     inside: SocketAddr,
     stop: Arc<AtomicBool>,
@@ -404,7 +419,7 @@ struct Delayer {
 }
 
 impl Delayer {
-    fn start(server: SocketAddr, hold: Duration) -> Delayer {
+    fn start(server: SocketAddr, hold: Option<Duration>) -> Delayer {
         let inside = UdpSocket::bind("127.0.0.1:0").unwrap();
         inside.set_nonblocking(true).unwrap();
         let outside = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -423,7 +438,9 @@ impl Delayer {
                     while let Ok((n, from)) = inside.recv_from(&mut buf) {
                         client = Some(from);
                         sent += 1;
-                        if sent == 2 {
+                        if sent >= 2 && hold.is_none() {
+                            // Dropped.
+                        } else if let (2, Some(hold)) = (sent, hold) {
                             held = Some((buf[..n].to_vec(), std::time::Instant::now() + hold));
                         } else {
                             let _ = outside.send_to(&buf[..n], server);
@@ -492,7 +509,7 @@ fn a_client_hello_over_two_datagrams_is_served_with_early_data_on() {
                 .add_service(svc.clone())
                 .serve_http3_with_socket(socket, stopped),
         );
-        let delayer = Delayer::start(addr, Duration::from_millis(300));
+        let delayer = Delayer::start(addr, Some(Duration::from_millis(300)));
         let mut tls = pki.rustls_client();
         // Long enough that the ClientHello doesn't fit one datagram.
         tls.alpn_protocols
@@ -513,4 +530,60 @@ fn a_client_hello_over_two_datagrams_is_served_with_early_data_on() {
         stop.set(true);
         serving.await.unwrap().unwrap();
     });
+}
+
+/// A client whose datagrams after the first never reach the server, which
+/// takes early data and closes quiet connections after `idle`: the
+/// handshake never completes, the client's call fails, and the server
+/// drops the connection and goes on serving. `split_hello` makes the
+/// ClientHello take two datagrams, so the server never has all of it.
+async fn a_handshake_cut_short(split_hello: bool) {
+    let pki = certs::Pki::new();
+    let idle = Duration::from_millis(300);
+    let server = serve_with(local_socket(), pki.server(), true, Some(idle));
+    let delayer = Delayer::start(server.addr, None);
+    let mut tls = pki.rustls_client();
+    if split_hello {
+        tls.alpn_protocols
+            .extend((0..40).map(|i| format!("x-padding-{i:040}").into_bytes()));
+    }
+    let endpoint = Endpoint::from_shared(format!("https://{}", delayer.inside))
+        .unwrap()
+        .http3(true)
+        .connect_timeout(Duration::from_secs(1))
+        .tls_config(ClientTlsConfig::from_rustls(Arc::new(tls)))
+        .unwrap();
+    let call = call_on_new_connection(&endpoint, "/test.Early/SafePeers", None);
+    let cut = rt::timeout(Duration::from_secs(10), call)
+        .await
+        .expect("the call ends");
+    assert!(cut.is_err(), "no handshake, no call: {cut:?}");
+    // Past the server's idle timeout: it has given the connection up.
+    rt::sleep(idle * 3).await;
+    delayer.stop();
+    let direct = Endpoint::from_shared(format!("https://{}", server.addr))
+        .unwrap()
+        .http3(true)
+        .tls_config(pki.client())
+        .unwrap();
+    let served = call_on_new_connection(&direct, "/test.Early/SafePeers", None);
+    assert_eq!(served.await.unwrap(), 0, "the server goes on serving");
+    assert_eq!(server.svc.safe_peers.get(), 1);
+    server.shutdown().await;
+}
+
+/// The ClientHello's second datagram never arrives: the server, waiting
+/// for the whole ClientHello before it opens streams, gives the
+/// connection up when it goes quiet.
+#[test]
+fn a_client_hello_that_never_completes_is_given_up() {
+    rt::test(|| a_handshake_cut_short(true));
+}
+
+/// The whole ClientHello arrives but nothing after it: the server, already
+/// serving the connection in 0.5-RTT, never sees the handshake complete
+/// and gives the connection up when it goes quiet.
+#[test]
+fn a_handshake_the_client_never_finishes_is_given_up() {
+    rt::test(|| a_handshake_cut_short(false));
 }
