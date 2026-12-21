@@ -35,6 +35,9 @@ async fn returns_promptly(server: Running) {
         .unwrap();
     let took = rt::now() - start;
     assert!(took < PROMPT, "the shutdown took {took:?}");
+    // The server no longer waits for them: give the connections it closed
+    // a moment to see the shutdown and end.
+    rt::sleep(Duration::from_millis(50)).await;
 }
 
 /// The issue's repro: a TCP connection that sends nothing.

@@ -168,3 +168,17 @@ fn an_adapter_answers_over_http3() {
         serving.await.unwrap();
     });
 }
+
+/// Without keep-alive, QUIC gets no keep-alive interval, and calls are
+/// served all the same.
+#[test]
+fn quic_without_keepalive_serves() {
+    rt::test(|| async {
+        let pki = certs::Pki::new();
+        let server = Server::builder().http2_keepalive_interval(None);
+        let (addr, stop, serving) = serve(server, &pki);
+        assert_eq!(echo(addr, &pki).await.unwrap(), 7);
+        stop.fire();
+        serving.await.unwrap();
+    });
+}

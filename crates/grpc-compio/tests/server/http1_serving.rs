@@ -1,0 +1,218 @@
+//! Serving HTTP/1.1 (`accept_http1`) through an adapter that translates:
+//! a pass-through translator turns `application/grpc-web+test` requests into
+//! plain gRPC calls, with length-framed and chunked bodies; the server's call
+//! filter still decides; a malformed request is refused; an idle connection
+//! times out, and a shutdown closes one between requests. On compio.
+
+use crate::common;
+
+use std::time::Duration;
+
+use bytes::{BufMut, Bytes, BytesMut};
+use common::script::*;
+use common::*;
+use grpc_compio::server::{Adapt, BodyTranslator, HttpAdapter, Server};
+use grpc_compio::{Status, rt};
+use http::HeaderMap;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// Bodies pass as they are; the trailers become a frame flagged 0x80, as
+/// grpc-web's are.
+struct PassThrough;
+
+impl BodyTranslator for PassThrough {
+    fn request_data(&mut self, data: Bytes) -> Result<Bytes, Status> {
+        Ok(data)
+    }
+
+    fn response_head(&mut self, _head: &mut http::response::Parts, _end: bool) {}
+
+    fn response_data(&mut self, data: Bytes) -> Bytes {
+        data
+    }
+
+    fn response_trailers(&mut self, trailers: HeaderMap) -> Bytes {
+        let mut text = Vec::new();
+        for (name, value) in &trailers {
+            text.extend_from_slice(name.as_str().as_bytes());
+            text.extend_from_slice(b":");
+            text.extend_from_slice(value.as_bytes());
+            text.extend_from_slice(b"\r\n");
+        }
+        let mut out = BytesMut::new();
+        out.put_u8(0x80);
+        out.put_u32(text.len() as u32);
+        out.extend_from_slice(&text);
+        out.freeze()
+    }
+}
+
+/// Translates `application/grpc-web+test` requests; passes the rest.
+struct TestWeb;
+
+impl HttpAdapter for TestWeb {
+    fn adapt(&self, head: &mut http::request::Parts) -> Adapt {
+        let web = head
+            .headers
+            .get("content-type")
+            .is_some_and(|v| v == "application/grpc-web+test");
+        if !web {
+            return Adapt::Pass;
+        }
+        head.headers
+            .insert("content-type", "application/grpc".parse().unwrap());
+        Adapt::Translate(Box::new(PassThrough))
+    }
+}
+
+/// Echoes the single request message.
+fn echo() -> Script {
+    script(|mut call| async move {
+        match call.requests.single().await {
+            Ok(message) => match call.responses.send_message(message).await {
+                Ok(()) => Status::ok(""),
+                Err(status) => status,
+            },
+            Err(status) => status,
+        }
+    })
+}
+
+fn server() -> Server {
+    Server::builder().accept_http1(true).http_adapter(TestWeb)
+}
+
+/// Writes `request` on a new connection and reads until the server closes.
+async fn exchange(addr: std::net::SocketAddr, request: &[u8]) -> String {
+    let mut tcp = rt::TcpStream::connect(addr).await.unwrap();
+    tcp.write_all(request).await.unwrap();
+    tcp.flush().await.unwrap();
+    let mut answer = Vec::new();
+    let _ = rt::timeout(Duration::from_secs(10), tcp.read_to_end(&mut answer)).await;
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+/// A request head for the translated call, with `framing` headers.
+fn web_request(framing: &str) -> Vec<u8> {
+    format!(
+        "POST /e2e.Core/echo HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\nconnection: close\r\n{framing}\r\n"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn a_translated_call_with_a_length_framed_body() {
+    rt::test(|| async {
+        let server = start(echo(), server()).await;
+        let body = framed(b"hello");
+        let mut request = web_request(&format!("content-length: {}\r\n", body.len()));
+        request.extend_from_slice(&body);
+        let answer = exchange(server.addr, &request).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("hello"), "{answer}");
+        assert!(answer.contains("grpc-status:0"), "{answer}");
+        server.shutdown().await;
+    });
+}
+
+#[test]
+fn a_translated_call_with_a_chunked_body() {
+    rt::test(|| async {
+        let server = start(echo(), server()).await;
+        let body = framed(b"chunks");
+        let (a, b) = body.split_at(3);
+        let mut request = web_request("transfer-encoding: chunked\r\n");
+        for piece in [a, b] {
+            request.extend_from_slice(format!("{:x}\r\n", piece.len()).as_bytes());
+            request.extend_from_slice(piece);
+            request.extend_from_slice(b"\r\n");
+        }
+        request.extend_from_slice(b"0\r\n\r\n");
+        let answer = exchange(server.addr, &request).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("chunks"), "{answer}");
+        server.shutdown().await;
+    });
+}
+
+/// The server's call filter decides on translated calls too.
+#[test]
+fn the_call_filter_refuses_a_translated_call() {
+    rt::test(|| async {
+        let filter = |_: &grpc_compio::server::IncomingCall<'_>| -> Result<(), Status> {
+            Err(Status::permission_denied("not over HTTP/1.1"))
+        };
+        let server = start(echo(), server().call_filter(filter)).await;
+        let body = framed(b"x");
+        let mut request = web_request(&format!("content-length: {}\r\n", body.len()));
+        request.extend_from_slice(&body);
+        let answer = exchange(server.addr, &request).await;
+        assert!(answer.contains("grpc-status: 7"), "{answer}");
+        server.shutdown().await;
+    });
+}
+
+/// A request line that isn't HTTP is refused, and the connection closed.
+#[test]
+fn a_malformed_request_is_refused() {
+    rt::test(|| async {
+        let server = start(echo(), server()).await;
+        let answer = exchange(server.addr, b"GARBAGE\r\n\r\n").await;
+        assert!(answer.starts_with("HTTP/1.1 4"), "{answer}");
+        server.shutdown().await;
+    });
+}
+
+/// After a request, an idle connection closes after the handshake timeout.
+#[test]
+fn an_idle_connection_times_out() {
+    rt::test(|| async {
+        let server = start(
+            echo(),
+            server().handshake_timeout(Duration::from_millis(200)),
+        )
+        .await;
+        let mut tcp = rt::TcpStream::connect(server.addr).await.unwrap();
+        let body = framed(b"once");
+        let mut request = format!(
+            "POST /e2e.Core/echo HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\ncontent-length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        request.extend_from_slice(&body);
+        tcp.write_all(&request).await.unwrap();
+        tcp.flush().await.unwrap();
+        let mut answer = Vec::new();
+        let read = rt::timeout(Duration::from_secs(10), tcp.read_to_end(&mut answer)).await;
+        assert!(read.is_ok(), "the idle connection closes");
+        assert!(String::from_utf8_lossy(&answer).starts_with("HTTP/1.1 200"));
+        server.shutdown().await;
+    });
+}
+
+/// A shutdown closes a connection idle between requests, and returns.
+#[test]
+fn a_shutdown_closes_an_idle_connection() {
+    rt::test(|| async {
+        let server = start(echo(), server()).await;
+        let mut tcp = rt::TcpStream::connect(server.addr).await.unwrap();
+        let body = framed(b"once");
+        let mut request = format!(
+            "POST /e2e.Core/echo HTTP/1.1\r\nhost: test\r\ncontent-type: application/grpc-web+test\r\ncontent-length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        request.extend_from_slice(&body);
+        tcp.write_all(&request).await.unwrap();
+        tcp.flush().await.unwrap();
+        let mut first = [0u8; 12];
+        tcp.read_exact(&mut first).await.unwrap();
+        assert_eq!(&first, b"HTTP/1.1 200");
+        rt::sleep(Duration::from_millis(100)).await;
+        rt::timeout(Duration::from_secs(10), server.shutdown())
+            .await
+            .expect("the shutdown returns");
+        // Give the connection a moment to see the shutdown.
+        rt::sleep(Duration::from_millis(50)).await;
+    });
+}

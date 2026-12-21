@@ -6,6 +6,7 @@
 //! was a test file of its own.
 
 mod authz;
+mod builder_debug;
 mod call_filter;
 mod call_head;
 mod catch_all;
@@ -21,6 +22,8 @@ mod handler_panic;
 mod host_services;
 #[cfg(feature = "http1")]
 mod http1_dispatch;
+#[cfg(feature = "http1")]
+mod http1_serving;
 mod http_adapter;
 mod interceptor;
 mod layers;
