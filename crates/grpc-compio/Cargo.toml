@@ -157,3 +157,7 @@ required-features = ["client", "server"]
 name = "lb_driven"
 required-features = ["client"]
 
+[[test]]
+name = "edge_paths"
+required-features = ["client", "server"]
+
