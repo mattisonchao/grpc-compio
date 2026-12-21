@@ -48,9 +48,13 @@ mod tcp_options;
 #[cfg(feature = "tls")]
 mod tls;
 #[cfg(feature = "tls")]
+mod tls_crl_config;
+#[cfg(feature = "tls")]
 mod tls_edges;
 #[cfg(feature = "tls")]
 mod tls_security;
+#[cfg(feature = "tls")]
+mod tls_spiffe_tls12;
 #[cfg(feature = "tls")]
 mod tls_trust;
 mod transports;
