@@ -167,3 +167,6 @@ fn send_zc_unsupported(error: &io::Error) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, not(compio_sim)))]
+mod send_tests;
