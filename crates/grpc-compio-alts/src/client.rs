@@ -36,10 +36,11 @@ use crate::secure::secure;
 /// ```
 ///
 /// Each connection runs its handshake through the ALTS handshaker service
-/// (a channel of its own for each handshake): by default Google Cloud's metadata server,
-/// which works only on Google Cloud (elsewhere every dial fails, as in
-/// gRPC C++). A failed handshake fails the dial with `UNAVAILABLE`, and the
-/// channel tries again after its connect backoff.
+/// (over one channel per core, which all its handshakes share): by default
+/// Google Cloud's metadata server, which works only on Google Cloud
+/// (elsewhere every dial fails, as in gRPC C++). A failed handshake fails
+/// the dial with `UNAVAILABLE`, and the channel tries again after its
+/// connect backoff.
 #[derive(Debug, Clone, Default)]
 pub struct AltsClient {
     options: ClientOptions,
@@ -78,7 +79,7 @@ impl AltsClient {
     /// Asks the handshaker service through `endpoint`, with its settings,
     /// instead of Google Cloud's.
     pub fn handshaker_endpoint(mut self, endpoint: Endpoint) -> Self {
-        self.service = HandshakerService::At(Box::new(endpoint));
+        self.service = HandshakerService::endpoint_given(endpoint);
         self
     }
 

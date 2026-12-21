@@ -105,7 +105,9 @@ async fn handshaker(fake: &FakeHandshaker) -> SocketAddr {
         .await
         .unwrap();
     let addr = listener.local_addr().unwrap();
-    let router = Server::builder().add_service(fake.service());
+    let router = Server::builder()
+        .connection_gate(fake.gate())
+        .add_service(fake.service());
     rt::spawn(router.serve_with_listener(listener, std::future::pending())).detach();
     addr
 }
@@ -369,4 +371,86 @@ fn settings_are_checked_and_kept_in_bounds() {
         <AltsClient as grpc_compio::transport::ClientHandshaker>::AUTH_INFO,
         AuthInfo::ALTS
     );
+}
+
+#[test]
+fn handshakes_on_a_core_share_one_connection_to_the_handshaker() {
+    rt::test(|| async {
+        // One fake per side, so each side's connections are counted alone.
+        let client_fake = FakeHandshaker::default();
+        let server_fake = FakeHandshaker::default();
+        let client_hs = handshaker(&client_fake).await;
+        let server = alts_server(handshaker(&server_fake).await).await;
+        let alts = client_to(client_hs);
+        // Each channel dials its own connection, so each runs a handshake.
+        const CONNECTIONS: usize = 8;
+        let channels: Vec<_> = (0..CONNECTIONS)
+            .map(|_| alts_channel(server, alts.clone()))
+            .collect();
+        let calls = channels.iter().map(who);
+        for seen in futures_util::future::join_all(calls).await {
+            assert_eq!(seen.unwrap().auth, "Alts/PrivacyAndIntegrity");
+        }
+        // Later handshakes, once the first ones ended, use it too.
+        let late = alts_channel(server, alts.clone());
+        who(&late).await.unwrap();
+        assert_eq!(client_fake.calls(), CONNECTIONS + 1);
+        assert_eq!(server_fake.calls(), CONNECTIONS + 1);
+        assert_eq!(client_fake.connections(), 1, "the client side's handshakes");
+        assert_eq!(server_fake.connections(), 1, "the server side's handshakes");
+    });
+}
+
+#[test]
+fn each_runtime_on_a_thread_connects_to_the_handshaker_anew() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // A fake handshaker on a thread of its own, outliving the runtimes
+    // below, counting the connections it accepts.
+    let connections = Arc::new(AtomicUsize::new(0));
+    let (addr_tx, addr_rx) = std::sync::mpsc::channel();
+    let counted = Arc::clone(&connections);
+    std::thread::spawn(move || {
+        rt::block_on(async move {
+            let listener = Listener::bind("127.0.0.1:0".parse().unwrap(), ListenerOptions::new())
+                .await
+                .unwrap();
+            addr_tx.send(listener.local_addr().unwrap()).unwrap();
+            let gate = move |_: &grpc_compio::server::IncomingConnection| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                grpc_compio::server::Admission::serve()
+            };
+            let router = Server::builder()
+                .connection_gate(gate)
+                .add_service(FakeHandshaker::default().service());
+            router
+                .serve_with_listener(listener, std::future::pending())
+                .await
+                .unwrap();
+        })
+    });
+    let hs = addr_rx.recv().unwrap();
+
+    // Two runtimes in turn on this thread, each with a few ALTS
+    // connections. A channel from the first runtime would be dead in the
+    // second (its tasks went with its runtime), and handshakes over it would
+    // never finish; the second runtime connects anew, once.
+    let run = || {
+        rt::block_on(async {
+            let server = alts_server(hs).await;
+            for _ in 0..3 {
+                let channel = alts_channel(server, client_to(hs));
+                rt::timeout(Duration::from_secs(30), who(&channel))
+                    .await
+                    .expect("the handshake ends")
+                    .unwrap();
+            }
+        });
+        connections.load(Ordering::SeqCst)
+    };
+    let first = run();
+    assert!((1..=2).contains(&first), "one per side at most: {first}");
+    let second = run();
+    assert_eq!(second, 2 * first, "the second runtime connects anew");
 }

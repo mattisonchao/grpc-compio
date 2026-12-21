@@ -87,6 +87,8 @@ struct Shared {
     active: Cell<usize>,
     max_active: Cell<usize>,
     calls: Cell<usize>,
+    /// Connections accepted by a server that counts them (see `gate`).
+    connections: Cell<usize>,
     /// Every request seen, in order, across calls.
     requests: RefCell<Vec<pb::HandshakerReq>>,
     nonce: Cell<u64>,
@@ -120,6 +122,25 @@ impl FakeHandshaker {
     /// How many `DoHandshake` calls started.
     pub fn calls(&self) -> usize {
         self.shared.calls.get()
+    }
+
+    /// How many connections the server serving this fake accepted, if it
+    /// counts them with [`gate`](Self::gate).
+    pub fn connections(&self) -> usize {
+        self.shared.connections.get()
+    }
+
+    /// A connection gate for the fake's server that counts the connections
+    /// it accepts, and serves them all.
+    pub fn gate(
+        &self,
+    ) -> impl Fn(&grpc_compio::server::IncomingConnection) -> grpc_compio::server::Admission + use<>
+    {
+        let shared = Rc::clone(&self.shared);
+        move |_| {
+            shared.connections.set(shared.connections.get() + 1);
+            grpc_compio::server::Admission::serve()
+        }
     }
 
     /// Every request received so far.

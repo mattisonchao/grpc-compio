@@ -63,7 +63,7 @@ impl AltsServer {
     /// Asks the handshaker service through `endpoint`, with its settings,
     /// instead of Google Cloud's.
     pub fn handshaker_endpoint(mut self, endpoint: Endpoint) -> Self {
-        self.service = HandshakerService::At(Box::new(endpoint));
+        self.service = HandshakerService::endpoint_given(endpoint);
         self
     }
 

@@ -54,6 +54,7 @@
 //! | [`lookup_host`] | DNS; compio-sim's DNS in a simulated run |
 //! | [`random_u64`] | Random numbers; the run's generator on compio-sim, so a seed replays them |
 //! | [`on_the_real_disk`] | Runs host file I/O (root certificates, bootstrap files, key and binary logs) outside the simulation |
+//! | [`runtime_generation`] | Names the runtime running this core, never reused: keys per-core caches that must not outlive their runtime |
 //!
 //! # Example
 //!
@@ -147,6 +148,60 @@ pub fn on_the_real_disk<T>(f: impl FnOnce() -> T) -> T {
     return compio_sim::outside_simulation(f);
     #[cfg(not(compio_sim))]
     f()
+}
+
+/// Names the runtime running this core: a number no other runtime in the
+/// process gets, so a per-core cache keyed by it never hands out state
+/// (a channel, a connection) from a runtime that has ended, even when a new
+/// runtime runs on the same thread afterwards.
+///
+/// On compio a core is a thread, and its runtime counts as ended once its
+/// tasks were dropped (as dropping the runtime does). Under compio-sim, it
+/// is the simulated core's runtime: every seed, core and restart of a
+/// process gets its own. Numbers are never reused.
+///
+/// # Panics
+///
+/// On compio, when called outside a runtime.
+pub fn runtime_generation() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    #[cfg(compio_sim)]
+    {
+        compio_sim::core_local! {
+            static GENERATION: u64 = NEXT.fetch_add(1, Ordering::Relaxed);
+        }
+        GENERATION.with(|generation| *generation)
+    }
+    #[cfg(not(compio_sim))]
+    {
+        use std::cell::RefCell;
+        use std::rc::{Rc, Weak};
+        thread_local! {
+            /// This thread's runtime's number, while the runtime still
+            /// holds the other end of the `Weak`.
+            static CURRENT: RefCell<Option<(u64, Weak<()>)>> = const { RefCell::new(None) };
+        }
+        CURRENT.with(|current| {
+            let mut current = current.borrow_mut();
+            if let Some((generation, alive)) = &*current
+                && alive.strong_count() > 0
+            {
+                return *generation;
+            }
+            // A task that never ends holds the marker: the runtime drops it
+            // with its tasks when it ends.
+            let alive = Rc::new(());
+            let generation = NEXT.fetch_add(1, Ordering::Relaxed);
+            *current = Some((generation, Rc::downgrade(&alive)));
+            spawn(async move {
+                let _alive = alive;
+                std::future::pending::<()>().await;
+            })
+            .detach();
+            generation
+        })
+    }
 }
 
 /// Runs an async test.
@@ -265,6 +320,25 @@ fn test_name<F>() -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    /// A runtime keeps its number while it runs; the next runtime on the
+    /// same thread gets a new one.
+    #[cfg(not(compio_sim))]
+    #[test]
+    fn each_runtime_on_a_thread_has_its_own_generation() {
+        let (first, again) = super::block_on(async {
+            let first = super::runtime_generation();
+            super::yield_now().await;
+            (first, super::runtime_generation())
+        });
+        assert_eq!(first, again);
+        let next = super::block_on(async { super::runtime_generation() });
+        assert_ne!(next, first);
+        let other = std::thread::spawn(|| super::block_on(async { super::runtime_generation() }))
+            .join()
+            .unwrap();
+        assert!(other != first && other != next);
+    }
+
     #[test]
     fn test_name_is_the_calling_function() {
         fn name_in_case() -> &'static str {
