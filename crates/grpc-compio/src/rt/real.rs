@@ -216,9 +216,9 @@ pub struct TcpListener(compio::net::TcpListener);
 impl TcpListener {
     /// Stops the listening socket taking connections: a pending accept
     /// ends with an error, and connections waiting in its queue are reset.
-    /// Fails where that isn't supported: not on Unix, under compio-sim
-    /// (whose sockets have no descriptor), and at runtime on macOS and the
-    /// BSDs, where `shutdown` on a listening socket fails with `ENOTCONN`.
+    /// Fails where that isn't supported: not on Unix, and at runtime on
+    /// macOS and the BSDs, where `shutdown` on a listening socket fails with
+    /// `ENOTCONN`. compio-sim simulates `shutdown(2)` on its sockets.
     /// The caller then cancels the accept instead.
     ///
     /// Use it instead of cancelling an accept on Linux: with a completion
@@ -232,9 +232,9 @@ impl TcpListener {
     /// queued and is reset when the listener closes.
     #[cfg(feature = "server")]
     pub(crate) fn stop_accepting(&self) -> io::Result<()> {
-        #[cfg(all(unix, not(compio_sim)))]
+        #[cfg(unix)]
         return socket2::SockRef::from(&self.0).shutdown(std::net::Shutdown::Read);
-        #[cfg(not(all(unix, not(compio_sim))))]
+        #[cfg(not(unix))]
         return Err(io::ErrorKind::Unsupported.into());
     }
 
