@@ -174,7 +174,17 @@ impl Nat {
                         return;
                     }
                     let Ok((n, from)) = result else { return };
-                    if state.client.replace(Some(from)) != Some(from) {
+                    // A source becomes the client by sending a client Initial: a long
+                    // header, padded to at least 1,200 bytes (RFC 9000 14.1). Other
+                    // datagrams from other sources are strays: another process's
+                    // QUIC packets to a port this socket was given after they
+                    // freed it (#191). They are neither relayed nor counted.
+                    if state.client.get() != Some(from) {
+                        let initial = n >= 1200 && buf[0] & 0x80 != 0;
+                        if !initial {
+                            continue;
+                        }
+                        state.client.set(Some(from));
                         state.clients.set(state.clients.get() + 1);
                     }
                     let _ = outside.send_to(buf[..n].to_vec(), state.server).await;
