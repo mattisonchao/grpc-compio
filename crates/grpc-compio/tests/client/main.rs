@@ -51,6 +51,7 @@ mod resolver;
 mod retry;
 mod scheme;
 mod settings;
+mod small_frames;
 mod steering;
 mod steering_idle;
 mod steering_limit;
