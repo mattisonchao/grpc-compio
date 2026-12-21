@@ -156,9 +156,10 @@ impl UnixStream {
             })
             .await
             .map_err(|_| io::Error::other("the vsock connect panicked"))??; // coverage: unreachable (the blocking vsock connect doesn't panic)
+            // coverage: platform (only on hosts with vsock loopback; CI runners have none, so the vsock test skips)
             let stream =
                 std::os::unix::net::UnixStream::from(std::os::fd::OwnedFd::from(connected));
-            Ok(Self::new(compio::net::UnixStream::from_std(stream)?))
+            Ok(Self::new(compio::net::UnixStream::from_std(stream)?)) // coverage: platform (only on hosts with vsock loopback; CI runners have none, so the vsock test skips)
         }
         #[cfg(compio_sim)]
         {

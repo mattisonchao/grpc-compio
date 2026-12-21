@@ -212,6 +212,7 @@ impl Channel {
                     Endpoint::from_shared(uri)?.metrics_target(target.to_string()),
                 ))
             }
+            // coverage: platform (only on hosts with vsock loopback; CI runners have none, so the vsock test skips)
             Resolution::Vsock { cid, port } => Self::from_endpoint(configure(
                 Endpoint::from_shared(format!("vsock:{cid}:{port}"))?
                     .metrics_target(target.to_string()),

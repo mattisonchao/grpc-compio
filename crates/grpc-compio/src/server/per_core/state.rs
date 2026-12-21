@@ -20,6 +20,7 @@ impl Bound {
     pub(super) fn set(&self, result: io::Result<SocketAddr>) {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         slot.0 = Some(result);
+        // coverage: unreachable (race: the bind result arrives before or after a waiter registers)
         if let Some(waker) = slot.1.take() {
             waker.wake();
         }

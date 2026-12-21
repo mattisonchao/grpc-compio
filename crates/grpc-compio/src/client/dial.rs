@@ -209,7 +209,7 @@ async fn dial_in(
             let stream = rt::UnixStream::connect_vsock(*cid, *port)
                 .await
                 .map_err(|e| unavailable(format!("dial vsock:{cid}:{port}: {e}")))?; // coverage: unreachable (os: a vsock connect fails (CI hosts have no vsock transport))
-            Dialed::new(secure(stream, endpoint, None, log).await?, None, None)
+            Dialed::new(secure(stream, endpoint, None, log).await?, None, None) // coverage: platform (only on hosts with vsock loopback; CI runners have none, so the vsock test skips)
         }
         #[cfg(feature = "server")]
         Target::InProcess(id) => {
