@@ -221,7 +221,7 @@ _coverage-report out *check:
     cargo llvm-cov report --ignore-filename-regex '{{cov_ignore}}' --lcov --output-path {{out}}/lcov.info
     cargo llvm-cov report --ignore-filename-regex '{{cov_ignore}}' --json --output-path {{out}}/coverage.json
     py=$(scripts/find-python.sh) && "$py" scripts/coverage-check.py {{out}}/lcov.info --json {{out}}/coverage.json \
-        --output {{out}}/report.txt {{check}}
+        --output {{out}}/report.txt --uncovered {{check}}
 
 # The coverage checker's own tests (no build).
 coverage-check-test:

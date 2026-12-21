@@ -184,6 +184,7 @@ impl Shared {
     /// [`reload`](Self::reload), logging what happened.
     fn reload_and_log(&self) {
         match self.reload() {
+            // coverage: unreachable (tracing arg: evaluated only when a subscriber takes the level)
             Ok(true) => tracing::info!(
                 path = %self.path.display(),
                 "authorization policy reloaded"

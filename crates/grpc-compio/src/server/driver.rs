@@ -326,7 +326,7 @@ fn serve_accepted(
             spawn(accepted, steered, id);
         }
         // Rejected (the server is shutting down): dropping it closes it.
-        _ => {}
+        _ => {} // coverage: unreachable (race: an accept the server rejects while it shuts down)
     }
 }
 

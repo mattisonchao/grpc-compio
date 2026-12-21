@@ -39,6 +39,7 @@ pub(super) fn per_core_http3_first_socket(addr: SocketAddr) -> io::Result<std::n
         // Dropped before the listener binds: only checks the port is free.
         match std::net::TcpListener::bind(candidate) {
             Ok(_free) => {}
+            // coverage: unreachable (race: another process holds the probed port)
             Err(error) => {
                 last = Some(error);
                 continue;

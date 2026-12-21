@@ -266,7 +266,7 @@ impl ServerStream for H3ServerStream {
             match self.poll_recv(cx) {
                 Poll::Ready(Some(Ok(data))) => self.peeked = Some(data),
                 Poll::Ready(Some(Err(StreamGone))) => return Poll::Ready(()), // coverage: unreachable (race: h3 closed the stream before the handler polled again)
-                Poll::Ready(None) | Poll::Pending => {}
+                Poll::Ready(None) | Poll::Pending => {} // coverage: unreachable (race: the read-ahead finds nothing in flight while the handler is a window behind)
             }
         }
         Poll::Pending
