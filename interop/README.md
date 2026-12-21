@@ -383,6 +383,20 @@ What the official sides lack at these versions:
 - The ORCA cases need the client's `test_backend_metrics_load_balancer`
   policy, which `run.sh` selects with `--service_config_json`.
 
+### Known upstream failures
+
+`validate.sh` lists these in `KNOWN_FAIL`: they run and report XFAIL (or
+XPASS when they pass) without failing the matrix.
+
+- `cpp>rust-tonic` `timeout_on_sleeping_server`: tonic's server answers a
+  call whose `grpc-timeout` expired with CANCELLED "Timeout expired"
+  (tonic 0.14.11 `src/status.rs:671` maps its `TimeoutExpired` to
+  `Status::cancelled`), where gRPC says DEADLINE_EXCEEDED. The C++ client
+  sets a 1 ms deadline and expects DEADLINE_EXCEEDED, so the case passes when
+  its own deadline fires first and fails when tonic's reply wins the race.
+  This is tonic's behavior, not grpc-compio's: grpc-compio's server answers
+  DEADLINE_EXCEEDED, and C++ against it passes.
+
 ### grpc-compio
 
 grpc-compio's client and server (`interop/compio`, generated from the

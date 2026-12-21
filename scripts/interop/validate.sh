@@ -68,6 +68,7 @@ NEEDS_CREDS="per_rpc_creds,compute_engine_creds,jwt_token_creds,oauth2_auth_toke
 # Known upstream failures, per "client>server" pair: they run, report XFAIL
 # and do not fail the matrix. See interop/README.md for why each is here.
 declare -A KNOWN_FAIL=(
+  ["cpp>rust-tonic"]="timeout_on_sleeping_server"
 )
 
 # The C++ client's soak flags default to 0 (no time allowed), so the soak
