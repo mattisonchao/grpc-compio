@@ -22,8 +22,6 @@ inline-tests - crates/grpc-compio-orca/src/service.rs
 inline-tests - crates/grpc-compio-otel/src/attributes.rs
 inline-tests - crates/grpc-compio-reflection/src/server/index.rs
 lines 823 crates/grpc-compio-reflection/tests/server.rs
-lines 626 crates/grpc-compio-rls/src/cache.rs
-inline-tests - crates/grpc-compio-rls/src/cache.rs
 lines 548 crates/grpc-compio-rls/src/config.rs
 inline-tests - crates/grpc-compio-rls/src/config.rs
 inline-tests - crates/grpc-compio-rls/src/keys.rs
