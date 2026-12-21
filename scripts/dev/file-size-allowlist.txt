@@ -59,8 +59,6 @@ inline-tests - crates/grpc-compio-xds/src/certs.rs
 lines 1861 crates/grpc-compio-xds/src/client/state.rs
 inline-tests - crates/grpc-compio-xds/src/client/state.rs
 inline-tests - crates/grpc-compio-xds/src/control_plane/lrs.rs
-lines 1105 crates/grpc-compio-xds/src/control_plane/scenario.rs
-inline-tests - crates/grpc-compio-xds/src/control_plane/scenario.rs
 inline-tests - crates/grpc-compio-xds/src/lb/cds.rs
 lines 904 crates/grpc-compio-xds/src/lb/cluster_impl.rs
 inline-tests - crates/grpc-compio-xds/src/lb/cluster_impl.rs
