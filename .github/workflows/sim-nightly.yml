@@ -9,11 +9,13 @@ jobs:
   # The deep seed sweep of the sim e2e scenarios (grpc-compio-sim-e2e, the
   # only tests that run on compio-sim; #160): 10,000 seeds in 4 shards of
   # 2,500, each seed run twice to check that it replays
-  # (COMPIO_SIM_CHECK_DETERMINISM in the sim recipes).
+  # (COMPIO_SIM_CHECK_DETERMINISM in the sim recipes), with a test's seeds running
+  # in parallel, one per CPU (COMPIO_SIM_JOBS=0, #163). 2,500 release seeds take
+  # about 7 minutes of test time on 18 CPUs, so a 4-CPU runner needs roughly 20.
   sim:
     name: compio-sim e2e, seeds ${{ matrix.first }}+2500
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

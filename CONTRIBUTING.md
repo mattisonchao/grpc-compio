@@ -80,6 +80,10 @@ just sim-stress                        # the streaming stress scenarios, 500 see
 just sim-chaos                         # the chaos workloads (#50), 1024 seeds in release
 ```
 
+The seeds of a scenario run in parallel, one per CPU (`COMPIO_SIM_JOBS=0`);
+`COMPIO_SIM_JOBS=1` runs them one after another. Each seed is its own
+simulation, so a failing seed replays the same either way.
+
 - A scenario's body goes through `grpc_compio::rt::test`, and uses `rt::spawn`,
   `rt::sleep`, `rt::timeout` and `rt::now` rather than compio's or std's.
 - Make sockets and files through compio or `rt`, never `std::net`, socket2

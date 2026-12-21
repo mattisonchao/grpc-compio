@@ -20,6 +20,10 @@ sim_profile := "sim"
 # The black-box end-to-end scenarios (tests/sim-e2e, #159): the only tests that
 # run on compio-sim. Unit and integration tests run on real compio only.
 sim_e2e := "grpc-compio-sim-e2e"
+# `sim-e2e`, `sim-shard`, `sim-stress` and `sim-chaos` run a test's seeds in
+# parallel, one per CPU (COMPIO_SIM_JOBS, default 0 here; COMPIO_SIM_JOBS=1
+# runs them in order).
+# Each seed is still its own simulation, so a seed replays the same either way.
 
 # The crates published to crates.io, in dependency order.
 published := "grpc-compio-build grpc-compio grpc-compio-types grpc-compio-alts grpc-compio-health grpc-compio-reflection grpc-compio-channelz grpc-compio-orca grpc-compio-logging grpc-compio-otel grpc-compio-fault grpc-compio-rls grpc-compio-google grpc-compio-xds grpc-compio-grpclb grpc-compio-web"
@@ -147,7 +151,7 @@ sim-lint:
 # 1000 seeds.
 sim-e2e seeds="64" *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
+        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} COMPIO_SIM_JOBS=${COMPIO_SIM_JOBS:-0} \
         cargo test -p {{sim_e2e}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
 
 # Run the sim e2e scenarios on `seeds` seeds starting at seed `first`, each
@@ -155,7 +159,7 @@ sim-e2e seeds="64" *args:
 # sweep shards this way, e.g. `just sim-shard 3000 1000 --release`.
 sim-shard first seeds *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        COMPIO_SIM_FIRST_SEED={{first}} COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
+        COMPIO_SIM_FIRST_SEED={{first}} COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} COMPIO_SIM_JOBS=${COMPIO_SIM_JOBS:-0} \
         cargo test -p {{sim_e2e}} {{ if args =~ "--release|--profile" { "" } else { "--profile " + sim_profile } }} {{args}}
 
 # The streaming stress scenarios (the `stress` module of the sim e2e crate,
@@ -163,14 +167,14 @@ sim-shard first seeds *args:
 # runs 2000 seeds.
 sim-stress seeds="500" *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
+        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} COMPIO_SIM_JOBS=${COMPIO_SIM_JOBS:-0} \
         cargo test --release -p {{sim_e2e}} --test scenarios stress:: {{args}}
 
 # The chaos workloads (the `chaos` module of the sim e2e crate, #50) in
 # release, each seed twice; the nightly run is `just sim-chaos 4096`.
 sim-chaos seeds="1024" *args:
     RUSTFLAGS="{{sim_flags}}" RUSTDOCFLAGS="{{sim_flags}}" CARGO_TARGET_DIR=target/sim \
-        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} \
+        COMPIO_SIM_SEEDS={{seeds}} COMPIO_SIM_CHECK_DETERMINISM=${COMPIO_SIM_CHECK_DETERMINISM:-1} COMPIO_SIM_JOBS=${COMPIO_SIM_JOBS:-0} \
         cargo test --release -p {{sim_e2e}} --test scenarios chaos:: {{args}}
 
 # Replay one seed of the sim e2e scenarios, e.g. `just sim-replay 10 keepalive`.
