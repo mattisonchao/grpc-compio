@@ -242,3 +242,37 @@ fn tls_with_no_config_trusts_the_default_roots() {
         }
     });
 }
+
+/// The channel to a TLS server, built without dialing: a client
+/// certificate with the default roots, a server URI that is no URI (whose
+/// calls fail), and a host that is no TLS server name (an error).
+#[test]
+fn tls_channels_for_odd_configs() {
+    let pki = pki("channel-for");
+    rt::test(|| {
+        let pki = pki.clone();
+        async move {
+            let server = |uri: &str, config: &str| {
+                Bootstrap::from_json(&format!(
+                    r#"{{"xds_servers": [{{"server_uri": "{uri}",
+                        "channel_creds": [{{"type": "tls", "config": {config}}}]}}]}}"#
+                ))
+                .unwrap()
+                .servers
+                .remove(0)
+            };
+            let identity_only = format!(
+                r#"{{"certificate_file": "{}", "private_key_file": "{}"}}"#,
+                path(&pki.files.cert),
+                path(&pki.files.key)
+            );
+            assert!(channel_for(&server("x:1", &identity_only)).is_ok());
+            assert!(channel_for(&server("not a uri", "{}")).is_ok());
+            let error = channel_for(&server("bad-.example:1", "{}")).unwrap_err();
+            assert!(error.contains("invalid server name"), "{error}");
+        }
+    });
+    for file in [&pki.files.ca, &pki.files.cert, &pki.files.key] {
+        let _ = rt::on_the_real_disk(|| std::fs::remove_file(file));
+    }
+}
