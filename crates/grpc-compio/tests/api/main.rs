@@ -5,6 +5,7 @@
 //! was a test file of its own.
 
 mod accessors;
+mod auth_info;
 mod codec;
 mod codec_api;
 mod codegen;
@@ -16,8 +17,12 @@ mod custom_codec;
 mod metadata;
 mod metadata_api;
 mod placement;
+#[cfg(feature = "server")]
+mod propagator_debug;
 mod public_api;
 mod request;
 mod rt;
 mod rt_api;
 mod status;
+#[cfg(unix)]
+mod unix_socket_files;
