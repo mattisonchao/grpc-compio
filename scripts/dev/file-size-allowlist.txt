@@ -27,7 +27,6 @@ inline-tests - crates/grpc-compio-rls/src/keys.rs
 lines 611 crates/grpc-compio-rls/src/policy.rs
 inline-tests - crates/grpc-compio-rls/src/throttle.rs
 lines 1051 crates/grpc-compio-rls/tests/rls.rs
-lines 540 crates/grpc-compio/src/authz/rbac.rs
 lines 555 crates/grpc-compio/src/channelz/node.rs
 lines 698 crates/grpc-compio/src/client/balance/policies/outlier_detection.rs
 lines 529 crates/grpc-compio/src/client/call/retrying.rs
