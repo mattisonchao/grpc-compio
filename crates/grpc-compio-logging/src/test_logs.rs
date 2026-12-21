@@ -70,6 +70,11 @@ impl Subscriber for Capture {
 /// logged.
 pub(crate) fn capture(f: impl FnOnce()) -> Vec<Logged> {
     let capture = Capture::default();
-    tracing::subscriber::with_default(capture.clone(), f);
+    tracing::subscriber::with_default(capture.clone(), || {
+        // Another test's subscriber may have cached a callsite as never
+        // interesting while this one was not yet installed; recompute.
+        tracing::callsite::rebuild_interest_cache();
+        f()
+    });
     capture.0.lock().unwrap().clone()
 }
