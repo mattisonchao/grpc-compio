@@ -63,8 +63,6 @@ lines 620 crates/grpc-compio/src/server/http3.rs
 lines 700 crates/grpc-compio/src/server/redirect.rs
 lines 800 crates/grpc-compio/src/service/observer.rs
 lines 971 crates/grpc-compio/src/status.rs
-lines 1183 crates/grpc-compio/src/transport/tls.rs
-inline-tests - crates/grpc-compio/src/transport/tls.rs
 inline-tests - crates/grpc-compio/src/util.rs
 lines 785 crates/grpc-compio-xds/src/bootstrap.rs
 inline-tests - crates/grpc-compio-xds/src/bootstrap.rs

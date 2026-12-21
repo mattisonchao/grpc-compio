@@ -96,7 +96,7 @@ fn roots_from_file(path: &Path) -> Result<RootCertStore, String> {
 
 /// The OS trust store (loaded once, shared with `native_roots`).
 fn system_roots() -> Result<RootCertStore, String> {
-    let certs = super::native_roots().map_err(|e| e.to_string())?;
+    let certs = native_roots().map_err(|e| e.to_string())?;
     store_of(certs.iter().cloned()).ok_or_else(|| "the OS trust store has no usable roots".into())
 }
 
@@ -127,6 +127,25 @@ fn env_flag(value: Option<&OsStr>) -> bool {
     value
         .and_then(OsStr::to_str)
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+/// The operating system's CA certificates, loaded on first use and kept
+/// for the life of the process.
+pub(super) fn native_roots() -> Result<&'static [CertificateDer<'static>], super::Error> {
+    static ROOTS: OnceLock<Result<Vec<CertificateDer<'static>>, String>> = OnceLock::new();
+    let loaded = ROOTS.get_or_init(|| {
+        // The host's configuration, read from the real disk.
+        let found = crate::rt::on_the_real_disk(rustls_native_certs::load_native_certs);
+        if found.certs.is_empty() {
+            let why = found
+                .errors
+                .first()
+                .map_or_else(|| "it is empty".to_owned(), ToString::to_string);
+            return Err(format!("cannot load the OS trust store: {why}"));
+        }
+        Ok(found.certs)
+    });
+    loaded.as_deref().map_err(super::tls_error)
 }
 
 #[cfg(test)]
