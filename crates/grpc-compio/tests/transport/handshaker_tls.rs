@@ -12,9 +12,7 @@ use grpc_compio::client::resolver::{NameResolver, ResolvedEndpoint, ResolverUpda
 use grpc_compio::client::{Channel, DialTarget, Endpoint, Grpc as Client};
 use grpc_compio::codec::ProstCodec;
 use grpc_compio::credentials::AuthInfo;
-use grpc_compio::transport::{
-    BoxedIo, ClientHandshaker, Error, Handshaken, TransportSecurity,
-};
+use grpc_compio::transport::{BoxedIo, ClientHandshaker, Error, Handshaken, TransportSecurity};
 use grpc_compio::{Code, Request, Status, rt};
 
 /// A handshaker that counts its handshakes and refuses each.

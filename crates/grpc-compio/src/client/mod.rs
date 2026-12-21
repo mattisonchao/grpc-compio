@@ -25,9 +25,9 @@ mod health_check;
 mod hints;
 mod http2;
 #[cfg(all(test, feature = "server"))]
-mod http2_tests;
-#[cfg(all(test, feature = "server"))]
 mod http2_edge_tests;
+#[cfg(all(test, feature = "server"))]
+mod http2_tests;
 #[cfg(feature = "http3")]
 mod http3;
 mod idle;
