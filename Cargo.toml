@@ -43,9 +43,9 @@ compio-io = { version = "0.10.1", features = ["compat"] }
 # so the code is the same in both builds. Members take `compio`/`compio-io`
 # under `cfg(not(compio_sim))` and these under `cfg(compio_sim)`; once compio
 # ships the hooks, only these manifests change.
-compio-dst = { version = "=0.19.2-dst.3", default-features = false, features = ["runtime", "net", "time"] }
-compio-dst-io = { version = "=0.10.1-dst.3", features = ["compat"] }
-compio-sim = { version = "0.4", default-features = false }
+compio-dst = { version = "=0.19.2-dst.4", default-features = false, features = ["runtime", "net", "time"] }
+compio-dst-io = { version = "=0.10.1-dst.4", features = ["compat"] }
+compio-sim = { version = "0.4.2", default-features = false }
 fastrand = "2"
 # compio-quic's QUIC state machine, named only for `InvalidCid`, which
 # compio-quic doesn't re-export. Same version as compio-quic's.

@@ -17,6 +17,10 @@ The notable changes of each release, from 0.8.0 on; older releases are on [GitHu
   | `serve_per_core_with(n, f)` | `PerCore::new(n).serve_with(f)` |
   | `PerCoreServer::start(n, addr, f).await` | `PerCore::new(n).start(addr, f).await` |
 
+### Dependencies
+
+- deps: compio-sim 0.4.2 on compio-dst 0.19.2-dst.4 (#204). It fixes about 30 simulator bugs (network, disk, runner); some fixes change what a seed does, so a pinned seed may replay differently than on 0.4.0.
+
 ## [0.9.0] - 2026-12-21
 
 ### Highlights
