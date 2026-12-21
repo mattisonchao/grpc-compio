@@ -9,7 +9,15 @@ license.workspace = true
 repository.workspace = true
 keywords = ["grpc", "alts", "gcp", "compio", "thread-per-core"]
 categories.workspace = true
-include = ["src/**/*.rs", "proto/**/*", "build.rs", "README.md", "Cargo.toml"]
+include = [
+    "src/**/*.rs",
+    "proto/**/*",
+    "tests/**/*",
+    "build.rs",
+    "README.md",
+    "LICENSE",
+    "Cargo.toml",
+]
 
 [package.metadata.docs.rs]
 all-features = true

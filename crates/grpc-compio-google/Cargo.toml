@@ -9,6 +9,10 @@ license.workspace = true
 repository.workspace = true
 keywords = ["grpc", "google", "gcp", "credentials", "compio"]
 categories.workspace = true
+# The tests' key material (a private key generated for them, gRPC C++'s
+# AWS signing vectors) stays in the repository: the published crate
+# carries none for secret scanners to flag. The tests run from the repo.
+exclude = ["tests/data/**", "src/tests/**"]
 
 [package.metadata.docs.rs]
 all-features = true
