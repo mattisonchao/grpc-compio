@@ -67,7 +67,7 @@ pub use self::http3::bind_http3_per_core;
 pub use self::incoming::{Accepted, ExternalAcceptor, HandOverError};
 pub use self::listener::{Listener, ListenerOptions};
 pub use self::load::LoadShed;
-pub use self::per_core::{CpuPlacement, PerCore, PerCoreServer};
+pub use self::per_core::{CoreStats, CpuPlacement, PerCore, PerCoreServer, PerCoreStats};
 pub use self::requests::Requests;
 pub use self::responses::Responses;
 pub use self::routes::{Routes, RoutesBuilder};

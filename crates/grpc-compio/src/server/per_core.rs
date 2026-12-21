@@ -20,12 +20,14 @@ use crate::transport::Error;
 mod cpus;
 mod sockets;
 mod state;
+mod stats;
 
 pub use cpus::CpuPlacement;
 use sockets::*;
 #[cfg(feature = "http3")]
 use state::SteeringVotes;
 use state::{Bound, Done, Finished, Shutdown};
+pub use stats::{CoreStats, PerCoreStats};
 
 /// Serving on several cores: one thread with its own compio runtime per
 /// core, each serving the router a factory builds for its [`Core`], and
@@ -101,7 +103,7 @@ impl PerCore {
     where
         F: Fn(Core) -> Router + Send + Sync + 'static,
     {
-        let (cores, cpus) = self.cores()?;
+        let (cores, stats) = self.cores()?;
         // Bind every core's socket here, so a port in use fails now and port
         // 0 picks a free port every core shares (#195).
         let sockets =
@@ -119,7 +121,7 @@ impl PerCore {
                 core.cpu(),
                 Done::new(&finished),
                 move || async move {
-                    let router = factory(core);
+                    let router = counted(factory(core.clone()), &core);
                     // The sockets are bound before the routers exist; the
                     // router's TCP options apply to what they accept.
                     let listener = Listener::from_std(socket)?.with_tcp(router.config.tcp);
@@ -129,7 +131,7 @@ impl PerCore {
         }
         Ok(PerCoreServer {
             local_addr: Some(local_addr),
-            cpus,
+            stats,
             shutdown,
             threads,
             finished,
@@ -160,7 +162,7 @@ impl PerCore {
     where
         F: Fn(Core) -> Router + Send + Sync + 'static,
     {
-        let (cores, cpus) = self.cores()?;
+        let (cores, stats) = self.cores()?;
         let count = cores.len();
         let first =
             per_core_http3_first_socket(addr).map_err(|source| Error::Bind { addr, source })?;
@@ -203,7 +205,7 @@ impl PerCore {
                 Done::new(&finished),
                 move || async move {
                     let id = core.id();
-                    let mut router = factory(core);
+                    let mut router = counted(factory(core.clone()), &core);
                     router.config.http3_core = Some(id);
                     if router.config.http3_steering {
                         steering.vote();
@@ -216,7 +218,7 @@ impl PerCore {
         }
         Ok(PerCoreServer {
             local_addr: Some(local_addr),
-            cpus,
+            stats,
             shutdown,
             threads,
             finished,
@@ -266,7 +268,7 @@ impl PerCore {
         F: Fn(Core) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = io::Result<(Router, Listener)>>,
     {
-        let (cores, cpus) = self.cores()?;
+        let (cores, stats) = self.cores()?;
         let factory = Arc::new(factory);
         let shutdown = Arc::new(Shutdown::default());
         let finished = Arc::new(Finished::new(cores.len()));
@@ -279,14 +281,15 @@ impl PerCore {
                 core.cpu(),
                 Done::new(&finished),
                 move || async move {
-                    let (router, listener) = factory(core).await.map_err(Error::Io)?;
+                    let (router, listener) = factory(core.clone()).await.map_err(Error::Io)?;
+                    let router = counted(router, &core);
                     router.serve_listener(listener, shutdown.wait()).await
                 },
             )?); // coverage: unreachable (os: a core fails to start after the first one's bind succeeded)
         }
         Ok(PerCoreServer {
             local_addr: None,
-            cpus,
+            stats,
             shutdown,
             threads,
             finished,
@@ -360,8 +363,9 @@ impl PerCore {
         F: Fn(Core) -> Router + Send + Sync + 'static,
     {
         let count = cpus.len();
-        let mut cores = new_cores(cpus)?.into_iter();
-        let cpus = cpus.to_vec();
+        let cores = new_cores(cpus)?;
+        let stats = PerCoreStats::new(cores[0].core_group().clone(), cpus.into());
+        let mut cores = cores.into_iter();
         let shutdown = Arc::new(Shutdown::default());
         let finished = Arc::new(Finished::new(count));
         let mut threads = Vec::with_capacity(count);
@@ -386,7 +390,7 @@ impl PerCore {
         };
         let mut server = PerCoreServer {
             local_addr: Some(local_addr),
-            cpus,
+            stats,
             shutdown,
             threads,
             finished,
@@ -430,9 +434,11 @@ impl PerCore {
 
     /// The cores, each with its CPU, and the CPUs: checked before anything
     /// binds.
-    fn cores(&self) -> Result<(Vec<Core>, Vec<Option<usize>>), Error> {
+    fn cores(&self) -> Result<(Vec<Core>, PerCoreStats), Error> {
         let cpus = self.plan()?;
-        Ok((new_cores(&cpus)?, cpus))
+        let cores = new_cores(&cpus)?;
+        let stats = PerCoreStats::new(cores[0].core_group().clone(), cpus.into());
+        Ok((cores, stats))
     }
 
     /// Each core's CPU, checked before anything binds.
@@ -463,8 +469,8 @@ fn new_cores(cpus: &[Option<usize>]) -> Result<Vec<Core>, Error> {
 pub struct PerCoreServer {
     /// The shared address; none when the application made the listeners.
     local_addr: Option<SocketAddr>,
-    /// Each core's CPU, when it is pinned.
-    cpus: Vec<Option<usize>>,
+    /// Each core's CPU and counters.
+    stats: PerCoreStats,
     shutdown: Arc<Shutdown>,
     /// The cores' threads; empty when the cores are simulated.
     threads: Vec<thread::JoinHandle<()>>,
@@ -482,7 +488,14 @@ impl PerCoreServer {
     /// kernel schedules freely ([`CpuPlacement::Unpinned`], and every core
     /// under `--cfg compio_sim`).
     pub fn cpus(&self) -> &[Option<usize>] {
-        &self.cpus
+        self.stats.cpus()
+    }
+
+    /// A live view of what each core is doing: its connections and
+    /// calls, and the calls handed between cores. It can be kept, and read
+    /// from any thread (for metrics), after the server is gone.
+    pub fn stats(&self) -> PerCoreStats {
+        self.stats.clone()
     }
 
     /// Starts a graceful shutdown on every core: no new connections, GOAWAY
@@ -531,6 +544,12 @@ impl PerCoreServer {
         poll_fn(|cx| self.finished.poll_done(cx)).await;
         self.finished.take_result()
     }
+}
+
+/// `router`, counting its connections and calls on `core` ([`PerCoreServer::stats`]).
+fn counted(mut router: Router, core: &Core) -> Router {
+    router.routes.core.count_on(core);
+    router
 }
 
 /// The name of core `index`'s thread.
@@ -632,7 +651,7 @@ where
             }
         };
         bound.set(listener.local_addr().map_err(Error::Io));
-        let router = factory(core);
+        let router = counted(factory(core.clone()), &core);
         // The router's TCP options apply to what the listener accepts.
         let listener = listener.with_tcp(router.config.tcp);
         done.record(router.serve_listener(listener, shutdown.wait()).await);

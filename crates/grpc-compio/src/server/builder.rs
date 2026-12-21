@@ -23,7 +23,7 @@ use super::stream::ServerStream;
 use crate::channelz::SocketNode;
 use crate::codec::DEFAULT_MAX_RECV_MESSAGE_SIZE;
 use crate::request::{CallArrived, ConnectInfo, ParentCall};
-use crate::routing::{Core, Placement, Router as RouteRouter};
+use crate::routing::{Core, Gauge, Placement, Router as RouteRouter};
 #[cfg(compio_sim)]
 use crate::rt::sim::fault::Act;
 use crate::server::redirect::CoreRouting;
@@ -1838,7 +1838,7 @@ pub(super) fn start_call<S: ServerStream, G: 'static>(
                 state,
                 (deadline, cancel),
                 panics,
-                (open, running),
+                (open, running, routes.core.open(Gauge::Calls)),
             );
             #[cfg(compio_sim)]
             let task = async move {

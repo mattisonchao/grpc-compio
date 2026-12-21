@@ -4,10 +4,13 @@ use std::time::Duration;
 
 use grpc_compio::Status;
 use grpc_compio::client::RetryStats;
+use grpc_compio::routing::Core;
 use grpc_compio::service::{CallInfo, CallObserver, CallSpan, OverloadEvent};
+use opentelemetry::KeyValue;
 use opentelemetry::metrics::Meter;
 
 use crate::client::{self, ClientSpan, Enabled};
+use crate::per_core::core_attribute;
 use crate::server::{self, ServerSpan};
 
 /// Records [gRFC A66]'s metrics for every call a server serves
@@ -140,6 +143,8 @@ use crate::server::{self, ServerSpan};
 pub struct OtelObserver {
     side: Side,
     all_methods: bool,
+    /// The `grpc.core` attribute of a server's call metrics, when asked for.
+    core: Option<KeyValue>,
     enabled: Enabled,
 }
 
@@ -165,6 +170,7 @@ impl OtelObserver {
         OtelObserver {
             side: Side::Server(Rc::new(server::Instruments::new(meter))),
             all_methods: false,
+            core: None,
             enabled: Enabled::default(),
         }
     }
@@ -175,6 +181,7 @@ impl OtelObserver {
         OtelObserver {
             side: Side::Client(Rc::new(client::Instruments::new(meter, target.into()))),
             all_methods: false,
+            core: None,
             enabled: Enabled::default(),
         }
     }
@@ -185,6 +192,16 @@ impl OtelObserver {
     /// names.
     pub fn record_all_methods(mut self, all: bool) -> Self {
         self.all_methods = all;
+        self
+    }
+
+    /// Records `core` as the `grpc.core` attribute of a server's call
+    /// metrics (`grpc.server.call.started` and the duration and size
+    /// histograms), for the observer of one core of a per-core server:
+    /// one series per core, which a Prometheus scrape sums unless it asks
+    /// `?per_core=true`. Off by default. A client observer ignores it.
+    pub fn core(mut self, core: &Core) -> Self {
+        self.core = Some(core_attribute(core.id()));
         self
     }
 
@@ -238,9 +255,12 @@ impl CallObserver for OtelObserver {
 
     fn on_start(&self, call: &CallInfo<'_>) -> OtelSpan {
         OtelSpan(match &self.side {
-            Side::Server(instruments) => {
-                SpanSide::Server(ServerSpan::start(instruments, call, self.all_methods))
-            }
+            Side::Server(instruments) => SpanSide::Server(ServerSpan::start(
+                instruments,
+                call,
+                self.all_methods,
+                self.core.clone(),
+            )),
             Side::Client(instruments) => SpanSide::Client(ClientSpan::start(
                 instruments,
                 call,

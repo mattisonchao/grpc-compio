@@ -74,7 +74,7 @@ fn an_answered_call_is_gone_wherever_it_lands() {
         Arrival::Gone
     ));
     // Handing it on, or to a core no server serves, drops it.
-    forward(core.core_group(), CoreId::new(1), Parcel(None));
+    forward(&core, CoreId::new(1), Parcel(None));
     arrive(core.core_group().id(), CoreId::new(1), Parcel(None));
 }
 

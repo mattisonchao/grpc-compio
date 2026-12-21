@@ -38,7 +38,8 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use crate::codec::Chunk;
 use crate::metadata::MetadataMap;
 use crate::routing::{
-    Core, CoreClaim, CoreGroup, CoreId, Lookup, OWNER_CORE, Placement, Route, RouteKey, Router,
+    Core, CoreClaim, CoreGroup, CoreId, Gauge, Lookup, OWNER_CORE, Open, Placement, Route,
+    RouteKey, Router,
 };
 use crate::server::stream::{ServerStream, StreamGone};
 use crate::server::trailers_only;
@@ -77,6 +78,9 @@ impl<P: Placement> DynPlacement for P {
 #[derive(Clone, Default)]
 pub(crate) struct CoreRouting {
     core: Option<Core>,
+    /// The core a per-core server runs this router on, for its counters,
+    /// when the router wasn't given it with `Server::core`.
+    counted: Option<Core>,
     route: Option<Rc<RouteBy>>,
 }
 
@@ -164,6 +168,19 @@ fn hint(owner: CoreId, steered: Option<CoreId>) -> Option<CoreId> {
 impl CoreRouting {
     pub(crate) fn set_core(&mut self, core: &Core) {
         self.core = Some(core.clone());
+    }
+
+    /// Counts this server's connections and calls on `core` (a per-core
+    /// server's), whether or not it was given the core to route with.
+    pub(crate) fn count_on(&mut self, core: &Core) {
+        self.counted = Some(core.clone());
+    }
+
+    /// Counts one more `gauge` on this server's core while the returned
+    /// value lives; nothing for a server without a core.
+    pub(crate) fn open(&self, gauge: Gauge) -> Option<Open> {
+        let core = self.core.as_ref().or(self.counted.as_ref())?;
+        Some(Open::new(core.core_group(), core.id(), gauge))
     }
 
     /// The core this server serves as, if it was given one. Read by HTTP/3.
@@ -282,7 +299,7 @@ impl CoreRouting {
             ended: call_ended,
             span: tracing::Span::current(),
         }));
-        forward(core.core_group(), owner.core, parcel);
+        forward(core, owner.core, parcel);
         ended
     }
 
@@ -349,9 +366,9 @@ impl CoreRouting {
                     // A stale view sent the call here: give it back, unread,
                     // to the core that accepted it, to look the owner up
                     // again.
-                    send(core.core_group(), origin, parcel);
+                    send(core, origin, parcel);
                 } else {
-                    forward(core.core_group(), owner, parcel);
+                    forward(core, owner, parcel);
                 }
                 return Arrival::Gone;
             }
@@ -457,7 +474,8 @@ impl Drop for Serving {
 
 /// Hands `parcel`, on the core that accepted it, to its owner `to`, unless
 /// it was handed on too often already.
-fn forward(group: &CoreGroup, to: CoreId, mut parcel: Parcel) {
+fn forward(core: &Core, to: CoreId, mut parcel: Parcel) {
+    let group = core.core_group();
     let Some(moving) = parcel.0.as_mut() else {
         return;
     };
@@ -475,14 +493,20 @@ fn forward(group: &CoreGroup, to: CoreId, mut parcel: Parcel) {
         return;
     }
     moving.handoffs += 1;
-    send(group, to, parcel);
+    send(core, to, parcel);
 }
 
-/// Hands `parcel` to core `to`. If that core's inbox is closed, the job (and
-/// so the parcel) is dropped, which answers the call with `Unavailable`.
-fn send(group: &CoreGroup, to: CoreId, parcel: Parcel) {
-    let id = group.id();
-    let _ = group.handle(to).send(move || arrive(id, to, parcel));
+/// Hands `parcel` from `core` to core `to`, counting it out of one and into
+/// the other. If that core's inbox is closed, the job (and so the parcel)
+/// is dropped, which answers the call with `Unavailable`.
+fn send(core: &Core, to: CoreId, parcel: Parcel) {
+    let group = core.core_group();
+    group.counters(core.id()).routed_out();
+    let (id, there) = (group.id(), group.clone());
+    let _ = group.handle(to).send(move || {
+        there.counters(to).routed_in();
+        arrive(id, to, parcel);
+    });
 }
 
 /// Runs on core `core`: gives `parcel` to the server there.

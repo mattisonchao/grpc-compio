@@ -8,7 +8,7 @@ use opentelemetry::KeyValue;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, Metric, MetricData, ResourceMetrics};
 
 /// The attribute that names a core (#199), `grpc_core` in Prometheus.
-pub(super) const CORE_ATTRIBUTE: &str = "grpc.core";
+pub(super) const CORE_ATTRIBUTE: &str = crate::attributes::CORE;
 
 /// A metric family, by its Prometheus name.
 #[derive(Debug)]

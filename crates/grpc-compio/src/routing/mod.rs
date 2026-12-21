@@ -22,6 +22,8 @@
 
 mod cores;
 #[cfg(feature = "server")]
+mod counters;
+#[cfg(feature = "server")]
 mod group;
 mod placement;
 mod route;
@@ -31,6 +33,8 @@ pub(crate) mod steer;
 #[cfg(feature = "server")]
 pub use self::cores::Core;
 pub use self::cores::CoreId;
+#[cfg(feature = "server")]
+pub(crate) use self::counters::{Gauge, Open};
 #[cfg(feature = "server")]
 pub(crate) use self::group::CoreClaim;
 #[cfg(feature = "server")]

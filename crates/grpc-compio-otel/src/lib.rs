@@ -43,6 +43,7 @@ mod attributes;
 mod client;
 mod metrics;
 mod observer;
+mod per_core;
 #[cfg(feature = "prometheus")]
 mod prometheus;
 mod propagator;

@@ -13,6 +13,9 @@ pub(crate) const METHOD: &str = "grpc.method";
 pub(crate) const STATUS: &str = "grpc.status";
 /// The channel's target.
 pub(crate) const TARGET: &str = "grpc.target";
+/// The core of a per-core server a metric was recorded on (opt in with
+/// `OtelObserver::core`; always on the `grpc.server.core.*` metrics).
+pub(crate) const CORE: &str = "grpc.core";
 /// The optional labels the client attempt metrics take when asked for
 /// (gRFC A66), as policies set them on their picks: the locality the
 /// attempt went to (gRFC A78), and its xDS backend service (gRFC A89).

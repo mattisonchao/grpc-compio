@@ -40,7 +40,7 @@ use crate::channelz::{Security, SocketNode};
 use crate::codec::Chunk;
 use crate::credentials::AuthInfo;
 use crate::request::ConnectInfo;
-use crate::routing::{Core, CoreId};
+use crate::routing::{Core, CoreId, Gauge};
 use crate::server::redirect::{Arrival, HandedOff, Hinted, Moving, Parcel, Placed, Routed};
 use crate::service::OverloadEvent;
 use crate::transport::BoxedIo;
@@ -118,6 +118,12 @@ pub(super) async fn run_core(
             goaway.watch(),
             EndedGuard(id, commands.sender()),
         );
+        // Counted on the core while the connection is served.
+        let counted = routes.core.open(Gauge::Connections);
+        let task = async move {
+            let _counted = counted;
+            task.await
+        };
         rt::spawn(task.instrument(span)).detach();
     };
     let refuse = |accepted: &Accepted| {

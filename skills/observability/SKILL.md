@@ -144,6 +144,31 @@ endpoint.set_ready(true);
 - Methods the server doesn't register are labelled `other` (gRFC A66), so a client can't create series at will.
 - An HTTP server of your own can serve the same text with `endpoint.render(&MetricsQuery::new())`.
 
+### Per-core metrics
+
+A per-core server can report what each of its cores is doing, to show load imbalance and the traffic `route_by` moves between cores:
+
+```rust
+let server = PerCore::new(4).serve(addr, move |core| {
+    Server::builder()
+        .observer(OtelObserver::new(&meter).core(&core)) // opt in: grpc.core on the call metrics
+        .add_service(GreeterServer::new(MyGreeter::default()))
+})?;
+let metrics = OtelMetrics::builder().build(&meter);
+metrics.per_core(server.stats());
+```
+
+| Metric | Prometheus | What |
+|---|---|---|
+| `grpc.server.core.connections` | `grpc_server_core_connections{grpc_core}` | connections each core serves |
+| `grpc.server.core.calls_in_flight` | `grpc_server_core_calls_in_flight{grpc_core}` | calls running on each core |
+| `grpc.server.core.routed_in`, `routed_out` | `grpc_server_core_routed_{in,out}_total{grpc_core}` | calls handed to and from each core |
+| `grpc.core.info` | `grpc_core_info{grpc_core, cpu} 1` | the CPU each core is pinned to; no `cpu` when unpinned |
+
+- These always carry `grpc.core`: n series each. The CPU is named once, in `grpc_core_info`, not on every metric.
+- `OtelObserver::core(&core)` adds `grpc.core` to the server call metrics too. Each core records its own series, with no contention between cores. A scrape sums them into one series unless it asks `/metrics?per_core=true`.
+- `PerCoreServer::stats()` reads the same counts directly (`stats.cores()`), from any thread, also after the server stops.
+
 ## Channelz and the admin services
 
 Channelz keeps live counters for servers, channels, subchannels and sockets, and serves them as the `grpc.channelz.v1.Channelz` service.

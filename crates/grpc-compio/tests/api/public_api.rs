@@ -222,11 +222,15 @@ use grpc_compio::client::TcpConnector as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::Accepted as _;
 #[cfg(feature = "server")]
+use grpc_compio::server::CoreStats as _;
+#[cfg(feature = "server")]
 use grpc_compio::server::CpuPlacement as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::ExternalAcceptor as _;
 #[cfg(feature = "server")]
 use grpc_compio::server::HandOverError as _;
+#[cfg(feature = "server")]
+use grpc_compio::server::PerCoreStats as _;
 use grpc_compio::transport::AsyncRead as _;
 use grpc_compio::transport::AsyncWrite as _;
 use grpc_compio::transport::CompioIo as _;

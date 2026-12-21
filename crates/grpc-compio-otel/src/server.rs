@@ -115,6 +115,8 @@ impl Instruments {
 pub(crate) struct ServerSpan {
     instruments: Rc<Instruments>,
     method: KeyValue,
+    /// `grpc.core`, when the observer records it.
+    core: Option<KeyValue>,
     sent: Cell<u64>,
     received: Cell<u64>,
 }
@@ -124,16 +126,21 @@ impl ServerSpan {
         instruments: &Rc<Instruments>,
         call: &CallInfo<'_>,
         all_methods: bool,
+        core: Option<KeyValue>,
     ) -> Self {
         let method = if all_methods || call.call_type().is_some() {
             instruments.methods.get(call.path())
         } else {
             attributes::other_method()
         };
-        instruments.started.add(1, std::slice::from_ref(&method));
+        match &core {
+            Some(core) => instruments.started.add(1, &[method.clone(), core.clone()]),
+            None => instruments.started.add(1, std::slice::from_ref(&method)),
+        }
         ServerSpan {
             instruments: instruments.clone(),
             method,
+            core,
             sent: Cell::new(0),
             received: Cell::new(0),
         }
@@ -148,12 +155,18 @@ impl ServerSpan {
     }
 
     pub(crate) fn end(self, status: &Status, elapsed: Duration) {
-        let attributes = [self.method, attributes::status(status.code())];
-        let instruments = &self.instruments;
-        instruments
-            .duration
-            .record(elapsed.as_secs_f64(), &attributes);
-        instruments.sent.record(self.sent.get(), &attributes);
-        instruments.rcvd.record(self.received.get(), &attributes);
+        let status = attributes::status(status.code());
+        let record = |attributes: &[KeyValue]| {
+            let instruments = &self.instruments;
+            instruments
+                .duration
+                .record(elapsed.as_secs_f64(), attributes);
+            instruments.sent.record(self.sent.get(), attributes);
+            instruments.rcvd.record(self.received.get(), attributes);
+        };
+        match &self.core {
+            Some(core) => record(&[self.method.clone(), status, core.clone()]),
+            None => record(&[self.method.clone(), status]),
+        }
     }
 }

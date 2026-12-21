@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Poll, Waker};
 
 use super::cores::CoreId;
+use super::counters::CoreCounters;
 
 /// Work sent to a core. It runs on that core's runtime, so it may call
 /// [`rt::spawn`](crate::rt::spawn) to start `!Send` tasks there.
@@ -37,6 +38,8 @@ struct Mailbox {
     taken: AtomicBool,
     /// A server serves as this core: a [`CoreClaim`] is alive.
     served: AtomicBool,
+    /// What the core counts for per-core metrics.
+    counters: CoreCounters,
 }
 
 #[derive(Default)]
@@ -81,6 +84,7 @@ impl CoreGroup {
                 state: Mutex::new(MailState::default()),
                 taken: AtomicBool::new(false),
                 served: AtomicBool::new(false),
+                counters: CoreCounters::default(),
             })
             .collect();
         CoreGroup {
@@ -122,6 +126,16 @@ impl CoreGroup {
             inner: self.inner.clone(),
             id,
         })
+    }
+
+    /// Core `id`'s counters.
+    ///
+    /// # Panics
+    ///
+    /// If `id` is not below [`len`](Self::len).
+    pub(crate) fn counters(&self, id: CoreId) -> &CoreCounters {
+        self.check(id);
+        &self.inner.mailboxes[id.index()].counters
     }
 
     /// Claims core `id` for one server: `None` while another server holds

@@ -41,9 +41,34 @@ fn serve_per_core_routes_to_the_owner() {
             .serve("127.0.0.1:0".parse().unwrap(), per_core)
             .unwrap();
         let addr = server.local_addr().unwrap();
+        let stats = server.stats();
         rt::block_on(calls_run_on_their_owner(addr));
+        // Every core counts what it handed on and what it was handed.
+        let cores: Vec<_> = stats.cores().collect();
+        assert_eq!(cores.len(), N as usize);
+        let out: u64 = cores.iter().map(|core| core.routed_out).sum();
+        let into: u64 = cores.iter().map(|core| core.routed_in).sum();
+        assert_eq!(out, into, "{cores:?}");
+        assert!(
+            out > 0,
+            "some calls were accepted away from their owner: {cores:?}"
+        );
+        assert!(cores.iter().all(|core| core.cpu.is_none()));
+        // A connection is counted on its core while it is served.
+        rt::block_on(async {
+            let endpoint = Endpoint::from_shared(format!("http://{addr}")).unwrap();
+            let c = Client::new(endpoint.connect_lazy());
+            where_is(&c, Some(0)).await.unwrap();
+            let open: u64 = stats.cores().map(|core| core.connections).sum();
+            assert!(open >= 1, "{stats:?}");
+            c.inner().close();
+        });
         server.shutdown();
         server.join().unwrap();
+        // Readable after the server is gone: nothing open any more.
+        for core in stats.cores() {
+            assert_eq!((core.connections, core.calls_in_flight), (0, 0), "{core:?}");
+        }
     }
 }
 

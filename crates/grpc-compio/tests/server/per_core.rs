@@ -485,3 +485,35 @@ fn pinned_cores_run_on_their_cpus() {
         rt::block_on(server.wait()).unwrap();
     }
 }
+
+/// A running call and its connection are counted on their core, without
+/// `Server::core` in the factory, and no longer once the server stops.
+#[test]
+fn stats_count_open_calls_and_connections() {
+    let sleeper = Sleeper::default();
+    let server = PerCore::new(2)
+        .serve("127.0.0.1:0".parse().unwrap(), sleepers(&sleeper))
+        .unwrap();
+    let addr = server.local_addr().unwrap();
+    let stats = server.stats();
+    let seen = stats.clone();
+    let server = rt::block_on(async move {
+        let stats = seen;
+        let call = rt::spawn(sleep_call(addr));
+        sleeper.started().await;
+        let calls: u64 = stats.cores().map(|core| core.calls_in_flight).sum();
+        let connections: u64 = stats.cores().map(|core| core.connections).sum();
+        assert_eq!((calls, connections), (1, 1), "{stats:?}");
+        server.shutdown_with_grace(GRACE);
+        let _ = call.await;
+        server
+    });
+    // Once the cores' threads are gone, nothing is open.
+    server.join().unwrap();
+    let debug = format!("{stats:?}");
+    assert!(debug.starts_with("[CoreStats { core: CoreId(0)"), "{debug}");
+    for core in stats.cores() {
+        assert_eq!((core.connections, core.calls_in_flight), (0, 0), "{core:?}");
+        assert_eq!((core.routed_in, core.routed_out), (0, 0), "{core:?}");
+    }
+}

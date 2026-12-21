@@ -2644,6 +2644,22 @@ pub fn grpc_compio::server::Call::take_parts(&mut self) -> (http::header::map::H
 pub fn grpc_compio::server::Call::uri(&self) -> &http::uri::Uri
 impl core::fmt::Debug for grpc_compio::server::Call
 pub fn grpc_compio::server::Call::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::server::CoreStats
+pub grpc_compio::server::CoreStats::calls_in_flight: u64
+pub grpc_compio::server::CoreStats::connections: u64
+pub grpc_compio::server::CoreStats::core: grpc_compio::routing::CoreId
+pub grpc_compio::server::CoreStats::cpu: core::option::Option<usize>
+pub grpc_compio::server::CoreStats::routed_in: u64
+pub grpc_compio::server::CoreStats::routed_out: u64
+impl core::clone::Clone for grpc_compio::server::CoreStats
+pub fn grpc_compio::server::CoreStats::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::CoreStats
+impl core::cmp::PartialEq for grpc_compio::server::CoreStats
+pub fn grpc_compio::server::CoreStats::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::server::CoreStats
+pub fn grpc_compio::server::CoreStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::CoreStats
+impl core::marker::StructuralPartialEq for grpc_compio::server::CoreStats
 pub struct grpc_compio::server::Drain(_)
 impl grpc_compio::server::Drain
 pub fn grpc_compio::server::Drain::fire(&self, impl core::convert::Into<core::option::Option<core::time::Duration>>)
@@ -2777,9 +2793,17 @@ pub fn grpc_compio::server::PerCoreServer::join(self) -> core::result::Result<()
 pub fn grpc_compio::server::PerCoreServer::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::server::PerCoreServer::shutdown(&self)
 pub fn grpc_compio::server::PerCoreServer::shutdown_with_grace(&self, core::time::Duration)
+pub fn grpc_compio::server::PerCoreServer::stats(&self) -> grpc_compio::server::PerCoreStats
 pub async fn grpc_compio::server::PerCoreServer::wait(self) -> core::result::Result<(), grpc_compio::transport::Error>
 impl core::fmt::Debug for grpc_compio::server::PerCoreServer
 pub fn grpc_compio::server::PerCoreServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::server::PerCoreStats
+impl grpc_compio::server::PerCoreStats
+pub fn grpc_compio::server::PerCoreStats::cores(&self) -> impl core::iter::traits::iterator::Iterator<Item = grpc_compio::server::CoreStats> + '_
+impl core::clone::Clone for grpc_compio::server::PerCoreStats
+pub fn grpc_compio::server::PerCoreStats::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::PerCoreStats
+pub fn grpc_compio::server::PerCoreStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::server::Requests
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
@@ -3189,6 +3213,22 @@ pub fn grpc_compio::server::Call::take_parts(&mut self) -> (http::header::map::H
 pub fn grpc_compio::server::Call::uri(&self) -> &http::uri::Uri
 impl core::fmt::Debug for grpc_compio::server::Call
 pub fn grpc_compio::server::Call::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct grpc_compio::transport::server::CoreStats
+pub grpc_compio::transport::server::CoreStats::calls_in_flight: u64
+pub grpc_compio::transport::server::CoreStats::connections: u64
+pub grpc_compio::transport::server::CoreStats::core: grpc_compio::routing::CoreId
+pub grpc_compio::transport::server::CoreStats::cpu: core::option::Option<usize>
+pub grpc_compio::transport::server::CoreStats::routed_in: u64
+pub grpc_compio::transport::server::CoreStats::routed_out: u64
+impl core::clone::Clone for grpc_compio::server::CoreStats
+pub fn grpc_compio::server::CoreStats::clone(&self) -> Self
+impl core::cmp::Eq for grpc_compio::server::CoreStats
+impl core::cmp::PartialEq for grpc_compio::server::CoreStats
+pub fn grpc_compio::server::CoreStats::eq(&self, &Self) -> bool
+impl core::fmt::Debug for grpc_compio::server::CoreStats
+pub fn grpc_compio::server::CoreStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for grpc_compio::server::CoreStats
+impl core::marker::StructuralPartialEq for grpc_compio::server::CoreStats
 pub struct grpc_compio::transport::server::Drain(_)
 impl grpc_compio::server::Drain
 pub fn grpc_compio::server::Drain::fire(&self, impl core::convert::Into<core::option::Option<core::time::Duration>>)
@@ -3322,9 +3362,17 @@ pub fn grpc_compio::server::PerCoreServer::join(self) -> core::result::Result<()
 pub fn grpc_compio::server::PerCoreServer::local_addr(&self) -> core::option::Option<core::net::socket_addr::SocketAddr>
 pub fn grpc_compio::server::PerCoreServer::shutdown(&self)
 pub fn grpc_compio::server::PerCoreServer::shutdown_with_grace(&self, core::time::Duration)
+pub fn grpc_compio::server::PerCoreServer::stats(&self) -> grpc_compio::server::PerCoreStats
 pub async fn grpc_compio::server::PerCoreServer::wait(self) -> core::result::Result<(), grpc_compio::transport::Error>
 impl core::fmt::Debug for grpc_compio::server::PerCoreServer
 pub fn grpc_compio::server::PerCoreServer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct grpc_compio::transport::server::PerCoreStats
+impl grpc_compio::server::PerCoreStats
+pub fn grpc_compio::server::PerCoreStats::cores(&self) -> impl core::iter::traits::iterator::Iterator<Item = grpc_compio::server::CoreStats> + '_
+impl core::clone::Clone for grpc_compio::server::PerCoreStats
+pub fn grpc_compio::server::PerCoreStats::clone(&self) -> Self
+impl core::fmt::Debug for grpc_compio::server::PerCoreStats
+pub fn grpc_compio::server::PerCoreStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct grpc_compio::transport::server::Requests
 impl grpc_compio::server::Requests
 pub fn grpc_compio::server::Requests::into_streaming<T>(self, impl grpc_compio::codec::Decoder<Item = T, Error = grpc_compio::Status> + 'static) -> grpc_compio::codec::Streaming<T>
