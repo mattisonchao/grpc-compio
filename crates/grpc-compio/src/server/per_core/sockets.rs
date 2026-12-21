@@ -52,3 +52,59 @@ pub(super) fn per_core_http3_first_socket(addr: SocketAddr) -> io::Result<std::n
     }
     Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AddrInUse))) // coverage: unreachable (race: other processes take every port the search probes)
 }
+
+/// The listening sockets of `cores` cores, all on `addr`'s port with
+/// `SO_REUSEPORT`. With port 0, the port is one no socket holds: the
+/// kernel's own pick for a reuseport socket can be a port another process
+/// of the same user holds in a reuseport group, which the cores would join
+/// or fail to share, and a later core's bind can lose the port to another
+/// process. So a free port is found with a plain bind, the cores bind it,
+/// and a port lost on the way is tried again with another.
+pub(super) fn reuse_port_sockets(
+    addr: SocketAddr,
+    cores: usize,
+) -> io::Result<Vec<std::net::TcpListener>> {
+    reuse_port_sockets_probing(addr, cores, &mut || free_tcp_port(addr))
+}
+
+/// [`reuse_port_sockets`], with the free ports port 0 tries coming from
+/// `probe`.
+pub(super) fn reuse_port_sockets_probing(
+    addr: SocketAddr,
+    cores: usize,
+    probe: &mut dyn FnMut() -> io::Result<u16>,
+) -> io::Result<Vec<std::net::TcpListener>> {
+    if addr.port() != 0 {
+        return (0..cores).map(|_| reuse_port_socket(addr)).collect();
+    }
+    let mut tries = 0;
+    loop {
+        let candidate = SocketAddr::new(addr.ip(), probe()?);
+        tries += 1;
+        match (0..cores).map(|_| reuse_port_socket(candidate)).collect() {
+            // Lost to another process: another port, unless out of tries.
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse && tries < PORT_TRIES => {}
+            bound => return bound,
+        }
+    }
+}
+
+/// How many free ports a per-core bind tries before it gives up.
+pub(super) const PORT_TRIES: usize = 16;
+
+/// A TCP port on `addr`'s IP that no socket holds now: a plain bind (no
+/// `SO_REUSEADDR`, no `SO_REUSEPORT`) gets only such a port. The socket is
+/// closed again; the cores bind the port next.
+pub(super) fn free_tcp_port(addr: SocketAddr) -> io::Result<u16> {
+    let probe = socket2::Socket::new(
+        socket2::Domain::for_address(addr),
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )?;
+    probe.bind(&SocketAddr::new(addr.ip(), 0).into())?;
+    // Bound to an IP address, it has one.
+    Ok(probe
+        .local_addr()?
+        .as_socket()
+        .map_or(0, |local| local.port()))
+}
